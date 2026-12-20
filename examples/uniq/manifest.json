@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/uniq",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:89cb8a81ec57774fc0ff7f0eb6462b8c18cb5b167253690070b70281c19f99fd",
+    "src/x86_64/uniq.hex": "sha256:fc07ba40d3878e24421df5c32b1791fc4a1b15cf288c99634dbc4f9ef187f4fb",
+    "tests/uniq.test.ts": "sha256:cd7c1d51b309e4625590ac85870b5574328346c7e968dd920b61d23bc9939509"
+  },
+  "bundle_digest": "sha256:b1e0390b75d4168d7fda246b8c38c9fb4749e26d66d5a0451e5ee2eb88942224"
+}

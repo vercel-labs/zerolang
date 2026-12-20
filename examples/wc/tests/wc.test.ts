@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
+import { gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_WC = gnuBin("wc");
@@ -21,7 +21,7 @@ function normalise(text: string): string {
 }
 
 before(() => {
-  example = loadVerifiedExample(join(DIR, "wc.hex"), "wc");
+  example = loadVerifiedExample(join(dirname(DIR), "src", "x86_64", "wc.hex"), "wc");
   work = mkdtempSync(join(tmpdir(), "wc-example-"));
   writeFileSync(join(work, "f1"), "a b\ncc\n");
   writeFileSync(join(work, "f2"), "x");

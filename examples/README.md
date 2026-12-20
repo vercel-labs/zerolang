@@ -1,6 +1,6 @@
 # Linux CLI Examples
 
-Hand-authored x86-64 Linux static PIE ELF64 executables written directly in instruction-framed hex (`<tool>.hex`). Every byte in each file — both the 176-byte static PIE `W^X` ELF64 header (`PT_LOAD` `PF_R|PF_X` + `PT_GNU_STACK` `PF_R|PF_W`) and all x86-64 instructions — is authored directly without any compiler, assembler, or code generator.
+Hand-authored x86-64 Linux static PIE ELF64 executables written directly in instruction-framed hex (`src/x86_64/<tool>.hex`), each laid out as a `zerolang-manifest-v2` program (`manifest.json`, `intent.md`, `src/<arch>/`, and `tests/`). Every byte in each `.hex` file — both the 176-byte static PIE `W^X` ELF64 header (`PT_LOAD` `PF_R|PF_X` + `PT_GNU_STACK` `PF_R|PF_W`) and all x86-64 instructions — is authored directly without any compiler, assembler, or code generator.
 
 ## Byte counts
 
@@ -36,7 +36,7 @@ The merged `zerolang-eval verify-leaf` verifier checks 128-byte v1 leaves (which
 
 Until a full-program verifier exists, `examples/_harness.ts` checks every example on each test run by:
 
-1. Parsing `<tool>.hex` verbatim with `src/verify/parse-hex.ts` (`parseHexInput`).
+1. Parsing `src/x86_64/<tool>.hex` verbatim with `src/verify/parse-hex.ts` (`parseHexInput`).
 2. Validating the 176-byte static PIE ELF64 header (`ET_DYN`, `EM_X86_64`, `PT_LOAD` `PF_R|PF_X` with no `PF_W`, `PT_GNU_STACK` `PF_R|PF_W`, exact `p_filesz`).
 3. Cross-checking 100% of the code bytes with two independent decoders — GNU `objdump` and LLVM `llvm-mc --disassemble` — requiring exact agreement on instruction count, offsets, lengths, bytes, and normalized mnemonics, and refusing disallowed instructions (`int`, `hlt`, `ud2`, `sysenter`, `rdtsc`, `lock`).
 4. Executing the raw parsed ELF64 image and comparing stdout, stderr, exit codes, and filesystem side effects against GNU coreutils (and util-linux for `rev`).
@@ -44,5 +44,7 @@ Until a full-program verifier exists, `examples/_harness.ts` checks every exampl
 ## Running the suite
 
 ```sh
-node --test examples/*/*.test.ts
+zero catalog validate --dir examples/<tool>
+zero test --scripts --dir examples/<tool>
+node --test examples/*/tests/*.test.ts
 ```

@@ -16,11 +16,9 @@ no linker, and no relocator.
 
 ## Bundle layout and SHA-256 sealing
 
-Every bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and `manifest.json`
+Every v1 bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and `manifest.json`
 at the item level, and places per-architecture code and metadata under an architecture subfolder
-(`x86_64/`, with future architectures such as `aarch64/` and `wasm32/` beside it). Six files are
-required and two are optional (`x86_64/code.hex` and `x86_64/rodata.bin`), all sealed by
-`manifest.json`:
+(`x86_64/`, with `aarch64/` and `wasm32/` beside it). All files are sealed by `manifest.json`:
 
 ```text
 catalog/<domain>/<name>@<version>/
@@ -30,10 +28,25 @@ catalog/<domain>/<name>@<version>/
   manifest.json          per-file SHA-256 digests and overall bundle_digest
   x86_64/
     code.hex             instruction-framed machine-code hex source
-    code.hex             optional instruction-framed hex view (exact byte match)
-    rodata.bin           optional read-only constant bytes
+    rodata.hex           optional read-only constant bytes in hex
     convention.md        registers, clobbers, stack bytes, bounds, side-effect class
     proof-card.md        correctness, size, latency, and throughput records
+```
+
+For `zerolang-manifest-v2` catalog items and whole programs (`kind`: `routine`, `set`, `data`, or
+`program`), the unified layout groups per-architecture sources under `src/<arch>/`, contracts under
+`contracts/`, portable specs under `spec.json` or `specs/`, proof hints under `proof/<arch>/`, and
+declarative or script tests under `tests/` (run with `zero test --scripts --dir <path>`):
+
+```text
+<item-or-program>/
+  manifest.json          zerolang-manifest-v2 (kind, per-file SHA-256 digests, bundle_digest)
+  intent.md              freeform prose intent
+  spec.json              optional portable functional spec (or specs/<name>.spec.json)
+  contracts/<name>.json  verifier ABI and memory contracts
+  src/<arch>/<name>.hex  instruction-framed machine-code hex source (x86_64, aarch64, wasm32)
+  proof/<arch>/          optional per-architecture proof hints (*.proof.json)
+  tests/                 public.json cases and/or *.test.ts, test_*.py scripts
 ```
 
 Versions start at `0.0.0`. Every new version of a routine is a patch bump (`0.0.1`, `0.0.2`). The

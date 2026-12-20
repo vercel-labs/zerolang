@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/whoami",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:fa2d177c96baa5a0359f57ab0dcc3a551ebc8f28f048b1c070620587b2fbd794",
+    "src/x86_64/whoami.hex": "sha256:5952eb4394dc07255a3f96016a7fc5ca1b3ae15cb6f8429db95d763c5456185c",
+    "tests/whoami.test.ts": "sha256:e5a69694319c807ff680279bfa7dc5d466821639e774a999e1ca6d242cd96f45"
+  },
+  "bundle_digest": "sha256:e61f1b55068cd769604ff5cd8b0c00e83906396c07f364cc5a810ea589316ba3"
+}

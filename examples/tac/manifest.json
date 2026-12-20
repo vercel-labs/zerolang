@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/tac",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:9b41bd6c3b79590e045435c5fbb4079c5e6afd9457a2d87090006e046790a1b7",
+    "src/x86_64/tac.hex": "sha256:413b999930f3c7e362ab0d895717366b1556f31ce90a11d42eecc170e902e9b6",
+    "tests/tac.test.ts": "sha256:87041b766d0155484aac4e16d20962564722934f5f66b815bee9799cad3b80e5"
+  },
+  "bundle_digest": "sha256:cb1bee554317f44b2ffb8c1cd99f9fd8e76505d691272cc3e5b9c50a3cb5d928"
+}
