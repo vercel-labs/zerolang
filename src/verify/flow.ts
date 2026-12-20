@@ -286,7 +286,7 @@ export function leafFlow(
 }
 
 /** One line per register, then the frame, the flags, and the regions. */
-export function flowLines(summary: FlowSummary): string[] {
+export function flowLines(summary: FlowSummary, arch: ArchDescriptor = DEFAULT_ARCH): string[] {
   const lines: string[] = [];
   lines.push("len " + summary.length.region + " " + String(summary.length.lo) + ".." + String(summary.length.hi));
   for (const register of summary.registers) {
@@ -306,7 +306,7 @@ export function flowLines(summary: FlowSummary): string[] {
     lines.push("callee-saved " + summary.saved.join(" ") + " unchanged");
   }
   const frame = summary.frame;
-  let frameText = "rsp entry-" + String(frame.rsp_offset) + ", frame " + String(frame.frame_bytes) + " bytes";
+  let frameText = arch.stackReg + " entry-" + String(frame.rsp_offset) + ", frame " + String(frame.frame_bytes) + " bytes";
   if (frame.pushes > 0) {
     frameText += ", " + String(frame.pushes) + (frame.pushes === 1 ? " push" : " pushes");
   }
