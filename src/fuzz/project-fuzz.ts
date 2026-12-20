@@ -431,10 +431,18 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     });
   }
   const catList = catalogRangesFor(project.file.ranges);
+  if (catList.ok === false) {
+    return {
+      kind: "refusal",
+      code: catList.code,
+      detail: catList.message,
+      status: 1,
+    };
+  }
   const arch = archById(project.file.target) ?? DEFAULT_ARCH;
   const elfCheck = verifyElf(project.app, {
     ranges: authored,
-    catalog: catList.ok ? catList.list : [],
+    catalog: catList.list,
     layout: "envelope",
     arch,
   });

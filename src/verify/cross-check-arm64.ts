@@ -92,6 +92,28 @@ function oracleArm64Registers(mnemonic: string, operands: string): Arm64RegToken
     if (x30 !== undefined) out.push(x30);
     return out;
   }
+  if (
+    mnemonic === "paciasp" ||
+    mnemonic === "autiasp" ||
+    mnemonic === "pacibsp" ||
+    mnemonic === "autibsp" ||
+    mnemonic === "retaa" ||
+    mnemonic === "retab"
+  ) {
+    const x30 = REG_TOKENS.get("x30");
+    const sp = REG_TOKENS.get("sp");
+    if (x30 !== undefined) out.push(x30);
+    if (sp !== undefined) out.push(sp);
+    return out;
+  }
+  if (mnemonic === "xpaclri") {
+    const x30 = REG_TOKENS.get("x30");
+    if (x30 !== undefined) out.push(x30);
+    return out;
+  }
+  if (mnemonic === "bti") {
+    return out;
+  }
   // Strip `.16b`, `.4s`, `.d[1]` lane suffixes after vector register names so `v0.16b`
   // yields `v0` without misreading arrangement suffixes as register names.
   let pos = 0;
@@ -135,12 +157,14 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   const hasVec = regs.some(isVectorToken);
   const isVecTarget = firstReg !== null && isVectorToken(firstReg);
 
-  // Branches, calls, returns, syscalls, nops, hints, barriers, sysregs, PC-relative.
+  // Branches, calls, returns, syscalls, nops, hints, BTI/PAC, barriers, sysregs, PC-relative.
   if (m === "b") return "jmp";
   if (m === "bl") return "call";
-  if (m === "ret") return "ret";
+  if (m === "ret" || m === "retaa" || m === "retab") return "ret";
   if (m === "nop") return "nop";
   if (m === "yield") return "hint";
+  if (m === "bti") return "bti";
+  if (m === "paciasp" || m === "autiasp" || m === "pacibsp" || m === "autibsp" || m === "xpaclri") return "pac";
   if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
   if (m === "mrs") return "sysreg";
   if (m === "svc") return "syscall";

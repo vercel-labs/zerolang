@@ -109,12 +109,16 @@ export function buildRender3dElf(repoRoot: string): {
     } else {
       assert.equal(v.ok, true, `${p.dir}: ${v.code} ${v.message}`);
     }
-    const code = readFileSync(join(abs, "x86_64", "code.bin"));
-    elf.set(code, 0x1000 + (p.va - 0x401000));
-    catalogBytes += code.length;
+    const codeParsed = parseHexInput(readFileSync(join(abs, "x86_64", "code.hex"), "utf8"));
+    assert.equal(codeParsed.ok, true, `${p.dir}: bad code.hex`);
+    if (!codeParsed.ok) throw new Error(`${p.dir}: bad code.hex`);
+    elf.set(codeParsed.bytes, 0x1000 + (p.va - 0x401000));
+    catalogBytes += codeParsed.bytes.length;
     if (p.roVa !== undefined) {
-      const ro = readFileSync(join(abs, "x86_64", "rodata.bin"));
-      elf.set(ro, 0x2000 + (p.roVa - 0x402000));
+      const roParsed = parseHexInput(readFileSync(join(abs, "x86_64", "rodata.hex"), "utf8"));
+      assert.equal(roParsed.ok, true, `${p.dir}: bad rodata.hex`);
+      if (!roParsed.ok) throw new Error(`${p.dir}: bad rodata.hex`);
+      elf.set(roParsed.bytes, 0x2000 + (p.roVa - 0x402000));
     }
   }
 

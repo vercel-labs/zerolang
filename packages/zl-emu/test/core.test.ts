@@ -26,6 +26,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import { parseHexInput } from "../../../src/verify/parse-hex.ts";
 import {
   ZlEmu,
   fromHex,
@@ -897,13 +898,15 @@ function spawnWorker(emu: ZlEmu, data: CaseData, label: string): void {
   }
 }
 
-/* The canonical instruction bytes for each bundle, read from the repository. */
+/* The canonical instruction bytes for each bundle, decoded from x86_64/code.hex. */
 const codeCache = new Map<string, Uint8Array>();
 
 function routineCode(id: string): Uint8Array {
   const cached: Uint8Array | undefined = codeCache.get(id);
   if (cached !== undefined) return cached;
-  const bytes: Uint8Array = new Uint8Array(readFileSync(join(ROOT, "catalog", `${id}@0.0.0`, "x86_64", "code.bin")));
+  const parsed = parseHexInput(readFileSync(join(ROOT, "catalog", `${id}@0.0.0`, "x86_64", "code.hex"), "utf8"));
+  if (parsed.ok === false) throw new Error(`bad code.hex for ${id}: ${parsed.error.message}`);
+  const bytes: Uint8Array = new Uint8Array(parsed.bytes);
   codeCache.set(id, bytes);
   return bytes;
 }

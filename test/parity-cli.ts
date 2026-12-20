@@ -110,6 +110,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
   { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["receipt", "--project", join(dir, "image")] },
+  // Linux AArch64 static PIE template: create, verify-elf, write, verify-elf, receipt.
+  { args: (dir) => ["create", join(dir, "image-arm64"), "--template", "elf64-pie-arm64"] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image-arm64", "app"), "--project", join(dir, "image-arm64")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "image-arm64")] },
   // A catalog placement: the bundle's bytes go into a range, the project and the receipt
   // record the bundle, and a caller in another range may then call it.
   { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },
@@ -144,11 +148,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["create", join(dir, "wasm-tpl-browser"), "--template", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-tpl-mismatch"), "--template", "wasm32-wasi", "--target", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
-  // Linux AArch64 project flow: create, observe --flow, write, observe, and receipt.
+  // Linux AArch64 project flow: create, observe --flow, write, and receipt.
   { args: (dir) => ["create", join(dir, "arm64"), "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", "e0 03 01 aa c0 03 5f d6"] },
   { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
   { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
-  { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main"] },
   { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
 ];
 

@@ -21,8 +21,10 @@ import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
   decodeWasmModule,
+  externRefVal,
   f32BitsVal,
   f64BitsVal,
+  funcRefVal,
   i32Val,
   i64Val,
   instantiateModule,
@@ -302,6 +304,12 @@ function buildFuzzArgs(ft: WasmFuncType, input: readonly number[], hasMemory: bo
         ),
       );
       cursor += 16;
+    } else if (pt === "externref") {
+      const handle = readU32Padded(input, cursor);
+      out.push(handle === 0 ? externRefVal(null) : externRefVal(handle));
+      cursor += 4;
+    } else if (pt === "funcref") {
+      out.push(funcRefVal(null));
     } else {
       out.push(i32Val(0));
     }

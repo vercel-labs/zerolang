@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { guestBinaryExists } from "../src/host/guest-exec.ts";
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, runCli as runZero } from "./harness.ts";
+import { ROOT, readHexFile, runCli as runZero } from "./harness.ts";
 
 /** A starter leaf the verifier accepts: clear rax and return. */
 const STARTER = "31 c0 c3";
@@ -95,7 +95,7 @@ test("place pins a bundle into a range and records it in the project and the rec
 
   // The image's own bytes are the bundle's, padded with 0xCC to the capacity.
   const app = readFileSync(join(dir, "app"));
-  const code = readFileSync(join(ROOT, "catalog", "core", "memchr@0.0.0", "x86_64", "code.bin"));
+  const code = readHexFile(join(ROOT, "catalog", "core", "memchr@0.0.0", "x86_64", "code.hex"));
   assert.deepEqual(app.subarray(4224, 4224 + code.length), code);
   for (let i = 4224 + code.length; i < 4352; i++) {
     assert.equal(app[i], 0xcc, "the rest of the slot is trap padding");

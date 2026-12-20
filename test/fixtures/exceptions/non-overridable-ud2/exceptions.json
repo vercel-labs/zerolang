@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 1,
+  "exceptions": [
+    {
+      "id": "try-waive-ud2",
+      "range_id": "r0",
+      "offset": 0,
+      "length": 2,
+      "bytes_sha256": "sha256:54468dbf4fa476a33fda462613e3906e78c91c71147953fd83a2a92b2fcc2e32",
+      "kind": "opcode-ext",
+      "invariant": "Attempt to waive banned ud2",
+      "mitigation": "None",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

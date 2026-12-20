@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-project-v1",
+  "target": "linux-x86_64",
+  "abi": "zerolang-leaf-v1",
+  "ranges": [
+    {
+      "range_id": "r0",
+      "file_offset": 0,
+      "capacity": 4,
+      "used_length": 4,
+      "allowed_edges": []
+    }
+  ]
+}

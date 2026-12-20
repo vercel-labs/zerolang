@@ -1,0 +1,18 @@
+{
+  "with_source": true,
+  "verify": {
+    "status": 0,
+    "ok": true,
+    "code": "verified",
+    "waived_by": "unchecked-first-byte",
+    "waivers": [
+      "unchecked-first-byte"
+    ]
+  },
+  "audit": {
+    "status": 0,
+    "ok": true,
+    "code": "audited",
+    "total_exceptions": 1
+  }
+}

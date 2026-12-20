@@ -10,6 +10,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { parseHexInput } from "../verify/parse-hex.ts";
+
 import {
   DEFAULT_ARCH,
   archById,
@@ -30,7 +32,7 @@ import { verifyCatalogBundle } from "./verify.ts";
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
 const LEAF_INPUT_REGION = "buf";
 
-export type PlacementProblem = { ok: false; code: string; message: string };
+export type PlacementProblem = { ok: false; code: string; message: string; offset?: number | null };
 
 export type CatalogBundle = {
   ok: true;
@@ -67,20 +69,18 @@ function readBytes(path: string): number[] | null {
 }
 
 /**
- * Reads one bundle directory. With `verify`, the bytes are also put through the bundle
- * verifier, which is what a placement does once; a later command only checks the pin, so
- * it passes `false` and the bundle is re-digested without being re-analyzed.
+ * Reads one bundle directory, validates its manifest and digests, and statically verifies
+ * its bytes against its contract. When `runCases` is true, the bundle's public cases also
+ * run in the isolated guest.
  */
-function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementProblem {
+function readBundleDir(dir: string, runCases: boolean): CatalogBundle | PlacementProblem {
   const validated = validateBundleDir(dir);
   if (validated.ok === false) {
     return { ok: false, code: validated.code, message: validated.message };
   }
-  if (verify) {
-    const verified = verifyCatalogBundle(dir);
-    if (verified.ok === false) {
-      return { ok: false, code: verified.code, message: verified.message };
-    }
+  const verified = verifyCatalogBundle(dir, runCases);
+  if (verified.ok === false) {
+    return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
   }
   const contractText = readFileSync(join(dir, "contract.json"), "utf8");
   const parsed = parseJson(contractText);
@@ -95,9 +95,28 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
   }
   const contract = checked.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const bytes = readBytes(join(dir, arch.codeBinFile));
-  if (bytes === null) {
-    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeBinFile} cannot be read` };
+  let hexText: string;
+  try {
+    hexText = readFileSync(join(dir, arch.codeHexFile), "utf8");
+  } catch {
+    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeHexFile} cannot be read` };
+  }
+  const parsedHex = parseHexInput(hexText);
+  if (parsedHex.ok === false) {
+    return { ok: false, code: "bad-hex", message: `${dir}/${arch.codeHexFile} parse failed: ${parsedHex.error.message}` };
+  }
+  const bytes: number[] = parsedHex.bytes;
+  const legacyBinPath = join(dir, arch.codeBinFile);
+  if (existsSync(legacyBinPath)) {
+    const legacyBin = readBytes(legacyBinPath);
+    if (legacyBin === null || legacyBin.length !== bytes.length) {
+      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile}` };
+    }
+    for (let i = 0; i < bytes.length; i++) {
+      if (legacyBin[i] !== bytes[i]) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}` };
+      }
+    }
   }
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };
@@ -171,7 +190,7 @@ export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
     if (contractText.indexOf("audited_syscall_primitive") < 0) {
       continue;
     }
-    const bundle = readBundleDir(dir, true);
+    const bundle = readBundleDir(dir, false);
     if (bundle.ok === false) {
       continue;
     }
@@ -195,12 +214,12 @@ export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
   return map;
 }
 
-/** The bundle a `--bundle` directory names, validated and statically verified. */
+/** The bundle a `--bundle` directory names, validated, statically verified, and tested against public cases. */
 export function readBundle(dir: string): CatalogBundle | PlacementProblem {
   return readBundleDir(dir, true);
 }
 
-/** The bundle a placement record names, re-digested, or a refusal when it is not there. */
+/** The bundle a placement record names, re-digested and statically verified, or a refusal. */
 export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementProblem {
   const dir = join(catalogRoot(), record.id + "@" + record.version);
   if (existsSync(join(dir, "manifest.json")) === false) {

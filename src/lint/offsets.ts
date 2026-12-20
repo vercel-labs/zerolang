@@ -157,14 +157,36 @@ function readTarget(token: string): Target | null {
  * Every target the comment names after its mnemonic: the first word there, and a
  * written `(-> 0014)`. Anything else in the comment is the author's own text.
  */
-function targetsOf(comment: string): { written: string; target: Target }[] {
+function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
   const words = tokensOf(comment);
-  if (words.length > 1) {
-    const written = chop(words[1] as string);
-    const target = readTarget(written);
+  let primaryWritten = "";
+  if (arch.id === "linux-aarch64" && words.length > 0) {
+    const m = (words[0] as string).toLowerCase();
+    if (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") {
+      const wantIdx = m === "tbz" || m === "tbnz" ? 2 : 1;
+      const opStart = comment.indexOf(words[0] as string) + (words[0] as string).length;
+      const semi = comment.indexOf(";", opStart);
+      const opText = (semi >= 0 ? comment.slice(opStart, semi) : comment.slice(opStart)).trim();
+      const parts = opText.split(",");
+      if (parts.length > wantIdx) {
+        const subTokens = tokensOf((parts[wantIdx] as string).trim());
+        if (subTokens.length > 0) {
+          primaryWritten = chop(subTokens[0] as string);
+        }
+      } else if (words.length > wantIdx + 1) {
+        primaryWritten = chop(words[wantIdx + 1] as string);
+      }
+    } else if (words.length > 1) {
+      primaryWritten = chop(words[1] as string);
+    }
+  } else if (words.length > 1) {
+    primaryWritten = chop(words[1] as string);
+  }
+  if (primaryWritten !== "") {
+    const target = readTarget(primaryWritten);
     if (target !== null) {
-      out.push({ written, target });
+      out.push({ written: primaryWritten, target });
     }
   }
   const open = comment.indexOf("(");
@@ -175,7 +197,7 @@ function targetsOf(comment: string): { written: string; target: Target }[] {
       written = written.slice(2).trim();
     }
     const target = readTarget(written);
-    if (target !== null && written !== (words[1] ?? "")) {
+    if (target !== null && written !== primaryWritten) {
       out.push({ written, target });
     }
   }
@@ -352,9 +374,11 @@ export function checkOffsets(
     if (kind === "") {
       continue;
     }
-    const next = origin + record.startByte + read.length;
+    const next = arch.id === "linux-aarch64"
+      ? origin + record.startByte
+      : origin + record.startByte + read.length;
     const actual = next + read.disp;
-    for (const { written, target } of targetsOf(record.comment)) {
+    for (const { written, target } of targetsOf(record.comment, arch)) {
       targetsChecked += 1;
       claims.push({
         line: record,

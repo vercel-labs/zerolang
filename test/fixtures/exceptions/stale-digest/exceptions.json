@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 1,
+  "exceptions": [
+    {
+      "id": "stale-site",
+      "range_id": "r0",
+      "offset": 0,
+      "length": 3,
+      "bytes_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "mem-bounds",
+      "invariant": "Digest does not match live image bytes",
+      "mitigation": "Re-review after edit",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

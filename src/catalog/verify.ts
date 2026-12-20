@@ -2161,7 +2161,7 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
-export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
+export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
     return fail(validated.code, validated.message, validated.id, validated.version);
@@ -2177,30 +2177,31 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   }
   const contract = contractRes.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const binBuf = readFileSync(join(dirPath, arch.codeBinFile));
-  const bytes: number[] = [];
-  for (let i = 0; i < binBuf.length; i++) {
-    bytes.push(binBuf[i] as number);
-  }
-
-  // If the hex view is present, verify exact byte parity with the binary file.
   const hexPath = join(dirPath, arch.codeHexFile);
-  if (existsSync(hexPath)) {
-    const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
-    if (parsedHex.ok === false) {
-      return fail("bad-hex", `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
-    }
-    if (parsedHex.bytes.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", `${arch.codeHexFile} length disagrees with ${arch.codeBinFile}`, contract.id, contract.version);
+  if (!existsSync(hexPath)) {
+    return fail("contract-violation", `${arch.codeHexFile} is missing`, contract.id, contract.version);
+  }
+  const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
+  if (parsedHex.ok === false) {
+    return fail("bad-hex", `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+  }
+  const bytes: number[] = parsedHex.bytes;
+
+  // Legacy bundles that still carry code.bin must match decoded code.hex byte-for-byte.
+  const binPath = join(dirPath, arch.codeBinFile);
+  if (existsSync(binPath)) {
+    const binBuf = readFileSync(binPath);
+    if (binBuf.length !== bytes.length) {
+      return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${arch.codeHexFile}`, contract.id, contract.version);
     }
     for (let i = 0; i < bytes.length; i++) {
-      if (parsedHex.bytes[i] !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `${arch.codeHexFile} disagrees with ${arch.codeBinFile} at byte ${String(i)}`, contract.id, contract.version);
+      if ((binBuf[i] as number) !== bytes[i]) {
+        return fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}`, contract.id, contract.version);
       }
     }
   }
 
-  return verifyContractBytes(contract, bytes, dirPath);
+  return verifyContractBytes(contract, bytes, runCases ? dirPath : null);
 }
 
 /**

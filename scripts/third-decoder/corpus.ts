@@ -24,6 +24,7 @@ import { join, relative } from "node:path";
 
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../../src/verify/index.ts";
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
 import { ROOT, oracleBinary } from "./oracle.ts";
 import { checkCases } from "./check.ts";
 import type { Disagreement } from "./compare.ts";
@@ -141,15 +142,14 @@ function catalogLeaves(): Leaf[] {
   if (existsSync(dir) === false) {
     return found;
   }
-  // Bundles are grouped by area: catalog/<area>/<name>@<version>/x86_64/code.bin.
+  // Bundles are grouped by area: catalog/<area>/<name>@<version>/x86_64/code.hex.
   walk(dir, (path) => {
-    if (path.replace(/\\/g, "/").endsWith("/x86_64/code.bin") === false) {
+    if (path.replace(/\\/g, "/").endsWith("/x86_64/code.hex") === false) {
       return;
     }
-    const bytes: number[] = [];
-    for (const byte of readFileSync(path)) {
-      bytes.push(byte);
-    }
+    const parsed = parseHexInput(readFileSync(path, "utf8"));
+    if (parsed.ok === false) return;
+    const bytes = parsed.bytes;
     found.push({ source: path, line: 1, hex: bytes.map((b) => b.toString(16).padStart(2, "0")).join(" "), bytes });
   });
   return found.sort((left, right) => (left.source < right.source ? -1 : left.source > right.source ? 1 : 0));

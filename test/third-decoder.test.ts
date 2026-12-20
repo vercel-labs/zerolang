@@ -19,6 +19,7 @@ import { checkCases } from "../scripts/third-decoder/check.ts";
 import { compareAgainstOutside, outsideRejected } from "../scripts/third-decoder/compare.ts";
 import { collectLeaves, testLeavesIn } from "../scripts/third-decoder/corpus.ts";
 import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
+import { readHexFile } from "./harness.ts";
 import { disassemble, oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
@@ -514,7 +515,7 @@ test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable 
 });
 
 test("a catalog bundle longer than 256 bytes is decoded whole", { skip: unavailable }, () => {
-  const bytes = Array.from(readFileSync(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64/code.bin")));
+  const bytes = Array.from(readHexFile(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64/code.hex")));
   assert.equal(bytes.length > 256, true);
 
   const ours = decodeLeaf(bytes);
