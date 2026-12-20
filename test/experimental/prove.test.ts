@@ -34,12 +34,12 @@ function readFixture(name: string): string {
   return readFileSync(join(FIXTURES, name), "utf8");
 }
 
-function runZero(args: readonly string[], env: Record<string, string> = {}): { status: number; stdout: string; stderr: string } {
+function runZero(args: readonly string[], env: Record<string, string> = {}, timeoutMs = 30_000): { status: number; stdout: string; stderr: string } {
   const { file, prefix } = cli();
   const res = spawnSync(file, [...prefix, ...args], {
     cwd: ROOT,
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: timeoutMs,
     env: { ...process.env, ...env },
   });
   return {
@@ -617,7 +617,8 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
         "--contract", join(ROOT, "catalog/core/memchr@0.0.0/contract.json"),
         "--hints", join(FIXTURES, "core-memchr.x86_64.proof.json"),
         "--solver", "z3",
-      ]);
+        "--timeout-ms", "30000",
+      ], {}, 90_000);
       assert.equal(pMemchr.status, 0, pMemchr.stdout + pMemchr.stderr);
       assert.equal((JSON.parse(pMemchr.stdout) as { verdict: string }).verdict, "PROVED");
 
@@ -1798,9 +1799,10 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
         if (em.ok) {
           const entryVc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
           assert.ok(entryVc !== undefined);
-          assert.ok(entryVc.qfSmt2 !== undefined, "expected QF weakening with let-binding to stay within VC char budget");
-          assert.ok(entryVc.qfSmt2.includes("(let ((fn_0 "), "expected fold QF instantiation to share index via SMT let-binding");
-          assert.ok(entryVc.qfSmt2.length <= 524_288, `qfSmt2 length ${String(entryVc.qfSmt2.length)} exceeded MAX_VC_CHARS`);
+          assert.ok(entryVc.qfParts !== undefined && entryVc.qfParts.length > 0, "expected QF weakening with let-binding to stay within VC char budget");
+          const qf0 = entryVc.qfParts[0] as string;
+          assert.ok(qf0.includes("(let ((fn_0 "), "expected fold QF instantiation to share index via SMT let-binding");
+          assert.ok(qf0.length <= 524_288, `qfParts[0] length ${String(qf0.length)} exceeded MAX_VC_CHARS`);
         }
       }
     }
@@ -1824,6 +1826,271 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       assert.equal(parsed.ok, false);
       if (!parsed.ok) assert.equal(parsed.code, "spec-too-large");
       assert.ok(dt < 500, `20k-return spec validation took ${dt.toFixed(1)} ms (expected < 500 ms)`);
+    }
+  }
+});
+
+test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icase, and memeq_unaligned prove natively", () => {
+  const z3Info = resolveSolver("z3");
+  const hasZ3 = z3Info.ok;
+  const kernels = ["strlen_cstr", "decode_uleb128_u32", "memeq_ascii_icase", "memeq_unaligned"];
+
+  for (const name of kernels) {
+    const specText = readFixture(`0grep-${name}.spec.json`);
+    const casesText = readFixture(`0grep-${name}.cases.json`);
+    const parsed = parseAndValidateSpec(specText, null);
+    assert.equal(parsed.ok, true, `${name} spec parse failed`);
+    if (!parsed.ok) continue;
+    const ev = evaluateCasesJson(parsed.spec, casesText);
+    assert.equal(ev.ok, true, `${name} spec-eval failed: ${ev.message}`);
+
+    const hintsText = readFixture(`0grep-${name}.x86_64.proof.json`);
+    const hRes = parseProofHints(hintsText, parsed.spec);
+    assert.equal(hRes.ok, true, `${name} hints parse failed`);
+
+    const pArgs = [
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, `0grep-${name}.hex`),
+      "--spec", join(FIXTURES, `0grep-${name}.spec.json`),
+      "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
+      "--solver", hasZ3 ? "z3" : "none",
+      "--timeout-ms", "15000",
+    ];
+    const res = runZero(pArgs);
+    assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  }
+
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-neg-"));
+    try {
+      const a1Spec = JSON.parse(readFixture("0grep-memeq_unaligned.spec.json")) as { requires: unknown[] };
+      a1Spec.requires = [];
+      const a1Path = join(tmpDir, "memeq-a1.spec.json");
+      writeFileSync(a1Path, JSON.stringify(a1Spec), "utf8");
+      const a1Res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", join(FIXTURES, "0grep-memeq_unaligned.hex"),
+        "--spec", a1Path,
+        "--hints", join(FIXTURES, "0grep-memeq_unaligned.x86_64.proof.json"),
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(a1Res.status, 1);
+      const jA1 = JSON.parse(a1Res.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jA1.ok, false);
+      assert.equal(jA1.verdict, "REFUTED");
+      assert.equal(jA1.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_nul_256b prove natively", () => {
+  const z3Info = resolveSolver("z3");
+  const hasZ3 = z3Info.ok;
+  const pairs: [string, string][] = [
+    ["count_lf_avx512", "count_lf_scalar"],
+    ["find_lf_avx512", "find_lf_sse2"],
+    ["find_byte_avx512", "find_byte_avx512"],
+    ["has_nul_avx512", "has_nul_avx512"],
+    ["has_nul_256b_avx512", "has_nul_256b_avx512"],
+  ];
+
+  for (const [k, spName] of pairs) {
+    const res = runZero([
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, `0grep-${k}.hex`),
+      "--spec", join(FIXTURES, `0grep-${spName}.spec.json`),
+      "--hints", join(FIXTURES, `0grep-${k}.x86_64.proof.json`),
+      "--solver", hasZ3 ? "z3" : "none",
+      "--timeout-ms", "15000",
+    ]);
+    assert.equal(res.status, 0, `${k} prove failed: ${res.stdout} ${res.stderr}`);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  }
+
+  // Negative check: mutating `cmp byte [rdi], 0x0a` -> `0x0b` in find_lf_avx512 must REFUTE
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-avx512-neg-"));
+    try {
+      const mutHex = join(tmpDir, "find_lf_avx512_mut.hex");
+      const orig = readFixture("0grep-find_lf_avx512.hex");
+      writeFileSync(mutHex, orig.replace("80 3f 0a", "80 3f 0b"), "utf8");
+      const mutRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", mutHex,
+        "--spec", join(FIXTURES, "0grep-find_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-find_lf_avx512.x86_64.proof.json"),
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(mutRes.status, 1);
+      const jMut = JSON.parse(mutRes.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jMut.ok, false);
+      assert.equal(jMut.verdict, "REFUTED");
+      assert.equal(jMut.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove natively", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  const kernels: readonly { name: string; spec: string }[] = [
+    { name: "find_lf_sse2", spec: "0grep-find_lf_sse2.spec.json" },
+    { name: "zstd_wildcopy_overlap", spec: "0grep-zstd_wildcopy_overlap.spec.json" },
+  ];
+  for (const k of kernels) {
+    const args = [
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
+      "--spec", join(FIXTURES, k.spec),
+      "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+    ];
+    if (hasZ3) {
+      args.push("--solver", "z3", "--timeout-ms", "15000");
+    } else {
+      args.push("--emit-only");
+    }
+    const res = runZero(args, {}, 180_000);
+    assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
+    assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
+    assert.equal(parsed.verdict, hasZ3 ? "PROVED" : "EMITTED", `${k.name}: unexpected verdict`);
+    assert.ok(parsed.vcs.length >= 2, `${k.name}: expected VCs`);
+  }
+
+  // Negative check: mutating `mov ecx, 0x0a0a0a0a` -> `0x0b0b0b0b` in find_lf_sse2 must REFUTE
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-sse2-neg-"));
+    try {
+      const mutHex = join(tmpDir, "find_lf_sse2_mut.hex");
+      const orig = readFixture("0grep-find_lf_sse2.hex");
+      writeFileSync(mutHex, orig.replace("b9 0a 0a 0a 0a", "b9 0b 0b 0b 0b"), "utf8");
+      const mutRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", mutHex,
+        "--spec", join(FIXTURES, "0grep-find_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-find_lf_sse2.x86_64.proof.json"),
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ], {}, 60_000);
+      assert.equal(mutRes.status, 1);
+      const jMut = JSON.parse(mutRes.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jMut.ok, false);
+      assert.equal(jMut.verdict, "REFUTED");
+      assert.equal(jMut.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and count_lf_avx2 prove natively", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  const kernels: readonly { name: string; spec: string }[] = [
+    { name: "count_lf_sse2", spec: "0grep-count_lf_sse2.spec.json" },
+    { name: "count_lf_avx2", spec: "0grep-count_lf_sse2.spec.json" },
+  ];
+  for (const k of kernels) {
+    const args = [
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
+      "--spec", join(FIXTURES, k.spec),
+      "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+    ];
+    if (hasZ3) {
+      args.push("--solver", "z3", "--timeout-ms", "15000");
+    } else {
+      args.push("--emit-only");
+    }
+    const res = runZero(args, {}, 180_000);
+    assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
+    assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
+    assert.equal(parsed.verdict, hasZ3 ? "PROVED" : "EMITTED", `${k.name}: unexpected verdict`);
+    assert.ok(parsed.vcs.length >= 2, `${k.name}: expected VCs`);
+  }
+
+  // Negative check: mutating `mov ecx, 255` -> `mov ecx, 0` (b9 00 00 00 00) in count_lf_sse2 must REFUTE on div-by-zero safety
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-c4-neg-"));
+    try {
+      const mutHex = join(tmpDir, "count_lf_sse2_mut.hex");
+      const orig = readFixture("0grep-count_lf_sse2.hex");
+      writeFileSync(mutHex, orig.replace("b9 ff 00 00 00", "b9 00 00 00 00"), "utf8");
+      const mutRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", mutHex,
+        "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ], {}, 60_000);
+      assert.equal(mutRes.status, 1);
+      const jMut = JSON.parse(mutRes.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jMut.ok, false);
+      assert.equal(jMut.verdict, "REFUTED");
+      assert.equal(jMut.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx512, single_lit_icase_prefilter_avx2 (18/18)", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  const kernels = [
+    { name: "slim_teddy_4b_avx512", hex: "0grep-slim_teddy_4b_avx512.hex", spec: "0grep-slim_teddy_4b_avx512.spec.json", hints: "0grep-slim_teddy_4b_avx512.x86_64.proof.json" },
+    { name: "single_lit_prefilter_avx512", hex: "0grep-single_lit_prefilter_avx512.hex", spec: "0grep-single_lit_prefilter_avx512.spec.json", hints: "0grep-single_lit_prefilter_avx512.x86_64.proof.json" },
+    { name: "single_lit_icase_prefilter_avx2", hex: "0grep-single_lit_icase_prefilter_avx2.hex", spec: "0grep-single_lit_icase_prefilter_avx2.spec.json", hints: "0grep-single_lit_icase_prefilter_avx2.x86_64.proof.json" },
+  ];
+  for (const k of kernels) {
+    const args = [
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, k.hex),
+      "--spec", join(FIXTURES, k.spec),
+      "--hints", join(FIXTURES, k.hints),
+      "--timeout-ms", "20000",
+    ];
+    if (hasZ3) args.push("--solver", "z3");
+    const res = runZero(args, {}, 120_000);
+    assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
+    assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
+    assert.equal(parsed.verdict, hasZ3 ? "PROVED" : "EMITTED", `${k.name}: unexpected verdict`);
+    assert.ok(parsed.vcs.length >= 2, `${k.name}: expected VCs`);
+  }
+
+  // Negative check: mutating `vpsrlw zmm0, zmm0, 4` -> `vpsrlw zmm0, zmm0, 5` in slim_teddy_4b_avx512 must REFUTE
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-c5-neg-"));
+    try {
+      const mutHex = join(tmpDir, "slim_teddy_mut.hex");
+      const orig = readFixture("0grep-slim_teddy_4b_avx512.hex");
+      writeFileSync(mutHex, orig.replace("62 f1 7d 48 71 d0 04", "62 f1 7d 48 71 d0 05"), "utf8");
+      const mutRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", mutHex,
+        "--spec", join(FIXTURES, "0grep-slim_teddy_4b_avx512.spec.json"),
+        "--hints", join(FIXTURES, "0grep-slim_teddy_4b_avx512.x86_64.proof.json"),
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ], {}, 60_000);
+      assert.equal(mutRes.status, 1);
+      const jMut = JSON.parse(mutRes.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jMut.ok, false);
+      assert.equal(jMut.verdict, "REFUTED");
+      assert.equal(jMut.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   }
 });

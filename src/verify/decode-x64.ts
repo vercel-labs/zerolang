@@ -2069,6 +2069,7 @@ function decodeTwoByte(
     const writes =
       op0.mod === 3 ? [normalizeReg(regName(op0.rm, 8, pfx.rexPresent))] : [];
     return readableInsn(offset, cur, "setcc", {
+      condition: CONDITIONS[op2 & 0xf] as string,
       dstReg: op0.mod === 3 ? regName(op0.rm, 8, pfx.rexPresent) : null,
       writesRegs: writes,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
