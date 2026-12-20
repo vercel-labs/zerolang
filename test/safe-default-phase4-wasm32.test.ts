@@ -398,3 +398,251 @@ test("wasm32 call_indirect: signature interning, single-pass table preprocessing
   assert.equal(res3.ok, false);
   assert.equal(res3.code, "wasm-verify-budget");
 });
+
+const I64 = 0x7e;
+
+function encodeStr(s: string): number[] {
+  const bytes = Array.from(Buffer.from(s, "utf8"));
+  return [...uleb(bytes.length), ...bytes];
+}
+
+function sleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n | 0;
+  let more = true;
+  while (more) {
+    let b = v & 0x7f;
+    v >>= 7;
+    const signBit = (b & 0x40) !== 0;
+    if ((v === 0 && !signBit) || (v === -1 && signBit)) {
+      more = false;
+    } else {
+      b |= 0x80;
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+function buildWasiSubRegionModule(opts: {
+  importName: string;
+  importParams: number[];
+  importResults: number[];
+  bodyInsns: number[];
+  indirect?: boolean;
+}): number[] {
+  // Type 0: import signature; Type 1: () -> ()
+  const typeSec = section(
+    1,
+    vec([encodeFuncType(opts.importParams, opts.importResults), encodeFuncType([], [])]),
+  );
+  const importSec = section(
+    2,
+    vec([[...encodeStr("wasi_snapshot_preview1"), ...encodeStr(opts.importName), 0x00, 0x00]]),
+  );
+  const funcSec = section(3, [0x01, 0x01]);
+  const memSec = section(5, vec([[0x01, 0x01, 0x01]]));
+  const exportSec = section(7, vec([[...encodeStr("run"), 0x00, 0x01]]));
+  const codeSec = section(10, vec([encodeCodeBody([], opts.bodyInsns)]));
+  const sections: number[][] = [typeSec, importSec, funcSec];
+  if (opts.indirect) {
+    // Immutable local funcref table [min=1, max=1] holding imported func 0
+    sections.push(section(4, vec([[0x70, 0x01, 0x01, 0x01]])));
+  }
+  sections.push(memSec, exportSec);
+  if (opts.indirect) {
+    sections.push(section(9, vec([[0x00, 0x41, 0x00, 0x0b, 0x01, 0x00]])));
+  }
+  sections.push(codeSec);
+  return buildModule(sections);
+}
+
+test("wasm32 sub-regions: models WASI import memory reads and writes and refuses read-only, undeclared, straddling, or indirect accesses", () => {
+  const splitRegions: WasmMemorySubRegion[] = [
+    { name: "rodata", base: 0, size: 1024, access: "read" },
+    { name: "scratch", base: 1024, size: 1024, access: "read_write" },
+  ];
+  const fullRwRegion: WasmMemorySubRegion[] = [
+    { name: "all", base: 0, size: 65536, access: "read_write" },
+  ];
+
+  // 1. random_get(buf, buf_len) -> i32
+  // Positive: writable scratch [1024, 1040)
+  const randGood = buildWasiSubRegionModule({
+    importName: "random_get",
+    importParams: [I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, ...sleb(1024), 0x41, ...sleb(16), 0x10, 0x00, 0x1a],
+  });
+  const resRandGood = verifyWasmModuleLeaf(randGood, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resRandGood.ok, true, `random_get in scratch must verify: ${resRandGood.code} ${resRandGood.message}`);
+
+  // Negative: random_get into read-only rodata [0, 16)
+  const randRo = buildWasiSubRegionModule({
+    importName: "random_get",
+    importParams: [I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, ...sleb(0), 0x41, ...sleb(16), 0x10, 0x00, 0x1a],
+  });
+  const resRandRo = verifyWasmModuleLeaf(randRo, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resRandRo.ok, false);
+  assert.equal(resRandRo.code, "memory-region-violation");
+
+  // Negative: random_get into undeclared gap [2048, 2064)
+  const randGap = buildWasiSubRegionModule({
+    importName: "random_get",
+    importParams: [I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, ...sleb(2048), 0x41, ...sleb(16), 0x10, 0x00, 0x1a],
+  });
+  const resRandGap = verifyWasmModuleLeaf(randGap, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resRandGap.ok, false);
+  assert.equal(resRandGap.code, "memory-region-violation");
+
+  // Negative: random_get via call_indirect into read-only rodata [0, 16)
+  const randIndirectRo = buildWasiSubRegionModule({
+    importName: "random_get",
+    importParams: [I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, ...sleb(0), 0x41, ...sleb(16), 0x41, 0x00, 0x11, 0x00, 0x00, 0x1a],
+    indirect: true,
+  });
+  const resRandInd = verifyWasmModuleLeaf(randIndirectRo, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resRandInd.ok, false);
+  assert.equal(resRandInd.code, "memory-region-violation");
+
+  // 2. clock_time_get(id, precision, time_ptr) -> i32 (writes 8 bytes at time_ptr)
+  const clockGood = buildWasiSubRegionModule({
+    importName: "clock_time_get",
+    importParams: [I32, I64, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x00, 0x42, 0x00, 0x41, ...sleb(1024), 0x10, 0x00, 0x1a],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(clockGood, { profile: WASM32_WASI_PROFILE, memorySubRegions: splitRegions, skipOracle: true }).ok,
+    true,
+  );
+
+  // Negative: clock_time_get out-param in rodata [0, 8)
+  const clockRo = buildWasiSubRegionModule({
+    importName: "clock_time_get",
+    importParams: [I32, I64, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x00, 0x42, 0x00, 0x41, ...sleb(0), 0x10, 0x00, 0x1a],
+  });
+  const resClockRo = verifyWasmModuleLeaf(clockRo, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resClockRo.ok, false);
+  assert.equal(resClockRo.code, "memory-region-violation");
+
+  // Negative: clock_time_get out-param straddling end of scratch [2044, 2052)
+  const clockStraddle = buildWasiSubRegionModule({
+    importName: "clock_time_get",
+    importParams: [I32, I64, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x00, 0x42, 0x00, 0x41, ...sleb(2044), 0x10, 0x00, 0x1a],
+  });
+  const resClockStraddle = verifyWasmModuleLeaf(clockStraddle, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resClockStraddle.ok, false);
+  assert.equal(resClockStraddle.code, "memory-region-violation");
+
+  // 3. path_filestat_get(fd, flags, path, path_len, buf) -> i32 (reads path, writes 64 bytes at buf)
+  const statGood = buildWasiSubRegionModule({
+    importName: "path_filestat_get",
+    importParams: [I32, I32, I32, I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x03, 0x41, 0x00, 0x41, ...sleb(0), 0x41, ...sleb(16), 0x41, ...sleb(1024), 0x10, 0x00, 0x1a],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(statGood, { profile: WASM32_WASI_PROFILE, memorySubRegions: splitRegions, skipOracle: true }).ok,
+    true,
+  );
+
+  // Negative: path_filestat_get reads path from undeclared gap [2048, 2064)
+  const statBadRead = buildWasiSubRegionModule({
+    importName: "path_filestat_get",
+    importParams: [I32, I32, I32, I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x03, 0x41, 0x00, 0x41, ...sleb(2048), 0x41, ...sleb(16), 0x41, ...sleb(1024), 0x10, 0x00, 0x1a],
+  });
+  const resStatBadRead = verifyWasmModuleLeaf(statBadRead, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resStatBadRead.ok, false);
+  assert.equal(resStatBadRead.code, "memory-region-violation");
+
+  // 4. fd_read(fd, iovs, iovs_len, nread) -> i32: indirect iovec writes must fail closed under split sub-regions
+  const fdReadMod = buildWasiSubRegionModule({
+    importName: "fd_read",
+    importParams: [I32, I32, I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, 0x03, 0x41, ...sleb(1024), 0x41, 0x01, 0x41, ...sleb(1040), 0x10, 0x00, 0x1a],
+  });
+  const resFdReadSplit = verifyWasmModuleLeaf(fdReadMod, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resFdReadSplit.ok, false);
+  assert.equal(resFdReadSplit.code, "memory-region-violation");
+  assert.equal(
+    verifyWasmModuleLeaf(fdReadMod, { profile: WASM32_WASI_PROFILE, memorySubRegions: fullRwRegion, skipOracle: true }).ok,
+    true,
+  );
+
+  // 5. args_get(argv, argv_buf) -> i32: unbounded writes fail closed under split sub-regions
+  const argsGetMod = buildWasiSubRegionModule({
+    importName: "args_get",
+    importParams: [I32, I32],
+    importResults: [I32],
+    bodyInsns: [0x41, ...sleb(1024), 0x41, ...sleb(1280), 0x10, 0x00, 0x1a],
+  });
+  const resArgsSplit = verifyWasmModuleLeaf(argsGetMod, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resArgsSplit.ok, false);
+  assert.equal(resArgsSplit.code, "memory-region-violation");
+  assert.equal(
+    verifyWasmModuleLeaf(argsGetMod, { profile: WASM32_WASI_PROFILE, memorySubRegions: fullRwRegion, skipOracle: true }).ok,
+    true,
+  );
+
+  // 6. proc_exit(code) -> (): no memory access, allowed under split sub-regions
+  const exitMod = buildWasiSubRegionModule({
+    importName: "proc_exit",
+    importParams: [I32],
+    importResults: [],
+    bodyInsns: [0x41, 0x00, 0x10, 0x00],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(exitMod, { profile: WASM32_WASI_PROFILE, memorySubRegions: splitRegions, skipOracle: true }).ok,
+    true,
+  );
+});

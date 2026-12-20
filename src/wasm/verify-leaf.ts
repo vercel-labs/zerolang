@@ -32,6 +32,7 @@ import {
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { decodeU32Leb } from "./slot.ts";
 import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
@@ -70,6 +71,10 @@ export type WasmCalleeSpec = {
   calls: readonly number[];
   /** True when this callee has no memory or global write side effects. */
   pure: boolean;
+  /** True when this callee is an external host import rather than a locally verified function body. */
+  isImport?: boolean;
+  /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
+  wasiImport?: WasiAllowedFunction;
 };
 
 export type WasmCallContext = {
@@ -1010,6 +1015,180 @@ function checkBulkMemoryRange(
     bytesHex: insn.bytesHex,
     invariant: "memory-bounds",
   };
+}
+
+function checkWasiMemoryAccess(
+  name: WasiAllowedFunction,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  allowMemoryGrow: boolean,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (subRegions.length === 0) return null;
+  if (name === "proc_exit" || name === "fd_close") return null;
+  if (mem0 === undefined) {
+    return {
+      code: "wasm-unknown-memory",
+      message: `WASI ${name} requires linear memory 0`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const memBytes = mem0.minBytes;
+  const maxMemBytes = allowMemoryGrow
+    ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
+    : memBytes;
+
+  const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    return checkMemoryAccess(ptr, 0, width, memBytes, maxInputBytes, insn, isWrite, subRegions);
+  };
+
+  const checkRange = (ptrIdx: number, lenIdx: number, isWrite: boolean): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    const len = args[lenIdx] ?? makeTop();
+    return checkBulkMemoryRange(ptr, len, memBytes, maxInputBytes, insn, isWrite, subRegions);
+  };
+
+  const checkUnboundedWrite = (ptrIdx: number): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    if (ptr.kind === "ref") {
+      return {
+        code: "opaque-ref-memory-access",
+        message: `WASI ${name} cannot dereference an opaque reference value as linear memory`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (ptr.kind === "int" || ptr.kind === "len") {
+      if (ptr.hi > memBytes || ptr.lo >= maxMemBytes) {
+        return {
+          code: "memory-out-of-bounds",
+          message: `WASI ${name} destination pointer is not proven within linear memory (${String(memBytes)} bytes)`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "memory-bounds",
+        };
+      }
+      return checkSubRegionRange(ptr.lo, maxMemBytes, true, subRegions, insn);
+    }
+    return checkSubRegionRange(0, maxMemBytes, true, subRegions, insn);
+  };
+
+  const checkIovecs = (iovsPtrIdx: number, iovsLenIdx: number, isWriteBuffers: boolean): Failure | null => {
+    const iovsPtr = args[iovsPtrIdx] ?? makeTop();
+    const iovsLen = args[iovsLenIdx] ?? makeTop();
+    if (iovsLen.kind === "ref") {
+      return {
+        code: "opaque-ref-memory-access",
+        message: `WASI ${name} cannot use an opaque reference value as an iovec count`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (iovsLen.kind !== "int" && iovsLen.kind !== "len") {
+      return {
+        code: "memory-out-of-bounds",
+        message: `WASI ${name} iovec count is unbounded`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (iovsLen.hi * 8 > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `WASI ${name} iovec table byte length can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    const tableErr = checkBulkMemoryRange(
+      iovsPtr,
+      makeInt(iovsLen.lo * 8, iovsLen.hi * 8),
+      memBytes,
+      maxInputBytes,
+      insn,
+      false,
+      subRegions,
+    );
+    if (tableErr !== null) return tableErr;
+    if (!(iovsLen.kind === "int" && iovsLen.lo === 0 && iovsLen.hi === 0)) {
+      return checkSubRegionRange(0, maxMemBytes, isWriteBuffers, subRegions, insn);
+    }
+    return null;
+  };
+
+  switch (name) {
+    case "args_sizes_get":
+    case "environ_sizes_get":
+      return checkFixed(0, 4, true) ?? checkFixed(1, 4, true);
+    case "args_get":
+    case "environ_get":
+      return checkUnboundedWrite(0) ?? checkUnboundedWrite(1);
+    case "clock_time_get":
+      return checkFixed(2, 8, true);
+    case "fd_fdstat_get":
+      return checkFixed(1, 24, true);
+    case "fd_filestat_get":
+      return checkFixed(1, 64, true);
+    case "fd_prestat_get":
+      return checkFixed(1, 8, true);
+    case "fd_prestat_dir_name":
+      return checkRange(1, 2, true);
+    case "fd_read":
+      return checkIovecs(1, 2, true) ?? checkFixed(3, 4, true);
+    case "fd_readdir":
+      return checkRange(1, 2, true) ?? checkFixed(4, 4, true);
+    case "fd_seek":
+      return checkFixed(3, 8, true);
+    case "fd_write":
+      return checkIovecs(1, 2, false) ?? checkFixed(3, 4, true);
+    case "path_filestat_get":
+      return checkRange(2, 3, false) ?? checkFixed(4, 64, true);
+    case "path_open":
+      return checkRange(2, 3, false) ?? checkFixed(8, 4, true);
+    case "random_get":
+      return checkRange(0, 1, true);
+    default: {
+      const _exhaustive: never = name;
+      return {
+        code: "memory-region-violation",
+        message: `WASI ${String(_exhaustive)} memory effects are not modeled for linear-memory sub-regions`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+  }
+}
+
+function checkImportedCalleeMemory(
+  callee: WasmCalleeSpec,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  allowMemoryGrow: boolean,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (subRegions.length === 0 || callee.isImport !== true) return null;
+  if (callee.wasiImport === undefined) {
+    return {
+      code: "memory-region-violation",
+      message: `${insn.mnemonic} invokes unmodeled imported function ${String(callee.index)} whose memory accesses cannot be proven within linear-memory sub-regions`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-regions",
+    };
+  }
+  return checkWasiMemoryAccess(callee.wasiImport, args, mem0, maxInputBytes, allowMemoryGrow, insn, subRegions);
 }
 
 function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
@@ -2195,6 +2374,15 @@ function verifyFunctionBody(
       }
     };
 
+    const popValsWithAbs = (ts: readonly number[], insn: WasmInsn): AbsVal[] => {
+      const out: AbsVal[] = new Array<AbsVal>(ts.length);
+      for (let i = ts.length - 1; i >= 0; i--) {
+        out[i] = popExpect(ts[i] as number, insn);
+        if (failure !== null) return out;
+      }
+      return out;
+    };
+
     const pushValsTop = (ts: readonly number[], insn: WasmInsn): void => {
       for (let i = 0; i < ts.length; i++) {
         const t = ts[i] as number;
@@ -2736,8 +2924,26 @@ const MAX_LOOP_BACK_EDGES = 256;
         for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
         const cResults: number[] = [];
         for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
-        popVals(cParams, insn);
+        const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
+        if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+          writesMemory = true;
+        }
+        if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+          const impErr = checkImportedCalleeMemory(
+            callee,
+            argVals,
+            memories[0],
+            profile.maxInputBytes,
+            allowMemoryGrow,
+            insn,
+            subRegions,
+          );
+          if (impErr !== null) {
+            failure = impErr;
+            break;
+          }
+        }
         pushValsTop(cResults, insn);
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
@@ -2768,7 +2974,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
         const cResults: number[] = [];
         for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
-        popVals(cParams, insn);
+        const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
 
         // Every table slot whose signature matches `sigType` (or the exact constant slot) must be
@@ -2847,6 +3053,24 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
+          if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+            writesMemory = true;
+          }
+          if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+            const impErr = checkImportedCalleeMemory(
+              callee,
+              argVals,
+              memories[0],
+              profile.maxInputBytes,
+              allowMemoryGrow,
+              insn,
+              subRegions,
+            );
+            if (impErr !== null) {
+              failure = impErr;
+              break;
+            }
+          }
           matchedTargets = 1;
           if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
         } else {
@@ -2902,6 +3126,24 @@ const MAX_LOOP_BACK_EDGES = 256;
                   "allowlist",
                 );
                 break;
+              }
+              if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+                writesMemory = true;
+              }
+              if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+                const impErr = checkImportedCalleeMemory(
+                  callee,
+                  argVals,
+                  memories[0],
+                  profile.maxInputBytes,
+                  allowMemoryGrow,
+                  insn,
+                  subRegions,
+                );
+                if (impErr !== null) {
+                  failure = impErr;
+                  break;
+                }
               }
               matchedTargets += 1;
               if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
@@ -4041,6 +4283,7 @@ export function verifyWasmModuleLeaf(
   const allTables: WasmTableBound[] = [];
   const allFuncTypes: WasmFuncType[] = [];
   const allFuncTypeIndices: number[] = [];
+  const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
@@ -4070,6 +4313,8 @@ export function verifyWasmModuleLeaf(
       }
       allFuncTypes.push(impFt);
       allFuncTypeIndices.push(imp.desc.typeIndex);
+      const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
+      importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
       importedFuncs += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -4729,7 +4974,16 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
-    calleesByIndex.set(i, { index: i, params: ft.params, results: ft.results, calls: [], pure: false });
+    const wasiName = importedWasiNames[i];
+    calleesByIndex.set(i, {
+      index: i,
+      params: ft.params,
+      results: ft.results,
+      calls: [],
+      pure: false,
+      isImport: true,
+      wasiImport: wasiName,
+    });
     callAdj.set(i, []);
   }
   for (let i = 0; i < mod.codes.length; i++) {
