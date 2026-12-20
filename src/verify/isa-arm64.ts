@@ -275,6 +275,8 @@ export const ARM64_ALLOWED_OPS: readonly string[] = [
   "call",
   "ret",
   "nop",
+  "bti",
+  "pac",
 ];
 
 /** NEON and scalar floating-point classes additionally accepted by `zerolang-neon-arm64-v1`. */
