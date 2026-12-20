@@ -3008,6 +3008,12 @@ export function solveFlow(
     }
 
     if (insn.opClass === "jcc" && insn.condition !== null) {
+      const targetIndex = insn.branchTarget !== null && cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
+      if (!insn.terminates && targetIndex === index + 1) {
+        const problem = deliver(index, index + 1, out);
+        if (problem !== null) return { ok: false, violation: problem };
+        continue;
+      }
       const taken = refineOnInsnBranch(out, insn, true, arch);
       const fall = refineOnInsnBranch(out, insn, false, arch);
       if (!insn.terminates) {
@@ -3016,12 +3022,9 @@ export function solveFlow(
           if (problem !== null) return { ok: false, violation: problem };
         }
       }
-      if (insn.branchTarget !== null && taken !== null) {
-        const targetIndex = cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
-        if (targetIndex >= 0) {
-          const problem = deliver(index, targetIndex, taken);
-          if (problem !== null) return { ok: false, violation: problem };
-        }
+      if (targetIndex >= 0 && taken !== null) {
+        const problem = deliver(index, targetIndex, taken);
+        if (problem !== null) return { ok: false, violation: problem };
       }
       continue;
     }
@@ -3096,16 +3099,17 @@ function stepOutEdges(
     return true;
   }
   if (insn.opClass === "jcc" && insn.condition !== null) {
+    const targetIndex = insn.branchTarget !== null && cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
+    if (!insn.terminates && targetIndex === index + 1) {
+      return emit(index + 1, normalizeState(out));
+    }
     const taken = refineOnInsnBranch(out, insn, true, arch);
     const fall = refineOnInsnBranch(out, insn, false, arch);
     if (!insn.terminates && fall !== null) {
       if (!emit(index + 1, normalizeState(fall))) return false;
     }
-    if (insn.branchTarget !== null && taken !== null) {
-      const targetIndex = cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
-      if (targetIndex >= 0) {
-        if (!emit(targetIndex, normalizeState(taken))) return false;
-      }
+    if (targetIndex >= 0 && taken !== null) {
+      if (!emit(targetIndex, normalizeState(taken))) return false;
     }
     return true;
   }

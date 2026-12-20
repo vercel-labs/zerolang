@@ -203,30 +203,17 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
 });
 
 /**
- * Bundles whose contracts rely on properties outside the catalog verifier's sound linear
- * interval/pointer domain (e.g. pointer loaded from struct memory, or division-by-10 digit
- * count without an explicit index bound). The verifier fails closed on each of them.
+ * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
+ * Without an exception, the catalog verifier fails closed on each of them.
  */
 const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
-  // The BVH and DDA bundles walk a heap node array through a loaded pointer, which the
-  // linear interval domain cannot name, so the verifier fails closed on them.
-  ["geom/bvh_build_sah@0.0.0", "illegal-memory-access"],
-  ["geom/bvh_traverse@0.0.0", "illegal-memory-access"],
-  ["geom/grid_traverse@0.0.0", "illegal-memory-access"],
-  ["arena/alloc@0.0.0", "return-value"],
-  ["core/fmt_i64_dec@0.0.0", "illegal-memory-access"],
-  ["core/fmt_u64_dec@0.0.0", "illegal-memory-access"],
   ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
-  ["core/sort_u64@0.0.0", "illegal-memory-access"],
-  ["img/aa_resolve@0.0.0", "illegal-memory-access"],
-  ["img/denoise_atrous@0.0.0", "illegal-memory-access"],
-  ["img/fmt_ppm_header@0.0.0", "illegal-memory-access"],
-  ["img/write_png_stored@0.0.0", "illegal-memory-access"],
+  ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
+  ["img/denoise_atrous@0.0.0", "non-monotone-back-edge"],
   ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
-  ["rast/tri_raster_z@0.0.0", "illegal-memory-access"],
 ]);
 
-test("zero catalog verify --dir verifies every provable catalog bundle and fails closed on the boundary", () => {
+test("zero catalog verify --dir verifies 86/88 catalog bundles and fails closed on the 2 audited exceptions", () => {
   const root = join(ROOT, "catalog");
   let verified = 0;
   let refused = 0;
@@ -239,7 +226,7 @@ test("zero catalog verify --dir verifies every provable catalog bundle and fails
       const report = verifyCatalogBundle(full);
       const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
       if (expectedRefusal !== undefined) {
-        assert.equal(report.ok, false, `${key}: expected fail-closed refusal (${expectedRefusal})`);
+        assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
         assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
         refused += 1;
       } else {
@@ -248,7 +235,7 @@ test("zero catalog verify --dir verifies every provable catalog bundle and fails
       }
     }
   }
-  assert.ok(verified >= 48, `expected at least 48 verified catalog bundles, got ${verified}`);
+  assert.ok(verified >= 86, `expected at least 86 verified catalog bundles, got ${verified}`);
   assert.equal(refused, CATALOG_VERIFY_REFUSALS.size);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle

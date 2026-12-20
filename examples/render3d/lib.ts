@@ -101,14 +101,7 @@ export function buildRender3dElf(repoRoot: string): {
     const val = validateBundleDir(abs);
     assert.equal(val.ok, true, `${p.dir}: ${val.code} ${val.message}`);
     const v = verifyCatalogBundle(abs);
-    if (p.dir === "catalog/img/write_png_stored@0.0.0") {
-      // Output span is a non-linear 2D formula `(3*w + 6)*h + 67`; the linear catalog
-      // verifier fails closed on it while bundle validation checks exact digests.
-      assert.equal(v.ok, false, `${p.dir}: expected fail-closed refusal on non-linear span`);
-      assert.equal(v.code, "illegal-memory-access");
-    } else {
-      assert.equal(v.ok, true, `${p.dir}: ${v.code} ${v.message}`);
-    }
+    assert.equal(v.ok, true, `${p.dir}: ${v.code} ${v.message}`);
     const codeParsed = parseHexInput(readFileSync(join(abs, "x86_64", "code.hex"), "utf8"));
     assert.equal(codeParsed.ok, true, `${p.dir}: bad code.hex`);
     if (!codeParsed.ok) throw new Error(`${p.dir}: bad code.hex`);
