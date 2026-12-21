@@ -23,6 +23,17 @@ import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
+import {
+  clearProofCache,
+  computeProofCacheKey,
+  defaultProveCacheDir,
+  PROVE_CACHE_DEFAULT_MAX_MB,
+  PROVE_CACHE_SCHEMA,
+  readProofCacheEntry,
+  writeProofCacheEntry,
+  type CachedProofRecord,
+  type ProofCacheReceipt,
+} from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
@@ -490,6 +501,10 @@ type PreparedProve =
       plan: Extract<ResolvedSolverPlan, { ok: true }>;
       crosscheckSolver: boolean;
       timeoutMs: number;
+      cacheEnabled: boolean;
+      cacheDir: string;
+      cacheMaxBytes: number;
+      cacheKey: string;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
     };
 
@@ -497,8 +512,59 @@ function donePrep(result: ExperimentalResult): PreparedProve {
   return { kind: "done", result };
 }
 
+function sha256BytesHex(bytes: readonly number[]): string {
+  const buf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes[i] as number;
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
 function prepareProve(args: readonly string[]): PreparedProve {
   const flags = parseFlags(args);
+  const cacheDirRaw = flagValue(flags, "cache-dir");
+  const cacheDir = cacheDirRaw !== null && cacheDirRaw.length > 0 ? cacheDirRaw : defaultProveCacheDir();
+  const clearCacheFlag = flags.some((f) => f.name === "clear-cache");
+  if (clearCacheFlag) {
+    const cleared = clearProofCache(cacheDir);
+    if (!cleared.ok) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            action: "clear-cache",
+            code: cleared.code,
+            message: cleared.message,
+          }),
+        ),
+      );
+    }
+    return donePrep(
+      jsonOut(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          action: "clear-cache",
+          cache_dir: cleared.cacheDir,
+          removed_entries: cleared.removedEntries,
+          freed_bytes: cleared.freedBytes,
+        }),
+      ),
+    );
+  }
+
+  const noCacheFlag = flags.some((f) => f.name === "no-cache");
+  const cacheMaxMbRaw = flagValue(flags, "cache-max-mb");
+  let cacheMaxMb = PROVE_CACHE_DEFAULT_MAX_MB;
+  if (cacheMaxMbRaw !== null) {
+    const parsedMb = Number(cacheMaxMbRaw);
+    if (!Number.isInteger(parsedMb) || parsedMb < 1 || parsedMb > 10_240) {
+      return donePrep(usageError("--cache-max-mb must be an integer in [1, 10240]"));
+    }
+    cacheMaxMb = parsedMb;
+  }
+  const cacheMaxBytes = cacheMaxMb * 1024 * 1024;
+  const cacheEnabled = !noCacheFlag;
+
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
   if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
     return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'"));
@@ -619,17 +685,21 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let routineBytes: number[] = [];
+  let sliceOffset = 0;
+  let linkedImageSha256: string | null = null;
   if (targetRaw === "wasm32") {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
       routineBytes = wf.bytes;
+      linkedImageSha256 = sha256BytesHex(wf.bytes);
     } else {
       const hf = readBoundedUtf8(hexPath as string, "hex");
       if (!hf.ok) return donePrep(hf.result);
       const ph = parseHexInput(hf.text);
       if (!ph.ok) return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error })));
       routineBytes = ph.bytes;
+      linkedImageSha256 = sha256BytesHex(ph.bytes);
     }
   } else {
     const hexFile = readBoundedUtf8(hexPath as string, "hex");
@@ -644,6 +714,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (!lenRes.ok) return donePrep(lenRes.result);
 
     const hexBytes = parsedHex.map.bytes;
+    linkedImageSha256 = sha256BytesHex(hexBytes);
     const start = offRes.value ?? 0;
     const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
     if (start > hexBytes.length || end > hexBytes.length || end <= start) {
@@ -658,6 +729,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         ),
       );
     }
+    sliceOffset = start;
     routineBytes = hexBytes.slice(start, end);
   }
 
@@ -1107,6 +1179,75 @@ function prepareProve(args: readonly string[]): PreparedProve {
     return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
   }
 
+  const cacheKey = computeProofCacheKey({
+    target,
+    profileId: profile.id,
+    proofMode,
+    smtOnly: smtOnlyGate,
+    ctModel: hasSecrets && proofMode !== "functional" ? ctModel : null,
+    codeSha256: emitted.codeSha256,
+    sliceOffset,
+    sliceLength: routineBytes.length,
+    linkedImageSha256,
+    wasmFuncIndex: target === "wasm32" ? (emitted.wasmFuncIndex ?? null) : null,
+    specSha256,
+    hintsSha256,
+    contractSha256,
+    fragmentExits: [],
+    callees: [],
+    vcSetSha256: emitted.vcSetSha256,
+    lowering,
+    irSchema,
+    solverMode: plan.mode,
+    primarySolver: plan.primary,
+    primarySolverVersion: plan.primaryVersion,
+    secondarySolver: plan.secondary,
+    secondarySolverVersion: plan.secondaryVersion,
+    crosscheckEnabled: crosscheckSolver,
+    timeoutMs,
+  });
+
+  if (cacheEnabled) {
+    const cached = readProofCacheEntry(cacheDir, cacheKey);
+    if (cached !== null) {
+      const cacheReceipt: ProofCacheReceipt = { enabled: true, hit: true, key: cacheKey };
+      return donePrep(
+        jsonOut(
+          EXIT_OK,
+          JSON.stringify({
+            schema: PROOF_RECEIPT_SCHEMA,
+            lowering,
+            ir_schema: irSchema,
+            ok: true,
+            verdict: cached.verdict,
+            target,
+            code: cached.code,
+            proof_mode: proofMode,
+            profile: profile.id,
+            code_bytes: routineBytes.length,
+            insn_count: emitted.insnCount,
+            code_sha256: emitted.codeSha256,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: emitted.vcSetSha256,
+            solved_query_set_sha256: cached.solved_query_set_sha256,
+            solver: cached.solver,
+            solver_version: cached.solver_version,
+            solver_mode: cached.solver_mode,
+            secondary_solver: cached.secondary_solver,
+            secondary_solver_version: cached.secondary_solver_version,
+            crosscheck: cached.crosscheck,
+            cache: cacheReceipt,
+            vcs: cached.vcs,
+            solved_queries: cached.solved_queries,
+            side_channel: buildSideChannelReceipt("proved"),
+          }),
+        ),
+      );
+    }
+  }
+
   return {
     kind: "solve",
     target,
@@ -1127,6 +1268,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     plan,
     crosscheckSolver,
     timeoutMs,
+    cacheEnabled,
+    cacheDir,
+    cacheMaxBytes,
+    cacheKey,
     buildSideChannelReceipt,
   };
 }
@@ -1179,6 +1324,31 @@ function formatProveBatch(
           ? "pending"
           : "proved";
   const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
+  const solverLabel = prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary;
+  if (prep.cacheEnabled && batch.ok) {
+    const cacheRecord: CachedProofRecord = {
+      schema: PROVE_CACHE_SCHEMA,
+      key: prep.cacheKey,
+      ok: true,
+      verdict,
+      code: batch.code,
+      solver: solverLabel,
+      solver_version: prep.plan.primaryVersion,
+      solver_mode: prep.plan.mode,
+      secondary_solver: prep.plan.secondary,
+      secondary_solver_version: prep.plan.secondaryVersion,
+      crosscheck: batch.crosscheck,
+      solved_query_set_sha256: solvedQuerySetSha256,
+      vcs: vcReports,
+      solved_queries: [...solvedQueries],
+    };
+    writeProofCacheEntry(prep.cacheDir, prep.cacheKey, cacheRecord, prep.cacheMaxBytes);
+  }
+  const cacheReceipt: ProofCacheReceipt = {
+    enabled: prep.cacheEnabled,
+    hit: false,
+    key: prep.cacheEnabled ? prep.cacheKey : null,
+  };
   return jsonOut(
     batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
@@ -1199,12 +1369,13 @@ function formatProveBatch(
       hints_sha256: prep.hintsSha256,
       vc_set_sha256: prep.vcSetSha256,
       solved_query_set_sha256: solvedQuerySetSha256,
-      solver: prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary,
+      solver: solverLabel,
       solver_version: prep.plan.primaryVersion,
       solver_mode: prep.plan.mode,
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
+      cache: cacheReceipt,
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),

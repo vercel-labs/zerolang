@@ -2540,5 +2540,6 @@ export function emitWasm32ProofVcs(
     vcSetSha256: "sha256:" + setHash.digest("hex"),
     codeSha256: sha256Bytes(moduleBytes),
     insnCount: body.insns.length,
+    wasmFuncIndex: resolved.funcIndex,
   };
 }
