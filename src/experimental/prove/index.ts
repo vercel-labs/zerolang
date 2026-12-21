@@ -32,6 +32,25 @@ export {
 } from "./schema.ts";
 export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {
+  evaluateCarcaraOutput,
+  emitLeanBvDecideModule,
+  inspectAletheProof,
+  parseLeanAxiomsOutput,
+  probeCvc5AndCarcara,
+  probeLean,
+  runCvc5CarcaraCheck,
+  runLeanBvDecideCheck,
+  type AletheGranularity,
+  type AletheProofAudit,
+  type Cvc5CarcaraOptions,
+  type Cvc5CarcaraResult,
+  type LeanBvDecideCheckOptions,
+  type LeanBvDecideCheckResult,
+  type LeanBvDecideEmitResult,
+  type LeanEmitMode,
+  type VcFragmentKind,
+} from "./independent-check.ts";
+export {
   checkVcReduction,
   parseSmtScript,
   sexprEquals,

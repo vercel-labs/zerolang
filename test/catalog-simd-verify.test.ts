@@ -55,6 +55,7 @@ function makeSimdContract(
     clobbers?: string[];
     preserves?: string[];
     stackBytes?: number;
+    stackAlign?: 8 | 16;
     sideEffect?: string;
     terminationKind?: string;
     maxIterations?: Record<string, unknown> | null;
@@ -97,7 +98,7 @@ function makeSimdContract(
       clobbers,
       preserves,
       stack_bytes: opts.stackBytes ?? 0,
-      stack_align: 8,
+      stack_align: opts.stackAlign ?? 8,
     },
     memory: {
       side_effect_class: opts.sideEffect ?? "pure",
@@ -280,6 +281,7 @@ test("zero catalog verify accepts pure SSE2 vec3_dot and multi-region framebuf+r
     id: "img/scale_pixel",
     rodata,
     stackBytes: 40,
+    stackAlign: 16,
     sideEffect: "mem_write",
     params: [
       { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["framebuf"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },

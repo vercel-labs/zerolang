@@ -962,11 +962,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
+    const allowXmm = isV2 && profileAllowsVector(isaProfile);
     const trackXmm = isV2 && profileTracksVectorPartition(isaProfile);
     const trackKmask = profileAllowsKmask(isaProfile);
     const isAllowedClobberReg = (item: string | null): item is string =>
       item !== null &&
-      (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)) || (trackKmask && isRegKmask(item)));
+      (item === "flags" || isReg64(item, arch) || (allowXmm && isRegXmm(item, arch)) || (trackKmask && isRegKmask(item)));
 
     if (rawClobbers === null) {
       errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });

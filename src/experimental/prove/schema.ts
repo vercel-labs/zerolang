@@ -92,10 +92,9 @@ export function parseU65String(text: string): U65 | null {
   let hi = 0;
   let bit64 = 0;
   if (text.startsWith("0x") || text.startsWith("0X")) {
-    const digits = text.slice(2);
-    if (digits.length === 0) return null;
-    for (let i = 0; i < digits.length; i++) {
-      const c = digits.charCodeAt(i);
+    if (text.length <= 2) return null;
+    for (let i = 2; i < text.length; i++) {
+      const c = text.charCodeAt(i);
       let d = -1;
       if (c >= 0x30 && c <= 0x39) d = c - 0x30;
       else if (c >= 0x41 && c <= 0x46) d = c - 0x41 + 10;
@@ -1227,7 +1226,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (root === null) {
     return fail("spec-invalid", "spec root must be a JSON object");
   }
-  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "secrets"], "spec root");
+  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets"], "spec root");
   if (badRoot !== null) {
     return fail("spec-invalid", badRoot);
   }
@@ -1258,8 +1257,8 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     if (!imported.ok) {
       return fail(imported.code, imported.message);
     }
-    if (objGet(root, "params") !== null || objGet(root, "returns") !== null) {
-      return fail("spec-invalid", "when --contract is supplied, params and returns are imported from contract.json and must not be duplicated in spec.json");
+    if (objGet(root, "params") !== null || objGet(root, "returns") !== null || objGet(root, "stack_bytes") !== null) {
+      return fail("spec-invalid", "when --contract is supplied, params, returns, and stack_bytes are imported from contract.json and must not be duplicated in spec.json");
     }
     contractId = cVal.value.id;
     params = imported.params;
@@ -1269,6 +1268,13 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     disjointPairs = imported.disjointPairs;
     contractPreserves = cVal.value.abi.preserves.slice();
   } else {
+    const sbVal = objGet(root, "stack_bytes");
+    if (sbVal !== null) {
+      if (sbVal.kind !== "num" || !Number.isInteger(sbVal.value) || sbVal.value < 0 || sbVal.value > 65536) {
+        return fail("spec-invalid", "stack_bytes must be an integer in [0, 65536]");
+      }
+      stackBytes = sbVal.value;
+    }
     const pVal = objGet(root, "params");
     const rVal = objGet(root, "returns");
     if (pVal === null || rVal === null) {

@@ -9,11 +9,12 @@
  * registry appends `"experimental": "prove"` to every JSON report.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
@@ -383,11 +384,20 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
     // target does not exist yet
   }
   const tmpPath = join(dirPath, "." + vcName + "." + String(process.pid) + ".tmp");
+  let wroteTmp = false;
   try {
     writeFileSync(tmpPath, content, { flag: "wx", mode: 0o600 });
+    wroteTmp = true;
     renameSync(tmpPath, fullPath);
     return true;
   } catch {
+    if (wroteTmp) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
     return false;
   }
 }
@@ -641,6 +651,14 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const smtOnlyGate = flags.some((f) => f.name === "smt-only");
+  if (smtOnlyGate && targetRaw !== "linux-x86_64") {
+    return usageError("--smt-only is only supported for --target linux-x86_64");
+  }
+  if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
+    return usageError("--smt-only may not be combined with --contract or --profile");
+  }
+
   const modeRaw = flagValue(flags, "mode") ?? "full";
   if (modeRaw !== "full" && modeRaw !== "functional" && modeRaw !== "side-channel") {
     return usageError("--mode must be one of full, functional, side-channel");
@@ -780,59 +798,108 @@ function runProve(args: readonly string[]): ExperimentalResult {
       sideChannelOk = scRes;
     }
   } else {
-    const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
-    if (!leafCheck.ok) {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "VERIFY_FAILED",
-          code: "prove-verify-failed",
-          verify_code: leafCheck.result.code,
-          profile: profile.id,
-          offset: leafCheck.result.offset,
-          bytes_hex: leafCheck.result.bytesHex,
-          violated_invariant: leafCheck.result.violatedInvariant,
-          message: leafCheck.result.message,
-        }),
-      );
-    }
-    if (hasSecrets && proofMode !== "functional") {
-      const scRes = verifySideChannelX64(
-        leafCheck.insns,
-        leafCheck.states,
-        parsedSpec.spec,
-        parsedContract as RoutineContract,
-        hints,
-        profile,
-        ctModel,
-      );
-      if (!scRes.ok) {
+    if (!smtOnlyGate) {
+      const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
+      if (!leafCheck.ok) {
         return jsonOut(
           EXIT_REFUSED,
           JSON.stringify({
             ok: false,
-            verdict: "SIDE_CHANNEL_FAILED",
-            code: scRes.code,
-            proof_mode: proofMode,
+            verdict: "VERIFY_FAILED",
+            code: "prove-verify-failed",
+            verify_code: leafCheck.result.code,
             profile: profile.id,
-            contract_sha256: contractSha256,
-            offset: scRes.offset,
-            bytes_hex: scRes.bytesHex,
-            op_name: scRes.opName,
-            violated_invariant: scRes.violatedInvariant,
-            detail: scRes.detail,
-            message: scRes.message,
-            side_channel: {
-              checked: true,
-              ok: false,
-              model: ctModel,
-              secret_erasure: "failed",
-            },
+            offset: leafCheck.result.offset,
+            bytes_hex: leafCheck.result.bytesHex,
+            violated_invariant: leafCheck.result.violatedInvariant,
+            message: leafCheck.result.message,
           }),
         );
       }
-      sideChannelOk = scRes;
+      if (hasSecrets && proofMode !== "functional") {
+        const scRes = verifySideChannelX64(
+          leafCheck.insns,
+          leafCheck.states,
+          parsedSpec.spec,
+          parsedContract as RoutineContract,
+          hints,
+          profile,
+          ctModel,
+        );
+        if (!scRes.ok) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "SIDE_CHANNEL_FAILED",
+              code: scRes.code,
+              proof_mode: proofMode,
+              profile: profile.id,
+              contract_sha256: contractSha256,
+              offset: scRes.offset,
+              bytes_hex: scRes.bytesHex,
+              op_name: scRes.opName,
+              violated_invariant: scRes.violatedInvariant,
+              detail: scRes.detail,
+              message: scRes.message,
+              side_channel: {
+                checked: true,
+                ok: false,
+                model: ctModel,
+                secret_erasure: "failed",
+              },
+            }),
+          );
+        }
+        sideChannelOk = scRes;
+      }
+    } else {
+      const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
+      if (routineBytes.length === 0 || routineBytes.length > 65536) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "VERIFY_FAILED",
+            code: "prove-verify-failed",
+            verify_code: "capacity-overflow",
+            profile: "smt-only",
+            message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
+          }),
+        );
+      }
+      const decCheck = decodeLeaf(routineBytes);
+      if (!decCheck.ok) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "VERIFY_FAILED",
+            code: "prove-verify-failed",
+            verify_code: "decode-error",
+            profile: "smt-only",
+            offset: decCheck.offset,
+            message: decCheck.message,
+          }),
+        );
+      }
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "opcode-not-allowed",
+              profile: "smt-only",
+              offset: di.offset,
+              message: `${di.opName} is forbidden under --smt-only`,
+            }),
+          );
+        }
+      }
     }
   }
 
@@ -967,6 +1034,8 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
+
   const lowering =
     target === "wasm32"
       ? "wasm32-v1"
@@ -1003,7 +1072,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
         code: "ok",
         target,
         proof_mode: proofMode,
-        profile: profile.id,
+        profile: effectiveProfileId,
         code_bytes: routineBytes.length,
         insn_count: emitted.insnCount,
         code_sha256: emitted.codeSha256,
@@ -1090,7 +1159,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       target,
       code: batch.code,
       proof_mode: proofMode,
-      profile: profile.id,
+      profile: effectiveProfileId,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
       code_sha256: emitted.codeSha256,
