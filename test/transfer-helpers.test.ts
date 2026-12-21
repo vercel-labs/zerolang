@@ -237,6 +237,65 @@ test("bsf/bsr ZF refines only the distinct source operand and never marks dst st
   assert.equal(srcShadow.oldResult.ok, true, `${srcShadow.oldResult.code}: ${srcShadow.oldResult.message}`);
 });
 
+test("32-bit bsf/bsr with possibly-zero source must not claim zero-extension of upper 32 bits", () => {
+  // Security regression: on AMD (and undefined on Intel), 32-bit `bsf eax, edx` / `bsr eax, edx`
+  // leaves `rax` unchanged when `edx == 0`, preserving non-zero upper 32 bits. Claiming `low32`
+  // zero-extension would let `cmp eax, 8; jae done` falsely narrow full-width `rax` to `[0, 7]`
+  // and allow `[rdi + rax]` to index 4 GiB out of bounds.
+  // cmp rsi, 8; jb done; mov rax, 0x100000000; bsf eax, edx; cmp eax, 8; jae done; movzx eax, byte [rdi+rax]; ret; done: xor eax, eax; ret
+  const bsf32MaybeZero = hexBytes(
+    "48 83 fe 08 72 17 48 b8 00 00 00 00 01 00 00 00 0f bc c2 83 f8 08 73 05 0f b6 04 07 c3 31 c0 c3",
+  );
+  const bsfShadow = verifyLeafShadow("bsf32-maybe-zero-upper32", bsf32MaybeZero, AVX2_PROFILE);
+  assert.equal(bsfShadow.diff, null, JSON.stringify(bsfShadow.diff));
+  assert.equal(bsfShadow.oldResult.ok, false, "legacy engine: 32-bit bsf with possibly-zero reg src must not clear upper 32 bits");
+  assert.equal(bsfShadow.irResult.ok, false, "IR engine: 32-bit bsf with possibly-zero reg src must not clear upper 32 bits");
+  assert.equal(bsfShadow.oldResult.code, "illegal-memory-access");
+  assert.equal(bsfShadow.irResult.code, "illegal-memory-access");
+
+  // Same for `bsr eax, edx` (`0f bd c2`).
+  const bsr32MaybeZero = hexBytes(
+    "48 83 fe 08 72 17 48 b8 00 00 00 00 01 00 00 00 0f bd c2 83 f8 08 73 05 0f b6 04 07 c3 31 c0 c3",
+  );
+  const bsrShadow = verifyLeafShadow("bsr32-maybe-zero-upper32", bsr32MaybeZero, AVX2_PROFILE);
+  assert.equal(bsrShadow.diff, null, JSON.stringify(bsrShadow.diff));
+  assert.equal(bsrShadow.oldResult.ok, false, "legacy engine: 32-bit bsr with possibly-zero reg src must not clear upper 32 bits");
+  assert.equal(bsrShadow.irResult.ok, false, "IR engine: 32-bit bsr with possibly-zero reg src must not clear upper 32 bits");
+  assert.equal(bsrShadow.oldResult.code, "illegal-memory-access");
+  assert.equal(bsrShadow.irResult.code, "illegal-memory-access");
+
+  // Same for memory source `bsf eax, dword [rdi]` (`0f bc 07`) which may read 0.
+  const bsf32MemMaybeZero = hexBytes(
+    "48 83 fe 08 72 17 48 b8 00 00 00 00 01 00 00 00 0f bc 07 83 f8 08 73 05 0f b6 04 07 c3 31 c0 c3",
+  );
+  const memShadow = verifyLeafShadow("bsf32-mem-maybe-zero-upper32", bsf32MemMaybeZero, AVX2_PROFILE);
+  assert.equal(memShadow.diff, null, JSON.stringify(memShadow.diff));
+  assert.equal(memShadow.oldResult.ok, false, "legacy engine: 32-bit bsf with memory src must not clear upper 32 bits");
+  assert.equal(memShadow.irResult.ok, false, "IR engine: 32-bit bsf with memory src must not clear upper 32 bits");
+  assert.equal(memShadow.oldResult.code, "illegal-memory-access");
+  assert.equal(memShadow.irResult.code, "illegal-memory-access");
+
+  // 64-bit `test rdx, rdx` does not prove 32-bit `edx != 0`, so `bsf eax, edx` still cannot clear upper 32 bits.
+  const bsf32Test64 = hexBytes(
+    "48 83 fe 08 72 1c 48 b8 00 00 00 00 01 00 00 00 48 85 d2 74 0d 0f bc c2 83 f8 08 73 05 0f b6 04 07 c3 31 c0 c3",
+  );
+  const t64Shadow = verifyLeafShadow("bsf32-test64-upper32", bsf32Test64, AVX2_PROFILE);
+  assert.equal(t64Shadow.diff, null, JSON.stringify(t64Shadow.diff));
+  assert.equal(t64Shadow.oldResult.ok, false, "64-bit nonzero src must not claim 32-bit bsf zero-extension");
+  assert.equal(t64Shadow.irResult.ok, false, "64-bit nonzero src must not claim 32-bit bsf zero-extension");
+  assert.equal(t64Shadow.oldResult.code, "illegal-memory-access");
+
+  // Positive control: when 32-bit `edx` IS proven nonzero (`test edx, edx; jz done`), hardware writes
+  // the bit index in `[0, 31]` and zero-extends to 64 bits even if `rax` had dirty upper 32 bits.
+  const bsf32ProvenNz = hexBytes(
+    "48 83 fe 20 72 16 48 b8 00 00 00 00 01 00 00 00 85 d2 74 08 0f bc c2 0f b6 04 07 c3 31 c0 c3",
+  );
+  const nzShadow = verifyLeafShadow("bsf32-proven-nz-clears-upper32", bsf32ProvenNz, AVX2_PROFILE);
+  assert.equal(nzShadow.diff, null, JSON.stringify(nzShadow.diff));
+  assert.equal(nzShadow.oldResult.ok, true, `${nzShadow.oldResult.code}: ${nzShadow.oldResult.message}`);
+  assert.equal(nzShadow.irResult.ok, true, `${nzShadow.irResult.code}: ${nzShadow.irResult.message}`);
+});
+
 test("core/memchr_sse2, core/memcmp_sse2, and core/strnlen_sse2 verify with contracts and 0 shadow diffs", () => {
   for (const name of ["memchr_sse2", "memcmp_sse2", "strnlen_sse2"]) {
     const dir = join(ROOT, "catalog", "core", `${name}@0.0.0`);

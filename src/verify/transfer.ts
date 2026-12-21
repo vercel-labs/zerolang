@@ -1491,15 +1491,21 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if ((op === "bsf" || op === "bsr") && insn.dstReg !== null) {
-    let value: RegVal = topVal();
+    let provenNonZero = false;
+    let w: NonZeroWidth = 64;
     if (insn.memAccess.length === 0 && insn.srcReg !== null) {
-      const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+      w = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
       const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
-      if (srcNz !== undefined && srcNz <= w) {
-        value = intVal(0, w - 1, null, null);
-      }
+      provenNonZero = srcNz !== undefined && srcNz <= w;
     }
-    writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    if (provenNonZero) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, w - 1, null, null));
+    } else {
+      // When the source may be zero, AMD preserves the destination (including upper
+      // 32 bits) and Intel leaves it undefined, so 32-bit bsf/bsr must not claim
+      // zero-extension through low-32 write handling.
+      writeReg(state, insn.dstReg, "full64", topVal());
+    }
     return null;
   }
 

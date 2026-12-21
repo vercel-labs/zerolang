@@ -301,7 +301,7 @@ export type PolicyVerdict =
 const REFUSAL_CODE = "opcode-not-allowed";
 
 /** Returns a refusal verdict when an instruction uses an encoding no profile permits. */
-function commonProfileRefusal(insn: PolicyInsn, profileName: string): PolicyVerdict | null {
+export function commonProfileRefusal(insn: PolicyInsn, profileName: string): PolicyVerdict | null {
   if (insn.addr32 === true) {
     return {
       ok: false,
