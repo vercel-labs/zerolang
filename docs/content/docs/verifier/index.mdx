@@ -121,5 +121,5 @@ Verification and isolated guest execution enforce complementary guarantees.
 - Project commands (`new`, `create`, `edit`, `write`, `test`) verify every range, its trap slack,
   and any placed catalog bundles pinned with `zero catalog place`.
 - For functional-correctness proofs beyond memory and control-flow safety, opt-in
-  `--experimental=prove` emits SMT-LIB2 verification conditions for `linux-x86_64` and `wasm32`
-  routines (`docs/experimental/prove.md`).
+  `--experimental=prove` emits SMT-LIB2 verification conditions for `linux-x86_64`,
+  `linux-aarch64`, and `wasm32` routines ([Proving routines](/docs/prove)).
