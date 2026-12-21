@@ -43,6 +43,8 @@ import {
   noWritten,
   withNonZeroWidth,
   type NonZeroWidth,
+  ptrAbsAlign,
+  ptrOffAlign,
   ptrVal,
   ptrWalking,
   regIndex,
@@ -225,6 +227,16 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
         return null;
       }
       return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.srcSubReg), reg: idx };
+    }
+    if (insn.dstReg !== null && insn.srcReg === null && insn.immediate !== null && insn.dstSubReg !== "high8") {
+      const m = insn.immediate;
+      if (m === 1 || m === 3 || m === 7 || m === 15 || m === 31 || m === 63) {
+        const idx = archGprIndex(arch, insn.dstReg);
+        if (idx >= 0) {
+          return { kind: "testMask", width: insn.opWidth, reg: idx, mask: m };
+        }
+      }
+      return null;
     }
     if (insn.dstReg === null || insn.srcReg === null || insn.dstReg !== insn.srcReg) {
       return null;
@@ -470,6 +482,8 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       value.nullable,
       value.bases,
       value.align,
+      gcdAlign(ptrOffAlign(value), delta),
+      gcdAlign(ptrAbsAlign(value), delta),
     );
   }
   if (!isInt(value)) {
@@ -577,7 +591,22 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
       result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
     }
   } else if (insn.opName === "and") {
-    if (isInt(dst)) {
+    if (isPtr(dst) && !dst.nullable && insn.srcReg === null && insn.immediate !== null && insn.immediate < 0) {
+      const n = -insn.immediate;
+      if ((n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64) && dst.offLo >= n - 1) {
+        result = ptrVal(
+          dst.offLo - (n - 1),
+          dst.offHi,
+          dst.maxOffMinusLen,
+          dst.base,
+          false,
+          dst.bases,
+          dst.align,
+          1,
+          Math.max(ptrAbsAlign(dst), n),
+        );
+      }
+    } else if (isInt(dst)) {
       const imm = insn.srcReg === null ? insn.immediate : null;
       if (imm !== null) {
         const rounded = andMaskRounding(dst, imm, MAX_TRACKED);
@@ -1330,6 +1359,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
                   base.nullable,
                   base.bases,
                   base.align,
+                  gcdAlign(ptrOffAlign(base), access.disp),
+                  gcdAlign(ptrAbsAlign(base), access.disp),
                 );
               }
             }
@@ -1356,6 +1387,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
                 base.base,
                 false,
                 base.bases,
+                base.align,
+                gcdAlign(index.align, access.disp),
+                gcdAlign(gcdAlign(ptrAbsAlign(base), index.align), access.disp),
               );
             }
           }
@@ -2038,6 +2072,8 @@ function syncValueWalks(
     value.nullable,
     value.bases,
     value.align,
+    ptrOffAlign(value),
+    ptrAbsAlign(value),
   );
 }
 
@@ -2100,6 +2136,8 @@ export function establishWalks(
         value.nullable,
         value.bases,
         value.align,
+        ptrOffAlign(value),
+        ptrAbsAlign(value),
       );
     }
   }
@@ -2442,6 +2480,46 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   const normCc = normalizeCond(cc);
   const next = copyState(state);
 
+  if (flags.kind === "testMask") {
+    if (normCc !== "e") {
+      return next;
+    }
+    const held = getRegIdx(next, flags.reg);
+    const alignN = flags.mask + 1;
+    if (isPtr(held)) {
+      setRegIdx(
+        next,
+        flags.reg,
+        ptrWalking(
+          held.offLo,
+          held.offHi,
+          held.maxOffMinusLen,
+          held.walks,
+          held.base,
+          held.nullable,
+          held.bases,
+          held.align,
+          ptrOffAlign(held),
+          Math.max(ptrAbsAlign(held), alignN),
+        ),
+      );
+    } else if (isInt(held)) {
+      setRegIdx(
+        next,
+        flags.reg,
+        intVal(
+          held.lo,
+          held.hi,
+          held.minMinusLen,
+          held.maxMinusLen,
+          Math.max(held.align, alignN),
+          held.nonZeroWidth,
+        ),
+      );
+    }
+    return next.lenLo > next.lenHi ? null : next;
+  }
+
   if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
     if (normCc !== "e" && normCc !== "ne") {
       return next;
@@ -2459,7 +2537,18 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases, held.align),
+          ptrWalking(
+            held.offLo,
+            held.offHi,
+            held.maxOffMinusLen,
+            held.walks,
+            held.base,
+            false,
+            held.bases,
+            held.align,
+            ptrOffAlign(held),
+            ptrAbsAlign(held),
+          ),
         );
       }
       return next.lenLo > next.lenHi ? null : next;

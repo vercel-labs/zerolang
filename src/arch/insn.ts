@@ -9,6 +9,8 @@ export type RegisterWidth = 8 | 16 | 32 | 64;
 export type VectorWidth = 128 | 256 | 512;
 export type OperandWidth = RegisterWidth | VectorWidth;
 
+export type RequiredAlign = 1 | 2 | 4 | 8 | 16 | 32 | 64;
+
 export type MemAccess = {
   kind: "read" | "write" | "readwrite";
   base: string | null;
@@ -19,6 +21,8 @@ export type MemAccess = {
   ripRelative: boolean;
   /** True when a 32-bit index register is sign-extended (AArch64 SXTW). */
   indexSigned32?: boolean;
+  /** Architectural byte alignment required by the instruction encoding (1, 2, 4, 8, 16, 32, or 64). */
+  requiredAlign?: RequiredAlign;
 };
 
 export type WritebackMode = "none" | "pre" | "post";

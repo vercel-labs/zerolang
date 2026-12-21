@@ -36,6 +36,8 @@ import {
   joinVal,
   markWritten,
   normalizeState,
+  ptrAbsAlign,
+  ptrOffAlign,
   ptrVal,
   ptrWalking,
   restoreEntry,
@@ -118,6 +120,8 @@ function shiftRegVal(value: RegVal, delta: number): RegVal {
       value.nullable,
       value.bases,
       value.align,
+      gcdAlign(ptrOffAlign(value), delta),
+      gcdAlign(ptrAbsAlign(value), delta),
     );
   }
   if (!isInt(value)) return topVal();
@@ -251,7 +255,17 @@ function evalX64IrExpr(
           const offLo = iv.lo + a.disp;
           const offHi = iv.hi + a.disp;
           if (offLo >= -MAX_TRACKED && offHi <= MAX_TRACKED) {
-            return ptrVal(offLo, offHi, iv.maxMinusLen === null ? null : iv.maxMinusLen + a.disp, bv.base, false, bv.bases, bv.align);
+            return ptrVal(
+              offLo,
+              offHi,
+              iv.maxMinusLen === null ? null : iv.maxMinusLen + a.disp,
+              bv.base,
+              false,
+              bv.bases,
+              bv.align,
+              gcdAlign(iv.align, a.disp),
+              gcdAlign(gcdAlign(ptrAbsAlign(bv), iv.align), a.disp),
+            );
           }
         }
         if (isInt(bv) && isInt(iv)) {
@@ -280,7 +294,17 @@ function evalX64IrExpr(
         case "add":
           if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
           if (isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
-            return ptrVal(bv.lo, bv.hi, bv.maxMinusLen, av.base, false, av.bases, av.align);
+            return ptrVal(
+              bv.lo,
+              bv.hi,
+              bv.maxMinusLen,
+              av.base,
+              false,
+              av.bases,
+              av.align,
+              bv.align,
+              gcdAlign(ptrAbsAlign(av), bv.align),
+            );
           }
           return addIntVals(av, bv, false);
         case "sub":
@@ -292,6 +316,22 @@ function evalX64IrExpr(
         case "and": {
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
+          if (rawB !== null && rawB < 0 && isPtr(av) && !av.nullable) {
+            const n = -rawB;
+            if ((n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64) && av.offLo >= n - 1) {
+              return ptrVal(
+                av.offLo - (n - 1),
+                av.offHi,
+                av.maxOffMinusLen,
+                av.base,
+                false,
+                av.bases,
+                av.align,
+                1,
+                Math.max(ptrAbsAlign(av), n),
+              );
+            }
+          }
           if (rawB !== null && isInt(av)) {
             const rounded = andMaskRounding(av, rawB, MAX_TRACKED);
             return intVal(rounded.lo, rounded.hi, rounded.minMinusLen, rounded.maxMinusLen, rounded.align);
@@ -430,6 +470,12 @@ function flagFactFromX64Spec(
     const rhs = cmpOperandFromIrExpr(spec.rhs, tmpSrc, arch);
     if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "reg" && lhs.reg === rhs.reg && lhs.sub === rhs.sub) {
       return { kind: "testSelf", reg: lhs.reg, width: spec.width, sub: lhs.sub };
+    }
+    if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "imm" && lhs.sub !== "high8") {
+      const m = rhs.val;
+      if (m === 1 || m === 3 || m === 7 || m === 15 || m === 31 || m === 63) {
+        return { kind: "testMask", width: spec.width, reg: lhs.reg, mask: m };
+      }
     }
     return null;
   }
@@ -881,7 +927,17 @@ function evalArm64IrExpr(
         case "add":
           if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
           if (isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
-            return ptrVal(bv.lo, bv.hi, bv.maxMinusLen, av.base, false, av.bases, av.align);
+            return ptrVal(
+              bv.lo,
+              bv.hi,
+              bv.maxMinusLen,
+              av.base,
+              false,
+              av.bases,
+              av.align,
+              bv.align,
+              gcdAlign(ptrAbsAlign(av), bv.align),
+            );
           }
           return addIntVals(av, bv, false);
         case "sub":

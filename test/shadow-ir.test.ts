@@ -24,7 +24,7 @@ import { structureStates } from "../src/verify/bounds.ts";
 import type { CallContext } from "../src/verify/calls.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
-import { isInt, isPtr, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { isInt, isPtr, ptrAbsAlign, ptrOffAlign, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { createArm64ConcreteState, evalArm64Ir } from "../src/verify/eval-arm64-ir.ts";
 import { createConcreteState, evalX64Ir } from "../src/verify/eval-x64-ir.ts";
@@ -188,6 +188,22 @@ function assertConcreteInAbstract(
       assert.ok(
         off <= ctx.len + BigInt(abs.maxOffMinusLen),
         `${ctx.label}: concrete ptr offset ${off.toString()} violates maxOffMinusLen`,
+      );
+    }
+    const offAlign = ptrOffAlign(abs);
+    if (offAlign > 1) {
+      assert.equal(
+        off % BigInt(offAlign),
+        0n,
+        `${ctx.label}: concrete ptr offset ${off.toString()} violates offAlign ${offAlign}`,
+      );
+    }
+    const absAlign = ptrAbsAlign(abs);
+    if (absAlign > 1) {
+      assert.equal(
+        actual % BigInt(absAlign),
+        0n,
+        `${ctx.label}: concrete ptr addr 0x${actual.toString(16)} violates absAlign ${absAlign}`,
       );
     }
   }

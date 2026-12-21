@@ -121,6 +121,9 @@ function flagText(flags: FlagFact | null, arch: ArchDescriptor = DEFAULT_ARCH): 
   if (flags.kind === "cmp") {
     return "cmp " + operandText(flags.lhs, arch) + "," + operandText(flags.rhs, arch);
   }
+  if (flags.kind === "testMask") {
+    return "test " + archRegName64(arch, flags.reg) + "," + String(flags.mask);
+  }
   const name = cmpRegText(flags.reg, flags.sub, arch);
   if (flags.kind === "testSelf") {
     return "test " + name + "," + name;

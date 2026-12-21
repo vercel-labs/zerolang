@@ -23,6 +23,7 @@ import type {
   DecodedInsn,
   FlagEffect,
   MemAccess,
+  RequiredAlign,
   SubRegKind,
 } from "../arch/insn.ts";
 import { readIntLE, readUIntLE, sliceHex } from "./bytes.ts";
@@ -208,11 +209,49 @@ function readableInsn(
   if (extras.flagEffect === undefined) {
     insn.flagEffect = defaultFlagEffect(insn.opName);
   }
+  if (insn.memAccess.length > 0) {
+    const withAlign: MemAccess[] = [];
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      const req = m.requiredAlign ?? requiredAlignForX64Mem(insn.opClass, insn.opName, m.width);
+      withAlign.push({
+        kind: m.kind,
+        base: m.base,
+        index: m.index,
+        scale: m.scale,
+        disp: m.disp,
+        width: m.width,
+        ripRelative: m.ripRelative,
+        indexSigned32: m.indexSigned32,
+        requiredAlign: req,
+      });
+    }
+    insn.memAccess = withAlign;
+  }
   insn.formKey = deriveX64FormKeyFromDecoded(insn);
   return insn;
 }
 
-/** What an instruction does to the arithmetic flags, by name. */
+function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
+  if (opName === "vmovdqa64") {
+    if (width === 64) return 64;
+    if (width === 32) return 32;
+    return 16;
+  }
+  if (opName === "vmovdqa") {
+    return width === 32 ? 32 : 16;
+  }
+  if (opName === "movdqa" || opName === "movaps") {
+    return 16;
+  }
+  if (opName === "movdqu" || opName === "movups") {
+    return 1;
+  }
+  if (opClass.startsWith("sse_") && width === 16) {
+    return 16;
+  }
+  return 1;
+}
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";

@@ -7,9 +7,9 @@
  * answers with no precision loss and no BigInt.
  */
 import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
-import { MAX_ALIGN, gcdAlign, pow2AlignOfConst } from "./align.ts";
+import { MAX_ALIGN, gcdAlign, pow2AlignOfConst, type EntryStackResidue } from "./align.ts";
 
-export { MAX_ALIGN, gcdAlign };
+export { MAX_ALIGN, gcdAlign, type EntryStackResidue };
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
@@ -63,6 +63,10 @@ export type PtrVal = {
    * return may point into a larger allocation at an unaligned interior offset.
    */
   align?: number;
+  /** Proven power-of-two divisor in `[1, 64]` of `ptr - base`. */
+  offAlign?: number;
+  /** Proven power-of-two divisor in `[1, 64]` of the runtime address `ptr`. */
+  absAlign?: number;
 };
 
 /** Every candidate region base a pointer value may originate from. */
@@ -173,6 +177,8 @@ export type FrameState = {
   /** Depths (from entry rsp) allocated by live `push` instructions, in LIFO order. */
   pushedDepths: number[];
   slots: Map<number, FrameSlot>;
+  /** Proven stack residue at function entry (`"mod16_8"` for System V call/leaf_main, `"mod8_any"` for stack_align 8). */
+  entryStackResidue?: EntryStackResidue;
 };
 
 /**
@@ -213,7 +219,8 @@ export type FlagWidth = 8 | 16 | 32 | 64;
 export type FlagFact =
   | { kind: "cmp"; width: FlagWidth; lhs: CmpOperand; rhs: CmpOperand }
   | { kind: "testSelf"; width: FlagWidth; sub: string; reg: number }
-  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: number };
+  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: number }
+  | { kind: "testMask"; width: FlagWidth; reg: number; mask: number };
 
 export type FlowState = {
   regs: RegVal[];
@@ -270,8 +277,15 @@ export function joinWritten(a: readonly boolean[], b: readonly boolean[]): boole
 }
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
-export function emptyFrame(): FrameState {
-  return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
+export function emptyFrame(entryStackResidue: EntryStackResidue = "mod16_8"): FrameState {
+  return {
+    rspOffset: 0,
+    frameAlloc: 0,
+    pushes: 0,
+    pushedDepths: [],
+    slots: new Map<number, FrameSlot>(),
+    entryStackResidue,
+  };
 }
 
 /**
@@ -311,6 +325,7 @@ export function copyFrame(frame: FrameState): FrameState {
     pushes: frame.pushes,
     pushedDepths: frame.pushedDepths.slice(),
     slots: slots,
+    entryStackResidue: frame.entryStackResidue,
   };
 }
 
@@ -673,6 +688,17 @@ export function withNonZeroWidth(v: RegVal, width: NonZeroWidth): RegVal {
   return v;
 }
 
+/** Proven offset alignment (`ptr - base`) in `[1, MAX_ALIGN]`. */
+export function ptrOffAlign(p: PtrVal): number {
+  if (p.offAlign !== undefined) return p.offAlign;
+  return p.offLo === p.offHi ? pow2AlignOfConst(p.offLo) : 1;
+}
+
+/** Proven absolute runtime address alignment of `ptr` in `[1, MAX_ALIGN]`. */
+export function ptrAbsAlign(p: PtrVal): number {
+  return p.absAlign ?? 1;
+}
+
 function joinPtrAlign(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b;
   if (b === undefined) return a;
@@ -687,12 +713,37 @@ export function ptrVal(
   nullable: boolean = false,
   bases?: readonly string[],
   align?: number,
+  offAlign?: number,
+  absAlign?: number,
 ): RegVal {
   const norm = canonicalBases(base, bases);
+  const resolvedOffAlign = offAlign ?? (offLo === offHi ? pow2AlignOfConst(offLo) : 1);
+  const resolvedAbsAlign = absAlign ?? 1;
   const out: PtrVal =
     norm.bases !== undefined
-      ? { tag: "ptr", base: norm.base, bases: norm.bases, offLo, offHi, maxOffMinusLen, walks: [], nullable }
-      : { tag: "ptr", base: norm.base, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+      ? {
+          tag: "ptr",
+          base: norm.base,
+          bases: norm.bases,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: [],
+          nullable,
+          offAlign: resolvedOffAlign,
+          absAlign: resolvedAbsAlign,
+        }
+      : {
+          tag: "ptr",
+          base: norm.base,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: [],
+          nullable,
+          offAlign: resolvedOffAlign,
+          absAlign: resolvedAbsAlign,
+        };
   if (align !== undefined) {
     out.align = align;
   }
@@ -709,8 +760,12 @@ export function ptrWalking(
   nullable: boolean = false,
   bases?: readonly string[],
   align?: number,
+  offAlign?: number,
+  absAlign?: number,
 ): RegVal {
   const norm = canonicalBases(base, bases);
+  const resolvedOffAlign = offAlign ?? (offLo === offHi ? pow2AlignOfConst(offLo) : 1);
+  const resolvedAbsAlign = absAlign ?? 1;
   const out: PtrVal =
     norm.bases !== undefined
       ? {
@@ -722,6 +777,8 @@ export function ptrWalking(
           maxOffMinusLen,
           walks: copyWalks(walks),
           nullable,
+          offAlign: resolvedOffAlign,
+          absAlign: resolvedAbsAlign,
         }
       : {
           tag: "ptr",
@@ -731,6 +788,8 @@ export function ptrWalking(
           maxOffMinusLen,
           walks: copyWalks(walks),
           nullable,
+          offAlign: resolvedOffAlign,
+          absAlign: resolvedAbsAlign,
         };
   if (align !== undefined) {
     out.align = align;
@@ -915,6 +974,7 @@ export function equalFlags(a: FlagFact | null, b: FlagFact | null): boolean {
   }
   if (a.kind === "testSelf" && b.kind === "testSelf") return a.reg === b.reg && a.sub === b.sub;
   if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "testMask" && b.kind === "testMask") return a.reg === b.reg && a.mask === b.mask;
   return false;
 }
 
@@ -1029,6 +1089,8 @@ export function normalizeState(state: FlowState): FlowState {
         value.nullable,
         value.bases,
         value.align,
+        ptrOffAlign(value),
+        ptrAbsAlign(value),
       );
     }
   }
@@ -1092,6 +1154,8 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
     pushes: a.pushes,
     pushedDepths: a.pushedDepths.slice(),
     slots: slots,
+    entryStackResidue:
+      a.entryStackResidue === b.entryStackResidue ? a.entryStackResidue : "mod8_any",
   };
 }
 
@@ -1138,6 +1202,8 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
       equalPtrBases(x, y) &&
       x.nullable === y.nullable &&
       x.align === y.align &&
+      ptrOffAlign(x) === ptrOffAlign(y) &&
+      ptrAbsAlign(x) === ptrAbsAlign(y) &&
       x.offLo === y.offLo &&
       x.offHi === y.offHi &&
       x.maxOffMinusLen === y.maxOffMinusLen &&
@@ -1153,10 +1219,10 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
-    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases, b.align);
+    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases, b.align, ptrOffAlign(b), ptrAbsAlign(b));
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
-    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align);
+    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align, ptrOffAlign(a), ptrAbsAlign(a));
   }
   if (a.tag !== b.tag) {
     return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
@@ -1182,6 +1248,8 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       a.nullable || b.nullable,
       a.bases,
       joinPtrAlign(a.align, b.align),
+      Math.min(ptrOffAlign(a), ptrOffAlign(b)),
+      Math.min(ptrAbsAlign(a), ptrAbsAlign(b)),
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -1345,7 +1413,18 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
     if (lo > hi) {
       return null;
     }
-    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable, value.bases, value.align);
+    return ptrWalking(
+      lo,
+      hi,
+      value.maxOffMinusLen,
+      value.walks,
+      value.base,
+      value.nullable,
+      value.bases,
+      value.align,
+      ptrOffAlign(value),
+      ptrAbsAlign(value),
+    );
   }
   if (value.tag === "int") {
     const lo = value.lo < cap.lo ? cap.lo : value.lo;
@@ -1414,6 +1493,8 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       oldV.nullable || newV.nullable,
       oldV.bases,
       joinPtrAlign(oldV.align, newV.align),
+      Math.min(ptrOffAlign(oldV), ptrOffAlign(newV)),
+      Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
     );
   }
   if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
@@ -1465,6 +1546,10 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
     pushes: oldFrame.pushes,
     pushedDepths: oldFrame.pushedDepths.slice(),
     slots,
+    entryStackResidue:
+      oldFrame.entryStackResidue === incomingFrame.entryStackResidue
+        ? oldFrame.entryStackResidue
+        : "mod8_any",
   };
 }
 
@@ -1543,6 +1628,8 @@ export function widenState(
         oldV.nullable || newV.nullable,
         oldV.bases,
         joinPtrAlign(oldV.align, newV.align),
+        Math.min(ptrOffAlign(oldV), ptrOffAlign(newV)),
+        Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
       );
     }
   }
@@ -1605,6 +1692,9 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
     if (!subsetPtrBases(a, b)) return false;
     if (a.nullable && !b.nullable) return false;
     if (a.offLo < b.offLo || a.offHi > b.offHi) return false;
+    if (ptrOffAlign(a) < ptrOffAlign(b)) return false;
+    if (ptrAbsAlign(a) < ptrAbsAlign(b)) return false;
+    if ((a.align ?? MAX_ALIGN) < (b.align ?? MAX_ALIGN)) return false;
     if (b.maxOffMinusLen !== null && (a.maxOffMinusLen === null || a.maxOffMinusLen > b.maxOffMinusLen)) return false;
     for (const bw of b.walks) {
       let matched = false;
@@ -1629,6 +1719,9 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
 /** True when frame `a` is contained in frame `b` (`a <= b`). */
 export function frameLeq(a: FrameState, b: FrameState): boolean {
   if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+    return false;
+  }
+  if ((b.entryStackResidue ?? "mod16_8") === "mod16_8" && (a.entryStackResidue ?? "mod16_8") !== "mod16_8") {
     return false;
   }
   for (const [depth, x] of a.slots.entries()) {

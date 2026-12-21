@@ -20,6 +20,7 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
+import { clampAlign, MAX_ALIGN } from "./align.ts";
 import { profileAllowsVector } from "./isa-policy.ts";
 import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
@@ -510,7 +511,15 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         ),
       };
     }
-    regs[index] = ptrVal(0, 0, null, binding.region, binding.nullable);
+    let regAlign = 1;
+    for (let ri = 0; ri < regions.length; ri++) {
+      const r = regions[ri]!;
+      if (r.id === binding.region) {
+        regAlign = clampAlign(r.baseAlign);
+        break;
+      }
+    }
+    regs[index] = ptrVal(0, 0, null, binding.region, binding.nullable, undefined, undefined, MAX_ALIGN, regAlign);
   }
 
   return {
@@ -521,7 +530,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       lenHi: stateHi,
       lengthRegion: lengthRegion,
       regions: regions,
-      frame: emptyFrame(),
+      frame: emptyFrame(contract.abi.stack_align === 16 ? "mod16_8" : "mod8_any"),
       flags: null,
       written: noWritten(arch.gprCount),
     },
@@ -540,6 +549,18 @@ function isWritableParam(contract: RoutineContract, reg: string): boolean {
   return false;
 }
 
+function canonicalContractReg(arch: ArchDescriptor, written: string): string {
+  const reg = archNormalizeReg(arch, written);
+  if (arch.id === "linux-x86_64" && (reg.startsWith("ymm") || reg.startsWith("zmm"))) {
+    const suffix = reg.slice(3);
+    const num = Number(suffix);
+    if (Number.isInteger(num) && num >= 0 && num < 16) {
+      return "xmm" + String(num);
+    }
+  }
+  return reg;
+}
+
 function checkOneWrittenReg(
   contract: RoutineContract,
   insn: DecodedInsn,
@@ -548,7 +569,7 @@ function checkOneWrittenReg(
   written: string,
   fromCallee: boolean,
 ): Violation | null {
-  const reg = archNormalizeReg(arch, written);
+  const reg = canonicalContractReg(arch, written);
   if (reg === profile.stackReg) {
     return null;
   }

@@ -17,6 +17,7 @@ import {
   objGet,
   type JsonValue,
 } from "../catalog/json.ts";
+import { clampAlign, MAX_ALIGN } from "./align.ts";
 import { profileAdmits, profileAllowsVector } from "./isa-policy.ts";
 import {
   validateContract,
@@ -691,6 +692,17 @@ function applyContractCall(
         ),
       };
     }
+    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? "mod16_8") !== "mod16_8") {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack alignment",
+          `tail call to ${contract.id}@${contract.version} requires 16-byte entry stack alignment, which this caller's entry residue does not supply`,
+        ),
+      };
+    }
   } else {
     const callerStackBytes = state.frame.frameAlloc;
     const totalStack = callerStackBytes + arch.callReturnPushBytes + contract.abi.stack_bytes;
@@ -706,6 +718,17 @@ function applyContractCall(
       };
     }
     const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
+    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? "mod16_8") !== "mod16_8") {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack alignment",
+          `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call, which this caller's entry residue does not supply`,
+        ),
+      };
+    }
     if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
       return {
         ok: false,
@@ -1093,7 +1116,9 @@ function applyContractCall(
         // Alignment is only guaranteed across every candidate source: if any candidate
         // allocation is larger than the guaranteed return span, the callee may return an
         // arbitrary interior offset (alignment 1). Otherwise take the weakest base alignment.
-        const guaranteedAlign = maxLenHi > span.lo ? 1 : (Number.isFinite(minBaseAlign) ? minBaseAlign : 1);
+        const guaranteedAlign = maxLenHi > span.lo ? 1 : (Number.isFinite(minBaseAlign) ? clampAlign(minBaseAlign) : 1);
+        const retOffAlign = guaranteedAlign === 1 ? 1 : MAX_ALIGN;
+        const retAbsAlign = guaranteedAlign === 1 ? 1 : guaranteedAlign;
         next.regs[idx] = ptrVal(
           0,
           lenHi - span.lo,
@@ -1102,6 +1127,8 @@ function applyContractCall(
           ret.nullable,
           retBases,
           guaranteedAlign,
+          retOffAlign,
+          retAbsAlign,
         );
       } else {
         next.regs[idx] = topVal();
