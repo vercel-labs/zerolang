@@ -371,6 +371,64 @@ function buildOutputFloodElf(fileCount: number, bytesPerFile: number): Uint8Arra
   return elfWithBss(code, bss, 62);
 }
 
+function hostAllowsRootMount(): boolean {
+  const probe = runElf({
+    elf: elfWithBss([0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05], 0x2000, 62),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    outputDir: null,
+    allowSyscalls: "exit_group",
+    limits: DEFAULT_LIMITS,
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: false,
+  });
+  return probe.error === "" && probe.run.isolation.root === true;
+}
+
+/**
+ * Hand-authored x86-64 guest that creates `/output/secret.bin` with explicit mode `fileMode`,
+ * writes 2 bytes (`"s\n"`), closes it, and exits 0.
+ */
+function buildCreateModeElf(fileMode: number): Uint8Array {
+  const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+  // Path at 0x402000: "/output/secret.bin\0" (19 bytes), payload at 0x402020: "s\n".
+  const code: number[] = [
+    0xbb, 0x00, 0x20, 0x40, 0x00, // mov ebx, 0x402000
+    0xc7, 0x03, 0x2f, 0x6f, 0x75, 0x74, // "/out"
+    0xc7, 0x43, 0x04, 0x70, 0x75, 0x74, 0x2f, // "put/"
+    0xc7, 0x43, 0x08, 0x73, 0x65, 0x63, 0x72, // "secr"
+    0xc7, 0x43, 0x0c, 0x65, 0x74, 0x2e, 0x62, // "et.b"
+    0xc7, 0x43, 0x10, 0x69, 0x6e, 0x00, 0x00, // "in\0\0"
+    0xc7, 0x43, 0x20, 0x73, 0x0a, 0x00, 0x00, // [rbx+0x20] = "s\n"
+    // openat(-100, 0x402000, O_WRONLY|O_CREAT|O_TRUNC=0x241, fileMode)
+    0xb8, 0x01, 0x01, 0x00, 0x00,
+    0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff,
+    0x48, 0x89, 0xde,
+    0xba, 0x41, 0x02, 0x00, 0x00,
+    0x41, 0xba, ...le32(fileMode),
+    0x0f, 0x05,
+    0x49, 0x89, 0xc5, // mov r13, rax
+    // write(r13, 0x402020, 2)
+    0xb8, 0x01, 0x00, 0x00, 0x00,
+    0x4c, 0x89, 0xef,
+    0xbe, 0x20, 0x20, 0x40, 0x00,
+    0xba, 0x02, 0x00, 0x00, 0x00,
+    0x0f, 0x05,
+    // close(r13)
+    0xb8, 0x03, 0x00, 0x00, 0x00,
+    0x4c, 0x89, 0xef,
+    0x0f, 0x05,
+    // exit_group(0)
+    0xb8, 0xe7, 0x00, 0x00, 0x00,
+    0x31, 0xff,
+    0x0f, 0x05,
+  ];
+  return elfWithBss(code, 0x2000, 62);
+}
+
 test("run --output-dir enforces aggregate byte and inode quotas and refuses unenforceable writable runs", (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
     t.skip("Linux x86-64 guest-exec test");
@@ -383,6 +441,46 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
   }
   const dir = fresh();
   try {
+    const canMountRoot = hostAllowsRootMount();
+
+    // Always verify that an unenforceable writable run (--root <missing>) is refused.
+    const unenfOut = join(dir, "unenf-out");
+    mkdirSync(unenfOut);
+    const elfPath = join(dir, "tiny.elf");
+    writeFileSync(elfPath, buildOutputFloodElf(1, 0));
+    const refused = spawnSync(
+      guestBinaryPath(),
+      ["--elf", elfPath, "--output-dir", unenfOut, "--root", join(dir, "missing-root")],
+      { encoding: "utf8", timeout: 15_000 },
+    );
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    const err = JSON.parse((refused.stdout ?? "").trim()) as { ok: boolean; error: string };
+    assert.equal(err.ok, false);
+    assert.equal(err.error, "output-unavailable");
+
+    if (!canMountRoot) {
+      // On hosts where unprivileged userns mounts/chroot are restricted (e.g. AppArmor),
+      // writable --output-dir runs must fail closed with output-unavailable.
+      const restrictedOut = join(dir, "restricted-out");
+      mkdirSync(restrictedOut);
+      const restrictedReply = runElf({
+        elf: buildOutputFloodElf(1, 0),
+        argv: [],
+        stdin: new Uint8Array(0),
+        fixtureDir: null,
+        outputDir: restrictedOut,
+        allowSyscalls: DEFAULT_SYSCALLS,
+        limits: DEFAULT_LIMITS,
+        maxCode: ELF_DEFAULT_MAX_CODE,
+        maxInput: ELF_DEFAULT_MAX_INPUT,
+        stackBytes: ELF_DEFAULT_STACK,
+        requireNamespaces: true,
+      });
+      assert.equal(restrictedReply.error, "output-unavailable");
+      assert.deepEqual(readdirSync(restrictedOut), []);
+      return;
+    }
+
     // 1. Inode quota: guest tries to create 300 empty files -> capped at <= 256.
     const inodeOut = join(dir, "inode-out");
     mkdirSync(inodeOut);
@@ -433,20 +531,45 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
       `aggregate byte quota must cap total output at <= 64 MiB, got ${String(totalBytes)}`,
     );
 
-    // 3. Unenforceable writable run (--root <missing> prevents quota mount) must be refused.
-    const unenfOut = join(dir, "unenf-out");
-    mkdirSync(unenfOut);
-    const elfPath = join(dir, "tiny.elf");
-    writeFileSync(elfPath, buildOutputFloodElf(1, 0));
-    const refused = spawnSync(
-      guestBinaryPath(),
-      ["--elf", elfPath, "--output-dir", unenfOut, "--root", join(dir, "missing-root")],
-      { encoding: "utf8", timeout: 15_000 },
-    );
-    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
-    const err = JSON.parse((refused.stdout ?? "").trim()) as { ok: boolean; error: string };
-    assert.equal(err.ok, false);
-    assert.equal(err.error, "output-unavailable");
+    // 3. Export failure must not report a successful run (e.g. file collides with existing destination dir).
+    const collideOut = join(dir, "collide-out");
+    mkdirSync(join(collideOut, "faaa"), { recursive: true });
+    const collideReply = runElf({
+      elf: buildOutputFloodElf(1, 0),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      outputDir: collideOut,
+      allowSyscalls: DEFAULT_SYSCALLS,
+      limits: DEFAULT_LIMITS,
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+    });
+    assert.equal(collideReply.error, "output-unavailable", "export collision must fail instead of returning ok");
+
+    // 4. Restrictive guest file permissions (0600) must not be widened to 0644 on export.
+    const permOut = join(dir, "perm-out");
+    mkdirSync(permOut);
+    const permReply = runElf({
+      elf: buildCreateModeElf(0o600),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      outputDir: permOut,
+      allowSyscalls: DEFAULT_SYSCALLS,
+      limits: DEFAULT_LIMITS,
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+    });
+    assert.equal(permReply.error, "", permReply.detail);
+    assert.equal(permReply.run.ok, true);
+    const exportedPath = join(permOut, "secret.bin");
+    assert.equal(readFileSync(exportedPath, "utf8"), "s\n");
+    assert.equal(statSync(exportedPath).mode & 0o777, 0o600, "exported 0600 file must preserve restrictive mode");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -518,16 +641,25 @@ test("Landlock-only fixtures are refused on Landlock ABI 1/2 kernels to prevent 
     assert.equal(err.error, "fixture-unavailable");
     assert.equal(readFileSync(fixtureFile, "utf8"), "do-not-wipe\n", "fixture file must not be truncated");
 
-    // With chroot + MS_RDONLY bind-mount (no --root override), ABI 2 still runs safely and EROFS blocks O_TRUNC.
+    // Without --root override: on hosts supporting chroot + MS_RDONLY bind-mount, ABI 2 still
+    // runs safely and EROFS blocks O_TRUNC; on restricted userns hosts (Landlock-only), ABI 2
+    // must continue to fail closed with fixture-unavailable.
     const mounted = spawnSync(
       abi2Bin,
       ["--elf", elfPath, "--fixture-dir", fixture, "--argv", "/fixture/keep.txt"],
       { encoding: "utf8", timeout: 15_000 },
     );
-    assert.equal(mounted.status, 0, mounted.stdout + mounted.stderr);
-    const run = parseGuestRun(mounted.stdout ?? "");
-    assert.notEqual(run, null);
-    assert.equal(run?.exit, 1, "MS_RDONLY bind mount must reject O_TRUNC");
+    if (hostAllowsRootMount()) {
+      assert.equal(mounted.status, 0, mounted.stdout + mounted.stderr);
+      const run = parseGuestRun(mounted.stdout ?? "");
+      assert.notEqual(run, null);
+      assert.equal(run?.exit, 1, "MS_RDONLY bind mount must reject O_TRUNC");
+    } else {
+      assert.equal(mounted.status, 2, mounted.stdout + mounted.stderr);
+      const mountedErr = JSON.parse((mounted.stdout ?? "").trim()) as { ok: boolean; error: string };
+      assert.equal(mountedErr.ok, false);
+      assert.equal(mountedErr.error, "fixture-unavailable");
+    }
     assert.equal(readFileSync(fixtureFile, "utf8"), "do-not-wipe\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });

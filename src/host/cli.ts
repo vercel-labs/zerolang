@@ -1190,7 +1190,7 @@ function fuzzCommand(args: readonly string[]): number {
   }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {
-    if (parsed.status === EXIT_USAGE) {
+    if (parsed.status === EXIT_USAGE || parsed.error === "elf-too-large") {
       process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: FUZZ_USAGE }) + "\n");
       return parsed.status;
     }
@@ -1404,9 +1404,13 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
   if (elfRead.ok === false) {
     if (elfRead.kind === "too-large") {
-      return fuzzUsage(
-        elfPath + " is " + String(elfRead.size) + " bytes, above --max-code " + String(effectiveMaxCode),
-      );
+      return {
+        options: null,
+        error: "elf-too-large",
+        detail: elfPath + " is " + String(elfRead.size) + " bytes, above --max-code " + String(effectiveMaxCode),
+        line: 0,
+        status: EXIT_FAIL,
+      };
     }
     return fuzzUnreadable("elf-unreadable", elfPath);
   }

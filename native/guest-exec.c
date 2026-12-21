@@ -1114,49 +1114,119 @@ static int write_id_map(uid_t uid, gid_t gid) {
   return 0;
 }
 
-static void copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth) {
+static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth,
+                              char *err_detail, size_t err_size) {
   int dup_fd = dup(src_fd);
-  if (dup_fd < 0) return;
+  if (dup_fd < 0) {
+    snprintf(err_detail, err_size, "failed to duplicate staged output directory descriptor");
+    return -1;
+  }
   DIR *dir = fdopendir(dup_fd);
   if (dir == NULL) {
     close(dup_fd);
-    return;
+    snprintf(err_detail, err_size, "failed to open staged output directory stream");
+    return -1;
   }
-  struct dirent *ent;
-  while ((ent = readdir(dir)) != NULL) {
+  int rc = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *ent = readdir(dir);
+    if (ent == NULL) {
+      if (errno != 0) {
+        snprintf(err_detail, err_size, "failed to read staged output directory");
+        rc = -1;
+      }
+      break;
+    }
     const char *name = ent->d_name;
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
-    if (*inodes_left == 0) break;
+    if (*inodes_left == 0) {
+      snprintf(err_detail, err_size, "staged output exceeded aggregate inode quota");
+      rc = -1;
+      break;
+    }
     struct stat st;
-    if (fstatat(src_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+    if (fstatat(src_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      snprintf(err_detail, err_size, "failed to stat staged output entry");
+      rc = -1;
+      break;
+    }
     if (S_ISDIR(st.st_mode)) {
-      if (depth >= OUTPUT_COPY_MAX_DEPTH) continue;
-      (*inodes_left)--;
-      if (mkdirat(dst_fd, name, 0755) != 0 && errno != EEXIST) continue;
-      int sub_src = openat(src_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-      if (sub_src < 0) continue;
-      int sub_dst = openat(dst_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-      if (sub_dst >= 0) {
-        copy_output_dir_fd(sub_src, sub_dst, bytes_left, inodes_left, depth + 1);
-        close(sub_dst);
+      if (depth >= OUTPUT_COPY_MAX_DEPTH) {
+        snprintf(err_detail, err_size, "staged output directory nesting exceeded limit");
+        rc = -1;
+        break;
       }
+      (*inodes_left)--;
+      mode_t dir_mode = (mode_t)(st.st_mode & 0777);
+      if (mkdirat(dst_fd, name, dir_mode) != 0 && errno != EEXIST) {
+        snprintf(err_detail, err_size, "failed to create destination directory in --output-dir");
+        rc = -1;
+        break;
+      }
+      int sub_src = openat(src_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (sub_src < 0) {
+        snprintf(err_detail, err_size, "failed to open staged output subdirectory");
+        rc = -1;
+        break;
+      }
+      int sub_dst = openat(dst_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (sub_dst < 0) {
+        close(sub_src);
+        snprintf(err_detail, err_size, "failed to open destination subdirectory in --output-dir");
+        rc = -1;
+        break;
+      }
+      int sub_rc = copy_output_dir_fd(sub_src, sub_dst, bytes_left, inodes_left, depth + 1, err_detail, err_size);
+      close(sub_dst);
       close(sub_src);
+      if (sub_rc != 0) {
+        rc = -1;
+        break;
+      }
       continue;
     }
-    if (!S_ISREG(st.st_mode)) continue;
-    if (st.st_size < 0 || (uint64_t)st.st_size > *bytes_left) continue;
+    if (!S_ISREG(st.st_mode)) {
+      snprintf(err_detail, err_size, "cannot export non-regular entry from --output-dir");
+      rc = -1;
+      break;
+    }
+    if (st.st_size < 0 || (uint64_t)st.st_size > *bytes_left) {
+      snprintf(err_detail, err_size, "staged output exceeded aggregate byte quota");
+      rc = -1;
+      break;
+    }
     (*inodes_left)--;
     int sfd = openat(src_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (sfd < 0) continue;
+    if (sfd < 0) {
+      snprintf(err_detail, err_size, "failed to open staged output file");
+      rc = -1;
+      break;
+    }
     struct stat fst;
     if (fstat(sfd, &fst) != 0 || !S_ISREG(fst.st_mode) || fst.st_size < 0 || (uint64_t)fst.st_size > *bytes_left) {
       close(sfd);
-      continue;
+      snprintf(err_detail, err_size, "staged output file failed quota or type check");
+      rc = -1;
+      break;
     }
-    int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    /* Preserve the guest file's rw permission bits without widening restrictive modes (e.g. 0600)
+     * or granting execute/special bits on exported output. */
+    mode_t file_mode = (mode_t)(fst.st_mode & 0666);
+    int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, file_mode);
     if (dfd < 0) {
       close(sfd);
-      continue;
+      snprintf(err_detail, err_size, "failed to create destination file in --output-dir");
+      rc = -1;
+      break;
+    }
+    if (fchmod(dfd, file_mode) != 0) {
+      close(dfd);
+      close(sfd);
+      unlinkat(dst_fd, name, 0);
+      snprintf(err_detail, err_size, "failed to apply mode to destination file in --output-dir");
+      rc = -1;
+      break;
     }
     uint8_t buf[65536];
     int failed = 0;
@@ -1185,26 +1255,37 @@ static void copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uin
       if (failed) break;
       *bytes_left -= (uint64_t)n;
     }
-    close(dfd);
+    int close_rc = close(dfd);
     close(sfd);
-    if (failed) unlinkat(dst_fd, name, 0);
+    if (failed || close_rc != 0) {
+      unlinkat(dst_fd, name, 0);
+      snprintf(err_detail, err_size, "failed to write destination file in --output-dir");
+      rc = -1;
+      break;
+    }
   }
   closedir(dir);
+  return rc;
 }
 
-static void copy_output_stage(const char *stage_dir, const char *dest_dir) {
+static int copy_output_stage(const char *stage_dir, const char *dest_dir, char *err_detail, size_t err_size) {
   int src_fd = open(stage_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (src_fd < 0) return;
+  if (src_fd < 0) {
+    snprintf(err_detail, err_size, "failed to open staged output directory");
+    return -1;
+  }
   int dst_fd = open(dest_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (dst_fd < 0) {
     close(src_fd);
-    return;
+    snprintf(err_detail, err_size, "failed to open destination --output-dir");
+    return -1;
   }
   uint64_t bytes_left = OUTPUT_QUOTA_BYTES;
   uint64_t inodes_left = OUTPUT_QUOTA_INODES;
-  copy_output_dir_fd(src_fd, dst_fd, &bytes_left, &inodes_left, 0);
+  int rc = copy_output_dir_fd(src_fd, dst_fd, &bytes_left, &inodes_left, 0, err_detail, err_size);
   close(dst_fd);
   close(src_fd);
+  return rc;
 }
 
 static void cleanup_root_dir(const char *root_dir, int made_root, int output_staged, const char *output_stage) {
@@ -2207,7 +2288,12 @@ int main(int argc, char **argv) {
     return fail(2, "debug-arming", "the kernel refused the debug registers");
   }
   if (output_staged && output_path != NULL) {
-    copy_output_stage(output_stage, output_path);
+    char export_err[256] = {0};
+    if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
+      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      return fail(2, "output-unavailable",
+                  export_err[0] != 0 ? export_err : "failed to export staged output directory");
+    }
   }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
