@@ -25,6 +25,8 @@ import type {
   SubRegKind,
 } from "../arch/insn.ts";
 
+export const IR_X64_SCHEMA = "zerolang-ir-x64-v1";
+
 export type IrTier = "exact" | "havoc";
 
 export type IrConsumer = "verifier" | "eval" | "prover" | "emulator";
