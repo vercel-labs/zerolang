@@ -24,7 +24,7 @@ import { structureStates } from "../src/verify/bounds.ts";
 import type { CallContext } from "../src/verify/calls.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
-import { isInt, isPtr, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { isInt, isPtr, ptrAbsAlign, ptrOffAlign, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { createArm64ConcreteState, evalArm64Ir } from "../src/verify/eval-arm64-ir.ts";
 import { createConcreteState, evalX64Ir } from "../src/verify/eval-x64-ir.ts";
@@ -190,6 +190,22 @@ function assertConcreteInAbstract(
         `${ctx.label}: concrete ptr offset ${off.toString()} violates maxOffMinusLen`,
       );
     }
+    const offAlign = ptrOffAlign(abs);
+    if (offAlign > 1) {
+      assert.equal(
+        off % BigInt(offAlign),
+        0n,
+        `${ctx.label}: concrete ptr offset ${off.toString()} violates offAlign ${offAlign}`,
+      );
+    }
+    const absAlign = ptrAbsAlign(abs);
+    if (absAlign > 1) {
+      assert.equal(
+        actual % BigInt(absAlign),
+        0n,
+        `${ctx.label}: concrete ptr addr 0x${actual.toString(16)} violates absAlign ${absAlign}`,
+      );
+    }
   }
 }
 
@@ -327,6 +343,13 @@ test("shadow mode: 0 diffs across ELF64 examples and targeted x86-64/ARM64 featu
     { id: "arm64/neon-havoc-eor", hex: "00 1c 20 6e 00 00 80 d2 c0 03 5f d6", profile: NEON_ARM64_PROFILE },
     { id: "arm64/neon-refused-leaf", hex: "00 1c 20 6e 00 00 80 d2 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },
     { id: "arm64/unaligned-sp", hex: "ff 23 00 d1 ff 23 00 91 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },
+    // Over the profile's size limit while also holding a disallowed opcode.
+    { id: "x64/oversized-syscall", hex: "0f 05 " + new Array(127).fill("90").join(" "), profile: LEAF_PROFILE },
+    {
+      id: "arm64/oversized-neon",
+      hex: new Array(2).fill("00 1c 20 6e").join(" ") + " " + new Array(63).fill("c0 03 5f d6").join(" "),
+      profile: LEAF_ARM64_PROFILE,
+    },
   ];
   for (const item of corpus) {
     const bytes = mustParseHex(item.hex);
@@ -335,6 +358,24 @@ test("shadow mode: 0 diffs across ELF64 examples and targeted x86-64/ARM64 featu
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
+});
+
+test("an oversized leaf reports capacity-overflow before any opcode refusal, under both verifiers", () => {
+  // 129 bytes: a raw syscall at offset 0 plus 127 nops. `zerolang-leaf-v1` admits 128 bytes and
+  // refuses `syscall`, so the two checks differ only in which one answers first.
+  const oversized = mustParseHex("0f 05 " + new Array(127).fill("90").join(" "));
+  const shadow = verifyLeafShadow("x64/oversized-syscall", oversized, LEAF_PROFILE, null, null);
+
+  assert.equal(shadow.oldResult.code, "capacity-overflow");
+  assert.equal(shadow.irResult.code, "capacity-overflow");
+  assert.equal(shadow.irResult.offset, 0);
+  assert.equal(shadow.diff, null);
+
+  // Inside the limit the opcode policy still answers: the same syscall is refused on its opcode.
+  const withinLimit = verifyLeafShadow("x64/syscall-in-limit", mustParseHex("0f 05 c3"), LEAF_PROFILE, null, null);
+  assert.equal(withinLimit.oldResult.code, "opcode-not-allowed");
+  assert.equal(withinLimit.irResult.code, "opcode-not-allowed");
+  assert.equal(withinLimit.diff, null);
 });
 
 test("whole-routine soundness (x86-64): assume + join + widen + contracts match concrete IR evaluator at every PC", () => {

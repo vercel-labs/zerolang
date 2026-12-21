@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   MAX_CUTPOINTS,
   PROOF_RECEIPT_SCHEMA,
+  checkVcReduction,
   computeCutpointSccs,
   emitX64ProofVcs,
   evaluateCasesJson,
@@ -2359,5 +2360,286 @@ test("pr666 security regression: NEG CF and OF flags match real x86-64 CPU and r
     assert.equal(outs[2]!.flags.cf, true);
     assert.equal(outs[2]!.flags.of, true);
     assert.equal(outs[2]!.flags.sf, true);
+  }
+});
+
+test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icase, and memeq_unaligned prove natively on x64-ir-v1", () => {
+  const z3Info = resolveSolver("z3");
+  const hasZ3 = z3Info.ok;
+  const kernels = ["strlen_cstr", "decode_uleb128_u32", "memeq_ascii_icase", "memeq_unaligned"];
+
+  for (const name of kernels) {
+    const specText = readFixture(`0grep-${name}.spec.json`);
+    const casesText = readFixture(`0grep-${name}.cases.json`);
+    const parsed = parseAndValidateSpec(specText, null);
+    assert.equal(parsed.ok, true, `${name} spec parse failed`);
+    if (!parsed.ok) continue;
+    const ev = evaluateCasesJson(parsed.spec, casesText);
+    assert.equal(ev.ok, true, `${name} spec-eval failed: ${ev.message}`);
+
+    const hintsText = readFixture(`0grep-${name}.x86_64.proof.json`);
+    const hRes = parseProofHints(hintsText, parsed.spec);
+    assert.equal(hRes.ok, true, `${name} hints parse failed`);
+
+    const pArgs = [
+      "--experimental=prove", "prove",
+      "--hex", join(FIXTURES, `0grep-${name}.hex`),
+      "--spec", join(FIXTURES, `0grep-${name}.spec.json`),
+      "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
+      "--smt-only",
+      "--solver", hasZ3 ? "z3" : "none",
+      "--timeout-ms", "15000",
+    ];
+    const res = runZero(pArgs);
+    assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string; lowering: string; ir_schema: string };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+    assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
+    assert.equal(j.lowering, "x64-ir-v1");
+    assert.equal(j.ir_schema, "zerolang-ir-x64-v1");
+    const validated = parseAndValidateProofReceipt(res.stdout);
+    assert.equal(validated.ok, true);
+  }
+
+  if (hasZ3) {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-neg-"));
+    try {
+      const a1Spec = JSON.parse(readFixture("0grep-memeq_unaligned.spec.json")) as { requires: unknown[] };
+      a1Spec.requires = [];
+      const a1Path = join(tmpDir, "memeq-a1.spec.json");
+      writeFileSync(a1Path, JSON.stringify(a1Spec), "utf8");
+      const a1Res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", join(FIXTURES, "0grep-memeq_unaligned.hex"),
+        "--spec", a1Path,
+        "--hints", join(FIXTURES, "0grep-memeq_unaligned.x86_64.proof.json"),
+        "--smt-only",
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(a1Res.status, 1);
+      const jA1 = JSON.parse(a1Res.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jA1.ok, false);
+      assert.equal(jA1.verdict, "REFUTED");
+      assert.equal(jA1.code, "prove-refuted");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("reduction canonicalizer: memoizes repeated self-additions and caps expansion size fail-closed", () => {
+  const decls: string[] = ["(set-logic QF_BV)", "(declare-const x0 (_ BitVec 64))"];
+  const asserts: string[] = [];
+  for (let i = 1; i <= 40; i++) {
+    decls.push(`(declare-const x${String(i)} (_ BitVec 64))`);
+    asserts.push(`(assert (= x${String(i)} (bvadd x${String(i - 1)} x${String(i - 1)})))`);
+  }
+  const origLinear = [
+    ...decls,
+    ...asserts,
+    "(assert (not (= (bvadd x40 #x0000000000000000) x40)))",
+    "(check-sat)",
+  ].join("\n");
+  const t0 = performance.now();
+  const rLinear = checkVcReduction(origLinear, [origLinear]);
+  const dtLinear = performance.now() - t0;
+  assert.equal(rLinear.ok, true, `memoized 40-step self-addition must succeed: ${JSON.stringify(rLinear)}`);
+  assert.ok(dtLinear < 2000, `40-step self-addition must finish quickly (took ${String(Math.round(dtLinear))}ms)`);
+
+  const origBase = [
+    "(set-logic QF_BV)",
+    "(declare-const x0 (_ BitVec 64))",
+    "(assert (not (= x0 x0)))",
+    "(check-sat)",
+  ].join("\n");
+  const partLines: string[] = ["(set-logic QF_BV)", "(declare-const x0 (_ BitVec 64))"];
+  for (let i = 1; i <= 35; i++) {
+    partLines.push(`(declare-const f${String(i)} (_ BitVec 64))`);
+    const prev = i === 1 ? "x0" : `f${String(i - 1)}`;
+    partLines.push(`(assert (= f${String(i)} (bvor ${prev} ${prev})))`);
+  }
+  partLines.push("(assert (not (= f35 f35)))");
+  partLines.push("(check-sat)");
+  const t1 = performance.now();
+  const rBlowup = checkVcReduction(origBase, [partLines.join("\n")]);
+  const dtBlowup = performance.now() - t1;
+  assert.equal(rBlowup.ok, false, "exponential non-linear fresh-def expansion must fail closed");
+  assert.ok(dtBlowup < 2000, `non-linear blowup must abort quickly (took ${String(Math.round(dtBlowup))}ms)`);
+
+  const origCycle = [
+    "(set-logic QF_BV)",
+    "(declare-const a (_ BitVec 64))",
+    "(declare-const b (_ BitVec 64))",
+    "(assert (= a (bvadd b b)))",
+    "(assert (= b (bvadd a a)))",
+    "(assert (not (= a a)))",
+    "(check-sat)",
+  ].join("\n");
+  const t2 = performance.now();
+  const rCycle = checkVcReduction(origCycle, [origCycle]);
+  const dtCycle = performance.now() - t2;
+  assert.ok(dtCycle < 2000, `mutual linear cycle must terminate quickly (took ${String(Math.round(dtCycle))}ms)`);
+  assert.equal(rCycle.ok, true);
+});
+
+test("empty pointer inputs stay in the proof domain: a routine that misbehaves only on an empty input refutes", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-empty-input-"));
+  try {
+    const hex = join(tmpDir, "empty-only.hex");
+    writeFileSync(hex, "48 85 f6 75 0d 48 8d 44 24 f8 48 39 c7 74 06 31 c0 c3 31 c0 c3 b8 01 00 00 00 c3\n", "utf8");
+    const hints = join(tmpDir, "empty-only.proof.json");
+    writeFileSync(
+      hints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", len: "rsi" },
+        ret_bindings: { res: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+    const specPath = join(tmpDir, "empty-only.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        stack_bytes: 16,
+      }),
+      "utf8",
+    );
+    const res = runZero([
+      "--experimental=prove", "prove", "--hex", hex, "--spec", specPath, "--hints", hints,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(res.status, 1, `an empty-input-only misbehaviour must REFUTE: ${res.stdout}`);
+    assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "REFUTED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only refuses syscall and havoc-tier SIMD", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-opt3-sec-"));
+  try {
+    const simpleSpec = {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "res", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+    };
+    const simpleSpecPath = join(tmpDir, "simple.spec.json");
+    writeFileSync(simpleSpecPath, JSON.stringify(simpleSpec), "utf8");
+
+    const armHex = join(tmpDir, "arm.hex");
+    writeFileSync(armHex, "c0 03 5f d6\n", "utf8");
+    const armRes = runZero([
+      "--experimental=prove", "prove",
+      "--target", "linux-aarch64",
+      "--hex", armHex, "--spec", simpleSpecPath,
+      "--smt-only", "--solver", "none",
+    ]);
+    assert.equal(armRes.status, 2, `linux-aarch64 --smt-only must fail with usage error: ${armRes.stdout}${armRes.stderr}`);
+
+    const sysHex = join(tmpDir, "sys.hex");
+    writeFileSync(sysHex, "0f 05 c3\n", "utf8");
+    const sysRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", sysHex, "--spec", simpleSpecPath,
+      "--smt-only", "--solver", "none",
+    ]);
+    assert.equal(sysRes.status, 1, `syscall under --smt-only must be refused: ${sysRes.stdout}`);
+    assert.equal((JSON.parse(sysRes.stdout) as { code: string }).code, "prove-verify-failed");
+
+    const simdHex = join(tmpDir, "pxor.hex");
+    writeFileSync(simdHex, "66 0f ef c0 48 89 f8 c3\n", "utf8"); // pxor xmm0, xmm0; mov rax, rdi; ret
+    const simdRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", simdHex, "--spec", simpleSpecPath,
+      "--smt-only", "--solver", "none",
+    ]);
+    assert.equal(simdRes.status, 1, `havoc-tier SSE2 pxor under --smt-only must be refused: ${simdRes.stdout}`);
+    assert.equal((JSON.parse(simdRes.stdout) as { code: string }).code, "prove-unmodeled-insn");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("smt-only stack discipline: unbalanced rsp or overwritten return address at ret refutes, balanced frame proves", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-smt-stack-"));
+  try {
+    const specPath = join(tmpDir, "id.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+        stack_bytes: 16,
+      }),
+      "utf8",
+    );
+
+    // 1. Unbalanced stack at ret (`sub rsp, 8; mov rax, rdi; ret`) must REFUTE.
+    const unbalSubHex = join(tmpDir, "unbal-sub.hex");
+    writeFileSync(unbalSubHex, "48 83 ec 08 48 89 f8 c3\n", "utf8");
+    const unbalSubRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", unbalSubHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(unbalSubRes.status, 1, `unbalanced sub rsp must REFUTE under --smt-only: ${unbalSubRes.stdout}`);
+    assert.equal((JSON.parse(unbalSubRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 2. Unbalanced push without matching pop (`push rbx; mov rax, rdi; ret`) must REFUTE.
+    const unbalPushHex = join(tmpDir, "unbal-push.hex");
+    writeFileSync(unbalPushHex, "53 48 89 f8 c3\n", "utf8");
+    const unbalPushRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", unbalPushHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(unbalPushRes.status, 1, `unbalanced push must REFUTE under --smt-only: ${unbalPushRes.stdout}`);
+    assert.equal((JSON.parse(unbalPushRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 3. Overwriting the caller's return address at `[rsp]` (`mov byte [rsp], 0; mov rax, rdi; ret`) must REFUTE.
+    const clobberRaHex = join(tmpDir, "clobber-ra.hex");
+    writeFileSync(clobberRaHex, "c6 04 24 00 48 89 f8 c3\n", "utf8");
+    const clobberRaRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", clobberRaHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(clobberRaRes.status, 1, `overwritten return address at [rsp] must REFUTE under --smt-only: ${clobberRaRes.stdout}`);
+    assert.equal((JSON.parse(clobberRaRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 4. Positive control: balanced stack frame preserving `[rsp]` (`sub rsp, 8; mov [rsp], rdi; mov rax, [rsp]; add rsp, 8; ret`) PROVES.
+    const balancedHex = join(tmpDir, "balanced.hex");
+    writeFileSync(balancedHex, "48 83 ec 08 48 89 3c 24 48 8b 04 24 48 83 c4 08 c3\n", "utf8");
+    const balancedRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", balancedHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(balancedRes.status, 0, `balanced stack frame must PROVE under --smt-only: ${balancedRes.stdout}${balancedRes.stderr}`);
+    assert.equal((JSON.parse(balancedRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

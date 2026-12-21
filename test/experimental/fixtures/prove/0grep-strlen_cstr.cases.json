@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "name": "empty", "inputs": { "p_hex": "00", "max_len": 1 }, "expected": { "length": 0 } },
+    { "name": "hello", "inputs": { "p_hex": "68656c6c6f00", "max_len": 6 }, "expected": { "length": 5 } },
+    { "name": "embedded_nul", "inputs": { "p_hex": "4142004300", "max_len": 5 }, "expected": { "length": 2 } }
+  ]
+}

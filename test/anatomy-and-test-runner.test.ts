@@ -719,6 +719,153 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
       rmSync(tmp, { recursive: true, force: true });
     }
   }
+
+  // PR #623 Security Review Finding 1 (HIGH): `detectPytest` probe must NEVER execute untrusted
+  // project `conftest.py` or see unsanitized evaluator env vars (even when invoked from project cwd).
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-sec-pytest-"));
+    const marker = join(tmp, "conftest-ran.txt");
+    const origCwd = process.cwd();
+    const savedKey = process.env.ZEROLANG_KEY_FILE;
+    const savedSecret = process.env.ZEROLANG_TEST_PROBE_SECRET;
+    try {
+      mkdirSync(join(tmp, "tests"), { recursive: true });
+      writeFileSync(
+        join(tmp, "conftest.py"),
+        `import os\nopen(${JSON.stringify(marker)}, "w").write(os.environ.get("ZEROLANG_TEST_PROBE_SECRET", "CLEAN"))\n`,
+        "utf8",
+      );
+      writeFileSync(
+        join(tmp, "tests/test_py_probe.py"),
+        [
+          "import os, unittest",
+          "class T(unittest.TestCase):",
+          "    def test_no_secret(self):",
+          '        self.assertIsNone(os.environ.get("ZEROLANG_TEST_PROBE_SECRET"))',
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      delete process.env.ZEROLANG_KEY_FILE;
+      process.env.ZEROLANG_TEST_PROBE_SECRET = "TOP_SECRET_EVALUATOR_TOKEN";
+      process.chdir(tmp);
+      const rep = runProjectTestScripts(tmp, 15_000);
+      if (rep.code === "test-script-unsafe") {
+        assert.equal(rep.ok, false);
+      } else {
+        assert.equal(rep.ok, true, `python test suite must pass: ${JSON.stringify(rep)}`);
+      }
+      if (existsSync(marker)) {
+        const leaked = readFileSync(marker, "utf8");
+        assert.notEqual(leaked, "TOP_SECRET_EVALUATOR_TOKEN", "conftest.py must NEVER see unsanitized evaluator env vars");
+      }
+    } finally {
+      process.chdir(origCwd);
+      if (savedKey === undefined) delete process.env.ZEROLANG_KEY_FILE;
+      else process.env.ZEROLANG_KEY_FILE = savedKey;
+      if (savedSecret === undefined) delete process.env.ZEROLANG_TEST_PROBE_SECRET;
+      else process.env.ZEROLANG_TEST_PROBE_SECRET = savedSecret;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // PR #623 Security Review Finding 2 (MED): a suite that traps/ignores SIGTERM (and spawns a
+  // background child holding stdout open) must be killed via SIGKILL across its process group
+  // promptly on timeout instead of blocking the runner forever.
+  if (process.platform !== "win32") {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-sec-sigkill-"));
+    const savedKey = process.env.ZEROLANG_KEY_FILE;
+    try {
+      mkdirSync(join(tmp, "tests"), { recursive: true });
+      writeFileSync(
+        join(tmp, "tests/hang_sigterm.test.ts"),
+        [
+          'import test from "node:test";',
+          'import { spawn } from "node:child_process";',
+          'process.on("SIGTERM", () => {});',
+          'test("ignores sigterm and forks sleeper", async () => {',
+          '  spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setTimeout(() => {}, 60000);"], { stdio: "inherit" });',
+          "  await new Promise((r) => setTimeout(r, 60000));",
+          "});",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      delete process.env.ZEROLANG_KEY_FILE;
+      const t0 = Date.now();
+      const rep = runProjectTestScripts(tmp, 1_000);
+      const elapsed = Date.now() - t0;
+      assert.equal(rep.ok, false, "SIGTERM-ignoring hanging suite must fail on timeout");
+      assert.ok(elapsed < 8_000, `SIGTERM-ignoring suite must be SIGKILLed promptly, took ${String(elapsed)}ms`);
+    } finally {
+      if (savedKey === undefined) delete process.env.ZEROLANG_KEY_FILE;
+      else process.env.ZEROLANG_KEY_FILE = savedKey;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // PR #623 Security Review Finding (MED at e5eb5095): a suite that floods >4 MiB stdout and ignores
+  // EPIPE/SIGTERM must have its entire process group SIGKILLed by the supervisor before returning,
+  // leaving NO surviving background process burning CPU after `runProjectTestScripts` returns.
+  if (process.platform !== "win32") {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-sec-flood-"));
+    const pidFile = join(tmp, "flood.pid");
+    const savedKey = process.env.ZEROLANG_KEY_FILE;
+    try {
+      mkdirSync(join(tmp, "tests"), { recursive: true });
+      writeFileSync(
+        join(tmp, "tests/flood_epipe.test.ts"),
+        [
+          'import test from "node:test";',
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          'process.stdout.on("error", () => {});',
+          'process.stderr.on("error", () => {});',
+          `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+          'test("floods past 4 MiB and ignores EPIPE", async () => {',
+          '  const chunk = "A".repeat(65536);',
+          '  for (let i = 0; i < 96; i++) { try { process.stdout.write(chunk); } catch {} }',
+          "  await new Promise((r) => setTimeout(r, 60000));",
+          "});",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      delete process.env.ZEROLANG_KEY_FILE;
+      const t0 = Date.now();
+      const rep = runProjectTestScripts(tmp, 15_000);
+      const elapsed = Date.now() - t0;
+      assert.equal(rep.ok, false, "output-flooding suite must fail on output cap");
+      assert.ok(elapsed < 8_000, `output-flooding suite must terminate promptly, took ${String(elapsed)}ms`);
+      if (rep.code !== "test-script-unsafe") {
+        assert.equal(existsSync(pidFile), true, "flooding test must have started and recorded its PID");
+        const childPid = Number(readFileSync(pidFile, "utf8").trim());
+        assert.ok(Number.isInteger(childPid) && childPid > 1);
+        // Confirm the child process is actually DEAD (ESRCH or Linux `<defunct>` Z zombie awaiting subreaper),
+        // NOT alive and burning CPU after `runProjectTestScripts` returns!
+        let alive = true;
+        try {
+          process.kill(childPid, 0);
+          if (process.platform === "linux" && existsSync(`/proc/${String(childPid)}/stat`)) {
+            const stat = readFileSync(`/proc/${String(childPid)}/stat`, "utf8");
+            const rparen = stat.lastIndexOf(")");
+            const procState = rparen >= 0 ? stat.slice(rparen + 2, rparen + 3) : "";
+            if (procState === "Z" || procState === "X") alive = false;
+          }
+        } catch {
+          alive = false;
+        }
+        if (alive) {
+          try { process.kill(childPid, "SIGKILL"); } catch {}
+        }
+        assert.equal(alive, false, `output-flooding suite PID ${String(childPid)} must be dead after runProjectTestScripts returns`);
+      }
+    } finally {
+      if (savedKey === undefined) delete process.env.ZEROLANG_KEY_FILE;
+      else process.env.ZEROLANG_KEY_FILE = savedKey;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 });
 
 test("author script runner refuses unsandboxed execution regardless of receipt key state", () => {

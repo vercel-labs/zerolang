@@ -6,8 +6,25 @@
  * never evaluated for `tz > 6`) and guards against unsafe floats via `Number.isSafeInteger`.
  */
 
+import type { RequiredAlign } from "../arch/insn.ts";
+
 /** The widest alignment divisor tracked across abstract domains (64 bytes for 512-bit vectors). */
 export const MAX_ALIGN = 64;
+
+/** True when `n` is a valid architectural alignment requirement in `{1, 2, 4, 8, 16, 32, 64}`. */
+export function isValidRequiredAlign(n: number | undefined): n is RequiredAlign {
+  return n === 1 || n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64;
+}
+
+/** Clamps a declared alignment into the largest tracked power-of-two in `[1, MAX_ALIGN]`. */
+export function clampAlign(n: number | undefined): number {
+  if (n === undefined || !Number.isSafeInteger(n) || n <= 1) return 1;
+  let a = 1;
+  while (a * 2 <= MAX_ALIGN && a * 2 <= n && (n % (a * 2)) === 0) {
+    a *= 2;
+  }
+  return a;
+}
 
 /** Largest power-of-two divisor (up to `align`, capped at `MAX_ALIGN`) that divides `delta`. */
 export function gcdAlign(align: number, delta: number): number {

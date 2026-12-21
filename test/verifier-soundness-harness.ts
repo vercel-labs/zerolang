@@ -503,6 +503,30 @@ function executeWholeRoutineCheck(
           detail: `rip=${String(state.rip)} did not match any instruction`,
         };
       }
+      // Concrete address-alignment check for havoc-tier aligned vector accesses (runs even
+      // before `insn.tier !== "exact"` stops scalar IR stepping, catching unaligned movaps/movdqa/vmovdqa/vmovdqa64).
+      for (const stmt of insn.stmts) {
+        if (stmt.kind === "havocMem" && (stmt.access.requiredAlign ?? 1) > 1 && !stmt.access.ripRelative) {
+          const req = stmt.access.requiredAlign as number;
+          const ea = computeAddr(state, {
+            base: stmt.access.base,
+            index: stmt.access.index,
+            scale: stmt.access.scale,
+            disp: stmt.access.disp,
+            ripRelative: false,
+            nextOffset: insn.offset + insn.length,
+          });
+          if (ea !== null && ((ea.lo >>> 0) % req) !== 0) {
+            return {
+              candidateId: cand.id,
+              family: cand.family,
+              verifierKind: cand.verifierKind,
+              violationKind: "eval-fault",
+              detail: `aligned ${String(req)}B access at offset ${String(insn.offset)} (${insn.opName}) hit misaligned address 0x${(ea.lo >>> 0).toString(16)}`,
+            };
+          }
+        }
+      }
       if (insn.tier !== "exact") return null;
 
       if (insn.opClass === "call" && cand.callCtx !== undefined && insn.stmts[0]?.kind === "call") {
