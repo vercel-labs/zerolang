@@ -18,6 +18,7 @@ import {
   evaluateCasesJson,
   latencyTableWasm32Sha256,
   parseAndValidateSpec,
+  parseProofHints,
   resolveSolver,
   transferTablesWasm32Sha256,
   verifySideChannelWasm32,
@@ -458,4 +459,201 @@ test("wasm32 Tier-2 linear-memory erasure VC: --solver none pending, full 8B wip
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ============================================================================
+// 4. Security regressions: shared ProofHints bindings, arbitrary linear-memory
+//    secret stores, and structured-branch operand-stack unwinding
+// ============================================================================
+
+test("security regression: wasm32 taint seeding honors ProofHints reg_bindings (reordered params)", () => {
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "sec", kind: "int", sort: "u32" },
+      { name: "pub", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "out", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "out", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const parsedSpec = parseAndValidateSpec(JSON.stringify(specObj), null);
+  assert.equal(parsedSpec.ok, true);
+  if (!parsedSpec.ok) return;
+
+  // Hints bind `sec` -> local1 and `pub` -> local0 (reordered from spec.params order!)
+  const parsedHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: { sec: "local1", pub: "local0" },
+      ret_bindings: { out: "ret0" },
+      invariants: [],
+    }),
+    parsedSpec.spec,
+  );
+  assert.equal(parsedHints.ok, true);
+  if (!parsedHints.ok) return;
+
+  // Negative: branches on local1 (the real secret per hints!), erases local0, returns 0 -> MUST refuse ct-secret-branch
+  // local.get 1; if (i32) i32.const 1 else i32.const 0 end; i32.const 0; local.set 0; i32.const 0; local.set 1
+  const branchOnLocal1 = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x20, 0x01, 0x04, 0x7f, 0x41, 0x01, 0x05, 0x41, 0x00, 0x0b,
+      0x41, 0x00, 0x21, 0x00,
+      0x41, 0x00, 0x21, 0x01,
+    ],
+  });
+  const rBad = verifySideChannelWasm32(branchOnLocal1, "f", parsedSpec.spec, parsedHints.hints, "wasm32-ct-v1");
+  assert.equal(rBad.ok, false);
+  if (!rBad.ok) assert.equal(rBad.code, "ct-secret-branch");
+
+  // Positive: branches on local0 (public per hints!), erases local1 (secret), returns public result -> passes
+  const branchOnLocal0 = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x20, 0x00, 0x04, 0x7f, 0x41, 0x01, 0x05, 0x41, 0x00, 0x0b,
+      0x41, 0x00, 0x21, 0x01,
+    ],
+  });
+  const rOk = verifySideChannelWasm32(branchOnLocal0, "f", parsedSpec.spec, parsedHints.hints, "wasm32-ct-v1");
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
+
+test("security regression: secret store to unauthorized linear-memory address is refused; authorized output store passes", () => {
+  // 1. No writable pointer parameter, routine stores secret scalar into linear memory at constant address 1024
+  const scalarSpec = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "sec", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  // i32.const 1024; local.get 0; i32.store; i32.const 0; local.set 0; i32.const 0
+  const leakToMem = buildSingleFuncWasm({
+    params: [0x7f], results: [0x7f],
+    body: [0x41, 0x80, 0x08, 0x20, 0x00, 0x36, 0x00, 0x00, 0x41, 0x00, 0x21, 0x00, 0x41, 0x00],
+  });
+  const rNoParam = checkWasmDirect(leakToMem, scalarSpec);
+  assert.equal(rNoParam.ok, false);
+  if (!rNoParam.ok) assert.equal(rNoParam.code, "ct-secret-mem-not-erased");
+
+  // 2. Routine HAS a declared writable output param `out[0..4)` yet ALSO stores secret to unauthorized address 1024
+  const outSpec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "out", kind: "ptr", elem: "u8", access: "write", fixed_span: 4 },
+      { name: "sec", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      outputs: [{ ptr: "out", off_bytes: 0, len_bytes: 4, classification: "secret" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  // Store to out[0] AND unauthorized store to 1024; erase local1; return 0
+  const leakOutsideOut = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x20, 0x00, 0x20, 0x01, 0x36, 0x00, 0x00,
+      0x41, 0x80, 0x08, 0x20, 0x01, 0x36, 0x00, 0x00,
+      0x41, 0x00, 0x21, 0x01, 0x41, 0x00,
+    ],
+  });
+  const rOutside = checkWasmDirect(leakOutsideOut, outSpec);
+  assert.equal(rOutside.ok, false);
+  if (!rOutside.ok) assert.equal(rOutside.code, "ct-secret-mem-not-erased");
+
+  // 3. Positive: stores secret ONLY into authorized `out[0..4)`, erases local1, returns 0 -> passes!
+  const authorizedStore = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x20, 0x00, 0x20, 0x01, 0x36, 0x00, 0x00,
+      0x41, 0x00, 0x21, 0x01, 0x41, 0x00,
+    ],
+  });
+  const rAuth = checkWasmDirect(authorizedStore, outSpec);
+  assert.equal(rAuth.ok, true, rAuth.ok ? "" : rAuth.message);
+});
+
+test("security regression: structured branch (br) unwinds operand stack so discarded public values cannot mask secret br_if", () => {
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "sec", kind: "int", sort: "u32" },
+      { name: "pub", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+
+  // Negative: pushes secret, enters empty block, pushes public 0 and executes `br 0` (which MUST unwind & discard 0!),
+  // then `br_if 0` branches on the underlying secret -> MUST fail with ct-secret-branch!
+  // block (empty)
+  //   local.get 0        ;; secret
+  //   block (empty)
+  //     i32.const 0      ;; public (discarded by br 0!)
+  //     br 0
+  //   end
+  //   br_if 0            ;; real condition is secret!
+  // end
+  // i32.const 0; local.set 0; i32.const 0
+  const maskedSecretBranch = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x02, 0x40,
+        0x20, 0x00,
+        0x02, 0x40,
+          0x41, 0x00,
+          0x0c, 0x00,
+        0x0b,
+        0x0d, 0x00,
+      0x0b,
+      0x41, 0x00, 0x21, 0x00,
+      0x41, 0x00,
+    ],
+  });
+  const rBad = checkWasmDirect(maskedSecretBranch, specObj);
+  assert.equal(rBad.ok, false);
+  if (!rBad.ok) assert.equal(rBad.code, "ct-secret-branch");
+
+  // Positive: pushes public `local.get 1`, enters empty block, pushes secret `local.get 0` and unwinds via `br 0`
+  // (discarding the secret!), then `br_if 0` branches on the underlying public value, erases local0, returns 0 -> passes!
+  const unwoundPublicBranch = buildSingleFuncWasm({
+    params: [0x7f, 0x7f], results: [0x7f],
+    body: [
+      0x02, 0x40,
+        0x20, 0x01,
+        0x02, 0x40,
+          0x20, 0x00,
+          0x0c, 0x00,
+        0x0b,
+        0x0d, 0x00,
+      0x0b,
+      0x41, 0x00, 0x21, 0x00,
+      0x41, 0x00,
+    ],
+  });
+  const rOk = checkWasmDirect(unwoundPublicBranch, specObj);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
 });

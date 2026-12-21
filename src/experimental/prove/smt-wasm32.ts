@@ -29,7 +29,7 @@ const MAX_TERM_CHARS = 262_144;
 const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
 
-type WasmSymType = "i32" | "i64" | "v128";
+export type WasmSymType = "i32" | "i64" | "v128";
 
 type WasmExecLoc =
   | { kind: "at"; idx: number }
@@ -220,7 +220,7 @@ function sha256Bytes(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
 }
 
-function wasmTypeToSym(vt: WasmValType): WasmSymType | null {
+export function wasmTypeToSym(vt: WasmValType): WasmSymType | null {
   if (vt === "i32") return "i32";
   if (vt === "i64") return "i64";
   if (vt === "v128") return "v128";
@@ -947,7 +947,7 @@ type WasmLowerCtx = {
   nextSpanId: { n: number };
 };
 
-function parseCanonicalWasmLocalIndex(locName: string): number | null {
+export function parseCanonicalWasmLocalIndex(locName: string): number | null {
   if (!locName.startsWith("local")) return null;
   const rest = locName.slice(5);
   if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return null;
@@ -1021,7 +1021,7 @@ function coerceBv(term: string, fromW: number, toW: number): string {
   return "((_ extract " + String(toW - 1) + " 0) " + term + ")";
 }
 
-function parseWasmU32Hex(raw: string): number | null {
+export function parseWasmU32Hex(raw: string): number | null {
   if (!/^0x[0-9a-fA-F]+$/.test(raw)) return null;
   let digits = raw.slice(2);
   let i = 0;
@@ -1690,7 +1690,7 @@ function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean
   return wasmType === "i32";
 }
 
-function buildWasmBindings(
+export function buildWasmBindings(
   spec: RoutineSpec,
   hints: ProofHints | null,
   paramCount: number,

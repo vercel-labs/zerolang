@@ -2,9 +2,12 @@
  * WebAssembly (`wasm32`) constant-time and secret-erasure taint verifier.
  *
  * Operates on decoded `.wasm` modules that have already passed `verifyWasmModuleLeaf`.
- * Tracks operand-stack slots, locals, mutable globals, and a conservative linear-memory
- * taint bit using a monotone two-point lattice (`0 = Public < 1 = Secret`) over the
- * structured WebAssembly CFG.
+ * Tracks operand-stack slots (with exact WebAssembly structured-branch stack unwinding),
+ * locals, mutable globals, pointer/address provenance, and linear-memory taint using a
+ * monotone two-point lattice (`0 = Public < 1 = Secret`) over the structured WebAssembly CFG.
+ *
+ * Parameter and return bindings are resolved through the exact same `buildWasmBindings`
+ * helper used by `smt-wasm32.ts` so taint seeding and functional proving can never disagree.
  *
  * Host JIT spill slots and native CPU registers cannot be observed at the WebAssembly
  * bytecode level, so every receipt records `host_jit_erasure_unverified: true`.
@@ -16,8 +19,15 @@ import {
   type WasmDecodedModule,
   type WasmInsn,
 } from "../../../wasm/decode.ts";
-import type { WasmFuncType } from "../../../wasm/types.ts";
+import type { WasmFuncType, WasmValType } from "../../../wasm/types.ts";
 import type { ProofHints } from "../hints.ts";
+import {
+  buildWasmBindings,
+  parseCanonicalWasmLocalIndex,
+  parseWasmU32Hex,
+  wasmTypeToSym,
+  type WasmSymType,
+} from "../smt-wasm32.ts";
 import type {
   RoutineSpec,
   SpecParam,
@@ -46,23 +56,46 @@ const MAX_WASM_STACK = 256;
 const MAX_WASM_LOCALS = 256;
 const MAX_WASM_GLOBALS = 256;
 
+// Address provenance kinds for tracking linear-memory store targets
+const PROV_UNKNOWN = 0;
+const PROV_PARAM_PTR = 1;
+const PROV_CONST_ADDR = 2;
+
 type WasmTaintState = {
   stack: Uint8Array;
+  stackProvKind: Uint8Array;
+  stackProvParam: Int16Array;
+  stackProvOff: Int32Array;
   stackLen: number;
   locals: Uint8Array;
+  localProvKind: Uint8Array;
+  localProvParam: Int16Array;
+  localProvOff: Int32Array;
   globals: Uint8Array;
   memTaint: number;
   wroteSecretMem: number;
+  unauthorizedSecretWrite: number;
 };
 
 function allocState(localCount: number, globalCount: number): WasmTaintState {
+  const stackProvParam = new Int16Array(MAX_WASM_STACK);
+  stackProvParam.fill(-1);
+  const localProvParam = new Int16Array(localCount);
+  localProvParam.fill(-1);
   return {
     stack: new Uint8Array(MAX_WASM_STACK),
+    stackProvKind: new Uint8Array(MAX_WASM_STACK),
+    stackProvParam,
+    stackProvOff: new Int32Array(MAX_WASM_STACK),
     stackLen: 0,
     locals: new Uint8Array(localCount),
+    localProvKind: new Uint8Array(localCount),
+    localProvParam,
+    localProvOff: new Int32Array(localCount),
     globals: new Uint8Array(globalCount),
     memTaint: 0,
     wroteSecretMem: 0,
+    unauthorizedSecretWrite: 0,
   };
 }
 
@@ -72,27 +105,74 @@ function cloneU8(src: Uint8Array): Uint8Array {
   return out;
 }
 
+function cloneI16(src: Int16Array): Int16Array {
+  const out = new Int16Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = src[i] as number;
+  return out;
+}
+
+function cloneI32(src: Int32Array): Int32Array {
+  const out = new Int32Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = src[i] as number;
+  return out;
+}
+
 function cloneState(src: WasmTaintState): WasmTaintState {
   return {
     stack: cloneU8(src.stack),
+    stackProvKind: cloneU8(src.stackProvKind),
+    stackProvParam: cloneI16(src.stackProvParam),
+    stackProvOff: cloneI32(src.stackProvOff),
     stackLen: src.stackLen,
     locals: cloneU8(src.locals),
+    localProvKind: cloneU8(src.localProvKind),
+    localProvParam: cloneI16(src.localProvParam),
+    localProvOff: cloneI32(src.localProvOff),
     globals: cloneU8(src.globals),
     memTaint: src.memTaint,
     wroteSecretMem: src.wroteSecretMem,
+    unauthorizedSecretWrite: src.unauthorizedSecretWrite,
   };
 }
 
-function joinStateInto(dst: WasmTaintState, src: WasmTaintState): boolean {
+function joinStateInto(dst: WasmTaintState, src: WasmTaintState): { ok: true; changed: boolean } | { ok: false } {
+  if (dst.stackLen !== src.stackLen) return { ok: false };
   let changed = false;
-  const len = dst.stackLen < src.stackLen ? dst.stackLen : src.stackLen;
-  for (let i = 0; i < len; i++) {
+  for (let i = 0; i < dst.stackLen; i++) {
     const n = (dst.stack[i] as number) | (src.stack[i] as number);
     if (n !== dst.stack[i]) { dst.stack[i] = n; changed = true; }
+    const dk = dst.stackProvKind[i] as number;
+    const sk = src.stackProvKind[i] as number;
+    if (dk !== PROV_UNKNOWN) {
+      if (
+        dk !== sk ||
+        (dst.stackProvParam[i] as number) !== (src.stackProvParam[i] as number) ||
+        (dst.stackProvOff[i] as number) !== (src.stackProvOff[i] as number)
+      ) {
+        dst.stackProvKind[i] = PROV_UNKNOWN;
+        dst.stackProvParam[i] = -1;
+        dst.stackProvOff[i] = 0;
+        changed = true;
+      }
+    }
   }
   for (let i = 0; i < dst.locals.length; i++) {
     const n = (dst.locals[i] as number) | (src.locals[i] as number);
     if (n !== dst.locals[i]) { dst.locals[i] = n; changed = true; }
+    const dk = dst.localProvKind[i] as number;
+    const sk = src.localProvKind[i] as number;
+    if (dk !== PROV_UNKNOWN) {
+      if (
+        dk !== sk ||
+        (dst.localProvParam[i] as number) !== (src.localProvParam[i] as number) ||
+        (dst.localProvOff[i] as number) !== (src.localProvOff[i] as number)
+      ) {
+        dst.localProvKind[i] = PROV_UNKNOWN;
+        dst.localProvParam[i] = -1;
+        dst.localProvOff[i] = 0;
+        changed = true;
+      }
+    }
   }
   for (let i = 0; i < dst.globals.length; i++) {
     const n = (dst.globals[i] as number) | (src.globals[i] as number);
@@ -102,7 +182,9 @@ function joinStateInto(dst: WasmTaintState, src: WasmTaintState): boolean {
   if (nm !== dst.memTaint) { dst.memTaint = nm; changed = true; }
   const nw = dst.wroteSecretMem | src.wroteSecretMem;
   if (nw !== dst.wroteSecretMem) { dst.wroteSecretMem = nw; changed = true; }
-  return changed;
+  const nu = dst.unauthorizedSecretWrite | src.unauthorizedSecretWrite;
+  if (nu !== dst.unauthorizedSecretWrite) { dst.unauthorizedSecretWrite = nu; changed = true; }
+  return { ok: true, changed };
 }
 
 function fail(
@@ -185,103 +267,13 @@ type BranchEdge = {
 };
 
 type WasmCfg = {
-  /** For each pc, the label targets reachable by `br`/`br_if`/`br_table` depth. */
   branchEdges: BranchEdge[][];
-  /** Matching `elsePc` (-1 if none) and `endPc` for every `if`/`else`/`block`/`loop`. */
   ifElsePc: Int32Array;
   ifEndPc: Int32Array;
   elseEndPc: Int32Array;
   funcEndPc: number;
+  funcResultCount: number;
 };
-
-function buildWasmCfg(
-  insns: readonly WasmInsn[],
-  funcType: WasmFuncType,
-  types: readonly WasmFuncType[],
-): WasmCfg | null {
-  const n = insns.length;
-  if (n === 0) return null;
-  const ifElsePc = new Int32Array(n).fill(-1);
-  const ifEndPc = new Int32Array(n).fill(-1);
-  const elseEndPc = new Int32Array(n).fill(-1);
-
-  // Pass 1: match block/loop/if/else/end indices.
-  const open: CtrlFrame[] = [
-    { kind: "func", startPc: -1, elsePc: -1, endPc: n - 1, params: 0, results: funcType.results.length, stackBase: 0 },
-  ];
-  const frameAtPc: CtrlFrame[][] = [];
-  for (let i = 0; i < n; i++) frameAtPc.push([]);
-
-  for (let pc = 0; pc < n; pc++) {
-    const ins = insns[pc] as WasmInsn;
-    // Snapshot active frame stack (shallow copies of references, filled with endPc below)
-    const snap: CtrlFrame[] = [];
-    for (let k = 0; k < open.length; k++) snap.push(open[k] as CtrlFrame);
-    frameAtPc[pc] = snap;
-
-    if (ins.mnemonic === "block" || ins.mnemonic === "loop" || ins.mnemonic === "if") {
-      if (ins.imm.kind !== "blocktype") return null;
-      const ar = blockArity(ins.imm.blockType, types);
-      if (ar === null) return null;
-      const kind = ins.mnemonic === "block" ? "block" : ins.mnemonic === "loop" ? "loop" : "if";
-      open.push({ kind, startPc: pc, elsePc: -1, endPc: -1, params: ar.params, results: ar.results, stackBase: 0 });
-    } else if (ins.mnemonic === "else") {
-      if (open.length < 2) return null;
-      const top = open[open.length - 1] as CtrlFrame;
-      if (top.kind !== "if" || top.elsePc >= 0) return null;
-      top.elsePc = pc;
-      ifElsePc[top.startPc] = pc;
-    } else if (ins.mnemonic === "end") {
-      if (open.length === 0) return null;
-      const top = open.pop() as CtrlFrame;
-      top.endPc = pc;
-      if (top.kind === "if") {
-        ifEndPc[top.startPc] = pc;
-        if (top.elsePc >= 0) elseEndPc[top.elsePc] = pc;
-      }
-    }
-  }
-  if (open.length !== 0) return null;
-
-  // Pass 2: build branch target lists for br / br_if / br_table.
-  const branchEdges: BranchEdge[][] = [];
-  for (let pc = 0; pc < n; pc++) {
-    const ins = insns[pc] as WasmInsn;
-    const edges: BranchEdge[] = [];
-    const stack = frameAtPc[pc] as CtrlFrame[];
-    const resolveDepth = (depth: number): BranchEdge | null => {
-      const idx = stack.length - 1 - depth;
-      if (idx < 0 || idx >= stack.length) return null;
-      const frame = stack[idx] as CtrlFrame;
-      if (frame.kind === "func") {
-        return { targetPc: frame.endPc, arity: frame.results, targetBase: 0, isReturn: true };
-      }
-      if (frame.kind === "loop") {
-        return { targetPc: frame.startPc + 1, arity: frame.params, targetBase: -1, isReturn: false };
-      }
-      return { targetPc: frame.endPc + 1, arity: frame.results, targetBase: -1, isReturn: false };
-    };
-    if (ins.mnemonic === "br" || ins.mnemonic === "br_if") {
-      if (ins.imm.kind !== "u32") return null;
-      const e = resolveDepth(ins.imm.value);
-      if (e === null) return null;
-      edges.push(e);
-    } else if (ins.mnemonic === "br_table") {
-      if (ins.imm.kind !== "br_table") return null;
-      for (let t = 0; t < ins.imm.targets.length; t++) {
-        const e = resolveDepth(ins.imm.targets[t] as number);
-        if (e === null) return null;
-        edges.push(e);
-      }
-      const def = resolveDepth(ins.imm.defaultTarget);
-      if (def === null) return null;
-      edges.push(def);
-    }
-    branchEdges.push(edges);
-  }
-
-  return { branchEdges, ifElsePc, ifEndPc, elseEndPc, funcEndPc: n - 1 };
-}
 
 function opStackArity(mnemonic: string): { pops: number; pushes: number } | null {
   switch (mnemonic) {
@@ -407,6 +399,118 @@ function opStackArity(mnemonic: string): { pops: number; pushes: number } | null
   }
 }
 
+function buildWasmCfg(
+  insns: readonly WasmInsn[],
+  funcType: WasmFuncType,
+  types: readonly WasmFuncType[],
+): WasmCfg | null {
+  const n = insns.length;
+  if (n === 0) return null;
+  const ifElsePc = new Int32Array(n).fill(-1);
+  const ifEndPc = new Int32Array(n).fill(-1);
+  const elseEndPc = new Int32Array(n).fill(-1);
+
+  // Pass 1: match structured control-flow frames AND compute exact WebAssembly entry stackBase.
+  const open: CtrlFrame[] = [
+    { kind: "func", startPc: -1, elsePc: -1, endPc: n - 1, params: 0, results: funcType.results.length, stackBase: 0 },
+  ];
+  const frameAtPc: CtrlFrame[][] = [];
+  for (let i = 0; i < n; i++) frameAtPc.push([]);
+
+  let curHeight = 0;
+  let polymorphic = false;
+
+  for (let pc = 0; pc < n; pc++) {
+    const ins = insns[pc] as WasmInsn;
+    const snap: CtrlFrame[] = [];
+    for (let k = 0; k < open.length; k++) snap.push(open[k] as CtrlFrame);
+    frameAtPc[pc] = snap;
+
+    const m = ins.mnemonic;
+    if (m === "block" || m === "loop" || m === "if") {
+      if (ins.imm.kind !== "blocktype") return null;
+      const ar = blockArity(ins.imm.blockType, types);
+      if (ar === null) return null;
+      if (m === "if" && !polymorphic) {
+        if (curHeight < 1) return null;
+        curHeight -= 1;
+      }
+      const top = open[open.length - 1] as CtrlFrame;
+      const base = polymorphic ? top.stackBase : curHeight - ar.params;
+      if (base < 0) return null;
+      const kind = m === "block" ? "block" : m === "loop" ? "loop" : "if";
+      open.push({ kind, startPc: pc, elsePc: -1, endPc: -1, params: ar.params, results: ar.results, stackBase: base });
+      if (!polymorphic) curHeight = base + ar.params;
+    } else if (m === "else") {
+      if (open.length < 2) return null;
+      const top = open[open.length - 1] as CtrlFrame;
+      if (top.kind !== "if" || top.elsePc >= 0) return null;
+      top.elsePc = pc;
+      ifElsePc[top.startPc] = pc;
+      curHeight = top.stackBase + top.params;
+      polymorphic = false;
+    } else if (m === "end") {
+      if (open.length === 0) return null;
+      const top = open.pop() as CtrlFrame;
+      top.endPc = pc;
+      if (top.kind === "if") {
+        ifEndPc[top.startPc] = pc;
+        if (top.elsePc >= 0) elseEndPc[top.elsePc] = pc;
+      }
+      curHeight = top.stackBase + top.results;
+      polymorphic = false;
+    } else if (m === "br" || m === "br_table" || m === "return" || m === "unreachable") {
+      polymorphic = true;
+    } else if (!polymorphic) {
+      const ar = opStackArity(m);
+      if (ar !== null) {
+        if (curHeight < ar.pops) return null;
+        curHeight = curHeight - ar.pops + ar.pushes;
+      }
+    }
+  }
+  if (open.length !== 0) return null;
+
+  // Pass 2: build branch target lists with exact targetBase and arity for stack unwinding.
+  const branchEdges: BranchEdge[][] = [];
+  for (let pc = 0; pc < n; pc++) {
+    const ins = insns[pc] as WasmInsn;
+    const edges: BranchEdge[] = [];
+    const stack = frameAtPc[pc] as CtrlFrame[];
+    const resolveDepth = (depth: number): BranchEdge | null => {
+      const idx = stack.length - 1 - depth;
+      if (idx < 0 || idx >= stack.length) return null;
+      const frame = stack[idx] as CtrlFrame;
+      if (frame.kind === "func") {
+        return { targetPc: frame.endPc, arity: frame.results, targetBase: 0, isReturn: true };
+      }
+      if (frame.kind === "loop") {
+        return { targetPc: frame.startPc + 1, arity: frame.params, targetBase: frame.stackBase, isReturn: false };
+      }
+      return { targetPc: frame.endPc + 1, arity: frame.results, targetBase: frame.stackBase, isReturn: false };
+    };
+    if (ins.mnemonic === "br" || ins.mnemonic === "br_if") {
+      if (ins.imm.kind !== "u32") return null;
+      const e = resolveDepth(ins.imm.value);
+      if (e === null) return null;
+      edges.push(e);
+    } else if (ins.mnemonic === "br_table") {
+      if (ins.imm.kind !== "br_table") return null;
+      for (let t = 0; t < ins.imm.targets.length; t++) {
+        const e = resolveDepth(ins.imm.targets[t] as number);
+        if (e === null) return null;
+        edges.push(e);
+      }
+      const def = resolveDepth(ins.imm.defaultTarget);
+      if (def === null) return null;
+      edges.push(def);
+    }
+    branchEdges.push(edges);
+  }
+
+  return { branchEdges, ifElsePc, ifEndPc, elseEndPc, funcEndPc: n - 1, funcResultCount: funcType.results.length };
+}
+
 function isLoadMnemonic(m: string): boolean {
   return m.indexOf(".load") >= 0;
 }
@@ -415,7 +519,75 @@ function isStoreMnemonic(m: string): boolean {
   return m.indexOf(".store") >= 0;
 }
 
+function storeWidthBytes(m: string): number {
+  if (m === "i32.store8" || m === "i64.store8") return 1;
+  if (m === "i32.store16" || m === "i64.store16") return 2;
+  if (m === "i32.store" || m === "f32.store" || m === "i64.store32") return 4;
+  if (m === "i64.store" || m === "f64.store") return 8;
+  if (m === "v128.store") return 16;
+  return 0;
+}
+
 type ByteInterval = { start: number; end: number };
+
+function rangeCoveredBySpans(
+  paramName: string,
+  spanParam: string | null,
+  fixedSpan: number | null,
+  start: number,
+  end: number,
+  outputs: readonly SpecSecretOutput[],
+  erases: readonly SpecSecretEraseMemory[],
+): boolean {
+  if (start < 0 || end <= start) return false;
+  if (fixedSpan !== null && end > fixedSpan) return false;
+  const intervals: ByteInterval[] = [];
+  for (let i = 0; i < outputs.length; i++) {
+    const o = outputs[i] as SpecSecretOutput;
+    if (o.ptr !== paramName) continue;
+    if (o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
+      const s = o.offBytes.value;
+      const e = s + o.lenBytes.value;
+      if (s < e) intervals.push({ start: s, end: e });
+    } else if (
+      spanParam !== null &&
+      fixedSpan === null &&
+      o.offBytes.kind === "const" && o.offBytes.value === 0 &&
+      o.lenBytes.kind === "param" && o.lenBytes.name === spanParam
+    ) {
+      // Dynamic full-span output requires verified bounds (only constant spans authorize exact static writes here)
+      return false;
+    }
+  }
+  for (let i = 0; i < erases.length; i++) {
+    const e = erases[i] as SpecSecretEraseMemory;
+    if (e.ptr !== paramName) continue;
+    if (e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
+      const s = e.offBytes.value;
+      const en = s + e.lenBytes.value;
+      if (s < en) intervals.push({ start: s, end: en });
+    }
+  }
+  if (intervals.length === 0) return false;
+  for (let i = 1; i < intervals.length; i++) {
+    const cur = intervals[i] as ByteInterval;
+    let j = i - 1;
+    while (j >= 0 && (intervals[j] as ByteInterval).start > cur.start) {
+      intervals[j + 1] = intervals[j] as ByteInterval;
+      j -= 1;
+    }
+    intervals[j + 1] = cur;
+  }
+  let reach = start;
+  for (let i = 0; i < intervals.length; i++) {
+    const iv = intervals[i] as ByteInterval;
+    if (iv.end <= start) continue;
+    if (iv.start > reach) return false;
+    if (iv.end > reach) reach = iv.end;
+    if (reach >= end) return true;
+  }
+  return reach >= end;
+}
 
 function writableParamCovered(
   param: SpecParam & { kind: "ptr" },
@@ -424,43 +596,7 @@ function writableParamCovered(
 ): boolean {
   if (param.fixedSpan !== null) {
     if (param.fixedSpan === 0) return true;
-    const intervals: ByteInterval[] = [];
-    for (let i = 0; i < outputs.length; i++) {
-      const o = outputs[i] as SpecSecretOutput;
-      if (o.ptr === param.name && o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
-        const start = o.offBytes.value;
-        const rawEnd = start + o.lenBytes.value;
-        const end = rawEnd < param.fixedSpan ? rawEnd : param.fixedSpan;
-        if (start < end) intervals.push({ start, end });
-      }
-    }
-    for (let i = 0; i < erases.length; i++) {
-      const e = erases[i] as SpecSecretEraseMemory;
-      if (e.ptr === param.name && e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
-        const start = e.offBytes.value;
-        const rawEnd = start + e.lenBytes.value;
-        const end = rawEnd < param.fixedSpan ? rawEnd : param.fixedSpan;
-        if (start < end) intervals.push({ start, end });
-      }
-    }
-    if (intervals.length === 0) return false;
-    for (let i = 1; i < intervals.length; i++) {
-      const cur = intervals[i] as ByteInterval;
-      let j = i - 1;
-      while (j >= 0 && (intervals[j] as ByteInterval).start > cur.start) {
-        intervals[j + 1] = intervals[j] as ByteInterval;
-        j -= 1;
-      }
-      intervals[j + 1] = cur;
-    }
-    let reach = 0;
-    for (let i = 0; i < intervals.length; i++) {
-      const iv = intervals[i] as ByteInterval;
-      if (iv.start > reach) return false;
-      if (iv.end > reach) reach = iv.end;
-      if (reach >= param.fixedSpan) return true;
-    }
-    return reach >= param.fixedSpan;
+    return rangeCoveredBySpans(param.name, param.spanParam, param.fixedSpan, 0, param.fixedSpan, outputs, erases);
   }
   if (param.spanParam === null) return false;
   for (let i = 0; i < outputs.length; i++) {
@@ -486,6 +622,42 @@ function writableParamCovered(
   return false;
 }
 
+function isAuthorizedSecretStore(
+  provKind: number,
+  provParam: number,
+  provOff: number,
+  memOffset: number,
+  width: number,
+  spec: RoutineSpec,
+  secrets: SpecSecrets,
+  fixedPtrBases: readonly number[],
+): boolean {
+  if (width <= 0) return false;
+  const eff = (provOff >>> 0) + memOffset;
+  if (eff > 0xffffffff || eff + width > 0x1_0000_0000) return false;
+
+  if (provKind === PROV_PARAM_PTR && provParam >= 0 && provParam < spec.params.length) {
+    const p = spec.params[provParam] as SpecParam;
+    if (p.kind !== "ptr" || p.access === "read") return false;
+    return rangeCoveredBySpans(p.name, p.spanParam, p.fixedSpan, eff, eff + width, secrets.outputs, secrets.erase.memory);
+  }
+  if (provKind === PROV_CONST_ADDR) {
+    for (let i = 0; i < spec.params.length; i++) {
+      const base = fixedPtrBases[i] as number;
+      if (base < 0) continue;
+      const p = spec.params[i] as SpecParam;
+      if (p.kind !== "ptr" || p.access === "read") continue;
+      if (eff >= base) {
+        const rel = eff - base;
+        if (rangeCoveredBySpans(p.name, p.spanParam, p.fixedSpan, rel, rel + width, secrets.outputs, secrets.erase.memory)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function lookupReturnClassification(
   secrets: SpecSecrets,
   name: string,
@@ -497,17 +669,44 @@ function lookupReturnClassification(
   return { classification: "public", reason: null };
 }
 
-function pushStack(st: WasmTaintState, val: number): boolean {
+type PoppedSlot = { taint: number; provKind: number; provParam: number; provOff: number };
+
+function pushSlot(st: WasmTaintState, taint: number, provKind: number, provParam: number, provOff: number): boolean {
   if (st.stackLen >= MAX_WASM_STACK) return false;
-  st.stack[st.stackLen] = val & 1;
-  st.stackLen += 1;
+  const i = st.stackLen;
+  st.stack[i] = taint & 1;
+  st.stackProvKind[i] = provKind;
+  st.stackProvParam[i] = provParam;
+  st.stackProvOff[i] = provOff;
+  st.stackLen = i + 1;
   return true;
 }
 
-function popStack(st: WasmTaintState): number {
-  if (st.stackLen <= 0) return -1;
-  st.stackLen -= 1;
-  return st.stack[st.stackLen] as number;
+function popSlot(st: WasmTaintState): PoppedSlot | null {
+  if (st.stackLen <= 0) return null;
+  const i = st.stackLen - 1;
+  st.stackLen = i;
+  return {
+    taint: st.stack[i] as number,
+    provKind: st.stackProvKind[i] as number,
+    provParam: st.stackProvParam[i] as number,
+    provOff: st.stackProvOff[i] as number,
+  };
+}
+
+function unwindStack(st: WasmTaintState, targetBase: number, arity: number): boolean {
+  if (targetBase < 0 || arity < 0 || st.stackLen < targetBase + arity) return false;
+  const srcStart = st.stackLen - arity;
+  if (srcStart !== targetBase) {
+    for (let k = 0; k < arity; k++) {
+      st.stack[targetBase + k] = st.stack[srcStart + k] as number;
+      st.stackProvKind[targetBase + k] = st.stackProvKind[srcStart + k] as number;
+      st.stackProvParam[targetBase + k] = st.stackProvParam[srcStart + k] as number;
+      st.stackProvOff[targetBase + k] = st.stackProvOff[srcStart + k] as number;
+    }
+  }
+  st.stackLen = targetBase + arity;
+  return true;
 }
 
 type OutEdge = { pc: number; state: WasmTaintState };
@@ -518,6 +717,9 @@ function stepWasmInsn(
   pc: number,
   ins: WasmInsn,
   cfg: WasmCfg,
+  spec: RoutineSpec,
+  secrets: SpecSecrets,
+  fixedPtrBases: readonly number[],
   model: Wasm32CtModelId,
   enforceCt: boolean,
 ): StepResult {
@@ -542,12 +744,18 @@ function stepWasmInsn(
   const next = cloneState(pre);
   const nextPc = pc + 1;
 
-  // Control-flow transfers
+  // Control-flow transfers (with exact WebAssembly operand-stack unwinding)
   if (m === "return") {
+    if (!unwindStack(next, 0, cfg.funcResultCount)) {
+      return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at return (0x${ins.offset.toString(16)})`);
+    }
     return { ok: true, outs: [], returned: next };
   }
   if (m === "end") {
     if (pc === cfg.funcEndPc) {
+      if (!unwindStack(next, 0, cfg.funcResultCount)) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at function end (0x${ins.offset.toString(16)})`);
+      }
       return { ok: true, outs: [], returned: next };
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -560,9 +768,9 @@ function stepWasmInsn(
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "if") {
-    const cond = popStack(next);
-    if (cond < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at if (0x${ins.offset.toString(16)})`);
-    if (enforceCt && cond !== 0) {
+    const cond = popSlot(next);
+    if (cond === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at if (0x${ins.offset.toString(16)})`);
+    if (enforceCt && cond.taint !== 0) {
       return fail("ct-secret-branch", ins, "constant-time", "if", `wasm32 'if' condition depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     const elsePc = cfg.ifElsePc[pc] as number;
@@ -581,36 +789,43 @@ function stepWasmInsn(
     const edges = cfg.branchEdges[pc] as BranchEdge[];
     const edge = edges[0];
     if (edge === undefined) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `missing br target at 0x${ins.offset.toString(16)}`);
+    if (!unwindStack(next, edge.targetBase, edge.arity)) {
+      return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack unwind failed at br (0x${ins.offset.toString(16)})`);
+    }
     if (edge.isReturn) {
       return { ok: true, outs: [], returned: next };
     }
     return { ok: true, outs: [{ pc: edge.targetPc, state: next }], returned: null };
   }
   if (m === "br_if") {
-    const cond = popStack(next);
-    if (cond < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at br_if (0x${ins.offset.toString(16)})`);
-    if (enforceCt && cond !== 0) {
+    const cond = popSlot(next);
+    if (cond === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at br_if (0x${ins.offset.toString(16)})`);
+    if (enforceCt && cond.taint !== 0) {
       return fail("ct-secret-branch", ins, "constant-time", "br_if", `wasm32 'br_if' condition depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     const edges = cfg.branchEdges[pc] as BranchEdge[];
     const edge = edges[0];
     if (edge === undefined) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `missing br_if target at 0x${ins.offset.toString(16)}`);
+    const takenState = cloneState(next);
+    if (!unwindStack(takenState, edge.targetBase, edge.arity)) {
+      return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack unwind failed at br_if (0x${ins.offset.toString(16)})`);
+    }
     if (edge.isReturn) {
-      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: cloneState(next) };
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: takenState };
     }
     return {
       ok: true,
       outs: [
         { pc: nextPc, state: next },
-        { pc: edge.targetPc, state: cloneState(next) },
+        { pc: edge.targetPc, state: takenState },
       ],
       returned: null,
     };
   }
   if (m === "br_table") {
-    const idx = popStack(next);
-    if (idx < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at br_table (0x${ins.offset.toString(16)})`);
-    if (enforceCt && idx !== 0) {
+    const idx = popSlot(next);
+    if (idx === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at br_table (0x${ins.offset.toString(16)})`);
+    if (enforceCt && idx.taint !== 0) {
       return fail("ct-secret-indirect-branch", ins, "constant-time", "br_table", `wasm32 'br_table' index depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     const edges = cfg.branchEdges[pc] as BranchEdge[];
@@ -618,13 +833,31 @@ function stepWasmInsn(
     let returned: WasmTaintState | null = null;
     for (let i = 0; i < edges.length; i++) {
       const edge = edges[i] as BranchEdge;
+      const targetState = cloneState(next);
+      if (!unwindStack(targetState, edge.targetBase, edge.arity)) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack unwind failed at br_table (0x${ins.offset.toString(16)})`);
+      }
       if (edge.isReturn) {
-        returned = cloneState(next);
+        if (returned === null) {
+          returned = targetState;
+        } else {
+          const jr = joinStateInto(returned, targetState);
+          if (!jr.ok) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `inconsistent return stack height at br_table (0x${ins.offset.toString(16)})`);
+        }
       } else {
-        outs.push({ pc: edge.targetPc, state: cloneState(next) });
+        outs.push({ pc: edge.targetPc, state: targetState });
       }
     }
     return { ok: true, outs, returned };
+  }
+
+  // Constants with address provenance
+  if (m === "i32.const") {
+    const c = ins.imm.kind === "i32" ? (ins.imm.value >>> 0) : 0;
+    if (!pushSlot(next, 0, PROV_CONST_ADDR, -1, c)) {
+      return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+    }
+    return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
   // Locals and globals
@@ -632,7 +865,16 @@ function stepWasmInsn(
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.locals.length) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `out-of-range local.get at 0x${ins.offset.toString(16)}`);
     }
-    if (!pushStack(next, next.locals[ins.imm.value] as number)) {
+    const li = ins.imm.value;
+    if (
+      !pushSlot(
+        next,
+        next.locals[li] as number,
+        next.localProvKind[li] as number,
+        next.localProvParam[li] as number,
+        next.localProvOff[li] as number,
+      )
+    ) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -641,23 +883,32 @@ function stepWasmInsn(
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.locals.length) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `out-of-range local.set at 0x${ins.offset.toString(16)}`);
     }
-    const v = popStack(next);
-    if (v < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at local.set`);
-    next.locals[ins.imm.value] = v;
+    const v = popSlot(next);
+    if (v === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at local.set`);
+    const li = ins.imm.value;
+    next.locals[li] = v.taint;
+    next.localProvKind[li] = v.provKind;
+    next.localProvParam[li] = v.provParam;
+    next.localProvOff[li] = v.provOff;
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "local.tee") {
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.locals.length || next.stackLen <= 0) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `invalid local.tee at 0x${ins.offset.toString(16)}`);
     }
-    next.locals[ins.imm.value] = next.stack[next.stackLen - 1] as number;
+    const li = ins.imm.value;
+    const top = next.stackLen - 1;
+    next.locals[li] = next.stack[top] as number;
+    next.localProvKind[li] = next.stackProvKind[top] as number;
+    next.localProvParam[li] = next.stackProvParam[top] as number;
+    next.localProvOff[li] = next.stackProvOff[top] as number;
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "global.get") {
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.globals.length) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `out-of-range global.get at 0x${ins.offset.toString(16)}`);
     }
-    if (!pushStack(next, next.globals[ins.imm.value] as number)) {
+    if (!pushSlot(next, next.globals[ins.imm.value] as number, PROV_UNKNOWN, -1, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -666,82 +917,124 @@ function stepWasmInsn(
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.globals.length) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `out-of-range global.set at 0x${ins.offset.toString(16)}`);
     }
-    const v = popStack(next);
-    if (v < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at global.set`);
-    next.globals[ins.imm.value] = v;
+    const v = popSlot(next);
+    if (v === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at global.set`);
+    next.globals[ins.imm.value] = v.taint;
+    return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+  }
+
+  // Pointer-offset addition provenance (`i32.add`)
+  if (m === "i32.add") {
+    const b = popSlot(next);
+    const a = popSlot(next);
+    if (a === null || b === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at i32.add`);
+    const tOut = a.taint | b.taint;
+    let pKind = PROV_UNKNOWN;
+    let pParam = -1;
+    let pOff = 0;
+    if (tOut === 0) {
+      if (a.provKind === PROV_PARAM_PTR && b.provKind === PROV_CONST_ADDR) {
+        const sum = (a.provOff >>> 0) + (b.provOff >>> 0);
+        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = a.provParam; pOff = sum; }
+      } else if (b.provKind === PROV_PARAM_PTR && a.provKind === PROV_CONST_ADDR) {
+        const sum = (b.provOff >>> 0) + (a.provOff >>> 0);
+        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = b.provParam; pOff = sum; }
+      } else if (a.provKind === PROV_CONST_ADDR && b.provKind === PROV_CONST_ADDR) {
+        pKind = PROV_CONST_ADDR;
+        pOff = ((a.provOff >>> 0) + (b.provOff >>> 0)) >>> 0;
+      }
+    }
+    if (!pushSlot(next, tOut, pKind, pParam, pOff)) {
+      return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+    }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
   // Memory loads and stores
   if (isLoadMnemonic(m)) {
-    const addr = popStack(next);
-    if (addr < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
-    if (enforceCt && addr !== 0) {
+    const addr = popSlot(next);
+    if (addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+    if (enforceCt && addr.taint !== 0) {
       return fail("ct-secret-mem-addr", ins, "constant-time", m, `wasm32 load '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     if (enforceCt && latency === "variable" && next.memTaint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency load '${m}' reads secret memory at offset 0x${ins.offset.toString(16)}`);
     }
-    if (!pushStack(next, next.memTaint)) {
+    if (!pushSlot(next, next.memTaint, PROV_UNKNOWN, -1, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (isStoreMnemonic(m)) {
-    const val = popStack(next);
-    const addr = popStack(next);
-    if (val < 0 || addr < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
-    if (enforceCt && addr !== 0) {
+    const val = popSlot(next);
+    const addr = popSlot(next);
+    if (val === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+    if (enforceCt && addr.taint !== 0) {
       return fail("ct-secret-mem-addr", ins, "constant-time", m, `wasm32 store '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (enforceCt && latency === "variable" && val !== 0) {
+    if (enforceCt && latency === "variable" && val.taint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency store '${m}' writes secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (val !== 0) {
+    if (val.taint !== 0) {
       next.memTaint = 1;
       next.wroteSecretMem = 1;
+      const memOffset = ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane" ? ins.imm.offset : 0;
+      const width = storeWidthBytes(m);
+      if (!isAuthorizedSecretStore(addr.provKind, addr.provParam, addr.provOff, memOffset, width, spec, secrets, fixedPtrBases)) {
+        next.unauthorizedSecretWrite = 1;
+      }
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "memory.copy") {
-    const len = popStack(next);
-    const src = popStack(next);
-    const dst = popStack(next);
-    if (len < 0 || src < 0 || dst < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at memory.copy`);
-    if (enforceCt && (src !== 0 || dst !== 0)) {
+    const len = popSlot(next);
+    const src = popSlot(next);
+    const dst = popSlot(next);
+    if (len === null || src === null || dst === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at memory.copy`);
+    if (enforceCt && (src.taint !== 0 || dst.taint !== 0)) {
       return fail("ct-secret-mem-addr", ins, "constant-time", m, `memory.copy address depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (enforceCt && len !== 0) {
+    if (enforceCt && len.taint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `memory.copy length depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (next.memTaint !== 0) next.wroteSecretMem = 1;
+    if (next.memTaint !== 0) {
+      next.wroteSecretMem = 1;
+      const w = len.provKind === PROV_CONST_ADDR ? (len.provOff >>> 0) : 0;
+      if (w <= 0 || !isAuthorizedSecretStore(dst.provKind, dst.provParam, dst.provOff, 0, w, spec, secrets, fixedPtrBases)) {
+        next.unauthorizedSecretWrite = 1;
+      }
+    }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "memory.fill") {
-    const len = popStack(next);
-    const val = popStack(next);
-    const dst = popStack(next);
-    if (len < 0 || val < 0 || dst < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at memory.fill`);
-    if (enforceCt && dst !== 0) {
+    const len = popSlot(next);
+    const val = popSlot(next);
+    const dst = popSlot(next);
+    if (len === null || val === null || dst === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at memory.fill`);
+    if (enforceCt && dst.taint !== 0) {
       return fail("ct-secret-mem-addr", ins, "constant-time", m, `memory.fill destination depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (enforceCt && len !== 0) {
+    if (enforceCt && len.taint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `memory.fill length depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
-    if (val !== 0) {
+    if (val.taint !== 0) {
       next.memTaint = 1;
       next.wroteSecretMem = 1;
+      const w = len.provKind === PROV_CONST_ADDR ? (len.provOff >>> 0) : 0;
+      if (w <= 0 || !isAuthorizedSecretStore(dst.provKind, dst.provParam, dst.provOff, 0, w, spec, secrets, fixedPtrBases)) {
+        next.unauthorizedSecretWrite = 1;
+      }
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
   // select / select_t: top of stack is condition
   if (m === "select" || m === "select_t") {
-    const cond = popStack(next);
-    const v2 = popStack(next);
-    const v1 = popStack(next);
-    if (cond < 0 || v2 < 0 || v1 < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
-    if (enforceCt && latency === "fixed_public_ctrl" && cond !== 0) {
+    const cond = popSlot(next);
+    const v2 = popSlot(next);
+    const v1 = popSlot(next);
+    if (cond === null || v2 === null || v1 === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+    if (enforceCt && latency === "fixed_public_ctrl" && cond.taint !== 0) {
       return fail(
         "ct-secret-var-latency",
         ins,
@@ -750,7 +1043,7 @@ function stepWasmInsn(
         `model '${model}' refuses secret-conditioned '${m}' at offset 0x${ins.offset.toString(16)}`,
       );
     }
-    if (!pushStack(next, cond | v1 | v2)) {
+    if (!pushSlot(next, cond.taint | v1.taint | v2.taint, PROV_UNKNOWN, -1, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -758,10 +1051,10 @@ function stepWasmInsn(
 
   // Binary shifts/rotates (fixed_public_ctrl: top of stack is count operand)
   if (latency === "fixed_public_ctrl" && arity.pops === 2 && arity.pushes === 1) {
-    const cnt = popStack(next);
-    const val = popStack(next);
-    if (cnt < 0 || val < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
-    if (enforceCt && cnt !== 0) {
+    const cnt = popSlot(next);
+    const val = popSlot(next);
+    if (cnt === null || val === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+    if (enforceCt && cnt.taint !== 0) {
       return fail(
         "ct-secret-var-latency",
         ins,
@@ -770,18 +1063,18 @@ function stepWasmInsn(
         `instruction '${m}' uses secret shift/rotate count at offset 0x${ins.offset.toString(16)}`,
       );
     }
-    if (!pushStack(next, val | cnt)) {
+    if (!pushSlot(next, val.taint | cnt.taint, PROV_UNKNOWN, -1, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
-  // General dataflow op (consts, drop, unary, binary, ternary)
+  // General dataflow op
   let tOut = 0;
   for (let i = 0; i < arity.pops; i++) {
-    const v = popStack(next);
-    if (v < 0) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
-    tOut |= v;
+    const v = popSlot(next);
+    if (v === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+    tOut |= v.taint;
   }
   if (enforceCt && latency === "variable" && tOut !== 0) {
     return fail(
@@ -793,7 +1086,7 @@ function stepWasmInsn(
     );
   }
   for (let i = 0; i < arity.pushes; i++) {
-    if (!pushStack(next, tOut)) {
+    if (!pushSlot(next, tOut, PROV_UNKNOWN, -1, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
   }
@@ -807,10 +1100,12 @@ export function verifySideChannelWasm32(
   hints: ProofHints | null,
   model: Wasm32CtModelId = "wasm32-ct-v1",
 ): SideChannelResult {
-  void hints;
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
     return fail("prove-no-secrets-declared", null, "spec", "secrets", "spec.json has no secrets block");
+  }
+  if (hints !== null && hints.target !== "wasm32") {
+    return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `wasm32 side-channel verifier requires hints.target 'wasm32', got '${hints.target}'`);
   }
   const decoded = decodeWasmModule(moduleBytes, { simd: true });
   if (!decoded.ok) {
@@ -831,13 +1126,34 @@ export function verifySideChannelWasm32(
     return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "multi-value", "multi-value wasm32 returns are not supported");
   }
 
-  let localCount = funcType.params.length;
+  // Build exact local & result type arrays matching `smt-wasm32.ts`
+  const localTypes: WasmSymType[] = [];
+  for (let i = 0; i < funcType.params.length; i++) {
+    const t = wasmTypeToSym(funcType.params[i] as WasmValType);
+    if (t === null) return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "param-type", `unmodeled wasm param type '${String(funcType.params[i])}'`);
+    localTypes.push(t);
+    if (localTypes.length > MAX_WASM_LOCALS) {
+      return fail("ct-analysis-budget", insns[0] as WasmInsn, "entry-binding", "locals", `wasm32 local count exceeds cap ${String(MAX_WASM_LOCALS)}`);
+    }
+  }
   for (let i = 0; i < body.locals.length; i++) {
-    localCount += (body.locals[i] as (typeof body.locals)[number]).count;
+    const ld = body.locals[i] as (typeof body.locals)[number];
+    const t = wasmTypeToSym(ld.valType);
+    if (t === null) return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "local-type", `unmodeled wasm local type '${ld.valType}'`);
+    if (ld.count < 0 || localTypes.length + ld.count > MAX_WASM_LOCALS) {
+      return fail("ct-analysis-budget", insns[0] as WasmInsn, "entry-binding", "locals", `wasm32 local count exceeds cap ${String(MAX_WASM_LOCALS)}`);
+    }
+    for (let k = 0; k < ld.count; k++) localTypes.push(t);
   }
-  if (localCount > MAX_WASM_LOCALS) {
-    return fail("ct-analysis-budget", insns[0] as WasmInsn, "entry-binding", "locals", `wasm32 local count (${String(localCount)}) exceeds cap ${String(MAX_WASM_LOCALS)}`);
+  const localCount = localTypes.length;
+
+  const resultTypes: WasmSymType[] = [];
+  for (let i = 0; i < funcType.results.length; i++) {
+    const rt = wasmTypeToSym(funcType.results[i] as WasmValType);
+    if (rt === null) return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "result-type", `unmodeled wasm result type '${String(funcType.results[i])}'`);
+    resultTypes.push(rt);
   }
+
   let importedGlobals = 0;
   for (let i = 0; i < mod.imports.length; i++) {
     if ((mod.imports[i] as (typeof mod.imports)[number]).desc.kind === "global") importedGlobals += 1;
@@ -846,17 +1162,42 @@ export function verifySideChannelWasm32(
   if (globalCount > MAX_WASM_GLOBALS) {
     return fail("ct-analysis-budget", insns[0] as WasmInsn, "entry-binding", "globals", `wasm32 global count (${String(globalCount)}) exceeds cap ${String(MAX_WASM_GLOBALS)}`);
   }
-  if (spec.params.length > funcType.params.length) {
-    return fail("ct-unmapped-secret-region", insns[0] as WasmInsn, "entry-binding", "params", "spec declares more parameters than wasm32 function signature");
+
+  // Shared binding resolution identical to `smt-wasm32.ts`
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes);
+  if (!bindings.ok) {
+    return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", bindings.code, bindings.message);
   }
+  const { paramBindings } = bindings;
 
   const cfg = buildWasmCfg(insns, funcType, mod.types);
   if (cfg === null) {
     return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "cfg", "unbalanced", "unbalanced wasm32 structured control flow");
   }
 
-  // Initialize entry taint state
+  // Initialize entry taint state and pointer-parameter provenance using resolved bindings
   const entry = allocState(localCount, globalCount);
+  const fixedPtrBases: number[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const loc = paramBindings.get(p.name);
+    if (loc === undefined) {
+      return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", p.name, `parameter '${p.name}' has no resolved wasm32 binding`);
+    }
+    const localIdx = parseCanonicalWasmLocalIndex(loc);
+    if (localIdx !== null) {
+      fixedPtrBases.push(-1);
+      if (p.kind === "ptr") {
+        entry.localProvKind[localIdx] = PROV_PARAM_PTR;
+        entry.localProvParam[localIdx] = i;
+        entry.localProvOff[localIdx] = 0;
+      }
+    } else {
+      const hexBase = parseWasmU32Hex(loc);
+      fixedPtrBases.push(hexBase !== null ? hexBase : -1);
+    }
+  }
+
   let hasWritableSecretInput = false;
   for (let i = 0; i < secrets.params.length; i++) {
     const sp = secrets.params[i] as (typeof secrets.params)[number];
@@ -867,12 +1208,23 @@ export function verifySideChannelWasm32(
         break;
       }
     }
-    if (paramIdx < 0 || paramIdx >= localCount) {
-      return fail("ct-unmapped-secret-region", insns[0] as WasmInsn, "entry-binding", sp.name, `secret parameter '${sp.name}' has no wasm32 parameter index`);
+    if (paramIdx < 0) {
+      return fail("ct-unmapped-secret-region", insns[0] as WasmInsn, "entry-binding", sp.name, `secret parameter '${sp.name}' is absent from spec.params`);
     }
     const param = spec.params[paramIdx] as SpecParam;
+    const resolvedLoc = paramBindings.get(sp.name);
+    if (resolvedLoc === undefined) {
+      return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", sp.name, `secret parameter '${sp.name}' has no resolved wasm32 binding`);
+    }
+    const localIdx = parseCanonicalWasmLocalIndex(resolvedLoc);
     if (sp.scope === "value" || sp.scope === "both") {
-      entry.locals[paramIdx] = 1;
+      if (localIdx === null || localIdx >= localCount) {
+        return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", sp.name, `value-secret parameter '${sp.name}' bound to non-local '${resolvedLoc}'`);
+      }
+      entry.locals[localIdx] = 1;
+      entry.localProvKind[localIdx] = PROV_UNKNOWN;
+      entry.localProvParam[localIdx] = -1;
+      entry.localProvOff[localIdx] = 0;
     }
     if (sp.scope === "pointee" || sp.scope === "both") {
       entry.memTaint = 1;
@@ -902,7 +1254,7 @@ export function verifySideChannelWasm32(
       if (totalSteps > maxSteps) {
         return fail("ct-analysis-budget", insns[pc] as WasmInsn, "taint-fixpoint", "steps:" + String(totalSteps), `wasm32 taint fixpoint exceeded step budget (${String(maxSteps)})`);
       }
-      const stepRes = stepWasmInsn(inStates[pc] as WasmTaintState, pc, insns[pc] as WasmInsn, cfg, model, false);
+      const stepRes = stepWasmInsn(inStates[pc] as WasmTaintState, pc, insns[pc] as WasmInsn, cfg, spec, secrets, fixedPtrBases, model, false);
       if (!stepRes.ok) return stepRes;
       for (let e = 0; e < stepRes.outs.length; e++) {
         const out = stepRes.outs[e] as OutEdge;
@@ -911,8 +1263,12 @@ export function verifySideChannelWasm32(
           inStates[out.pc] = cloneState(out.state);
           hasInState[out.pc] = true;
           changed = true;
-        } else if (joinStateInto(inStates[out.pc] as WasmTaintState, out.state)) {
-          changed = true;
+        } else {
+          const jr = joinStateInto(inStates[out.pc] as WasmTaintState, out.state);
+          if (!jr.ok) {
+            return fail("ct-unmodeled-insn", insns[out.pc] as WasmInsn, "taint-fixpoint", "stack-mismatch", `inconsistent operand stack height at pc ${String(out.pc)}`);
+          }
+          if (jr.changed) changed = true;
         }
       }
     }
@@ -949,7 +1305,7 @@ export function verifySideChannelWasm32(
   for (let pc = 0; pc < insns.length; pc++) {
     if (hasInState[pc] !== true) continue;
     const ins = insns[pc] as WasmInsn;
-    const checked = stepWasmInsn(inStates[pc] as WasmTaintState, pc, ins, cfg, model, true);
+    const checked = stepWasmInsn(inStates[pc] as WasmTaintState, pc, ins, cfg, spec, secrets, fixedPtrBases, model, true);
     if (!checked.ok) return checked;
 
     if (checked.returned !== null) {
@@ -993,11 +1349,23 @@ export function verifySideChannelWasm32(
           );
         }
       }
-      // 4. Check writable parameter memory coverage when secret memory may exist in writable params
+      // 4. Refuse any unauthorized secret store to linear memory (arbitrary address, out-of-span, or no writable param)
+      if (retSt.unauthorizedSecretWrite !== 0) {
+        return fail(
+          "ct-secret-mem-not-erased",
+          ins,
+          "secret-erasure",
+          "linear-memory:unauthorized-secret-store",
+          `wasm32 routine stores secret data to linear memory outside declared writable secrets.outputs / secrets.erase.memory spans at offset 0x${ins.offset.toString(16)}`,
+        );
+      }
+      // 5. Check writable parameter memory coverage when secret memory may exist in writable params
       if (retSt.wroteSecretMem !== 0 || hasWritableSecretInput) {
+        let writableCount = 0;
         for (let p = 0; p < spec.params.length; p++) {
           const param = spec.params[p] as SpecParam;
           if (param.kind !== "ptr" || param.access === "read") continue;
+          writableCount += 1;
           if (!writableParamCovered(param, secrets.outputs, secrets.erase.memory)) {
             return fail(
               "ct-secret-mem-not-erased",
@@ -1007,6 +1375,15 @@ export function verifySideChannelWasm32(
               `writable wasm32 parameter '${param.name}' retains secret memory taint and is not fully covered by secrets.outputs and secrets.erase.memory at offset 0x${ins.offset.toString(16)}`,
             );
           }
+        }
+        if (retSt.wroteSecretMem !== 0 && writableCount === 0) {
+          return fail(
+            "ct-secret-mem-not-erased",
+            ins,
+            "secret-erasure",
+            "linear-memory:no-writable-param",
+            `wasm32 routine writes secret data to linear memory with no declared writable output/erase span at offset 0x${ins.offset.toString(16)}`,
+          );
         }
       }
     }
