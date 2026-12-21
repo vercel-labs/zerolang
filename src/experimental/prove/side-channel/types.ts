@@ -1,7 +1,8 @@
 /**
  * Closed types for x86-64 side-channel verification (constant time and secret erasure).
  */
-import type { SpecByteSpanRef } from "../types.ts";
+import type { CallContext } from "../../../verify/calls.ts";
+import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 
 export type CtModelId = "x86_64-doitm-v1" | "x86_64-no-mul-v1";
 
@@ -101,6 +102,29 @@ export type SideChannelSuccess = {
 };
 
 export type SideChannelResult = SideChannelSuccess | SideChannelViolation;
+
+/**
+ * Content-addressed side-channel summary of a verified callee routine, used to check
+ * direct calls and tail calls without re-analyzing the callee's machine code.
+ */
+export type CalleeSideChannelSummary = {
+  rangeId: string;
+  codeSha256: string;
+  model: CtModelId;
+  latencyTableSha256: string;
+  transferTablesSha256: string;
+  secrets: SpecSecrets | null;
+  constantTime: boolean;
+  secretErasure: SecretErasureStatus;
+  declassified: readonly DeclassifiedEntry[];
+};
+
+/** Optional interprocedural and jump-table context for `verifySideChannelX64`. */
+export type SideChannelCallOptions = {
+  callCtx?: CallContext | null;
+  calleeSummaries?: readonly CalleeSideChannelSummary[];
+  jumpTargets?: ReadonlyMap<number, readonly number[]> | null;
+};
 
 export type SecretErasureStatus = "proved" | "pending" | "failed";
 
