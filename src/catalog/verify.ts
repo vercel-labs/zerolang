@@ -2473,6 +2473,21 @@ function checkMemAccesses(
   return null;
 }
 
+/** An AVX-512 opmask register (`k0`-`k7`). */
+function isKmaskReg(reg: string): boolean {
+  return /^k[0-7]$/.test(reg);
+}
+
+/**
+ * Opcodes that write an AVX-512 opmask: the `k` instruction family and the EVEX compares that
+ * produce a mask. Both name their destination in `writesRegs` when the decoder models the form;
+ * this predicate is what lets `checkClobbers` notice one that it does not.
+ */
+function isMaskWritingOpcode(insn: DecodedInsn): boolean {
+  if (insn.opClass === "kmask" || insn.opClass === "evex_cmp") return true;
+  return /^k(mov|and|andn|or|xor|xnor|not|add|shift|unpck|test)/.test(insn.opName);
+}
+
 function checkClobbers(
   insn: DecodedInsn,
   state: CatState,
@@ -2485,6 +2500,12 @@ function checkClobbers(
   ) {
     return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
   }
+  // A masked opcode whose destination the decoder cannot name could still clobber a promised
+  // mask register, so refuse rather than assume the write set is complete.
+  const preservesAnyMask = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+  if (preservesAnyMask && isMaskWritingOpcode(insn) && !insn.writesRegs.some((reg) => isKmaskReg(archNormalizeReg(arch, reg)))) {
+    return `cannot prove ${insn.opName} leaves the preserved AVX-512 mask registers unchanged`;
+  }
   for (const written of insn.writesRegs) {
     const canon = archNormalizeReg(arch, written);
     if (canon === "flags") {
@@ -2496,6 +2517,19 @@ function checkClobbers(
     if (arch.vectorRegs.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which is not declared in abi.clobbers`;
+      }
+      continue;
+    }
+    if (isKmaskReg(canon)) {
+      if (contract.abi.preserves.indexOf(canon) >= 0) {
+        return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      const anyMaskPreserved = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+      if (anyMaskPreserved && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which the contract does not declare in abi.clobbers`;
       }
       if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
         return `writes ${canon}, which is not declared in abi.clobbers`;
