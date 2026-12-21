@@ -29,6 +29,9 @@ export type SubRegKind = "full64" | "low32" | "low16" | "low8" | "high8";
 
 export type FlagEffect = "none" | "cmp" | "test" | "zero_only" | "clobber";
 
+/** Encoding form of the shift or rotate count operand on x86-64. */
+export type ShiftCountKind = "imm" | "one" | "reg";
+
 export type Arm64ShiftKind = "lsl" | "lsr" | "asr" | "ror";
 export type Arm64ExtendKind = "uxtb" | "uxth" | "uxtw" | "uxtx" | "sxtb" | "sxth" | "sxtw" | "sxtx";
 
@@ -89,6 +92,10 @@ export type DecodedInsn = {
   addr32?: boolean;
   /** Canonical per-form key `(encoding:opName:operandShape)` derived by the decoder. */
   formKey?: string;
+  /** Count operand form for x86-64 shift and rotate instructions ("imm", "one", or "reg"). */
+  shiftCountKind?: ShiftCountKind | null;
+  /** Explicit control or count register for x86-64 BMI forms (`bzhi`, `bextr`, `shlx`). */
+  ctrlReg?: string | null;
 };
 
 export type DecodeFailure = {
