@@ -12,6 +12,8 @@ import { stepCpu } from "../src/arm64/emu/cpu.ts";
 import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
 import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { decodeArm64Leaf, type DecodedInsn } from "../src/verify/decode-arm64.ts";
+import { arm64ProfileById } from "../src/verify/isa-arm64.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import {
   createArm64ConcreteState,
   evalArm64Ir,
@@ -379,4 +381,41 @@ test("pr656 review fixes: scalar FP literal loads lift as havoc, nonzero-offset 
     assert.equal(ev.ok, true, ev.ok ? "" : `${fx.name}: ${ev.message}`);
     assert.deepEqual(ev.state.regs[0], fx.expected, `${fx.name} sign-extension mismatch`);
   }
+});
+
+test("pac-ret: authenticated returns restore the frame and PAC keeps x30's entry identity", () => {
+  const words = (hex: string[]): number[] =>
+    hex.flatMap((h) => {
+      const w = Number.parseInt(h.replace(/[^0-9a-f]/gi, ""), 16);
+      return [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+    });
+  const maybeProfile = arm64ProfileById("zerolang-leaf-arm64-v1");
+  assert.notEqual(maybeProfile, null, "the AArch64 leaf profile must exist");
+  const profile = maybeProfile as NonNullable<typeof maybeProfile>;
+
+  // A balanced PAC prologue/epilogue: `paciasp; retaa` leaves sp alone and signs/authenticates x30.
+  const balanced = words(["d503233f", "d65f0bff"]);
+  const balancedRes = verifyLeafIr(balanced, profile);
+  assert.equal(
+    balancedRes.ok,
+    true,
+    `balanced paciasp/retaa must verify through the IR: ${balancedRes.code} ${balancedRes.message}`,
+  );
+
+  // `paciasp; autiasp; ret` (sign, authenticate, plain return) must also keep the saved x30
+  // identity through both PAC instructions.
+  const authenticating = words(["d503233f", "d50323bf", "d65f03c0"]);
+  const authenticatingRes = verifyLeafIr(authenticating, profile);
+  assert.equal(
+    authenticatingRes.ok,
+    true,
+    `paciasp/autiasp/ret must verify through the IR: ${authenticatingRes.code} ${authenticatingRes.message}`,
+  );
+
+  // An authenticated return without restoring the frame is a stack imbalance, which only
+  // surfaces if `retaa` reaches the return-discipline checks.
+  const unbalanced = words(["d503233f", "d10043ff", "d65f0bff"]); // paciasp; sub sp, sp, #16; retaa
+  const unbalancedRes = verifyLeafIr(unbalanced, profile);
+  assert.equal(unbalancedRes.ok, false, "retaa without restoring sp must be refused");
+  assert.equal(unbalancedRes.code, "stack-imbalance");
 });
