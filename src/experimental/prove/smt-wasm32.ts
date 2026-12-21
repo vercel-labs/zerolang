@@ -1599,27 +1599,47 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
   }
 }
 
-function resolveFuncBody(mod: WasmDecodedModule, funcSelector: string): { ok: true; body: WasmDecodedCodeBody; funcIndex: number } | { ok: false; message: string } {
-  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
-  // First try exact export name match
+export function resolveWasmFuncBody(
+  mod: WasmDecodedModule,
+  funcSelector: string,
+): { ok: true; body: WasmDecodedCodeBody; funcType: WasmFuncType; funcIndex: number } | { ok: false; message: string } {
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if ((mod.imports[i] as (typeof mod.imports)[number]).desc.kind === "func") importedFuncs += 1;
+  }
+  let exportMatch = -1;
   for (let i = 0; i < mod.exports.length; i++) {
     const ex = mod.exports[i] as (typeof mod.exports)[number];
     if (ex.kind === "func" && ex.name === funcSelector) {
-      const defIdx = ex.index - importedFuncs;
-      if (defIdx >= 0 && defIdx < mod.codes.length) {
-        return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: ex.index };
-      }
+      exportMatch = ex.index;
+      break;
+    }
+  }
+  const isNumeric = /^[0-9]+$/.test(funcSelector);
+  const numericMatch = isNumeric ? Number(funcSelector) : -1;
+  if (exportMatch >= 0 && isNumeric && exportMatch !== numericMatch) {
+    return {
+      ok: false,
+      message: `ambiguous wasm function selector '${funcSelector}': matches both export '${funcSelector}' (func ${String(exportMatch)}) and numeric index ${String(numericMatch)}`,
+    };
+  }
+  const chosenIdx = exportMatch >= 0 ? exportMatch : numericMatch;
+  if (chosenIdx < 0) {
+    return { ok: false, message: `wasm function '${funcSelector}' not found` };
+  }
+  const defIdx = chosenIdx - importedFuncs;
+  if (defIdx < 0 || defIdx >= mod.codes.length || defIdx >= mod.functions.length) {
+    if (exportMatch >= 0) {
       return { ok: false, message: `exported function '${funcSelector}' is an import, not a defined body` };
     }
+    return { ok: false, message: `wasm function '${funcSelector}' not found` };
   }
-  if (/^[0-9]+$/.test(funcSelector)) {
-    const idx = Number(funcSelector);
-    const defIdx = idx - importedFuncs;
-    if (defIdx >= 0 && defIdx < mod.codes.length) {
-      return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: idx };
-    }
+  const typeIdx = mod.functions[defIdx] as number;
+  const funcType = mod.types[typeIdx];
+  if (funcType === undefined) {
+    return { ok: false, message: `wasm function '${funcSelector}' has invalid type index ${String(typeIdx)}` };
   }
-  return { ok: false, message: `wasm function '${funcSelector}' not found` };
+  return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcType, funcIndex: chosenIdx };
 }
 
 function runWasmAcyclic(
@@ -1897,17 +1917,12 @@ export function emitWasm32ProofVcs(
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
   const mod = decoded.module;
-  const resolved = resolveFuncBody(mod, funcSelector);
+  const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
     return { ok: false, code: "prove-func-not-found", message: resolved.message };
   }
   const body = resolved.body;
-  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
-  const typeIdx = mod.functions[resolved.funcIndex - importedFuncs];
-  const funcType = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
-  if (funcType === undefined) {
-    return { ok: false, code: "prove-decode-failed", message: "missing wasm function type signature" };
-  }
+  const funcType = resolved.funcType;
   if (funcType.results.length > 1) {
     return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
   }

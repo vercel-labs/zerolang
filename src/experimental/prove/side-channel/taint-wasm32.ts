@@ -15,8 +15,6 @@
 import {
   decodeWasmModule,
   type WasmBlockType,
-  type WasmDecodedCodeBody,
-  type WasmDecodedModule,
   type WasmInsn,
 } from "../../../wasm/decode.ts";
 import type { WasmFuncType, WasmValType } from "../../../wasm/types.ts";
@@ -25,13 +23,13 @@ import {
   buildWasmBindings,
   parseCanonicalWasmLocalIndex,
   parseWasmU32Hex,
+  resolveWasmFuncBody,
   wasmTypeToSym,
   type WasmSymType,
 } from "../smt-wasm32.ts";
 import type {
   RoutineSpec,
   SpecParam,
-  SpecResult,
   SpecSecretClassification,
   SpecSecretEraseMemory,
   SpecSecretOutput,
@@ -204,39 +202,6 @@ function fail(
     detail,
     message,
   };
-}
-
-function resolveFuncBody(
-  mod: WasmDecodedModule,
-  selector: string,
-): { ok: true; body: WasmDecodedCodeBody; funcType: WasmFuncType } | { ok: false; message: string } {
-  let importedFuncs = 0;
-  for (let i = 0; i < mod.imports.length; i++) {
-    if ((mod.imports[i] as (typeof mod.imports)[number]).desc.kind === "func") importedFuncs += 1;
-  }
-  let funcIndex = -1;
-  if (/^(?:0|[1-9][0-9]*)$/.test(selector)) {
-    funcIndex = Number(selector);
-  } else {
-    for (let i = 0; i < mod.exports.length; i++) {
-      const ex = mod.exports[i] as (typeof mod.exports)[number];
-      if (ex.kind === "func" && ex.name === selector) {
-        funcIndex = ex.index;
-        break;
-      }
-    }
-  }
-  if (funcIndex < 0) return { ok: false, message: `wasm32 function '${selector}' not found` };
-  const localIdx = funcIndex - importedFuncs;
-  if (localIdx < 0 || localIdx >= mod.codes.length || localIdx >= mod.functions.length) {
-    return { ok: false, message: `wasm32 function index ${String(funcIndex)} is imported or out of range` };
-  }
-  const typeIdx = mod.functions[localIdx] as number;
-  const funcType = mod.types[typeIdx];
-  if (funcType === undefined) {
-    return { ok: false, message: `wasm32 function '${selector}' has invalid type index ${String(typeIdx)}` };
-  }
-  return { ok: true, body: mod.codes[localIdx] as WasmDecodedCodeBody, funcType };
 }
 
 type BlockArity = { params: number; results: number };
@@ -594,30 +559,65 @@ function writableParamCovered(
   outputs: readonly SpecSecretOutput[],
   erases: readonly SpecSecretEraseMemory[],
 ): boolean {
+  // Refuse conflicting dual span declarations fail-closed and follow canonical `spanExpr` order.
+  if (param.spanParam !== null && param.fixedSpan !== null) return false;
+  const se = param.spanExpr;
+  if (se !== null) {
+    if (se.op === "param") {
+      for (let i = 0; i < outputs.length; i++) {
+        const o = outputs[i] as SpecSecretOutput;
+        if (
+          o.ptr === param.name &&
+          o.offBytes.kind === "const" && o.offBytes.value === 0 &&
+          o.lenBytes.kind === "param" && o.lenBytes.name === se.name
+        ) {
+          return true;
+        }
+      }
+      for (let i = 0; i < erases.length; i++) {
+        const e = erases[i] as SpecSecretEraseMemory;
+        if (
+          e.ptr === param.name &&
+          e.offBytes.kind === "const" && e.offBytes.value === 0 &&
+          e.lenBytes.kind === "param" && e.lenBytes.name === se.name
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (se.op === "const") {
+      if (se.value === 0) return true;
+      return rangeCoveredBySpans(param.name, null, se.value, 0, se.value, outputs, erases);
+    }
+    return false;
+  }
+  if (param.spanParam !== null) {
+    for (let i = 0; i < outputs.length; i++) {
+      const o = outputs[i] as SpecSecretOutput;
+      if (
+        o.ptr === param.name &&
+        o.offBytes.kind === "const" && o.offBytes.value === 0 &&
+        o.lenBytes.kind === "param" && o.lenBytes.name === param.spanParam
+      ) {
+        return true;
+      }
+    }
+    for (let i = 0; i < erases.length; i++) {
+      const e = erases[i] as SpecSecretEraseMemory;
+      if (
+        e.ptr === param.name &&
+        e.offBytes.kind === "const" && e.offBytes.value === 0 &&
+        e.lenBytes.kind === "param" && e.lenBytes.name === param.spanParam
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
   if (param.fixedSpan !== null) {
     if (param.fixedSpan === 0) return true;
-    return rangeCoveredBySpans(param.name, param.spanParam, param.fixedSpan, 0, param.fixedSpan, outputs, erases);
-  }
-  if (param.spanParam === null) return false;
-  for (let i = 0; i < outputs.length; i++) {
-    const o = outputs[i] as SpecSecretOutput;
-    if (
-      o.ptr === param.name &&
-      o.offBytes.kind === "const" && o.offBytes.value === 0 &&
-      o.lenBytes.kind === "param" && o.lenBytes.name === param.spanParam
-    ) {
-      return true;
-    }
-  }
-  for (let i = 0; i < erases.length; i++) {
-    const e = erases[i] as SpecSecretEraseMemory;
-    if (
-      e.ptr === param.name &&
-      e.offBytes.kind === "const" && e.offBytes.value === 0 &&
-      e.lenBytes.kind === "param" && e.lenBytes.name === param.spanParam
-    ) {
-      return true;
-    }
+    return rangeCoveredBySpans(param.name, null, param.fixedSpan, 0, param.fixedSpan, outputs, erases);
   }
   return false;
 }
@@ -639,7 +639,10 @@ function isAuthorizedSecretStore(
   if (provKind === PROV_PARAM_PTR && provParam >= 0 && provParam < spec.params.length) {
     const p = spec.params[provParam] as SpecParam;
     if (p.kind !== "ptr" || p.access === "read") return false;
-    return rangeCoveredBySpans(p.name, p.spanParam, p.fixedSpan, eff, eff + width, secrets.outputs, secrets.erase.memory);
+    if (p.spanParam !== null && p.fixedSpan !== null) return false;
+    const fixed = p.spanExpr !== null && p.spanExpr.op === "const" ? p.spanExpr.value : p.spanParam === null ? p.fixedSpan : null;
+    const sp = p.spanExpr !== null && p.spanExpr.op === "param" ? p.spanExpr.name : p.spanParam;
+    return rangeCoveredBySpans(p.name, sp, fixed, eff, eff + width, secrets.outputs, secrets.erase.memory);
   }
   if (provKind === PROV_CONST_ADDR) {
     for (let i = 0; i < spec.params.length; i++) {
@@ -647,9 +650,12 @@ function isAuthorizedSecretStore(
       if (base < 0) continue;
       const p = spec.params[i] as SpecParam;
       if (p.kind !== "ptr" || p.access === "read") continue;
+      if (p.spanParam !== null && p.fixedSpan !== null) continue;
+      const fixed = p.spanExpr !== null && p.spanExpr.op === "const" ? p.spanExpr.value : p.spanParam === null ? p.fixedSpan : null;
+      const sp = p.spanExpr !== null && p.spanExpr.op === "param" ? p.spanExpr.name : p.spanParam;
       if (eff >= base) {
         const rel = eff - base;
-        if (rangeCoveredBySpans(p.name, p.spanParam, p.fixedSpan, rel, rel + width, secrets.outputs, secrets.erase.memory)) {
+        if (rangeCoveredBySpans(p.name, sp, fixed, rel, rel + width, secrets.outputs, secrets.erase.memory)) {
           return true;
         }
       }
@@ -1112,9 +1118,9 @@ export function verifySideChannelWasm32(
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }
   const mod = decoded.module;
-  const resolved = resolveFuncBody(mod, funcSelector);
+  const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
-    return fail("ct-unmodeled-insn", null, "entry-binding", funcSelector, resolved.message);
+    return fail("ct-binding-mismatch", null, "entry-binding", funcSelector, resolved.message);
   }
   const body = resolved.body;
   const funcType = resolved.funcType;
@@ -1168,7 +1174,28 @@ export function verifySideChannelWasm32(
   if (!bindings.ok) {
     return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", bindings.code, bindings.message);
   }
-  const { paramBindings } = bindings;
+  const { paramBindings, retBindings } = bindings;
+
+  // Resolve the exact `spec.returns` entry bound to `ret0` (and any `localK`-bound results).
+  let ret0ResultName: string | null = null;
+  const localReturnNames = new Map<number, string>();
+  for (const [rName, rLoc] of retBindings.entries()) {
+    if (rLoc === "ret0") {
+      ret0ResultName = rName;
+    } else {
+      const li = parseCanonicalWasmLocalIndex(rLoc);
+      if (li !== null) localReturnNames.set(li, rName);
+    }
+  }
+  if (funcType.results.length === 1 && ret0ResultName === null) {
+    return fail(
+      "ct-binding-mismatch",
+      insns[0] as WasmInsn,
+      "entry-binding",
+      "ret0",
+      "wasm32 function returns a value on the operand stack (ret0) but spec.returns declares no result bound to 'ret0'",
+    );
+  }
 
   const cfg = buildWasmCfg(insns, funcType, mod.types);
   if (cfg === null) {
@@ -1310,10 +1337,18 @@ export function verifySideChannelWasm32(
 
     if (checked.returned !== null) {
       const retSt = checked.returned;
-      // 1. Check return value classification
-      if (funcType.results.length === 1 && spec.returns.length > 0) {
-        const retDecl = spec.returns[0] as SpecResult;
-        const cls = lookupReturnClassification(secrets, retDecl.name).classification;
+      // 1. Check stack return value (`ret0`) classification via validated `retBindings`
+      if (funcType.results.length === 1) {
+        if (ret0ResultName === null) {
+          return fail(
+            "ct-binding-mismatch",
+            ins,
+            "secret-erasure",
+            "ret0",
+            `wasm32 function returns a value on ret0 with no bound declaration in spec.returns at offset 0x${ins.offset.toString(16)}`,
+          );
+        }
+        const cls = lookupReturnClassification(secrets, ret0ResultName).classification;
         const retTaint = retSt.stackLen > 0 ? (retSt.stack[retSt.stackLen - 1] as number) : 0;
         if (cls === "public" && retTaint !== 0) {
           return fail(
@@ -1321,7 +1356,20 @@ export function verifySideChannelWasm32(
             ins,
             "secret-erasure",
             "ret0",
-            `public wasm32 return '${retDecl.name}' holds secret taint at offset 0x${ins.offset.toString(16)}`,
+            `public wasm32 return '${ret0ResultName}' (ret0) holds secret taint at offset 0x${ins.offset.toString(16)}`,
+          );
+        }
+      }
+      // 1b. Check any `localK`-bound return classified public
+      for (const [lIdx, rName] of localReturnNames.entries()) {
+        const cls = lookupReturnClassification(secrets, rName).classification;
+        if (cls === "public" && lIdx >= 0 && lIdx < retSt.locals.length && (retSt.locals[lIdx] as number) !== 0) {
+          return fail(
+            "ct-secret-return-leak",
+            ins,
+            "secret-erasure",
+            "local" + String(lIdx),
+            `public wasm32 return '${rName}' (local${String(lIdx)}) holds secret taint at offset 0x${ins.offset.toString(16)}`,
           );
         }
       }

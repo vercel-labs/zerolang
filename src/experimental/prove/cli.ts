@@ -20,6 +20,7 @@ import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } 
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
 import { WASM32_SIMD_PROFILE } from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
@@ -38,7 +39,7 @@ import {
   type Wasm32CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
   clampSolverTimeout,
@@ -801,9 +802,30 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let sideChannelOk: SideChannelSuccess | null = null;
   if (targetRaw === "wasm32") {
     if (hasSecrets && proofMode !== "functional") {
+      const decWasm = decodeWasmModule(routineBytes, { simd: true });
+      let resolvedWasmSelector: string | number = funcSelector as string;
+      if (decWasm.ok) {
+        const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
+        if (!resFunc.ok) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-func-not-found",
+                proof_mode: proofMode,
+                profile: WASM32_SIMD_PROFILE.id,
+                message: resFunc.message,
+              }),
+            ),
+          );
+        }
+        resolvedWasmSelector = resFunc.funcIndex;
+      }
       const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
         profile: WASM32_SIMD_PROFILE,
-        funcSelector: funcSelector as string,
+        funcSelector: resolvedWasmSelector,
       });
       if (!wasmLeafCheck.ok) {
         return donePrep(

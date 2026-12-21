@@ -657,3 +657,207 @@ test("security regression: structured branch (br) unwinds operand stack so disca
   const rOk = checkWasmDirect(unwoundPublicBranch, specObj);
   assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
 });
+
+test("security regression: dual span_param + fixed_span is rejected and canonical spanExpr takes precedence", () => {
+  // 1. Spec setting both `span_param` and `fixed_span: 0` is refused fail-closed by schema validation
+  const dualSpec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", span_param: "len", fixed_span: 0 },
+      { name: "len", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "buf", scope: "pointee" }],
+      erase: { memory: [] },
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const parsedDual = parseAndValidateSpec(JSON.stringify(dualSpec), null);
+  assert.equal(parsedDual.ok, false);
+  if (!parsedDual.ok) assert.equal(parsedDual.code, "spec-invalid");
+
+  // 2. Defense-in-depth: even a programmatically constructed RoutineSpec with both `spanParam` and `fixedSpan: 0`
+  // MUST NOT treat the buffer as empty and accept a no-op routine
+  const cleanDynamicSpec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", span_param: "len" },
+      { name: "len", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "buf", scope: "pointee" }],
+      erase: { memory: [] },
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const parsedDyn = parseAndValidateSpec(JSON.stringify(cleanDynamicSpec), null);
+  assert.equal(parsedDyn.ok, true);
+  if (!parsedDyn.ok) return;
+  const tamperedSpec = {
+    ...parsedDyn.spec,
+    params: parsedDyn.spec.params.map((p) => (p.kind === "ptr" && p.name === "buf" ? { ...p, fixedSpan: 0 } : p)),
+  };
+  const noopWasm = buildSingleFuncWasm({ params: [0x7f, 0x7f], results: [0x7f], body: [0x41, 0x00] });
+  const rTampered = verifySideChannelWasm32(noopWasm, "f", tamperedSpec, null, "wasm32-ct-v1");
+  assert.equal(rTampered.ok, false);
+  if (!rTampered.ok) assert.equal(rTampered.code, "ct-secret-mem-not-erased");
+
+  // 3. Positive: dynamic span properly covered by `secrets.outputs` passes
+  const coveredDynSpec = {
+    ...cleanDynamicSpec,
+    secrets: {
+      params: [{ name: "buf", scope: "pointee" }],
+      outputs: [{ ptr: "buf", off_bytes: 0, len_bytes: "len", classification: "secret" }],
+      erase: { memory: [] },
+    },
+  };
+  const rCov = checkWasmDirect(noopWasm, coveredDynSpec);
+  assert.equal(rCov.ok, true, rCov.ok ? "" : rCov.message);
+});
+
+test("security regression: wasm32 return classification uses validated retBindings and fails closed on omitted return", () => {
+  // 1. Omitted spec.returns on a non-void i32 wasm function returning secret -> MUST fail closed
+  const noRetSpec = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "sec", kind: "int", sort: "u32" }],
+    returns: [],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  // local.get 0; i32.const 0; local.set 0 (leaves secret on stack as ret0!)
+  const retSecretWasm = buildSingleFuncWasm({
+    params: [0x7f], results: [0x7f],
+    body: [0x20, 0x00, 0x41, 0x00, 0x21, 0x00],
+  });
+  const rOmitted = checkWasmDirect(retSecretWasm, noRetSpec);
+  assert.equal(rOmitted.ok, false);
+  if (!rOmitted.ok) assert.equal(rOmitted.code, "ct-binding-mismatch");
+
+  // 2. Reordered ret_bindings: spec.returns[0] (`shadow`) is classified `secret` and bound to `local1`,
+  // while spec.returns[1] (`pub_out`) is classified `public` and bound to `ret0`.
+  // Returning secret on `ret0` MUST fail with `ct-secret-return-leak`!
+  const reorderedRetSpec = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "sec", kind: "int", sort: "u32" }],
+    returns: [
+      { name: "shadow", sort: "u32" },
+      { name: "pub_out", sort: "u32" },
+    ],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [
+        { name: "shadow", classification: "secret" },
+        { name: "pub_out", classification: "public" },
+      ],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const parsedReorder = parseAndValidateSpec(JSON.stringify(reorderedRetSpec), null);
+  assert.equal(parsedReorder.ok, true);
+  if (!parsedReorder.ok) return;
+  const reorderHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: { sec: "local0" },
+      ret_bindings: { shadow: "local1", pub_out: "ret0" },
+      invariants: [],
+    }),
+    parsedReorder.spec,
+  );
+  assert.equal(reorderHints.ok, true);
+  if (!reorderHints.ok) return;
+
+  const leakRet0Wasm = buildSingleFuncWasm({
+    params: [0x7f], results: [0x7f], locals: [1, 1, 0x7f],
+    body: [0x20, 0x00, 0x41, 0x00, 0x21, 0x00],
+  });
+  const rLeak = verifySideChannelWasm32(leakRet0Wasm, "f", parsedReorder.spec, reorderHints.hints, "wasm32-ct-v1");
+  assert.equal(rLeak.ok, false);
+  if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+
+  // Positive: erasing local0 and returning public 0 on `ret0` passes under the same reordered bindings
+  const cleanRet0Wasm = buildSingleFuncWasm({
+    params: [0x7f], results: [0x7f], locals: [1, 1, 0x7f],
+    body: [0x41, 0x00, 0x21, 0x00, 0x41, 0x00],
+  });
+  const rClean = verifySideChannelWasm32(cleanRet0Wasm, "f", parsedReorder.spec, reorderHints.hints, "wasm32-ct-v1");
+  assert.equal(rClean.ok, true, rClean.ok ? "" : rClean.message);
+});
+
+test("security regression: ambiguous numeric wasm32 export name is refused by both taint checker and CLI", () => {
+  // Build a 2-function module:
+  //   func 0 ("clean"): erases local0, returns 0 (constant-time)
+  //   func 1 (exported as "0"!): branches on secret local0 (NOT constant-time!)
+  const typeSec = section(1, [1, 0x60, 1, 0x7f, 1, 0x7f]);
+  const funcSec = section(3, [2, 0, 0]);
+  const memSec = section(5, [1, 1, 1, 1]);
+  // Exports: "clean" -> func 0, "0" -> func 1
+  const expSec = section(7, [
+    2,
+    5, 0x63, 0x6c, 0x65, 0x61, 0x6e, 0x00, 0,
+    1, 0x30, 0x00, 1,
+  ]);
+  const body0 = [0, 0x41, 0x00, 0x21, 0x00, 0x41, 0x00, 0x0b];
+  const body1 = [0, 0x20, 0x00, 0x04, 0x7f, 0x41, 0x01, 0x05, 0x41, 0x00, 0x0b, 0x41, 0x00, 0x21, 0x00, 0x0b];
+  const codeSec = section(10, [2, ...uleb(body0.length), ...body0, ...uleb(body1.length), ...body1]);
+  const ambigWasm = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec];
+
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "sec", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+  };
+  const parsed = parseAndValidateSpec(JSON.stringify(specObj), null);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  // Selecting "0" is ambiguous between export "0" (func 1) and numeric index 0 (func 0) -> MUST refuse!
+  const rAmbig = verifySideChannelWasm32(ambigWasm, "0", parsed.spec, null, "wasm32-ct-v1");
+  assert.equal(rAmbig.ok, false);
+  if (!rAmbig.ok) assert.equal(rAmbig.code, "ct-binding-mismatch");
+
+  // Positive: selecting unambiguous export "clean" (func 0) passes
+  const rClean = verifySideChannelWasm32(ambigWasm, "clean", parsed.spec, null, "wasm32-ct-v1");
+  assert.equal(rClean.ok, true, rClean.ok ? "" : rClean.message);
+
+  // CLI check: --func 0 fails closed with prove-func-not-found (never proves func 1 using func 0's CT check)
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-ambig-"));
+  try {
+    const wPath = join(dir, "ambig.wasm");
+    const sPath = join(dir, "s.spec.json");
+    writeFileSync(wPath, Buffer.from(ambigWasm));
+    writeFileSync(sPath, JSON.stringify(specObj, null, 2));
+    const rCli = runZero([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wPath,
+      "--func", "0",
+      "--spec", sPath,
+      "--mode", "side-channel",
+    ]);
+    assert.equal(rCli.status, 1, rCli.stdout + rCli.stderr);
+    const obj = JSON.parse(rCli.stdout);
+    assert.equal(obj.ok, false);
+    assert.equal(obj.code, "prove-func-not-found");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
