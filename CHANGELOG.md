@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.2
+
+<!-- release:start -->
+
+### Features
+
+- `zero run-elf` verifies the ELF image against `--project <dir>` before executing it, refuses runs with no project as `no-project`, and accepts `--unverified` to skip verification ([#673](https://github.com/vercel-labs/zerolang/pull/673))
+
+### Fixes
+
+- `guest-exec` backs writable `--output-dir` runs with a per-run `tmpfs` capped at 64 MiB and 256 inodes, refuses writable runs when that mount cannot be enforced, preserves restrictive file modes on export, rejects non-regular destination entries such as FIFOs without blocking, and bounds export time ([#672](https://github.com/vercel-labs/zerolang/pull/672))
+- `guest-exec` unmaps and snapshots the supervisor metadata page before the guest starts, refuses Landlock-only `--fixture-dir` runs on Landlock ABI 1 and 2 kernels, and removes path-based metadata syscalls and `O_PATH` opens from seccomp when Landlock is the only filesystem boundary ([#672](https://github.com/vercel-labs/zerolang/pull/672))
+- `zero run-elf` and `zero fuzz` check file size and read bounded chunks before allocating past `--max-code` or `--max-input`, and `zero verify-elf` reports executable padding in a single sorted sweep with a 4096-range cap ([#672](https://github.com/vercel-labs/zerolang/pull/672))
+- The AArch64 prover includes zero-length pointer spans inside the private stack window, and x86-64 secret-erasure checks propagate entry secret pointee taint across allowed aliases ([#672](https://github.com/vercel-labs/zerolang/pull/672))
+- The IR verifier checks `profile.maxLeafBytes` before decoding so oversized leaves report `capacity-overflow` under both verifiers ([#672](https://github.com/vercel-labs/zerolang/pull/672), [#673](https://github.com/vercel-labs/zerolang/pull/673))
+
+### Experimental
+
+- The IR-backed static verifier runs in shadow mode alongside the baseline verifier with Z3 transfer checks, lazy copy-on-write side-channel taint buffers, and AVX-512 opmask taint checks on masked memory accesses ([#661](https://github.com/vercel-labs/zerolang/pull/661))
+- Catalog contract verification runs through the IR verifier in shadow mode, and `--experimental=prove` lowers x86-64 proofs from the verifier IR ([#665](https://github.com/vercel-labs/zerolang/pull/665))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.14.1
 
 <!-- release:start -->

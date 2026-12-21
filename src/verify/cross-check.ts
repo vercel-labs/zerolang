@@ -12,13 +12,14 @@
 import { X86_64_ARCH, archNormalizeReg } from "../arch/descriptor.ts";
 import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
+import { deriveX64FormKeyFromDecoded, deriveX64FormKeyFromOracle } from "./isa-policy.ts";
 import { ORACLE_NAME, decodeWithOracle } from "./oracle-x64.ts";
 
 export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
-  field: "count" | "offset" | "length" | "class" | "operands";
+  field: "count" | "offset" | "length" | "class" | "operands" | "formKey";
   ours: string | number;
   oracle: string | number;
 };
@@ -372,6 +373,17 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "operands",
         ours: decodedOperandRegisters(mine).join(","),
         oracle: `${operandProblem}; oracle operands: ${theirs.operands}`,
+      });
+      continue;
+    }
+    const ourFormKey = mine.formKey ?? deriveX64FormKeyFromDecoded(mine);
+    const theirFormKey = deriveX64FormKeyFromOracle(theirs);
+    if (ourFormKey !== theirFormKey) {
+      out.push({
+        offset: mine.offset,
+        field: "formKey",
+        ours: ourFormKey,
+        oracle: theirFormKey,
       });
     }
   }

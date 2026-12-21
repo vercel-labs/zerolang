@@ -17,6 +17,11 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import {
+  profileAllowsKmask,
+  profileAllowsVector,
+  profileTracksVectorPartition,
+} from "../verify/isa-policy.ts";
+import {
   asArr,
   asBool,
   asObj,
@@ -613,8 +618,8 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
-            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
+          if (!profileAllowsVector(isaProfile)) {
+            errors.push({ path: pPath + ".kind", message: 'float parameters require a vector isa_profile such as "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
           if (!isRegXmm(reg, arch)) {
@@ -811,8 +816,8 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
-            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
+          if (!profileAllowsVector(isaProfile)) {
+            errors.push({ path: rPath + ".kind", message: 'float returns require a vector isa_profile such as "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
           if (!isRegXmm(reg, arch)) {
@@ -957,8 +962,8 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
-    const trackXmm = isV2 && (isaProfile === "zerolang-simd-v1" || isaProfile === "zerolang-neon-arm64-v1");
-    const trackKmask = isaProfile === "zerolang-avx512-v1";
+    const trackXmm = isV2 && profileTracksVectorPartition(isaProfile);
+    const trackKmask = profileAllowsKmask(isaProfile);
     const isAllowedClobberReg = (item: string | null): item is string =>
       item !== null &&
       (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)) || (trackKmask && isRegKmask(item)));

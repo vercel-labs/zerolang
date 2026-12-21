@@ -1196,7 +1196,9 @@ export function decodeWasmModuleWithOracle(
           if (vtB.ok === false) return vtB;
           const vt = valTypeLabel(vtB.value);
           if (vt === null) return err(bytes, "oracle-bad-valtype", n.next, `bad local valtype at ${String(n.next)}`);
-          locParts.push(`${String(n.value)}x${vt}`);
+          if (n.value > 0) {
+            locParts.push(`${String(n.value)}x${vt}`);
+          }
           bCur = vtB.next;
         }
         const insnsStart = bCur;

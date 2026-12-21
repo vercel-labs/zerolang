@@ -87,6 +87,8 @@ export type DecodedInsn = {
   bitfieldWidth?: number;
   /** True when an x86-64 instruction carries a 0x67 32-bit address-size override prefix. */
   addr32?: boolean;
+  /** Canonical per-form key `(encoding:opName:operandShape)` derived by the decoder. */
+  formKey?: string;
 };
 
 export type DecodeFailure = {
@@ -95,6 +97,8 @@ export type DecodeFailure = {
   offset: number;
   bytesHex: string;
   message: string;
+  /** Optional structured reason (such as `"unimplemented-opcode"`). */
+  reason?: string;
 };
 
 export type DecodeSuccess = { ok: true; insns: DecodedInsn[] };

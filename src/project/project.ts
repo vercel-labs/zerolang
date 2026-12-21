@@ -14,8 +14,9 @@ import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
+import { isProjectSupportedProfile } from "../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
 import { validateSubRegionsStructure, type WasmMemorySubRegion } from "../wasm/verify-leaf.ts";
@@ -135,6 +136,13 @@ export type RangeBounds =
 export function rangeBoundsFor(target: string, abi: string): RangeBounds {
   const arch = archById(target);
   if (arch !== null) {
+    if (!isProjectSupportedProfile(abi)) {
+      return {
+        ok: false,
+        code: "profile-verify-only",
+        message: `profile ${abi} is verify-only and is not supported for projects, ELF binaries, or functional proving`,
+      };
+    }
     const profile = profileForAbi(abi, arch);
     if (profile === null) {
       return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
@@ -374,6 +382,9 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   // hold a leaf the verifier accepts.
   const bounds = rangeBoundsFor(parsed.target, parsed.abi);
   if (bounds.ok === false) {
+    if (bounds.code === "profile-verify-only") {
+      return { ok: false, code: "profile-verify-only", message: bounds.message };
+    }
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
   }
   // A native target also has to name an ABI its architecture descriptor knows. A wasm

@@ -134,10 +134,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.1";
+export const VERSION = "0.14.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.1";
+export const VERIFIER_VERSION = "0.14.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -1057,6 +1057,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     const abi = abiFlag ?? defaultAbi;
     const bounds = rangeBoundsFor(target, abi);
     if (bounds.ok === false) {
+      if (bounds.code === "profile-verify-only") {
+        refuse(bounds.code, bounds.message);
+        return { ok: false, status: EXIT_REJECTED };
+      }
       if (target === TARGET) {
         usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
       } else {
