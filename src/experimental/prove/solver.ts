@@ -54,10 +54,12 @@ export type SolvedQueryRole =
   | "non_vacuity"
   | "original"
   | "reduced_part"
+  | "refute_confirmation"
   | "fallback_original"
   | "callee_non_vacuity"
   | "callee_original"
   | "callee_reduced_part"
+  | "callee_refute_confirmation"
   | "callee_fallback_original"
   | "callee_entailment";
 
@@ -82,6 +84,12 @@ export type VcSolveInput = {
   smt2: string;
   qfSmt2?: string;
   qfParts?: readonly string[];
+  /**
+   * A sound strengthening of `smt2` (`smt2` plus a bounded fold count): `sat` here means `sat`
+   * for `smt2`, so a weakening that answers `sat` can be confirmed as a counterexample without
+   * asking the solver for the quantified original.
+   */
+  refuteSmt2?: string;
   sha256: string;
 };
 
@@ -528,12 +536,13 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
 
 function roleFor(
   scope: "main" | "callee" | "callee_entailment",
-  kind: "non_vacuity" | "original" | "reduced_part" | "fallback_original",
+  kind: "non_vacuity" | "original" | "reduced_part" | "refute_confirmation" | "fallback_original",
 ): SolvedQueryRole {
   if (scope === "callee_entailment") return "callee_entailment";
   if (scope === "callee") {
     if (kind === "non_vacuity") return "callee_non_vacuity";
     if (kind === "reduced_part") return "callee_reduced_part";
+    if (kind === "refute_confirmation") return "callee_refute_confirmation";
     if (kind === "fallback_original") return "callee_fallback_original";
     return "callee_original";
   }
@@ -619,6 +628,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   let reductionStatus: ReductionStatus = "none";
   let reductionError: string | null = null;
   let totalMs = 0;
+  let satPart: SmtCheckResult | null = null;
 
   if (candidateParts !== null) {
     const check = checkVcReduction(vc.smt2, candidateParts);
@@ -647,6 +657,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         }
         if (pr.status !== "unsat") {
           allUnsat = false;
+          if (pr.status === "sat") satPart = pr;
           break;
         }
       }
@@ -663,6 +674,30 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         };
       }
       reductionStatus = "fallback";
+      /* A weakening that answered `sat` says nothing about the original, so the answer is
+       * confirmed against the strengthening before the original is asked: `sat` there settles a
+       * counterexample, and anything else falls back to the quantified formula below. */
+      if (satPart !== null && vc.refuteSmt2 !== undefined) {
+        const confirmed = runWithCumulativeBudget(
+          roleFor(scope, "refute_confirmation"),
+          null,
+          vc.refuteSmt2,
+          false,
+        );
+        totalMs += confirmed.ms;
+        if (confirmed.status === "sat") {
+          return {
+            status: "sat",
+            ms: totalMs,
+            detail: "sat",
+            reductionChecked: false,
+            reductionStatus,
+            reductionError,
+            solvedQueryDigests: digests,
+            queries,
+          };
+        }
+      }
     }
   }
 

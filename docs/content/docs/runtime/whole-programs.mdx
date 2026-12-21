@@ -9,8 +9,12 @@ related:
   - /docs/program-format/byte-view
 ---
 
-`zero run-elf` executes a complete static Linux `x86_64` ELF64 executable inside `guest-exec`
-without calling the v1 leaf decoder or leaf verifier.
+`zero run-elf` executes a complete static Linux `x86_64` or `aarch64` ELF64 executable without
+calling the v1 leaf verifier. On Linux `x86_64`, it runs inside `guest-exec`. Static `EM_AARCH64`
+images run natively inside a source-built `guest-exec` on Linux `aarch64`, or on the built-in
+AArch64 emulator on any other platform (or when `guest-exec` is absent), supporting both `ET_EXEC`
+and static PIE `ET_DYN` images. Passing `--output-dir <dir>` mounts a read-write output directory at
+`/output`.
 
 `--max-code` and `--max-input` default to `16 MiB` and `1 MiB`, and `--stack-bytes` to `65,536`.
 The helper holds each of the three to `64 MiB` at most, and a stack below `16 KiB` is raised to
@@ -66,8 +70,9 @@ with `unknown-syscall`.
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`, `prlimit64`,
   `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, `exit_group`.
 
-Because there is no whole-program static verifier yet, every `run-elf` verdict reports
-`"verified": false`. The report records what executed under isolation, not a static proof.
+Because `run-elf` executes directly without running `verify-elf` first, every `run-elf` verdict
+reports `"verified": false`. Verify a whole static ELF64 image statically with `zero verify-elf` or
+`zero verify`.
 
 ## Hardware breakpoints and watchpoints
 

@@ -5,8 +5,23 @@ export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInpu
 export { PROVE_FEATURE } from "./cli.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
-export { HINTS_SCHEMA, MAX_CUTPOINTS, parseProofHints, type HintInvariant, type HintsParseResult, type ProofHints } from "./hints.ts";
+export {
+  HINTS_SCHEMA,
+  MAX_CUTPOINTS,
+  arm64SubRegForSort,
+  canonicalArm64Flag,
+  canonicalArm64RegBase,
+  isValidArm64Flag,
+  isValidArm64Reg,
+  parseProofHints,
+  validateArm64LocForSort,
+  type HintInvariant,
+  type HintsParseResult,
+  type ProofHints,
+  type ProofTarget,
+} from "./hints.ts";
 export { fitsSort, parseAndValidateSpec, parseExprForHints, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
+export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {
   checkVcReduction,
   parseSmtScript,
