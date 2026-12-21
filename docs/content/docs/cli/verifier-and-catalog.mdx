@@ -304,7 +304,9 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   allowed only in a call-only pure leaf that preserves its return address), every direct branch or
   call target from any envelope, catalog, or authored span must land on an instruction boundary and
   start a new basic block, and the syscall-number register (`rax` on x86-64, `x8` on AArch64) must
-  be statically proved to hold a constant in `allowed_syscalls` at the call site. Any unproved,
+  be statically proved to hold a constant in `allowed_syscalls` at the call site. An `rt_sigaction`
+  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, because a code address
+  would enter a site with the interrupted registers instead of the proved constant. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared
   site fails closed with `elf-syscall`. `sysenter`, `hvc`, `smc`, and non-zero `svc` immediates
   are refused everywhere.

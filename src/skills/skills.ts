@@ -166,8 +166,14 @@ export function moduleRoot(url: string): string {
 }
 
 /** The directory this module was built from, which is the repository root in a checkout. */
-function buildRoot(): string {
-  return moduleRoot(MODULE_URL);
+function buildRoot(url: string): string | null {
+  try {
+    return moduleRoot(url);
+  } catch {
+    /* A cross-built binary embeds the build machine's URL, which a Windows host cannot turn
+     * into a path. That candidate is absent rather than fatal. */
+    return null;
+  }
 }
 
 /**
@@ -176,16 +182,14 @@ function buildRoot(): string {
  * `~/.zerolang/skills`. `ZEROLANG_SKILLS_DIR` replaces the list, so a person who names a
  * directory gets that directory or a refusal, never another copy of the skill.
  */
-export function skillsDirCandidates(): string[] {
+export function skillsDirCandidates(moduleUrl: string = MODULE_URL): string[] {
   const named: string | undefined = process.env.ZEROLANG_SKILLS_DIR;
   if (named !== undefined && named !== "") return [resolve(named)];
   const beside: string = dirname(process.execPath);
-  const candidates: string[] = [
-    join(beside, "skills"),
-    join(beside, "..", "skills"),
-    join(buildRoot(), "skills"),
-    join(homedir(), ".zerolang", "skills"),
-  ];
+  const candidates: string[] = [join(beside, "skills"), join(beside, "..", "skills")];
+  const root: string | null = buildRoot(moduleUrl);
+  if (root !== null) candidates.push(join(root, "skills"));
+  candidates.push(join(homedir(), ".zerolang", "skills"));
   const unique: string[] = [];
   for (const candidate of candidates) {
     const path: string = resolve(candidate);
