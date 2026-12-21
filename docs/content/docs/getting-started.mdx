@@ -17,7 +17,8 @@ editing, receipt authentication, rollback, and catalog validation.
   Static verification, `profile`, `catalog`, hex tools, WebAssembly execution (`trace`, `fuzz --wasm`,
   `profile --wasm`), and Linux AArch64 execution (via the built-in emulator) run on every supported
   platform. Steps that execute x86-64 bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and x86-64
-  project commands with public cases) require Linux `x86_64` with `guest-exec` placed next to `zero`.
+  project commands with public cases) require Linux `x86_64` with `guest-exec` placed next to `zero`,
+  or Windows `x64` with WSL2 and a Linux `guest-exec` next to `zero.exe`.
 </Callout>
 
 <SpecCard title="CLI exit code contract" badge="JSON stdout" badgeVariant="gray">
