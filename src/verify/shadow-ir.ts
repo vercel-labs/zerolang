@@ -56,6 +56,21 @@ export function verifyLeafIr(
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
 ): IrVerifyVerdict {
+  // The profile's size limit comes first, as it does in `verifyLeaf`: an oversized buffer is
+  // refused before it is decoded or walked against the allowlist, so a leaf that is both too
+  // large and holds a disallowed opcode reports `capacity-overflow` under either verifier.
+  if (bytes.length > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      offset: 0,
+      havocCount: 0,
+      exactCount: 0,
+    };
+  }
+
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {

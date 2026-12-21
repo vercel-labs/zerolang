@@ -4573,3 +4573,203 @@ test("nullable pointer bounds: null callee args are not vacuously in-region and 
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("callee soundness: the summary sees the pushed return address, and an input may not span the slot", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-callee-push-"));
+  try {
+    const scalarRaw = readFixture("0grep-count_lf_scalar.hex")
+      .replace(/[#;][^\n]*/g, "")
+      .replace(/[0-9a-fA-F]+:/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
+    const scalarBytes = scalarRaw.split(" ").map((x) => parseInt(x, 16));
+
+    // Caller at 0x40 forwards its own (p, len) to `count_lf_scalar` at 0x02: `call 0x02; ret`
+    // (rel32 = -0x43). The callee is also handed a writable span in r8, so the call is only sound
+    // if the pushed return address is modeled and the output can never reach it.
+    const caller = [0xe8, 0xbd, 0xff, 0xff, 0xff, 0xc3];
+    const linked = join(tmpDir, "linked-push.hex");
+    writeFileSync(
+      linked,
+      `00000: eb 3e ${scalarRaw}\n00040: ${caller.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`,
+      "utf8",
+    );
+    const callerSpec = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as {
+      params: Record<string, unknown>[];
+      stack_bytes?: number;
+    };
+    callerSpec.params.push({ name: "aux", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 8, nullable: false });
+    callerSpec.stack_bytes = 16;
+    const calleeSpec = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { params: Record<string, unknown>[] };
+    calleeSpec.params.push({ name: "aux", kind: "ptr", elem: "u8", access: "write", fixed_span: 8, nullable: false });
+    const calleeSpecPath = join(tmpDir, "callee-push.spec.json");
+    writeFileSync(calleeSpecPath, JSON.stringify(calleeSpec), "utf8");
+    const calleeHints = JSON.parse(readFixture("0grep-count_lf_scalar.x86_64.proof.json")) as {
+      reg_bindings: Record<string, string>;
+    };
+    calleeHints.reg_bindings.aux = "r8";
+    const calleeHintsPath = join(tmpDir, "callee-push.proof.json");
+    writeFileSync(calleeHintsPath, JSON.stringify(calleeHints), "utf8");
+    const callerSpecPath = join(tmpDir, "caller-push.spec.json");
+    writeFileSync(callerSpecPath, JSON.stringify(callerSpec), "utf8");
+    const callerHintsPath = join(tmpDir, "caller-push.proof.json");
+    writeFileSync(
+      callerHintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", len: "rsi", aux: "r8" },
+        ret_bindings: { count: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+
+    const smtDir = mkdtempSync(join(tmpdir(), "zl-callee-push-smt-"));
+    const emitted = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linked, "--offset", "0x40", "--length", String(caller.length),
+      "--spec", callerSpecPath, "--hints", callerHintsPath, "--smt-only",
+      "--callee", `-0x3e:${join(FIXTURES, "0grep-count_lf_scalar.hex")}:${calleeSpecPath}:${calleeHintsPath}`,
+      "--solver", "none", "--emit-smt2", smtDir,
+    ]);
+    assert.equal(emitted.status, 0, `emit must succeed: ${emitted.stdout}${emitted.stderr}`);
+
+    // The post-call model writes the 8-byte return address at [rsp - 8, rsp) from an uninterpreted
+    // 64-bit constant, so the callee's guarantees cannot be read as claims about the caller's own
+    // bytes there.
+    const post = readFileSync(join(smtDir, "vc_entry_0_ret.smt2"), "utf8");
+    assert.match(post, /\(declare-const ra_\d+ \(_ BitVec 64\)\)/);
+    assert.ok(
+      post.includes("(store") && post.includes("(bvsub s0_rsp #x0000000000000008) ((_ extract 7 0) ra_"),
+      "the call must push the return address at [rsp - 8, rsp) before the summary applies",
+    );
+
+    // The pre-call obligations refuse a callee output span that may cover the return-address slot.
+    const precall = readFileSync(join(smtDir, "vc_entry_precall_0.smt2"), "utf8");
+    assert.ok(
+      precall.includes("(bvule (bvadd s0_r8 #x0000000000000008) (bvsub s0_rsp #x0000000000000008))") &&
+        precall.includes("(bvuge s0_r8 s0_rsp)"),
+      "a callee output that may span the return-address slot must be refused",
+    );
+    assert.equal((JSON.parse(emitted.stdout) as { verdict: string }).verdict, "EMITTED");
+    rmSync(smtDir, { recursive: true, force: true });
+    assert.ok(scalarBytes.length > 0);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("vmovq: the 64-bit VEX form moves eight bytes, so a 32-bit-truncating postcondition refutes", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-vmovq-"));
+  try {
+    // `vmovq xmm0, rdi; vmovq rax, xmm0; ret` (VEX.W=1 in both forms).
+    const hex = join(tmpDir, "vmovq.hex");
+    writeFileSync(hex, "c4 e1 f9 6e c7 c4 e1 f9 7e c0 c3\n", "utf8");
+    const hints = join(tmpDir, "vmovq.proof.json");
+    writeFileSync(
+      hints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { n: "rdi" },
+        ret_bindings: { res: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+    const specFor = (ensures: unknown[]): string => {
+      const p = join(tmpDir, `vmovq-${String(ensures.length)}-${String(Math.random()).slice(2)}.spec.json`);
+      writeFileSync(
+        p,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "n", kind: "int", sort: "u64" }],
+          returns: [{ name: "res", sort: "u64" }],
+          requires: [],
+          ensures,
+        }),
+        "utf8",
+      );
+      return p;
+    };
+
+    // (a) Truncating the 64-bit source to 32 bits is false: the whole qword moves.
+    const truncated = runZero([
+      "--experimental=prove", "prove", "--hex", hex, "--spec",
+      specFor([
+        {
+          op: "eq",
+          a: { op: "result", name: "res" },
+          b: { op: "bitand", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 4294967295 } },
+        },
+      ]),
+      "--hints", hints, "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(truncated.status, 1, `a 32-bit-truncating postcondition must REFUTE: ${truncated.stdout}`);
+    assert.equal((JSON.parse(truncated.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (b) Positive control: the same routine returns its whole 64-bit argument.
+    const identity = runZero([
+      "--experimental=prove", "prove", "--hex", hex, "--spec",
+      specFor([{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "n" } }]),
+      "--hints", hints, "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(identity.status, 0, `the 64-bit form must move all eight bytes: ${identity.stdout}`);
+    assert.equal((JSON.parse(identity.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("empty pointer inputs stay in the proof domain: a routine that misbehaves only on an empty input refutes", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-empty-input-"));
+  try {
+    // `test rsi,rsi; jnz normal; lea rax,[rsp-8]; cmp rdi,rax; je wrong; xor eax,eax; ret;
+    //  normal: xor eax,eax; ret; wrong: mov eax,1; ret`
+    // The result is 1 only when `len == 0` and `p` is eight bytes below `rsp`, the one input a
+    // disjointness assumption without a zero-length exception rules out.
+    const hex = join(tmpDir, "empty-only.hex");
+    writeFileSync(hex, "48 85 f6 75 0d 48 8d 44 24 f8 48 39 c7 74 06 31 c0 c3 31 c0 c3 b8 01 00 00 00 c3\n", "utf8");
+    const hints = join(tmpDir, "empty-only.proof.json");
+    writeFileSync(
+      hints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", len: "rsi" },
+        ret_bindings: { res: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+    const specPath = join(tmpDir, "empty-only.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        stack_bytes: 16,
+      }),
+      "utf8",
+    );
+    const res = runZero([
+      "--experimental=prove", "prove", "--hex", hex, "--spec", specPath, "--hints", hints,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(res.status, 1, `an empty-input-only misbehaviour must REFUTE: ${res.stdout}`);
+    assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "REFUTED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

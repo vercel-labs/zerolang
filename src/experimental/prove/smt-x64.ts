@@ -144,6 +144,18 @@ function bv64Int(n: number): string {
   return bv64Hex(lo >>> 0, hi);
 }
 
+/** Byte address `b` of the eight-byte return-address slot starting at `lo`. */
+function retSlotByteAddr(lo: string, b: number): string {
+  return b === 0 ? lo : "(bvadd " + lo + " " + bv64Int(b) + ")";
+}
+
+/** Byte `b` of the 64-bit return address `sym`. */
+function retAddrByte(sym: string, b: number): string {
+  return b === 0
+    ? "((_ extract 7 0) " + sym + ")"
+    : "((_ extract " + String(b * 8 + 7) + " " + String(b * 8) + ") " + sym + ")";
+}
+
 function bvLit(n: number, width: number): string {
   if (width === 64) return bv64Int(n);
   if (width === 32) return "#x" + hexPad(n >>> 0, 8);
@@ -719,6 +731,21 @@ function extractBytes4(st: SymState, term32: string): string[] {
     bindBv(st, 8, "((_ extract 15 8) " + b + ")"),
     bindBv(st, 8, "((_ extract 23 16) " + b + ")"),
     bindBv(st, 8, "((_ extract 31 24) " + b + ")"),
+  ];
+}
+
+/** Extract exact 8 bytes of a 64-bit SMT term. */
+function extractBytes8(st: SymState, term64: string): string[] {
+  const b = bindBv(st, 64, term64);
+  return [
+    bindBv(st, 8, "((_ extract 7 0) " + b + ")"),
+    bindBv(st, 8, "((_ extract 15 8) " + b + ")"),
+    bindBv(st, 8, "((_ extract 23 16) " + b + ")"),
+    bindBv(st, 8, "((_ extract 31 24) " + b + ")"),
+    bindBv(st, 8, "((_ extract 39 32) " + b + ")"),
+    bindBv(st, 8, "((_ extract 47 40) " + b + ")"),
+    bindBv(st, 8, "((_ extract 55 48) " + b + ")"),
+    bindBv(st, 8, "((_ extract 63 56) " + b + ")"),
   ];
 }
 
@@ -1982,9 +2009,13 @@ function stepInsn(
     if (dstVec >= 0 && ins.srcReg !== null && srcVec < 0) {
       const srcVal = readReg(s, ins.srcReg);
       if (srcVal === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} src` };
-      const b4 = extractBytes4(s, srcVal);
-      const lanes: string[] = [b4[0] as string, b4[1] as string, b4[2] as string, b4[3] as string];
-      for (let i = 4; i < 16; i++) lanes.push("#x00");
+      // VEX.W picks the 64-bit form (`vmovq`), whose source is a 64-bit GPR: the whole source
+      // moves into the low qword and the rest of the destination is zero. Copying four bytes
+      // would drop the upper half.
+      const srcInfo = lookupSubReg(ins.srcReg);
+      const wide = w === 64 || (srcInfo !== null && srcInfo.part === "full64");
+      const lanes: string[] = wide ? extractBytes8(s, srcVal) : extractBytes4(s, srcVal);
+      while (lanes.length < 16) lanes.push("#x00");
       setVecLanes(s, ins.dstReg, lanes, op === "vmovd");
       s.vecMemRange.delete(dstVec);
       s.vecCmpBits.delete(dstVec);
@@ -2841,7 +2872,17 @@ type LowerCtx = {
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
+  /**
+   * Memory the expressions' `pre` reads and "unchanged" claims are stated against. Set when a callee
+   * summary is applied: the callee sees the caller's memory as of the call site, after the push.
+   */
+  preCallMem?: string;
 };
+
+/** The memory a `pre` read or an "unchanged" claim compares against. */
+function preMemoryOf(ctx: LowerCtx): string {
+  return ctx.preCallMem ?? ctx.entryState.mem;
+}
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
   for (let i = 0; i < spec.params.length; i++) {
@@ -3120,7 +3161,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       }
       const off = lowerExprChecked(expr.off, ctx);
       if (base === null || off === null) return null;
-      const mem = expr.mem === "pre" ? ctx.entryState.mem : ctx.curState.mem;
+      const mem = expr.mem === "pre" ? preMemoryOf(ctx) : ctx.curState.mem;
       return { term: loadMem(mem, "(bvadd " + base + " " + off.term + ")", expr.width), safe: off.safe };
     }
     case "quant": {
@@ -3155,14 +3196,14 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
       if (privBytes === 0) {
-        return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
+        return { term: "(= " + ctx.curState.mem + " " + preMemoryOf(ctx) + ")", safe: "true" };
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
       const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + preMemoryOf(ctx) + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -3190,7 +3231,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
         guard = "(and " + outWindow + " " + outPriv + ")";
       }
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + preMemoryOf(ctx) + " " + fa + "))))",
         safe: andSafe([off.safe, len.safe]),
       };
     }
@@ -3460,7 +3501,7 @@ function applyCalleeSummary(
   siteOffset: number,
   preCallSink: PreCallObligation[] | null,
 ): { ok: true } | { ok: false; code: string; message: string } {
-  const preCtx: LowerCtx = { ...baseCtx, curState: st, vars: new Map<string, string>() };
+  const preCtx: LowerCtx = { ...baseCtx, curState: st, vars: new Map<string, string>(), preCallMem: st.mem };
   const preGoals: string[] = [];
   for (let i = 0; i < summary.requires.length; i++) {
     const req = lowerExpr(summary.requires[i] as SpecExpr, preCtx);
@@ -3468,6 +3509,9 @@ function applyCalleeSummary(
     preGoals.push(req);
   }
   const curRsp = st.regs.get("rsp") as string;
+  // A direct `call` pushes the 8-byte return address at `[curRsp - 8, curRsp)`. Every other check
+  // below is stated against memory that already holds it.
+  const retSlotLo = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : null;
   if (!isCall) {
     // A tail-called callee returns directly using the caller's stack frame, so `rsp == s0_rsp`
     // and the saved return address at `[s0_rsp, s0_rsp + 8)` must be intact before the tail jump.
@@ -3529,6 +3573,14 @@ function applyCalleeSummary(
           const disj = "(or (bvule " + endExpr + " " + calleePrivLo + ") (bvuge " + argTerm + " " + calleeRsp + "))";
           preGoals.push(disj);
         }
+        if (retSlotLo !== null && (ip.access === "write" || ip.access === "readwrite")) {
+          // Output that spans the return-address slot cannot be described by a summary: the callee
+          // would overwrite the return address it has to return through. An empty input touches
+          // nothing, so it stays in the domain.
+          preGoals.push(
+            "(or (bvule " + endExpr + " " + retSlotLo + ") (bvuge " + argTerm + " " + curRsp + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+          );
+        }
         if (ip.access === "read" || ip.access === "readwrite") {
           recordMemAccess(st, argTerm, spanTerm, "read");
         }
@@ -3563,6 +3615,24 @@ function applyCalleeSummary(
   for (const [rName, rVal] of st.regs) {
     preVars.set("__pre_" + rName, rVal);
   }
+  // The `call` push is modeled before the callee's guarantees: they describe memory that already
+  // holds the return address at `[rsp - 8, rsp)`, and the slot still holds it when the callee
+  // returns. The return address value is an uninterpreted 64-bit symbol.
+  const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
+  let pushMem: string | null = null;
+  if (retSlotLo !== null && retAddrSym !== null) {
+    st.nextSym.n += 1;
+    const raDecl = "(declare-const " + retAddrSym + " (_ BitVec 64))";
+    st.undefDecls.push(raDecl);
+    chargeChars(st.termBudget, raDecl.length);
+    let m = st.mem;
+    for (let b = 0; b < 8; b++) {
+      m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(retAddrSym, b) + ")";
+    }
+    pushMem = m;
+    chargeChars(st.termBudget, pushMem.length);
+  }
+  let memHavocked = false;
   for (let i = 0; i < summary.clobbers.length; i++) {
     const cl = summary.clobbers[i] as string;
     if (cl === "mem") {
@@ -3572,6 +3642,7 @@ function applyCalleeSummary(
       st.undefDecls.push(decl);
       chargeChars(st.termBudget, decl.length);
       st.mem = sym;
+      memHavocked = true;
     } else if (cl === "flags" || cl === "rflags" || cl === "eflags") {
       // Flags are unconditionally havoced below.
     } else if (/^k[0-7]$/.test(cl)) {
@@ -3599,7 +3670,20 @@ function applyCalleeSummary(
   st.zf = freshUndefBool(st);
   st.sf = freshUndefBool(st);
   st.of = freshUndefBool(st);
-  const postCtx: LowerCtx = { ...baseCtx, curState: st, vars: preVars };
+  if (pushMem !== null && retAddrSym !== null && retSlotLo !== null) {
+    if (!memHavocked) {
+      st.mem = pushMem;
+    } else {
+      // A callee that clobbers memory still returns through the slot it was pushed: bind those
+      // eight bytes to the return address, so a guarantee cannot claim other contents there.
+      for (let b = 0; b < 8; b++) {
+        const eq = "(= (select " + st.mem + " " + retSlotByteAddr(retSlotLo, b) + ") " + retAddrByte(retAddrSym, b) + ")";
+        st.path.push(eq);
+        chargeChars(st.termBudget, eq.length);
+      }
+    }
+  }
+  const postCtx: LowerCtx = { ...baseCtx, curState: st, vars: preVars, preCallMem: st.mem };
   for (let i = 0; i < summary.ensures.length; i++) {
     const ens = lowerExpr(summary.ensures[i] as SpecExpr, postCtx);
     if (ens === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.ensures" };
@@ -6647,7 +6731,12 @@ export function emitX64ProofVcs(
     if (spanTerm !== null) {
       const pHi = "(bvadd " + pTerm + " " + spanTerm + ")";
       if (emitRspDisjoint) {
-        preAsserts.push("(or (bvule " + pHi + " " + privLo + ") (bvuge " + pTerm + " " + retAddrHi + "))");
+        // A pointer that touches nothing (`span == 0`) may sit anywhere, including inside the
+        // private stack or the return-address slot: it is a valid empty input, so excluding it
+        // would prove the routine only for the inputs it was not called with.
+        preAsserts.push(
+          "(or (bvule " + pHi + " " + privLo + ") (bvuge " + pTerm + " " + retAddrHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+        );
       }
       const region = p.nullable ? { lo: pTerm, hi: pHi, nonNull: pTerm } : { lo: pTerm, hi: pHi };
       if (p.access === "read" || p.access === "readwrite") {
