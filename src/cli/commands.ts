@@ -71,7 +71,7 @@ import {
   loadProject,
   parseRanges,
   profileForAbi,
-  shellQuoteArg,
+  shellQuoteArgOrNull,
   PROJECT_SCHEMA,
   projectPath,
   rangeBoundsFor,
@@ -134,10 +134,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.0";
+export const VERSION = "0.14.1";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.0";
+export const VERIFIER_VERSION = "0.14.1";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -225,7 +225,7 @@ export const USAGE = [
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
-  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--require-guard-gaps] [--full] [--json]",
+  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--bti-pac optional|required] [--require-guard-gaps] [--memory-subregions <spec>] [--full] [--json]",
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
@@ -259,7 +259,7 @@ export const USAGE = [
   "                                          validate a WebAssembly Core + SIMD module",
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
   "                                          step and trace a .wasm module on the built-in interpreter",
-  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
+  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
@@ -1367,6 +1367,8 @@ function createCommand(args: Args): number {
   }
   // A template start reports the starter the project holds, the slot it sits in, and the
   // command that replaces it, so the first authoring step needs no reading.
+  const quotedTarget = shellQuoteArgOrNull(target);
+  const quotedRange = shellQuoteArgOrNull(first.range_id);
   const report = {
     ok: true,
     project: target,
@@ -1379,9 +1381,9 @@ function createCommand(args: Args): number {
     range_capacity: first.capacity,
     used_length: leaf.length,
     starter_hex: shaped.template === null ? null : toHex(leaf),
-    next: shaped.template === null
+    next: shaped.template === null || quotedTarget === null || quotedRange === null
       ? null
-      : "zero write --project " + shellQuoteArg(target) + " --range " + shellQuoteArg(first.range_id) + " --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+      : "zero write --project " + quotedTarget + " --range " + quotedRange + " --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
     next_argv: shaped.template === null
       ? null
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
@@ -2070,6 +2072,7 @@ function writeCommand(args: Args): number {
     abi: project.file.abi,
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
+    memory_subregions: project.file.memory_subregions,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -2657,6 +2660,7 @@ function rollbackCommand(args: Args): number {
     abi: project.file.abi,
     ranges: restoredRanges,
     catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
+    memory_subregions: project.file.memory_subregions,
   };
   const previousText = readProjectText(project.dir);
   const previousIntent = readProjectFileText(project.dir, ["intent.md"]);
@@ -2790,6 +2794,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     abi: project.file.abi,
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
+    memory_subregions: project.file.memory_subregions,
   };
   const nextProject: Project = {
     dir: project.dir,

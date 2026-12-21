@@ -191,6 +191,7 @@ type MaskRangeSummary = {
   disp?: number;
   width: number;
   maskBits?: number;
+  laneExact: boolean;
   targetByte: string;
   orMask?: string;
   addr2?: string;
@@ -201,6 +202,11 @@ type MaskRangeSummary = {
   allZeroSym?: string;
 };
 
+type VecCmpRangeEntry = {
+  laneWidth: number;
+  summary: MaskRangeSummary;
+};
+
 type ExecLoc =
   | { kind: "at"; offset: number }
   | { kind: "returned" };
@@ -209,7 +215,6 @@ type MemAccessObligation = {
   kind: "read" | "write";
   addr: string;
   len: string;
-  nullable?: boolean;
   undefDecls: string[];
   ssaDefs: SsaDef[];
   path: string[];
@@ -232,7 +237,7 @@ type SymState = {
   vecQwords: Map<number, string[]>;
   vecMemRange: Map<number, VecMemRange>;
   vecCmpBits: Map<number, string[]>;
-  vecCmpRange: Map<number, MaskRangeSummary>;
+  vecCmpRange: Map<number, VecCmpRangeEntry>;
   kBits: Map<string, string[]>;
   kRange: Map<string, MaskRangeSummary>;
   gprBitLanes: Map<string, string[]>;
@@ -247,13 +252,12 @@ type SymState = {
   termBudget: { remaining: number };
 };
 
-function recordMemAccess(st: SymState, addrRaw: string, lenTerm: string, kind: "read" | "write", nullable?: boolean): void {
+function recordMemAccess(st: SymState, addrRaw: string, lenTerm: string, kind: "read" | "write"): void {
   if (st.memCheckSink !== undefined) {
     st.memCheckSink.push({
       kind,
       addr: addrRaw,
       len: lenTerm,
-      ...(nullable === true ? { nullable: true } : {}),
       undefDecls: st.undefDecls.slice(),
       ssaDefs: st.ssaDefs.slice(),
       path: st.path.slice(),
@@ -561,7 +565,7 @@ function cloneState(st: SymState): SymState {
   const vecMemRange = new Map<number, VecMemRange>(st.vecMemRange);
   const vecCmpBits = new Map<number, string[]>();
   for (const [k, v] of st.vecCmpBits) vecCmpBits.set(k, v.slice());
-  const vecCmpRange = new Map<number, MaskRangeSummary>(st.vecCmpRange);
+  const vecCmpRange = new Map<number, VecCmpRangeEntry>(st.vecCmpRange);
   const kBits = new Map<string, string[]>();
   for (const [k, v] of st.kBits) kBits.set(k, v.slice());
   const kRange = new Map<string, MaskRangeSummary>(st.kRange);
@@ -626,7 +630,7 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
       vecQwords: new Map<number, string[]>(),
       vecMemRange: new Map<number, VecMemRange>(),
       vecCmpBits: new Map<number, string[]>(),
-      vecCmpRange: new Map<number, MaskRangeSummary>(),
+      vecCmpRange: new Map<number, VecCmpRangeEntry>(),
       kBits: new Map<string, string[]>(),
       kRange: new Map<string, MaskRangeSummary>(),
       gprBitLanes: new Map<string, string[]>(),
@@ -958,6 +962,17 @@ function rangeAllZeroExpr(s: SymState, mr: MaskRangeSummary): string {
   return "(forall ((" + qv + " (_ BitVec 64))) (=> (bvult " + qv + " " + bv64Int(mr.width) + ") (not " + rangeMatchAt(mr, qv) + ")))";
 }
 
+function getVecCmpRange(st: SymState, idx: number, expectedLanes: number): MaskRangeSummary | undefined {
+  const entry = st.vecCmpRange.get(idx);
+  if (entry === undefined || entry.laneWidth !== expectedLanes) return undefined;
+  if ((entry.summary.maskBits ?? 0) !== expectedLanes) return undefined;
+  return entry.summary;
+}
+
+function setVecCmpRange(st: SymState, idx: number, laneWidth: number, summary: MaskRangeSummary): void {
+  st.vecCmpRange.set(idx, { laneWidth, summary: { ...summary, maskBits: laneWidth } });
+}
+
 function mergeContiguousRanges(a: MaskRangeSummary | undefined, b: MaskRangeSummary | undefined): MaskRangeSummary | undefined {
   if (a === undefined || b === undefined) return undefined;
   if (a.mem !== b.mem || a.targetByte !== b.targetByte || a.orMask !== b.orMask) return undefined;
@@ -977,6 +992,7 @@ function mergeContiguousRanges(a: MaskRangeSummary | undefined, b: MaskRangeSumm
     disp: a.disp,
     width: a.width + b.width,
     maskBits: aMb > bMb ? aMb : bMb,
+    laneExact: false,
     targetByte: a.targetByte,
   };
   if (a.orMask !== undefined) out.orMask = a.orMask;
@@ -1482,7 +1498,7 @@ function stepInsn(
     // Exact contiguous-range `bsf`/`tzcnt` when `src` carries a `MaskRangeSummary`
     // (100% mathematically identical to bit-level bsf on `vpcmpeqb`/`pcmpeqb`, avoiding 64-way expansion).
     const mr = getGprRange(s, srcRaw, w);
-    if (mr !== null && mr.width <= w && mr.width === (mr.maskBits ?? 64)) {
+    if (mr !== null && mr.laneExact && mr.width <= w && mr.width === (mr.maskBits ?? 64)) {
       const isZero = getRangeAllZeroSym(s, mr);
       const idx = freshUndefBv(s, w);
       const idx64 = w === 64 ? idx : "((_ zero_extend " + String(64 - w) + ") " + idx + ")";
@@ -1910,6 +1926,7 @@ function stepInsn(
         addr: bAddr,
         width: nLanes,
         maskBits: nLanes,
+        laneExact: true,
         targetByte: aSplat,
       };
       if (bBase !== null && mem !== null) {
@@ -1917,12 +1934,23 @@ function stepInsn(
         mr.disp = mem.disp;
       }
       s.kRange.set(ins.dstReg, mr);
-    } else if (opmask !== null && prevMaskRange !== undefined && prevMaskRange.addr2 === undefined && prevMaskRange.width === nLanes && prevMaskRange.mem === s.mem && aSplat !== null && bAddr !== null) {
+    } else if (
+      opmask !== null &&
+      prevMaskRange !== undefined &&
+      prevMaskRange.laneExact &&
+      prevMaskRange.addr2 === undefined &&
+      prevMaskRange.width === nLanes &&
+      prevMaskRange.maskBits === nLanes &&
+      prevMaskRange.mem === s.mem &&
+      aSplat !== null &&
+      bAddr !== null
+    ) {
       const mr: MaskRangeSummary = {
         mem: prevMaskRange.mem,
         addr: prevMaskRange.addr,
         width: prevMaskRange.width,
         maskBits: nLanes,
+        laneExact: true,
         targetByte: prevMaskRange.targetByte,
         addr2: bAddr,
         targetByte2: aSplat,
@@ -1937,10 +1965,10 @@ function stepInsn(
       s.kRange.set(ins.dstReg, mr);
     } else if (opmask === null && bSplat === "#x00" && aRange !== undefined && (aRange.op === "raw" || aRange.op === "min") && aRange.laneWidth === nLanes) {
       const rAddr = aRange.addrExpr ?? (aRange.disp === 0 ? aRange.baseReg : "(bvadd " + aRange.baseReg + " " + bv64Int(aRange.disp) + ")");
-      s.kRange.set(ins.dstReg, { mem: aRange.mem, addr: rAddr, width: aRange.width, maskBits: nLanes, targetByte: "#x00" });
+      s.kRange.set(ins.dstReg, { mem: aRange.mem, addr: rAddr, width: aRange.width, maskBits: nLanes, laneExact: aRange.op === "raw" && aRange.width === nLanes, targetByte: "#x00" });
     } else if (opmask === null && aSplat === "#x00" && bRange !== undefined && (bRange.op === "raw" || bRange.op === "min") && bRange.laneWidth === nLanes) {
       const rAddr = bRange.addrExpr ?? (bRange.disp === 0 ? bRange.baseReg : "(bvadd " + bRange.baseReg + " " + bv64Int(bRange.disp) + ")");
-      s.kRange.set(ins.dstReg, { mem: bRange.mem, addr: rAddr, width: bRange.width, maskBits: nLanes, targetByte: "#x00" });
+      s.kRange.set(ins.dstReg, { mem: bRange.mem, addr: rAddr, width: bRange.width, maskBits: nLanes, laneExact: bRange.op === "raw" && bRange.width === nLanes, targetByte: "#x00" });
     } else {
       s.kRange.delete(ins.dstReg);
     }
@@ -2159,12 +2187,12 @@ function stepInsn(
     setVecLanes(s, ins.dstReg, outLanes, false);
     s.vecMemRange.delete(dstIdx);
     s.vecCmpBits.set(dstIdx, cmpBits);
-    if (aRange !== undefined && aRange.op === "raw" && aRange.laneWidth === 16 && bSplat !== null) {
+    if (aRange !== undefined && aRange.op === "raw" && aRange.width === 16 && aRange.laneWidth === 16 && bSplat !== null) {
       const rAddr = aRange.disp === 0 ? aRange.baseReg : "(bvadd " + aRange.baseReg + " " + bv64Int(aRange.disp) + ")";
-      s.vecCmpRange.set(dstIdx, { mem: aRange.mem, addr: rAddr, width: aRange.width, maskBits: 16, targetByte: bSplat });
-    } else if (bRange !== undefined && bRange.op === "raw" && bRange.laneWidth === 16 && aSplat !== null) {
+      setVecCmpRange(s, dstIdx, 16, { mem: aRange.mem, addr: rAddr, width: 16, maskBits: 16, laneExact: true, targetByte: bSplat });
+    } else if (bRange !== undefined && bRange.op === "raw" && bRange.width === 16 && bRange.laneWidth === 16 && aSplat !== null) {
       const rAddr = bRange.disp === 0 ? bRange.baseReg : "(bvadd " + bRange.baseReg + " " + bv64Int(bRange.disp) + ")";
-      s.vecCmpRange.set(dstIdx, { mem: bRange.mem, addr: rAddr, width: bRange.width, maskBits: 16, targetByte: aSplat });
+      setVecCmpRange(s, dstIdx, 16, { mem: bRange.mem, addr: rAddr, width: 16, maskBits: 16, laneExact: true, targetByte: aSplat });
     } else {
       s.vecCmpRange.delete(dstIdx);
     }
@@ -2174,7 +2202,7 @@ function stepInsn(
   if (op === "pmovmskb" && ins.dstReg !== null && ins.srcReg !== null) {
     const srcIdx = parseVecRegIndex(ins.srcReg);
     if (srcIdx < 0) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled pmovmskb" };
-    const sr = s.vecCmpRange.get(srcIdx);
+    const sr = getVecCmpRange(s, srcIdx, 16);
     const cmpBits = s.vecCmpBits.get(srcIdx);
     let bits16: string[];
     if (cmpBits !== undefined && cmpBits.length === 16) {
@@ -2195,7 +2223,7 @@ function stepInsn(
       s.ssaDefs.push({ sym: maskSym, decl, def });
       chargeChars(s.termBudget, decl.length + def.length);
       s.gprBitLanes.set(maskSym, bits16);
-      s.gprRange.set(maskSym, { ...sr, maskBits: 16 });
+      s.gprRange.set(maskSym, sr);
       if (!writeReg(s, ins.dstReg, maskSym)) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled pmovmskb dst" };
       return { ok: true, next: [s] };
     }
@@ -2384,27 +2412,29 @@ function stepInsn(
     setVecLanes(s, ins.dstReg, outLanes, true);
     s.vecMemRange.delete(dstIdx);
     s.vecCmpBits.set(dstIdx, cmpBits);
-    if (bRange !== undefined && (bRange.op === "raw" || (bRange.op === "or" && bRange.orMask !== undefined)) && bRange.laneWidth === nLanes && aSplat !== null) {
+    if (bRange !== undefined && (bRange.op === "raw" || (bRange.op === "or" && bRange.orMask !== undefined)) && bRange.width === nLanes && bRange.laneWidth === nLanes && aSplat !== null) {
       const rAddr = bRange.addrExpr ?? (bRange.disp === 0 ? bRange.baseReg : "(bvadd " + bRange.baseReg + " " + bv64Int(bRange.disp) + ")");
-      s.vecCmpRange.set(dstIdx, {
+      setVecCmpRange(s, dstIdx, nLanes, {
         mem: bRange.mem,
         addr: rAddr,
         baseExpr: bRange.baseReg,
         disp: bRange.disp,
         width: nLanes,
         maskBits: nLanes,
+        laneExact: true,
         targetByte: aSplat,
         ...(bRange.orMask !== undefined ? { orMask: bRange.orMask } : {}),
       });
-    } else if (aRange !== undefined && (aRange.op === "raw" || (aRange.op === "or" && aRange.orMask !== undefined)) && aRange.laneWidth === nLanes && bSplat !== null) {
+    } else if (aRange !== undefined && (aRange.op === "raw" || (aRange.op === "or" && aRange.orMask !== undefined)) && aRange.width === nLanes && aRange.laneWidth === nLanes && bSplat !== null) {
       const rAddr = aRange.addrExpr ?? (aRange.disp === 0 ? aRange.baseReg : "(bvadd " + aRange.baseReg + " " + bv64Int(aRange.disp) + ")");
-      s.vecCmpRange.set(dstIdx, {
+      setVecCmpRange(s, dstIdx, nLanes, {
         mem: aRange.mem,
         addr: rAddr,
         baseExpr: aRange.baseReg,
         disp: aRange.disp,
         width: nLanes,
         maskBits: nLanes,
+        laneExact: true,
         targetByte: bSplat,
         ...(aRange.orMask !== undefined ? { orMask: aRange.orMask } : {}),
       });
@@ -2549,8 +2579,9 @@ function stepInsn(
     const bvOp = isOr ? "bvor" : "bvand";
     const a = getVecLanes(s, ins.srcReg, nLanes);
     const aSplat = uniformSplatByte(a);
-    const aCmpRange = s.vecCmpRange.get(src1Idx);
-    const aCmpBits = s.vecCmpBits.get(src1Idx);
+    const src1WidthOk = vecRegWidthLanes(ins.srcReg) === nLanes;
+    const aCmpRange = src1WidthOk ? getVecCmpRange(s, src1Idx, nLanes) : undefined;
+    const aCmpBits = src1WidthOk ? s.vecCmpBits.get(src1Idx) : undefined;
     let b: string[];
     let bCmpRange: MaskRangeSummary | undefined = undefined;
     let bCmpBits: string[] | undefined = undefined;
@@ -2558,9 +2589,10 @@ function stepInsn(
     let bMemBase: string | null = null;
     if (ins.srcReg2 !== null) {
       const src2Idx = parseVecRegIndex(ins.srcReg2);
+      const src2WidthOk = vecRegWidthLanes(ins.srcReg2) === nLanes;
       b = getVecLanes(s, ins.srcReg2, nLanes);
-      bCmpRange = s.vecCmpRange.get(src2Idx);
-      bCmpBits = s.vecCmpBits.get(src2Idx);
+      bCmpRange = src2WidthOk ? getVecCmpRange(s, src2Idx, nLanes) : undefined;
+      bCmpBits = src2WidthOk ? s.vecCmpBits.get(src2Idx) : undefined;
     } else if (mem !== null) {
       const addr = calcAddr(s, mem);
       if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} mem` };
@@ -2596,13 +2628,28 @@ function stepInsn(
         addrExpr: bMemAddr,
       });
     }
-    // Track AND of two byte-comparison masks (`vpand ymm4, ymm4, ymm8` -> 2-byte prefilter range)
-    if (!isOr && aCmpRange !== undefined && bCmpRange !== undefined && aCmpRange.addr2 === undefined && bCmpRange.addr2 === undefined && aCmpRange.width === bCmpRange.width && aCmpRange.mem === bCmpRange.mem) {
+    // Track AND of two lane-exact byte-comparison masks (`vpand ymm4, ymm4, ymm8` -> 2-byte prefilter range).
+    // Never combine OR-aggregated or width-mismatched summaries: AND-of-ORs admits cross-window false positives.
+    if (
+      !isOr &&
+      aCmpRange !== undefined &&
+      bCmpRange !== undefined &&
+      aCmpRange.laneExact &&
+      bCmpRange.laneExact &&
+      aCmpRange.addr2 === undefined &&
+      bCmpRange.addr2 === undefined &&
+      aCmpRange.width === nLanes &&
+      bCmpRange.width === nLanes &&
+      aCmpRange.maskBits === nLanes &&
+      bCmpRange.maskBits === nLanes &&
+      aCmpRange.mem === bCmpRange.mem
+    ) {
       const mr: MaskRangeSummary = {
         mem: aCmpRange.mem,
         addr: aCmpRange.addr,
-        width: aCmpRange.width,
+        width: nLanes,
         maskBits: nLanes,
+        laneExact: true,
         targetByte: aCmpRange.targetByte,
         addr2: bCmpRange.addr,
         targetByte2: bCmpRange.targetByte,
@@ -2613,12 +2660,12 @@ function stepInsn(
       if (bCmpRange.baseExpr !== undefined) mr.baseExpr2 = bCmpRange.baseExpr;
       if (bCmpRange.disp !== undefined) mr.disp2 = bCmpRange.disp;
       if (bCmpRange.orMask !== undefined) mr.orMask2 = bCmpRange.orMask;
-      s.vecCmpRange.set(dstIdx, mr);
+      setVecCmpRange(s, dstIdx, nLanes, mr);
     }
     // Track OR of two contiguous comparison masks (`vpor ymm8, ymm4, ymm5` -> merged 64B/128B range)
     if (isOr && aCmpRange !== undefined && bCmpRange !== undefined) {
       const merged = mergeContiguousRanges(aCmpRange, bCmpRange);
-      if (merged !== undefined) s.vecCmpRange.set(dstIdx, merged);
+      if (merged !== undefined) setVecCmpRange(s, dstIdx, nLanes, merged);
     }
     if (aCmpBits !== undefined && bCmpBits !== undefined && aCmpBits.length === nLanes && bCmpBits.length === nLanes) {
       const cb: string[] = [];
@@ -2634,7 +2681,7 @@ function stepInsn(
     const srcIdx = parseVecRegIndex(ins.srcReg);
     const nLanes = vecRegWidthLanes(ins.srcReg);
     if (srcIdx < 0 || nLanes > 32) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled vpmovmskb" };
-    const sr = s.vecCmpRange.get(srcIdx);
+    const sr = getVecCmpRange(s, srcIdx, nLanes);
     const cmpBits = s.vecCmpBits.get(srcIdx);
     let bits: string[];
     if (cmpBits !== undefined && cmpBits.length === nLanes) {
@@ -2655,7 +2702,7 @@ function stepInsn(
       s.ssaDefs.push({ sym: maskSym, decl, def });
       chargeChars(s.termBudget, decl.length + def.length);
       s.gprBitLanes.set(maskSym, bits);
-      s.gprRange.set(maskSym, { ...sr, maskBits: nLanes });
+      s.gprRange.set(maskSym, sr);
       if (!writeReg(s, ins.dstReg, maskSym)) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled vpmovmskb dst" };
       return { ok: true, next: [s] };
     }
@@ -3477,16 +3524,16 @@ function applyCalleeSummary(
         if (!ip.nullable) preGoals.push("(not (= " + argTerm + " " + bv64Int(0) + "))");
         const endExpr = "(bvadd " + argTerm + " " + spanTerm + ")";
         const noWrap = "(bvuge " + endExpr + " " + argTerm + ")";
-        preGoals.push(ip.nullable ? "(or (= " + argTerm + " " + bv64Int(0) + ") " + noWrap + ")" : noWrap);
+        preGoals.push(noWrap);
         if (calleePrivLo !== null) {
           const disj = "(or (bvule " + endExpr + " " + calleePrivLo + ") (bvuge " + argTerm + " " + calleeRsp + "))";
-          preGoals.push(ip.nullable ? "(or (= " + argTerm + " " + bv64Int(0) + ") " + disj + ")" : disj);
+          preGoals.push(disj);
         }
         if (ip.access === "read" || ip.access === "readwrite") {
-          recordMemAccess(st, argTerm, spanTerm, "read", ip.nullable);
+          recordMemAccess(st, argTerm, spanTerm, "read");
         }
         if (ip.access === "write" || ip.access === "readwrite") {
-          recordMemAccess(st, argTerm, spanTerm, "write", ip.nullable);
+          recordMemAccess(st, argTerm, spanTerm, "write");
         }
       }
     }
@@ -6553,8 +6600,8 @@ export function emitX64ProofVcs(
   // Soundness (Finding 3): never let untrusted proof hints widen `stackBytes`; use the contract/spec value only.
   const effSpec: RoutineSpec = spec;
   const privBytes = effSpec.stackBytes + effSpec.redZoneBytes;
-  const readRegions: { lo: string; hi: string }[] = [];
-  const writeRegions: { lo: string; hi: string }[] = [];
+  const readRegions: { lo: string; hi: string; nonNull?: string }[] = [];
+  const writeRegions: { lo: string; hi: string; nonNull?: string }[] = [];
   const routineWritesMem = decoded.insns.some(
     (di) => di.opName === "push" || di.opName === "call" || di.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite"),
   );
@@ -6602,11 +6649,12 @@ export function emitX64ProofVcs(
       if (emitRspDisjoint) {
         preAsserts.push("(or (bvule " + pHi + " " + privLo + ") (bvuge " + pTerm + " " + retAddrHi + "))");
       }
+      const region = p.nullable ? { lo: pTerm, hi: pHi, nonNull: pTerm } : { lo: pTerm, hi: pHi };
       if (p.access === "read" || p.access === "readwrite") {
-        readRegions.push({ lo: pTerm, hi: pHi });
+        readRegions.push(region);
       }
       if (p.access === "write" || p.access === "readwrite") {
-        writeRegions.push({ lo: pTerm, hi: pHi });
+        writeRegions.push(region);
       }
     }
   }
@@ -7251,19 +7299,19 @@ export function emitX64ProofVcs(
     return { ok: true };
   }
 
-  function memAccessInBoundsExpr(addr: string, lenTerm: string, kind: "read" | "write", nullable?: boolean): string {
+  function memAccessInBoundsExpr(addr: string, lenTerm: string, kind: "read" | "write"): string {
     const regs = kind === "read" ? readRegions : writeRegions;
-    if (regs.length === 0) return nullable === true ? "(= " + addr + " " + bv64Int(0) + ")" : "false";
+    if (regs.length === 0) return "false";
     const endAddr = "(bvadd " + addr + " " + lenTerm + ")";
     const nonWrap = "(bvuge " + endAddr + " " + addr + ")";
     const clauses: string[] = [];
     for (let r = 0; r < regs.length; r++) {
-      const rg = regs[r] as { lo: string; hi: string };
-      clauses.push("(and (bvuge " + addr + " " + rg.lo + ") (bvule " + endAddr + " " + rg.hi + "))");
+      const rg = regs[r] as { lo: string; hi: string; nonNull?: string };
+      const inSpan = "(and (bvuge " + addr + " " + rg.lo + ") (bvule " + endAddr + " " + rg.hi + "))";
+      clauses.push(rg.nonNull !== undefined ? "(and (not (= " + rg.nonNull + " " + bv64Int(0) + ")) " + inSpan + ")" : inSpan);
     }
     const inAny = clauses.length === 1 ? (clauses[0] as string) : "(or " + clauses.join(" ") + ")";
-    const inBounds = "(and " + nonWrap + " " + inAny + ")";
-    return nullable === true ? "(or (= " + addr + " " + bv64Int(0) + ") " + inBounds + ")" : inBounds;
+    return "(and " + nonWrap + " " + inAny + ")";
   }
 
   function emitMemBoundsVcs(
@@ -7282,7 +7330,7 @@ export function emitX64ProofVcs(
     const groupIdxByKey = new Map<string, number>();
     for (let i = 0; i < memChecks.length; i++) {
       const mc = memChecks[i] as MemAccessObligation;
-      const goalTerm = memAccessInBoundsExpr(mc.addr, mc.len, mc.kind, mc.nullable);
+      const goalTerm = memAccessInBoundsExpr(mc.addr, mc.len, mc.kind);
       const key = mc.path.join("\n");
       const existing = groupIdxByKey.get(key);
       if (existing !== undefined) {

@@ -10,7 +10,7 @@
  *      (including indexed and offset accesses), aligned local stack frames, callee-saved
  *      balance, GPR + XMM + flags clobber/preserve compliance, and return postconditions.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -1056,15 +1056,20 @@ function joinRegVal(
 ): CatRegVal {
   if (regValEqual(a, b)) return copyRegVal(a);
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
+    if (widen && b.offLo !== null && b.offLo < 0) return { tag: "other" };
     return { ...copyRegVal(b) as PtrRegVal, nullable: true };
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
+    if (widen && a.offLo !== null && a.offLo < 0) return { tag: "other" };
     return { ...copyRegVal(a) as PtrRegVal, nullable: true };
   }
   if (a.tag === "ptr" && b.tag === "ptr" && a.paramReg === b.paramReg) {
     let offLo: number | null = null;
     let offHi: number | null = null;
     if (a.offLo !== null && b.offLo !== null) {
+      if (widen && (a.offLo < 0 || b.offLo < 0)) {
+        return { tag: "other" };
+      }
       offLo = widen && b.offLo < a.offLo ? 0 : Math.min(a.offLo, b.offLo);
     }
     if (a.offHi !== null && b.offHi !== null) {
@@ -6317,8 +6322,8 @@ function publicCases(
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
   }
-  // Security Review Finding 2: read `tests/public.json` ONLY if it is sealed in `manifest.files`
-  // (never open unmanifested FIFOs/symlinks/oversized files on disk) and always via bounded contained read.
+  // Read `tests/public.json` only when sealed in `manifest.files` (when a seal is provided)
+  // and always via bounded contained regular-file read (never open FIFOs, symlinks, or oversized files).
   if (sealedFiles !== null && !sealedFiles.has("tests/public.json")) {
     return {
       executed: 0,
@@ -6334,24 +6339,24 @@ function publicCases(
     };
   }
   const path = join(dirPath, "tests", "public.json");
-  if (sealedFiles === null && existsSync(path) === false) {
-    return {
-      executed: 0,
-      skipped: 0,
-      failed: 0,
-      host: "",
-      cases: [{
-        name: "tests/public.json",
-        executed: false,
-        ok: true,
-        detail: "the bundle has no tests/public.json, so it has no public cases",
-      }],
-    };
-  }
-  let text: string;
-  if (rootReal !== null) {
-    const loaded = readContainedRegularFile(rootReal, path);
-    if (loaded.ok === false) {
+  if (sealedFiles === null) {
+    try {
+      lstatSync(path);
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") >= 0) {
+        return {
+          executed: 0,
+          skipped: 0,
+          failed: 0,
+          host: "",
+          cases: [{
+            name: "tests/public.json",
+            executed: false,
+            ok: true,
+            detail: "the bundle has no tests/public.json, so it has no public cases",
+          }],
+        };
+      }
       return {
         executed: 0,
         skipped: 0,
@@ -6361,14 +6366,61 @@ function publicCases(
           name: "tests/public.json",
           executed: false,
           ok: false,
-          detail: loaded.message,
+          detail: (error as Error).message,
         }],
       };
     }
-    text = loaded.data.toString("utf8");
-  } else {
-    text = readFileSync(path, "utf8");
   }
+  let effectiveRoot = rootReal;
+  if (effectiveRoot === null) {
+    try {
+      const dirStat = lstatSync(dirPath);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        return {
+          executed: 0,
+          skipped: 0,
+          failed: 1,
+          host: "",
+          cases: [{
+            name: "tests/public.json",
+            executed: false,
+            ok: false,
+            detail: "bundle directory must be a non-symlink directory",
+          }],
+        };
+      }
+      effectiveRoot = realpathSync(dirPath);
+    } catch (error) {
+      return {
+        executed: 0,
+        skipped: 0,
+        failed: 1,
+        host: "",
+        cases: [{
+          name: "tests/public.json",
+          executed: false,
+          ok: false,
+          detail: (error as Error).message,
+        }],
+      };
+    }
+  }
+  const loaded = readContainedRegularFile(effectiveRoot, path);
+  if (loaded.ok === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 1,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: false,
+        detail: loaded.message,
+      }],
+    };
+  }
+  const text = loaded.data.toString("utf8");
   const parsed = parseJson(text);
   if (parsed.ok === false) {
     return {
@@ -6561,6 +6613,27 @@ export function verifyContractBytes(
         }
       }
     }
+    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+    if (cases.failed > 0) {
+      let detail = "";
+      for (const outcome of cases.cases) {
+        if (outcome.ok === false) {
+          detail = outcome.name + ": " + outcome.detail;
+          break;
+        }
+      }
+      return {
+        ok: false,
+        code: "case-failed",
+        message: detail === "" ? "a public case disagreed with the bundle" : detail,
+        id: contract.id,
+        version: contract.version,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+        cases,
+      };
+    }
     return {
       ok: true,
       code: "audited-syscall-verified",
@@ -6578,7 +6651,7 @@ export function verifyContractBytes(
         verificationMode: contract.verification_mode,
         oracleName: cross.oracle,
       },
-      cases: publicCases(dirPath, contract, bytes),
+      cases,
     };
   }
 

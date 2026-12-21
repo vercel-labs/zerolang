@@ -420,6 +420,10 @@ test("a span with no bound in the tracked domain is refused", () => {
  * The catalog routines the contract engine proves today, and the reason it refuses each
  * of the rest. `zero catalog verify` is the acceptance gate for the catalog; this table is
  * the boundary between the two engines, so a change to either shows up here.
+ *
+ * A bundle longer than the profile's leaf maximum is refused for its size before anything
+ * is decoded or checked against the allowlist, so those rows read `capacity-overflow` even
+ * though the bundle's own profile proves the routine.
  */
 const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
@@ -432,55 +436,57 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/strnlen_sse2", code: "opcode-not-allowed" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
-  { id: "geom/bvh_build_sah", code: "opcode-not-allowed" },
-  { id: "geom/bvh_traverse", code: "opcode-not-allowed" },
-  { id: "geom/grid_traverse", code: "opcode-not-allowed" },
-  { id: "geom/ray_aabb", code: "opcode-not-allowed" },
-  { id: "geom/ray_tri", code: "opcode-not-allowed" },
+  { id: "geom/bvh_build_sah", code: "capacity-overflow" },
+  { id: "geom/bvh_traverse", code: "capacity-overflow" },
+  { id: "geom/grid_traverse", code: "capacity-overflow" },
+  { id: "geom/ray_aabb", code: "capacity-overflow" },
+  { id: "geom/ray_tri", code: "capacity-overflow" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
   /* The SIMD img bundles declare zerolang-simd-v1, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
-  { id: "img/aa_resolve", code: "opcode-not-allowed" },
-  { id: "img/denoise_atrous", code: "opcode-not-allowed" },
+  { id: "img/aa_resolve", code: "capacity-overflow" },
+  { id: "img/denoise_atrous", code: "capacity-overflow" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
-  { id: "img/linear_to_srgb", code: "opcode-not-allowed" },
+  { id: "img/linear_to_srgb", code: "capacity-overflow" },
   { id: "img/tonemap_aces", code: "opcode-not-allowed" },
-  { id: "img/tonemap_agx", code: "opcode-not-allowed" },
+  { id: "img/tonemap_agx", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
-  // The math routines declare zerolang-simd-v1, and the leaf engine refuses SSE
-  // instructions by class. The SIMD profile proves them in catalog-3d-math.test.ts.
-  { id: "math/mat4_lookat", code: "opcode-not-allowed" },
+  // The math routines declare zerolang-simd-v1. The v1 leaf profile refuses the ones over
+  // its leaf maximum for their size, and the rest by instruction class. The SIMD profile
+  // proves them in catalog-3d-math.test.ts.
+  { id: "math/mat4_lookat", code: "capacity-overflow" },
   { id: "math/mat4_mul", code: "opcode-not-allowed" },
   { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
   { id: "math/mat4_perspective", code: "opcode-not-allowed" },
-  { id: "math/onb_frisvad", code: "opcode-not-allowed" },
-  { id: "math/pow_f32", code: "opcode-not-allowed" },
-  { id: "math/sincos_f32", code: "opcode-not-allowed" },
+  { id: "math/onb_frisvad", code: "capacity-overflow" },
+  { id: "math/pow_f32", code: "capacity-overflow" },
+  { id: "math/sincos_f32", code: "capacity-overflow" },
   { id: "math/vec3_cross", code: "opcode-not-allowed" },
   { id: "math/vec3_dot", code: "opcode-not-allowed" },
   { id: "math/vec3_norm", code: "opcode-not-allowed" },
   { id: "math/vec3_reflect", code: "opcode-not-allowed" },
   /* The rast bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
-  { id: "rast/clip_tri_frustum", code: "opcode-not-allowed" },
-  { id: "rast/tri_raster_z", code: "opcode-not-allowed" },
+  { id: "rast/clip_tri_frustum", code: "capacity-overflow" },
+  { id: "rast/tri_raster_z", code: "capacity-overflow" },
   { id: "rast/zbuf_clear", code: "opcode-not-allowed" },
-  /* The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
-   * vector opcodes. `zero catalog verify` proves them against their own contract. */
+  /* The rng bundles declare the SIMD profile. The v1 leaf profile refuses the vector
+   * opcodes of the ones within its size limit and, for the larger ones, the size itself.
+   * `zero catalog verify` proves them against their own contract. */
   { id: "rng/pcg32", code: "opcode-not-allowed" },
-  { id: "rng/sample_disk", code: "opcode-not-allowed" },
-  { id: "rng/sample_hemi_cos", code: "opcode-not-allowed" },
+  { id: "rng/sample_disk", code: "capacity-overflow" },
+  { id: "rng/sample_hemi_cos", code: "capacity-overflow" },
   { id: "rng/sobol_2d", code: "opcode-not-allowed" },
   /* The shade bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
-  { id: "shade/brdf_ggx_eval", code: "opcode-not-allowed" },
-  { id: "shade/brdf_ggx_sample", code: "opcode-not-allowed" },
+  { id: "shade/brdf_ggx_eval", code: "capacity-overflow" },
+  { id: "shade/brdf_ggx_sample", code: "capacity-overflow" },
   { id: "shade/brdf_lambert", code: "opcode-not-allowed" },
   { id: "shade/bump_perturb", code: "opcode-not-allowed" },
   { id: "shade/fresnel_schlick", code: "opcode-not-allowed" },
   { id: "shade/mis_power", code: "opcode-not-allowed" },
-  { id: "shade/noise_grad_3d", code: "opcode-not-allowed" },
-  { id: "shade/sky_nishita", code: "opcode-not-allowed" },
+  { id: "shade/noise_grad_3d", code: "capacity-overflow" },
+  { id: "shade/sky_nishita", code: "capacity-overflow" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },
@@ -497,7 +503,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys/openat", code: "opcode-not-allowed" },
   { id: "sys/read", code: "opcode-not-allowed" },
   { id: "sys/seccomp_install", code: "opcode-not-allowed" },
-  { id: "sys/spawn_worker", code: "opcode-not-allowed" },
+  { id: "sys/spawn_worker", code: "capacity-overflow" },
   { id: "sys/write", code: "opcode-not-allowed" },
   { id: "sys/write_all", code: "opcode-not-allowed" },
   { id: "sys-arm64/close", code: "opcode-not-allowed" },
@@ -556,6 +562,12 @@ test("the contract engine proves every catalog routine the boundary table accept
     }
     const profile = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
     const result = verifyLeaf(bytes, profile, null, validated.value);
+    if (bytes.length > profile.maxLeafBytes) {
+      // Stated once per oversized bundle: the size limit is refused before decoding, so no
+      // instruction is reported and the row below has to read `capacity-overflow`.
+      assert.equal(result.code, "capacity-overflow", bundle.id + ": " + result.message);
+      assert.equal(result.instructions.length, 0, bundle.id + " must be refused before decoding");
+    }
     let refusal: { id: string; code: string } | null = null;
     for (const entry of CATALOG_REFUSALS) {
       if (entry.id === bundle.id) {

@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { formatArm64Source } from "../arm64/hex-tools.ts";
-import { shellQuoteArg } from "../project/project.ts";
+import { shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { formatWasmSource } from "../wasm/hex-tools.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
@@ -76,6 +76,25 @@ function emit(text: string): void {
 function usageError(message: string): number {
   process.stderr.write(JSON.stringify({ ok: false, code: "usage", message }) + "\n");
   return EXIT_USAGE;
+}
+
+/**
+ * Builds the `not-formatted` message for `zero fmt --check`. Emits a copy-pasteable
+ * command only when both `--target` and `--file` can be quoted safely for `platform`;
+ * otherwise omits the runnable command so crafted filenames cannot inject shell commands.
+ */
+export function formatRepairSuggestion(
+  file: string,
+  target: string | null,
+  platform: string = process.platform,
+): string {
+  const quotedTarget = target === null ? "" : shellQuoteArgOrNull(target, platform);
+  const quotedFile = shellQuoteArgOrNull(file, platform);
+  if (quotedTarget === null || quotedFile === null) {
+    return "the source is not in canonical form; re-run zero fmt without --check";
+  }
+  const targetPart = target !== null ? " --target " + quotedTarget : "";
+  return "the source is not in canonical form; run zero fmt" + targetPart + " --file " + quotedFile;
 }
 
 /**
@@ -150,11 +169,10 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   if (check) {
-    const targetPart = target !== null ? " --target " + shellQuoteArg(target) : "";
     emit(JSON.stringify({
       ok: false,
       code: "not-formatted",
-      message: "the source is not in canonical form; run zero fmt" + targetPart + " --file " + shellQuoteArg(file),
+      message: formatRepairSuggestion(file, target),
       changed: true,
       check: true,
       ...report,

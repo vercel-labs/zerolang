@@ -591,6 +591,38 @@ test("rollback points the project at an earlier revision without rewriting histo
   assert.equal(String(observed.bytes_hex).replace(/ /g, ""), LEAF.replace(/ /g, ""));
 });
 
+test("rollback keeps a wasm32 project.json memory_subregions field", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const tablePath = join(dir, "project.json");
+  // The project commands refuse a wasm32 target, so the table is edited directly to the
+  // shape `zero verify --project` reads: a wasm32 target whose linear-memory sub-regions
+  // are pinned in the project.
+  const subRegions = [
+    { name: "ro", base: 0, size: 1024, access: "read" },
+    { name: "rw", base: 1024, size: 1024, access: "read_write" },
+  ];
+  const table = JSON.parse(readFileSync(tablePath, "utf8")) as Record<string, unknown>;
+  table.target = "wasm32-core";
+  table.abi = "zerolang-wasm32-simd-v1";
+  table.memory_subregions = subRegions;
+  writeFileSync(tablePath, JSON.stringify(table) + "\n");
+
+  // A rollback rewrites the range table. The sub-regions belong to the project, not to a
+  // revision, so the rewrite carries them over and the field the verifier reads stays.
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", current]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  const afterRollback = JSON.parse(readFileSync(tablePath, "utf8")) as Record<string, unknown>;
+  assert.equal(afterRollback.target, "wasm32-core");
+  assert.deepEqual(afterRollback.memory_subregions, subRegions);
+
+  // A write refuses a wasm32 target before it rewrites the table, and the field is unchanged.
+  const wrote = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", LEAF]);
+  assert.equal(wrote.status, 1, wrote.stdout);
+  assert.equal(json(wrote).code, "target-not-implemented");
+  assert.deepEqual((JSON.parse(readFileSync(tablePath, "utf8")) as Record<string, unknown>).memory_subregions, subRegions);
+});
+
 test("a command without a project fails cleanly", () => {
   const observed = runZerolang(["observe", "--project", join(fresh(), "missing")]);
   assert.equal(observed.status, 1);
@@ -1065,7 +1097,7 @@ test("test refuses a project with fewer ranges than the authenticated revision",
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
-  assert.equal(version.version, "0.14.0");
+  assert.equal(version.version, "0.14.1");
 
   const help = json(runZerolang(["--help", "--json"]));
   const commands = help.commands as string[];

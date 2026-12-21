@@ -50,6 +50,11 @@ export type ReductionCheckResult =
 
 const MAX_SEXPR_DEPTH = 512;
 const MAX_SEXPR_NODES = 250_000;
+const MAX_CANON_DEPTH = 512;
+const MAX_CANON_STEPS = 4_000_000;
+const MAX_CANON_TREE_NODES = 65_536;
+const MAX_CANON_INTERNED_NODES = 1_000_000;
+const MAX_CANON_LIN_TERMS = 1024;
 
 const ALLOWED_COMMANDS = new Set<string>([
   "set-logic",
@@ -1031,13 +1036,25 @@ function formatHex64(hi: number, lo: number): string {
   return "#x" + h + l;
 }
 
-function addU64(a: { hi: number; lo: number }, b: { hi: number; lo: number }): { hi: number; lo: number } {
+type U64 = { hi: number; lo: number };
+const U64_ZERO: U64 = { hi: 0, lo: 0 };
+const U64_ONE: U64 = { hi: 0, lo: 1 };
+
+function isZeroU64(a: U64): boolean {
+  return a.hi === 0 && a.lo === 0;
+}
+
+function isOneU64(a: U64): boolean {
+  return a.hi === 0 && a.lo === 1;
+}
+
+function addU64(a: U64, b: U64): U64 {
   const loSum = (a.lo >>> 0) + (b.lo >>> 0);
   const carry = loSum >= 0x100000000 ? 1 : 0;
   return { hi: ((a.hi >>> 0) + (b.hi >>> 0) + carry) >>> 0, lo: loSum >>> 0 };
 }
 
-function subU64(a: { hi: number; lo: number }, b: { hi: number; lo: number }): { hi: number; lo: number } {
+function subU64(a: U64, b: U64): U64 {
   const borrow = (a.lo >>> 0) < (b.lo >>> 0) ? 1 : 0;
   return { hi: ((a.hi >>> 0) - (b.hi >>> 0) - borrow) >>> 0, lo: ((a.lo >>> 0) - (b.lo >>> 0)) >>> 0 };
 }
@@ -1083,35 +1100,349 @@ function exprContainsQuantifier(expr: SExpr): boolean {
   return false;
 }
 
-/**
- * Exact canonicalization modulo conservative fresh definitions and the abelian group
- * `(Z/2^64Z, bvadd, bvsub, #x0)` (plus acyclic linear BV64 SSA definitions from `orig`).
- */
-function canonicalizeExpr(
-  expr: SExpr,
+const CANON_OVERFLOW_EXPR: SExpr = { kind: "atom", text: "__canon_overflow" };
+
+type CanonBudget = {
+  stepsRemaining: number;
+  internedNodes: number;
+  exceeded: boolean;
+  reason: string;
+};
+
+type SExprInterner = {
+  atoms: Map<string, SExpr>;
+  lists: Map<string, SExpr>;
+  ids: Map<SExpr, number>;
+  treeSizes: Map<SExpr, number>;
+  nextId: number;
+};
+
+type CanonShared = {
+  interner: SExprInterner;
+  budget: CanonBudget;
+};
+
+type Bv64LinearForm = {
+  c: U64;
+  terms: Map<number, { coef: U64; expr: SExpr }>;
+};
+
+type CanonEnv = {
+  expandDefs: Map<string, SExpr>;
+  bv64LinearDefs: Map<string, SExpr>;
+  sortEnv: Map<string, SortSig>;
+  shared: CanonShared;
+  symCanonMemo: Map<string, SExpr>;
+  symLinearMemo: Map<string, Bv64LinearForm>;
+  nodeCanonMemo: Map<SExpr, SExpr>;
+  nodeLinearMemo: Map<SExpr, Bv64LinearForm>;
+  activeSyms: Set<string>;
+};
+
+function createCanonShared(): CanonShared {
+  return {
+    interner: {
+      atoms: new Map<string, SExpr>(),
+      lists: new Map<string, SExpr>(),
+      ids: new Map<SExpr, number>(),
+      treeSizes: new Map<SExpr, number>(),
+      nextId: 1,
+    },
+    budget: {
+      stepsRemaining: MAX_CANON_STEPS,
+      internedNodes: 0,
+      exceeded: false,
+      reason: "",
+    },
+  };
+}
+
+function createCanonEnv(
   expandDefs: Map<string, SExpr>,
   bv64LinearDefs: Map<string, SExpr>,
   sortEnv: Map<string, SortSig>,
+  shared: CanonShared,
+): CanonEnv {
+  return {
+    expandDefs,
+    bv64LinearDefs,
+    sortEnv,
+    shared,
+    symCanonMemo: new Map<string, SExpr>(),
+    symLinearMemo: new Map<string, Bv64LinearForm>(),
+    nodeCanonMemo: new Map<SExpr, SExpr>(),
+    nodeLinearMemo: new Map<SExpr, Bv64LinearForm>(),
+    activeSyms: new Set<string>(),
+  };
+}
+
+function failCanonBudget(budget: CanonBudget, reason: string): void {
+  if (!budget.exceeded) {
+    budget.exceeded = true;
+    budget.reason = reason;
+  }
+}
+
+function chargeCanonStep(budget: CanonBudget): boolean {
+  if (budget.exceeded) return false;
+  budget.stepsRemaining -= 1;
+  if (budget.stepsRemaining < 0) {
+    failCanonBudget(budget, "reduction canonicalization step budget exceeded");
+    return false;
+  }
+  return true;
+}
+
+function internAtom(shared: CanonShared, text: string): SExpr {
+  const existing = shared.interner.atoms.get(text);
+  if (existing !== undefined) return existing;
+  if (shared.budget.internedNodes >= MAX_CANON_INTERNED_NODES) {
+    failCanonBudget(shared.budget, "reduction canonicalization node limit exceeded");
+    return CANON_OVERFLOW_EXPR;
+  }
+  const node: SExpr = { kind: "atom", text };
+  const id = shared.interner.nextId;
+  shared.interner.nextId += 1;
+  shared.interner.atoms.set(text, node);
+  shared.interner.ids.set(node, id);
+  shared.interner.treeSizes.set(node, 1);
+  shared.budget.internedNodes += 1;
+  return node;
+}
+
+function internSexpr(shared: CanonShared, expr: SExpr, depth: number): SExpr {
+  if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+  const knownId = shared.interner.ids.get(expr);
+  if (knownId !== undefined) return expr;
+  if (depth > MAX_CANON_DEPTH) {
+    failCanonBudget(shared.budget, "reduction canonicalization depth limit exceeded");
+    return CANON_OVERFLOW_EXPR;
+  }
+  if (!chargeCanonStep(shared.budget)) return CANON_OVERFLOW_EXPR;
+  if (expr.kind === "atom") return internAtom(shared, expr.text);
+  const internedItems: SExpr[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    const it = internSexpr(shared, expr.items[i] as SExpr, depth + 1);
+    if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+    internedItems.push(it);
+  }
+  return internList(shared, internedItems);
+}
+
+function internList(shared: CanonShared, items: SExpr[]): SExpr {
+  if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+  let totalSize = 1;
+  const childIds: string[] = [];
+  const normItems: SExpr[] = [];
+  for (let i = 0; i < items.length; i++) {
+    let it = items[i] as SExpr;
+    let cid = shared.interner.ids.get(it);
+    if (cid === undefined) {
+      it = internSexpr(shared, it, 0);
+      if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+      cid = shared.interner.ids.get(it);
+    }
+    const csz = shared.interner.treeSizes.get(it) ?? 1;
+    totalSize += csz;
+    if (totalSize > MAX_CANON_TREE_NODES) {
+      failCanonBudget(shared.budget, "reduction canonicalized expression size limit exceeded");
+      return CANON_OVERFLOW_EXPR;
+    }
+    childIds.push(String(cid ?? 0));
+    normItems.push(it);
+  }
+  const key = childIds.join(",");
+  const existing = shared.interner.lists.get(key);
+  if (existing !== undefined) return existing;
+  if (shared.budget.internedNodes >= MAX_CANON_INTERNED_NODES) {
+    failCanonBudget(shared.budget, "reduction canonicalization node limit exceeded");
+    return CANON_OVERFLOW_EXPR;
+  }
+  const node: SExpr = { kind: "list", items: normItems };
+  const id = shared.interner.nextId;
+  shared.interner.nextId += 1;
+  shared.interner.lists.set(key, node);
+  shared.interner.ids.set(node, id);
+  shared.interner.treeSizes.set(node, totalSize);
+  shared.budget.internedNodes += 1;
+  return node;
+}
+
+const EMPTY_LINEAR_FORM: Bv64LinearForm = { c: U64_ZERO, terms: new Map<number, { coef: U64; expr: SExpr }>() };
+
+function combineLinearForms(
+  lhs: Bv64LinearForm,
+  rhs: Bv64LinearForm,
+  isSub: boolean,
+  budget: CanonBudget,
+): Bv64LinearForm {
+  if (budget.exceeded) return EMPTY_LINEAR_FORM;
+  const c = isSub ? subU64(lhs.c, rhs.c) : addU64(lhs.c, rhs.c);
+  const terms = new Map<number, { coef: U64; expr: SExpr }>();
+  for (const [id, entry] of lhs.terms.entries()) {
+    if (!chargeCanonStep(budget)) return EMPTY_LINEAR_FORM;
+    terms.set(id, { coef: entry.coef, expr: entry.expr });
+  }
+  for (const [id, entry] of rhs.terms.entries()) {
+    if (!chargeCanonStep(budget)) return EMPTY_LINEAR_FORM;
+    const cur = terms.get(id);
+    const nextCoef = isSub
+      ? subU64(cur !== undefined ? cur.coef : U64_ZERO, entry.coef)
+      : addU64(cur !== undefined ? cur.coef : U64_ZERO, entry.coef);
+    if (isZeroU64(nextCoef)) {
+      terms.delete(id);
+    } else {
+      terms.set(id, { coef: nextCoef, expr: entry.expr });
+      if (terms.size > MAX_CANON_LIN_TERMS) {
+        failCanonBudget(budget, "reduction linear canonicalization term limit exceeded");
+        return EMPTY_LINEAR_FORM;
+      }
+    }
+  }
+  return { c, terms };
+}
+
+function collectLinearWithEnv(
+  node: SExpr,
+  env: CanonEnv,
+  localSorts: Map<string, string>,
+  depth: number,
+): Bv64LinearForm {
+  const budget = env.shared.budget;
+  if (!chargeCanonStep(budget)) return EMPTY_LINEAR_FORM;
+  if (depth > MAX_CANON_DEPTH) {
+    failCanonBudget(budget, "reduction canonicalization depth limit exceeded");
+    return EMPTY_LINEAR_FORM;
+  }
+  if (localSorts.size === 0) {
+    const cachedNode = env.nodeLinearMemo.get(node);
+    if (cachedNode !== undefined) return cachedNode;
+  }
+  const st = stripAnnotation(node);
+  if (st.kind === "atom") {
+    const h64 = parseHex64(st.text);
+    if (h64 !== null) {
+      return { c: h64, terms: new Map<number, { coef: U64; expr: SExpr }>() };
+    }
+    if (!localSorts.has(st.text)) {
+      const def = env.expandDefs.get(st.text) ?? env.bv64LinearDefs.get(st.text);
+      if (def !== undefined && !env.activeSyms.has(st.text)) {
+        if (localSorts.size === 0) {
+          const cachedSym = env.symLinearMemo.get(st.text);
+          if (cachedSym !== undefined) return cachedSym;
+        }
+        env.activeSyms.add(st.text);
+        const res = collectLinearWithEnv(def, env, localSorts, depth + 1);
+        env.activeSyms.delete(st.text);
+        if (!budget.exceeded && localSorts.size === 0) {
+          env.symLinearMemo.set(st.text, res);
+        }
+        return res;
+      }
+    }
+    const atomNode = internAtom(env.shared, st.text);
+    if (budget.exceeded) return EMPTY_LINEAR_FORM;
+    const atomId = env.shared.interner.ids.get(atomNode) as number;
+    const terms = new Map<number, { coef: U64; expr: SExpr }>();
+    terms.set(atomId, { coef: U64_ONE, expr: atomNode });
+    return { c: U64_ZERO, terms };
+  }
+  if (st.items.length === 3 && (isAtom(st.items[0], "bvadd") || isAtom(st.items[0], "bvsub"))) {
+    const isSub = isAtom(st.items[0], "bvsub");
+    const lhs = collectLinearWithEnv(st.items[1] as SExpr, env, localSorts, depth + 1);
+    if (budget.exceeded) return EMPTY_LINEAR_FORM;
+    const rhs = collectLinearWithEnv(st.items[2] as SExpr, env, localSorts, depth + 1);
+    if (budget.exceeded) return EMPTY_LINEAR_FORM;
+    const combined = combineLinearForms(lhs, rhs, isSub, budget);
+    if (!budget.exceeded && localSorts.size === 0) {
+      env.nodeLinearMemo.set(node, combined);
+    }
+    return combined;
+  }
+  const canonSub = canonicalizeExprWithEnv(st, env, localSorts, depth + 1);
+  if (budget.exceeded) return EMPTY_LINEAR_FORM;
+  const subId = env.shared.interner.ids.get(canonSub) as number;
+  const terms = new Map<number, { coef: U64; expr: SExpr }>();
+  terms.set(subId, { coef: U64_ONE, expr: canonSub });
+  const res: Bv64LinearForm = { c: U64_ZERO, terms };
+  if (!budget.exceeded && localSorts.size === 0) {
+    env.nodeLinearMemo.set(node, res);
+  }
+  return res;
+}
+
+function linearFormToSexpr(lf: Bv64LinearForm, shared: CanonShared): SExpr {
+  if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+  const nonZero: Array<{ id: number; coef: U64; expr: SExpr }> = [];
+  for (const [id, entry] of lf.terms.entries()) {
+    if (!isZeroU64(entry.coef)) nonZero.push({ id, coef: entry.coef, expr: entry.expr });
+  }
+  nonZero.sort((a, b) => a.id - b.id);
+  if (nonZero.length === 0) {
+    return internAtom(shared, formatHex64(lf.c.hi, lf.c.lo));
+  }
+  if (nonZero.length === 1 && isOneU64((nonZero[0] as (typeof nonZero)[number]).coef) && isZeroU64(lf.c)) {
+    return (nonZero[0] as (typeof nonZero)[number]).expr;
+  }
+  const linItems: SExpr[] = [
+    internAtom(shared, "__bv64_lin"),
+    internAtom(shared, formatHex64(lf.c.hi, lf.c.lo)),
+  ];
+  for (let i = 0; i < nonZero.length; i++) {
+    const nz = nonZero[i] as (typeof nonZero)[number];
+    const pair = internList(shared, [internAtom(shared, formatHex64(nz.coef.hi, nz.coef.lo)), nz.expr]);
+    if (shared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+    linItems.push(pair);
+  }
+  return internList(shared, linItems);
+}
+
+/**
+ * Exact canonicalization modulo conservative fresh definitions and the abelian group
+ * `(Z/2^64Z, bvadd, bvsub, #x0)` (plus acyclic linear BV64 SSA definitions from `orig`).
+ * Memoizes shared symbol/subterm expansions, hash-conses results, and fails closed on caps.
+ */
+function canonicalizeExprWithEnv(
+  expr: SExpr,
+  env: CanonEnv,
   localSorts: Map<string, string>,
   depth: number,
 ): SExpr {
-  if (depth > 64) return expr;
+  const budget = env.shared.budget;
+  if (!chargeCanonStep(budget)) return CANON_OVERFLOW_EXPR;
+  if (depth > MAX_CANON_DEPTH) {
+    failCanonBudget(budget, "reduction canonicalization depth limit exceeded");
+    return CANON_OVERFLOW_EXPR;
+  }
+  if (localSorts.size === 0) {
+    const cachedNode = env.nodeCanonMemo.get(expr);
+    if (cachedNode !== undefined) return cachedNode;
+  }
   const stripped = stripAnnotation(expr);
   if (stripped.kind === "atom") {
     if (!localSorts.has(stripped.text)) {
-      const def = expandDefs.get(stripped.text);
-      if (def !== undefined) {
-        return canonicalizeExpr(def, expandDefs, bv64LinearDefs, sortEnv, localSorts, depth + 1);
-      }
-      const ldef = bv64LinearDefs.get(stripped.text);
-      if (ldef !== undefined) {
-        return canonicalizeExpr(ldef, expandDefs, bv64LinearDefs, sortEnv, localSorts, depth + 1);
+      const def = env.expandDefs.get(stripped.text) ?? env.bv64LinearDefs.get(stripped.text);
+      if (def !== undefined && !env.activeSyms.has(stripped.text)) {
+        if (localSorts.size === 0) {
+          const cachedSym = env.symCanonMemo.get(stripped.text);
+          if (cachedSym !== undefined) return cachedSym;
+        }
+        env.activeSyms.add(stripped.text);
+        const res = canonicalizeExprWithEnv(def, env, localSorts, depth + 1);
+        env.activeSyms.delete(stripped.text);
+        if (!budget.exceeded && localSorts.size === 0) {
+          env.symCanonMemo.set(stripped.text, res);
+          env.nodeCanonMemo.set(expr, res);
+        }
+        return res;
       }
     }
-    return stripped;
+    const atom = internAtom(env.shared, stripped.text);
+    if (!budget.exceeded && localSorts.size === 0) env.nodeCanonMemo.set(expr, atom);
+    return atom;
   }
   const items = stripped.items;
-  if (items.length === 0) return stripped;
+  if (items.length === 0) return internList(env.shared, []);
   const head = items[0] as SExpr;
   if (isAtom(head, "let") && items.length === 3 && isList(items[1])) {
     const nextLoc = new Map<string, string>(localSorts);
@@ -1119,16 +1450,18 @@ function canonicalizeExpr(
     for (let i = 0; i < items[1].items.length; i++) {
       const b = items[1].items[i] as SExpr;
       if (isList(b) && b.items.length === 2 && isAtom(b.items[0])) {
-        const rhs = canonicalizeExpr(b.items[1] as SExpr, expandDefs, bv64LinearDefs, sortEnv, localSorts, depth + 1);
-        const s = inferSmtSort(b.items[1] as SExpr, sortEnv, localSorts);
+        const rhs = canonicalizeExprWithEnv(b.items[1] as SExpr, env, localSorts, depth + 1);
+        if (budget.exceeded) return CANON_OVERFLOW_EXPR;
+        const s = inferSmtSort(b.items[1] as SExpr, env.sortEnv, localSorts);
         if (s !== null) nextLoc.set(b.items[0].text, s);
-        newBinds.push({ kind: "list", items: [b.items[0], rhs] });
+        newBinds.push(internList(env.shared, [internAtom(env.shared, b.items[0].text), rhs]));
       }
     }
-    return {
-      kind: "list",
-      items: [head, { kind: "list", items: newBinds }, canonicalizeExpr(items[2] as SExpr, expandDefs, bv64LinearDefs, sortEnv, nextLoc, depth + 1)],
-    };
+    const body = canonicalizeExprWithEnv(items[2] as SExpr, env, nextLoc, depth + 1);
+    if (budget.exceeded) return CANON_OVERFLOW_EXPR;
+    const res = internList(env.shared, [internAtom(env.shared, "let"), internList(env.shared, newBinds), body]);
+    if (!budget.exceeded && localSorts.size === 0) env.nodeCanonMemo.set(expr, res);
+    return res;
   }
   if ((isAtom(head, "forall") || isAtom(head, "exists")) && items.length === 3 && isList(items[1])) {
     const nextLoc = new Map<string, string>(localSorts);
@@ -1138,84 +1471,45 @@ function canonicalizeExpr(
         nextLoc.set(v.items[0].text, sexprKey(v.items[1] as SExpr));
       }
     }
-    return {
-      kind: "list",
-      items: [head, items[1], canonicalizeExpr(items[2] as SExpr, expandDefs, bv64LinearDefs, sortEnv, nextLoc, depth + 1)],
-    };
+    const body = canonicalizeExprWithEnv(items[2] as SExpr, env, nextLoc, depth + 1);
+    if (budget.exceeded) return CANON_OVERFLOW_EXPR;
+    const binders = internSexpr(env.shared, items[1], depth + 1);
+    const res = internList(env.shared, [internAtom(env.shared, head.text), binders, body]);
+    if (!budget.exceeded && localSorts.size === 0) env.nodeCanonMemo.set(expr, res);
+    return res;
   }
   if ((isAtom(head, "bvadd") || isAtom(head, "bvsub")) && items.length === 3) {
-    const exprSort = inferSmtSort(stripped, sortEnv, localSorts);
+    const exprSort = inferSmtSort(stripped, env.sortEnv, localSorts);
     if (exprSort === "(_ BitVec 64)") {
-      const coeffs = new Map<string, { coef: number; expr: SExpr }>();
-      let cVal = { hi: 0, lo: 0 };
-      const collect = (node: SExpr, sign: number, d: number): void => {
-        if (d > 64) {
-          const k = sexprKey(node);
-          const cur = coeffs.get(k);
-          coeffs.set(k, { coef: (cur?.coef ?? 0) + sign, expr: node });
-          return;
-        }
-        const st = stripAnnotation(node);
-        if (st.kind === "atom") {
-          const h64 = parseHex64(st.text);
-          if (h64 !== null) {
-            cVal = sign > 0 ? addU64(cVal, h64) : subU64(cVal, h64);
-            return;
-          }
-          if (!localSorts.has(st.text)) {
-            const def = expandDefs.get(st.text) ?? bv64LinearDefs.get(st.text);
-            if (def !== undefined) {
-              collect(def, sign, d + 1);
-              return;
-            }
-          }
-          const cur = coeffs.get(st.text);
-          coeffs.set(st.text, { coef: (cur?.coef ?? 0) + sign, expr: st });
-          return;
-        }
-        if (st.items.length === 3 && isAtom(st.items[0], "bvadd")) {
-          collect(st.items[1] as SExpr, sign, d + 1);
-          collect(st.items[2] as SExpr, sign, d + 1);
-          return;
-        }
-        if (st.items.length === 3 && isAtom(st.items[0], "bvsub")) {
-          collect(st.items[1] as SExpr, sign, d + 1);
-          collect(st.items[2] as SExpr, -sign, d + 1);
-          return;
-        }
-        const canonSub = canonicalizeExpr(st, expandDefs, bv64LinearDefs, sortEnv, localSorts, d + 1);
-        const k = sexprKey(canonSub);
-        const cur = coeffs.get(k);
-        coeffs.set(k, { coef: (cur?.coef ?? 0) + sign, expr: canonSub });
-      };
-      collect(stripped, 1, depth);
-      const nonZero: Array<{ key: string; coef: number; expr: SExpr }> = [];
-      for (const [k, v] of coeffs.entries()) {
-        if (v.coef !== 0) nonZero.push({ key: k, coef: v.coef, expr: v.expr });
-      }
-      nonZero.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      if (nonZero.length === 0) {
-        return { kind: "atom", text: formatHex64(cVal.hi, cVal.lo) };
-      }
-      if (nonZero.length === 1 && (nonZero[0] as (typeof nonZero)[number]).coef === 1 && cVal.hi === 0 && cVal.lo === 0) {
-        return (nonZero[0] as (typeof nonZero)[number]).expr;
-      }
-      const linItems: SExpr[] = [
-        { kind: "atom", text: "__bv64_lin" },
-        { kind: "atom", text: formatHex64(cVal.hi, cVal.lo) },
-      ];
-      for (let i = 0; i < nonZero.length; i++) {
-        const nz = nonZero[i] as (typeof nonZero)[number];
-        linItems.push({ kind: "list", items: [{ kind: "atom", text: String(nz.coef) }, nz.expr] });
-      }
-      return { kind: "list", items: linItems };
+      const lf = collectLinearWithEnv(stripped, env, localSorts, depth);
+      if (budget.exceeded) return CANON_OVERFLOW_EXPR;
+      const res = linearFormToSexpr(lf, env.shared);
+      if (!budget.exceeded && localSorts.size === 0) env.nodeCanonMemo.set(expr, res);
+      return res;
     }
   }
   const outItems: SExpr[] = [];
   for (let i = 0; i < items.length; i++) {
-    outItems.push(canonicalizeExpr(items[i] as SExpr, expandDefs, bv64LinearDefs, sortEnv, localSorts, depth + 1));
+    const sub = canonicalizeExprWithEnv(items[i] as SExpr, env, localSorts, depth + 1);
+    if (budget.exceeded) return CANON_OVERFLOW_EXPR;
+    outItems.push(sub);
   }
-  return { kind: "list", items: outItems };
+  const res = internList(env.shared, outItems);
+  if (!budget.exceeded && localSorts.size === 0) env.nodeCanonMemo.set(expr, res);
+  return res;
+}
+
+function canonicalizeExpr(
+  expr: SExpr,
+  expandDefs: Map<string, SExpr>,
+  bv64LinearDefs: Map<string, SExpr>,
+  sortEnv: Map<string, SortSig>,
+  localSorts: Map<string, string>,
+  depth: number,
+  shared?: CanonShared,
+): SExpr {
+  const env = createCanonEnv(expandDefs, bv64LinearDefs, sortEnv, shared ?? createCanonShared());
+  return canonicalizeExprWithEnv(expr, env, localSorts, depth);
 }
 
 function matchForallSubstitutionRelaxed(
@@ -1316,6 +1610,7 @@ function matchesForallTemplateModLinear(
   sortEnv: Map<string, SortSig>,
   expandDefs: Map<string, SExpr>,
   bv64LinearDefs: Map<string, SExpr>,
+  shared?: CanonShared,
 ): boolean {
   const emptyLocals = new Map<string, string>();
   const boundVars = new Set<string>(tmpl.vars);
@@ -1345,14 +1640,17 @@ function matchesForallTemplateModLinear(
     const expectedSort = varSortByName.get(vName);
     if (expectedSort === undefined || inferSmtSort(term, sortEnv, emptyLocals) !== expectedSort) return false;
   }
+  const cShared = shared ?? createCanonShared();
+  const cEnv = createCanonEnv(expandDefs, bv64LinearDefs, sortEnv, cShared);
   for (let d = 0; d < deferred.length; d++) {
     const pair = deferred[d] as { pat: SExpr; cand: SExpr };
     const instPat = substSexprVars(pair.pat, subst, new Set<string>());
     const pSort = inferSmtSort(instPat, sortEnv, emptyLocals);
     const cSort = inferSmtSort(pair.cand, sortEnv, emptyLocals);
     if (pSort !== "(_ BitVec 64)" || cSort !== "(_ BitVec 64)") return false;
-    const cp = canonicalizeExpr(instPat, expandDefs, bv64LinearDefs, sortEnv, emptyLocals, 0);
-    const cc = canonicalizeExpr(pair.cand, expandDefs, bv64LinearDefs, sortEnv, emptyLocals, 0);
+    const cp = canonicalizeExprWithEnv(instPat, cEnv, emptyLocals, 0);
+    const cc = canonicalizeExprWithEnv(pair.cand, cEnv, emptyLocals, 0);
+    if (cShared.budget.exceeded) return false;
     if (!sexprEquals(cp, cc)) return false;
   }
   return true;
@@ -1374,30 +1672,36 @@ function isExactComplementBool(a: SExpr, b: SExpr): boolean {
   return false;
 }
 
-function extractBv64OffsetFromDone(term: SExpr, doneExpr: SExpr, sortEnv: Map<string, SortSig>): number | null {
+function extractBv64OffsetFromDone(
+  term: SExpr,
+  doneExpr: SExpr,
+  sortEnv: Map<string, SortSig>,
+  shared?: CanonShared,
+): number | null {
   if (sexprEquals(term, doneExpr)) return 0;
-  // Support already-canonicalized `(__bv64_lin #xCONST (coef term) ...)` expressions directly.
-  const toLinear = (e: SExpr): { c: { hi: number; lo: number }; coeffs: Map<string, number> } | null => {
+  // Support already-canonicalized `(__bv64_lin #xCONST (#xCOEF term) ...)` expressions directly.
+  const toLinear = (e: SExpr): { c: U64; coeffs: Map<string, U64> } | null => {
     if (isList(e) && e.items.length >= 2 && isAtom(e.items[0], "__bv64_lin") && isAtom(e.items[1])) {
       const c = parseHex64(e.items[1].text);
       if (c === null) return null;
-      const coeffs = new Map<string, number>();
+      const coeffs = new Map<string, U64>();
       for (let i = 2; i < e.items.length; i++) {
         const it = e.items[i] as SExpr;
         if (!isList(it) || it.items.length !== 2 || !isAtom(it.items[0])) return null;
-        const coef = Number(it.items[0].text);
-        if (!Number.isInteger(coef)) return null;
+        const coef = parseHex64(it.items[0].text);
+        if (coef === null) return null;
         const k = sexprKey(it.items[1] as SExpr);
-        coeffs.set(k, (coeffs.get(k) ?? 0) + coef);
+        const cur = coeffs.get(k) ?? U64_ZERO;
+        coeffs.set(k, addU64(cur, coef));
       }
       return { c, coeffs };
     }
     if (e.kind === "atom") {
       const h = parseHex64(e.text);
-      if (h !== null) return { c: h, coeffs: new Map<string, number>() };
-      return { c: { hi: 0, lo: 0 }, coeffs: new Map<string, number>([[e.text, 1]]) };
+      if (h !== null) return { c: h, coeffs: new Map<string, U64>() };
+      return { c: U64_ZERO, coeffs: new Map<string, U64>([[e.text, U64_ONE]]) };
     }
-    return { c: { hi: 0, lo: 0 }, coeffs: new Map<string, number>([[sexprKey(e), 1]]) };
+    return { c: U64_ZERO, coeffs: new Map<string, U64>([[sexprKey(e), U64_ONE]]) };
   };
   const lt = toLinear(term);
   const ld = toLinear(doneExpr);
@@ -1405,7 +1709,9 @@ function extractBv64OffsetFromDone(term: SExpr, doneExpr: SExpr, sortEnv: Map<st
     let sameCoeffs = true;
     const allKeys = new Set<string>([...lt.coeffs.keys(), ...ld.coeffs.keys()]);
     for (const k of allKeys) {
-      if ((lt.coeffs.get(k) ?? 0) !== (ld.coeffs.get(k) ?? 0)) {
+      const a = lt.coeffs.get(k) ?? U64_ZERO;
+      const b = ld.coeffs.get(k) ?? U64_ZERO;
+      if (a.hi !== b.hi || a.lo !== b.lo) {
         sameCoeffs = false;
         break;
       }
@@ -1418,7 +1724,9 @@ function extractBv64OffsetFromDone(term: SExpr, doneExpr: SExpr, sortEnv: Map<st
   const emptyLocals = new Map<string, string>();
   const emptyMap = new Map<string, SExpr>();
   const diff: SExpr = { kind: "list", items: [{ kind: "atom", text: "bvsub" }, term, doneExpr] };
-  const canon = canonicalizeExpr(diff, emptyMap, emptyMap, sortEnv, emptyLocals, 0);
+  const cShared = shared ?? createCanonShared();
+  const canon = canonicalizeExpr(diff, emptyMap, emptyMap, sortEnv, emptyLocals, 0, cShared);
+  if (cShared.budget.exceeded) return null;
   if (canon.kind === "atom") {
     const h = parseHex64(canon.text);
     if (h !== null && h.hi === 0 && h.lo >= 0 && h.lo <= 64) return h.lo;
@@ -1557,6 +1865,10 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     }
   }
 
+  const canonShared = createCanonShared();
+  const origCanonEnv = createCanonEnv(emptyDefs, origBv64LinearDefs, origSortEnv, canonShared);
+  const canonOrig = (e: SExpr): SExpr => canonicalizeExprWithEnv(e, origCanonEnv, emptyLocals, 0);
+
   // Canonical keys for original assertions (modulo `origBv64LinearDefs` + Z/2^64Z).
   const origCanonAssertKeys = new Set<string>();
   for (let i = 0; i < orig.hypotheses.length; i++) {
@@ -1564,7 +1876,16 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     flattenAndConjuncts(orig.hypotheses[i] as SExpr, flat);
     for (let j = 0; j < flat.length; j++) {
       const c = flat[j] as SExpr;
-      origCanonAssertKeys.add(sexprKey(canonicalizeExpr(c, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0)));
+      const cc = canonOrig(c);
+      if (canonShared.budget.exceeded) {
+        return {
+          ok: false,
+          code: "reduction-budget-exceeded",
+          message: canonShared.budget.reason,
+          partIndex: null,
+        };
+      }
+      origCanonAssertKeys.add(sexprKey(cc));
     }
   }
 
@@ -1620,34 +1941,64 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
   const pendingCases: PendingCase[] = [];
 
   const expandOnly = (expr: SExpr, defs: Map<string, SExpr>, depth: number): SExpr => {
-    if (depth > 64) return expr;
-    if (expr.kind === "atom") {
-      const d = defs.get(expr.text);
-      return d !== undefined ? expandOnly(d, defs, depth + 1) : expr;
-    }
-    if (expr.items.length === 0) return expr;
-    const head = expr.items[0] as SExpr;
-    if ((isAtom(head, "forall") || isAtom(head, "exists") || isAtom(head, "let")) && expr.items.length === 3 && isList(expr.items[1])) {
-      const nextDefs = new Map<string, SExpr>(defs);
-      for (let i = 0; i < expr.items[1].items.length; i++) {
-        const b = expr.items[1].items[i] as SExpr;
-        if (isList(b) && b.items.length === 2 && isAtom(b.items[0])) nextDefs.delete(b.items[0].text);
+    const symMemo = new Map<string, SExpr>();
+    const activeSyms = new Set<string>();
+    const run = (node: SExpr, curDefs: Map<string, SExpr>, isRootDefs: boolean, d: number): SExpr => {
+      if (!chargeCanonStep(canonShared.budget)) return CANON_OVERFLOW_EXPR;
+      if (d > MAX_CANON_DEPTH) {
+        failCanonBudget(canonShared.budget, "reduction expansion depth limit exceeded");
+        return CANON_OVERFLOW_EXPR;
       }
-      if (isAtom(head, "let")) {
-        const newBinds: SExpr[] = [];
-        for (let i = 0; i < expr.items[1].items.length; i++) {
-          const b = expr.items[1].items[i] as SExpr;
-          if (isList(b) && b.items.length === 2) {
-            newBinds.push({ kind: "list", items: [b.items[0] as SExpr, expandOnly(b.items[1] as SExpr, defs, depth + 1)] });
+      if (node.kind === "atom") {
+        const def = curDefs.get(node.text);
+        if (def !== undefined && !activeSyms.has(node.text)) {
+          if (isRootDefs) {
+            const cached = symMemo.get(node.text);
+            if (cached !== undefined) return cached;
           }
+          activeSyms.add(node.text);
+          const expanded = run(def, curDefs, isRootDefs, d + 1);
+          activeSyms.delete(node.text);
+          if (!canonShared.budget.exceeded && isRootDefs) symMemo.set(node.text, expanded);
+          return expanded;
         }
-        return { kind: "list", items: [head, { kind: "list", items: newBinds }, expandOnly(expr.items[2] as SExpr, nextDefs, depth + 1)] };
+        return internAtom(canonShared, node.text);
       }
-      return { kind: "list", items: [head, expr.items[1], expandOnly(expr.items[2] as SExpr, nextDefs, depth + 1)] };
-    }
-    const out: SExpr[] = [];
-    for (let i = 0; i < expr.items.length; i++) out.push(expandOnly(expr.items[i] as SExpr, defs, depth + 1));
-    return { kind: "list", items: out };
+      if (node.items.length === 0) return internList(canonShared, []);
+      const head = node.items[0] as SExpr;
+      if ((isAtom(head, "forall") || isAtom(head, "exists") || isAtom(head, "let")) && node.items.length === 3 && isList(node.items[1])) {
+        const nextDefs = new Map<string, SExpr>(curDefs);
+        for (let i = 0; i < node.items[1].items.length; i++) {
+          const b = node.items[1].items[i] as SExpr;
+          if (isList(b) && b.items.length === 2 && isAtom(b.items[0])) nextDefs.delete(b.items[0].text);
+        }
+        if (isAtom(head, "let")) {
+          const newBinds: SExpr[] = [];
+          for (let i = 0; i < node.items[1].items.length; i++) {
+            const b = node.items[1].items[i] as SExpr;
+            if (isList(b) && b.items.length === 2) {
+              const rhs = run(b.items[1] as SExpr, curDefs, isRootDefs, d + 1);
+              if (canonShared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+              newBinds.push(internList(canonShared, [internSexpr(canonShared, b.items[0] as SExpr, d + 1), rhs]));
+            }
+          }
+          const body = run(node.items[2] as SExpr, nextDefs, false, d + 1);
+          if (canonShared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+          return internList(canonShared, [internAtom(canonShared, "let"), internList(canonShared, newBinds), body]);
+        }
+        const body = run(node.items[2] as SExpr, nextDefs, false, d + 1);
+        if (canonShared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+        return internList(canonShared, [internSexpr(canonShared, head, d + 1), internSexpr(canonShared, node.items[1], d + 1), body]);
+      }
+      const out: SExpr[] = [];
+      for (let i = 0; i < node.items.length; i++) {
+        const sub = run(node.items[i] as SExpr, curDefs, isRootDefs, d + 1);
+        if (canonShared.budget.exceeded) return CANON_OVERFLOW_EXPR;
+        out.push(sub);
+      }
+      return internList(canonShared, out);
+    };
+    return run(expr, defs, true, depth);
   };
 
   const recordUnconditionalGoal = (
@@ -1671,7 +2022,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       const addSubstituted = (baseExp: SExpr, lhsExp: SExpr, rhsExp: SExpr, baseCanon: SExpr, lhsCanon: SExpr, rhsCanon: SExpr): void => {
         const re = replaceSubexprExact(baseExp, lhsExp, rhsExp);
         if (!sexprEquals(re, baseExp)) {
-          provedLemmaCanonKeys.add(sexprKey(canonicalizeExpr(re, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0)));
+          provedLemmaCanonKeys.add(sexprKey(canonOrig(re)));
         }
         const rc = replaceSubexprExact(baseCanon, lhsCanon, rhsCanon);
         if (!sexprEquals(rc, baseCanon)) provedLemmaCanonKeys.add(sexprKey(rc));
@@ -1695,7 +2046,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (!sexprEquals(stepExp, curExp)) {
             curExp = stepExp;
             provedSubstitutedLemmas.push(curExp);
-            provedLemmaCanonKeys.add(sexprKey(canonicalizeExpr(curExp, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0)));
+            provedLemmaCanonKeys.add(sexprKey(canonOrig(curExp)));
           }
         }
       }
@@ -1714,8 +2065,8 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         if (isList(rhsExp) && rhsExp.items.length === 3 && isAtom(rhsExp.items[0], "bvadd") && inferSmtSort(lhsExp, origSortEnv, emptyLocals) === "(_ BitVec 64)") {
           const cExp = rhsExp.items[2] as SExpr;
           const diffExp: SExpr = { kind: "list", items: [{ kind: "atom", text: "bvsub" }, lhsExp, rhsExp.items[1] as SExpr] };
-          const cCanon = canonicalizeExpr(cExp, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
-          const diffCanon = canonicalizeExpr(diffExp, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+          const cCanon = canonOrig(cExp);
+          const diffCanon = canonOrig(diffExp);
           registerEqPair(cExp, diffExp, cCanon, diffCanon);
         }
       }
@@ -1874,6 +2225,30 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     let partIteTag: { goalKey: string; branch: "then" | "else"; witnessName?: string } | null = null;
     const partLocalForalls: ForallTemplate[] = [];
 
+    let partCanonEnvCache: CanonEnv | null = null;
+    let partCanonDefsCacheSize = -1;
+    let partCanonAbsCacheSize = -1;
+    let partCanonSortCacheSize = -1;
+    const getPartCanonEnv = (): CanonEnv => {
+      if (partFreshDefs.size === 0 && partAbsSubst.size === 0 && partSortEnv.size === origSortEnv.size) {
+        return origCanonEnv;
+      }
+      if (
+        partCanonEnvCache !== null &&
+        partCanonDefsCacheSize === partFreshDefs.size &&
+        partCanonAbsCacheSize === partAbsSubst.size &&
+        partCanonSortCacheSize === partSortEnv.size
+      ) {
+        return partCanonEnvCache;
+      }
+      const defs = partAbsSubst.size === 0 ? partFreshDefs : new Map<string, SExpr>([...partFreshDefs.entries(), ...partAbsSubst.entries()]);
+      partCanonEnvCache = createCanonEnv(defs, origBv64LinearDefs, partSortEnv, canonShared);
+      partCanonDefsCacheSize = partFreshDefs.size;
+      partCanonAbsCacheSize = partAbsSubst.size;
+      partCanonSortCacheSize = partSortEnv.size;
+      return partCanonEnvCache;
+    };
+
     const checkSingleHyp = (hyp: SExpr, hIdx: number, allowCaseSplit: boolean): { ok: true } | { ok: false; code: string; message: string } => {
       const hKey = sexprKey(hyp);
 
@@ -1882,18 +2257,23 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
 
       // (a') Original assertion modulo conservative fresh definitions + subterm abstractions + exact Z/2^64Z linear identities + proved constant equalities.
       const partCanonDefs = partAbsSubst.size === 0 ? partFreshDefs : new Map<string, SExpr>([...partFreshDefs.entries(), ...partAbsSubst.entries()]);
-      const hCanon = canonicalizeExpr(hyp, partCanonDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0);
+      const hCanon = canonicalizeExprWithEnv(hyp, getPartCanonEnv(), emptyLocals, 0);
+      if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
       const hCanonKey = sexprKey(hCanon);
       if (origCanonAssertKeys.has(hCanonKey)) return { ok: true };
       if (provedConstEqs.size > 0) {
         const combinedDefs = new Map<string, SExpr>(provedConstEqs);
         for (const [k, v] of partCanonDefs.entries()) combinedDefs.set(k, v);
-        const hConstCanonKey = sexprKey(canonicalizeExpr(hyp, combinedDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0));
+        const hConstCanon = canonicalizeExpr(hyp, combinedDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0, canonShared);
+        if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
+        const hConstCanonKey = sexprKey(hConstCanon);
         for (let oi = 0; oi < orig.hypotheses.length; oi++) {
           const flat: SExpr[] = [];
           flattenAndConjuncts(orig.hypotheses[oi] as SExpr, flat);
           for (let oj = 0; oj < flat.length; oj++) {
-            const oc = sexprKey(canonicalizeExpr(flat[oj] as SExpr, provedConstEqs, origBv64LinearDefs, origSortEnv, emptyLocals, 0));
+            const ocExpr = canonicalizeExpr(flat[oj] as SExpr, provedConstEqs, origBv64LinearDefs, origSortEnv, emptyLocals, 0, canonShared);
+            if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
+            const oc = sexprKey(ocExpr);
             if (oc === hConstCanonKey) return { ok: true };
           }
         }
@@ -1961,6 +2341,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       //       rather than treating `fresh := origSym`.
       {
         const hypExp = expandOnly(hyp, partFreshDefs, 0);
+        if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
         const hypFree = new Set<string>();
         collectFreeSymbols(hypExp, new Set<string>(), hypFree);
         const absVars = new Set<string>();
@@ -2091,10 +2472,11 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         return { ok: true };
       }
       for (let f = 0; f < activeForalls.length; f++) {
-        if (matchesForallTemplateModLinear(hyp, activeForalls[f] as ForallTemplate, partAllInScope, partSortEnv, partCanonDefs, origBv64LinearDefs)) {
+        if (matchesForallTemplateModLinear(hyp, activeForalls[f] as ForallTemplate, partAllInScope, partSortEnv, partCanonDefs, origBv64LinearDefs, canonShared)) {
           instantiationsChecked += 1;
           return { ok: true };
         }
+        if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
       }
 
       // (e') 2-step modus ponens for proved range-disjointness lemmas:
@@ -2123,11 +2505,13 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             if (!isList(skAnt) || skAnt.items.length !== 3 || !isAtom(skAnt.items[0], "bvult") || !isAtom(skAnt.items[1], skVar) || !isAtom(skAnt.items[2])) continue;
             const boundH = parseHex64(skAnt.items[2].text);
             if (boundH === null || boundH.hi !== 0 || boundH.lo < 1 || boundH.lo > 256) continue;
-            const guardAtAddrCanon = canonicalizeExpr(guardAtAddr, partCanonDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0);
+            const guardAtAddrCanon = canonicalizeExpr(guardAtAddr, partCanonDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0, canonShared);
+            if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
             for (let k = 0; k < boundH.lo; k++) {
               const kAtom: SExpr = { kind: "atom", text: formatHex64(0, k) };
               const instGuard = substSexprVars(skConseq, new Map<string, SExpr>([[skVar, kAtom]]), new Set<string>());
-              const instGuardCanon = canonicalizeExpr(instGuard, partCanonDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0);
+              const instGuardCanon = canonicalizeExpr(instGuard, partCanonDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0, canonShared);
+              if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
               if (sexprEquals(instGuardCanon, guardAtAddrCanon)) {
                 instantiationsChecked += 1;
                 return { ok: true };
@@ -2151,17 +2535,19 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         }
         // `(=> P Body[v := t])`
         if (isList(hyp) && hyp.items.length === 3 && isAtom(hyp.items[0], "=>") && sexprEquals(hyp.items[1] as SExpr, bfe.flag)) {
-          if (matchesForallTemplateModLinear(hyp.items[2] as SExpr, bfe.tmpl, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs)) {
+          if (matchesForallTemplateModLinear(hyp.items[2] as SExpr, bfe.tmpl, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs, canonShared)) {
             instantiationsChecked += 1;
             return { ok: true };
           }
+          if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
         }
         // `(= P Body[v := t])` when `P` is asserted true in `orig`
         if (bfe.flagTrue && isList(hyp) && hyp.items.length === 3 && isAtom(hyp.items[0], "=") && sexprEquals(hyp.items[1] as SExpr, bfe.flag)) {
-          if (matchesForallTemplateModLinear(hyp.items[2] as SExpr, bfe.tmpl, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs)) {
+          if (matchesForallTemplateModLinear(hyp.items[2] as SExpr, bfe.tmpl, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs, canonShared)) {
             instantiationsChecked += 1;
             return { ok: true };
           }
+          if (canonShared.budget.exceeded) return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason };
         }
         // Existential witness elimination: `(not Body[v := wh])` (if `flagFalse`) or `(=> (not P) (not Body[v := wh]))`
         let negBodyCandidate: SExpr | null = null;
@@ -2226,7 +2612,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             if (isAtom(cc, "true") || origCjKeys.has(sexprKey(cc))) continue;
             let matchedFa = false;
             for (let f = 0; f < origCjForalls.length; f++) {
-              if (matchesForallTemplateModLinear(cc, origCjForalls[f] as ForallTemplate, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs)) {
+              if (matchesForallTemplateModLinear(cc, origCjForalls[f] as ForallTemplate, partAllInScope, partSortEnv, partFreshDefs, origBv64LinearDefs, canonShared)) {
                 matchedFa = true;
                 break;
               }
@@ -2328,7 +2714,13 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const combinedGoalDefs = new Map<string, SExpr>(partFreshDefs);
     for (const [k, v] of partAbsSubst.entries()) combinedGoalDefs.set(k, v);
     const goalExpanded = expandOnly(part.goal, combinedGoalDefs, 0);
-    const goalCanon = canonicalizeExpr(part.goal, combinedGoalDefs, origBv64LinearDefs, partSortEnv, emptyLocals, 0);
+    if (canonShared.budget.exceeded) {
+      return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason, partIndex: p };
+    }
+    const goalCanon = canonicalizeExprWithEnv(part.goal, getPartCanonEnv(), emptyLocals, 0);
+    if (canonShared.budget.exceeded) {
+      return { ok: false, code: "reduction-budget-exceeded", message: canonShared.budget.reason, partIndex: p };
+    }
     const goalFree = new Set<string>();
     collectFreeSymbols(goalExpanded, new Set<string>(), goalFree);
     const usedSkolems: Array<{ name: string; sort: string }> = [];
@@ -2374,9 +2766,9 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     if (thenCases.length > 0 && elseCases.length > 0) {
       const thenProvedKeys = new Set<string>(thenCases.map((pc) => pc.goalCanonKey));
       const elseProvedKeys = new Set<string>(elseCases.map((pc) => pc.goalCanonKey));
-      const elseCanonKey = sexprKey(canonicalizeExpr(ig.elseExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0));
+      const elseCanonKey = sexprKey(canonOrig(ig.elseExpr));
       const allThenOk = thenCjs.every((tc) => {
-        const tck = sexprKey(canonicalizeExpr(tc, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0));
+        const tck = sexprKey(canonOrig(tc));
         return thenProvedKeys.has(tck) || thenCases.some((pc) => pc.goalKey === sexprKey(tc));
       });
       if (allThenOk && (elseProvedKeys.has(elseCanonKey) || elseCases.some((pc) => pc.goalKey === sexprKey(ig.elseExpr)))) {
@@ -2393,7 +2785,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const grp = origOrHypotheses[i] as SExpr[];
     const keys = new Set<string>();
     for (let j = 0; j < grp.length; j++) {
-      keys.add(sexprKey(canonicalizeExpr(grp[j] as SExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0)));
+      keys.add(sexprKey(canonOrig(grp[j] as SExpr)));
     }
     if (keys.size >= 2) origOrCanonGroups.push(keys);
   }
@@ -2575,11 +2967,11 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             if (isList(e) && e.items.length === 3 && isAtom(e.items[0], "=")) {
               const other = isAtom(e.items[1], skName) ? (e.items[2] as SExpr) : isAtom(e.items[2], skName) ? (e.items[1] as SExpr) : null;
               if (other !== null) {
-                const off = extractBv64OffsetFromDone(other, doneExpr, origSortEnv);
+                const off = extractBv64OffsetFromDone(other, doneExpr, origSortEnv, canonShared);
                 if (off !== null) offsets.set(off, rr);
               }
             } else if (isList(e) && e.items.length === 3 && isAtom(e.items[0], "bvuge") && isAtom(e.items[1], skName)) {
-              const off = extractBv64OffsetFromDone(e.items[2] as SExpr, doneExpr, origSortEnv);
+              const off = extractBv64OffsetFromDone(e.items[2] as SExpr, doneExpr, origSortEnv, canonShared);
               if (off !== null && off >= 1) geBounds.set(off, rr);
             }
           }
@@ -2594,7 +2986,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               for (let a = 0; a < antCjs.length; a++) {
                 const ac = antCjs[a] as SExpr;
                 if (isList(ac) && ac.items.length === 3 && isAtom(ac.items[0], "bvult") && isAtom(ac.items[1], skName)) {
-                  if (extractBv64OffsetFromDone(ac.items[2] as SExpr, doneExpr, origSortEnv) === K) {
+                  if (extractBv64OffsetFromDone(ac.items[2] as SExpr, doneExpr, origSortEnv, canonShared) === K) {
                     vacuousHi = true;
                     break;
                   }
@@ -2662,7 +3054,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const qEx = parseExistsExpr(gc.items[2] as SExpr);
     if (qEx === null || qEx.vars.length !== 1 || qEx.varSorts[0] !== "(_ BitVec 64)") continue;
     if (!isList(qEx.body) || qEx.body.items.length !== 3 || !isAtom(qEx.body.items[0], "and")) continue;
-    const fCanonKey = sexprKey(canonicalizeExpr(fExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0));
+    const fCanonKey = sexprKey(canonOrig(fExpr));
     if (!provedGoalKeys.has(sexprKey(fExpr)) && !provedCanonGoalKeys.has(fCanonKey)) continue;
     const rangeCjs: SExpr[] = [];
     flattenAndConjuncts(qEx.body.items[1] as SExpr, rangeCjs);
@@ -2681,7 +3073,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     for (let k = 0; k < boundN; k++) {
       const kSubst = new Map<string, SExpr>([[vName, { kind: "atom", text: formatHex64(0, k) }]]);
       const inst = substSexprVars(innerBody, kSubst, new Set<string>());
-      validInstanceCanonKeys.add(sexprKey(canonicalizeExpr(inst, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0)));
+      validInstanceCanonKeys.add(sexprKey(canonOrig(inst)));
     }
     for (let oi = 0; oi < origOrCanonGroups.length; oi++) {
       const orSet = origOrCanonGroups[oi] as Set<string>;
@@ -2721,9 +3113,11 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
 
   // 3. Verify that proved part goals cover original goal `G`.
   const isConjunctProved = (req: SExpr): boolean => {
+    if (canonShared.budget.exceeded) return false;
     const reqKey = sexprKey(req);
     if (provedGoalKeys.has(reqKey)) return true;
-    const reqCanon = canonicalizeExpr(req, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+    const reqCanon = canonOrig(req);
+    if (canonShared.budget.exceeded) return false;
     const reqCanonKey = sexprKey(reqCanon);
     if (provedCanonGoalKeys.has(reqCanonKey)) return true;
 
@@ -2737,7 +3131,8 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
         const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
         const instBody = substSexprVars(fa.body, skSubst, new Set<string>());
-        const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0);
+        const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+        if (canonShared.budget.exceeded) return false;
         if (sexprEquals(instCanon, sg.canonExpr)) return true;
       }
     }
@@ -2766,19 +3161,22 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
           const skSubst = new Map<string, SExpr>([[qFa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
           const expectedImp: SExpr = { kind: "list", items: [{ kind: "atom", text: "=>" }, fExpr, substSexprVars(qFa.body, skSubst, new Set<string>())] };
-          const expCanon = canonicalizeExpr(expectedImp, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0);
+          const expCanon = canonicalizeExpr(expectedImp, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+          if (canonShared.budget.exceeded) return false;
           if (sexprEquals(expCanon, sg.canonExpr)) { posOk = true; break; }
         }
         if (posOk) {
           if (isAtom(fExpr, "true") || isConjunctProved(fExpr)) return true;
           const notF: SExpr = { kind: "list", items: [{ kind: "atom", text: "not" }, fExpr] };
-          const notFCanon = canonicalizeExpr(notF, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+          const notFCanon = canonOrig(notF);
+          if (canonShared.budget.exceeded) return false;
           for (let i = 0; i < provedPlainGoals.length; i++) {
             const pg = provedPlainGoals[i] as { expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> };
             const g = pg.expr;
             const gCand = isList(g) && g.items.length === 3 && isAtom(g.items[0], "=>") ? g : pg.canonExpr;
             if (!isList(gCand) || gCand.items.length !== 3 || !isAtom(gCand.items[0], "=>")) continue;
-            const lhsCanon = canonicalizeExpr(gCand.items[1] as SExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+            const lhsCanon = canonOrig(gCand.items[1] as SExpr);
+            if (canonShared.budget.exceeded) return false;
             if (!sexprEquals(lhsCanon, notFCanon)) continue;
             const rhs = gCand.items[2] as SExpr;
             // `(not (and B(w1) ... B(wk)))` or `(not B(w1))` or `(or (not B(w1)) ...)`
@@ -2800,7 +3198,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               allowedW.add(wn);
               sortEnvW.set(wn, { paramSorts: [], retSort: ws });
             }
-            if (witItems.length > 0 && witItems.every((w) => matchesForallTemplateModLinear(w, qFa, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs))) {
+            if (witItems.length > 0 && witItems.every((w) => matchesForallTemplateModLinear(w, qFa, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs, canonShared))) {
               return true;
             }
           }
@@ -2855,16 +3253,19 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             kind: "list",
             items: [{ kind: "atom", text: "=>" }, notF, { kind: "list", items: [{ kind: "atom", text: "not" }, substSexprVars(qEx.body, skSubst, new Set<string>())] }],
           };
-          const expCanon = canonicalizeExpr(expectedImp, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0);
+          const expCanon = canonicalizeExpr(expectedImp, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+          if (canonShared.budget.exceeded) return false;
           if (sexprEquals(expCanon, sg.canonExpr)) { negOk = true; break; }
         }
         if (negOk) {
           if (isAtom(fExpr, "false") || isConjunctProved(notF)) return true;
-          const fCanon = canonicalizeExpr(fExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+          const fCanon = canonOrig(fExpr);
+          if (canonShared.budget.exceeded) return false;
           const checkExPosGoal = (g: SExpr, gCanon: SExpr, extraSorts: Map<string, string>): boolean => {
             const gCand = isList(g) && g.items.length === 3 && isAtom(g.items[0], "=>") ? g : gCanon;
             if (!isList(gCand) || gCand.items.length !== 3 || !isAtom(gCand.items[0], "=>")) return false;
-            const lhsCanon = canonicalizeExpr(gCand.items[1] as SExpr, emptyDefs, origBv64LinearDefs, origSortEnv, emptyLocals, 0);
+            const lhsCanon = canonOrig(gCand.items[1] as SExpr);
+            if (canonShared.budget.exceeded) return false;
             if (!sexprEquals(lhsCanon, fCanon)) return false;
             const rhs = gCand.items[2] as SExpr;
             let witItems: SExpr[] = [];
@@ -2885,7 +3286,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               allowedW.add(wn);
               sortEnvW.set(wn, { paramSorts: [], retSort: ws });
             }
-            return witItems.length > 0 && witItems.every((w) => matchesForallTemplateModLinear(w, qEx, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs));
+            return witItems.length > 0 && witItems.every((w) => matchesForallTemplateModLinear(w, qEx, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs, canonShared));
           };
           for (let i = 0; i < provedPlainGoals.length; i++) {
             const pg = provedPlainGoals[i] as { expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> };
@@ -2912,7 +3313,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       if (ex !== null && ex.vars.length === 1) {
         if (isAtom(candNode, "false")) return true;
         const cands = isList(candNode) && isAtom(candNode.items[0], "or") ? candNode.items.slice(1) : [candNode];
-        return cands.length > 0 && cands.every((w) => matchesForallTemplateModLinear(w, ex, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs));
+        return cands.length > 0 && cands.every((w) => matchesForallTemplateModLinear(w, ex, allowedW, sortEnvW, emptyDefs, origBv64LinearDefs, canonShared));
       }
       if (!isList(origNode) || !isList(candNode) || origNode.items.length !== candNode.items.length || origNode.items.length === 0) return false;
       const head = origNode.items[0] as SExpr;
@@ -2954,6 +3355,14 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     for (let g = 0; g < origGoalConjuncts.length; g++) {
       const req = origGoalConjuncts[g] as SExpr;
       if (!isConjunctProved(req)) {
+        if (canonShared.budget.exceeded) {
+          return {
+            ok: false,
+            code: "reduction-budget-exceeded",
+            message: canonShared.budget.reason,
+            partIndex: null,
+          };
+        }
         return {
           ok: false,
           code: "reduction-incomplete-goal",
@@ -2962,6 +3371,15 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         };
       }
     }
+  }
+
+  if (canonShared.budget.exceeded) {
+    return {
+      ok: false,
+      code: "reduction-budget-exceeded",
+      message: canonShared.budget.reason,
+      partIndex: null,
+    };
   }
 
   return {
