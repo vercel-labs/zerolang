@@ -208,6 +208,48 @@ test("parallel worker pool (--jobs): LPT scheduling, deterministic order, siblin
   assert.ok(siblingCancelled >= 1, `expected slow sibling VCs to be cancelled, got ${String(siblingCancelled)}`);
   assert.ok(cancelElapsed < 1_000, `early cancellation should finish fast, took ${String(cancelElapsed)}ms`);
 
+  // 2b. PR #702 review regression (PRRT_kwDOSejWrM7HRFmF):
+  // A fast failing proof VC MUST NOT cancel a slower `non_vacuity` check or mask `VACUOUS`.
+  let proofRanOnVacuous = false;
+  const vacuousRaceStarter: AsyncQueryStarter = (solver: ActiveSolver, smt2: string): AsyncSolverHandle => {
+    const m = /; (\w+) /.exec(smt2);
+    const tag = m !== null ? (m[1] as string) : "unknown";
+    if (tag !== "nv") proofRanOnVacuous = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let resolveFn: ((r: SmtCheckResult) => void) | null = null;
+    const promise = new Promise<SmtCheckResult>((resolve) => {
+      resolveFn = resolve;
+      const delay = tag === "nv" ? 40 : 5;
+      timer = setTimeout(() => {
+        timer = null;
+        if (tag === "nv") resolve({ status: "unsat", ms: delay, detail: "unsat" });
+        else resolve({ status: "sat", ms: delay, detail: "sat" });
+      }, delay);
+    });
+    return {
+      solver,
+      promise,
+      cancel: () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+          resolveFn?.({ status: "timeout", ms: 0, detail: "cancelled" });
+        }
+      },
+    };
+  };
+  const resVac = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    jobs: 4,
+    disableLiaFastpath: true,
+    vcs,
+    timeoutMs: 5_000,
+    evidenceSink: [],
+    startQuery: vacuousRaceStarter,
+  });
+  assert.equal(resVac.verdict, "VACUOUS", "vacuous spec must never be masked as REFUTED or UNKNOWN under --jobs > 1");
+  assert.equal(proofRanOnVacuous, false, "proof VCs must not start before non_vacuity passes");
+
   // 3. Parallel qfParts within a single VC: concurrent solving + deterministic part order + sibling cancel on sat
   const partOrig = [
     "(set-logic QF_BV)",
@@ -375,6 +417,21 @@ test("live Z3 persistent worker pool matches fresh processes across 10 randomize
       assert.equal(rAfter.status, freshExpected.get(item.id), `post-recovery mismatch on ${item.id}`);
     }
     assert.equal(pool.stats().spawns, 3, "expected 1 initial spawn + 2 clean respawns");
+
+    // PR #702 review regression (PRRT_kwDOSejWrM7HRFmO):
+    // Cancelling a persistent worker mid-write on a large payload MUST NOT throw an unhandled
+    // stdin EPIPE error, and the slot must recover cleanly on the next query.
+    const bigPad = "; " + "x".repeat(512 * 1024) + "\n";
+    const bigSmt = `(set-logic QF_BV)\n${bigPad}(declare-const x (_ BitVec 8))\n(assert (= x x))\n(check-sat)`;
+    const bigHandle = starter("z3", bigSmt, 5_000);
+    bigHandle.cancel();
+    const rBig = await bigHandle.promise;
+    assert.ok(
+      rBig.status === "timeout" || rBig.status === "error",
+      `cancelled mid-write query must return timeout/error cleanly, got ${rBig.status}`,
+    );
+    const rRecover = await starter("z3", corpus[0]!.smt2, 5_000).promise;
+    assert.equal(rRecover.status, corpus[0]!.expected, "slot must recover after mid-write cancel");
   } finally {
     pool.close();
   }

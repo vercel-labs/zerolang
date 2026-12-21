@@ -1875,9 +1875,11 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       };
     }
 
-    // Multi-worker pool: schedule non_vacuity first, then proof VCs longest-first (LPT),
-    // cancelling sibling VCs immediately on first decisive failure, while emitting results
-    // and evidence in deterministic input VC order.
+    // Multi-worker pool:
+    // Phase 1: discharge all `non_vacuity` checks to completion BEFORE starting proof VCs so a
+    // fast failing proof can never cancel `non_vacuity` and mask a `VACUOUS` verdict.
+    // Phase 2: schedule proof VCs longest-first (LPT), cancelling sibling proof VCs immediately
+    // on first decisive failure, while emitting results and evidence in deterministic input order.
     const nonVacIndices: number[] = [];
     const proofIndices: number[] = [];
     for (let i = 0; i < opts.vcs.length; i++) {
@@ -1886,9 +1888,6 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       else proofIndices.push(i);
     }
     proofIndices.sort((a, b) => vcWorkWeight(opts.vcs[b] as VcSolveInput) - vcWorkWeight(opts.vcs[a] as VcSolveInput));
-    const schedule: number[] = [];
-    for (let i = 0; i < nonVacIndices.length; i++) schedule.push(nonVacIndices[i] as number);
-    for (let i = 0; i < proofIndices.length; i++) schedule.push(proofIndices[i] as number);
 
     const resultsByIdx: (VcSolveResult | null)[] = [];
     const evidenceByIdx: SolvedQueryRecord[][] = [];
@@ -1897,58 +1896,69 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       evidenceByIdx.push([]);
     }
 
-    const batchAbort = createAbortSignal();
-    const workerCount = Math.min(effectiveJobs, opts.vcs.length);
-    const partJobsPerVc = Math.max(1, Math.floor(effectiveJobs / workerCount));
-    let cursor = 0;
+    const runWave = async (indices: readonly number[]): Promise<boolean> => {
+      if (indices.length === 0) return true;
+      const waveAbort = createAbortSignal();
+      const workerCount = Math.min(effectiveJobs, indices.length);
+      const partJobsPerVc = Math.max(1, Math.floor(effectiveJobs / workerCount));
+      let cursor = 0;
+      let waveOk = true;
 
-    const workers: Promise<void>[] = [];
-    for (let w = 0; w < workerCount; w++) {
-      workers.push(
-        (async () => {
-          while (!batchAbort.aborted) {
-            const pos = cursor;
-            if (pos >= schedule.length) break;
-            cursor += 1;
-            const origIdx = schedule[pos] as number;
-            const vc = opts.vcs[origIdx] as VcSolveInput;
-            const localSink = evidenceByIdx[origIdx] as SolvedQueryRecord[];
-            const result = await solveVcWithEvidenceAsync({
-              solver: opts.solver,
-              solverMode: opts.solverMode,
-              secondarySolver: opts.secondarySolver,
-              crosscheckSolver: crosscheckEnabled,
-              parallelism: opts.parallelism,
-              partJobs: partJobsPerVc,
-              abortSignal: batchAbort,
-              disableLiaFastpath: opts.disableLiaFastpath,
-              vc,
-              timeoutMs: opts.timeoutMs,
-              roleScope: opts.roleScope,
-              calleeTarget: opts.calleeTarget,
-              evidenceSink: localSink,
-              startQuery: batchStarter,
-              nowMs: opts.nowMs,
-            });
-            resultsByIdx[origIdx] = result;
+      const workers: Promise<void>[] = [];
+      for (let w = 0; w < workerCount; w++) {
+        workers.push(
+          (async () => {
+            while (!waveAbort.aborted) {
+              const pos = cursor;
+              if (pos >= indices.length) break;
+              cursor += 1;
+              const origIdx = indices[pos] as number;
+              const vc = opts.vcs[origIdx] as VcSolveInput;
+              const localSink = evidenceByIdx[origIdx] as SolvedQueryRecord[];
+              const result = await solveVcWithEvidenceAsync({
+                solver: opts.solver,
+                solverMode: opts.solverMode,
+                secondarySolver: opts.secondarySolver,
+                crosscheckSolver: crosscheckEnabled,
+                parallelism: opts.parallelism,
+                partJobs: partJobsPerVc,
+                abortSignal: waveAbort,
+                disableLiaFastpath: opts.disableLiaFastpath,
+                vc,
+                timeoutMs: opts.timeoutMs,
+                roleScope: opts.roleScope,
+                calleeTarget: opts.calleeTarget,
+                evidenceSink: localSink,
+                startQuery: batchStarter,
+                nowMs: opts.nowMs,
+              });
+              resultsByIdx[origIdx] = result;
 
-            let fatal = false;
-            if (result.solverDisagreement) {
-              fatal = true;
-            } else if (vc.kind === "non_vacuity") {
-              if (result.status !== "sat") fatal = true;
-            } else {
-              if (result.status !== "unsat") fatal = true;
+              let fatal = false;
+              if (result.solverDisagreement) {
+                fatal = true;
+              } else if (vc.kind === "non_vacuity") {
+                if (result.status !== "sat") fatal = true;
+              } else {
+                if (result.status !== "unsat") fatal = true;
+              }
+              if (fatal) {
+                waveOk = false;
+                triggerAbort(waveAbort);
+                break;
+              }
             }
-            if (fatal) {
-              triggerAbort(batchAbort);
-              break;
-            }
-          }
-        })(),
-      );
+          })(),
+        );
+      }
+      await Promise.all(workers);
+      return waveOk;
+    };
+
+    const nonVacPassed = await runWave(nonVacIndices);
+    if (nonVacPassed) {
+      await runWave(proofIndices);
     }
-    await Promise.all(workers);
 
     const vcResults: BatchVcOutcome["vcResults"] = [];
     let agreed = 0;

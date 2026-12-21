@@ -177,6 +177,19 @@ class PersistentZ3Slot {
     this.child = c;
     this.onSpawn();
 
+    if (c.stdin !== null) {
+      c.stdin.on("error", (err: Error) => {
+        if (this.child !== c) return;
+        const st = this.active;
+        if (st !== null && !st.settled) {
+          const ms = Math.max(0, Date.now() - st.startedAt);
+          this.finishActive({ status: "error", ms, detail: `z3 stdin error: ${err.message}` }, false);
+        } else {
+          this.killChild(false);
+        }
+      });
+    }
+
     if (c.stdout !== null) {
       c.stdout.setEncoding("utf8");
       c.stdout.on("data", (chunk: string) => {
