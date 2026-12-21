@@ -111,3 +111,29 @@ For every instruction, `crossCheck` confirms:
 Any mismatch returns `"code": "decoder-disagreement"` with the full `disagreements` array. If the
 second decoder fails to decode bytes accepted by the primary decoder, verification fails closed with
 `"code": "oracle-failed"`.
+
+## Extended x86-64 profiles (AVX2 and AVX-512)
+
+Beyond `zerolang-leaf-v1`, `src/verify/isa-profile.ts` defines extended x86-64 profiles that accept
+larger instruction sets and contract shapes while keeping the same fail-closed decoder cross-check:
+
+- `zerolang-func-v2`: adds explicit local stack frames and multi-region contracts.
+- `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions.
+- `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
+- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`).
+- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`, `k0`–`k7`).
+
+## Linux AArch64 decoder and profiles
+
+For `linux-aarch64`, `src/verify/decode-arm64.ts` decodes fixed 4-byte A64 instructions and
+`src/verify/oracle-arm64.ts` (`oracle.name = "builtin-arm64"`) cross-checks every instruction
+independently (`src/verify/cross-check-arm64.ts`).
+
+- `zerolang-leaf-arm64-v1`: scalar A64 instructions for leaves up to 128 bytes. `x0` holds the
+  read-only input pointer, `x1` holds the length, `x0` holds the return value, and `00 00 20 d4`
+  (`brk #0`) is required trap slack.
+- `zerolang-neon-arm64-v1`: adds Advanced SIMD (NEON) and scalar floating-point instructions for
+  routines up to 4,096 bytes.
+- Both AArch64 profiles refuse the platform register `x18`, raw `svc` syscalls, PC-relative `adr` and
+  `adrp`, and any `ret` register other than `x30`. PAC and BTI instructions and `PT_GNU_PROPERTY`
+  notes are checked by `verify-elf` and `verify`.

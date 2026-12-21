@@ -5,11 +5,82 @@ export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInpu
 export { PROVE_FEATURE } from "./cli.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
-export { HINTS_SCHEMA, MAX_CUTPOINTS, parseProofHints, type HintInvariant, type HintsParseResult, type ProofHints } from "./hints.ts";
+export {
+  HINTS_SCHEMA,
+  MAX_CUTPOINTS,
+  arm64SubRegForSort,
+  canonicalArm64Flag,
+  canonicalArm64RegBase,
+  isValidArm64Flag,
+  isValidArm64Reg,
+  parseProofHints,
+  validateArm64LocForSort,
+  type HintInvariant,
+  type HintsParseResult,
+  type ProofHints,
+  type ProofTarget,
+} from "./hints.ts";
 export { fitsSort, parseAndValidateSpec, parseExprForHints, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
+export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
+export {
+  checkVcReduction,
+  parseSmtScript,
+  sexprEquals,
+  sexprKey,
+  type ParseSmtResult,
+  type ReductionCheckResult,
+  type SExpr,
+} from "./reduction-check.ts";
 export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
-export { clampSolverTimeout, resolveSolver, runSmt2, type ActiveSolver, type SmtCheckResult, type SolverChoice } from "./solver.ts";
+export {
+  clampSolverTimeout,
+  computeQuerySetDigest,
+  createVcDeadline,
+  elapsedBudgetMs,
+  remainingBudgetMs,
+  resolveSolver,
+  runSmt2,
+  sha256Smt,
+  solveVcBatchWithEvidence,
+  solveVcWithEvidence,
+  type ActiveSolver,
+  type BatchVcOutcome,
+  type QueryRunner,
+  type ReductionStatus,
+  type SmtCheckResult,
+  type SmtCheckStatus,
+  type SolveVcOptions,
+  type SolvedQueryRecord,
+  type SolvedQueryRole,
+  type SolverChoice,
+  type VcDeadline,
+  type VcSolveInput,
+  type VcSolveResult,
+} from "./solver.ts";
+export {
+  X64_LATENCY_TABLE,
+  assumedCpuFeatureForModel,
+  conditionFlagsMask,
+  latencyTableSha256,
+  lookupX64FlagSpec,
+  lookupX64ImplicitSpec,
+  lookupX64Latency,
+  transferTablesSha256,
+  verifySideChannelX64,
+  type CtModelId,
+  type DeclassifiedEntry,
+  type FlagSpec,
+  type ImplicitOpSpec,
+  type LatencyRow,
+  type LatencyVerdict,
+  type SecretErasureStatus,
+  type SideChannelReceipt,
+  type SideChannelResult,
+  type SideChannelSuccess,
+  type SideChannelViolation,
+  type Tier2EraseObligation,
+} from "./side-channel/index.ts";
 export {
   DEFAULT_QUANTIFIER_CAP,
   MAX_QUANTIFIER_CAP,
@@ -23,6 +94,7 @@ export {
   type EvalSuiteReport,
   type RoutineSpec,
   type SpecBinaryOp,
+  type SpecByteSpanRef,
   type SpecCmpOp,
   type SpecExpr,
   type SpecFold,
@@ -32,6 +104,14 @@ export {
   type SpecParseResult,
   type SpecParseSuccess,
   type SpecResult,
+  type SpecSecretClassification,
+  type SpecSecretErase,
+  type SpecSecretEraseMemory,
+  type SpecSecretOutput,
+  type SpecSecretParam,
+  type SpecSecretReturn,
+  type SpecSecretScope,
+  type SpecSecrets,
   type SpecSort,
   type SpecSpanExpr,
   type U65,
