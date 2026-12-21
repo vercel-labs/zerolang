@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { formatArm64Source, lintArm64Source } from "../src/arm64/hex-tools.ts";
+import { formatRepairSuggestion } from "../src/fmt/cli.ts";
 import { formatSource, type FormatResult } from "../src/fmt/format.ts";
 import { lintSource, type LintReport } from "../src/lint/lint.ts";
+import { shellQuoteArg, shellQuoteArgOrNull } from "../src/project/project.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../src/verify/source-map.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -502,11 +504,57 @@ test("fmt --check quotes filenames with spaces or shell metacharacters in its re
   const report = JSON.parse(checked.stdout) as { ok: boolean; code: string; message: string };
   assert.equal(report.ok, false);
   assert.equal(report.code, "not-formatted");
-  const expectedQuoted = "'" + tricky.replace(/'/g, "'\\''") + "'";
+  if (process.platform === "win32") {
+    assert.equal(report.message, "the source is not in canonical form; re-run zero fmt without --check");
+  } else {
+    const expectedQuoted = "'" + tricky.replace(/'/g, "'\\''") + "'";
+    assert.equal(
+      report.message,
+      "the source is not in canonical form; run zero fmt --file " + expectedQuoted,
+    );
+  }
+});
+
+test("fmt --check refuses runnable repair command for control chars and uses cmd-safe quoting on win32", () => {
+  if (process.platform !== "win32") {
+    const withNewline = tempFile("bad\ncalc.hex", "31 C0\nC3\n");
+    const checked = runCli(["fmt", "--file", withNewline, "--check"]);
+    assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+    const report = JSON.parse(checked.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(report.ok, false);
+    assert.equal(report.code, "not-formatted");
+    assert.equal(report.message.includes("--file"), false, "must not print runnable command for control-char filename");
+    assert.equal(report.message.includes("calc"), false, "must not echo injected payload");
+  }
+
+  // Safe Windows paths stay unquoted or double-quoted (never POSIX single-quoted).
+  assert.equal(shellQuoteArgOrNull("C:\\work\\leaf.hex", "win32"), "C:\\work\\leaf.hex");
+  assert.equal(shellQuoteArg("C:\\My Work\\leaf.hex", "win32"), '"C:\\My Work\\leaf.hex"');
   assert.equal(
-    report.message,
-    "the source is not in canonical form; run zero fmt --file " + expectedQuoted,
+    formatRepairSuggestion("C:\\My Work\\leaf.hex", null, "win32"),
+    'the source is not in canonical form; run zero fmt --file "C:\\My Work\\leaf.hex"',
   );
+
+  // Crafted Windows filenames with cmd.exe / PowerShell metacharacters or control chars refuse to emit a runnable command.
+  const winPayloads = [
+    "a&calc.exe.hex",
+    "a'&calc&'.hex",
+    "a|dir.hex",
+    "a%COMSPEC%.hex",
+    "a!PATH!.hex",
+    'a" & calc.hex',
+    "a$(id).hex",
+    "a`calc`.hex",
+    "a;calc.hex",
+    "a\r\ncalc.hex",
+    "C:\\My Dir\\",
+  ];
+  for (const name of winPayloads) {
+    assert.equal(shellQuoteArgOrNull(name, "win32"), null, `win32 must refuse shell quoting for ${JSON.stringify(name)}`);
+    const msg = formatRepairSuggestion(name, "linux-x86_64", "win32");
+    assert.equal(msg, "the source is not in canonical form; re-run zero fmt without --check");
+    assert.equal(msg.includes("--file"), false);
+  }
 });
 
 /** The instruction-framed blocks in a markdown file, fenced out only by the `non-leaf` tag. */

@@ -1312,16 +1312,22 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
             if (base.nullable && access.disp !== 0) {
               value = topVal();
             } else {
-              value = ptrWalking(
-                base.offLo + access.disp,
-                base.offHi + access.disp,
-                base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
-                shiftWalks(base.walks, access.disp),
-                base.base,
-                base.nullable,
-                base.bases,
-                base.align,
-              );
+              const offLo = base.offLo + access.disp;
+              const offHi = base.offHi + access.disp;
+              if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < -MAX_TRACKED || offHi > MAX_TRACKED) {
+                value = topVal();
+              } else {
+                value = ptrWalking(
+                  offLo,
+                  offHi,
+                  base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
+                  shiftWalks(base.walks, access.disp),
+                  base.base,
+                  base.nullable,
+                  base.bases,
+                  base.align,
+                );
+              }
             }
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
@@ -1332,14 +1338,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           const base = getReg(state, access.base);
           const index = getReg(state, access.index);
           if (isPtr(base) && !base.nullable && isInt(index) && base.offLo === 0 && base.offHi === 0) {
-            value = ptrVal(
-              index.lo + access.disp,
-              index.hi + access.disp,
-              index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
-              base.base,
-              false,
-              base.bases,
-            );
+            const offLo = index.lo + access.disp;
+            const offHi = index.hi + access.disp;
+            if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < -MAX_TRACKED || offHi > MAX_TRACKED) {
+              value = topVal();
+            } else {
+              value = ptrVal(
+                offLo,
+                offHi,
+                index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
+                base.base,
+                false,
+                base.bases,
+              );
+            }
           }
         }
       }

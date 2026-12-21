@@ -76,13 +76,13 @@ export function readContainedRegularFile(
   rootReal: string,
   fullPath: string,
 ): { ok: true; data: Buffer } | { ok: false; message: string } {
-  if (!existsSync(fullPath)) {
-    return { ok: false, message: "file listed in manifest is missing on disk" };
-  }
   let st;
   try {
     st = lstatSync(fullPath);
   } catch (error) {
+    if ((error as Error).message.indexOf("ENOENT") >= 0) {
+      return { ok: false, message: "file listed in manifest is missing on disk" };
+    }
     return { ok: false, message: (error as Error).message };
   }
   if (st.isSymbolicLink()) {
