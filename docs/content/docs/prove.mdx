@@ -1,0 +1,424 @@
+---
+title: Proving routines (experimental)
+description: Experimental SMT functional-correctness and x86-64 side-channel proofs behind --experimental=prove
+summary: Opt-in workflow for checking, formatting, evaluating, and SMT-proving zerolang-spec-v1 routine specifications on linux-x86_64, linux-aarch64, and wasm32.
+related:
+  - /docs/verifier
+  - /docs/cli
+  - /docs/catalog/contracts
+  - /docs/reference/failure-codes
+---
+
+<Callout type="warn" title="Experimental feature">
+  `zero prove` and the `spec-*` subcommands are opt-in experimental commands behind
+  `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`). Without that opt-in, they are inactive and
+  exit 2 as unknown commands. Experimental commands, flags, and receipt fields may change or be
+  removed without a major release.
+</Callout>
+
+`--experimental=prove` adds four read-only commands for formal routine specifications
+(`zerolang-spec-v1`) and SMT-LIB2 functional-correctness proofs over authored machine code on
+`linux-x86_64`, `linux-aarch64`, and `wasm32`, plus constant-time and secret-erasure checks on
+`linux-x86_64`.
+
+Enable the feature by passing `--experimental=prove` before or after the subcommand, or by setting
+`ZERO_EXPERIMENTAL=prove`. Every JSON report produced by these commands includes
+`"experimental": "prove"`.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `zero --experimental=prove spec-check` | Parses and statically sort-checks a `zerolang-spec-v1` file, optionally importing parameter and return shapes from `contract.json` |
+| `zero --experimental=prove spec-fmt` | Prints a deterministic read-only infix rendering of `spec.json` for human review |
+| `zero --experimental=prove spec-eval` | Evaluates `requires`, `lets`, `folds`, `ensures`, quantifiers, memory loads, and frame predicates against concrete cases |
+| `zero --experimental=prove prove` | Emits SMT-LIB2 verification conditions (VCs) for a routine and discharges them with an external SMT solver |
+
+```sh
+zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32] [--max-iters <n>]
+zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <n|0xhex>] --spec <path> [options]
+```
+
+### Flags for `zero --experimental=prove prove`
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--target <id>` | `linux-x86_64` | Target architecture: `linux-x86_64`, `linux-aarch64`, or `wasm32` |
+| `--hex <path>` | required unless `--dir` or `--wasm` | Instruction-framed `.hex` file (or raw hex for `wasm32`) |
+| `--wasm <path>` | none | Binary `.wasm` module for `--target wasm32` |
+| `--func <name\|index>` | required for `wasm32` | Exported function name or function index in a `wasm32` module |
+| `--offset <n\|0xhex>` | <Num>0</Num> | Byte start offset inside `--hex` on native targets |
+| `--length <n\|0xhex>` | end of image | Byte length of the routine slice inside `--hex` on native targets |
+| `--spec <path>` | required unless `--dir` | Path to a `zerolang-spec-v1` JSON file |
+| `--contract <path>` | none | Optional `zerolang-contract-v1` file (required for x86-64 side-channel proofs, disallowed with `--smt-only` and `wasm32`) |
+| `--hints <path>` | none | Optional per-architecture `zerolang-proof-hints-v1` file |
+| `--dir <path>` | none | Auto-discover `hex`, `spec`, `contract`, and `hints` inside a bundle or project root |
+| `--arch <arch>` | derived from `--target` | Architecture directory name for `--dir` discovery (`x86_64`, `aarch64`, `wasm32`) |
+| `--routine <name>` | none | Routine name for `--dir` discovery under `specs/<name>.spec.json` and `proof/<arch>/<name>.proof.json` |
+| `--profile <id>` | `zerolang-func-v2` (x86-64), contract profile or `zerolang-leaf-arm64-v1` (aarch64) | Static verifier profile (disallowed with `--smt-only`) |
+| `--smt-only` | off | Skip `verifyLeafWithStates` on `linux-x86_64` and prove memory bounds in SMT |
+| `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
+| `--ct-model <id>` | `x86_64-doitm-v1` | x86-64 constant-time latency model: `x86_64-doitm-v1` or `x86_64-no-mul-v1` |
+| `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
+| `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
+| `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
+| `--emit-smt2 <dir>` | none | Write each `<vc_name>.smt2` file into an existing non-symlink directory |
+
+## What a spec is
+
+A spec file (`spec.json`, schema `"zerolang-spec-v1"`) defines portable acceptance criteria for one
+routine. `spec-check` parses it with a closed RFC 8259 JSON parser that refuses unknown keys,
+duplicate keys, symbolic links, and files larger than 1 MiB.
+
+- **Top-level keys:** `schema`, `params`, `returns`, `lets`, `folds`, `requires`, `ensures`,
+  `stack_bytes`, and `secrets`.
+- **Static sorts:** `u8`, `u32`, `u64`, `u65`, and `bool`. Every expression node has one static
+  sort, and any mismatch fails closed with `spec-type-error`.
+- **Architecture-independent:** register (`reg`) and flag (`flag`) expressions are refused inside
+  `spec.json`. ABI register bindings, return bindings, and loop invariants belong in a separate
+  per-architecture `zerolang-proof-hints-v1` file (`--hints`).
+- **Contract import:** when `--contract` is given, `params` and `returns` are imported from
+  `contract.json` (repeating them in `spec.json` is refused), `syscall:*` contracts are refused
+  with `spec-unsupported-syscall`, and `spec.requires` must be `[]` so preconditions stay in one
+  place.
+- **Stack-aware frame predicates:** `mem_unchanged_all` and `frame_outside` assert that every byte
+  outside declared writable parameter spans and outside the routine's private stack window
+  `[rsp0 - stack_bytes - red_zone_bytes, rsp0)` is unchanged on return.
+- **Optional `secrets` block:** declares secret `params` (`value`, `pointee`, or `both`), return
+  classifications (`public`, `secret`, or `declassified`), writable `outputs` spans, and required
+  `erase` rules (`registers: "all_non_return"`, `flags: true`, `stack: "allocated_and_red_zone"`,
+  and `memory` spans).
+
+A per-architecture hints file (`schema: "zerolang-proof-hints-v1"`) binds portable spec names to
+concrete machine locations and supplies loop cutpoints:
+
+- `target`: `"linux-x86_64"`, `"linux-aarch64"`, or `"wasm32"`.
+- `reg_bindings`: maps each spec parameter name to a width-matched ABI register.
+- `ret_bindings`: maps each spec return name to a width-matched ABI register or status flag (for
+  `bool`).
+- `invariants`: list of cutpoint entries (`label`, `offset`, `expr`, `ranking`) for loops. Every
+  loop requires both an inductive invariant (`expr`) and a strictly decreasing termination measure
+  (`ranking`).
+
+## Workflow: intent to spec to proof
+
+1. **Author `intent.md`.** Write plain-language behavior, resource limits, and edge-case rulings in
+   `intent.md`. `zero` never parses `intent.md`. It is the human reference that reviewers compare
+   the spec against.
+2. **Write and audit `spec.json`.** Formalize one routine's inputs, outputs, preconditions, and
+   postconditions in `zerolang-spec-v1`. Run `spec-check` to validate syntax and static sorts, run
+   `spec-fmt` to read the infix rendering against `intent.md`, and run `spec-eval` against a JSON
+   fixture of concrete known-answer cases (`--max-iters` defaults to `65536`, capped at `1000000`).
+3. **Write per-architecture proof hints.** Bind each parameter and return in
+   `proof/<arch>/<name>.proof.json` and add loop invariants plus ranking measures for any loop.
+4. **Run `zero --experimental=prove prove`.** The command executes these stages in order:
+   - On native targets without `--smt-only`, `verifyLeafWithStates` verifies the routine under
+     `--profile`. Any failure stops with `VERIFY_FAILED`.
+   - On `linux-x86_64`, when `spec.json` declares `secrets` and `--mode` is not `functional`, the
+     side-channel taint verifier checks constant-time execution and secret erasure on every `ret`
+     and collects any `secrets.erase.memory` spans as SMT postconditions.
+   - The target emitter decodes and symbolically executes the routine over flat byte-addressed
+     memory, emitting one `vc_non_vacuity` query (which must return `sat`) and `proof` VCs for
+     every exit path, loop invariant preservation, strict ranking decrease, postcondition, and
+     optional erasure or memory-bounds obligation (each of which must return `unsat`).
+   - The solver runner discharges each VC under the selected solver plan and writes a
+     `zerolang-proof-receipt-v2` JSON report binding `code_sha256`, `contract_sha256`,
+     `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solved_query_set_sha256`, `solver`,
+     `solver_mode`, `crosscheck`, and `side_channel`.
+
+## Worked example: `check_timeout` in `examples/pingpong`
+
+`examples/pingpong` is a 6,349-byte standalone Linux x86-64 HTTP/1.1 server containing 6 Z3-proved
+pure leaves across 40 VCs (`http_eoh_scan`, `classify_read`, `classify_write`, `calc_deadline_ms`,
+`check_timeout`, and `release_tracked_count`).
+
+In `examples/pingpong/intent.md`, each tracked client gets a 3,000 ms deadline, inactive slots store
+deadline `0`, and active slots close only when `now_ms >= deadline_ms` (never early). The routine
+`check_timeout` implements that check in 14 bytes (6 instructions) at file offset `0x18ae..0x18bb`
+of `examples/pingpong/src/x86_64/pingpong.hex`:
+
+```text title="examples/pingpong/src/x86_64/pingpong.hex (0x18ae..0x18bb, 14 bytes)"
+18ae: 31 c0          # xor eax, eax
+18b0: 48 85 f6       # test rsi, rsi
+18b3: 74 06          # jz 18bb
+18b5: 48 39 f7       # cmp rdi, rsi
+18b8: 0f 93 c0       # setae al
+18bb: c3             # ret
+```
+
+Its portable spec in `examples/pingpong/specs/check_timeout.spec.json` declares two `u64` inputs,
+one `u64` return value, unchanged memory, a `<= 1` bound, and the exact expiry predicate:
+
+```json title="examples/pingpong/specs/check_timeout.spec.json"
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "now_ms", "kind": "int", "sort": "u64" },
+    { "name": "deadline_ms", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "expired", "sort": "u64" }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "expired" },
+      "b": { "op": "lit", "sort": "u64", "v": 1 }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "expired" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ne",
+              "a": { "op": "param", "name": "deadline_ms" },
+              "b": { "op": "lit", "sort": "u64", "v": 0 }
+            },
+            {
+              "op": "uge",
+              "a": { "op": "param", "name": "now_ms" },
+              "b": { "op": "param", "name": "deadline_ms" }
+            }
+          ]
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 1 },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ]
+}
+```
+
+The x86-64 hints file binds `now_ms` to `rdi`, `deadline_ms` to `rsi`, and `expired` to `rax`:
+
+```json title="examples/pingpong/proof/x86_64/check_timeout.proof.json"
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "now_ms": "rdi",
+    "deadline_ms": "rsi"
+  },
+  "ret_bindings": {
+    "expired": "rax"
+  },
+  "invariants": []
+}
+```
+
+Check the spec and print its infix rendering for audit:
+
+```sh
+zero --experimental=prove spec-check \
+  --spec examples/pingpong/specs/check_timeout.spec.json
+
+zero --experimental=prove spec-fmt \
+  --spec examples/pingpong/specs/check_timeout.spec.json
+```
+
+`spec-fmt` prints:
+
+```text
+spec (zerolang-spec-v1)
+  params:  now_ms: u64, deadline_ms: u64
+  returns: expired: u64
+  frame:   priv_stack = [rsp0 - 0, rsp0)
+  ensures[0]:  mem_unchanged_all(outside priv_stack)
+  ensures[1]:  (result.expired <= 1)
+  ensures[2]:  (result.expired == (if ((deadline_ms != 0) && (now_ms >= deadline_ms)) then 1 else 0))
+```
+
+Discharge the proof over the 14-byte slice inside `pingpong.hex`:
+
+```sh
+zero --experimental=prove prove \
+  --hex examples/pingpong/src/x86_64/pingpong.hex \
+  --offset 0x18ae \
+  --length 14 \
+  --spec examples/pingpong/specs/check_timeout.spec.json \
+  --hints examples/pingpong/proof/x86_64/check_timeout.proof.json \
+  --solver auto
+```
+
+With `z3` (or `bitwuzla`) on `PATH`, `zero` emits and solves 3 VCs (`vc_non_vacuity`,
+`vc_entry_0_ret`, and `vc_entry_1_ret`), prints a `zerolang-proof-receipt-v2` JSON document with
+`"ok": true` and `"verdict": "PROVED"`, and exits `0`. Passing `--solver none` emits the same 3 VCs
+with `"verdict": "EMITTED"` and requires no solver binary.
+
+For routines with concrete test fixtures, `spec-eval` checks known-answer cases before proving. For
+example, `examples/pingpong` includes 7 concrete cases for its 85-byte `http_eoh_scan` DFA leaf:
+
+```sh
+zero --experimental=prove spec-eval \
+  --spec examples/pingpong/specs/http_eoh_scan.spec.json \
+  --cases examples/pingpong/tests/http_eoh_scan.cases.json
+```
+
+## Proving outside static leaf profiles with `--smt-only`
+
+By default on `linux-x86_64`, `zero prove` runs `verifyLeafWithStates` under `--profile` (default
+`zerolang-func-v2`) before lowering to SMT. Passing `--smt-only` skips that abstract-interpretation
+pass so routines whose loops or addressing patterns fall outside a leaf profile can still be proved.
+
+`--smt-only` is restricted to `--target linux-x86_64` and cannot be combined with `--contract` or
+`--profile`. Before emitting VCs, it still enforces:
+
+- Routine length between `1` and `65536` bytes.
+- Full decoding with `decodeLeaf` and common profile refusals.
+- Refusal of `lock`-prefixed instructions and forbidden system or control instructions: `syscall`,
+  `cld`, `std`, `ud2`, `hlt`, `cli`, `sti`, `int`, `int3`, `sysenter`, and `sysexit`.
+
+Because the static verifier did not check memory bounds first, `--smt-only` records every memory
+load, store, `push`, and `pop` during symbolic execution and emits SMT memory-bounds VCs
+(`vc_entry_mem_bounds_*` and `vc_loop_<hex>_mem_bounds_*`) proving each access stays within
+declared parameter spans or the private stack window. Receipts record `"profile": "smt-only"`.
+
+## Solver selection, `--solver portfolio`, and `--crosscheck-solver`
+
+`zero prove` invokes only fixed solver names (`z3` and `bitwuzla`) with explicit argument arrays and
+no shell. Each VC has one cumulative wall-clock deadline (`--timeout-ms`, clamped to `100..60000`
+ms, default `15000` ms) shared across reduced parts, races, crosschecks, and fallbacks.
+
+Before any quantifier-free weakening or split part (`qfSmt2` or `qfParts`) is dispatched or trusted,
+`checkVcReduction` validates the reduction independently. If a reduction is rejected, the runner
+falls back directly to the original VC within the same deadline.
+
+| Option | Behavior |
+| --- | --- |
+| `--solver none` | Emits VCs without running a solver (`verdict: "EMITTED"`). Combine with `--emit-smt2 <dir>` to write `.smt2` files |
+| `--solver z3` | Runs `z3` only (refuses with `solver-not-found` if `z3` is missing from `PATH`) |
+| `--solver bitwuzla` | Runs `bitwuzla` only (refuses with `solver-not-found` if `bitwuzla` is missing from `PATH`) |
+| `--solver portfolio` | Requires both `z3` and `bitwuzla` on `PATH`. On hosts with 2 or more CPU cores, launches both side by side on every bitwuzla-eligible query (quantifier-free bit-vector, array, uninterpreted-function, and Boolean logic with no `forall`, `exists`, `Int`, or `Real`). The first decisive `sat` or `unsat` answer wins and immediately cancels the slower solver. Quantified or integer queries route directly to `z3`. On single-core hosts, falls back to single `z3` |
+| `--solver auto` (default) | Uses `portfolio` when both `z3` and `bitwuzla` are on `PATH` and at least 2 CPU cores are available. Otherwise uses `z3`, then `bitwuzla` |
+| `--crosscheck-solver` | Requires both `z3` and `bitwuzla` on `PATH` and cannot be combined with `--solver none`. Runs both solvers on every bitwuzla-eligible query. Any `sat` versus `unsat` disagreement fails closed immediately with `verdict: "ERROR"` and code `prove-solver-disagreement`. Any unconfirmed `timeout`, `unknown`, or `error` blocks `PROVED`. The receipt records `crosscheck: { enabled, agreed, disagreed, ineligible }` |
+
+## Independent proof checks (`cvc5`/`carcara` and Lean 4 `bv_decide`)
+
+Independent proof checking is implemented in `src/experimental/prove/independent-check.ts` and
+exercised by `scripts/independent-proof-spike.ts` and
+`test/experimental/independent-proof-check.test.ts`. It is a library and script workflow rather than
+a `zero prove` CLI flag. You can also export `.smt2` files from `zero prove` with `--emit-smt2 <dir>`.
+
+Two independent proof-checking paths exist in `src/experimental/prove/independent-check.ts`:
+
+- **`cvc5` + Alethe + `carcara` (`runCvc5CarcaraCheck`, `inspectAletheProof`):** invokes `cvc5`
+  with `--dump-proofs --proof-format-mode=alethe --proof-alethe-res-pivots` and
+  `--proof-granularity=theory-rewrite` (or `dsl-rewrite`), audits the Alethe proof text, and runs
+  `carcara check` (with optional `--rare-file`). Fails closed on any `holey` or `invalid` verdict,
+  any non-zero exit status, or any `:rule hole` or `:rule trust` step. Only `valid` proofs with
+  `0` holes and `0` trust steps are accepted.
+- **Lean 4 `bv_decide` (`emitLeanBvDecideModule`, `runLeanBvDecideCheck`):** deterministically
+  translates an SMT-LIB2 VC into a Lean 4 theorem proving `False` via `Std.Tactic.BVDecide`
+  (`bv_decide`). `mode: "bare"` handles pure `QF_BV` VCs directly. `mode: "ackermann"` handles
+  `checkVcReduction`-verified quantifier-free UF and Array VCs by emitting Lean-kernel-checked
+  `subst` and `congrArg` congruence lemmas. After `lean` exits `0`, `parseLeanAxiomsOutput` audits
+  `#print axioms` and fails closed on `sorryAx` or any unexpected axiom.
+
+Run the spike harness across the three x86-64 fixtures (`0grep-is_ascii_word_byte`,
+`0grep-count_lf_scalar`, and `core-memchr`) when `cvc5`, `carcara`, or `lean` are on `PATH`:
+
+```sh
+node scripts/independent-proof-spike.ts [--json] [--timeout-ms <n>] [--rare-file <path>] [--skip-cvc5] [--skip-lean]
+```
+
+## Verdicts, exit codes, and refusals
+
+`zero --experimental=prove` follows the standard `zero` exit-code contract:
+
+| Exit code | Meaning |
+| --- | --- |
+| <Num>0</Num> | Command succeeded (`PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `EMITTED`, or passing `spec-check`/`spec-fmt`/`spec-eval`) |
+| <Num>1</Num> | Proof refuted, vacuous, unknown, solver error, verification or side-channel failure, unmodeled instruction, or refused spec, hints, contract, or case |
+| <Num>2</Num> | Usage error (missing or conflicting flag, invalid value, or `--experimental=prove` not enabled) |
+
+### Proof verdicts
+
+| Verdict | Exit | Code | Meaning |
+| --- | ---: | --- | --- |
+| `PROVED` | <Num>0</Num> | `ok` | `vc_non_vacuity` returned `sat`, every proof VC returned `unsat`, and side-channel checks passed when `secrets` was declared under `--mode full` |
+| `FUNCTIONAL_PROVED` | <Num>0</Num> | `ok` | Functional proof VCs passed under `--mode functional` on a spec that also declares `secrets` (`side_channel.skipped_by_mode` is `true`) |
+| `SIDE_CHANNEL_PROVED` | <Num>0</Num> | `ok` | Constant-time and secret-erasure checks passed under `--mode side-channel` (including any SMT memory-erasure VCs) |
+| `EMITTED` | <Num>0</Num> | `ok` | VCs were emitted with `--solver none` and no solver ran |
+| `REFUTED` | <Num>1</Num> | `prove-refuted` | A proof VC returned `sat`, meaning the solver found a counterexample violating a postcondition, frame rule, loop invariant, ranking measure, memory bound, or erasure obligation |
+| `VACUOUS` | <Num>1</Num> | `prove-vacuous` | `vc_non_vacuity` returned `unsat`, meaning the preconditions or contract assumptions contradict each other and would prove anything trivially |
+| `UNKNOWN` | <Num>1</Num> | `prove-unknown` | The solver returned `unknown`, `timeout`, or `error` on a VC, or a `--crosscheck-solver` run was not confirmed |
+| `VERIFY_FAILED` | <Num>1</Num> | `prove-verify-failed` | `verifyLeafWithStates` (or the `--smt-only` decode and forbidden-op gate) rejected the routine before VC emission. Includes `verify_code` and `offset` |
+| `SIDE_CHANNEL_FAILED` | <Num>1</Num> | `ct-*` | The x86-64 constant-time or secret-erasure taint verifier found a violation (`ct-secret-branch`, `ct-secret-mem-addr`, `ct-secret-var-latency`, `ct-secret-return-leak`, `ct-secret-reg-not-erased`, `ct-secret-flag-not-erased`, `ct-secret-stack-not-erased`, `ct-secret-mem-not-erased`, `ct-call-unsupported`, `ct-indirect-branch-unsupported`, `ct-unclassified-insn`, `ct-unmodeled-insn`, `ct-analysis-budget`) |
+| `UNMODELED` | <Num>1</Num> | `prove-unmodeled-insn` | The routine contains an instruction that the target's SMT lowering does not model |
+| `ERROR` | <Num>1</Num> | varies | Configuration, solver, or lowering failure (`solver-not-found`, `prove-solver-disagreement`, `profile-verify-only`, `prove-no-secrets-declared`, `prove-contract-required`, `prove-unsupported-target`, missing loop invariant or ranking measure, or term/VC budget exceeded) |
+
+### Common spec, hints, and evaluation refusals
+
+`spec-check`, `spec-eval`, and `prove` fail closed with exit `1` and a JSON `code` when inputs are
+malformed:
+
+- **Spec and hints:** `spec-invalid`, `spec-type-error`, `spec-unsupported-syscall`,
+  `spec-target-mismatch`, `contract-invalid`, `hints-target-mismatch`, `hex-invalid`,
+  `hex-range-invalid`, `emit-dir-invalid`, `file-not-found`, `file-symlink-refused`,
+  `file-too-large`.
+- **Concrete evaluation (`spec-eval`):** `out-of-span-load` (reads past declared `span_bytes` or
+  `fold_at` index past `count`), `contract-precondition-failed` (including overlapping
+  `memory.disjoint_pairs`), `concrete-eval-bound` (`--max-iters` exhausted), and `eval-div-zero`.
+
+## Supported targets
+
+| Target | Lowering | Default profile | Vector / SIMD in functional proofs | `--contract` | Side-channel proofs |
+| --- | --- | --- | --- | --- | --- |
+| `linux-x86_64` | `x64-ir-v1` (`zerolang-ir-x64-v1`) | `zerolang-func-v2` (or `--smt-only`) | Scalar GPR only (no x86-64 SIMD functional proofs) | Supported (except `--smt-only`) | Supported (requires `--contract` and `secrets` in `spec.json`) |
+| `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | Integer 128-bit NEON lanes (`zerolang-neon-arm64-v1`), no floating point | Supported | Not supported (`prove-unsupported-target`) |
+| `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Not supported (`prove-unsupported-target`) |
+
+- **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
+  with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
+  cross-checking. Any `havoc`-tier instruction fails closed.
+- **`linux-aarch64`:** verifies with `verifyLeafWithStates`, decodes with `decodeArm64Leaf`, and
+  models exact 32-bit `w` zero-extension into 64-bit `x` registers, `xzr`/`wzr`, `AddWithCarry`
+  PSTATE NZCV flags, non-trapping `udiv`/`sdiv`, AAPCS64 register bindings, and 128-bit integer
+  NEON lanes.
+- **`wasm32`:** accepts `--wasm <path>` or `--hex <path>` with required `--func <name|index>`.
+  Models typed `i32`, `i64`, and `v128` locals, the operand stack, structured control flow, 32-bit
+  linear memory with exact 64-bit unsigned trap-freedom VCs for loads, stores, and `memory.fill`,
+  and a fixed SIMD128 subset (`v128.load`, `v128.store`, `i8x16.splat`, `i8x16.eq/ne/lt_u/le_u`,
+  `v128.and/or/xor/not/andnot/bitselect`, `v128.any_true`, `i8x16.all_true`, `i8x16.bitmask`).
+
+## Current limits
+
+- **No x86-64 SIMD functional proofs:** SSE, AVX, AVX2, and AVX-512 instructions lift to `havoc`
+  tier in `src/verify/lift-x64.ts` and are refused with `UNMODELED` (`prove-unmodeled-insn`) under
+  functional proving. `zerolang-avx512-v1` is `verify-only` and is refused with
+  `profile-verify-only` under `--mode full` and `--mode functional` (it is accepted for
+  `--mode side-channel`).
+- **Side-channel verification is partial:**
+  - Supported only on `--target linux-x86_64`. Both `linux-aarch64` and `wasm32` refuse with
+    `prove-unsupported-target` when `secrets` is declared and `--mode` is not `functional`.
+  - Requires `--contract <path>` and a `secrets` block in `spec.json`.
+  - Direct `call` (`ct-call-unsupported`) and indirect jumps (`ct-indirect-branch-unsupported`)
+    inside secret-annotated routines are refused.
+  - Constant-time checks assume the selected CPU timing model (`x86_64-doitm-v1` or
+    `x86_64-no-mul-v1`). Receipts record `"cpu_timing_mode_attested": false` because `zero` does
+    not attest host hardware MSR state.
+  - The taint fixpoint enforces a 16 MiB aggregate taint-buffer cap and a 64-pass RPO convergence
+    cap (`ct-analysis-budget`).
+- **Unmodeled instructions fail closed:**
+  - `linux-x86_64`: `syscall`, 1-operand widening `mul`/`imul`, `div`/`idiv`, `lock`-prefixed
+    atomics, and floating-point or vector instructions.
+  - `linux-aarch64`: floating-point instructions, `svc`, `bl`, `adr`, atomics, forbidden `x18`,
+    and non-`x30` `ret`.
+  - `wasm32`: floating-point instructions, calls or memory ops outside the modeled Core + Bulk
+    subset, and SIMD128 operations outside the `i8x16`/`v128` list above.
+- **Terminating loops with explicit hints only:** every loop cutpoint must have an inductive
+  invariant and a strictly decreasing ranking measure in `--hints`. Non-terminating event loops are
+  outside `zero prove`.
+- **`--smt-only` is x86-64 only:** passing `--smt-only` with `linux-aarch64` or `wasm32`, or
+  together with `--contract` or `--profile`, exits `2`.
+- **Independent checkers are outside the `zero prove` CLI:** `cvc5`/`carcara` and Lean 4
+  `bv_decide` checks are exposed through `src/experimental/prove/independent-check.ts` and
+  `scripts/independent-proof-spike.ts`, not as `zero prove` CLI flags.
