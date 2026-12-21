@@ -2282,7 +2282,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
     customPolicy === undefined
-      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls)
+      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls, entry)
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {

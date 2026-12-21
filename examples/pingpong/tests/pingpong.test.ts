@@ -26,21 +26,21 @@ const CASES_PATH = join(EXAMPLE_DIR, "tests", "http_eoh_scan.cases.json");
 const EXPECTED_HTTP_RESPONSE =
   "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong";
 const SERVER_MAIN_OFFSET = 0x1000;
-const SERVER_MAIN_LEN = 1929;
-const TOTAL_CODE_BYTES = 2172;
-const PACKED_ELF_BYTES = 6268;
+const SERVER_MAIN_LEN = 2010;
+const TOTAL_CODE_BYTES = 2253;
+const PACKED_ELF_BYTES = 6349;
 const CODE_VA_BASE = 0x2000;
 const RODATA_RESP_VA = 0x00e8;
 const RODATA_RESP_LEN = 61;
 const STACK_FRAME_BYTES = 0x4800;
 
 const PROVED_LEAVES: readonly { name: string; offsetHex: string; length: number }[] = [
-  { name: "http_eoh_scan", offsetHex: "0x1789", length: 85 },
-  { name: "classify_read", offsetHex: "0x17de", length: 59 },
-  { name: "classify_write", offsetHex: "0x1819", length: 60 },
-  { name: "calc_deadline_ms", offsetHex: "0x1855", length: 8 },
-  { name: "check_timeout", offsetHex: "0x185d", length: 14 },
-  { name: "release_tracked_count", offsetHex: "0x186b", length: 17 },
+  { name: "http_eoh_scan", offsetHex: "0x17da", length: 85 },
+  { name: "classify_read", offsetHex: "0x182f", length: 59 },
+  { name: "classify_write", offsetHex: "0x186a", length: 60 },
+  { name: "calc_deadline_ms", offsetHex: "0x18a6", length: 8 },
+  { name: "check_timeout", offsetHex: "0x18ae", length: 14 },
+  { name: "release_tracked_count", offsetHex: "0x18bc", length: 17 },
 ];
 
 function sleep(ms: number): Promise<void> {
@@ -215,7 +215,7 @@ test("examples/pingpong passes catalog validate, pack, verify-elf (positive and 
     assert.equal(negJson.code, "elf-syscall");
     assert.match(negJson.message, /shutdown/);
 
-    // Dual-decoder cross-check (objdump + llvm-mc) across all 2,172 executable bytes when tools are present.
+    // Dual-decoder cross-check (objdump + llvm-mc) across all 2,253 executable bytes when tools are present.
     const parsed = parseHexWithGaps(readFileSync(HEX_PATH, "utf8"), HEX_PATH);
     assert.equal(parsed.ok, true);
     if (parsed.ok) {
@@ -223,7 +223,7 @@ test("examples/pingpong passes catalog validate, pack, verify-elf (positive and 
       assert.equal(codeBytes.length, TOTAL_CODE_BYTES);
       try {
         const decoded = dualDecodeVerify(codeBytes, tempDir);
-        assert.equal(decoded.count, 505);
+        assert.equal(decoded.count, 514);
       } catch (err) {
         if (!String((err as Error).message).includes("found on PATH")) {
           throw err;
@@ -362,15 +362,20 @@ test("examples/pingpong server_main statically enforces stack bounds, EINTR retr
   assert.ok(decoded.insns.some((i) => i.opName === "cmp" && i.dstReg === "r13" && i.immediate === 1000));
   assert.ok(decoded.insns.some((i) => i.opName === "cmp" && i.dstReg === "r8" && i.immediate === 1024));
   // Direct call targets from server_main to all 6 Z3-proved pure leaves (file offset = 0x1000 + branchTarget):
+  assert.equal(
+    decoded.insns.filter((i) => i.opClass === "ret" || i.opName === "ret").length,
+    0,
+    "server_main must contain zero ret instructions",
+  );
   const callTargets = decoded.insns
     .filter((i) => i.branchKind === "call" && i.branchTarget !== null)
     .map((i) => SERVER_MAIN_OFFSET + (i.branchTarget as number));
-  assert.equal(callTargets.filter((t) => t === 0x1789).length, 2, "expected 2 calls to http_eoh_scan");
-  assert.equal(callTargets.filter((t) => t === 0x17de).length, 2, "expected 2 calls to classify_read");
-  assert.equal(callTargets.filter((t) => t === 0x1819).length, 2, "expected 2 calls to classify_write");
-  assert.equal(callTargets.filter((t) => t === 0x1855).length, 1, "expected 1 call to calc_deadline_ms");
-  assert.equal(callTargets.filter((t) => t === 0x185d).length, 1, "expected 1 call to check_timeout");
-  assert.equal(callTargets.filter((t) => t === 0x186b).length, 3, "expected 3 calls to release_tracked_count");
+  assert.equal(callTargets.filter((t) => t === 0x17da).length, 2, "expected 2 calls to http_eoh_scan");
+  assert.equal(callTargets.filter((t) => t === 0x182f).length, 2, "expected 2 calls to classify_read");
+  assert.equal(callTargets.filter((t) => t === 0x186a).length, 2, "expected 2 calls to classify_write");
+  assert.equal(callTargets.filter((t) => t === 0x18a6).length, 1, "expected 1 call to calc_deadline_ms");
+  assert.equal(callTargets.filter((t) => t === 0x18ae).length, 1, "expected 1 call to check_timeout");
+  assert.equal(callTargets.filter((t) => t === 0x18bc).length, 3, "expected 3 calls to release_tracked_count");
   // Inline EINTR (-4) retry checks on accept4 and graceful-close drain read (read/write EINTR proved in leaves):
   const eintrCmps = decoded.insns.filter(
     (i) => i.opName === "cmp" && i.dstReg === "rax" && i.immediate === -4,

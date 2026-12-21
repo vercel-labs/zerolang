@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Serve fixed HTTP/1.1 `200 OK` responses with body `pong` on `127.0.0.1:3000` from a standalone 6,268-byte hand-authored Linux x86-64 static PIE `W^X` ELF64 executable (`src/x86_64/pingpong.hex`). Every header byte and x86-64 instruction is authored directly with no compiler, assembler, linker, or catalog items.
+Serve fixed HTTP/1.1 `200 OK` responses with body `pong` on `127.0.0.1:3000` from a standalone 6,349-byte hand-authored Linux x86-64 static PIE `W^X` ELF64 executable (`src/x86_64/pingpong.hex`). Every header byte and x86-64 instruction is authored directly with no compiler, assembler, linker, or catalog items.
 
 ## Users
 
@@ -11,7 +11,7 @@ Serve fixed HTTP/1.1 `200 OK` responses with body `pong` on `127.0.0.1:3000` fro
 
 ## Behavior and priorities
 
-1. Static PIE `ET_DYN` ELF64 image with strict `W^X`, read-only segment (`0x0000..0x0125`) for ELF headers and the 61-byte HTTP response, 4 KiB unmapped virtual guard gap (`0x1000..0x1fff`), executable segment (`0x2000..0x287c`) holding `server_main` (1,929 bytes) and 6 Z3-proved pure leaves (`http_eoh_scan`, `classify_read`, `classify_write`, `calc_deadline_ms`, `check_timeout`, `release_tracked_count`, 243 bytes total), and non-executable stack (`PT_GNU_STACK` `PF_R|PF_W`)
+1. Static PIE `ET_DYN` ELF64 image with strict `W^X`, read-only segment (`0x0000..0x0125`) for ELF headers and the 61-byte HTTP response, 4 KiB unmapped virtual guard gap (`0x1000..0x1fff`), executable segment (`0x2000..0x28cd`) holding `server_main` (2,010 bytes, zero `ret` instructions) and 6 Z3-proved pure leaves (`http_eoh_scan`, `classify_read`, `classify_write`, `calc_deadline_ms`, `check_timeout`, `release_tracked_count`, 243 bytes total), and non-executable stack (`PT_GNU_STACK` `PF_R|PF_W`)
 2. Inline Linux syscalls restricted to the 15-entry `allowed_syscalls` allowlist in `project.json` (`rt_sigaction`, `socket`, `setsockopt`, `bind`, `listen`, `epoll_create1`, `epoll_ctl`, `clock_gettime`, `epoll_wait`, `read`, `write`, `shutdown`, `close`, `accept4`, `exit_group`), each statically proved constant by `zero verify-elf`
 3. Robust concurrent handling of keep-alive-less clients:
    - `SIGPIPE` is ignored via `rt_sigaction` so early disconnects or resets return `-EPIPE` without terminating the server
@@ -29,7 +29,7 @@ Each tracked connection receives a **fixed 3,000 ms total-connection deadline** 
 
 ## Resource budgets
 
-- Total packed ELF64 size: 6,268 bytes (2,172 bytes executable code, 61 bytes read-only response data, 232 bytes ELF headers, 3,803 bytes page-alignment zero gap)
+- Total packed ELF64 size: 6,349 bytes (2,253 bytes executable code, 61 bytes read-only response data, 232 bytes ELF headers, 3,803 bytes page-alignment zero gap)
 - Fixed stack frame: 18 KiB (`0x4800` bytes) holding `buf[1024]`, `events[64]`, syscall scratch, `state[1024]`, `wpos[1024]`, `deadline_ms[1024]`, `rbytes[1024]`, and `gen[1024]`
 - Active tracked client slots: capped at 1,000 with `fd < 1024` bounds guard
 - Per-connection header byte cap: 8,192 bytes

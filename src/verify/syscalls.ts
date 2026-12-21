@@ -749,6 +749,78 @@ type AuthoredSyscallAnalysis = {
   globalBlockReason: string | null;
 };
 
+function isReturnInsn(insn: DecodedInsn): boolean {
+  return (
+    insn.opClass === "ret" ||
+    insn.branchKind === "ret" ||
+    insn.opName === "ret" ||
+    insn.opName === "retaa" ||
+    insn.opName === "retab"
+  );
+}
+
+function writesRegister(arch: ArchDescriptor, canonicalReg: string, insn: DecodedInsn): boolean {
+  if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === canonicalReg) {
+    return true;
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === canonicalReg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true only when every instruction in `insns` provably preserves the hardware return
+ * address established by a direct `call` (x86-64 `[rsp]`) or `bl` (AArch64 `x30`) entry:
+ * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
+ * (on AArch64) zero writes to `x30`. Only plain `ret` encodings are accepted.
+ */
+function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "syscall" || insn.branchKind === "call") {
+      return false;
+    }
+    if (isReturnInsn(insn)) {
+      if (arch.id === "linux-x86_64") {
+        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
+          return false;
+        }
+      } else if (arch.id === "linux-aarch64") {
+        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (arch.id === "linux-x86_64") {
+      if (insn.opClass === "string" || insn.stackDelta !== 0) {
+        return false;
+      }
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind !== "read") {
+          return false;
+        }
+      }
+      if (writesRegister(arch, "rsp", insn)) {
+        return false;
+      }
+    } else if (arch.id === "linux-aarch64") {
+      if (writesRegister(arch, "x30", insn)) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isIndirectControlFlow(insn: DecodedInsn): boolean {
   if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
     return true;
@@ -870,14 +942,16 @@ function nextSyscallConst(
 function analyzeAuthoredSyscalls(
   ordered: readonly SyscallSpan[],
   arch: ArchDescriptor,
+  entryVaddr?: number,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
-  const decodedCatalog: { span: SyscallSpan; insns: readonly DecodedInsn[] }[] = [];
+  const decodedExternal: { span: SyscallSpan; insns: readonly DecodedInsn[] }[] = [];
+  const allDecoded: { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }[] = [];
 
   for (let s = 0; s < ordered.length; s++) {
     const span = ordered[s] as SyscallSpan;
-    if (span.kind !== "authored" && span.kind !== "catalog") {
+    if (span.kind === "padding") {
       continue;
     }
     const decoded = decodeForArch(arch, span.bytes);
@@ -888,6 +962,7 @@ function analyzeAuthoredSyscalls(
       };
     }
     const starts = new Set<number>();
+    let firstRetOffset: number | null = null;
     for (let i = 0; i < decoded.insns.length; i++) {
       const insn = decoded.insns[i] as DecodedInsn;
       starts.add(insn.offset);
@@ -899,11 +974,90 @@ function analyzeAuthoredSyscalls(
             " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
         };
       }
+      if (firstRetOffset === null && isReturnInsn(insn)) {
+        firstRetOffset = insn.offset;
+      }
     }
+    allDecoded.push({ span, insns: decoded.insns, firstRetOffset });
     if (span.kind === "authored") {
       decodedAuthored.push({ span, insns: decoded.insns, starts });
     } else {
-      decodedCatalog.push({ span, insns: decoded.insns });
+      decodedExternal.push({ span, insns: decoded.insns });
+    }
+  }
+
+  // Enforce return-target soundness: any return instruction can transfer control to an
+  // attacker-chosen authored syscall (bypassing constant setup) unless its entire span is
+  // entered exclusively via direct `call`/`bl` at offset 0 and never modifies the return
+  // address (`[rsp]` on x86-64, `x30` on AArch64).
+  const hasCallToStart = new Set<string>();
+  const hasUnsafeReturnEntry = new Set<string>();
+  for (let s = 0; s < allDecoded.length; s++) {
+    const item = allDecoded[s]!;
+    if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
+      hasUnsafeReturnEntry.add(item.span.span_id);
+    }
+    if (
+      entryVaddr !== undefined &&
+      entryVaddr >= item.span.vaddr &&
+      entryVaddr < item.span.vaddr + item.span.bytes.length
+    ) {
+      hasUnsafeReturnEntry.add(item.span.span_id);
+    }
+  }
+  const byVaddr = allDecoded.slice();
+  byVaddr.sort((a, b) => a.span.vaddr - b.span.vaddr);
+  for (let s = 1; s < byVaddr.length; s++) {
+    const prev = byVaddr[s - 1]!;
+    const curr = byVaddr[s]!;
+    if (prev.span.vaddr + prev.span.bytes.length === curr.span.vaddr) {
+      const last = prev.insns.length > 0 ? (prev.insns[prev.insns.length - 1] as DecodedInsn) : null;
+      const stopsFallthrough =
+        last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
+      if (stopsFallthrough === false) {
+        hasUnsafeReturnEntry.add(curr.span.span_id);
+      }
+    }
+  }
+  for (let s = 0; s < allDecoded.length; s++) {
+    const src = allDecoded[s]!;
+    for (let i = 0; i < src.insns.length; i++) {
+      const insn = src.insns[i] as DecodedInsn;
+      if (insn.branchTarget === null) {
+        continue;
+      }
+      const targetVa = src.span.vaddr + insn.branchTarget;
+      for (let d = 0; d < allDecoded.length; d++) {
+        const dst = allDecoded[d]!;
+        if (targetVa < dst.span.vaddr || targetVa >= dst.span.vaddr + dst.span.bytes.length) {
+          continue;
+        }
+        if (src.span.span_id === dst.span.span_id) {
+          continue;
+        }
+        if (insn.branchKind === "call" && targetVa === dst.span.vaddr) {
+          hasCallToStart.add(dst.span.span_id);
+        } else {
+          hasUnsafeReturnEntry.add(dst.span.span_id);
+        }
+      }
+    }
+  }
+  for (let s = 0; s < allDecoded.length; s++) {
+    const item = allDecoded[s]!;
+    if (item.firstRetOffset === null) {
+      continue;
+    }
+    const callOnlyEntry =
+      hasCallToStart.has(item.span.span_id) && hasUnsafeReturnEntry.has(item.span.span_id) === false;
+    if (callOnlyEntry === false || isPureReturnSafeBody(item.insns, arch) === false) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "uncontrolled return at offset " + String(item.span.file_offset + item.firstRetOffset) +
+          " in " + item.span.kind + " " + item.span.span_id +
+          " prevents proving constant syscall numbers",
+      };
     }
   }
 
@@ -962,9 +1116,9 @@ function analyzeAuthoredSyscalls(
     return null;
   };
 
-  for (let s = 0; s < decodedCatalog.length; s++) {
-    const cat = decodedCatalog[s]!;
-    const err = recordBranchTargetsIntoAuthored(cat.span, cat.insns);
+  for (let s = 0; s < decodedExternal.length; s++) {
+    const ext = decodedExternal[s]!;
+    const err = recordBranchTargetsIntoAuthored(ext.span, ext.insns);
     if (err !== null) {
       return { provedBySpan, globalBlockReason: err };
     }
@@ -981,7 +1135,7 @@ function analyzeAuthoredSyscalls(
       const insn = src.insns[i] as DecodedInsn;
       if (
         (insn.branchKind === "jmp" ||
-          insn.branchKind === "ret" ||
+          isReturnInsn(insn) ||
           insn.branchKind === "call" ||
           insn.opClass === "syscall" ||
           insn.terminates) &&
@@ -1027,6 +1181,7 @@ export function syscallPolicy(
   spans: readonly SyscallSpan[],
   arch: ArchDescriptor = DEFAULT_ARCH,
   allowedSyscalls?: readonly string[],
+  entryVaddr?: number,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1059,7 +1214,7 @@ export function syscallPolicy(
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
   const analysis: AuthoredSyscallAnalysis | null =
-    allowedSet.size > 0 ? analyzeAuthoredSyscalls(ordered, arch) : null;
+    allowedSet.size > 0 ? analyzeAuthoredSyscalls(ordered, arch, entryVaddr) : null;
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
 
   // Partition sorted spans into maximal runs that are contiguous in the file and in

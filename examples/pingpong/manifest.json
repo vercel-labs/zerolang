@@ -4,8 +4,8 @@
   "id": "examples/pingpong",
   "version": "0.0.0",
   "files": {
-    "intent.md": "sha256:4572d3137d33911a6b4af60491c0f1a3ff2c125ad2907f786a18a69fe4e73e72",
-    "project.json": "sha256:0f4c4f0794077bc3e1d228cfd12e26bc38faa386ccb42484c8269564af6b65da",
+    "intent.md": "sha256:6d39cf886f8cfbf8ac05ee785684736592ef8ab90228cb16ec4a3b56cf5024b4",
+    "project.json": "sha256:d08b581eae44d5042a108d65e87122a1dda52afaef281af40acbe46bd5a1e69e",
     "proof/x86_64/calc_deadline_ms.proof.json": "sha256:c7232cc3bda845ab92efcf2f8963fbfc301342ec418b1bd93646f17898521062",
     "proof/x86_64/check_timeout.proof.json": "sha256:eb8243565068e91330e619ad6cc6a035a25f0025ebe79e7b43d94a8a599fbdde",
     "proof/x86_64/classify_read.proof.json": "sha256:0148c9b4976950c894c8127fe06267fc478500381a966e7c9294d543f9bb34fd",
@@ -18,10 +18,10 @@
     "specs/classify_write.spec.json": "sha256:d1f9fb6c6a8e2e4461cc27f456e1b597829d59041781f73a2b0d9150465b0282",
     "specs/http_eoh_scan.spec.json": "sha256:1e01d8067037c8295a7bd236ab9e34356a1a97228081552cbde95d62c82898c0",
     "specs/release_tracked_count.spec.json": "sha256:a2c13cbd6631f41465bcdba26cded61c35101044c82e0452c666b9cecc1d90b3",
-    "src/x86_64/pingpong.hex": "sha256:ba9c95f38b08a6dd54478e2c2a007a5a1803f09f77dc9eda83ffd25f219f2554",
+    "src/x86_64/pingpong.hex": "sha256:a0f87ebfd03fc2e4671327a5028c380191fb7a728adcb5f4ee34df5e1b5f473b",
     "tests/http_eoh_scan.cases.json": "sha256:bd420f1a1423d8655a28cd100c3f6c866468e7b5437615ea6a7afc58146ae42c",
-    "tests/pingpong.test.ts": "sha256:6521e8385f1b3de64215f6ef7171d619d1e9f2c8f58e2a009436a021525a9935",
+    "tests/pingpong.test.ts": "sha256:aec7d08de7eb3fc776098a27e9f3bd02d5f373597f7ec7b802f343313e494e82",
     "tests/public.json": "sha256:be640f26884ad2467a22595388635ebd0f7e71b580e1a7808b1ea0efdfc7516f"
   },
-  "bundle_digest": "sha256:5c61863034e7b2df022b174dd127bb55289ecc9f32a9b542209892953534bbdb"
+  "bundle_digest": "sha256:36707a8689d979bf216f5cb3165b4e04ab47276079577c1dcf8a8eb77ee5670c"
 }
