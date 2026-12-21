@@ -135,10 +135,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.2";
+export const VERSION = "0.14.3";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.2";
+export const VERIFIER_VERSION = "0.14.3";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -329,6 +329,11 @@ function flagValues(args: Args, name: string): string[] {
     }
   }
   return out;
+}
+
+/** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
+function ignoreClosedPipe(stream: NodeJS.WriteStream): void { // scriptc-allow SC6107 — the stream typings leave on("error") untyped
+  stream.on("error", () => {});
 }
 
 function emit(text: string): void {
@@ -3338,6 +3343,12 @@ export function runCli(argv: readonly string[]): number {
   const command = args.length > 0 ? (args[0] as string) : "";
   const wantsJson = args.indexOf("--json") >= 0;
   const parsed = parseArgs(args.slice(1));
+
+  /* A consumer that closes the pipe early (`zero skills | head -1`) makes the next write fail
+   * with EPIPE. That is the consumer's choice, not a failure of this command, so the error is
+   * absorbed. The language server keeps the default: it writes its protocol to fd 1 with
+   * writeSync and must see that descriptor's errors itself. */
+  if (command !== "lsp") ignoreClosedPipe(process.stdout);
 
   if (command === "") {
     process.stderr.write(NAME + ": no command given\n\n" + USAGE + "\n");

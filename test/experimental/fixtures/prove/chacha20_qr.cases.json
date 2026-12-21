@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "name": "rfc8439_sec2_1_1",
+      "inputs": {
+        "state_hex": "1111111104030201436f8d9b67452301"
+      },
+      "expected": {
+        "ok": 0,
+        "state_post_hex": "f4922aeacef81ccb2e478145bbc48158"
+      }
+    },
+    {
+      "name": "all_zero",
+      "inputs": {
+        "state_hex": "00000000000000000000000000000000"
+      },
+      "expected": {
+        "ok": 0,
+        "state_post_hex": "00000000000000000000000000000000"
+      }
+    }
+  ]
+}

@@ -65,6 +65,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "test", opName: "test", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "cdq", opName: "cdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "cdq", opName: "cqo", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cdq", opName: "cwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "flags", opName: "clc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "flags", opName: "stc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "setcc", opName: "setcc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -93,6 +94,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "xchg", opName: "xchg", countForm: "mem", doitm: "variable", noMul: "variable" },
   { opClass: "bmi", opName: "bextr", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bmi", opName: "bzhi", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bmi", opName: "shlx", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "bmi", opName: "blsr", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "popcnt", opName: "popcnt", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsf", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsr", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -115,6 +118,9 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_mov", opName: "movsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movhlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movlhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movmskps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "pand", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "pandn", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "por", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -157,6 +163,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_arith", opName: "sqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "rcpss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "rsqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rcpps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rsqrtps", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "minss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "maxss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "addps", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -224,6 +232,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_shuffle", opName: "pshufhw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "pshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "shufps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpckhbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -268,6 +278,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_mov", opName: "vmovdqu8", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqu32", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqu64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vpmovzxwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandnd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -282,14 +293,19 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_arith", opName: "vpminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpmulld", countForm: "any", doitm: "fixed_all", noMul: "variable" },
   { opClass: "evex_cmp", opName: "vpcmpb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vptestmd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestmq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestnmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsrld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpslld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsllvd", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
   { opClass: "evex_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -317,6 +333,10 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "kmask", opName: "kxorw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kxord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kxorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -333,6 +353,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
 
 export function insnCountForm(insn: DecodedInsn): "imm" | "reg" | "mem" {
   if (insn.opClass === "shift" || insn.opClass === "rotate") {
+    if (insn.shiftCountKind === "one" || insn.shiftCountKind === "imm") return "imm";
+    if (insn.shiftCountKind === "reg") return "reg";
     return insn.immediate !== null ? "imm" : "reg";
   }
   if (insn.opClass === "xchg") {
@@ -538,7 +560,8 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
   if (op === "clc" || op === "stc") return FLAGS_CF_ONLY;
 
   if (op === "shl" || op === "shr" || op === "sar") {
-    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    if (insn.shiftCountKind === "one") return FLAGS_SHIFT_1;
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) return FLAGS_ALL_JOIN;
     const mask = insn.opWidth === 64 ? 63 : 31;
     const cnt = insn.immediate & mask;
     if (cnt === 0) return FLAGS_NONE;
@@ -547,7 +570,8 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
   }
 
   if (op === "rol" || op === "ror") {
-    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    if (insn.shiftCountKind === "one") return FLAGS_ROTATE_1;
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) return FLAGS_ALL_JOIN;
     const mask = insn.opWidth === 64 ? 63 : 31;
     const cnt = insn.immediate & mask;
     if (cnt === 0) return FLAGS_NONE;
@@ -576,6 +600,15 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     };
   }
   if (op === "bzhi") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF,
+      undefinedMask: FLAG_BIT_PF | FLAG_BIT_AF,
+      preservedMask: 0,
+    };
+  }
+  if (op === "shlx") return FLAGS_NONE;
+  if (op === "blsr") {
     return {
       readMask: 0,
       definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF,
@@ -698,6 +731,14 @@ export function lookupX64ImplicitSpec(insn: DecodedInsn): ImplicitOpSpec | null 
     }
   }
 
+  if (op === "cwd") {
+    return {
+      implicitReads: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+      implicitWrites: [{ reg: "rdx", lanes: LANE_LOW16, clearsUpper32: false }],
+      readsExplicitRm: false,
+      clearsUpperVec0To15: false,
+    };
+  }
   if (op === "cdq") {
     return {
       implicitReads: [{ reg: "rax", lanes: LANE_LOW32, clearsUpper32: false }],

@@ -2,6 +2,29 @@
  * Barrel exports for the experimental `prove` feature (Steps L1 & L2).
  */
 export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
+export {
+  clearProofCache,
+  computeProofCacheKey,
+  defaultProveCacheDir,
+  evictLruCacheEntries,
+  isCacheableProofOutcome,
+  PROVE_CACHE_CHECKER_VERSION,
+  PROVE_CACHE_DEFAULT_MAX_BYTES,
+  PROVE_CACHE_DEFAULT_MAX_MB,
+  PROVE_CACHE_MAX_ENTRY_BYTES,
+  PROVE_CACHE_PROVER_VERSION,
+  PROVE_CACHE_SCHEMA,
+  PROVE_CACHE_SEMANTICS_VERSION,
+  readProofCacheEntry,
+  writeProofCacheEntry,
+  type CacheWriteResult,
+  type CachedProofRecord,
+  type CachedVcReport,
+  type ClearProofCacheResult,
+  type ProofCacheCalleeRef,
+  type ProofCacheKeyInputs,
+  type ProofCacheReceipt,
+} from "./cache.ts";
 export { PROVE_FEATURE } from "./cli.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
@@ -51,14 +74,23 @@ export {
   type VcFragmentKind,
 } from "./independent-check.ts";
 export {
+  checkBvToAufliaTranslation,
+  checkConcatExtractSimplification,
   checkVcReduction,
   parseSmtScript,
   sexprEquals,
   sexprKey,
+  type ConcatSimplifyCheckResult,
   type ParseSmtResult,
   type ReductionCheckResult,
   type SExpr,
+  type TheoryTranslationCheckResult,
 } from "./reduction-check.ts";
+export {
+  simplifyBvConcatExtracts,
+  tryCheckedLowerQfBvToQfAuflia,
+  tryLowerQfBvToQfAuflia,
+} from "./lia-translate.ts";
 export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
@@ -111,6 +143,7 @@ export {
   lookupX64Latency,
   transferTablesSha256,
   verifySideChannelX64,
+  type CalleeSideChannelSummary,
   type CtModelId,
   type DeclassifiedEntry,
   type FlagSpec,
@@ -118,6 +151,7 @@ export {
   type LatencyRow,
   type LatencyVerdict,
   type SecretErasureStatus,
+  type SideChannelCallOptions,
   type SideChannelReceipt,
   type SideChannelResult,
   type SideChannelSuccess,

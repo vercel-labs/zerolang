@@ -794,6 +794,40 @@ test("verify-elf verifies a project image", () => {
   assert.equal(report.elf.regions.length >= 3, true);
 });
 
+test("verify-elf accepts the pingpong example's authored syscalls under its own project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-pingpong-"));
+  const elf = join(dir, "pingpong");
+  const packed = runCli([
+    "pack",
+    "--file",
+    "examples/pingpong/src/x86_64/pingpong.hex",
+    "--out",
+    elf,
+    "--executable",
+  ]);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+
+  const result = runCli([
+    "verify-elf",
+    "--elf",
+    elf,
+    "--project",
+    "examples/pingpong",
+    "--layout",
+    "standalone",
+    "--require-guard-gaps",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.code, "verified");
+  assert.equal(
+    report.syscalls.some((site) => site.span_kind === "authored" && site.allowed === true),
+    true,
+  );
+});
+
 test("a project with no catalog placements fails the image as elf-coverage", () => {
   const dir = projectDir();
   // The same image with its placements in place verifies; taking them out of the project
@@ -1647,6 +1681,184 @@ test("verify-elf accepts authored x86-64 syscalls whose constant numbers match p
   const cliDefault = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
   assert.equal(cliDefault.status, 1);
   assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
+});
+
+test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {
+  // rt_sigaction(0, &{sa_handler=leaf+30}, NULL, 8), then an approved exit_group at +30.
+  // The handler address is the exit_group `syscall`, so a signal would run it with rax from
+  // the interrupted context instead of the proved 231.
+  const head = "488d75f0" + "48c745f0";
+  const tail =
+    "b80d000000" + "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const leafHexAt = (handler: number): string => {
+    let imm = "";
+    for (let i = 0; i < 4; i++) {
+      const byte = Math.floor(handler / 2 ** (8 * i)) % 256;
+      imm += byte.toString(16).padStart(2, "0");
+    }
+    return head + imm + tail;
+  };
+  const verifyLeafHex = (leafHex: string): ElfVerifyResult =>
+    verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: leafHex.length / 2,
+          allowed_edges: [],
+        },
+      ],
+      allowedSyscalls: ["rt_sigaction", "exit_group"],
+    });
+
+  const codeHandler = verifyLeafHex(leafHexAt(LEAF_VA + 30));
+  assert.equal(codeHandler.ok, false);
+  assert.equal(codeHandler.code, "elf-syscall");
+  assert.match(codeHandler.message, /signal handler/);
+
+  // SIG_IGN enters no code, so the same leaf with sa_handler = 1 verifies.
+  const ignored = verifyLeafHex(leafHexAt(1));
+  assert.equal(ignored.ok, true, ignored.message);
+  assert.equal(ignored.code, "verified");
+
+  // Every other way to name the handler is refused rather than assumed safe.
+  const tailOnly = tail;
+  const variants: { name: string; leafHex: string; message: RegExp }[] = [
+    {
+      name: "act pointer from another register",
+      leafHex: "4889c6" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act struct loaded from memory",
+      leafHex: "488b75e8" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act pointer set before the call's basic block",
+      leafHex:
+        "48c745f001000000" + "31c0" + "0f05" + "488d75f0" + "b80d000000" + "31ff" + "31d2" +
+        "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler written at another width",
+      leafHex: "488d75f0" + "c745f001000000" + "b80d000000" + "31ff" + "31d2" + "0f05" +
+        "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through the stack pointer",
+      leafHex:
+        "488d75f0" + "48c745f001000000" + "50" + "48c7042402000000" + "58" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through an indexed frame address",
+      leafHex:
+        "488d75f0" + "31c9" + "48c745f001000000" + "48c7440df000000000" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+  ];
+  for (const variant of variants) {
+    const refused = verifyLeafHex(variant.leafHex);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, variant.message, variant.name);
+  }
+
+  // A no-op that rewrites the act register must not stand in for zeroing it. The published check
+  // treated `mov rsi, rsi` as "act = 0", so a handler address went in with the proof skipped.
+  const imm32 = (value: number): string => {
+    let out = "";
+    for (let i = 0; i < 4; i++) {
+      out += (Math.floor(value / 2 ** (8 * i)) % 256).toString(16).padStart(2, "0");
+    }
+    return out;
+  };
+  const withExtra = (extra: string): string => head + imm32(LEAF_VA + 30) + extra + tail;
+  const selfMoves: { name: string; extra: string }[] = [
+    { name: "mov rsi, rsi", extra: "4889f6" },
+    { name: "mov esi, esi", extra: "89f6" },
+    { name: "add rsi, 0", extra: "4883c600" },
+    { name: "mov rdi, rdi", extra: "4889ff" },
+  ];
+  for (const variant of selfMoves) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // The real zeroing forms still prove a null act argument, so the struct is never installed.
+  const zeroed: { name: string; extra: string }[] = [
+    { name: "xor rsi, rsi", extra: "4831f6" },
+    { name: "mov esi, 0", extra: "be00000000" },
+  ];
+  for (const variant of zeroed) {
+    const accepted = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(accepted.ok, true, `${variant.name} must prove a null act: ${accepted.message}`);
+    assert.equal(accepted.code, "verified");
+  }
+
+  // A partial self-xor leaves the upper bits of the act register in place, so it proves nothing.
+  const partialZero: { name: string; extra: string }[] = [
+    { name: "xor sil, sil", extra: "4030f6" },
+    { name: "xor si, si", extra: "6631f6" },
+  ];
+  for (const variant of partialZero) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // A store that lands inside the eight-byte sa_handler field also decides the handler, so a
+  // partial or overlapping store after the full one is refused rather than skipped.
+  const storeHead = "488d75f0";
+  const fullIgn = "48c745f001000000";
+  const overlapping = verifyLeafHex(storeHead + fullIgn + "c645f140" + tail);
+  assert.equal(overlapping.ok, false, "an overlapping byte store must be refused");
+  assert.equal(overlapping.code, "elf-syscall");
+  assert.match(overlapping.message, /partial or overlapping store/);
+
+  const dwordAtField = verifyLeafHex(storeHead + "c745f001000000" + tail);
+  assert.equal(dwordAtField.ok, false, "a four-byte handler store must be refused");
+  assert.equal(dwordAtField.code, "elf-syscall");
+  assert.match(dwordAtField.message, /partial or overlapping store/);
+
+  // A full-width store of 0 or 1 after an overlapping one still decides the whole field.
+  const overwritten = verifyLeafHex(storeHead + "c645f140" + fullIgn + tail);
+  assert.equal(overwritten.ok, true, overwritten.message);
+  assert.equal(overwritten.code, "verified");
+
+  // A read-modify-write after the store leaves the code address in the field while reading as
+  // 0 or 1, so every such opcode is refused rather than taken for SIG_DFL or SIG_IGN.
+  const codeStore = imm32(LEAF_VA + 30);
+  const rmwOps: { name: string; op: string }[] = [
+    { name: "or qword [slot], 1", op: "48834df001" },
+    { name: "and qword [slot], 1", op: "488365f001" },
+    { name: "xor qword [slot], 1", op: "488375f001" },
+    { name: "add qword [slot], 1", op: "488345f001" },
+    { name: "sub qword [slot], 1", op: "48836df001" },
+    { name: "inc qword [slot]", op: "48ff45f0" },
+    { name: "not qword [slot]", op: "48f755f0" },
+    { name: "or byte [slot], 1", op: "804df001" },
+  ];
+  for (const variant of rmwOps) {
+    const refused = verifyLeafHex(storeHead + "48c745f0" + codeStore + variant.op + tail);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /read-modify-write/, variant.name);
+  }
+
+  // A plain store of 0 or 1 after a read-modify-write still decides the field.
+  const rmwThenStore = verifyLeafHex(storeHead + "48834df001" + fullIgn + tail);
+  assert.equal(rmwThenStore.ok, true, rmwThenStore.message);
+  assert.equal(rmwThenStore.code, "verified");
 });
 
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {

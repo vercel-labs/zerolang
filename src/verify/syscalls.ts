@@ -24,7 +24,7 @@
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
@@ -936,6 +936,127 @@ function nextSyscallConst(
 }
 
 /**
+ * True only when `insn` provably writes zero to the whole of `reg`. A move from the register
+ * itself is a no-op, not a zero, so it is refused here along with any other form that leaves the
+ * previous value in place.
+ */
+function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): boolean {
+  if (insn.memAccess.length > 0) return false;
+  if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return false;
+  if (insn.opName === "mov" && insn.srcReg === null && insn.immediate === 0) {
+    return insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
+  }
+  if (arch.id === "linux-x86_64") {
+    /* Only a 32- or 64-bit self-xor or self-sub zeroes the whole register. `xor sil,sil` leaves
+     * the upper 56 bits of rsi in place, so it proves nothing about the act argument. */
+    return (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      archNormalizeReg(arch, insn.srcReg) === reg &&
+      insn.srcSubReg === insn.dstSubReg &&
+      (insn.dstSubReg === "low32" || insn.dstSubReg === "full64") &&
+      insn.immediate === null
+    );
+  }
+  return insn.opName === "mov" && (insn.srcReg === "xzr" || insn.srcReg === "wzr");
+}
+
+/**
+ * `rt_sigaction` can name an entry point the rest of the policy never sees: a handler address is
+ * data, not a branch, so the kernel can start executing at any instruction with the interrupted
+ * registers. On x86-64 that is `rax = 0` at the handler, which would run an approved `read` site
+ * where the verifier proved `write`. A handler is accepted only when the act argument is null or
+ * its `sa_handler` is proved to be SIG_DFL (0) or SIG_IGN (1), which enter no code.
+ */
+function sigactionHandlerProblem(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  syscallIndex: number,
+  leaders: ReadonlySet<number>,
+): string | null {
+  let blockStart = syscallIndex;
+  while (blockStart > 0 && leaders.has((insns[blockStart] as DecodedInsn).offset) === false) {
+    blockStart--;
+  }
+
+  const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
+  let frameSlot: number | null = null;
+  let actFound = false;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (writesRegister(arch, actReg, insn) === false) continue;
+    actFound = true;
+    if (insn.opName === "lea" && insn.memAccess.length === 1) {
+      const mem = insn.memAccess[0] as MemAccess;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        frameSlot = mem.disp;
+      }
+    } else if (zeroesRegister(arch, actReg, insn)) {
+      return null;
+    }
+    break;
+  }
+  if (actFound === false) {
+    return "rt_sigaction act argument is not set in the same basic block";
+  }
+  if (frameSlot === null) {
+    return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+  }
+
+  const slot: number = frameSlot;
+  const fieldEnd: number = slot + 8;
+  let handler: number | null = null;
+  let found = false;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const mem = insn.memAccess[m] as MemAccess;
+      /* A plain store replaces the field, so it can be read as the value it writes. A
+       * read-modify-write reads the previous value and puts something else there, so it never
+       * proves the field's value and is refused below. A read alone leaves the field alone. */
+      const plainStore = mem.kind === "write";
+      if (mem.kind === "read") continue;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        const start = mem.disp;
+        const end = mem.disp + (mem.width > 0 ? mem.width : 8);
+        if (start >= fieldEnd || end <= slot) continue;
+        /* Any write that lands inside the eight-byte sa_handler field decides its value, so a
+         * partial store, an overlapping store, or a read-modify-write is refused instead of
+         * skipped. Only one plain full-width store of 0 or 1 at the field's start proves
+         * SIG_DFL or SIG_IGN. */
+        if (plainStore === false) {
+          return "rt_sigaction sa_handler field is rewritten by a read-modify-write";
+        }
+        if (start !== slot || mem.width !== 8 || insn.immediate === null) {
+          return "rt_sigaction sa_handler field is written by a partial or overlapping store";
+        }
+        handler = insn.immediate;
+        found = true;
+        break;
+      }
+      /* A store closer to the call than the handler store could rewrite the slot after it. */
+      if (mem.base === "rbp" && mem.index !== null) {
+        return "rt_sigaction sa_handler slot may be rewritten through an indexed frame address";
+      }
+      if (mem.base === "rsp") {
+        return "rt_sigaction sa_handler slot may be rewritten through the stack pointer";
+      }
+      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rip") {
+        return "rt_sigaction sa_handler slot may be rewritten through an unknown base register";
+      }
+    }
+    if (found) break;
+  }
+  if (found === false) {
+    return "rt_sigaction sa_handler is not written in the same basic block";
+  }
+  if (handler !== 0 && handler !== 1) {
+    return "rt_sigaction registers a code address as a signal handler, which would enter an approved syscall site with unverified registers";
+  }
+  return null;
+}
+
+/**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
  */
@@ -1147,6 +1268,7 @@ function analyzeAuthoredSyscalls(
   }
 
   const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const sigactionNumber = linuxSyscallNumberForName(arch, "rt_sigaction");
   for (let s = 0; s < decodedAuthored.length; s++) {
     const item = decodedAuthored[s]!;
     const leaders = leadersBySpan.get(item.span.span_id) as Set<number>;
@@ -1159,6 +1281,17 @@ function analyzeAuthoredSyscalls(
         trackedConst = null;
       }
       if (insn.opClass === "syscall") {
+        if (sigactionNumber !== null && trackedConst === sigactionNumber) {
+          const problem = sigactionHandlerProblem(arch, item.insns, i, leaders);
+          if (problem !== null) {
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
+                item.span.span_id + ": " + problem,
+            };
+          }
+        }
         proved.set(insn.offset, trackedConst);
         trackedConst = null;
         continue;
