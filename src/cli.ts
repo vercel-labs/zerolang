@@ -41,7 +41,17 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
   return runCli(argv);
 }
 
+/** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
+function ignoreClosedPipe(stream: NodeJS.WriteStream): void { // scriptc-allow SC6107 — the stream typings leave on("error") untyped
+  stream.on("error", () => {});
+}
+
 async function main(): Promise<void> {
+  /* A consumer that closes the pipe early (`zero skills | head -1`) makes the next write fail
+   * with EPIPE. That is the consumer's choice, not a failure of this command, so the error is
+   * absorbed instead of ending the process with a write error. */
+  ignoreClosedPipe(process.stdout);
+
   const prepared = prepareExperimental(
     process.argv,
     process.env[EXPERIMENTAL_ENV],

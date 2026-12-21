@@ -43,7 +43,7 @@ test("skills directory candidates drop a build root the module URL cannot resolv
   process.env.ZEROLANG_SKILLS_DIR = "";
   try {
     const beside = dirname(process.execPath);
-    const candidates = skillsDirCandidates("file://build-host/home/runner/src/skills/skills.ts");
+    const candidates = skillsDirCandidates("file:///home/runner/zero%2Fskills/src/skills/skills.ts");
 
     assert.deepEqual(candidates, [
       resolve(join(beside, "skills")),

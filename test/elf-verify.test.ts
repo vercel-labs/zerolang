@@ -1683,6 +1683,46 @@ test("verify-elf accepts authored x86-64 syscalls whose constant numbers match p
   assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
 });
 
+test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {
+  // rt_sigaction(0, &{sa_handler=leaf+30}, NULL, 8), then an approved exit_group at +30.
+  // The handler address is the exit_group `syscall`, so a signal would run it with rax from
+  // the interrupted context instead of the proved 231.
+  const head = "488d75f0" + "48c745f0";
+  const tail =
+    "b80d000000" + "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const leafHexAt = (handler: number): string => {
+    let imm = "";
+    for (let i = 0; i < 4; i++) {
+      const byte = Math.floor(handler / 2 ** (8 * i)) % 256;
+      imm += byte.toString(16).padStart(2, "0");
+    }
+    return head + imm + tail;
+  };
+  const verifyLeafHex = (leafHex: string): ElfVerifyResult =>
+    verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: leafHex.length / 2,
+          allowed_edges: [],
+        },
+      ],
+      allowedSyscalls: ["rt_sigaction", "exit_group"],
+    });
+
+  const codeHandler = verifyLeafHex(leafHexAt(LEAF_VA + 30));
+  assert.equal(codeHandler.ok, false);
+  assert.equal(codeHandler.code, "elf-syscall");
+  assert.match(codeHandler.message, /signal handler/);
+
+  // SIG_IGN enters no code, so the same leaf with sa_handler = 1 verifies.
+  const ignored = verifyLeafHex(leafHexAt(1));
+  assert.equal(ignored.ok, true, ignored.message);
+  assert.equal(ignored.code, "verified");
+});
+
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {
   const allowed = ["read", "write", "exit_group"];
   const verifyLeafHex = (leafHex: string): ElfVerifyResult =>

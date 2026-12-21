@@ -24,7 +24,7 @@
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
@@ -936,6 +936,91 @@ function nextSyscallConst(
 }
 
 /**
+ * `rt_sigaction` can name an entry point the rest of the policy never sees: a handler address is
+ * data, not a branch, so the kernel can start executing at any instruction with the interrupted
+ * registers. On x86-64 that is `rax = 0` at the handler, which would run an approved `read` site
+ * where the verifier proved `write`. A handler is accepted only when the act argument is null or
+ * its `sa_handler` is proved to be SIG_DFL (0) or SIG_IGN (1), which enter no code.
+ */
+function sigactionHandlerProblem(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  syscallIndex: number,
+  leaders: ReadonlySet<number>,
+): string | null {
+  let blockStart = syscallIndex;
+  while (blockStart > 0 && leaders.has((insns[blockStart] as DecodedInsn).offset) === false) {
+    blockStart--;
+  }
+
+  const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
+  let frameSlot: number | null = null;
+  let actFound = false;
+  let actIndex = -1;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (writesRegister(arch, actReg, insn) === false) continue;
+    actFound = true;
+    actIndex = i;
+    if (insn.opName === "lea" && insn.memAccess.length === 1) {
+      const mem = insn.memAccess[0] as MemAccess;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        frameSlot = mem.disp;
+      }
+    } else if (insn.immediate === 0) {
+      return null;
+    } else if (
+      (insn.opName === "xor" || insn.opName === "mov") &&
+      (insn.srcReg === actReg || insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
+      insn.srcSubReg === insn.dstSubReg
+    ) {
+      return null;
+    }
+    break;
+  }
+  if (actFound === false) {
+    return "rt_sigaction act argument is not set in the same basic block";
+  }
+  if (frameSlot === null) {
+    return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+  }
+
+  const slot: number = frameSlot;
+  let handler: number | null = null;
+  let found = false;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const mem = insn.memAccess[m] as MemAccess;
+      if (mem.kind === "read") continue;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1 && mem.disp === slot) {
+        if (mem.width !== 8 || insn.immediate === null) {
+          return "rt_sigaction sa_handler is written by a value this verifier cannot read";
+        }
+        handler = insn.immediate;
+        found = true;
+        break;
+      }
+      /* A store closer to the call than the handler store could rewrite the slot after it. */
+      if (mem.base === "rbp" && mem.index !== null) {
+        return "rt_sigaction sa_handler slot may be rewritten through an indexed frame address";
+      }
+      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rsp" && mem.base !== "rip") {
+        return "rt_sigaction sa_handler slot may be rewritten through an unknown base register";
+      }
+    }
+    if (found) break;
+  }
+  if (found === false) {
+    return "rt_sigaction sa_handler is not written in the same basic block";
+  }
+  if (handler !== 0 && handler !== 1) {
+    return "rt_sigaction registers a code address as a signal handler, which would enter an approved syscall site with unverified registers";
+  }
+  return null;
+}
+
+/**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
  */
@@ -1147,6 +1232,7 @@ function analyzeAuthoredSyscalls(
   }
 
   const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const sigactionNumber = linuxSyscallNumberForName(arch, "rt_sigaction");
   for (let s = 0; s < decodedAuthored.length; s++) {
     const item = decodedAuthored[s]!;
     const leaders = leadersBySpan.get(item.span.span_id) as Set<number>;
@@ -1159,6 +1245,17 @@ function analyzeAuthoredSyscalls(
         trackedConst = null;
       }
       if (insn.opClass === "syscall") {
+        if (sigactionNumber !== null && trackedConst === sigactionNumber) {
+          const problem = sigactionHandlerProblem(arch, item.insns, i, leaders);
+          if (problem !== null) {
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
+                item.span.span_id + ": " + problem,
+            };
+          }
+        }
         proved.set(insn.offset, trackedConst);
         trackedConst = null;
         continue;
