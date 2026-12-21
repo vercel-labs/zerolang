@@ -1,0 +1,42 @@
+# crypto/chacha20_qr (linux-x86_64, 87 bytes, zerolang-func-v2, stack_bytes=16)
+# RFC 8439 Section 2.1 ChaCha20 Quarter-Round in-place on state[0..15] (rdi),
+# with stack-spill scrubbing of intermediate word a and full register/flag erasure.
+# 0x00: sub rsp, 16
+48 83 ec 10
+# 0x04: mov eax, dword [rdi]         (a)
+8b 07
+# 0x06: mov ecx, dword [rdi+4]       (b)
+8b 4f 04
+# 0x09: mov r8d, dword [rdi+8]       (c)
+44 8b 47 08
+# 0x0d: mov edx, dword [rdi+12]      (d)
+8b 57 0c
+# 0x10: add eax, ecx; xor edx, eax; rol edx, 16
+01 c8 31 c2 c1 c2 10
+# 0x17: mov dword [rsp], eax         (spill intermediate a to stack)
+89 04 24
+# 0x1a: add r8d, edx; xor ecx, r8d; rol ecx, 12
+41 01 d0 44 31 c1 c1 c1 0c
+# 0x23: mov eax, dword [rsp]         (reload a from stack)
+8b 04 24
+# 0x26: mov dword [rsp], 0           (scrub secret stack spill slot immediately after reload)
+c7 04 24 00 00 00 00
+# 0x2d: add eax, ecx; xor edx, eax; rol edx, 8
+01 c8 31 c2 c1 c2 08
+# 0x34: add r8d, edx; xor ecx, r8d; rol ecx, 7
+41 01 d0 44 31 c1 c1 c1 07
+# 0x3d: store (a, b, c, d) back to state[0..15]
+89 07
+89 4f 04
+44 89 47 08
+89 57 0c
+# 0x49: erase scratch GPRs (rcx, rdx, r8)
+31 c9
+31 d2
+45 31 c0
+# 0x50: add rsp, 16
+48 83 c4 10
+# 0x54: xor eax, eax                 (return 0 and erase all 6 status flags)
+31 c0
+# 0x56: ret
+c3

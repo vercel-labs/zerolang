@@ -433,6 +433,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     ctEligible: true,
   };
   addForms(m, "base", ["clc", "stc"], ["none"], funcScalarExact);
+  addForms(m, "base", ["rol", "ror"], ["reg", "mem"], funcScalarExact);
   addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarHavoc);
   addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
   addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
@@ -558,7 +559,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["sbb", "rol", "ror", "bt", "bts", "btr", "btc", "bswap", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "bswap", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
   addForms(m, "evex", ["vpgatherdd"], ["mem"], {
     verifyProfileMin: null,
