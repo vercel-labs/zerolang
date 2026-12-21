@@ -108,9 +108,9 @@ export function formatWasmImmediate(imm: WasmImmediate): string {
     case "select_typed":
       return `types=[${imm.valTypes.join(",")}]`;
     case "memarg":
-      return `align=${String(imm.align)} offset=${String(imm.offset)}`;
+      return `align=${String(imm.align)} offset=${formatOffset(imm.offset, imm.offsetHi)}`;
     case "memarg_lane":
-      return `align=${String(imm.align)} offset=${String(imm.offset)} lane=${String(imm.lane)}`;
+      return `align=${String(imm.align)} offset=${formatOffset(imm.offset, imm.offsetHi)} lane=${String(imm.lane)}`;
     case "mem_zero":
       return "mem=0";
     case "mem_copy":
@@ -148,8 +148,14 @@ function formatExpr(insns: readonly WasmInsn[]): string {
   return parts.join(";");
 }
 
+function formatOffset(lo: number, hi: number): string {
+  if ((hi >>> 0) === 0) return String(lo >>> 0);
+  return `${(hi >>> 0).toString(16)}:${(lo >>> 0).toString(16)}`;
+}
+
 function formatLimits(lim: WasmLimits): string {
-  return lim.max === null ? `${String(lim.min)}..unbounded` : `${String(lim.min)}..${String(lim.max)}`;
+  const range = lim.max === null ? `${String(lim.min)}..unbounded` : `${String(lim.min)}..${String(lim.max)}`;
+  return lim.indexType === "i64" ? `i64:${range}` : range;
 }
 
 function formatFuncType(ft: WasmFuncType): string {

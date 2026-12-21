@@ -471,7 +471,7 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
       return {
         ok: false,
         code: "project-invalid",
-        message: "memory_subregions is only supported on wasm32 targets",
+        message: "memory_subregions is only supported on WebAssembly targets",
       };
     }
     const strictDoc = parseJson(projectText);

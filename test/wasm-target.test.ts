@@ -77,9 +77,16 @@ function json(result: { stdout: string }): Record<string, unknown> {
 }
 
 test("wasm32 target descriptors, profiles, and ArchDescriptor plug-in entries match contract bounds", () => {
-  assert.deepEqual(WASM_TARGETS, ["wasm32-core", "wasm32-wasi", "wasm32-browser"]);
-  assert.equal(WASM_PROFILES.length, 4);
-  assert.equal(WASM_ARCH_ENTRIES.length, 3);
+  assert.deepEqual(WASM_TARGETS, [
+    "wasm32-core",
+    "wasm32-wasi",
+    "wasm32-browser",
+    "wasm64-core",
+    "wasm64-wasi",
+    "wasm64-browser",
+  ]);
+  assert.equal(WASM_PROFILES.length, 8);
+  assert.equal(WASM_ARCH_ENTRIES.length, 6);
 
   assert.equal(WASM32_CORE_TARGET.defaultAbi, "zerolang-wasm32-leaf-v1");
   assert.equal(WASM32_CORE_TARGET.runtime, "ts-interpreter");
@@ -121,7 +128,7 @@ test("wasm32 target descriptors, profiles, and ArchDescriptor plug-in entries ma
   assert.equal(wasmProfileById("zerolang-leaf-v1"), null);
 
   for (const entry of WASM_ARCH_ENTRIES) {
-    assert.equal(entry.arch, "wasm32");
+    assert.equal(entry.arch, entry.target.startsWith("wasm64") ? "wasm64" : "wasm32");
     assert.equal(entry.container, "wasm");
     assert.equal(entry.trapByte, WASM_TRAP_BYTE);
     assert.equal(entry.runtime, "ts-interpreter");
@@ -225,7 +232,7 @@ test("WASI preview1 allowlist holds exactly 18 unique functions and enforces exa
   const memImp: WasmImport = {
     module: WASI_PREVIEW1_MODULE,
     name: "memory",
-    desc: { kind: "memory", memoryType: { limits: { min: 1, max: 4 } } },
+    desc: { kind: "memory", memoryType: { limits: { min: 1, max: 4, indexType: "i32" } } },
   };
   const memPolicy = validateWasmImportForProfile(memImp, null, WASM32_WASI_PROFILE);
   assert.equal(memPolicy.ok, false);
@@ -272,23 +279,23 @@ test("wasm32-browser refuses all WASI and host imports and enforces bounded line
   assert.equal(coreImp.ok, false);
 
   // Bounded memory checks: positive and negative.
-  assert.equal(validateWasmMemoryLimits({ min: 1, max: 1 }, WASM32_LEAF_PROFILE).ok, true);
-  assert.equal(validateWasmMemoryLimits({ min: 0, max: 256 }, WASM32_BROWSER_PROFILE).ok, true);
-  assert.equal(validateWasmMemoryLimits({ min: 1, max: 16 }, WASM32_SIMD_PROFILE).ok, true);
+  assert.equal(validateWasmMemoryLimits({ min: 1, max: 1, indexType: "i32" }, WASM32_LEAF_PROFILE).ok, true);
+  assert.equal(validateWasmMemoryLimits({ min: 0, max: 256, indexType: "i32" }, WASM32_BROWSER_PROFILE).ok, true);
+  assert.equal(validateWasmMemoryLimits({ min: 1, max: 16, indexType: "i32" }, WASM32_SIMD_PROFILE).ok, true);
 
-  const unbounded = validateWasmMemoryLimits({ min: 1, max: null }, WASM32_BROWSER_PROFILE);
+  const unbounded = validateWasmMemoryLimits({ min: 1, max: null, indexType: "i32" }, WASM32_BROWSER_PROFILE);
   assert.equal(unbounded.ok, false);
   if (unbounded.ok === false) assert.equal(unbounded.code, "memory-unbounded");
 
-  const tooBig = validateWasmMemoryLimits({ min: 1, max: 257 }, WASM32_BROWSER_PROFILE);
+  const tooBig = validateWasmMemoryLimits({ min: 1, max: 257, indexType: "i32" }, WASM32_BROWSER_PROFILE);
   assert.equal(tooBig.ok, false);
   if (tooBig.ok === false) assert.equal(tooBig.code, "memory-limit-exceeded");
 
-  const inverted = validateWasmMemoryLimits({ min: 4, max: 2 }, WASM32_BROWSER_PROFILE);
+  const inverted = validateWasmMemoryLimits({ min: 4, max: 2, indexType: "i32" }, WASM32_BROWSER_PROFILE);
   assert.equal(inverted.ok, false);
   if (inverted.ok === false) assert.equal(inverted.code, "memory-limit-invalid");
 
-  const leafTooBig = validateWasmMemoryLimits({ min: 1, max: 2 }, WASM32_LEAF_PROFILE);
+  const leafTooBig = validateWasmMemoryLimits({ min: 1, max: 2, indexType: "i32" }, WASM32_LEAF_PROFILE);
   assert.equal(leafTooBig.ok, false);
   if (leafTooBig.ok === false) assert.equal(leafTooBig.code, "memory-limit-exceeded");
 });
@@ -475,7 +482,16 @@ test("fixed-size function slots with padded LEB128 and 0x00 slack validate in sl
 });
 
 test("project target parameterization resolves bounds, defaults, trap bytes, and rejects mismatches", () => {
-  assert.deepEqual(KNOWN_TARGETS, ["linux-x86_64", "linux-aarch64", "wasm32-core", "wasm32-wasi", "wasm32-browser"]);
+  assert.deepEqual(KNOWN_TARGETS, [
+    "linux-x86_64",
+    "linux-aarch64",
+    "wasm32-core",
+    "wasm32-wasi",
+    "wasm32-browser",
+    "wasm64-core",
+    "wasm64-wasi",
+    "wasm64-browser",
+  ]);
   assert.equal(isKnownTarget(DEFAULT_TARGET), true);
   assert.equal(isKnownTarget("wasm32-core"), true);
   assert.equal(isKnownTarget("wasm32-wasi"), true);

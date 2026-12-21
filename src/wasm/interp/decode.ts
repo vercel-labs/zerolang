@@ -85,6 +85,8 @@ export type WasmInsn = {
   immA: number;
   /** Secondary immediate (i64 hi, f64 hi, memarg align, tableIdx, laneIdx, dstMem/Table). */
   immB: number;
+  /** High 32 bits of a memarg offset. Zero for every non-memarg instruction. */
+  immC: number;
   /** Matching `end` instruction pc for `block`/`loop`/`if`/`else`. */
   endPc: number;
   /** Matching `else` instruction pc for `if` (-1 when none). */
@@ -218,6 +220,7 @@ function makeInsn(byteOffset: number, length: number, opcode: number, subOpcode:
     subOpcode,
     immA: 0,
     immB: 0,
+    immC: 0,
     endPc: -1,
     elsePc: -1,
     paramArity: 0,
@@ -387,6 +390,7 @@ function lowerFuncBody(
     } else if (op >= 0x28 && op <= 0x3e && imm.kind === "memarg") {
       insn.immA = imm.offset;
       insn.immB = imm.align;
+      insn.immC = imm.offsetHi;
     } else if ((op === 0x3f || op === 0x40) && imm.kind === "mem_zero") {
       insn.immA = 0;
     } else if (op === 0x41 && imm.kind === "i32") {
@@ -430,9 +434,11 @@ function lowerFuncBody(
       if (imm.kind === "memarg") {
         insn.immA = imm.offset;
         insn.immB = imm.align;
+        insn.immC = imm.offsetHi;
       } else if (imm.kind === "memarg_lane") {
         insn.immA = imm.offset;
         insn.immB = imm.align;
+        insn.immC = imm.offsetHi;
         insn.paramArity = imm.lane;
       } else if (imm.kind === "v128") {
         insn.bytes16 = toBytes16(imm.bytes);
@@ -516,7 +522,7 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
       importedTableCount += 1;
     } else if (imp.desc.kind === "memory") {
       if (importedMemCount >= 1) {
-        return { ok: false, error: "multiple memories are not supported in wasm32 core", offset: 0 };
+        return { ok: false, error: "multiple memories are not supported", offset: 0 };
       }
       const bad = checkLimits(imp.desc.memoryType.limits, 65536);
       if (bad !== null) return bad;
@@ -539,7 +545,7 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   }
 
   if (importedMemCount + decoded.memories.length > 1) {
-    return { ok: false, error: "multiple memories are not supported in wasm32 core", offset: 0 };
+    return { ok: false, error: "multiple memories are not supported", offset: 0 };
   }
   for (let i = 0; i < decoded.memories.length; i++) {
     const bad = checkLimits(decoded.memories[i]!.limits, 65536);

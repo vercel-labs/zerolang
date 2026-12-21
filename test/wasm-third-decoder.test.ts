@@ -102,7 +102,7 @@ test("wasm-tools dump parser and comparator catch count, offset, length, mnemoni
   );
   assert.equal(
     normalizeWasmToolsOperands(
-      { kind: "memarg_lane", align: 2, offset: 4, lane: 1 },
+      { kind: "memarg_lane", align: 2, offset: 4, offsetHi: 0, lane: 1 },
       "memarg:MemArg { align: 2, max_align: 2, offset: 4, target: Memory(0), ordering: None } lane:1",
     ),
     "align=2 offset=4 lane=1",

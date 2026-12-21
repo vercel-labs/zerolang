@@ -5,7 +5,7 @@
  * clock, random, and process exit boundary of the Linux guest runner. Mutating file
  * operations, directory creation or removal, sockets, signals, and polling are refused.
  */
-import type { WasmFuncType, WasmValType } from "./types.ts";
+import type { WasmFuncType, WasmIndexType, WasmValType } from "./types.ts";
 
 export const WASI_PREVIEW1_MODULE = "wasi_snapshot_preview1";
 export const WASI_UNSTABLE_MODULE = "wasi_unstable";
@@ -198,6 +198,54 @@ export const WASI_PREVIEW1_ALLOWED_NAMES: readonly WasiAllowedFunction[] = WASI_
   (entry) => entry.name,
 );
 
+/**
+ * Parameter lists for the same 18 names under the memory64 ABI. Pointer and
+ * `size_t` parameters are `i64`. File descriptors, flags, file offsets, and
+ * `errno` stay as they are in the wasm32 allowlist.
+ */
+const WASI_MEMORY64_PARAMS: readonly (readonly WasmValType[])[] = [
+  ["i64", "i64"],
+  ["i64", "i64"],
+  ["i64", "i64"],
+  ["i64", "i64"],
+  ["i32", "i64", "i64"],
+  ["i32"],
+  ["i32", "i64"],
+  ["i32", "i64"],
+  ["i32", "i64"],
+  ["i32", "i64", "i64"],
+  ["i32", "i64", "i64", "i64"],
+  ["i32", "i64", "i64", "i64", "i64"],
+  ["i32", "i64", "i32", "i64"],
+  ["i32", "i64", "i64", "i64"],
+  ["i32", "i32", "i64", "i64", "i64"],
+  ["i32", "i32", "i64", "i64", "i32", "i64", "i64", "i32", "i64"],
+  ["i32"],
+  ["i64", "i64"],
+];
+
+function memory64Spec(index: number): WasiImportSpec {
+  const base = WASI_PREVIEW1_ALLOWLIST[index] as WasiImportSpec;
+  return {
+    module: base.module,
+    name: base.name,
+    params: WASI_MEMORY64_PARAMS[index] as readonly WasmValType[],
+    results: base.results,
+    category: base.category,
+    readOnlyFixture: base.readOnlyFixture,
+  };
+}
+
+function buildMemory64Allowlist(): WasiImportSpec[] {
+  const out: WasiImportSpec[] = [];
+  for (let i = 0; i < WASI_PREVIEW1_ALLOWLIST.length; i++) {
+    out.push(memory64Spec(i));
+  }
+  return out;
+}
+
+export const WASI_PREVIEW1_MEMORY64_ALLOWLIST: readonly WasiImportSpec[] = buildMemory64Allowlist();
+
 /** True when `moduleName` names any WASI import namespace (preview1, unstable, or preview2). */
 export function isWasiModuleName(moduleName: string): boolean {
   return (
@@ -208,9 +256,10 @@ export function isWasiModuleName(moduleName: string): boolean {
 }
 
 /** Looks up an allowed `wasi_snapshot_preview1` function by name, or returns null. */
-export function findWasiImport(name: string): WasiImportSpec | null {
-  for (let i = 0; i < WASI_PREVIEW1_ALLOWLIST.length; i++) {
-    const entry = WASI_PREVIEW1_ALLOWLIST[i] as WasiImportSpec;
+export function findWasiImport(name: string, indexType: WasmIndexType = "i32"): WasiImportSpec | null {
+  const list = indexType === "i64" ? WASI_PREVIEW1_MEMORY64_ALLOWLIST : WASI_PREVIEW1_ALLOWLIST;
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i] as WasiImportSpec;
     if (entry.name === name) {
       return entry;
     }
@@ -247,6 +296,7 @@ export function checkWasiImport(
   moduleName: string,
   fieldName: string,
   funcType: WasmFuncType,
+  indexType: WasmIndexType = "i32",
 ): WasiImportCheck {
   if (moduleName !== WASI_PREVIEW1_MODULE) {
     return {
@@ -255,19 +305,20 @@ export function checkWasiImport(
       message: `wasm32-wasi permits imports only from ${WASI_PREVIEW1_MODULE}, got ${moduleName}.${fieldName}`,
     };
   }
-  const spec = findWasiImport(fieldName);
+  const spec = findWasiImport(fieldName, indexType);
+  const abiName = indexType === "i64" ? "wasm64-wasi" : "wasm32-wasi";
   if (spec === null) {
     return {
       ok: false,
       code: "import-not-allowed",
-      message: `${moduleName}.${fieldName} is not in the 18-function wasm32-wasi preview1 allowlist`,
+      message: `${moduleName}.${fieldName} is not in the 18-function ${abiName} preview1 allowlist`,
     };
   }
   if (wasiImportMatchesSignature(spec, funcType) === false) {
     return {
       ok: false,
       code: "import-signature-mismatch",
-      message: `${moduleName}.${fieldName} signature does not match WASI preview1`,
+      message: `${moduleName}.${fieldName} signature does not match the ${abiName} WASI preview1 allowlist`,
     };
   }
   return { ok: true, spec };

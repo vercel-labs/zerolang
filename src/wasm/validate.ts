@@ -160,6 +160,8 @@ type ValidatorCtx = {
   globals: GlobalSig[];
   tables: TableSig[];
   memCount: number;
+  /** Address type of memory 0. `i64` when that memory is memory64. */
+  addrType: number;
   dataCount: number;
   hasDataCount: boolean;
   elemCount: number;
@@ -727,12 +729,12 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment ${String(maxAlign)} for ${insn.mnemonic}`, insn);
         return;
       }
-      popExpect(VAL_I32, insn);
+      popExpect(ctx.addrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
       return;
     }
 
-    // v128.store: (i32, v128) -> ()
+    // v128.store: (index, v128) -> ()
     if (sub === 11) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -747,11 +749,11 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(ctx.addrType, insn);
       return;
     }
 
-    // v128.load*_lane: (i32, v128) -> (v128)
+    // v128.load*_lane: (index, v128) -> (v128)
     if (sub >= 84 && sub <= 87) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -772,12 +774,12 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(ctx.addrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
       return;
     }
 
-    // v128.store*_lane: (i32, v128) -> ()
+    // v128.store*_lane: (index, v128) -> ()
     if (sub >= 88 && sub <= 91) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -798,7 +800,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(ctx.addrType, insn);
       return;
     }
 
@@ -1317,9 +1319,9 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       }
       if (spec.isStore) {
         popExpect(spec.valType, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(ctx.addrType, insn);
       } else {
-        popExpect(VAL_I32, insn);
+        popExpect(ctx.addrType, insn);
         if (failure === null) pushVal(spec.valType, insn);
       }
     } else if (op === 0x3f) {
@@ -1327,7 +1329,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-unknown-memory", "unknown memory 0", insn);
         break;
       }
-      pushVal(VAL_I32, insn);
+      pushVal(ctx.addrType, insn);
     } else if (op === 0x40) {
       ctx.usesMemoryGrow = true;
       if (!ctx.allowMemoryGrow) {
@@ -1338,8 +1340,8 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-unknown-memory", "unknown memory 0", insn);
         break;
       }
-      popExpect(VAL_I32, insn);
-      if (failure === null) pushVal(VAL_I32, insn);
+      popExpect(ctx.addrType, insn);
+      if (failure === null) pushVal(ctx.addrType, insn);
     } else if (op === 0x41) {
       pushVal(VAL_I32, insn);
     } else if (op === 0x42) {
@@ -1502,7 +1504,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         }
         popExpect(VAL_I32, insn);
         popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(ctx.addrType, insn);
       } else if (sub === 9) {
         if (!ctx.hasDataCount) {
           fail("wasm-datacount-required", "data.drop requires a DataCount section", insn);
@@ -1516,14 +1518,22 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
           fail("wasm-unknown-data", `unknown data segment ${String(insn.imm.value)}`, insn);
           break;
         }
-      } else if (sub === 10 || sub === 11) {
+      } else if (sub === 10) {
         if (ctx.memCount === 0) {
           fail("wasm-unknown-memory", "unknown memory 0", insn);
           break;
         }
+        popExpect(ctx.addrType, insn);
+        popExpect(ctx.addrType, insn);
+        popExpect(ctx.addrType, insn);
+      } else if (sub === 11) {
+        if (ctx.memCount === 0) {
+          fail("wasm-unknown-memory", "unknown memory 0", insn);
+          break;
+        }
+        popExpect(ctx.addrType, insn);
         popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(ctx.addrType, insn);
       } else if (sub === 12) {
         if (insn.imm.kind !== "u32_pair") {
           fail("wasm-invalid-immediate", "expected elem/table indices for table.init", insn);
@@ -1775,6 +1785,7 @@ export function validateDecodedWasmModule(
   const globals: GlobalSig[] = [];
   const tables: TableSig[] = [];
   let memCount = 0;
+  const memIndexTypes: number[] = [];
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
@@ -1831,6 +1842,7 @@ export function validateDecodedWasmModule(
         }
       }
       memCount += 1;
+      memIndexTypes.push(lim.indexType === "i64" ? VAL_I64 : VAL_I32);
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
       if (lim.max !== null && lim.min > lim.max) {
@@ -1940,6 +1952,7 @@ export function validateDecodedWasmModule(
       }
     }
     memCount += 1;
+    memIndexTypes.push(lim.indexType === "i64" ? VAL_I64 : VAL_I32);
   }
 
   const maxMemories = profile !== null ? profile.memory.maxMemories : 1;
@@ -2231,7 +2244,7 @@ export function validateDecodedWasmModule(
         }
         const err = validateConstExpr(
           seg.offsetExpr,
-          VAL_I32,
+          memIndexTypes[memIdx] ?? VAL_I32,
           importedGlobals,
           funcs.length,
           allowSimd,
@@ -2251,6 +2264,7 @@ export function validateDecodedWasmModule(
     globals,
     tables,
     memCount,
+    addrType: memIndexTypes.length > 0 ? (memIndexTypes[0] as number) : VAL_I32,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,

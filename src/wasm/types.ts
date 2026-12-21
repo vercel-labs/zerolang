@@ -1,30 +1,53 @@
 /**
- * Core WebAssembly (wasm32) binary format constants, module structure types,
- * target identifiers, and profile shapes.
+ * Core WebAssembly binary format constants, module structure types, target
+ * identifiers, and profile shapes for `wasm32` (32-bit memory index) and
+ * `wasm64` (memory64, 64-bit memory index).
  *
  * All wasm-specific definitions live under `src/wasm/` so they plug cleanly into
  * a shared architecture descriptor registry without modifying x86_64 internals.
  */
 
-export type WasmTargetId = "wasm32-core" | "wasm32-wasi" | "wasm32-browser";
+export type WasmArch = "wasm32" | "wasm64";
+
+/** Address type of a linear memory. `i64` is the memory64 index type. */
+export type WasmIndexType = "i32" | "i64";
+
+export type WasmTargetId =
+  | "wasm32-core"
+  | "wasm32-wasi"
+  | "wasm32-browser"
+  | "wasm64-core"
+  | "wasm64-wasi"
+  | "wasm64-browser";
 
 export const WASM_TARGETS: readonly WasmTargetId[] = [
   "wasm32-core",
   "wasm32-wasi",
   "wasm32-browser",
+  "wasm64-core",
+  "wasm64-wasi",
+  "wasm64-browser",
 ];
 
 export type WasmProfileId =
   | "zerolang-wasm32-leaf-v1"
   | "zerolang-wasm32-simd-v1"
   | "zerolang-wasm32-wasi-v1"
-  | "zerolang-wasm32-browser-v1";
+  | "zerolang-wasm32-browser-v1"
+  | "zerolang-wasm64-leaf-v1"
+  | "zerolang-wasm64-simd-v1"
+  | "zerolang-wasm64-wasi-v1"
+  | "zerolang-wasm64-browser-v1";
 
 export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-leaf-v1",
   "zerolang-wasm32-simd-v1",
   "zerolang-wasm32-wasi-v1",
   "zerolang-wasm32-browser-v1",
+  "zerolang-wasm64-leaf-v1",
+  "zerolang-wasm64-simd-v1",
+  "zerolang-wasm64-wasi-v1",
+  "zerolang-wasm64-browser-v1",
 ];
 
 /** WebAssembly 1.0 binary magic header (`\0asm`). */
@@ -128,6 +151,8 @@ export function sectionName(id: number): WasmSectionName | null {
 export type WasmLimits = {
   min: number;
   max: number | null;
+  /** `i64` on a memory64 memory. Tables stay `i32`. */
+  indexType: WasmIndexType;
 };
 
 export type WasmFuncType = {
@@ -197,6 +222,8 @@ export type WasmMemoryPolicy = {
   requireExplicitMax: boolean;
   allowMemoryGrow: boolean;
   maxMemories: number;
+  /** `i32` on wasm32 profiles. `i64` on wasm64 (memory64) profiles. */
+  indexType: WasmIndexType;
 };
 
 export type WasmImportPolicyKind = "none" | "wasi-preview1" | "browser-none";
@@ -232,7 +259,7 @@ export type WasmProfile = {
 
 export type WasmTargetDescriptor = {
   id: WasmTargetId;
-  arch: "wasm32";
+  arch: WasmArch;
   container: "wasm";
   defaultAbi: WasmProfileId;
   profiles: readonly WasmProfileId[];

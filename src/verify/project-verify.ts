@@ -549,7 +549,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       return {
         ok: false,
         code: "invalid-memory-region",
-        message: "memory_subregions is only supported on wasm32 targets",
+        message: "memory_subregions is only supported on WebAssembly targets",
         project: project.dir,
         target: project.file.target,
         abi: project.file.abi,

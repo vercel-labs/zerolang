@@ -1,6 +1,6 @@
 ---
 title: WebAssembly hex tools
-description: fmt, lint, lint-offsets, offset propose, and pack on a wasm32 hex source
+description: fmt, lint, lint-offsets, offset propose, and pack on a wasm32 or wasm64 hex source
 summary: Format, lint, and pack a WebAssembly module written as framed hex, and the target flag that makes these commands read WebAssembly instead of x86-64.
 related:
   - /docs/wasm
@@ -8,15 +8,16 @@ related:
   - /docs/program-format/byte-view
 ---
 
-A wasm32 module is authored as a framed hex source, the same shape an x86-64 leaf uses: one line per
+A WebAssembly module is authored as a framed hex source, the same shape an x86-64 leaf uses: one line per
 instruction, its byte offset on the left, an optional comment after `;`. Five commands work on that
 source instead of on the packed module.
 
 ## `--target` selects WebAssembly
 
 `fmt`, `lint`, `lint-offsets`, and `offset propose` decode hex bytes as x86-64 instructions unless
-`--target` names a wasm32 target. Pass `--target wasm32-core`, `--target wasm32-wasi`, or
-`--target wasm32-browser` and the same commands check the source as WebAssembly instructions:
+`--target` names a WebAssembly target. Pass `--target wasm32-core`, `--target wasm32-wasi`,
+`--target wasm32-browser`, `--target wasm64-core`, `--target wasm64-wasi`, or
+`--target wasm64-browser` and the same commands check the source as WebAssembly instructions:
 
 ```sh
 zero fmt --target wasm32-core --file add.hex --check

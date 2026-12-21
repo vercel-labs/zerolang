@@ -1,7 +1,7 @@
 ---
 title: WebAssembly modules
 description: Install zero, build a .wasm module from authored hex, and run it on the built-in interpreter
-summary: The wasm32 targets, the commands that work on a WebAssembly module, and what a build of zero does and does not do with one.
+summary: The wasm32 and wasm64 targets, the commands that work on a WebAssembly module, and what a build of zero does and does not do with one.
 related:
   - /docs/wasm/commands
   - /docs/wasm/hex-tools
@@ -14,9 +14,9 @@ between. `zero` links no WebAssembly engine. Modules execute on the interpreter 
 command, so a `.wasm` file needs no Wasmtime, V8, or `wasm-tools` to run. Those three are reference
 oracles in continuous integration, not runtime dependencies.
 
-The wasm32 targets, profiles, slot layout, and import policy are normative in
+The wasm32 and wasm64 targets, profiles, slot layout, and import policy are normative in
 `docs/wasm-contract.md`. This page covers installing `zero`, building one module end to end, and the
-commands that work on a module.
+commands that work on a module. `wasm64` is the same contract with a memory64 index.
 
 ## Install
 
@@ -121,10 +121,14 @@ profile unless `--profile` names one.
 
 | Target | Profile | Function slot | SIMD | Imports | Memory ceiling |
 | --- | --- | ---: | --- | --- | --- |
-| `wasm32-core` | `zerolang-wasm32-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B |
-| `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
-| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
-| `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B, i32 index |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B, i32 index |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B, i32 index |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B, i32 index |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B, memory64 |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B, memory64 |
+| `wasm64-wasi` | `zerolang-wasm64-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B, memory64 |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B, memory64 |
 
 Every profile requires an explicit `max` on every memory and caps a module at
 <Num>1048576</Num> bytes. `--require-padded` also requires every section length and every function
@@ -132,7 +136,7 @@ Every profile requires an explicit `max` on every memory and caps a module at
 offsets when a body is edited, and a module without the flag may use minimal LEB128 sizes. `--no-simd`
 refuses `v128` instructions even under a profile that allows them.
 
-## What a build of zero does with a wasm32 target
+## What a build of zero does with a WebAssembly target
 
 - `validate-wasm` takes a `.wasm` file, the whole module as hex (`--hex`), or a framed hex source
   (`--file`).
@@ -145,14 +149,15 @@ refuses `v128` instructions even under a profile that allows them.
   seeding, crash shrinking, and `--source` line mapping.
 - `zero profile --wasm <path>` profiles a `.wasm` module on the built-in interpreter, reporting
   per-function, per-opcode, and per-byte-offset step counts.
-- `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a wasm32 hex source when
-  `--target wasm32-core`, `wasm32-wasi`, or `wasm32-browser` names the target.
+- `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a WebAssembly hex source when
+  `--target` names `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-wasi`, or
+  `wasm64-browser`.
 - Opt-in `--experimental=prove prove --target wasm32` emits SMT-LIB2 verification conditions for
-  wasm32 routines ([Proving routines](/docs/prove)).
+  wasm32 routines ([Proving routines](/docs/prove)). `prove` does not accept a wasm64 target.
 - The project commands (`new`, `create`, `write`, `edit`, `test`, `receipt`, `rollback`) do not work
-  on a wasm32 target yet. `zero new --template wasm32-core` and
-  `zero create --target wasm32-core` refuse with exit code 1 and code `target-not-implemented`,
+  on a wasm32 or wasm64 target yet. `zero new --template wasm32-core` and
+  `zero create --target wasm64-core` refuse with exit code 1 and code `target-not-implemented`,
   because publishing a revision needs the verifier to check a whole project image and that is not
-  wired to the wasm verifier. A wasm32 module is checked from its bytes, as above.
+  wired to the wasm verifier. A WebAssembly module is checked from its bytes, as above.
 - Nothing in this toolchain assembles, compiles, or relocates WebAssembly. If a module needs
   different bytes, the author writes those bytes.
