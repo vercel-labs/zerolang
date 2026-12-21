@@ -1803,6 +1803,37 @@ test("verify-elf refuses a signal handler that could enter an approved syscall s
     assert.equal(accepted.ok, true, `${variant.name} must prove a null act: ${accepted.message}`);
     assert.equal(accepted.code, "verified");
   }
+
+  // A partial self-xor leaves the upper bits of the act register in place, so it proves nothing.
+  const partialZero: { name: string; extra: string }[] = [
+    { name: "xor sil, sil", extra: "4030f6" },
+    { name: "xor si, si", extra: "6631f6" },
+  ];
+  for (const variant of partialZero) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // A store that lands inside the eight-byte sa_handler field also decides the handler, so a
+  // partial or overlapping store after the full one is refused rather than skipped.
+  const storeHead = "488d75f0";
+  const fullIgn = "48c745f001000000";
+  const overlapping = verifyLeafHex(storeHead + fullIgn + "c645f140" + tail);
+  assert.equal(overlapping.ok, false, "an overlapping byte store must be refused");
+  assert.equal(overlapping.code, "elf-syscall");
+  assert.match(overlapping.message, /partial or overlapping store/);
+
+  const dwordAtField = verifyLeafHex(storeHead + "c745f001000000" + tail);
+  assert.equal(dwordAtField.ok, false, "a four-byte handler store must be refused");
+  assert.equal(dwordAtField.code, "elf-syscall");
+  assert.match(dwordAtField.message, /partial or overlapping store/);
+
+  // A full-width store of 0 or 1 after an overlapping one still decides the whole field.
+  const overwritten = verifyLeafHex(storeHead + "c645f140" + fullIgn + tail);
+  assert.equal(overwritten.ok, true, overwritten.message);
+  assert.equal(overwritten.code, "verified");
 });
 
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {

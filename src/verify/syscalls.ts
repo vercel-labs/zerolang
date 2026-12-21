@@ -947,11 +947,14 @@ function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): b
     return insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
   }
   if (arch.id === "linux-x86_64") {
+    /* Only a 32- or 64-bit self-xor or self-sub zeroes the whole register. `xor sil,sil` leaves
+     * the upper 56 bits of rsi in place, so it proves nothing about the act argument. */
     return (
       (insn.opName === "xor" || insn.opName === "sub") &&
       insn.srcReg !== null &&
       archNormalizeReg(arch, insn.srcReg) === reg &&
       insn.srcSubReg === insn.dstSubReg &&
+      (insn.dstSubReg === "low32" || insn.dstSubReg === "full64") &&
       insn.immediate === null
     );
   }
@@ -1001,6 +1004,7 @@ function sigactionHandlerProblem(
   }
 
   const slot: number = frameSlot;
+  const fieldEnd: number = slot + 8;
   let handler: number | null = null;
   let found = false;
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
@@ -1008,9 +1012,15 @@ function sigactionHandlerProblem(
     for (let m = 0; m < insn.memAccess.length; m++) {
       const mem = insn.memAccess[m] as MemAccess;
       if (mem.kind === "read") continue;
-      if (mem.base === "rbp" && mem.index === null && mem.scale === 1 && mem.disp === slot) {
-        if (mem.width !== 8 || insn.immediate === null) {
-          return "rt_sigaction sa_handler is written by a value this verifier cannot read";
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        const start = mem.disp;
+        const end = mem.disp + (mem.width > 0 ? mem.width : 8);
+        if (start >= fieldEnd || end <= slot) continue;
+        /* Any write that lands inside the eight-byte sa_handler field decides its value, so a
+         * partial or overlapping store is refused instead of skipped. Only one full-width store
+         * of 0 or 1 at the field's start proves SIG_DFL or SIG_IGN. */
+        if (start !== slot || mem.width !== 8 || insn.immediate === null) {
+          return "rt_sigaction sa_handler field is written by a partial or overlapping store";
         }
         handler = insn.immediate;
         found = true;
