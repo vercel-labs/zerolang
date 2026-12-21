@@ -23,7 +23,7 @@ zero write --project demo --range leaf_main \
 zero verify --project demo
 zero test --project demo
 zero run-leaf [--target <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
-zero run-elf --elf demo/app --stdin-hex "616263"
+zero run-elf --elf demo/app --project demo --stdin-hex "616263"
 zero fuzz --project demo --iterations 200 --seed 1
 zero receipt --project demo
 ```

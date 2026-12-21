@@ -254,20 +254,20 @@ test("the command line refuses a slot it cannot arm", () => {
   const image: Uint8Array = loopImage();
   const elfPath: string = elfFile("loop.elf", image);
 
-  const unaligned = runCli(["run-elf", "--elf", elfPath, "--watch-addr", "0x402001:2:w", "--json"]);
+  const unaligned = runCli(["run-elf", "--unverified", "--elf", elfPath, "--watch-addr", "0x402001:2:w", "--json"]);
   assert.equal(unaligned.status, 2);
   assert.equal((JSON.parse(unaligned.stderr) as { error: string }).error, "watch-address-unaligned");
 
-  const mangled = runCli(["run-elf", "--elf", elfPath, "--watch-addr", "0x402000:3:w", "--json"]);
+  const mangled = runCli(["run-elf", "--unverified", "--elf", elfPath, "--watch-addr", "0x402000:3:w", "--json"]);
   assert.equal(mangled.status, 2);
   assert.equal((JSON.parse(mangled.stderr) as { error: string }).error, "usage");
 
-  const outside = runCli(["run-elf", "--elf", elfPath, "--break-offset", "0x20", "--json"]);
+  const outside = runCli(["run-elf", "--unverified", "--elf", elfPath, "--break-offset", "0x20", "--json"]);
   assert.equal(outside.status, 2);
   assert.equal((JSON.parse(outside.stderr) as { error: string }).error, "break-offset-outside-code");
 
   const five = runCli([
-    "run-elf", "--elf", elfPath,
+    "run-elf", "--unverified", "--elf", elfPath,
     "--break-offset", "0x1000", "--break-offset", "0x1001", "--break-offset", "0x1002",
     "--break-offset", "0x1003", "--break-offset", "0x1004", "--json",
   ]);
@@ -295,7 +295,7 @@ test("run-elf reports the hex source line each hit landed on", () => {
   );
 
   const atHead = runCli([
-    "run-elf", "--elf", elfPath, "--source", sourcePath, "--break-offset", "0x1000", "--json",
+    "run-elf", "--unverified", "--elf", elfPath, "--source", sourcePath, "--break-offset", "0x1000", "--json",
   ]);
   assert.equal(atHead.status, 0);
   const head = JSON.parse(atHead.stdout) as {
@@ -309,7 +309,7 @@ test("run-elf reports the hex source line each hit landed on", () => {
 
   /* A watch hit's line is the instruction after the store, which is what rip names. */
   const watched = runCli([
-    "run-elf", "--elf", elfPath, "--source", sourcePath, "--watch-addr", "0x402000:1:w", "--json",
+    "run-elf", "--unverified", "--elf", elfPath, "--source", sourcePath, "--watch-addr", "0x402000:1:w", "--json",
   ]);
   assert.equal(watched.status, 0);
   const body = JSON.parse(watched.stdout) as {

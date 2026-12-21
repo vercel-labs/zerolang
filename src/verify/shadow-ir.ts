@@ -56,6 +56,9 @@ export function verifyLeafIr(
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
 ): IrVerifyVerdict {
+  /* The size limit is checked before anything else, at the same precedence as
+   * `verifyLeaf`: an oversized leaf is refused for its size, never for an opcode it
+   * happens to hold, so the two verifiers report one code for one input. */
   if (bytes.length > profile.maxLeafBytes) {
     const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
     return {

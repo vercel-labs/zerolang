@@ -25,6 +25,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { isInt, isPtr, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
 import { createArm64ConcreteState, evalArm64Ir } from "../src/verify/eval-arm64-ir.ts";
 import { createConcreteState, evalX64Ir } from "../src/verify/eval-x64-ir.ts";
 import { u64FromLoHi, type U64Word } from "../src/verify/ir-x64.ts";
@@ -256,6 +257,24 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bu
   assert.equal(catalogPinnedRefusals, 4);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);
+});
+
+test("shadow mode: an oversized leaf is refused for its size before any opcode is read", () => {
+  /* `catalog/sys/spawn_worker@0.0.0` is 247 bytes against a 128-byte leaf profile, and its
+   * first instruction is a raw `syscall`. The baseline refuses it as `capacity-overflow`
+   * without decoding it, so the IR verifier has to report the same code, not the opcode
+   * refusal the decode would find first. */
+  const dir = join(ROOT, "catalog/sys/spawn_worker@0.0.0");
+  const bytes = mustParseHex(readFileSync(join(dir, "x86_64/code.hex"), "utf8"));
+  assert.ok(bytes.length > LEAF_PROFILE.maxLeafBytes);
+  const base = verifyLeaf(bytes, LEAF_PROFILE);
+  assert.equal(base.ok, false);
+  assert.equal(base.code, "capacity-overflow");
+  const ir = verifyLeafIr(bytes, LEAF_PROFILE);
+  assert.equal(ir.ok, false);
+  assert.equal(ir.code, "capacity-overflow");
+  assert.equal(ir.message, base.message);
+  assert.equal(ir.offset, 0);
 });
 
 test("shadow mode: 0 diffs across ELF64 examples and targeted x86-64/ARM64 feature corpus", () => {
