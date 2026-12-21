@@ -27,7 +27,7 @@ zero validate-wasm (--wasm <path> | --hex "<bytes>" | --file <path>) [--target <
 | `--wasm <path>` | none | The module as a `.wasm` file |
 | `--hex <bytes>` | none | The whole module as hex bytes |
 | `--file <path>` | none | A framed hex source holding the module |
-| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, or `wasm32-browser`, with its default profile |
+| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-wasi`, or `wasm64-browser`, with its default profile |
 | `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` |
 | `--require-padded` | off | Every section length and function `body_size` must be a 5-byte padded LEB128 |
 | `--no-simd` | off | Refuse `v128` instructions |
@@ -142,7 +142,8 @@ zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--targe
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
 profile, bounded loops, direct and indirect calls against a call table, reference types, memory
-sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
+sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic.
+On memory64, address addition does not wrap, and a sum that overflows 2^64 is out of bounds. It
 fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
@@ -150,7 +151,7 @@ fails closed on a fact it cannot prove.
 | `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
 | `--file <path>` | none | One function body as a framed hex source, and no module around it |
 | `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
-| `--target <id>` | `wasm32-core` | The target whose default profile applies |
+| `--target <id>` | `wasm32-core` | A wasm32 or wasm64 target whose default profile applies |
 | `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name |
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
 | `--params <types>` | `i32,i32` | Body mode only: parameter types, comma-separated or `none` |

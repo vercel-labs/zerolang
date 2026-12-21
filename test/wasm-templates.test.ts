@@ -47,8 +47,8 @@ type WasmGlobal = {
 
 const wasmApi = (globalThis as unknown as { WebAssembly: WasmGlobal }).WebAssembly;
 
-test("all four wasm32 templates materialize valid padded-LEB128 modules with 0x00 slack and closing 0x0b", async () => {
-  assert.equal(WASM_TEMPLATES.length, 4);
+test("all wasm32 and wasm64 templates materialize valid padded-LEB128 modules with 0x00 slack and closing 0x0b", async () => {
+  assert.equal(WASM_TEMPLATES.length, 8);
   assert.equal(wasmTemplatesForTarget("wasm32-core").length, 2);
   assert.equal(wasmTemplatesForTarget("wasm32-wasi").length, 1);
   assert.equal(wasmTemplatesForTarget("wasm32-browser").length, 1);

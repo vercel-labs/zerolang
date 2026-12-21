@@ -413,6 +413,38 @@ function stepVarU32(bytes: readonly number[], pos: number, end: number): Step<nu
   return err(bytes, "oracle-leb-overflow", pos, `u32 LEB too long at ${String(pos)}`, 5);
 }
 
+function stepVarU64(bytes: readonly number[], pos: number, end: number): Step<{ lo: number; hi: number }> {
+  let lo = 0;
+  let hi = 0;
+  let idx = pos;
+  for (let i = 0; i < 10; i++) {
+    if (idx >= end) return err(bytes, "oracle-leb-truncated", idx, `truncated u64 LEB at ${String(pos)}`, idx - pos);
+    const b = bytes[idx] as number;
+    idx += 1;
+    if (i < 4) {
+      lo = (lo | ((b & 0x7f) << (i * 7))) >>> 0;
+    } else if (i === 4) {
+      lo = (lo | ((b & 0x0f) << 28)) >>> 0;
+      hi = ((b & 0x70) >>> 4) >>> 0;
+    } else if (i < 9) {
+      hi = (hi | ((b & 0x7f) << (i * 7 - 32))) >>> 0;
+    } else if ((b & 0x80) !== 0 || b > 0x01) {
+      return err(bytes, "oracle-leb-overflow", pos, `u64 LEB overflow at ${String(pos)}`, idx - pos);
+    } else {
+      hi = (hi | (b << 31)) >>> 0;
+    }
+    if ((b & 0x80) === 0) {
+      return { ok: true, value: { lo, hi }, next: idx };
+    }
+  }
+  return err(bytes, "oracle-leb-overflow", pos, `u64 LEB too long at ${String(pos)}`, 10);
+}
+
+function formatU64Offset(lo: number, hi: number): string {
+  if ((hi >>> 0) === 0) return String(lo >>> 0);
+  return `${(hi >>> 0).toString(16)}:${(lo >>> 0).toString(16)}`;
+}
+
 function stepVarS32(bytes: readonly number[], pos: number, end: number): Step<number> {
   let value = 0;
   let shift = 0;
@@ -557,15 +589,44 @@ function stepLimitsText(bytes: readonly number[], pos: number, end: number): Ste
   return { ok: true, value: `${String(min.value)}..${String(max.value)}`, next: max.next };
 }
 
+function stepMemoryLimitsText(bytes: readonly number[], pos: number, end: number): Step<string> {
+  const fl = stepU8(bytes, pos, end);
+  if (fl.ok === false) return fl;
+  if (fl.value === 0x00 || fl.value === 0x01) {
+    return stepLimitsText(bytes, pos, end);
+  }
+  if (fl.value !== 0x04 && fl.value !== 0x05) {
+    return err(bytes, "oracle-bad-limits", pos, `bad limits flag 0x${hexByte(fl.value)} at ${String(pos)}`);
+  }
+  const min = stepVarU64(bytes, fl.next, end);
+  if (min.ok === false) return min;
+  if (min.value.hi !== 0) {
+    return err(bytes, "oracle-bad-limits", pos, `memory64 page count exceeds 2^32-1 at ${String(pos)}`, min.next - pos);
+  }
+  if (fl.value === 0x04) {
+    return { ok: true, value: `i64:${String(min.value.lo)}..unbounded`, next: min.next };
+  }
+  const max = stepVarU64(bytes, min.next, end);
+  if (max.ok === false) return max;
+  if (max.value.hi !== 0) {
+    return err(bytes, "oracle-bad-limits", pos, `memory64 page count exceeds 2^32-1 at ${String(pos)}`, max.next - pos);
+  }
+  return { ok: true, value: `i64:${String(min.value.lo)}..${String(max.value.lo)}`, next: max.next };
+}
+
 function stepMemArgText(bytes: readonly number[], pos: number, end: number): Step<string> {
   const al = stepVarU32(bytes, pos, end);
   if (al.ok === false) return al;
   if (al.value >= 64) {
     return err(bytes, "oracle-bad-memarg", pos, `memarg align ${String(al.value)} invalid at ${String(pos)}`, al.next - pos);
   }
-  const off = stepVarU32(bytes, al.next, end);
+  const off = stepVarU64(bytes, al.next, end);
   if (off.ok === false) return off;
-  return { ok: true, value: `align=${String(al.value)} offset=${String(off.value)}`, next: off.next };
+  return {
+    ok: true,
+    value: `align=${String(al.value)} offset=${formatU64Offset(off.value.lo, off.value.hi)}`,
+    next: off.next,
+  };
 }
 
 function stepBlockTypeText(bytes: readonly number[], pos: number, end: number): Step<string> {
@@ -1007,7 +1068,7 @@ export function decodeWasmModuleWithOracle(
           s = lim.next;
           importSummaries.push(`table:${mod.value}.${fld.value}:${rt}:${lim.value}`);
         } else if (kind.value === 0x02) {
-          const lim = stepLimitsText(bytes, s, payloadEnd);
+          const lim = stepMemoryLimitsText(bytes, s, payloadEnd);
           if (lim.ok === false) return lim;
           s = lim.next;
           importSummaries.push(`memory:${mod.value}.${fld.value}:${lim.value}`);
@@ -1054,7 +1115,7 @@ export function decodeWasmModuleWithOracle(
       if (cnt.ok === false) return cnt;
       s = cnt.next;
       for (let i = 0; i < cnt.value; i++) {
-        const lim = stepLimitsText(bytes, s, payloadEnd);
+        const lim = stepMemoryLimitsText(bytes, s, payloadEnd);
         if (lim.ok === false) return lim;
         memorySummaries.push(lim.value);
         s = lim.next;

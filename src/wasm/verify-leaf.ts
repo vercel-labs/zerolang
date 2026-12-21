@@ -1276,6 +1276,9 @@ function checkWasiMemoryAccess(
   const maxMemBytes = allowMemoryGrow
     ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
     : memBytes;
+  const sizeBytes = mem0.indexType === "i64" ? 8 : 4;
+  const iovecBytes = sizeBytes * 2;
+  const prestatBytes = mem0.indexType === "i64" ? 16 : 8;
 
   const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
@@ -1335,7 +1338,7 @@ function checkWasiMemoryAccess(
         invariant: "memory-bounds",
       };
     }
-    if (iovsLen.hi * 8 > U32_MAX) {
+    if (iovsLen.hi * iovecBytes > U32_MAX) {
       return {
         code: "memory-wrap-unsafe",
         message: `WASI ${name} iovec table byte length can wrap 32 bits`,
@@ -1346,7 +1349,7 @@ function checkWasiMemoryAccess(
     }
     const tableErr = checkBulkMemoryRange(
       iovsPtr,
-      makeInt(iovsLen.lo * 8, iovsLen.hi * 8),
+      makeInt(iovsLen.lo * iovecBytes, iovsLen.hi * iovecBytes),
       memBytes,
       maxInputBytes,
       insn,
@@ -1363,7 +1366,7 @@ function checkWasiMemoryAccess(
   switch (name) {
     case "args_sizes_get":
     case "environ_sizes_get":
-      return checkFixed(0, 4, true) ?? checkFixed(1, 4, true);
+      return checkFixed(0, sizeBytes, true) ?? checkFixed(1, sizeBytes, true);
     case "args_get":
     case "environ_get":
       return checkUnboundedWrite(0) ?? checkUnboundedWrite(1);
@@ -1374,17 +1377,17 @@ function checkWasiMemoryAccess(
     case "fd_filestat_get":
       return checkFixed(1, 64, true);
     case "fd_prestat_get":
-      return checkFixed(1, 8, true);
+      return checkFixed(1, prestatBytes, true);
     case "fd_prestat_dir_name":
       return checkRange(1, 2, true);
     case "fd_read":
-      return checkIovecs(1, 2, true) ?? checkFixed(3, 4, true);
+      return checkIovecs(1, 2, true) ?? checkFixed(3, sizeBytes, true);
     case "fd_readdir":
-      return checkRange(1, 2, true) ?? checkFixed(4, 4, true);
+      return checkRange(1, 2, true) ?? checkFixed(4, sizeBytes, true);
     case "fd_seek":
       return checkFixed(3, 8, true);
     case "fd_write":
-      return checkIovecs(1, 2, false) ?? checkFixed(3, 4, true);
+      return checkIovecs(1, 2, false) ?? checkFixed(3, sizeBytes, true);
     case "path_filestat_get":
       return checkRange(2, 3, false) ?? checkFixed(4, 64, true);
     case "path_open":
@@ -1472,6 +1475,31 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     return makeInt(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion);
   }
   return makeTop();
+}
+
+/**
+ * Narrow `i64.add`. Same cases as `evalI32Add`, except an exact sum that does not
+ * fit in 32 bits is `top`: `i64.add(0xffffffff, 1)` is 2^32, not 0.
+ */
+function evalIndexAdd(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    const sum = a.lo + b.lo;
+    if (sum > U32_MAX) return makeTop();
+    return makeConst(sum);
+  }
+  return evalI32Add(a, b, maxInputBytes);
+}
+
+/**
+ * Narrow `i64.sub`. An exact difference that underflows 32 bits is `top`:
+ * `i64.sub(0, 1)` is 2^64-1, not `0xffffffff`.
+ */
+function evalIndexSub(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    if (a.lo < b.lo) return makeTop();
+    return makeConst(a.lo - b.lo);
+  }
+  return evalI32Sub(a, b);
 }
 
 function evalI32Sub(a: AbsVal, b: AbsVal): AbsVal {
@@ -2227,6 +2255,7 @@ type WasmMemoryBound = {
   minBytes: number;
   maxPages: number;
   hasExplicitMax: boolean;
+  indexType: "i32" | "i64";
 };
 
 function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
@@ -2404,7 +2433,13 @@ function verifyFunctionBody(
 
   // Finding 1: Only grant `(ptr, len <= maxInputBytes)` ABI bounds when `grantLeafAbiBounds` is true
   // (never to internally called functions whose callers only checked WebAssembly value types).
-  const isPtrLenAbi = grantLeafAbiBounds && sig.params.length >= 2 && sig.params[0] === "i32" && sig.params[1] === "i32";
+  const memory64 = memories.length > 0 && memories[0]!.indexType === "i64";
+  const addrType = memory64 ? VAL_I64 : VAL_I32;
+  const isPtrLenAbi =
+    grantLeafAbiBounds &&
+    sig.params.length >= 2 &&
+    ((memory64 && sig.params[0] === "i64" && sig.params[1] === "i64") ||
+      (!memory64 && sig.params[0] === "i32" && sig.params[1] === "i32"));
   const lenLocalIdx = isPtrLenAbi ? 1 : -1;
 
   const initLocals = (): AbsVal[] => {
@@ -3595,14 +3630,18 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (spec.isStore) {
           writesMemory = true;
           popExpect(spec.valType, insn);
-          addrVal = popExpect(VAL_I32, insn);
+          addrVal = popExpect(addrType, insn);
         } else {
-          addrVal = popExpect(VAL_I32, insn);
+          addrVal = popExpect(addrType, insn);
         }
         if (failure !== null) break;
         const mem0 = memories[0];
         if (mem0 === undefined) {
           fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        if ((insn.imm.offsetHi >>> 0) !== 0) {
+          fail("memory-out-of-bounds", "memory offset does not fit in a bounded 32-bit address", insn, "memory-bounds");
           break;
         }
         const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, mem0.minBytes, profile.maxInputBytes, insn, spec.isStore, subRegions);
@@ -3627,9 +3666,9 @@ const MAX_LOOP_BACK_EDGES = 256;
         const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
         if (allowMemoryGrow) {
           const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
-          push(VAL_I32, makeInt(minPages, maxPages), insn);
+          push(addrType, makeInt(minPages, maxPages), insn);
         } else {
-          push(VAL_I32, makeConst(minPages), insn);
+          push(addrType, makeConst(minPages), insn);
         }
       } else if (op === 0x40) {
         if (!allowMemoryGrow) {
@@ -3641,7 +3680,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
           break;
         }
-        const deltaVal = popExpect(VAL_I32, insn);
+        const deltaVal = popExpect(addrType, insn);
         if (failure !== null) break;
         if (pass === 1) {
           if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
@@ -3691,12 +3730,16 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
         }
-        if (failure === null) push(VAL_I32, makeTop(), insn);
+        if (failure === null) push(addrType, makeTop(), insn);
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
         push(VAL_I32, makeConst(c), insn);
       } else if (op === 0x42) {
-        push(VAL_I64, makeTop(), insn);
+        if (memory64 && insn.imm.kind === "i64" && (insn.imm.hi >>> 0) === 0) {
+          push(VAL_I64, makeConst(insn.imm.lo >>> 0), insn);
+        } else {
+          push(VAL_I64, makeTop(), insn);
+        }
       } else if (op === 0x43) {
         push(VAL_F32, makeTop(), insn);
       } else if (op === 0x44) {
@@ -3787,9 +3830,13 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op >= 0x7c && op <= 0x8a) {
-        popExpect(VAL_I64, insn);
-        popExpect(VAL_I64, insn);
-        if (failure === null) push(VAL_I64, makeTop(), insn);
+        const rhs64 = popExpect(VAL_I64, insn);
+        const lhs64 = popExpect(VAL_I64, insn);
+        if (failure !== null) break;
+        let out64: AbsVal = makeTop();
+        if (memory64 && op === 0x7c) out64 = evalIndexAdd(lhs64, rhs64, profile.maxInputBytes);
+        else if (memory64 && op === 0x7d) out64 = evalIndexSub(lhs64, rhs64);
+        push(VAL_I64, out64, insn);
       } else if (op >= 0x8b && op <= 0x91) {
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_F32, makeTop(), insn);
@@ -3814,8 +3861,25 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xac || op === 0xad) {
-        popExpect(VAL_I32, insn);
-        if (failure === null) push(VAL_I64, makeTop(), insn);
+        const extended = popExpect(VAL_I32, insn);
+        if (failure === null) {
+          // 0xad is i64.extend_i32_u: the i64 equals the u32 magnitude.
+          // 0xac is i64.extend_i32_s: a value with bit 31 set becomes 2^64-range, so the
+          // narrow copy is sound only when every value in the range is non-negative.
+          const narrowKind = extended.kind === "int" || extended.kind === "len" || extended.kind === "ptr";
+          const signedSafe = op === 0xac && extended.hi <= 0x7fffffff;
+          if (memory64 && narrowKind && (op === 0xad || signedSafe)) {
+            const copied =
+              extended.kind === "len"
+                ? makeLen(extended.lo, extended.hi, extended.localIdx, extended.localVersion)
+                : extended.kind === "ptr"
+                  ? makePtr(extended.lo, extended.hi, extended.maxMinusLen, extended.localIdx, extended.localVersion)
+                  : makeInt(extended.lo, extended.hi, extended.maxMinusLen, extended.localIdx, extended.localOffset, extended.localVersion);
+            push(VAL_I64, copied, insn);
+          } else {
+            push(VAL_I64, makeTop(), insn);
+          }
+        }
       } else if (op === 0xae || op === 0xaf) {
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
@@ -3894,9 +3958,9 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.copy`, insn, "allowlist");
             break;
           }
-          const nVal = popExpect(VAL_I32, insn);
-          const srcVal = popExpect(VAL_I32, insn);
-          const dstVal = popExpect(VAL_I32, insn);
+          const nVal = popExpect(addrType, insn);
+          const srcVal = popExpect(addrType, insn);
+          const dstVal = popExpect(addrType, insn);
           if (failure !== null) break;
           writesMemory = true;
           memOpCount += 1;
@@ -3922,9 +3986,9 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.fill`, insn, "allowlist");
             break;
           }
-          const nVal = popExpect(VAL_I32, insn);
+          const nVal = popExpect(addrType, insn);
           popExpect(VAL_I32, insn);
-          const dstVal = popExpect(VAL_I32, insn);
+          const dstVal = popExpect(addrType, insn);
           if (failure !== null) break;
           writesMemory = true;
           memOpCount += 1;
@@ -3986,6 +4050,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           }
           const align = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.align : 99;
           const memOffset = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.offset : -1;
+          const memOffsetHi = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.offsetHi : 0;
           if (align > memInfo.maxAlign) {
             fail("wasm-alignment-exceeded", `alignment ${String(align)} exceeds natural alignment ${String(memInfo.maxAlign)}`, insn, "type-safety");
             break;
@@ -3994,14 +4059,18 @@ const MAX_LOOP_BACK_EDGES = 256;
           if (memInfo.isStore || memInfo.isLane) {
             if (memInfo.isStore) writesMemory = true;
             popExpect(VAL_V128, insn);
-            addrVal = popExpect(VAL_I32, insn);
+            addrVal = popExpect(addrType, insn);
           } else {
-            addrVal = popExpect(VAL_I32, insn);
+            addrVal = popExpect(addrType, insn);
           }
           if (failure !== null) break;
           const mem0 = memories[0];
           if (mem0 === undefined) {
             fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
+          if ((memOffsetHi >>> 0) !== 0) {
+            fail("memory-out-of-bounds", "memory offset does not fit in a bounded 32-bit address", insn, "memory-bounds");
             break;
           }
           const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, mem0.minBytes, profile.maxInputBytes, insn, memInfo.isStore, subRegions);
@@ -4437,7 +4506,7 @@ export function verifyWasmLeaf(
     locRes.locals,
     sig,
     profile,
-    [{ minBytes: memoryBytes, maxPages, hasExplicitMax }],
+    [{ minBytes: memoryBytes, maxPages, hasExplicitMax, indexType: profile.memory.indexType }],
     options.callContext ?? null,
     [],
     [],
@@ -4618,6 +4687,7 @@ export function verifyWasmModuleLeaf(
         maxPages:
           imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
         hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+        indexType: imp.desc.memoryType.limits.indexType,
       });
     } else if (imp.desc.kind === "global") {
       importedGlobals.push(imp.desc.globalType);
@@ -4641,6 +4711,7 @@ export function verifyWasmModuleLeaf(
       minBytes: lim.min * WASM_PAGE_BYTES,
       maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
       hasExplicitMax: lim.max !== null,
+      indexType: lim.indexType,
     });
   }
 
@@ -5497,6 +5568,41 @@ export function verifyWasmModuleLeaf(
   const verifiedCalleeMap = new Map<number, WasmCalleeSpec>();
   for (let i = 0; i < importedFuncs; i++) {
     verifiedCalleeMap.set(i, calleesByIndex.get(i)!);
+  }
+
+  for (let i = 0; i < mod.data.length; i++) {
+    const seg = mod.data[i]!;
+    if (seg.mode !== "active" || seg.offsetExpr === null) continue;
+    const memIdx = seg.memoryIndex ?? 0;
+    const mem = memories[memIdx];
+    if (mem === undefined) {
+      return {
+        ...base,
+        code: "wasm-unknown-memory",
+        message: `data ${String(i)}: unknown memory ${String(memIdx)}`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    const offErr = validateLeafConstExpr(
+      seg.offsetExpr,
+      mem.indexType === "i64" ? VAL_I64 : VAL_I32,
+      importedGlobals,
+      allFuncTypes.length,
+      profile.simd,
+      `data ${String(i)} offset`,
+    );
+    if (offErr !== null) {
+      return {
+        ...base,
+        code: offErr.code,
+        message: offErr.message,
+        offset: offErr.offset,
+        bytesHex: offErr.bytesHex,
+        violatedInvariant: offErr.invariant,
+        oracle: oracleInfo,
+      };
+    }
   }
 
   const combined: WasmLeafFacts = {

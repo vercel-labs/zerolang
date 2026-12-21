@@ -1,11 +1,12 @@
 /**
- * WebAssembly (wasm32) target descriptors, profiles, memory/import policy checks,
+ * WebAssembly target descriptors, profiles, memory/import policy checks,
  * and architecture-registry plug-in entries.
  *
- * Three targets are defined:
- *   - `wasm32-core`: leaf profile (256 B slot, scalar) and SIMD profile (8 KiB slot, v128)
- *   - `wasm32-wasi`: WASI preview1, 18-function allowlist, read-only `/fixture`
- *   - `wasm32-browser`: no WASI imports, bounded linear memory
+ * Six targets are defined. `wasm32-*` uses a 32-bit memory index. `wasm64-*` is the
+ * same contract with memory64 (a 64-bit memory index):
+ *   - `wasm32-core` / `wasm64-core`: leaf profile (256 B slot, scalar) and SIMD profile (8 KiB slot, v128)
+ *   - `wasm32-wasi` / `wasm64-wasi`: WASI preview1, 18-function allowlist, read-only `/fixture`
+ *   - `wasm32-browser` / `wasm64-browser`: no WASI imports, bounded linear memory
  *
  * `zero` links no native WebAssembly engine. `.wasm` modules execute in `zero`'s own
  * TypeScript interpreter, while Wasmtime, V8, and `wasm-tools` serve as CI references only.
@@ -54,6 +55,7 @@ export const WASM32_LEAF_PROFILE: WasmProfile = {
     requireExplicitMax: true,
     allowMemoryGrow: false,
     maxMemories: 1,
+    indexType: "i32",
   },
   imports: {
     kind: "none",
@@ -84,6 +86,7 @@ export const WASM32_SIMD_PROFILE: WasmProfile = {
     requireExplicitMax: true,
     allowMemoryGrow: false,
     maxMemories: 1,
+    indexType: "i32",
   },
   imports: {
     kind: "none",
@@ -114,6 +117,7 @@ export const WASM32_WASI_PROFILE: WasmProfile = {
     requireExplicitMax: true,
     allowMemoryGrow: true,
     maxMemories: 1,
+    indexType: "i32",
   },
   imports: {
     kind: "wasi-preview1",
@@ -144,6 +148,131 @@ export const WASM32_BROWSER_PROFILE: WasmProfile = {
     requireExplicitMax: true,
     allowMemoryGrow: false,
     maxMemories: 1,
+    indexType: "i32",
+  },
+  imports: {
+    kind: "browser-none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_LEAF_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-leaf-v1",
+  target: "wasm64-core",
+  abi: "zerolang-wasm64-leaf-v1",
+  maxSlotBytes: WASM_CORE_LEAF_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 64,
+  maxCallDepth: 16,
+  maxLocals: 64,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: false,
+  memory: {
+    maxPages: 1,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    indexType: "i64",
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_SIMD_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-simd-v1",
+  target: "wasm64-core",
+  abi: "zerolang-wasm64-simd-v1",
+  maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: 16,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    indexType: "i64",
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_WASI_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-wasi-v1",
+  target: "wasm64-wasi",
+  abi: "zerolang-wasm64-wasi-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: true,
+    maxMemories: 1,
+    indexType: "i64",
+  },
+  imports: {
+    kind: "wasi-preview1",
+    allowWasi: true,
+    allowedModules: [WASI_PREVIEW1_MODULE],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena", "wasi:preview1"],
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
+};
+
+export const WASM64_BROWSER_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-browser-v1",
+  target: "wasm64-browser",
+  abi: "zerolang-wasm64-browser-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    indexType: "i64",
   },
   imports: {
     kind: "browser-none",
@@ -160,6 +289,10 @@ export const WASM_PROFILES: readonly WasmProfile[] = [
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
   WASM32_BROWSER_PROFILE,
+  WASM64_LEAF_PROFILE,
+  WASM64_SIMD_PROFILE,
+  WASM64_WASI_PROFILE,
+  WASM64_BROWSER_PROFILE,
 ];
 
 export const WASM32_CORE_TARGET: WasmTargetDescriptor = {
@@ -207,10 +340,58 @@ export const WASM32_BROWSER_TARGET: WasmTargetDescriptor = {
   runtime: "ts-interpreter",
 };
 
+export const WASM64_CORE_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-core",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-leaf-v1",
+  profiles: ["zerolang-wasm64-leaf-v1", "zerolang-wasm64-simd-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: 16,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_WASI_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-wasi",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-wasi-v1",
+  profiles: ["zerolang-wasm64-wasi-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: true,
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_BROWSER_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-browser",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-browser-v1",
+  profiles: ["zerolang-wasm64-browser-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
 export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
   WASM32_CORE_TARGET,
   WASM32_WASI_TARGET,
   WASM32_BROWSER_TARGET,
+  WASM64_CORE_TARGET,
+  WASM64_WASI_TARGET,
+  WASM64_BROWSER_TARGET,
 ];
 
 /**
@@ -220,7 +401,7 @@ export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
  */
 export type WasmArchEntry = {
   target: WasmTargetId;
-  arch: "wasm32";
+  arch: "wasm32" | "wasm64";
   container: "wasm";
   trapByte: number;
   defaultAbi: WasmProfileId;
@@ -258,6 +439,36 @@ export const WASM_ARCH_ENTRIES: readonly WasmArchEntry[] = [
     defaultAbi: "zerolang-wasm32-browser-v1",
     maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
     profiles: [WASM32_BROWSER_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-core",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-leaf-v1",
+    maxLeafBytes: WASM_CORE_LEAF_MAX_BYTES,
+    profiles: [WASM64_LEAF_PROFILE, WASM64_SIMD_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-wasi",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-wasi-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM64_WASI_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-browser",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-browser-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM64_BROWSER_PROFILE],
     runtime: "ts-interpreter",
   },
 ];
@@ -339,11 +550,26 @@ export type WasmPolicyCheck =
   | { ok: false; code: string; message: string };
 
 /**
- * Validates linear memory limits against a wasm32 profile's bounded-memory policy.
- * Fails closed on negative or non-integer page counts, missing explicit `max` when
- * required, `min > max`, or `max > profile.memory.maxPages`.
+ * Validates linear memory limits against a wasm profile's bounded-memory policy.
+ * Fails closed on a memory64 index where the profile requires `i32`, an `i32` index
+ * where the profile requires memory64, negative or non-integer page counts, a missing
+ * explicit `max` when required, `min > max`, or `max > profile.memory.maxPages`.
  */
 export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfile): WasmPolicyCheck {
+  if (limits.indexType !== profile.memory.indexType) {
+    if (profile.memory.indexType === "i32") {
+      return {
+        ok: false,
+        code: "memory64-disallowed",
+        message: `profile ${profile.id} requires a 32-bit memory index and refuses memory64`,
+      };
+    }
+    return {
+      ok: false,
+      code: "memory64-required",
+      message: `profile ${profile.id} requires a memory64 (i64 index) memory`,
+    };
+  }
   if (Number.isInteger(limits.min) === false || limits.min < 0) {
     return {
       ok: false,
@@ -434,7 +660,7 @@ export function validateWasmImportForProfile(
       message: `import ${imp.module}.${imp.name} has no resolved function type`,
     };
   }
-  const checked = checkWasiImport(imp.module, imp.name, funcType);
+  const checked = checkWasiImport(imp.module, imp.name, funcType, profile.memory.indexType);
   if (checked.ok === false) {
     return { ok: false, code: checked.code, message: checked.message };
   }

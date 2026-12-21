@@ -175,7 +175,7 @@ Measured baseline across the 94 shipped catalog bundles:
 ## Limits and unimplemented features
 
 <Callout title="Not implemented in v0.14.3">
-  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
+  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` or `wasm64` target yet and
   refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
   (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux
   `aarch64`). Experimental [`prove`](/docs/prove) does not model x86-64 SIMD functional proofs and
@@ -192,6 +192,6 @@ Measured baseline across the 94 shipped catalog bundles:
 - [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and x86-64 side-channel checks behind `--experimental=prove`.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
 - [Catalog](/docs/catalog): routine bundle layout, versioning rules, contracts, and shipped domains.
-- [WebAssembly](/docs/wasm): wasm32 targets, validation, verification, tracing, fuzzing, and profiling.
+- [WebAssembly](/docs/wasm): wasm32 and wasm64 targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
 - [Examples](/docs/examples): verified leaves and executable examples with test cases.
