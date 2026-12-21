@@ -2479,13 +2479,23 @@ function isKmaskReg(reg: string): boolean {
 }
 
 /**
- * Opcodes that write an AVX-512 opmask: the `k` instruction family and the EVEX compares that
- * produce a mask. Both name their destination in `writesRegs` when the decoder models the form;
- * this predicate is what lets `checkClobbers` notice one that it does not.
+ * Whether an instruction writes an AVX-512 opmask.
+ *
+ * `write`: the destination is a `k` register (kmov into k, the kand/kor/kxor/kxnor/knot/kadd/
+ * kshift/kunpck family, EVEX compares into k).
+ * `read`: the opmask is only read — ktest/kortest write flags, and a kmov whose destination is a
+ * GPR or memory only reads the mask.
+ * `unknown`: a mask-producing opcode whose destination the decoder could not name, which the
+ * caller must refuse rather than assume harmless.
  */
-function isMaskWritingOpcode(insn: DecodedInsn): boolean {
-  if (insn.opClass === "kmask" || insn.opClass === "evex_cmp") return true;
-  return /^k(mov|and|andn|or|xor|xnor|not|add|shift|unpck|test)/.test(insn.opName);
+function maskWriteVerdict(insn: DecodedInsn, arch: ArchDescriptor): "write" | "read" | "unknown" {
+  for (const written of insn.writesRegs) {
+    if (isKmaskReg(archNormalizeReg(arch, written))) return "write";
+  }
+  if (/^k(ortest|test)/.test(insn.opName)) return "read";
+  if (insn.dstReg !== null && !isKmaskReg(insn.dstReg)) return "read";
+  if (insn.opClass === "kmask" || insn.opClass === "evex_cmp") return "unknown";
+  return "read";
 }
 
 function checkClobbers(
@@ -2503,7 +2513,7 @@ function checkClobbers(
   // A masked opcode whose destination the decoder cannot name could still clobber a promised
   // mask register, so refuse rather than assume the write set is complete.
   const preservesAnyMask = contract.abi.preserves.some((reg) => isKmaskReg(reg));
-  if (preservesAnyMask && isMaskWritingOpcode(insn) && !insn.writesRegs.some((reg) => isKmaskReg(archNormalizeReg(arch, reg)))) {
+  if (preservesAnyMask && maskWriteVerdict(insn, arch) === "unknown") {
     return `cannot prove ${insn.opName} leaves the preserved AVX-512 mask registers unchanged`;
   }
   for (const written of insn.writesRegs) {
