@@ -487,6 +487,7 @@ type PreparedProve =
       lowering: string;
       irSchema: string | null;
       proofMode: "full" | "functional" | "side-channel";
+      smtOnlyGate: boolean;
       hasSecrets: boolean;
       hasPendingTier2: boolean;
       profileId: string;
@@ -1181,7 +1182,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const cacheKey = computeProofCacheKey({
     target,
-    profileId: profile.id,
+    profileId: effectiveProfileId,
     proofMode,
     smtOnly: smtOnlyGate,
     ctModel: hasSecrets && proofMode !== "functional" ? ctModel : null,
@@ -1209,7 +1210,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   if (cacheEnabled) {
     const cached = readProofCacheEntry(cacheDir, cacheKey);
-    if (cached !== null) {
+    if (
+      cached !== null &&
+      cached.profile === effectiveProfileId &&
+      cached.proof_mode === proofMode &&
+      cached.smt_only === smtOnlyGate
+    ) {
       const cacheReceipt: ProofCacheReceipt = { enabled: true, hit: true, key: cacheKey };
       return donePrep(
         jsonOut(
@@ -1222,8 +1228,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
             verdict: cached.verdict,
             target,
             code: cached.code,
-            proof_mode: proofMode,
-            profile: profile.id,
+            proof_mode: cached.proof_mode,
+            profile: cached.profile,
             code_bytes: routineBytes.length,
             insn_count: emitted.insnCount,
             code_sha256: emitted.codeSha256,
@@ -1254,6 +1260,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     lowering,
     irSchema,
     proofMode,
+    smtOnlyGate,
     hasSecrets,
     hasPendingTier2,
     profileId: effectiveProfileId,
@@ -1332,6 +1339,9 @@ function formatProveBatch(
       ok: true,
       verdict,
       code: batch.code,
+      profile: prep.profileId,
+      proof_mode: prep.proofMode,
+      smt_only: prep.smtOnlyGate,
       solver: solverLabel,
       solver_version: prep.plan.primaryVersion,
       solver_mode: prep.plan.mode,

@@ -102,6 +102,9 @@ export type CachedProofRecord = {
   ok: boolean;
   verdict: string;
   code: string;
+  profile: string;
+  proof_mode: "full" | "functional" | "side-channel";
+  smt_only: boolean;
   solver: string;
   solver_version: string | null;
   solver_mode: "single" | "portfolio";
@@ -240,6 +243,16 @@ export function isCacheableProofOutcome(record: CachedProofRecord): boolean {
   ) {
     return false;
   }
+  if (record.profile.length === 0) return false;
+  if (
+    record.proof_mode !== "full" &&
+    record.proof_mode !== "functional" &&
+    record.proof_mode !== "side-channel"
+  ) {
+    return false;
+  }
+  if (record.smt_only && record.profile !== "smt-only") return false;
+  if (!record.smt_only && record.profile === "smt-only") return false;
   if (record.solver === "none" || record.solver.length === 0) return false;
   if (record.solver_mode !== "single" && record.solver_mode !== "portfolio") return false;
   if (record.crosscheck.disagreed !== 0) return false;
@@ -357,6 +370,9 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
   const ok = jBool(obj, "ok");
   const verdict = jStr(obj, "verdict");
   const code = jStr(obj, "code");
+  const profile = jStr(obj, "profile");
+  const proofModeRaw = jStr(obj, "proof_mode");
+  const smtOnly = jBool(obj, "smt_only");
   const solver = jStr(obj, "solver");
   const solverVersion = jNullableStr(obj, "solver_version");
   const solverModeRaw = jStr(obj, "solver_mode");
@@ -370,6 +386,9 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
     ok === null ||
     verdict === null ||
     code === null ||
+    profile === null ||
+    (proofModeRaw !== "full" && proofModeRaw !== "functional" && proofModeRaw !== "side-channel") ||
+    smtOnly === null ||
     solver === null ||
     !solverVersion.ok ||
     (solverModeRaw !== "single" && solverModeRaw !== "portfolio") ||
@@ -498,6 +517,9 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
     ok,
     verdict,
     code,
+    profile,
+    proof_mode: proofModeRaw,
+    smt_only: smtOnly,
     solver,
     solver_version: solverVersion.value,
     solver_mode: solverModeRaw,

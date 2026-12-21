@@ -105,6 +105,9 @@ function makeValidRecord(key: string, pad = ""): CachedProofRecord {
     ok: true,
     verdict: "PROVED",
     code: "ok",
+    profile: "zerolang-func-v2",
+    proof_mode: "full",
+    smt_only: false,
     solver: "z3",
     solver_version: "Z3 version 5.4.1 - 64 bit",
     solver_mode: "single",
@@ -227,6 +230,14 @@ test("proof cache never stores or serves EMITTED, unfinished, non-PROVED, tamper
       {
         name: "disagreed_crosscheck",
         rec: { ...valid, crosscheck: { enabled: true, agreed: 1, disagreed: 1, ineligible: 0 } },
+      },
+      {
+        name: "smt_only_upgraded_to_static_profile",
+        rec: { ...valid, smt_only: true, profile: "zerolang-func-v2" },
+      },
+      {
+        name: "non_smt_only_carrying_smt_only_profile",
+        rec: { ...valid, smt_only: false, profile: "smt-only" },
       },
     ];
     for (const c of rejectedCases) {
@@ -433,6 +444,86 @@ test("live CLI proof cache: hit skips solver, --no-cache bypasses, --solver none
     assert.equal(rAfterClear.status, 0, rAfterClear.stderr);
     const jAfterClear = JSON.parse(rAfterClear.stdout) as typeof j1;
     assert.equal(jAfterClear.cache.hit, false);
+
+    // 7. PR #699 Security Review regression: --smt-only vs full-verify cache isolation & exact profile replay
+    const tmpSmtOnly = mkdtempSync(join(tmpdir(), "zerolang-prove-cache-smtonly-"));
+    const tmpFullFirst = mkdtempSync(join(tmpdir(), "zerolang-prove-cache-fullfirst-"));
+    try {
+      const fullOnlyArgs = [
+        "--experimental=prove",
+        "prove",
+        "--hex",
+        join(FIXTURES, "0grep-is_ascii_word_byte.hex"),
+        "--spec",
+        join(FIXTURES, "0grep-is_ascii_word_byte.spec.json"),
+        "--hints",
+        join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json"),
+        "--solver",
+        "z3",
+        "--cache-dir",
+        tmpSmtOnly,
+      ];
+      const smtOnlyArgs = [...fullOnlyArgs, "--smt-only"];
+
+      // 7a. Cold vs warm --smt-only receipts must be identical (modulo cache.hit) with profile === "smt-only"
+      const rSmtCold = runZeroCli(smtOnlyArgs);
+      assert.equal(rSmtCold.status, 0, rSmtCold.stderr);
+      const jSmtCold = JSON.parse(rSmtCold.stdout) as Record<string, unknown>;
+      assert.equal(jSmtCold["profile"], "smt-only");
+      assert.equal((jSmtCold["cache"] as { hit: boolean }).hit, false);
+
+      const rSmtWarm = runZeroCli(smtOnlyArgs);
+      assert.equal(rSmtWarm.status, 0, rSmtWarm.stderr);
+      const jSmtWarm = JSON.parse(rSmtWarm.stdout) as Record<string, unknown>;
+      assert.equal(jSmtWarm["profile"], "smt-only");
+      assert.equal((jSmtWarm["cache"] as { hit: boolean }).hit, true);
+      assert.deepEqual(
+        { ...jSmtWarm, cache: { ...(jSmtWarm["cache"] as object), hit: false } },
+        jSmtCold,
+        "warm --smt-only receipt must match cold --smt-only receipt verbatim",
+      );
+
+      // 7b. A full-verify run against the same cache dir MUST NOT hit the cached --smt-only entry
+      const rFullAfterSmt = runZeroCli(fullOnlyArgs);
+      assert.equal(rFullAfterSmt.status, 0, rFullAfterSmt.stderr);
+      const jFullAfterSmt = JSON.parse(rFullAfterSmt.stdout) as Record<string, unknown>;
+      assert.equal(jFullAfterSmt["profile"], "zerolang-func-v2");
+      assert.equal((jFullAfterSmt["cache"] as { hit: boolean }).hit, false);
+      assert.notEqual(
+        (jFullAfterSmt["cache"] as { key: string }).key,
+        (jSmtCold["cache"] as { key: string }).key,
+      );
+
+      // 7c. Reverse: an --smt-only run MUST NOT hit a cached full-verify entry
+      const fullFirstArgs = [
+        "--experimental=prove",
+        "prove",
+        "--hex",
+        join(FIXTURES, "0grep-is_ascii_word_byte.hex"),
+        "--spec",
+        join(FIXTURES, "0grep-is_ascii_word_byte.spec.json"),
+        "--hints",
+        join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json"),
+        "--solver",
+        "z3",
+        "--cache-dir",
+        tmpFullFirst,
+      ];
+      const rFullFirst = runZeroCli(fullFirstArgs);
+      assert.equal(rFullFirst.status, 0, rFullFirst.stderr);
+      const jFullFirst = JSON.parse(rFullFirst.stdout) as Record<string, unknown>;
+      assert.equal(jFullFirst["profile"], "zerolang-func-v2");
+      assert.equal((jFullFirst["cache"] as { hit: boolean }).hit, false);
+
+      const rSmtAfterFull = runZeroCli([...fullFirstArgs, "--smt-only"]);
+      assert.equal(rSmtAfterFull.status, 0, rSmtAfterFull.stderr);
+      const jSmtAfterFull = JSON.parse(rSmtAfterFull.stdout) as Record<string, unknown>;
+      assert.equal(jSmtAfterFull["profile"], "smt-only");
+      assert.equal((jSmtAfterFull["cache"] as { hit: boolean }).hit, false);
+    } finally {
+      rmSync(tmpSmtOnly, { recursive: true, force: true });
+      rmSync(tmpFullFirst, { recursive: true, force: true });
+    }
   } finally {
     rmSync(tmpCache, { recursive: true, force: true });
     rmSync(tmpEmitted, { recursive: true, force: true });
