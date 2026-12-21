@@ -1,0 +1,679 @@
+/**
+ * Closed per-form ISA policy tables, profile capability partial order, and independent
+ * `formKey` derivation for primary and oracle decoders across x86-64 and AArch64.
+ *
+ * Every decoded form maps to four explicit gates:
+ *   - `verifyProfileMin`: minimum profile that admits the form (or null when refused)
+ *   - `requiredCpuLevel`: host CPU ISA level required to execute the form soundly
+ *   - `proveExact`: whether the form lifts to exact tier for functional proving
+ *   - `ctEligible`: whether the side-channel taint checker may consult latency tables
+ */
+import type { MemAccess, OracleInsn } from "../arch/insn.ts";
+
+export type CpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8-a";
+
+export type ProfileScope = "full" | "verify-only";
+
+export type FormPolicyEntry = {
+  verifyProfileMin: string | null;
+  requiredCpuLevel: CpuLevel;
+  proveExact: boolean;
+  ctEligible: boolean;
+};
+
+export type PolicyInsnShape = {
+  opName: string;
+  opClass: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  readsRegs: readonly string[];
+  writesRegs: readonly string[];
+  lockPrefix?: boolean;
+  immediate?: number | null;
+  memAccess?: readonly MemAccess[];
+  addr32?: boolean;
+  formKey?: string;
+};
+
+export type PolicyCheckVerdict =
+  | { ok: true }
+  | { ok: false; code: string; message: string; requiredProfile?: string | null };
+
+// ---------------------------------------------------------------------------
+// Profile capability hierarchy and scope helpers
+// ---------------------------------------------------------------------------
+
+/** Returns the rank of an x86-64 profile in the capability hierarchy, or -1 if not x86-64. */
+function x64ProfileRank(profileId: string): number {
+  if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") return 1;
+  if (profileId === "zerolang-func-v2") return 2;
+  if (profileId === "zerolang-simd-v1" || profileId === "zerolang-module-v1") return 3;
+  if (profileId === "zerolang-sse4-v1") return 4;
+  if (profileId === "zerolang-avx2-v1") return 5;
+  if (profileId === "zerolang-avx512-v1") return 6;
+  return -1;
+}
+
+/** Returns the rank of an AArch64 profile in the capability hierarchy, or -1 if not AArch64. */
+function arm64ProfileRank(profileId: string): number {
+  if (profileId === "zerolang-leaf-arm64-v1") return 1;
+  if (profileId === "zerolang-neon-arm64-v1") return 2;
+  return -1;
+}
+
+/**
+ * Capability partial order: true when a caller under `callerProfileId` may invoke or admit
+ * everything required by `calleeProfileId`.
+ */
+export function profileAdmits(callerProfileId: string, calleeProfileId: string): boolean {
+  const callerX64 = x64ProfileRank(callerProfileId);
+  const calleeX64 = x64ProfileRank(calleeProfileId);
+  if (callerX64 > 0 && calleeX64 > 0) {
+    return callerX64 >= calleeX64;
+  }
+  const callerArm = arm64ProfileRank(callerProfileId);
+  const calleeArm = arm64ProfileRank(calleeProfileId);
+  if (callerArm > 0 && calleeArm > 0) {
+    return callerArm >= calleeArm;
+  }
+  return false;
+}
+
+/** True when the profile admits vector instructions and float/vector contract parameters. */
+export function profileAllowsVector(profileId: string | null): boolean {
+  return (
+    profileId === "zerolang-simd-v1" ||
+    profileId === "zerolang-module-v1" ||
+    profileId === "zerolang-sse4-v1" ||
+    profileId === "zerolang-avx2-v1" ||
+    profileId === "zerolang-avx512-v1" ||
+    profileId === "zerolang-neon-arm64-v1"
+  );
+}
+
+/**
+ * True when a v2 contract under `profileId` partitions all vector registers (`xmm`/`v`)
+ * across `abi.clobbers` and `abi.preserves`. `zerolang-avx512-v1` tracks opmasks (`k0`-`k7`)
+ * separately without requiring full 32-register vector partitioning.
+ */
+export function profileTracksVectorPartition(profileId: string | null): boolean {
+  return (
+    profileId === "zerolang-simd-v1" ||
+    profileId === "zerolang-sse4-v1" ||
+    profileId === "zerolang-avx2-v1" ||
+    profileId === "zerolang-neon-arm64-v1"
+  );
+}
+
+/** True when the profile tracks AVX-512 opmask registers (`k0`-`k7`). */
+export function profileAllowsKmask(profileId: string | null): boolean {
+  return profileId === "zerolang-avx512-v1";
+}
+
+/** Scope of a profile: `zerolang-avx512-v1` is verify-only for leaf, catalog, and side-channel. */
+export function profileScope(profileId: string): ProfileScope {
+  if (profileId === "zerolang-avx512-v1") {
+    return "verify-only";
+  }
+  return "full";
+}
+
+/** True when `profileId` is accepted for projects (`create`, `verify --project`, `verify-elf`). */
+export function isProjectSupportedProfile(profileId: string): boolean {
+  return profileScope(profileId) === "full";
+}
+
+/** True when `profileId` is accepted for functional proving (`--mode functional` / `--mode full`). */
+export function isProveFunctionalSupportedProfile(profileId: string): boolean {
+  return profileScope(profileId) === "full";
+}
+
+// ---------------------------------------------------------------------------
+// Independent `formKey` derivation for x86-64 (primary decoder vs oracle)
+// ---------------------------------------------------------------------------
+
+const X64_JCC_SET: ReadonlySet<string> = new Set([
+  "ja", "jae", "jb", "jbe", "jc", "je", "jg", "jge", "jl", "jle",
+  "jna", "jnae", "jnb", "jnbe", "jnc", "jne", "jng", "jnge", "jnl", "jnle",
+  "jno", "jnp", "jns", "jnz", "jo", "jp", "jpe", "jpo", "js", "jz",
+]);
+
+function normalizeX64MnemonicForKey(raw: string): string {
+  const m = raw.toLowerCase();
+  if (m === "jcc" || X64_JCC_SET.has(m)) return "jcc";
+  if (m === "setcc" || (m.startsWith("set") && m.length >= 4 && m.length <= 6)) return "setcc";
+  if (m === "cmovcc" || (m.startsWith("cmov") && m.length >= 5 && m.length <= 7)) return "cmovcc";
+  if (m === "movabs") return "mov";
+  if (m === "movsxd") return "movsx";
+  if (m === "sal") return "shl";
+  if (m === "rep movsb" || m === "rep stosb" || m === "rep movsq" || m === "rep stosq") {
+    return m.slice(4);
+  }
+  if (m.startsWith("rep ")) return m.slice(4);
+  if (m.startsWith("repe ")) return m.slice(5);
+  if (m.startsWith("repne ")) return m.slice(6);
+  if (m.startsWith("lock ")) return m.slice(5);
+  if (m === "vpcmpb" || m === "vpcmpub" || m === "vpcmpequb" || m === "vpcmpgtub" ||
+      m === "vpcmpltb" || m === "vpcmpltub" || m === "vpcmpleb" || m === "vpcmpleub" ||
+      m === "vpcmpneqb" || m === "vpcmpnequb" || m === "vpcmpnltb" || m === "vpcmpnltub" ||
+      m === "vpcmpnleb" || m === "vpcmpnleub" || m === "vpcmpfalseb" || m === "vpcmptrueb") {
+    return "vpcmpb";
+  }
+  return m;
+}
+
+function x64EncodingFromClass(opClass: string): "base" | "sse" | "vex" | "evex" {
+  if (opClass.startsWith("evex_")) return "evex";
+  if (opClass.startsWith("avx_") || opClass === "bmi" || opClass === "kmask") return "vex";
+  if (opClass.startsWith("sse_")) return "sse";
+  return "base";
+}
+
+function firstOpcodeInfoFromHex(bytesHex: string): {
+  firstByte: number;
+  hasLock: boolean;
+  hasAddr32: boolean;
+} {
+  const parts = bytesHex.trim().split(" ");
+  let hasLock = false;
+  let hasAddr32 = false;
+  let firstByte = -1;
+  for (let i = 0; i < parts.length; i++) {
+    const b = parseInt(parts[i] as string, 16);
+    if (!Number.isInteger(b)) continue;
+    if (b === 0xf0) {
+      hasLock = true;
+      continue;
+    }
+    if (b === 0x67) {
+      hasAddr32 = true;
+      continue;
+    }
+    if (b === 0x66 || b === 0xf2 || b === 0xf3 || b === 0x2e || b === 0x3e || b === 0x26 || b === 0x64 || b === 0x65) {
+      continue;
+    }
+    firstByte = b;
+    break;
+  }
+  return { firstByte, hasLock, hasAddr32 };
+}
+
+const SSE_MNEMONICS: ReadonlySet<string> = new Set([
+  "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps",
+  "movmskps", "movdqa", "movdqu", "movd", "movq",
+  "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
+  "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+  "minps", "minss", "maxps", "maxss", "paddd", "psubd", "paddq", "psadbw",
+  "andps", "andnps", "orps", "xorps", "pand", "por", "pxor",
+  "comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpgtb",
+  "shufps", "unpcklps", "unpckhps", "punpcklqdq", "pshufd", "pshufb",
+  "psrlw", "psrldq", "pmovmskb",
+  "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+  "packssdw", "packuswb",
+]);
+
+function splitTopLevelCommas(text: string): string[] {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return [];
+  const out: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed.charAt(i);
+    if (ch === "[" || ch === "{") depth += 1;
+    else if (ch === "]" || ch === "}") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      out.push(trimmed.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  out.push(trimmed.slice(start).trim());
+  return out;
+}
+
+function isImmText(op: string): boolean {
+  if (op.length === 0) return false;
+  if (op.indexOf("[") >= 0) return false;
+  return /^-?(0x[0-9a-fA-F]+|[0-9]+)$/.test(op);
+}
+
+/**
+ * Derives the canonical x86-64 `formKey` (`encoding:op:shape`) from `decode-x64.ts` facts.
+ */
+export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
+  const enc = x64EncodingFromClass(insn.opClass);
+  const op = normalizeX64MnemonicForKey(insn.opName);
+  const mems = insn.memAccess ?? [];
+  let shape = "reg";
+
+  if (op === "push" || op === "pop") {
+    const isImm = insn.immediate !== null && insn.immediate !== undefined;
+    const isMem = mems.length > 1;
+    if (isImm) shape = "imm";
+    else if (isMem) shape = "mem";
+    else shape = "reg";
+  } else if (op === "imul") {
+    shape = insn.dstReg === null ? "implicit" : mems.length > 0 ? "mem" : "reg";
+  } else if (op === "ret" || op === "nop" || op === "pause" || op === "syscall" ||
+             op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
+             op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
+             op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
+             op === "cmpsb" || op === "lodsb" || op === "scasb") {
+    shape = "none";
+  } else if (op === "jmp" || op === "jcc" || op === "call") {
+    if (insn.opClass === "jmp_indirect") {
+      shape = mems.length > 0 ? "ind-mem" : "ind-reg";
+    } else {
+      shape = "rel";
+    }
+  } else if (mems.length > 0) {
+    shape = "mem";
+  } else {
+    shape = "reg";
+  }
+
+  let key = enc + ":" + op + ":" + shape;
+  if (insn.lockPrefix === true) key += ":lock";
+  if (insn.addr32 === true) key += ":a32";
+  return key;
+}
+
+/**
+ * Independently derives the canonical x86-64 `formKey` from `oracle-x64.ts`'s `OracleInsn`.
+ */
+export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
+  const info = firstOpcodeInfoFromHex(oracle.bytesHex);
+  const rawLower = oracle.mnemonic.toLowerCase();
+  const hasLock = info.hasLock || rawLower.startsWith("lock ");
+  const op = normalizeX64MnemonicForKey(oracle.mnemonic);
+
+  let enc: "base" | "sse" | "vex" | "evex" = "base";
+  if (info.firstByte === 0x62) {
+    enc = "evex";
+  } else if (info.firstByte === 0xc4 || info.firstByte === 0xc5) {
+    enc = "vex";
+  } else if (SSE_MNEMONICS.has(op)) {
+    enc = "sse";
+  }
+
+  const ops = splitTopLevelCommas(oracle.operands);
+  const hasMem = oracle.operands.indexOf("[") >= 0;
+  let shape = "reg";
+
+  if (op === "push" || op === "pop") {
+    if (hasMem) shape = "mem";
+    else if (ops.length === 1 && isImmText(ops[0] as string)) shape = "imm";
+    else shape = "reg";
+  } else if (op === "imul") {
+    shape = ops.length === 1 ? "implicit" : hasMem ? "mem" : "reg";
+  } else if (op === "ret" || op === "nop" || op === "pause" || op === "syscall" ||
+             op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
+             op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
+             op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
+             op === "cmpsb" || op === "lodsb" || op === "scasb") {
+    shape = "none";
+  } else if (op === "jmp" || op === "jcc" || op === "call") {
+    if (op === "jmp" && ops.length === 1 && !isImmText(ops[0] as string)) {
+      shape = hasMem ? "ind-mem" : "ind-reg";
+    } else {
+      shape = "rel";
+    }
+  } else if (hasMem) {
+    shape = "mem";
+  } else {
+    shape = "reg";
+  }
+
+  let key = enc + ":" + op + ":" + shape;
+  if (hasLock) key += ":lock";
+  if (info.hasAddr32) key += ":a32";
+  return key;
+}
+
+// ---------------------------------------------------------------------------
+// Independent `formKey` derivation for AArch64 (primary decoder vs oracle)
+// ---------------------------------------------------------------------------
+
+function normalizeArm64MnemonicForKey(raw: string): string {
+  const m = raw.toLowerCase();
+  if (m.startsWith("b.") || m === "b.cc") return "b.cc";
+  return m;
+}
+
+function arm64ShapeFromDecoded(insn: PolicyInsnShape): string {
+  const op = normalizeArm64MnemonicForKey(insn.opName);
+  if (insn.opClass === "ldr_lit") return "lit";
+  if (insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "jcc") return "rel";
+  if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
+      op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
+      op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
+      op === "ssbb" || op === "pssbb" || op === "dfb") {
+    return "none";
+  }
+  const mems = insn.memAccess ?? [];
+  return mems.length > 0 ? "mem" : "reg";
+}
+
+export function deriveArm64FormKeyFromDecoded(insn: PolicyInsnShape): string {
+  const enc = insn.opClass.startsWith("neon_") ? "neon" : "base";
+  const op = normalizeArm64MnemonicForKey(insn.opName);
+  return enc + ":" + op + ":" + arm64ShapeFromDecoded(insn);
+}
+
+export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string): string {
+  const enc = opClass.startsWith("neon_") ? "neon" : "base";
+  const op = normalizeArm64MnemonicForKey(oracle.mnemonic);
+  let shape = "reg";
+  if (opClass === "ldr_lit") shape = "lit";
+  else if (opClass === "jmp" || opClass === "call" || opClass === "jcc") shape = "rel";
+  else if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
+           op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
+           op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
+           op === "ssbb" || op === "pssbb" || op === "dfb") {
+    shape = "none";
+  } else if (oracle.operands.indexOf("[") >= 0) {
+    shape = "mem";
+  }
+  return enc + ":" + op + ":" + shape;
+}
+
+// ---------------------------------------------------------------------------
+// Closed x86-64 per-form policy table
+// ---------------------------------------------------------------------------
+
+const X64_FORM_POLICY: ReadonlyMap<string, FormPolicyEntry> = buildX64FormPolicy();
+
+function addForms(
+  map: Map<string, FormPolicyEntry>,
+  enc: "base" | "sse" | "vex" | "evex" | "neon",
+  ops: readonly string[],
+  shapes: readonly string[],
+  entry: FormPolicyEntry,
+): void {
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i] as string;
+    for (let j = 0; j < shapes.length; j++) {
+      map.set(enc + ":" + op + ":" + (shapes[j] as string), entry);
+    }
+  }
+}
+
+function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
+  const m = new Map<string, FormPolicyEntry>();
+
+  // Core scalar leaf-v1 forms (x86-64-v1, exact tier, CT eligible)
+  const leafScalar: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-leaf-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(m, "base", ["mov", "movzx", "movsx", "add", "sub", "and", "or", "xor", "cmp", "test", "inc", "dec", "not", "neg", "shl", "shr", "sar", "setcc", "cmovcc"], ["reg", "mem"], leafScalar);
+  addForms(m, "base", ["lea"], ["mem"], leafScalar);
+  addForms(m, "base", ["imul"], ["reg", "mem"], leafScalar);
+  addForms(m, "base", ["push", "pop"], ["reg"], leafScalar);
+  addForms(m, "base", ["jmp", "jcc", "call"], ["rel"], leafScalar);
+  addForms(m, "base", ["jmp"], ["ind-reg", "ind-mem"], leafScalar);
+  addForms(m, "base", ["ret", "nop", "endbr64"], ["none"], leafScalar);
+
+  // func-v2 scalar integer extensions (x86-64-v1)
+  const funcScalarExact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  const funcScalarHavoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "base", ["clc", "stc"], ["none"], funcScalarExact);
+  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarHavoc);
+  addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
+  addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
+
+  // SSE / SSE2 forms admitted under zerolang-simd-v1 (havoc tier today; FP stays havoc)
+  const simdIntHavoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
+  const simdFpHavoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "sse", [
+    "movdqa", "movdqu", "movd", "movq",
+    "pand", "por", "pxor",
+    "paddd", "psubd", "paddq", "psadbw",
+    "pcmpeqb", "pcmpgtb",
+    "punpcklqdq", "pshufd",
+    "psrlw", "psrldq", "pmovmskb",
+    "packssdw", "packuswb",
+  ], ["reg", "mem"], simdIntHavoc);
+  addForms(m, "sse", [
+    "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps", "movmskps",
+    "andps", "andnps", "orps", "xorps",
+    "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
+    "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+    "minps", "minss", "maxps", "maxss",
+    "comiss", "ucomiss", "cmpps", "cmpss",
+    "shufps", "unpcklps", "unpckhps",
+    "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+  ], ["reg", "mem"], simdFpHavoc);
+
+  // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 until zerolang-sse4-v1 ships,
+  // while already tagged with its true requiredCpuLevel ("x86-64-v2").
+  addForms(m, "sse", ["pshufb"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Scalar bitscan / popcnt currently admitted under zerolang-avx2-v1
+  addForms(m, "base", ["bsf", "bsr"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  });
+  addForms(m, "base", ["popcnt"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: false,
+    ctEligible: true,
+  });
+  addForms(m, "base", ["tzcnt", "lzcnt"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // VEX AVX2 and BMI forms admitted under zerolang-avx2-v1
+  const avx2Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "vex", [
+    "vpand", "vpandn", "vpor", "vpxor",
+    "vpcmpeqb", "vpcmpgtb",
+    "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw",
+    "vpshufb", "vpsrlw", "vpsrldq", "vpmovmskb",
+    "vmovd", "vmovq", "vmovdqa", "vmovdqu",
+    "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
+    "vextracti128",
+    "bzhi", "bextr", "blsr", "shlx",
+  ], ["reg", "mem"], avx2Havoc);
+  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Havoc);
+
+  // AVX-512 verify-only forms: VEX-encoded kmask AND EVEX forms both require x86-64-v4
+  const avx512VerifyOnly: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "vex", [
+    "kmovb", "kmovw", "kmovd", "kmovq",
+    "kortestb", "kortestw", "kortestd", "kortestq",
+    "korb", "korw", "kord", "korq",
+    "kandb", "kandw", "kandd", "kandq",
+    "kandnb", "kandnw", "kandnd", "kandnq",
+    "kxnorb", "kxnorw", "kxnord", "kxnorq",
+    "kxorb", "kxorw", "kxord", "kxorq",
+    "knotb", "knotw", "knotd", "knotq",
+    "kshiftlb", "kshiftlw", "kshiftld", "kshiftlq",
+    "kshiftrb", "kshiftrw", "kshiftrd", "kshiftrq",
+  ], ["reg", "mem"], avx512VerifyOnly);
+  addForms(m, "evex", [
+    "vpandd", "vpandnd", "vpord", "vpxord",
+    "vpandq", "vpandnq", "vporq", "vpxorq",
+    "vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
+    "vpsrlw", "vpsrld", "vpslld", "vpsllvd",
+    "vpshufb", "vpmovzxwd",
+    "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4",
+    "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64",
+    "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+    "vpmovb2m",
+  ], ["reg", "mem"], avx512VerifyOnly);
+
+  // Explicitly decoded but refused in every profile (verifyProfileMin: null)
+  const alwaysRefusedV1: FormPolicyEntry = {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["sbb", "rol", "ror", "bt", "bts", "btr", "btc", "bswap", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
+  addForms(m, "evex", ["vpgatherdd"], ["mem"], {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: false,
+  });
+
+  return m;
+}
+
+/** Looks up the closed policy entry for a decoded x86-64 instruction, or null when unmapped. */
+export function lookupX64FormPolicy(insn: PolicyInsnShape): FormPolicyEntry | null {
+  const key = insn.formKey ?? deriveX64FormKeyFromDecoded(insn);
+  return X64_FORM_POLICY.get(key) ?? null;
+}
+
+/**
+ * Side-channel pre-lookup gate: true only when the form is explicitly marked `ctEligible`
+ * in the closed policy table.
+ */
+export function isX64FormCtEligible(insn: PolicyInsnShape): boolean {
+  const entry = lookupX64FormPolicy(insn);
+  return entry !== null && entry.ctEligible === true;
+}
+
+// ---------------------------------------------------------------------------
+// Closed AArch64 per-form policy table
+// ---------------------------------------------------------------------------
+
+const ARM64_FORM_POLICY: ReadonlyMap<string, FormPolicyEntry> = buildArm64FormPolicy();
+
+function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
+  const m = new Map<string, FormPolicyEntry>();
+
+  const leafArm64Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-leaf-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: false,
+  };
+  const leafArm64Pac: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-leaf-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: false,
+    ctEligible: false,
+  };
+  const neonArm64: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: false,
+    ctEligible: false,
+  };
+  const refusedArm64: FormPolicyEntry = {
+    verifyProfileMin: null,
+    requiredCpuLevel: "armv8-a",
+    proveExact: false,
+    ctEligible: false,
+  };
+
+  // Scalar A64 leaf forms
+  addForms(m, "base", [
+    "mov", "movz", "movn", "movk",
+    "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw", "ldp", "ldpsw",
+    "str", "strb", "strh", "stur", "sturb", "sturh", "stp",
+    "uxtb", "uxth", "sxtb", "sxth", "sxtw",
+    "add", "adds", "sub", "subs", "and", "ands", "bic", "bics", "orr", "orn", "eor", "eon",
+    "mul", "madd", "msub", "mneg", "smaddl", "smsubl", "smull", "smnegl", "smulh",
+    "umaddl", "umsubl", "umull", "umnegl", "umulh",
+    "udiv", "sdiv",
+    "neg", "negs", "mvn",
+    "lsl", "lsr", "asr", "ror",
+    "bfi", "bfxil", "bfc", "ubfx", "sbfx", "ubfiz", "sbfiz", "extr",
+    "clz", "cls", "rbit", "rev", "rev16", "rev32",
+    "cmp", "cmn", "ccmp", "ccmn", "tst",
+    "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg",
+  ], ["reg", "mem"], leafArm64Exact);
+  addForms(m, "base", ["b", "bl", "b.cc", "cbz", "cbnz", "tbz", "tbnz"], ["rel"], leafArm64Exact);
+  addForms(m, "base", ["ret", "nop"], ["none"], leafArm64Exact);
+  addForms(m, "base", ["bti", "paciasp", "autiasp", "pacibsp", "autibsp", "xpaclri", "retaa", "retab"], ["none"], leafArm64Pac);
+
+  // NEON and FP forms admitted under zerolang-neon-arm64-v1
+  addForms(m, "base", ["ldr", "ldrsw"], ["lit"], neonArm64);
+  addForms(m, "neon", [
+    "ldr", "str", "ldur", "stur", "ldp", "stp",
+    "mov", "fmov", "movi", "mvni", "umov", "smov",
+    "add", "sub", "mul", "mla", "mls", "neg", "abs", "cnt",
+    "sqadd", "uqadd", "sqsub", "uqsub",
+    "smax", "umax", "smin", "umin", "sabd", "uabd",
+    "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",
+    "and", "bic", "orr", "orn", "eor", "mvn", "bsl", "bit", "bif",
+    "cmeq", "cmgt", "cmge", "cmhi", "cmhs", "cmlt", "cmle", "cmtst",
+    "dup", "ext", "tbl", "tbx", "zip1", "zip2", "uzp1", "uzp2", "trn1", "trn2", "rev16", "rev32", "rev64",
+    "shl", "sshr", "ushr",
+    "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
+    "fmadd", "fmsub", "fnmadd", "fnmsub", "fmla", "fmls",
+    "fabs", "fneg", "fsqrt", "fmax", "fmin", "fmaxnm", "fminnm", "fabd",
+    "frecpe", "frecps", "frsqrte", "frsqrts",
+    "fmaxv", "fminv", "fmaxnmv", "fminnmv",
+    "frintn", "frintp", "frintm", "frintz", "frinta", "frintx", "frinti",
+    "fcmp", "fcmpe", "fcmeq", "fcmge", "fcmgt", "fcmlt", "fcmle", "facge", "facgt",
+    "fcsel",
+    "fcvt", "scvtf", "ucvtf", "fcvtzs", "fcvtzu", "fcvtns", "fcvtnu",
+    "fcvtps", "fcvtpu", "fcvtms", "fcvtmu",
+  ], ["reg", "mem", "lit"], neonArm64);
+
+  // Decoded but currently refused in both AArch64 profiles (same as main today)
+  addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
+  addForms(m, "base", ["adr", "adrp", "mrs", "adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg", "mem"], refusedArm64);
+  addForms(m, "neon", ["addp", "shrn", "shrn2"], ["reg"], refusedArm64);
+
+  return m;
+}
+
+/** Looks up the closed policy entry for a decoded AArch64 instruction, or null when unmapped. */
+export function lookupArm64FormPolicy(insn: PolicyInsnShape): FormPolicyEntry | null {
+  const key = insn.formKey ?? deriveArm64FormKeyFromDecoded(insn);
+  return ARM64_FORM_POLICY.get(key) ?? null;
+}

@@ -1057,6 +1057,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     const abi = abiFlag ?? defaultAbi;
     const bounds = rangeBoundsFor(target, abi);
     if (bounds.ok === false) {
+      if (bounds.code === "profile-verify-only") {
+        refuse(bounds.code, bounds.message);
+        return { ok: false, status: EXIT_REJECTED };
+      }
       if (target === TARGET) {
         usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
       } else {

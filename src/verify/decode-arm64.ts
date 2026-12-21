@@ -23,6 +23,7 @@ import type {
   SubRegKind,
 } from "./decode-x64.ts";
 import type { OperandWidth } from "./isa-profile.ts";
+import { deriveArm64FormKeyFromDecoded } from "./isa-policy.ts";
 import {
   ARM64_CONDITIONS,
   ARM64_TRAP_WORD,
@@ -201,6 +202,7 @@ function makeInsn(
   }
   insn.dstSubReg = subRegOfArm64(insn.dstReg, insn.opWidth);
   insn.srcSubReg = subRegOfArm64(insn.srcReg, insn.srcWidth);
+  insn.formKey = deriveArm64FormKeyFromDecoded(insn);
   return insn;
 }
 

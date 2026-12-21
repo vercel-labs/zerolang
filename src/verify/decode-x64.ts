@@ -26,6 +26,7 @@ import type {
   SubRegKind,
 } from "../arch/insn.ts";
 import { readIntLE, readUIntLE, sliceHex } from "./bytes.ts";
+import { deriveX64FormKeyFromDecoded } from "./isa-policy.ts";
 import {
   CALLER_SAVED,
   CALLEE_SAVED,
@@ -97,7 +98,16 @@ export function subRegOf(name: string | null, width: OperandWidth): SubRegKind |
   return "low8";
 }
 
-function failure(code: string, offset: number, bytes: readonly number[], message: string): DecodeFailure {
+function failure(
+  code: string,
+  offset: number,
+  bytes: readonly number[],
+  message: string,
+  reason?: string,
+): DecodeFailure {
+  if (reason !== undefined) {
+    return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message, reason };
+  }
   return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message };
 }
 
@@ -198,6 +208,7 @@ function readableInsn(
   if (extras.flagEffect === undefined) {
     insn.flagEffect = defaultFlagEffect(insn.opName);
   }
+  insn.formKey = deriveX64FormKeyFromDecoded(insn);
   return insn;
 }
 
@@ -274,10 +285,11 @@ function refuse(cur: Cursor, offset: number, opcodeHex: string): DecodeFailure {
     }
   }
   return failure(
-    "opcode-not-allowed",
+    "undecodable",
     offset,
     cur.bytes,
-    `opcode ${opcodeHex} is outside the v1 leaf allowlist`,
+    `opcode ${opcodeHex} is not decoded by this build`,
+    "unimplemented-opcode",
   );
 }
 
@@ -799,8 +811,10 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", opClass: "avx_shift", layout: "shiftimm", encoding: "vex", ll: 0 },
   // AVX2 two-operand moves and bit extraction.
   { map: 1, opcode: 0xd7, pp: 1, w: -1, mnemonic: "vpmovmskb", opClass: "avx_bitmask", layout: "gprfromvec", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x6e, pp: 1, w: -1, mnemonic: "vmovd", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x7e, pp: 1, w: -1, mnemonic: "vmovd", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x6e, pp: 1, w: 0, mnemonic: "vmovd", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x6e, pp: 1, w: 1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7e, pp: 1, w: 0, mnemonic: "vmovd", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7e, pp: 1, w: 1, mnemonic: "vmovq", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 1, w: -1, mnemonic: "vmovdqa", opClass: "avx_mov", layout: "movload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 1, w: -1, mnemonic: "vmovdqa", opClass: "avx_mov", layout: "movstore", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: -1, mnemonic: "vmovdqu", opClass: "avx_mov", layout: "movload", encoding: "vex", ll: 0 },
@@ -1281,10 +1295,11 @@ function decodeVectorForm(
   }
   if (chosen === null) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `the ${st.evex ? "EVEX" : "VEX"} encoding of map ${st.map} opcode ${opcode.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
   return decodeVectorLayout(cur, offset, st, chosen);
@@ -2056,10 +2071,11 @@ function decodeThreeByteMap(
     return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
   }
   return failure(
-    "opcode-not-allowed",
+    "undecodable",
     offset,
     cur.bytes,
     `three-byte opcode 0f 38 ${op3.toString(16)} is not a form this decoder knows`,
+    "unimplemented-opcode",
   );
 }
 
@@ -2076,10 +2092,11 @@ function decodeTwoByte(
 
   if (pfx.f2) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `two-byte opcode f2 0f ${op2.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
 
@@ -2146,10 +2163,11 @@ function decodeTwoByte(
 
   if (pfx.f2) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `two-byte opcode f2 0f ${op2.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
 

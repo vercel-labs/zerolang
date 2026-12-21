@@ -18,6 +18,7 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { MemAccess, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
+import { lookupX64FormPolicy, profileAdmits } from "./isa-policy.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
 
@@ -255,6 +256,7 @@ export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason:
   { bytesHex: "f4", name: "hlt", reason: "halting the CPU is not allowed" },
   { bytesHex: "0f 0b", name: "ud2", reason: "deliberate traps are not allowed" },
   { bytesHex: "0f 31", name: "rdtsc", reason: "timing reads are not part of the leaf ABI" },
+  { bytesHex: "cc", name: "int3", reason: "trap padding is not an instruction inside a leaf" },
   {
     bytesHex: "82",
     name: "group1-byte",
@@ -308,18 +310,15 @@ export type PolicyInsn = {
   memAccess?: readonly MemAccess[];
   /** Whether the instruction carries a 0x67 32-bit address-size override. */
   addr32?: boolean;
+  /** Canonical per-form key `(encoding:opName:operandShape)` derived by the decoder. */
+  formKey?: string;
 };
 
-export type PolicyVerdict = { ok: true } | { ok: false; code: string; message: string };
+export type PolicyVerdict =
+  | { ok: true }
+  | { ok: false; code: string; message: string; requiredProfile?: string | null };
 
 const REFUSAL_CODE = "opcode-not-allowed";
-
-/**
- * The instruction classes the zerolang-simd-v1 profile admits. It is the v1 leaf set plus
- * the classes the decoder already read before the SIMD profile existed, so a decoded
- * class it never named stays refused.
- */
-const SIMD_V1_CLASSES: readonly string[] = ALLOWED_OPS.concat(["xchg", "cdq", "mul", "div", "idiv"]);
 
 /** Returns a refusal verdict when an instruction uses an encoding no profile permits. */
 function commonProfileRefusal(insn: PolicyInsn, profileName: string): PolicyVerdict | null {
@@ -344,280 +343,110 @@ function commonProfileRefusal(insn: PolicyInsn, profileName: string): PolicyVerd
   return null;
 }
 
-/**
- * The zerolang-leaf-v1 allowlist policy, applied after decoding.
- *
- * The decoder reads the bytes; this function decides whether the frozen v1 leaf profile
- * accepts what was read. The profile is frozen: an instruction refused here stays
- * refused, whatever else the decoder learns to read. A later profile replaces this
- * function instead of loosening it.
- */
-export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, "zerolang-leaf-v1");
+function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
+  const common = commonProfileRefusal(insn, profileId);
   if (common !== null) return common;
-  // The one-operand multiply and divide forms write rax and rdx implicitly and name no
-  // destination. The two- and three-operand imul forms are part of the profile.
-  const implicitResult =
-    insn.opClass === "mul" ||
-    insn.opClass === "div" ||
-    insn.opClass === "idiv" ||
-    (insn.opClass === "imul" && insn.dstReg === null);
-  if (implicitResult) {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  if (insn.lockPrefix === true) {
+    const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: isLeafV1
+        ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
+        : `${insn.opName} under a lock prefix is not allowed in ${profileId}`,
+    };
   }
   if (insn.opClass === "syscall") {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: "syscall: raw system calls are not part of the leaf ABI",
+      message:
+        profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1"
+          ? "syscall: raw system calls are not part of the leaf ABI"
+          : `syscall: raw system calls are not part of the ${profileId} profile`,
     };
-  }
-  if (insn.opClass === "xchg") {
-    return { ok: false, code: REFUSAL_CODE, message: "xchg is not part of the v1 leaf allowlist" };
-  }
-  if (insn.opClass === "cdq") {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
-  }
-  if (insn.opClass.startsWith("sse_")) {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
   }
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const pushed = insn.opClass === "push";
     const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (CALLEE_SAVED.indexOf(reg) < 0) {
+    if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
+      if (CALLEE_SAVED.indexOf(reg) < 0) {
+        return {
+          ok: false,
+          code: REFUSAL_CODE,
+          message:
+            `${insn.opName} ${reg}: only callee-saved registers may be ` +
+            `${pushed ? "pushed" : "popped"} in v1 leaves`,
+          requiredProfile: reg === "rsp" ? null : "zerolang-func-v2",
+        };
+      }
+    } else if (reg === "rsp") {
       return {
         ok: false,
         code: REFUSAL_CODE,
-        message:
-          `${insn.opName} ${reg}: only callee-saved registers may be ` +
-          `${pushed ? "pushed" : "popped"} in v1 leaves`,
+        message: `${insn.opName} rsp is not allowed in ${profileId}`,
       };
     }
   }
-  if (insn.lockPrefix === true) {
+  const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
+  const allowlistLabel = isLeafV1 ? "v1 leaf" : profileId;
+  const entry = lookupX64FormPolicy(insn);
+  if (entry === null || entry.verifyProfileMin === null) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`,
+      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
+      requiredProfile: null,
     };
   }
-  // The decoder reads forms the frozen profile never names. Class membership is the
-  // check that keeps those refused: a class added to the decoder is refused here until
-  // a later profile names it.
-  if (ALLOWED_OPS.indexOf(insn.opClass) < 0) {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
+      requiredProfile: entry.verifyProfileMin,
+    };
   }
   return { ok: true };
 }
 
-/** Carry flag instructions (`clc`/`stc`) admitted by `zerolang-func-v2` and above; `cld`/`std` stay refused. */
-function isCarryFlagOp(insn: PolicyInsn): boolean {
-  return insn.opClass === "flags" && (insn.opName === "clc" || insn.opName === "stc");
+/**
+ * The zerolang-leaf-v1 allowlist policy, applied after decoding.
+ */
+export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-leaf-v1", insn);
 }
 
 /**
  * The zerolang-simd-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and SSE2
- * instructions decoded by `decode-x64.ts`. Raw syscalls and stack-pointer push/pop remain
- * refused.
+ * instructions decoded by `decode-x64.ts`.
  */
 export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, "zerolang-simd-v1");
-  if (common !== null) return common;
-  if (insn.opClass === "syscall") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: "syscall: raw system calls are not part of the zerolang-simd-v1 profile",
-    };
-  }
-  if (insn.opClass === "push" || insn.opClass === "pop") {
-    const pushed = insn.opClass === "push";
-    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (reg === "rsp") {
-      return {
-        ok: false,
-        code: REFUSAL_CODE,
-        message: `${insn.opName} rsp is not allowed in zerolang-simd-v1`,
-      };
-    }
-  }
-  if (insn.lockPrefix === true) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} under a lock prefix is not allowed in zerolang-simd-v1`,
-    };
-  }
-  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
-    return { ok: true };
-  }
-  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-simd-v1 allowlist`,
-    };
-  }
-  return { ok: true };
+  return x64FormTableVerdict("zerolang-simd-v1", insn);
 }
 
 /**
  * The zerolang-func-v2 allowlist policy: baseline x86-64 scalar integer functions up to
- * 4 KiB with explicit stack frames. Vector instructions belong to zerolang-simd-v1, and
- * raw syscalls, lock prefixes, and stack-pointer push/pop remain refused.
+ * 4 KiB with explicit stack frames.
  */
 export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, "zerolang-func-v2");
-  if (common !== null) return common;
-  if (insn.opClass === "syscall") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: "syscall: raw system calls are not part of the zerolang-func-v2 profile",
-    };
-  }
-  if (insn.opClass === "push" || insn.opClass === "pop") {
-    const pushed = insn.opClass === "push";
-    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (reg === "rsp") {
-      return {
-        ok: false,
-        code: REFUSAL_CODE,
-        message: `${insn.opName} rsp is not allowed in zerolang-func-v2`,
-      };
-    }
-  }
-  if (insn.lockPrefix === true) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} under a lock prefix is not allowed in zerolang-func-v2`,
-    };
-  }
-  if (insn.opClass.startsWith("sse_")) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
-    };
-  }
-  if (isCarryFlagOp(insn)) {
-    return { ok: true };
-  }
-  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
-    };
-  }
-  return { ok: true };
+  return x64FormTableVerdict("zerolang-func-v2", insn);
 }
 
 /**
  * The zerolang-module-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and
- * SSE2 instructions for module-sized ranges up to 64 KiB. Raw syscalls, lock prefixes,
- * and stack-pointer push/pop remain refused.
+ * SSE2 instructions for module-sized ranges up to 64 KiB.
  */
 export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, "zerolang-module-v1");
-  if (common !== null) return common;
-  if (insn.opClass === "syscall") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: "syscall: raw system calls are not part of the zerolang-module-v1 profile",
-    };
-  }
-  if (insn.opClass === "push" || insn.opClass === "pop") {
-    const pushed = insn.opClass === "push";
-    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (reg === "rsp") {
-      return {
-        ok: false,
-        code: REFUSAL_CODE,
-        message: `${insn.opName} rsp is not allowed in zerolang-module-v1`,
-      };
-    }
-  }
-  if (insn.lockPrefix === true) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} under a lock prefix is not allowed in zerolang-module-v1`,
-    };
-  }
-  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
-    return { ok: true };
-  }
-  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-module-v1 allowlist`,
-    };
-  }
-  return { ok: true };
+  return x64FormTableVerdict("zerolang-module-v1", insn);
 }
 
-const AVX2_EXTRA_CLASSES: readonly string[] = [
-  "avx_bitwise",
-  "avx_cmp",
-  "avx_shuffle",
-  "avx_arith",
-  "avx_shift",
-  "avx_bitmask",
-  "avx_mov",
-  "avx_broadcast",
-  "avx_extract",
-  "avx_vzero",
-  "bmi",
-  "bitscan",
-  "popcnt",
-];
-
-const AVX512_EXTRA_CLASSES: readonly string[] = [
-  "kmask",
-  "evex_bitwise",
-  "evex_arith",
-  "evex_shift",
-  "evex_shuffle",
-  "evex_broadcast",
-  "evex_mov",
-  "evex_cmp",
-  "evex_movmask",
-];
-
 export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const base = simdProfileVerdict(insn);
-  if (base.ok) return base;
-  if (insn.lockPrefix === true) {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx2-v1` };
-  }
-  if (AVX2_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
-    return { ok: true };
-  }
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `${insn.opName} is not part of the zerolang-avx2-v1 allowlist`,
-  };
+  return x64FormTableVerdict("zerolang-avx2-v1", insn);
 }
 
 export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const base = avx2ProfileVerdict(insn);
-  if (base.ok) return base;
-  if (insn.lockPrefix === true) {
-    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx512-v1` };
-  }
-  if (AVX512_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
-    return { ok: true };
-  }
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `${insn.opName} is not part of the zerolang-avx512-v1 allowlist`,
-  };
+  return x64FormTableVerdict("zerolang-avx512-v1", insn);
 }
 
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
@@ -649,7 +478,7 @@ export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVe
 
 /** Resolves a profile object by its identifier, or null when unknown. */
 export function profileById(profileId: string): LeafProfile | null {
-  if (profileId === LEAF_PROFILE.id) {
+  if (profileId === LEAF_PROFILE.id || profileId === "zerolang-catalog-v1") {
     return LEAF_PROFILE;
   }
   if (profileId === FUNC_V2_PROFILE.id) {

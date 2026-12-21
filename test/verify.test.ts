@@ -196,7 +196,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "raw syscall", hex: "0f 05 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "indirect jump", hex: "ff e0 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "ud2 trap", hex: "0f 0b c3", code: "opcode-not-allowed", offset: 0 },
-  { name: "VEX encoding", hex: "c5 f8 58 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "VEX encoding", hex: "c5 f8 58 c0 c3", code: "undecodable", offset: 0 },
   { name: "redundant prefix", hex: "66 66 90 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "jump into mid-instruction", hex: "31 c0 eb fd", code: "entry-into-interior", offset: 2 },
   { name: "branch out of the leaf", hex: "eb 7f", code: "edge-out-of-range", offset: 0 },
@@ -436,17 +436,17 @@ for (const fixture of NOT_IN_LONG_MODE) {
  * Bytes that began a legacy instruction in older modes and now begin a VEX or EVEX
  * encoding. 62 is bound elsewhere and EVEX here, c4 is les and VEX3, c5 is lds and VEX2.
  */
-const VEX_EVEX_LEADING: { name: string; bytes: number[] }[] = [
-  { name: "62 bound / EVEX", bytes: [0x62, 0xc0, 0x00, 0xc3] },
-  { name: "c4 les / VEX3", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
-  { name: "c5 lds / VEX2", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
+const VEX_EVEX_LEADING: { name: string; bytes: number[]; code: string }[] = [
+  { name: "62 bound / EVEX", bytes: [0x62, 0xc0, 0x00, 0xc3], code: "opcode-not-allowed" },
+  { name: "c4 les / VEX3", bytes: [0xc4, 0xc0, 0x00, 0xc3], code: "opcode-not-allowed" },
+  { name: "c5 lds / VEX2", bytes: [0xc5, 0xc0, 0x00, 0xc3], code: "undecodable" },
 ];
 
 for (const fixture of VEX_EVEX_LEADING) {
   NEGATIVE.push({
     name: fixture.name,
     hex: hexOfBytes(fixture.bytes),
-    code: "opcode-not-allowed",
+    code: fixture.code,
     offset: 0,
   });
 }

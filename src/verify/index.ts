@@ -23,6 +23,7 @@ import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
@@ -62,6 +63,14 @@ export type VerifyResult = {
   intendedLabel: string | null;
   intendedOffset: number | null;
   actualTarget: number | null;
+  /** Set to `"verify-only"` when the profile is excluded from project, ELF, and functional prove flows. */
+  scope?: ProfileScope;
+  /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
+  project_and_prove_supported?: boolean;
+  /** Minimum profile that admits a refused instruction, when applicable. */
+  requiredProfile?: string | null;
+  /** Structured decode failure reason (such as `"unimplemented-opcode"`). */
+  reason?: string;
 };
 
 function summarize(insns: readonly DecodedInsn[]): InstructionSummary[] {
@@ -173,6 +182,10 @@ export function verifyLeafWithStates(
     intendedOffset: null,
     actualTarget: null,
   };
+  if (profileScope(profile.id) === "verify-only") {
+    base.scope = "verify-only";
+    base.project_and_prove_supported = false;
+  }
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -196,17 +209,18 @@ export function verifyLeafWithStates(
         };
       }
     }
-    return {
-      ok: false,
-      result: {
-        ...base,
-        code: decoded.code,
-        message: decoded.message,
-        offset: decoded.offset,
-        bytesHex: decoded.bytesHex,
-        violatedInvariant: "decoding",
-      },
+    const failResult: VerifyResult = {
+      ...base,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      violatedInvariant: "decoding",
     };
+    if (decoded.reason !== undefined) {
+      failResult.reason = decoded.reason;
+    }
+    return { ok: false, result: failResult };
   }
 
   // Decoding is separate from the allowlist. The decoder reads every form it knows;
@@ -215,17 +229,18 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      return {
-        ok: false,
-        result: {
-          ...base,
-          code: verdict.code,
-          message: verdict.message,
-          offset: insn.offset,
-          bytesHex: insn.bytesHex,
-          violatedInvariant: "decoding",
-        },
+      const refuseResult: VerifyResult = {
+        ...base,
+        code: verdict.code,
+        message: verdict.message,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        violatedInvariant: "decoding",
       };
+      if (verdict.requiredProfile !== undefined) {
+        refuseResult.requiredProfile = verdict.requiredProfile;
+      }
+      return { ok: false, result: refuseResult };
     }
   }
 

@@ -91,9 +91,9 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   // Exchange, BMI, bitscan, popcnt, misc scalar
   { opClass: "xchg", opName: "xchg", countForm: "reg", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "xchg", opName: "xchg", countForm: "mem", doitm: "variable", noMul: "variable" },
-  { opClass: "bmi", opName: "bextr", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
-  { opClass: "bmi", opName: "bzhi", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
-  { opClass: "popcnt", opName: "popcnt", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "bmi", opName: "bextr", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bmi", opName: "bzhi", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "popcnt", opName: "popcnt", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsf", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsr", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "tzcnt", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -208,6 +208,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
 
   // AVX2 and AVX-512 integer vector and kmask forms
   { opClass: "avx_mov", opName: "vmovd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_mov", opName: "vmovq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_mov", opName: "vmovdqa", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_mov", opName: "vmovdqu", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_bitwise", opName: "vpand", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },

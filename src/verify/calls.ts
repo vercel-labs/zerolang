@@ -17,6 +17,7 @@ import {
   objGet,
   type JsonValue,
 } from "../catalog/json.ts";
+import { profileAdmits, profileAllowsVector } from "./isa-policy.ts";
 import {
   validateContract,
   type IntLimit,
@@ -653,25 +654,14 @@ function applyContractCall(
       ),
     };
   }
-  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+  if (!profileAdmits(profile.id, contract.isa_profile)) {
     return {
       ok: false,
       violation: bad(
         "capability-denied",
         insn,
         "ISA profile capability",
-        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
-      ),
-    };
-  }
-  if (contract.isa_profile === "zerolang-neon-arm64-v1" && profile.id !== "zerolang-neon-arm64-v1") {
-    return {
-      ok: false,
-      violation: bad(
-        "capability-denied",
-        insn,
-        "ISA profile capability",
-        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-neon-arm64-v1", which profile "${profile.id}" denies`,
+        `${label} to ${contract.id}@${contract.version} requires profile "${contract.isa_profile}", which profile "${profile.id}" denies`,
       ),
     };
   }
@@ -735,11 +725,7 @@ function applyContractCall(
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
     if (param.kind === "f32" || param.kind === "vec4f") {
-      if (
-        profile.id !== "zerolang-simd-v1" &&
-        profile.id !== "zerolang-module-v1" &&
-        profile.id !== "zerolang-neon-arm64-v1"
-      ) {
+      if (!profileAllowsVector(profile.id)) {
         return {
           ok: false,
           violation: bad(
