@@ -3054,13 +3054,16 @@ export function emitArm64ProofVcs(
     }
   }
 
-  // Stack window disjointness from all parameter pointer spans
+  // Stack window disjointness from all parameter pointer spans. A zero-length pointer span
+  // touches no bytes and may sit at any address, including inside the private stack window.
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   if (privBytes > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     const privLo = "(bvsub s0_sp " + bv64Int(privBytes) + ")";
     for (const [, info] of ptrSpanTerms) {
-      preAsserts.push("(or (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " s0_sp))");
+      preAsserts.push(
+        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " s0_sp))",
+      );
     }
   }
 

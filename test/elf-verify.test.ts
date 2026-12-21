@@ -1119,6 +1119,76 @@ test("padding reports cover every gap between many ranges in file order", () => 
   assert.equal(paddings[64]?.file_offset, CODE_OFFSET + firstRange + 63 * stride + 0x10);
 });
 
+test("padding reporting stays linear on large range counts and refuses declared ranges past the cap", () => {
+  // Build a standalone ELF with a 256 KiB RX segment (starts at file offset 0x1000, vaddr 0x401000).
+  const segSize = 0x40000;
+  const buf = image();
+  const big = new Uint8Array(CODE_OFFSET + segSize);
+  big.set(buf.subarray(0, 0x1000), 0);
+  // Drop RW data segment by shrinking e_phnum from 4 to 3 (keep PHDR/LOAD0, LOAD1 RX, move PT_GNU_STACK to slot 2).
+  // Copy PT_GNU_STACK (slot 3 at 64 + 3*56) over slot 2 (64 + 2*56) and set e_phnum = 3.
+  big.set(buf.subarray(64 + 3 * 56, 64 + 4 * 56), 64 + 2 * 56);
+  big[56] = 3;
+  big[57] = 0;
+  // Patch RX PT_LOAD (slot 1) fileSize and memSize to segSize.
+  write64(big, 64 + 56 + 32, segSize);
+  write64(big, 64 + 56 + 40, segSize);
+  big.fill(0xcc, CODE_OFFSET, CODE_OFFSET + segSize);
+
+  const leafBytes = parseHex(LEAF);
+  // 2048 authored ranges spaced by 0x40 across 256 KiB -> must verify linearly with exact gaps.
+  const linearCount = 2048;
+  const stride = 0x40;
+  const linearRanges: AuthoredRange[] = [];
+  for (let k = 0; k < linearCount; k++) {
+    const off = CODE_OFFSET + k * stride;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    linearRanges.push({
+      range_id: "r_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const t0 = Date.now();
+  const linearRes = verifyElf(bytesOf(big), { layout: "standalone", ranges: linearRanges, catalog: [] });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(linearRes.ok, true, linearRes.message);
+  const paddings = linearRes.elf.regions.filter((r) => r.kind === "padding");
+  assert.equal(paddings.length, linearCount, "one gap after each range including trailing gap");
+  assert.equal(paddings[0]?.file_offset, CODE_OFFSET + 0x10);
+  assert.equal(paddings[0]?.capacity, stride - 0x10);
+  assert.equal(paddings[linearCount - 1]?.file_offset, CODE_OFFSET + (linearCount - 1) * stride + 0x10);
+  assert.equal(
+    paddings[linearCount - 1]?.capacity,
+    CODE_OFFSET + segSize - (CODE_OFFSET + (linearCount - 1) * stride + 0x10),
+  );
+  assert.ok(elapsedMs < 2000, "linear padding report should finish quickly, took " + String(elapsedMs) + "ms");
+
+  // Exceeding the 4096-range cap must be refused with elf-region.
+  const overCapCount = 4097;
+  const overCapRanges: AuthoredRange[] = [];
+  for (let k = 0; k < overCapCount; k++) {
+    const off = CODE_OFFSET + k * 0x20;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    overCapRanges.push({
+      range_id: "cap_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const overRes = verifyElf(bytesOf(big), { layout: "standalone", ranges: overCapRanges, catalog: [] });
+  assert.equal(overRes.ok, false, "range count past cap must be refused");
+  assert.equal(overRes.code, "elf-region");
+});
+
 test("syscallPolicy ignores an empty span before a nonempty span when computing offsets", () => {
   const policy = syscallPolicy([
     {

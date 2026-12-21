@@ -68,6 +68,7 @@
  * whatever the guest did, and 2 for a usage or setup error.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
@@ -104,6 +105,7 @@
 #define SHARE_BASE ((uint64_t)0x50000000)
 #define PIE_LOAD_BASE ((uint64_t)0x60000000)
 #define STACK_SIZE ((uint64_t)64 * 1024)
+#undef MAX_INPUT
 #define MAX_INPUT ((uint64_t)4096)
 #define MAX_CODE ((uint64_t)65536)
 #define MAX_STEPS ((uint64_t)65536)
@@ -112,6 +114,9 @@
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
 #define MAX_STDOUT_CAPTURE ((uint64_t)64 * 1024 * 1024)
 #define OUTPUT_FSIZE_LIMIT ((uint64_t)64 * 1024 * 1024)
+#define OUTPUT_QUOTA_BYTES ((uint64_t)64 * 1024 * 1024)
+#define OUTPUT_QUOTA_INODES ((uint64_t)256)
+#define OUTPUT_COPY_MAX_DEPTH 16
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
 #define MAX_SEGMENTS 16
 #define MAX_ARGV 256
@@ -349,10 +354,41 @@ static const char *const ELF_SYSCALLS[] = {
 /* Numbers the filter admits, in the order they were declared. */
 static int g_declared[MAX_DECLARED];
 static int g_declared_count;
-/* Built from the declared set; the child installs it unchanged. The program is the arch
- * check, one equality test per declared number, the kill they jump over, and the allow. */
-#define FILTER_LENGTH(n) (4 + (n) + 2)
-static struct sock_filter g_filter[FILTER_LENGTH(MAX_DECLARED)];
+/* Built from the declared set; the child installs it unchanged (or tightens it when
+ * Landlock is the only filesystem boundary). */
+#define MAX_FILTER_INSNS (4 + MAX_DECLARED + 16)
+static struct sock_filter g_filter[MAX_FILTER_INSNS];
+static unsigned short g_filter_len;
+
+/* Path-based metadata syscalls that Landlock does not restrict. When Landlock is the only
+ * filesystem boundary (no empty chroot), seccomp blocks these so a guest cannot stat,
+ * readlink, or probe host paths. */
+static int is_path_metadata_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_stat
+    case SYS_stat:
+#endif
+#ifdef SYS_lstat
+    case SYS_lstat:
+#endif
+    case SYS_newfstatat:
+#ifdef SYS_statx
+    case SYS_statx:
+#endif
+#ifdef SYS_readlink
+    case SYS_readlink:
+#endif
+    case SYS_readlinkat:
+    case SYS_faccessat:
+#ifdef SYS_faccessat2
+    case SYS_faccessat2:
+#endif
+    case SYS_getcwd:
+      return 1;
+    default:
+      return 0;
+  }
+}
 
 static int syscall_number(const char *name) {
   for (size_t i = 0; i < sizeof SYSCALL_NAMES / sizeof SYSCALL_NAMES[0]; i++)
@@ -377,22 +413,65 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
 }
 
 /* Turn a declared set into one filter: the arch check, then one equality test per number
- * that jumps past the trap, then the trap. SECCOMP_RET_TRAP aborts an undeclared syscall
- * and raises SIGSYS so the tracer catches the stop and kills the child with SIGKILL.
- * Killing the process directly from seccomp would instead enter Linux do_coredump(), which
- * ignores RLIMIT_CORE = 0 when core_pattern pipes to a handler like apport or
- * systemd-coredump and can stall exit past the wall-clock deadline. */
-static void build_filter(void) {
-  int n = g_declared_count;
+ * that jumps past the trap, then the trap. When `allow_path_meta` is 0 (Landlock-only, no
+ * empty chroot), path-based metadata syscalls are omitted and `O_PATH` is rejected on
+ * `openat`/`open` so a guest cannot stat or readlink host paths outside the fixture.
+ * SECCOMP_RET_TRAP aborts an undeclared syscall and raises SIGSYS so the tracer catches
+ * the stop and kills the child with SIGKILL. */
+static void build_filter(int allow_path_meta) {
+  int plain[MAX_DECLARED];
+  int m = 0;
+  int guard_openat = 0;
+  int guard_open = 0;
+  for (int i = 0; i < g_declared_count; i++) {
+    int nr = g_declared[i];
+    if (!allow_path_meta) {
+      if (is_path_metadata_syscall(nr)) continue;
+      if (nr == SYS_openat) {
+        guard_openat = 1;
+        continue;
+      }
+#ifdef SYS_open
+      if (nr == SYS_open) {
+        guard_open = 1;
+        continue;
+      }
+#endif
+    }
+    plain[m++] = nr;
+  }
   size_t k = 0;
+  size_t idx_trap = 4 + (size_t)m + (guard_openat ? 3u : 0u) + (guard_open ? 3u : 0u);
+  size_t idx_allow = idx_trap + 1;
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
   g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
-  for (int i = 0; i < n; i++)
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)g_declared[i], (uint8_t)(n - i), 0);
+  for (int i = 0; i < m; i++) {
+    uint8_t jt = (uint8_t)(idx_allow - k - 1);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)plain[i], jt, 0);
+  }
+  if (guard_openat) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_openat, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
+    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+  }
+#ifdef SYS_open
+  if (guard_open) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_open, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
+    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
+    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+  }
+#endif
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  g_filter_len = (unsigned short)k;
 }
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
@@ -402,13 +481,13 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
       if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter();
+    build_filter(1);
     return 0;
   }
   if (strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
       if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter();
+    build_filter(1);
     return 0;
   }
   char copy[1024];
@@ -425,13 +504,13 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
     snprintf(bad, bad_size, "the declared list is empty");
     return -1;
   }
-  build_filter();
+  build_filter(1);
   return 0;
 }
 
 static int install_seccomp(void) {
   struct sock_fprog prog;
-  prog.len = (unsigned short)FILTER_LENGTH(g_declared_count);
+  prog.len = g_filter_len;
   prog.filter = g_filter;
   return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
 }
@@ -451,8 +530,17 @@ static int open_path_beneath(int ruleset_fd, int target_fd, uint64_t access) {
  * capability, so this holds where chroot cannot be entered, and it is what makes "no host
  * file" true rather than merely unopenable. With --elf the exception is the fixture
  * directory, and there is no other. */
-static int install_landlock(int read_fd, int write_fd) {
+static int install_landlock(int read_fd, int write_fd, long *abi_out) {
   long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+#ifdef GUEST_TEST_LANDLOCK_ABI
+  if (abi >= 1) {
+    if (abi > (long)(GUEST_TEST_LANDLOCK_ABI)) abi = (long)(GUEST_TEST_LANDLOCK_ABI);
+  } else {
+    if (abi_out != NULL) *abi_out = (long)(GUEST_TEST_LANDLOCK_ABI);
+    return 0;
+  }
+#endif
+  if (abi_out != NULL) *abi_out = abi;
   if (abi < 1) return -1;
   struct landlock_ruleset_attr attr;
   memset(&attr, 0, sizeof attr);
@@ -552,6 +640,7 @@ enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, 
 typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
 static shared_page *g_share;
+static shared_page g_share_snap;
 
 enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
 enum { PERM_NONE = 0, PERM_R, PERM_RW, PERM_RX };
@@ -936,34 +1025,201 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
 
 static uint8_t *read_file(const char *path, uint64_t max, uint64_t *len, int *too_large) {
   *too_large = 0;
-  int fd = open(path, O_RDONLY);
+  *len = 0;
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return NULL;
-  size_t cap = 4096;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(fd);
+    return NULL;
+  }
+  if (st.st_size < 0) {
+    close(fd);
+    return NULL;
+  }
+  if ((uint64_t)st.st_size > max) {
+    close(fd);
+    *too_large = 1;
+    uint8_t *empty = malloc(1);
+    return empty;
+  }
+  uint64_t limit = max < UINT64_MAX ? max + 1 : UINT64_MAX;
+  size_t cap = (size_t)(st.st_size > 0 ? (uint64_t)st.st_size + 1 : 4096);
+  if (cap > limit) cap = (size_t)limit;
+  if (cap < 1) cap = 1;
   uint8_t *data = malloc(cap);
   uint64_t n = 0;
-  if (data == NULL) return NULL;
+  if (data == NULL) {
+    close(fd);
+    return NULL;
+  }
   for (;;) {
+    if (n > max) {
+      *too_large = 1;
+      break;
+    }
     if (n == cap) {
-      if (cap > max) {
+      uint64_t next_cap = cap <= UINT64_MAX / 2 ? (uint64_t)cap * 2 : limit;
+      if (next_cap > limit) next_cap = limit;
+      if (next_cap <= cap) {
         *too_large = 1;
         break;
       }
-      cap *= 2;
-      uint8_t *grow = realloc(data, cap);
-      if (grow == NULL) return NULL;
+      uint8_t *grow = realloc(data, (size_t)next_cap);
+      if (grow == NULL) {
+        free(data);
+        close(fd);
+        return NULL;
+      }
       data = grow;
+      cap = (size_t)next_cap;
     }
-    ssize_t got = read(fd, data + n, cap - n);
+    size_t want = cap - (size_t)n;
+    ssize_t got = read(fd, data + n, want);
     if (got < 0) {
       if (errno == EINTR) continue;
+      free(data);
+      close(fd);
       return NULL;
     }
     if (got == 0) break;
     n += (uint64_t)got;
   }
   close(fd);
+  if (n > max) *too_large = 1;
   *len = n;
   return data;
+}
+
+static int write_proc_text(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(text);
+  ssize_t got = write(fd, text, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return got == (ssize_t)len ? 0 : -1;
+}
+
+/* Map the caller's UID and GID inside the fresh user namespace so tmpfs mounts can allocate
+ * inodes owned by the caller without requiring privileges outside the namespace. */
+static int write_id_map(uid_t uid, gid_t gid) {
+  char line[64];
+  (void)write_proc_text("/proc/self/setgroups", "deny");
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)uid, (unsigned)uid);
+  if (write_proc_text("/proc/self/uid_map", line) != 0) return -1;
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)gid, (unsigned)gid);
+  if (write_proc_text("/proc/self/gid_map", line) != 0) return -1;
+  return 0;
+}
+
+static void copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth) {
+  int dup_fd = dup(src_fd);
+  if (dup_fd < 0) return;
+  DIR *dir = fdopendir(dup_fd);
+  if (dir == NULL) {
+    close(dup_fd);
+    return;
+  }
+  struct dirent *ent;
+  while ((ent = readdir(dir)) != NULL) {
+    const char *name = ent->d_name;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+    if (*inodes_left == 0) break;
+    struct stat st;
+    if (fstatat(src_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
+      if (depth >= OUTPUT_COPY_MAX_DEPTH) continue;
+      (*inodes_left)--;
+      if (mkdirat(dst_fd, name, 0755) != 0 && errno != EEXIST) continue;
+      int sub_src = openat(src_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (sub_src < 0) continue;
+      int sub_dst = openat(dst_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (sub_dst >= 0) {
+        copy_output_dir_fd(sub_src, sub_dst, bytes_left, inodes_left, depth + 1);
+        close(sub_dst);
+      }
+      close(sub_src);
+      continue;
+    }
+    if (!S_ISREG(st.st_mode)) continue;
+    if (st.st_size < 0 || (uint64_t)st.st_size > *bytes_left) continue;
+    (*inodes_left)--;
+    int sfd = openat(src_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (sfd < 0) continue;
+    struct stat fst;
+    if (fstat(sfd, &fst) != 0 || !S_ISREG(fst.st_mode) || fst.st_size < 0 || (uint64_t)fst.st_size > *bytes_left) {
+      close(sfd);
+      continue;
+    }
+    int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (dfd < 0) {
+      close(sfd);
+      continue;
+    }
+    uint8_t buf[65536];
+    int failed = 0;
+    for (;;) {
+      ssize_t n = read(sfd, buf, sizeof buf);
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        failed = 1;
+        break;
+      }
+      if (n == 0) break;
+      if ((uint64_t)n > *bytes_left) {
+        failed = 1;
+        break;
+      }
+      size_t off = 0;
+      while (off < (size_t)n) {
+        ssize_t w = write(dfd, buf + off, (size_t)n - off);
+        if (w < 0) {
+          if (errno == EINTR) continue;
+          failed = 1;
+          break;
+        }
+        off += (size_t)w;
+      }
+      if (failed) break;
+      *bytes_left -= (uint64_t)n;
+    }
+    close(dfd);
+    close(sfd);
+    if (failed) unlinkat(dst_fd, name, 0);
+  }
+  closedir(dir);
+}
+
+static void copy_output_stage(const char *stage_dir, const char *dest_dir) {
+  int src_fd = open(stage_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (src_fd < 0) return;
+  int dst_fd = open(dest_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dst_fd < 0) {
+    close(src_fd);
+    return;
+  }
+  uint64_t bytes_left = OUTPUT_QUOTA_BYTES;
+  uint64_t inodes_left = OUTPUT_QUOTA_INODES;
+  copy_output_dir_fd(src_fd, dst_fd, &bytes_left, &inodes_left, 0);
+  close(dst_fd);
+  close(src_fd);
+}
+
+static void cleanup_root_dir(const char *root_dir, int made_root, int output_staged, const char *output_stage) {
+  if (output_staged && output_stage != NULL && output_stage[0] != 0) {
+    umount2(output_stage, MNT_DETACH);
+    rmdir(output_stage);
+  }
+  if (root_dir != NULL) {
+    char fix_dir[4096];
+    if (snprintf(fix_dir, sizeof fix_dir, "%s/fixture", root_dir) > 0) {
+      umount2(fix_dir, MNT_DETACH);
+      rmdir(fix_dir);
+    }
+  }
+  if (made_root && root_dir != NULL) rmdir(root_dir);
 }
 
 /* ---- the child ------------------------------------------------------- */
@@ -993,13 +1249,10 @@ static void child_run(const guest_plan *plan) {
       fixture_mounted = 1;
   }
   int output_mounted = 0;
-  if (write_fd >= 0 && plan->root != NULL) {
-    char target[4096];
-    if (snprintf(target, sizeof target, "%s/output", plan->root) > 0 && mkdir(target, 0755) == 0 &&
-        mount(plan->output_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0)
-      output_mounted = 1;
-  }
   if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
+  /* When --output-dir is requested, the parent already mounted a quota-enforced tmpfs at
+   * `<root>/output`. Without entering that root, no aggregate byte/inode quota holds. */
+  if (write_fd >= 0 && root_ok) output_mounted = 1;
 
   uint64_t mapped = 0;
   if (plan->elf != NULL) {
@@ -1086,13 +1339,16 @@ static void child_run(const guest_plan *plan) {
   g_entry_len = plan->input_len;
   g_entry_stack = stack_top;
 
-  int fs_ok = install_landlock(read_fd, write_fd) == 0;
-  /* With a root to enter, the fixture and output dirs are reachable only through their mounts.
-   * Without a root, the Landlock ruleset is the boundary and each keeps the path the caller gave. */
-  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok);
+  long landlock_abi = 0;
+  int fs_ok = install_landlock(read_fd, write_fd, &landlock_abi) == 0;
+  /* With a root to enter, the fixture directory is bind-mounted MS_RDONLY. Without a root,
+   * Landlock is the only boundary protecting the fixture, and Landlock ABI 1/2 lacks the
+   * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so refuse
+   * Landlock-only fixtures unless Landlock ABI >= 3 enforces TRUNCATE. */
+  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok && landlock_abi >= 3);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   if (read_fd >= 0) close(read_fd);
-  int output_ok = output_mounted || (write_fd >= 0 && fs_ok && !root_ok);
+  int output_ok = output_mounted;
   if (write_fd >= 0 && !output_ok) _exit(CHILD_NO_OUTPUT);
   if (write_fd >= 0) close(write_fd);
   g_share->root = root_ok;
@@ -1104,11 +1360,15 @@ static void child_run(const guest_plan *plan) {
    * file access where it does not. With neither, the guest would run with the host's file
    * system in reach, which is a setup error and not a weaker run: the guest never starts. */
   if (!root_ok && !fs_ok) _exit(CHILD_NO_ISOLATION);
+  /* When Landlock is the only filesystem boundary, tighten seccomp to block path-based
+   * metadata syscalls and O_PATH opens that Landlock does not restrict. */
+  if (!root_ok) build_filter(0);
 
-  /* The shared page carries addresses and the isolation result, and the guest must not be
-   * able to change them. This is the last write to it, and it happens before the first
-   * guest instruction. */
-  if (mprotect(g_share, PAGE, PROT_READ) != 0) _exit(121);
+  /* The shared page carries addresses and the isolation result. Unmap it from the child
+   * before stopping for the tracer so the guest has no mapping to remap or modify. */
+  uint64_t entry_top = g_share->top;
+  if (munmap(g_share, PAGE) != 0) _exit(121);
+  g_share = NULL;
 
   /* Stop here, under the tracer, before the seccomp filter goes on: installing it is a
    * syscall, and so are the remaining steps a setup failure needs. The guest never runs
@@ -1117,7 +1377,7 @@ static void child_run(const guest_plan *plan) {
   raise(SIGSTOP);
 
   if (install_seccomp() != 0) _exit(120);
-  if (plan->elf != NULL) enter_program(plan->elf->entry, g_share->top);
+  if (plan->elf != NULL) enter_program(plan->elf->entry, entry_top);
   enter_guest();
 }
 
@@ -1344,6 +1604,13 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     return;
   }
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
+  /* Snapshot the setup metadata into supervisor-private memory and release the shared page
+   * before resuming the child for its first instruction. */
+  memcpy(&g_share_snap, (const void *)g_share, sizeof g_share_snap);
+  if (g_share_snap.region_count < 0) g_share_snap.region_count = 0;
+  if (g_share_snap.region_count > MAX_REGIONS) g_share_snap.region_count = MAX_REGIONS;
+  munmap(g_share, PAGE);
+  g_share = &g_share_snap;
   /* The debug registers are the supervisor's, and they start clean: every slot the caller
    * did not name is cleared here, before the first guest instruction. A leaf's execute slot
    * still holds an offset, and the child has mapped its bytes by now. */
@@ -1781,11 +2048,14 @@ int main(int argc, char **argv) {
   /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
    * namespace. A host that cannot provide them is a setup error unless the caller said
    * the run may go ahead without them. */
+  uid_t orig_uid = getuid();
+  gid_t orig_gid = getgid();
   long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
                                     CLONE_NEWUTS | CLONE_NEWPID);
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces)
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
+  int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
 
   /* An empty root for this run, created after the namespaces so it belongs to them. A
    * caller may name one instead, which is how a host that cannot chroot is exercised. */
@@ -1798,25 +2068,53 @@ int main(int argc, char **argv) {
     made_root = 1;
   }
 
+  /* A writable --output-dir is backed by a per-run quota-enforced tmpfs (aggregate byte
+   * and inode caps) mounted at `<root>/output`. Refuse writable runs whenever that quota
+   * mount cannot be put in place, rather than falling back to per-file RLIMIT_FSIZE alone. */
+  char output_stage[4096];
+  output_stage[0] = 0;
+  int output_staged = 0;
+  if (output_path != NULL) {
+    if (!namespaces || !id_map_ok || root_dir == NULL) {
+      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      return fail(2, "output-unavailable", "writable --output-dir requires an aggregate quota-enforced mount");
+    }
+    int n = snprintf(output_stage, sizeof output_stage, "%s/output", root_dir);
+    if (n <= 0 || (size_t)n >= sizeof output_stage || mkdir(output_stage, 0755) != 0) {
+      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      return fail(2, "output-unavailable", "cannot prepare quota-enforced mount point for --output-dir");
+    }
+    char opts[128];
+    snprintf(opts, sizeof opts, "size=%llu,nr_inodes=%llu,mode=0755",
+             (unsigned long long)OUTPUT_QUOTA_BYTES,
+             (unsigned long long)(OUTPUT_QUOTA_INODES + 1));
+    if (mount("tmpfs", output_stage, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, opts) != 0) {
+      rmdir(output_stage);
+      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      return fail(2, "output-unavailable", "cannot mount quota-enforced tmpfs for --output-dir");
+    }
+    output_staged = 1;
+  }
+
   int out_pipe[2], err_pipe[2];
   /* The child holds the write end of `live`; the helper keeps the read end for as long as it
    * lives. A write that nobody can read means the helper is gone. */
   int live[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(live) != 0) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "setup", "pipes");
   }
   for (int i = 0; i < 2; i++) {
     int fd = i == 0 ? out_pipe[0] : err_pipe[0];
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
-      if (made_root) rmdir(root);
+      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
       return fail(2, "setup", "nonblock");
     }
   }
 
   pid_t pid = fork();
   if (pid < 0) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
@@ -1852,7 +2150,7 @@ int main(int argc, char **argv) {
     plan.stack_bytes = stack_bytes;
     plan.root = namespaces ? root_dir : NULL;
     plan.fixture_dir = fixture_path;
-    plan.output_dir = output_path;
+    plan.output_dir = output_staged ? output_stage : NULL;
     plan.cpu_ms = cpu_ms;
     plan.rss_bytes = rss_bytes;
     child_run(&plan);
@@ -1885,28 +2183,31 @@ int main(int argc, char **argv) {
    * boundary. The run did not happen, and the reply says why, the same way a host without
    * namespaces is reported. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
   }
   /* The child could not lay the image out as its own headers describe, or could not give
    * the guest the fixture directory. Either way no guest instruction ran. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_ELF_LAYOUT) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "elf-layout", "a segment address is already taken, or the stack is too small");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_FIXTURE) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_OUTPUT) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "output-unavailable", "the run cannot mount the output directory read-write");
   }
   /* The kernel refused the debug registers, so no guest instruction ran and the slots the
    * caller asked for were never there: the run is refused instead of going on without them. */
   if (g_hw.count > 0 && st.hw_armed < g_hw.count) {
-    if (made_root) rmdir(root);
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
+  }
+  if (output_staged && output_path != NULL) {
+    copy_output_stage(output_stage, output_path);
   }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
@@ -2098,6 +2399,6 @@ int main(int argc, char **argv) {
            (unsigned long long)(elf_path != NULL ? stack_bytes : STACK_SIZE));
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
-  if (made_root) rmdir(root);
+  cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
   return 0;
 }

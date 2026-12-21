@@ -1207,10 +1207,15 @@ export function verifySideChannelX64(
       if (rIdx < 0) {
         return fail("ct-unmapped-secret-region", null, "entry-binding", sp.name, `secret pointee parameter '${sp.name}' has no entry region in FlowState`);
       }
-      entryTaint.regions[rIdx] = 1;
-      if (entryTaint.regionHasBytes[rIdx] === true) {
-        const byteArr = entryTaint.regionBytes[rIdx] as Uint8Array;
-        for (let b = 0; b < byteArr.length; b++) byteArr[b] = 1;
+      // Propagate initial secret pointee taint to every region allowed to alias it at entry.
+      const row = aliasMatrix[rIdx] as readonly boolean[];
+      for (let j = 0; j < regionsMeta.length; j++) {
+        if (row[j] !== true) continue;
+        entryTaint.regions[j] = 1;
+        if (entryTaint.regionHasBytes[j] === true) {
+          const byteArr = entryTaint.regionBytes[j] as Uint8Array;
+          for (let b = 0; b < byteArr.length; b++) byteArr[b] = 1;
+        }
       }
     }
   }

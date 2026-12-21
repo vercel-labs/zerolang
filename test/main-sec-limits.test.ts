@@ -537,3 +537,39 @@ test("limits 12: guest verification and verifyLeaf check leaf size limits before
   assert.equal(direct.code, "capacity-overflow");
   assert.equal(direct.instructions.length, 0);
 });
+
+test("limits: arm64 emulator enforces aggregate output inode quota per run", () => {
+  const outDir = makeTempDir("zero-lim-inodes-");
+  try {
+    const parsed = parseDeclaredArm64Syscalls("elf-static");
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const env = new Arm64SyscallEnv(parsed.numbers, new Uint8Array(0), 65536, 65536, null, outDir);
+    const cpu = new Arm64Cpu();
+    const mem = new EmuMemory(4 * 1024 * 1024);
+    const bufAddr = 0x20000;
+    assert.equal(mem.mapPages(bufAddr, 4096, PERM_R | PERM_W, true), true);
+
+    let created = 0;
+    let sawEnospc = false;
+    for (let i = 0; i < 270; i++) {
+      const pathBytes = new TextEncoder().encode(`/output/f${String(i)}\0`);
+      assert.equal(mem.writeGuestBytes(bufAddr, pathBytes, pathBytes.length), true);
+      // openat(AT_FDCWD=-100, path, O_WRONLY|O_CREAT|O_TRUNC=0x241, 0644)
+      const fd = invokeArm64Syscall(env, cpu, mem, 56, -100, bufAddr, 0x241, 0o644);
+      if (fd >= 3) {
+        created++;
+        invokeArm64Syscall(env, cpu, mem, 57, fd);
+      } else {
+        assert.equal(fd, -28, `expected -ENOSPC (-28) after quota, got ${String(fd)}`);
+        sawEnospc = true;
+        break;
+      }
+    }
+    env.closeAll();
+    assert.equal(sawEnospc, true, "creating >256 files must fail with -ENOSPC");
+    assert.equal(created, 256, "exactly 256 created files should be allowed");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});

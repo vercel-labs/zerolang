@@ -815,6 +815,26 @@ export function runElf(req: ElfRequest): RunReply {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
   const limits: GuestLimits = clampLimits(req.limits);
+  const clampedCode: number = clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+  if (req.elf.length > clampedCode) {
+    return {
+      run: emptyRun(),
+      error: "elf-too-large",
+      detail: "ELF image is " + String(req.elf.length) + " bytes, above --max-code " + String(clampedCode),
+      verified: false,
+      verification: null,
+    };
+  }
+  if (req.stdin.length > clampedInput) {
+    return {
+      run: emptyRun(),
+      error: "input-too-large",
+      detail: "stdin is " + String(req.stdin.length) + " bytes, above --max-input " + String(clampedInput),
+      verified: false,
+      verification: null,
+    };
+  }
   const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
   const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
   if (rssProblem !== null) {
@@ -822,8 +842,7 @@ export function runElf(req: ElfRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (isArm64Elf(req.elf) && (!isNativeArm64Linux() || binary === "")) {
-    const clampedCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
-    const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    const emuMaxCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
     const emu = runArm64ElfEmu({
       elf: req.elf,
       argv: req.argv,
@@ -832,7 +851,7 @@ export function runElf(req: ElfRequest): RunReply {
       outputDir: req.outputDir,
       allowSyscalls: req.allowSyscalls,
       limits,
-      maxCode: clampedCode,
+      maxCode: emuMaxCode,
       maxInput: clampedInput,
       stackBytes: clampedStack,
       requireNamespaces: req.requireNamespaces,
