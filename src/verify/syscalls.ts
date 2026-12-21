@@ -1011,14 +1011,22 @@ function sigactionHandlerProblem(
     const insn = insns[i] as DecodedInsn;
     for (let m = 0; m < insn.memAccess.length; m++) {
       const mem = insn.memAccess[m] as MemAccess;
+      /* A plain store replaces the field, so it can be read as the value it writes. A
+       * read-modify-write reads the previous value and puts something else there, so it never
+       * proves the field's value and is refused below. A read alone leaves the field alone. */
+      const plainStore = mem.kind === "write";
       if (mem.kind === "read") continue;
       if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
         const start = mem.disp;
         const end = mem.disp + (mem.width > 0 ? mem.width : 8);
         if (start >= fieldEnd || end <= slot) continue;
         /* Any write that lands inside the eight-byte sa_handler field decides its value, so a
-         * partial or overlapping store is refused instead of skipped. Only one full-width store
-         * of 0 or 1 at the field's start proves SIG_DFL or SIG_IGN. */
+         * partial store, an overlapping store, or a read-modify-write is refused instead of
+         * skipped. Only one plain full-width store of 0 or 1 at the field's start proves
+         * SIG_DFL or SIG_IGN. */
+        if (plainStore === false) {
+          return "rt_sigaction sa_handler field is rewritten by a read-modify-write";
+        }
         if (start !== slot || mem.width !== 8 || insn.immediate === null) {
           return "rt_sigaction sa_handler field is written by a partial or overlapping store";
         }
