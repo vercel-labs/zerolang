@@ -121,7 +121,7 @@ build ships three native templates:
 | Template | Target | Range | What it is |
 | --- | --- | --- | --- |
 | `elf64-pie` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Static PIE ELF64 image with the 147-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
-| `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x2100` (8448), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
+| `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
 | `elf64-pie-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Linux AArch64 static PIE ELF64 image with the 160-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
 
 ```sh

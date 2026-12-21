@@ -17,7 +17,7 @@ project/
 | Template | Target | `leaf_main` offset | Envelope |
 | --- | --- | --- | --- |
 | `elf64-pie` | `linux-x86_64` | `0x1100` (4352), 128 B | 147 B pinned PIE envelope at `0x1000` |
-| `elf64-pie-cet` | `linux-x86_64` | `0x2100` (8448), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps |
+| `elf64-pie-cet` | `linux-x86_64` | `0x1100` (4352), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps |
 | `elf64-pie-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | 160 B pinned AArch64 PIE envelope at `0x1000` |
 
 ## Commands
