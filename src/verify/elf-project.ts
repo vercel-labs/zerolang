@@ -157,6 +157,7 @@ export function verifyElfAgainstProject(
     cet: options.cet,
     btiPac: options.btiPac,
     indirectTargets: options.indirectTargets,
+    allowedSyscalls: loaded.project.file.allowed_syscalls,
   });
   if (report.ok === false) {
     return { status: "refused", report };

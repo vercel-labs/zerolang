@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "now_ms", "kind": "int", "sort": "u64" },
+    { "name": "deadline_ms", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "expired", "sort": "u64" }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "expired" },
+      "b": { "op": "lit", "sort": "u64", "v": 1 }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "expired" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ne",
+              "a": { "op": "param", "name": "deadline_ms" },
+              "b": { "op": "lit", "sort": "u64", "v": 0 }
+            },
+            {
+              "op": "uge",
+              "a": { "op": "param", "name": "now_ms" },
+              "b": { "op": "param", "name": "deadline_ms" }
+            }
+          ]
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 1 },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ]
+}

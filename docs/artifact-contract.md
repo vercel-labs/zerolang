@@ -49,6 +49,24 @@ There is no parallel source tree, no per-module hex directory, and no build step
   `e_entry` must land at offset 0 of a declared non-empty authored or catalog range, and
   every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
   across all executable segments.
+- A native ELF project manifest (`project.json`) may declare an optional `allowed_syscalls`
+  array of unique canonical Linux syscall names for its target architecture (at most 128
+  entries, refused as `project-invalid` on `wasm32-*` targets or on unknown or duplicate
+  names). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
+  `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
+  `hvc`, and `smc` across span boundaries, and permits an authored `syscall` / `svc #0` site
+  only when it starts a decoded syscall instruction, no non-padding span contains an
+  indirect jump, indirect call, or uncontrolled return (a `ret` is allowed only inside a
+  span entered solely via direct `call`/`bl` at offset 0 that issues no `syscall` or
+  nested `call` and never writes memory or `rsp` on x86-64, or `x30` on AArch64), every
+  direct branch or call target from any envelope, catalog, or authored span lands on an
+  instruction boundary and starts a new basic block, the syscall-number register (`rax`
+  on x86-64 via full 32-bit or 64-bit constant load or self-zeroing, `x8` on AArch64) is
+  statically proved constant along straight-line basic blocks to the site, and that
+  constant resolves to a name in `allowed_syscalls`. Any unproved, partial-register,
+  branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared site
+  fails closed with `elf-syscall`. Allowed authored sites report `syscall_number` and
+  `syscall_name` and feed `deriveAllowedSyscalls`.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.

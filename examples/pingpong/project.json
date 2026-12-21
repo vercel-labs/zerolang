@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-project-v1",
+  "target": "linux-x86_64",
+  "abi": "zerolang-func-v2",
+  "ranges": [
+    {
+      "range_id": "server_main",
+      "file_offset": 4096,
+      "capacity": 2010,
+      "used_length": 2010,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "http_eoh_scan",
+      "file_offset": 6106,
+      "capacity": 85,
+      "used_length": 85,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "classify_read",
+      "file_offset": 6191,
+      "capacity": 59,
+      "used_length": 59,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "classify_write",
+      "file_offset": 6250,
+      "capacity": 60,
+      "used_length": 60,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "calc_deadline_ms",
+      "file_offset": 6310,
+      "capacity": 8,
+      "used_length": 8,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "check_timeout",
+      "file_offset": 6318,
+      "capacity": 14,
+      "used_length": 14,
+      "allowed_edges": []
+    },
+    {
+      "range_id": "release_tracked_count",
+      "file_offset": 6332,
+      "capacity": 17,
+      "used_length": 17,
+      "allowed_edges": []
+    }
+  ],
+  "allowed_syscalls": [
+    "rt_sigaction",
+    "socket",
+    "setsockopt",
+    "bind",
+    "listen",
+    "epoll_create1",
+    "epoll_ctl",
+    "clock_gettime",
+    "epoll_wait",
+    "read",
+    "write",
+    "shutdown",
+    "close",
+    "accept4",
+    "exit_group"
+  ]
+}

@@ -316,6 +316,12 @@ export type ElfVerifyOptions = {
   btiPac?: ElfCetPolicy;
   /** Virtual addresses of declared indirect branch/call targets checked for `endbr64` (x86-64) or `bti` (AArch64). */
   indirectTargets?: readonly number[];
+  /**
+   * Optional per-project syscall allowlist declared in `project.json` (`allowed_syscalls`).
+   * When non-empty, authored ranges may issue `syscall` / `svc #0` only when every site is
+   * a decoded syscall instruction with a statically proved constant syscall number in this list.
+   */
+  allowedSyscalls?: readonly string[];
 };
 
 export type SegmentFacts = {
@@ -2253,6 +2259,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
+    const edgeSet = allowedEdgesBySpan.get(span.id);
+    const spanEdges: number[] = [];
+    if (edgeSet !== undefined) {
+      for (const edge of edgeSet) {
+        spanEdges.push(edge);
+      }
+    }
     syscallSpans.push({
       span_id: span.id,
       kind: span.kind,
@@ -2261,13 +2274,16 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       bytes,
       audited: span.audited,
       side_effect_class: span.sideEffectClass,
+      allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
-    customPolicy === undefined ? syscallPolicy(syscallSpans, arch) : customPolicy(syscallSpans);
+    customPolicy === undefined
+      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls, entry)
+      : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {
