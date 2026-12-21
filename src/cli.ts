@@ -14,13 +14,13 @@ import {
   EXPERIMENTAL_FEATURES,
   EXPERIMENTAL_USAGE_STATUS,
   experimentalHelp,
-  experimentalRun,
+  experimentalRunAsync,
   prepareExperimental,
   wantsHelp,
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
 
-function dispatch(argv: readonly string[], features: readonly ExperimentalFeature[]): number {
+async function dispatch(argv: readonly string[], features: readonly ExperimentalFeature[]): Promise<number> {
   const command: string = argv.length > 2 ? (argv[2] as string) : "";
   if (features.length > 0) {
     if (wantsHelp(argv)) {
@@ -28,7 +28,7 @@ function dispatch(argv: readonly string[], features: readonly ExperimentalFeatur
       process.stdout.write(help.stdout);
       return help.status;
     }
-    const run = experimentalRun(argv, features);
+    const run = await experimentalRunAsync(argv, features);
     if (run.handled) {
       process.stdout.write(run.stdout);
       process.stderr.write(run.stderr);
@@ -41,15 +41,19 @@ function dispatch(argv: readonly string[], features: readonly ExperimentalFeatur
   return runCli(argv);
 }
 
-const prepared = prepareExperimental(
-  process.argv,
-  process.env[EXPERIMENTAL_ENV],
-  EXPERIMENTAL_FEATURES,
-);
+async function main(): Promise<void> {
+  const prepared = prepareExperimental(
+    process.argv,
+    process.env[EXPERIMENTAL_ENV],
+    EXPERIMENTAL_FEATURES,
+  );
 
-if (prepared.ok === false) {
-  process.stderr.write(prepared.error + "\n");
-  process.exitCode = EXPERIMENTAL_USAGE_STATUS;
-} else {
-  process.exitCode = dispatch(prepared.argv, prepared.features);
+  if (prepared.ok === false) {
+    process.stderr.write(prepared.error + "\n");
+    process.exitCode = EXPERIMENTAL_USAGE_STATUS;
+  } else {
+    process.exitCode = await dispatch(prepared.argv, prepared.features);
+  }
 }
+
+void main();

@@ -39,11 +39,17 @@ import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
   clampSolverTimeout,
   computeQuerySetDigest,
-  resolveSolver,
+  resolveSolverPlan,
   solveVcBatchWithEvidence,
+  solveVcBatchWithEvidenceAsync,
+  type BatchVcOutcome,
+  type CrosscheckSummary,
   type ReductionStatus,
+  type ResolvedSolverPlan,
   type SolvedQueryRecord,
   type SolverChoice,
+  type SolverMode,
+  type VcSolveInput,
 } from "./solver.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA } from "./types.ts";
@@ -461,17 +467,46 @@ function readBoundedBytes(path: string, label: string): { ok: true; bytes: numbe
   }
 }
 
-function runProve(args: readonly string[]): ExperimentalResult {
+type PreparedProve =
+  | { kind: "done"; result: ExperimentalResult }
+  | {
+      kind: "solve";
+      target: ProofTarget;
+      lowering: string;
+      irSchema: string | null;
+      proofMode: "full" | "functional" | "side-channel";
+      hasSecrets: boolean;
+      hasPendingTier2: boolean;
+      profileId: string;
+      codeBytes: number;
+      insnCount: number;
+      codeSha256: string;
+      contractSha256: string | null;
+      specSha256: string;
+      hintsSha256: string | null;
+      vcSetSha256: string;
+      vcs: readonly VcSolveInput[];
+      plan: Extract<ResolvedSolverPlan, { ok: true }>;
+      crosscheckSolver: boolean;
+      timeoutMs: number;
+      buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
+    };
+
+function donePrep(result: ExperimentalResult): PreparedProve {
+  return { kind: "done", result };
+}
+
+function prepareProve(args: readonly string[]): PreparedProve {
   const flags = parseFlags(args);
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
   if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
-    return usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'");
+    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'"));
   }
   const target: ProofTarget = targetRaw;
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
-    return usageError("wasm32 prove requires --func <export-name-or-index>");
+    return donePrep(usageError("wasm32 prove requires --func <export-name-or-index>"));
   }
 
   let hexPath: string | null = null;
@@ -481,7 +516,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
   if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
-      return usageError("missing required --spec <path>");
+      return donePrep(usageError("missing required --spec <path>"));
     }
     specPath = rawSpec;
     contractPath = flagValue(flags, "contract");
@@ -499,9 +534,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
-      return discovered.code === "usage"
-        ? usageError(discovered.message)
-        : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
+      return donePrep(
+        discovered.code === "usage"
+          ? usageError(discovered.message)
+          : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message })),
+      );
     }
     hexPath = discovered.hexPath;
     specPath = discovered.specPath;
@@ -509,37 +546,39 @@ function runProve(args: readonly string[]): ExperimentalResult {
     hintsPath = discovered.hintsPath;
   }
   const specFile = readBoundedUtf8(specPath, "spec");
-  if (!specFile.ok) return specFile.result;
+  if (!specFile.ok) return donePrep(specFile.result);
 
   let contractText: string | null = null;
   let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
     const cFile = readBoundedUtf8(contractPath, "contract");
-    if (!cFile.ok) return cFile.result;
+    if (!cFile.ok) return donePrep(cFile.result);
     contractText = cFile.text;
   }
   const parsedSpec = parseAndValidateSpec(specFile.text, contractText);
   if (!parsedSpec.ok) {
-    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message }));
+    return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message })));
   }
   if (contractText !== null) {
     const cJson = parseJson(contractText);
     if (!cJson.ok) {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cJson.message }));
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cJson.message })));
     }
     const cValid = validateContract(cJson.value);
     if (!cValid.ok) {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" }));
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" })));
     }
     if (target === "wasm32" || cValid.value.target !== target) {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "ERROR",
-          code: "prove-unsupported-target",
-          message: `${target} prover does not support contract target "${cValid.value.target}"`,
-        }),
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-unsupported-target",
+            message: `${target} prover does not support contract target "${cValid.value.target}"`,
+          }),
+        ),
       );
     }
     parsedContract = cValid.value;
@@ -559,20 +598,20 @@ function runProve(args: readonly string[]): ExperimentalResult {
     profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
   }
   if (profile === null) {
-    return usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`);
+    return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
   }
 
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
   if (hintsPath !== null && hintsPath.length > 0) {
     const hFile = readBoundedUtf8(hintsPath, "hints");
-    if (!hFile.ok) return hFile.result;
+    if (!hFile.ok) return donePrep(hFile.result);
     const hRes = parseProofHints(hFile.text, parsedSpec.spec);
     if (!hRes.ok) {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message })));
     }
     if (hRes.hints.target !== targetRaw) {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hints-target-mismatch", message: `hints target '${hRes.hints.target}' does not match --target '${targetRaw}'` }));
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hints-target-mismatch", message: `hints target '${hRes.hints.target}' does not match --target '${targetRaw}'` })));
     }
     hints = hRes.hints;
     hintsSha256 = sha256Utf8(hFile.text);
@@ -582,55 +621,67 @@ function runProve(args: readonly string[]): ExperimentalResult {
   if (targetRaw === "wasm32") {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
-      if (!wf.ok) return wf.result;
+      if (!wf.ok) return donePrep(wf.result);
       routineBytes = wf.bytes;
     } else {
       const hf = readBoundedUtf8(hexPath as string, "hex");
-      if (!hf.ok) return hf.result;
+      if (!hf.ok) return donePrep(hf.result);
       const ph = parseHexInput(hf.text);
-      if (!ph.ok) return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error }));
+      if (!ph.ok) return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error })));
       routineBytes = ph.bytes;
     }
   } else {
     const hexFile = readBoundedUtf8(hexPath as string, "hex");
-    if (!hexFile.ok) return hexFile.result;
+    if (!hexFile.ok) return donePrep(hexFile.result);
     const parsedHex = parseHexWithGaps(hexFile.text, hexPath as string);
     if (!parsedHex.ok) {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error })));
     }
     const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
-    if (!offRes.ok) return offRes.result;
+    if (!offRes.ok) return donePrep(offRes.result);
     const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
-    if (!lenRes.ok) return lenRes.result;
+    if (!lenRes.ok) return donePrep(lenRes.result);
 
     const hexBytes = parsedHex.map.bytes;
     const start = offRes.value ?? 0;
     const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
     if (start > hexBytes.length || end > hexBytes.length || end <= start) {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          code: "hex-range-invalid",
-          message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
-        }),
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "hex-range-invalid",
+            message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
+          }),
+        ),
       );
     }
     routineBytes = hexBytes.slice(start, end);
   }
 
   const solverRaw = flagValue(flags, "solver") ?? "auto";
-  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
-    return usageError("--solver must be one of none, z3, bitwuzla, auto");
+  if (
+    solverRaw !== "none" &&
+    solverRaw !== "z3" &&
+    solverRaw !== "bitwuzla" &&
+    solverRaw !== "portfolio" &&
+    solverRaw !== "auto"
+  ) {
+    return { kind: "done", result: usageError("--solver must be one of none, z3, bitwuzla, portfolio, auto") };
   }
   const solverChoice: SolverChoice = solverRaw;
+  const crosscheckSolver = flags.some((f) => f.name === "crosscheck-solver");
+  if (crosscheckSolver && solverChoice === "none") {
+    return { kind: "done", result: usageError("--crosscheck-solver cannot be combined with --solver none") };
+  }
 
   const timeoutRaw = flagValue(flags, "timeout-ms");
   let timeoutMs = 15_000;
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
     if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return usageError("--timeout-ms must be in [100, 60000]");
+      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
     }
     timeoutMs = clampSolverTimeout(parsedT);
   }
@@ -640,45 +691,47 @@ function runProve(args: readonly string[]): ExperimentalResult {
     try {
       const dstStat = lstatSync(emitDir);
       if (dstStat.isSymbolicLink() || !dstStat.isDirectory()) {
-        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 path must be a non-symlink directory: ${emitDir}` }));
+        return { kind: "done", result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 path must be a non-symlink directory: ${emitDir}` })) };
       }
     } catch {
-      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 directory does not exist: ${emitDir}` }));
+      return { kind: "done", result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 directory does not exist: ${emitDir}` })) };
     }
   }
 
   const smtOnlyGate = flags.some((f) => f.name === "smt-only");
   if (smtOnlyGate && targetRaw !== "linux-x86_64") {
-    return usageError("--smt-only is only supported for --target linux-x86_64");
+    return donePrep(usageError("--smt-only is only supported for --target linux-x86_64"));
   }
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
-    return usageError("--smt-only may not be combined with --contract or --profile");
+    return donePrep(usageError("--smt-only may not be combined with --contract or --profile"));
   }
 
   const modeRaw = flagValue(flags, "mode") ?? "full";
   if (modeRaw !== "full" && modeRaw !== "functional" && modeRaw !== "side-channel") {
-    return usageError("--mode must be one of full, functional, side-channel");
+    return donePrep(usageError("--mode must be one of full, functional, side-channel"));
   }
   const proofMode: "full" | "functional" | "side-channel" = modeRaw;
 
   if (!isProveFunctionalSupportedProfile(profile.id) && proofMode !== "side-channel") {
-    return jsonOut(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        verdict: "ERROR",
-        code: "profile-verify-only",
-        profile: profile.id,
-        scope: profileScope(profile.id),
-        project_and_prove_supported: false,
-        message: `profile ${profile.id} is verify-only and is not supported for --mode ${proofMode} (use --mode side-channel for constant-time checks)`,
-      }),
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "profile-verify-only",
+          profile: profile.id,
+          scope: profileScope(profile.id),
+          project_and_prove_supported: false,
+          message: `profile ${profile.id} is verify-only and is not supported for --mode ${proofMode} (use --mode side-channel for constant-time checks)`,
+        }),
+      ),
     );
   }
 
   const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
   if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
-    return usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1");
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
 
@@ -687,37 +740,43 @@ function runProve(args: readonly string[]): ExperimentalResult {
   const hasSecrets = (parsedSpec.spec.secrets ?? null) !== null;
 
   if (proofMode === "side-channel" && !hasSecrets) {
-    return jsonOut(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        verdict: "ERROR",
-        code: "prove-no-secrets-declared",
-        message: "--mode side-channel requires a 'secrets' block in spec.json",
-      }),
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-no-secrets-declared",
+          message: "--mode side-channel requires a 'secrets' block in spec.json",
+        }),
+      ),
     );
   }
   if (hasSecrets && proofMode !== "functional") {
     if (targetRaw !== "linux-x86_64") {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "ERROR",
-          code: "prove-unsupported-target",
-          message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
-        }),
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-unsupported-target",
+            message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
+          }),
+        ),
       );
     }
     if (parsedContract === null) {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "ERROR",
-          code: "prove-contract-required",
-          message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
-        }),
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-contract-required",
+            message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+          }),
+        ),
       );
     }
   }
@@ -727,19 +786,21 @@ function runProve(args: readonly string[]): ExperimentalResult {
     if (!smtOnlyGate) {
       const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
       if (!leafCheck.ok) {
-        return jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "VERIFY_FAILED",
-            code: "prove-verify-failed",
-            verify_code: leafCheck.result.code,
-            profile: profile.id,
-            offset: leafCheck.result.offset,
-            bytes_hex: leafCheck.result.bytesHex,
-            violated_invariant: leafCheck.result.violatedInvariant,
-            message: leafCheck.result.message,
-          }),
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: leafCheck.result.code,
+              profile: profile.id,
+              offset: leafCheck.result.offset,
+              bytes_hex: leafCheck.result.bytesHex,
+              violated_invariant: leafCheck.result.violatedInvariant,
+              message: leafCheck.result.message,
+            }),
+          ),
         );
       }
       if (hasSecrets && proofMode !== "functional") {
@@ -753,28 +814,30 @@ function runProve(args: readonly string[]): ExperimentalResult {
           ctModel,
         );
         if (!scRes.ok) {
-          return jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "SIDE_CHANNEL_FAILED",
-              code: scRes.code,
-              proof_mode: proofMode,
-              profile: profile.id,
-              contract_sha256: contractSha256,
-              offset: scRes.offset,
-              bytes_hex: scRes.bytesHex,
-              op_name: scRes.opName,
-              violated_invariant: scRes.violatedInvariant,
-              detail: scRes.detail,
-              message: scRes.message,
-              side_channel: {
-                checked: true,
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
                 ok: false,
-                model: ctModel,
-                secret_erasure: "failed",
-              },
-            }),
+                verdict: "SIDE_CHANNEL_FAILED",
+                code: scRes.code,
+                proof_mode: proofMode,
+                profile: profile.id,
+                contract_sha256: contractSha256,
+                offset: scRes.offset,
+                bytes_hex: scRes.bytesHex,
+                op_name: scRes.opName,
+                violated_invariant: scRes.violatedInvariant,
+                detail: scRes.detail,
+                message: scRes.message,
+                side_channel: {
+                  checked: true,
+                  ok: false,
+                  model: ctModel,
+                  secret_erasure: "failed",
+                },
+              }),
+            ),
           );
         }
         sideChannelOk = scRes;
@@ -782,47 +845,53 @@ function runProve(args: readonly string[]): ExperimentalResult {
     } else {
       const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
       if (routineBytes.length === 0 || routineBytes.length > 65536) {
-        return jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "VERIFY_FAILED",
-            code: "prove-verify-failed",
-            verify_code: "capacity-overflow",
-            profile: "smt-only",
-            message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
-          }),
-        );
-      }
-      const decCheck = decodeLeaf(routineBytes);
-      if (!decCheck.ok) {
-        return jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "VERIFY_FAILED",
-            code: "prove-verify-failed",
-            verify_code: "decode-error",
-            profile: "smt-only",
-            offset: decCheck.offset,
-            message: decCheck.message,
-          }),
-        );
-      }
-      for (let i = 0; i < decCheck.insns.length; i++) {
-        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
-        if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
-          return jsonOut(
+        return donePrep(
+          jsonOut(
             EXIT_REFUSED,
             JSON.stringify({
               ok: false,
               verdict: "VERIFY_FAILED",
               code: "prove-verify-failed",
-              verify_code: "opcode-not-allowed",
+              verify_code: "capacity-overflow",
               profile: "smt-only",
-              offset: di.offset,
-              message: `${di.opName} is forbidden under --smt-only`,
+              message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
             }),
+          ),
+        );
+      }
+      const decCheck = decodeLeaf(routineBytes);
+      if (!decCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "decode-error",
+              profile: "smt-only",
+              offset: decCheck.offset,
+              message: decCheck.message,
+            }),
+          ),
+        );
+      }
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} is forbidden under --smt-only`,
+              }),
+            ),
           );
         }
       }
@@ -868,6 +937,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     const scReceipt = buildSideChannelReceipt("proved");
     const emptyVcs: string[] = [];
     const emptyQueries: SolvedQueryRecord[] = [];
+    const emptyCrosscheck: CrosscheckSummary = { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 };
     const payload =
       profileScope(profile.id) === "verify-only"
         ? JSON.stringify({
@@ -887,6 +957,10 @@ function runProve(args: readonly string[]): ExperimentalResult {
             solved_query_set_sha256: null,
             solver: "none",
             solver_version: null,
+            solver_mode: "none" as SolverMode,
+            secondary_solver: null,
+            secondary_solver_version: null,
+            crosscheck: emptyCrosscheck,
             vcs: emptyVcs,
             solved_queries: emptyQueries,
             side_channel: scReceipt,
@@ -906,11 +980,15 @@ function runProve(args: readonly string[]): ExperimentalResult {
             solved_query_set_sha256: null,
             solver: "none",
             solver_version: null,
+            solver_mode: "none" as SolverMode,
+            secondary_solver: null,
+            secondary_solver_version: null,
+            crosscheck: emptyCrosscheck,
             vcs: emptyVcs,
             solved_queries: emptyQueries,
             side_channel: scReceipt,
           });
-    return jsonOut(EXIT_OK, payload);
+    return donePrep(jsonOut(EXIT_OK, payload));
   }
 
   const emitted =
@@ -920,16 +998,18 @@ function runProve(args: readonly string[]): ExperimentalResult {
         ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
         : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel");
   if (!emitted.ok) {
-    return jsonOut(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        verdict: emitted.code === "prove-unmodeled-insn" ? "UNMODELED" : "ERROR",
-        code: emitted.code,
-        proof_mode: proofMode,
-        contract_sha256: contractSha256,
-        message: emitted.message,
-      }),
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: emitted.code === "prove-unmodeled-insn" ? "UNMODELED" : "ERROR",
+          code: emitted.code,
+          proof_mode: proofMode,
+          contract_sha256: contractSha256,
+          message: emitted.message,
+        }),
+      ),
     );
   }
 
@@ -937,7 +1017,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     for (let i = 0; i < emitted.vcs.length; i++) {
       const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
       if (!writeSmtFileSafe(emitDir, vc.name, vc.smt2)) {
-        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${vc.name}.smt2` }));
+        return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${vc.name}.smt2` })));
       }
     }
   }
@@ -956,6 +1036,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       : target === "linux-aarch64"
         ? (emitted.irSchema ?? null)
         : (emitted.irSchema ?? IR_X64_SCHEMA);
+  const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
@@ -968,51 +1049,75 @@ function runProve(args: readonly string[]): ExperimentalResult {
       reduction_status: "none" as ReductionStatus,
       solved_query_digests: [] as string[],
     }));
-    const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
-    return jsonOut(
-      EXIT_OK,
-      JSON.stringify({
-        schema: PROOF_RECEIPT_SCHEMA,
-        lowering,
-        ir_schema: irSchema,
-        ok: true,
-        verdict: "EMITTED",
-        code: "ok",
-        target,
-        proof_mode: proofMode,
-        profile: effectiveProfileId,
-        code_bytes: routineBytes.length,
-        insn_count: emitted.insnCount,
-        code_sha256: emitted.codeSha256,
-        contract_sha256: contractSha256,
-        spec_sha256: specSha256,
-        hints_sha256: hintsSha256,
-        vc_set_sha256: emitted.vcSetSha256,
-        solved_query_set_sha256: null,
-        solver: "none",
-        solver_version: null,
-        vcs: vcSummary,
-        solved_queries: [] as SolvedQueryRecord[],
-        side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
-      }),
+    return donePrep(
+      jsonOut(
+        EXIT_OK,
+        JSON.stringify({
+          schema: PROOF_RECEIPT_SCHEMA,
+          lowering,
+          ir_schema: irSchema,
+          ok: true,
+          verdict: "EMITTED",
+          code: "ok",
+          target,
+          proof_mode: proofMode,
+          profile: effectiveProfileId,
+          code_bytes: routineBytes.length,
+          insn_count: emitted.insnCount,
+          code_sha256: emitted.codeSha256,
+          contract_sha256: contractSha256,
+          spec_sha256: specSha256,
+          hints_sha256: hintsSha256,
+          vc_set_sha256: emitted.vcSetSha256,
+          solved_query_set_sha256: null,
+          solver: "none",
+          solver_version: null,
+          solver_mode: "none" as SolverMode,
+          secondary_solver: null,
+          secondary_solver_version: null,
+          crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } as CrosscheckSummary,
+          vcs: vcSummary,
+          solved_queries: [] as SolvedQueryRecord[],
+          side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
+        }),
+      ),
     );
   }
 
-  const resolved = resolveSolver(solverChoice);
-  if (!resolved.ok) {
-    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message }));
+  const plan = resolveSolverPlan(solverChoice, crosscheckSolver);
+  if (!plan.ok) {
+    return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
   }
 
-  const solvedQueries: SolvedQueryRecord[] = [];
-  const batch = solveVcBatchWithEvidence({
-    solver: resolved.solver,
+  return {
+    kind: "solve",
+    target,
+    lowering,
+    irSchema,
+    proofMode,
+    hasSecrets,
+    hasPendingTier2,
+    profileId: effectiveProfileId,
+    codeBytes: routineBytes.length,
+    insnCount: emitted.insnCount,
+    codeSha256: emitted.codeSha256,
+    contractSha256,
+    specSha256,
+    hintsSha256,
+    vcSetSha256: emitted.vcSetSha256,
     vcs: emitted.vcs,
+    plan,
+    crosscheckSolver,
     timeoutMs,
-    roleScope: "main",
-    calleeTarget: null,
-    evidenceSink: solvedQueries,
-  });
+    buildSideChannelReceipt,
+  };
+}
 
+function formatProveBatch(
+  prep: Extract<PreparedProve, { kind: "solve" }>,
+  batch: BatchVcOutcome,
+  solvedQueries: readonly SolvedQueryRecord[],
+): ExperimentalResult {
   const vcReports: {
     name: string;
     kind: string;
@@ -1041,9 +1146,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const verdict = batch.ok
-    ? proofMode === "side-channel"
+    ? prep.proofMode === "side-channel"
       ? "SIDE_CHANNEL_PROVED"
-      : proofMode === "functional" && hasSecrets
+      : prep.proofMode === "functional" && prep.hasSecrets
         ? "FUNCTIONAL_PROVED"
         : "PROVED"
     : batch.verdict;
@@ -1052,7 +1157,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       ? "proved"
       : verdict === "REFUTED"
         ? "failed"
-        : sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0
+        : prep.hasPendingTier2
           ? "pending"
           : "proved";
   const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
@@ -1060,29 +1165,66 @@ function runProve(args: readonly string[]): ExperimentalResult {
     batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
       schema: PROOF_RECEIPT_SCHEMA,
-      lowering,
-      ir_schema: irSchema,
+      lowering: prep.lowering,
+      ir_schema: prep.irSchema,
       ok: batch.ok,
       verdict,
-      target,
+      target: prep.target,
       code: batch.code,
-      proof_mode: proofMode,
-      profile: effectiveProfileId,
-      code_bytes: routineBytes.length,
-      insn_count: emitted.insnCount,
-      code_sha256: emitted.codeSha256,
-      contract_sha256: contractSha256,
-      spec_sha256: specSha256,
-      hints_sha256: hintsSha256,
-      vc_set_sha256: emitted.vcSetSha256,
+      proof_mode: prep.proofMode,
+      profile: prep.profileId,
+      code_bytes: prep.codeBytes,
+      insn_count: prep.insnCount,
+      code_sha256: prep.codeSha256,
+      contract_sha256: prep.contractSha256,
+      spec_sha256: prep.specSha256,
+      hints_sha256: prep.hintsSha256,
+      vc_set_sha256: prep.vcSetSha256,
       solved_query_set_sha256: solvedQuerySetSha256,
-      solver: resolved.solver,
-      solver_version: resolved.version,
+      solver: prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary,
+      solver_version: prep.plan.primaryVersion,
+      solver_mode: prep.plan.mode,
+      secondary_solver: prep.plan.secondary,
+      secondary_solver_version: prep.plan.secondaryVersion,
+      crosscheck: batch.crosscheck,
       vcs: vcReports,
       solved_queries: solvedQueries,
-      side_channel: buildSideChannelReceipt(erasureStatus),
+      side_channel: prep.buildSideChannelReceipt(erasureStatus),
     }),
   );
+}
+
+function runProve(args: readonly string[]): ExperimentalResult {
+  const prep = prepareProve(args);
+  if (prep.kind === "done") return prep.result;
+  const solvedQueries: SolvedQueryRecord[] = [];
+  const batch = solveVcBatchWithEvidence({
+    solver: prep.plan.primary,
+    vcs: prep.vcs,
+    timeoutMs: prep.timeoutMs,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+  return formatProveBatch(prep, batch, solvedQueries);
+}
+
+async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
+  const prep = prepareProve(args);
+  if (prep.kind === "done") return prep.result;
+  const solvedQueries: SolvedQueryRecord[] = [];
+  const batch = await solveVcBatchWithEvidenceAsync({
+    solver: prep.plan.primary,
+    solverMode: prep.plan.mode,
+    secondarySolver: prep.plan.secondary,
+    crosscheckSolver: prep.crosscheckSolver,
+    vcs: prep.vcs,
+    timeoutMs: prep.timeoutMs,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+  return formatProveBatch(prep, batch, solvedQueries);
 }
 
 export const PROVE_FEATURE: ExperimentalFeature = {
@@ -1108,6 +1250,7 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       name: "prove",
       summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
       run: runProve,
+      runAsync: runProveAsync,
     },
   ],
 };
