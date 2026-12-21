@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "buf",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "fixed_span": 16
+    }
+  ],
+  "returns": [
+    {
+      "name": "equal",
+      "sort": "u32"
+    }
+  ],
+  "secrets": {
+    "params": [
+      {
+        "name": "buf",
+        "scope": "pointee"
+      }
+    ],
+    "returns": [
+      {
+        "name": "equal",
+        "classification": "secret"
+      }
+    ],
+    "outputs": [],
+    "erase": {
+      "memory": []
+    }
+  },
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "buf"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65520
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "equal"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "buf",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "buf",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

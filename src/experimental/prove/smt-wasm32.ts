@@ -20,7 +20,7 @@ import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
-import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
 const MAX_PATH_STATES = 64;
@@ -29,7 +29,7 @@ const MAX_TERM_CHARS = 262_144;
 const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
 
-type WasmSymType = "i32" | "i64" | "v128";
+export type WasmSymType = "i32" | "i64" | "v128";
 
 type WasmExecLoc =
   | { kind: "at"; idx: number }
@@ -220,7 +220,7 @@ function sha256Bytes(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
 }
 
-function wasmTypeToSym(vt: WasmValType): WasmSymType | null {
+export function wasmTypeToSym(vt: WasmValType): WasmSymType | null {
   if (vt === "i32") return "i32";
   if (vt === "i64") return "i64";
   if (vt === "v128") return "v128";
@@ -702,6 +702,11 @@ function stepWasmInsn(
     s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " " + bv32(0) + ") #x00000001 #x00000000)" });
     return { ok: true, next: [s] };
   }
+  if (m === "i64.eqz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.eqz underflow" };
+    s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " #x0000000000000000) #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
   if (m === "i32.ctz") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.ctz underflow" };
     s.stack.push({ type: "i32", expr: i32Ctz(a.expr) });
@@ -942,7 +947,7 @@ type WasmLowerCtx = {
   nextSpanId: { n: number };
 };
 
-function parseCanonicalWasmLocalIndex(locName: string): number | null {
+export function parseCanonicalWasmLocalIndex(locName: string): number | null {
   if (!locName.startsWith("local")) return null;
   const rest = locName.slice(5);
   if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return null;
@@ -1016,7 +1021,7 @@ function coerceBv(term: string, fromW: number, toW: number): string {
   return "((_ extract " + String(toW - 1) + " 0) " + term + ")";
 }
 
-function parseWasmU32Hex(raw: string): number | null {
+export function parseWasmU32Hex(raw: string): number | null {
   if (!/^0x[0-9a-fA-F]+$/.test(raw)) return null;
   let digits = raw.slice(2);
   let i = 0;
@@ -1594,27 +1599,47 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
   }
 }
 
-function resolveFuncBody(mod: WasmDecodedModule, funcSelector: string): { ok: true; body: WasmDecodedCodeBody; funcIndex: number } | { ok: false; message: string } {
-  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
-  // First try exact export name match
+export function resolveWasmFuncBody(
+  mod: WasmDecodedModule,
+  funcSelector: string,
+): { ok: true; body: WasmDecodedCodeBody; funcType: WasmFuncType; funcIndex: number } | { ok: false; message: string } {
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if ((mod.imports[i] as (typeof mod.imports)[number]).desc.kind === "func") importedFuncs += 1;
+  }
+  let exportMatch = -1;
   for (let i = 0; i < mod.exports.length; i++) {
     const ex = mod.exports[i] as (typeof mod.exports)[number];
     if (ex.kind === "func" && ex.name === funcSelector) {
-      const defIdx = ex.index - importedFuncs;
-      if (defIdx >= 0 && defIdx < mod.codes.length) {
-        return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: ex.index };
-      }
+      exportMatch = ex.index;
+      break;
+    }
+  }
+  const isNumeric = /^[0-9]+$/.test(funcSelector);
+  const numericMatch = isNumeric ? Number(funcSelector) : -1;
+  if (exportMatch >= 0 && isNumeric && exportMatch !== numericMatch) {
+    return {
+      ok: false,
+      message: `ambiguous wasm function selector '${funcSelector}': matches both export '${funcSelector}' (func ${String(exportMatch)}) and numeric index ${String(numericMatch)}`,
+    };
+  }
+  const chosenIdx = exportMatch >= 0 ? exportMatch : numericMatch;
+  if (chosenIdx < 0) {
+    return { ok: false, message: `wasm function '${funcSelector}' not found` };
+  }
+  const defIdx = chosenIdx - importedFuncs;
+  if (defIdx < 0 || defIdx >= mod.codes.length || defIdx >= mod.functions.length) {
+    if (exportMatch >= 0) {
       return { ok: false, message: `exported function '${funcSelector}' is an import, not a defined body` };
     }
+    return { ok: false, message: `wasm function '${funcSelector}' not found` };
   }
-  if (/^[0-9]+$/.test(funcSelector)) {
-    const idx = Number(funcSelector);
-    const defIdx = idx - importedFuncs;
-    if (defIdx >= 0 && defIdx < mod.codes.length) {
-      return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: idx };
-    }
+  const typeIdx = mod.functions[defIdx] as number;
+  const funcType = mod.types[typeIdx];
+  if (funcType === undefined) {
+    return { ok: false, message: `wasm function '${funcSelector}' has invalid type index ${String(typeIdx)}` };
   }
-  return { ok: false, message: `wasm function '${funcSelector}' not found` };
+  return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcType, funcIndex: chosenIdx };
 }
 
 function runWasmAcyclic(
@@ -1685,7 +1710,7 @@ function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean
   return wasmType === "i32";
 }
 
-function buildWasmBindings(
+export function buildWasmBindings(
   spec: RoutineSpec,
   hints: ProofHints | null,
   paramCount: number,
@@ -1832,11 +1857,28 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
   return { name, kind, smt2, sha256: sha256Text(smt2) };
 }
 
+function wasmByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
+  if (ref.kind === "const") {
+    const lo = ref.value >>> 0;
+    const hi = Math.floor(ref.value / 4_294_967_296) >>> 0;
+    return { op: "lit", sort: "u64", raw: String(ref.value), value: { lo, hi, bit64: 0 }, boolValue: false };
+  }
+  const pRef: SpecExpr = { op: "param", name: ref.name };
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i] as SpecParam;
+    if (p.name === ref.name && p.kind === "int" && p.sort !== "u64") {
+      return { op: "zext", target: "u64", x: pRef };
+    }
+  }
+  return pRef;
+}
+
 export function emitWasm32ProofVcs(
   moduleBytes: readonly number[],
   funcSelector: string,
   spec: RoutineSpec,
   hints: ProofHints | null,
+  eraseOnly: boolean = false,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -1875,17 +1917,12 @@ export function emitWasm32ProofVcs(
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
   const mod = decoded.module;
-  const resolved = resolveFuncBody(mod, funcSelector);
+  const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
     return { ok: false, code: "prove-func-not-found", message: resolved.message };
   }
   const body = resolved.body;
-  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
-  const typeIdx = mod.functions[resolved.funcIndex - importedFuncs];
-  const funcType = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
-  if (funcType === undefined) {
-    return { ok: false, code: "prove-decode-failed", message: "missing wasm function type signature" };
-  }
+  const funcType = resolved.funcType;
   if (funcType.results.length > 1) {
     return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
   }
@@ -2140,10 +2177,37 @@ export function emitWasm32ProofVcs(
     };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
-    for (let i = 0; i < spec.ensures.length; i++) {
-      const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
-      if (c === null) return null;
-      clauses.push(c);
+    if (!eraseOnly) {
+      for (let i = 0; i < spec.ensures.length; i++) {
+        const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
+        if (c === null) return null;
+        clauses.push(c);
+      }
+    }
+    if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
+      for (let i = 0; i < spec.secrets.erase.memory.length; i++) {
+        const em = spec.secrets.erase.memory[i] as (typeof spec.secrets.erase.memory)[number];
+        const varName = "erase_i_" + String(i);
+        const loExpr = wasmByteSpanRefToU64Expr(em.offBytes, spec.params);
+        const lenExpr = wasmByteSpanRefToU64Expr(em.lenBytes, spec.params);
+        const hiExpr: SpecExpr = { op: "bin", binOp: "add", a: loExpr, b: lenExpr };
+        const eraseQuant: SpecExpr = {
+          op: "quant",
+          quant: "forall",
+          varName,
+          lo: loExpr,
+          hi: hiExpr,
+          body: {
+            op: "cmp",
+            cmpOp: "eq",
+            a: { op: "load", width: 1, mem: "post", ptr: em.ptr, off: { op: "var", name: varName } },
+            b: { op: "lit", sort: "u8", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+          },
+        };
+        const c = lowerWasmExpr(eraseQuant, ctx);
+        if (c === null) return null;
+        clauses.push(c);
+      }
     }
     for (let i = 0; i < divObls.length; i++) clauses.push(divObls[i] as string);
     if (clauses.length === 0) return "true";
