@@ -171,6 +171,8 @@ export type Options = {
   watchpoints: Watchpoint[];
   /** Target Linux architecture (`linux-x86_64` or `linux-aarch64`), or empty when unspecified. */
   targetArch: string;
+  /** Optional ISA profile ID (`--profile`), or empty when using target default. */
+  profileId: string;
 };
 
 export type OptionsReply = {
@@ -410,6 +412,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     breakOffsets: [],
     watchpoints: [],
     targetArch: "",
+    profileId: "",
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -467,6 +470,8 @@ export function parseArgs(args: readonly string[]): OptionsReply {
         return { options: null, error: "usage", detail: "unknown --target " + value };
       }
       options.targetArch = value;
+    } else if (flag === "--profile") {
+      options.profileId = value;
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
       const refused: Failure | null = debugFlag(flag, value, options);
       if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
@@ -545,6 +550,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
     targetArch: options.targetArch === "" ? undefined : options.targetArch,
+    profileId: options.profileId === "" ? undefined : options.profileId,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
@@ -857,6 +863,7 @@ function runElfCommand(args: readonly string[]): number {
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
     outputDir: options.outputDir,
+    unverified: !verified,
     allowSyscalls: options.allowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,

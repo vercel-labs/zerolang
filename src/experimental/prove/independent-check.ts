@@ -97,8 +97,69 @@ function clampTimeout(ms: number | undefined): number {
   return n;
 }
 
+const LEAN_RESERVED_THEOREM_NAMES = new Set<string>([
+  "True",
+  "False",
+  "Bool",
+  "BitVec",
+  "Prop",
+  "Type",
+  "Sort",
+  "true",
+  "false",
+  "theorem",
+  "def",
+  "lemma",
+  "by",
+  "fun",
+  "let",
+  "in",
+  "if",
+  "then",
+  "else",
+  "match",
+  "with",
+  "where",
+  "import",
+  "namespace",
+  "end",
+  "forall",
+  "exists",
+  "have",
+  "show",
+  "do",
+  "sorry",
+  "congrArg",
+  "eq_self",
+  "true_and",
+]);
+
 function isSafeLeanIdent(name: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+}
+
+function isSafeLeanTheoremName(name: string): boolean {
+  return isSafeLeanIdent(name) && !LEAN_RESERVED_THEOREM_NAMES.has(name);
+}
+
+function isValidSmtSymbolName(name: string): boolean {
+  if (name.length === 0 || name === "true" || name === "false" || name.startsWith("#")) {
+    return false;
+  }
+  return !/[\s()";]/.test(name);
+}
+
+function sanitizeSmtHint(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length && out.length < 32; i++) {
+    const ch = raw.charAt(i);
+    if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9")) {
+      out += ch;
+    } else {
+      out += "_";
+    }
+  }
+  return out.length > 0 ? out : "sym";
 }
 
 /**
@@ -399,9 +460,9 @@ function parseSmtSort(e: SExpr): SortInfo | null {
 }
 
 function leanTypeOfSort(s: SortInfo): string {
-  if (s.kind === "bool") return "Bool";
-  if (s.kind === "bv") return `BitVec ${String(s.width)}`;
-  return `(BitVec ${String(s.dom)} → BitVec ${String(s.cod)})`;
+  if (s.kind === "bool") return "_root_.Bool";
+  if (s.kind === "bv") return `_root_.BitVec ${String(s.width)}`;
+  return `(_root_.BitVec ${String(s.dom)} → _root_.BitVec ${String(s.cod)})`;
 }
 
 function isSimpleBitVecOrBoolCmp(op: string): boolean {
@@ -437,7 +498,7 @@ export function emitLeanBvDecideModule(
   smt2: string,
   mode: LeanEmitMode = "bare",
 ): LeanBvDecideEmitResult {
-  if (!isSafeLeanIdent(theoremName)) {
+  if (!isSafeLeanTheoremName(theoremName)) {
     return { ok: false, code: "lean-bad-theorem-name", message: `invalid Lean theorem name '${theoremName}'` };
   }
 
@@ -446,10 +507,29 @@ export function emitLeanBvDecideModule(
     return { ok: false, code: "lean-smt-parse", message: parsed.message };
   }
 
-  const constDecls: { name: string; sort: SortInfo }[] = [];
-  const funDecls: { name: string; params: SortInfo[]; ret: SortInfo }[] = [];
+  const allocatedLeanNames = new Set<string>([theoremName]);
+  let constCounter = 0;
+  let funCounter = 0;
+  let quantCounter = 0;
+
+  function allocLeanName(kind: "c" | "f" | "q", smtName: string): string {
+    const hint = sanitizeSmtHint(smtName);
+    let idx = kind === "c" ? constCounter++ : kind === "f" ? funCounter++ : quantCounter++;
+    let cand = `smt_${kind}_${String(idx)}_${hint}`;
+    while (allocatedLeanNames.has(cand)) {
+      idx = kind === "c" ? constCounter++ : kind === "f" ? funCounter++ : quantCounter++;
+      cand = `smt_${kind}_${String(idx)}_${hint}`;
+    }
+    allocatedLeanNames.add(cand);
+    return cand;
+  }
+
+  const constDecls: { name: string; leanName: string; sort: SortInfo }[] = [];
+  const funDecls: { name: string; leanName: string; params: SortInfo[]; ret: SortInfo }[] = [];
   const env = new Map<string, SortInfo>();
+  const constLeanNames = new Map<string, string>();
   const funEnv = new Map<string, { params: SortInfo[]; ret: SortInfo }>();
+  const funLeanNames = new Map<string, string>();
   const asserts: SExpr[] = [];
 
   for (let i = 0; i < parsed.forms.length; i++) {
@@ -463,21 +543,29 @@ export function emitLeanBvDecideModule(
     }
     if (head.text === "declare-const" && cmd.items.length === 3 && cmd.items[1]!.kind === "atom") {
       const name = cmd.items[1]!.text;
-      if (!isSafeLeanIdent(name)) {
+      if (!isValidSmtSymbolName(name)) {
         return { ok: false, code: "lean-bad-ident", message: `unsupported SMT identifier '${name}'` };
+      }
+      if (env.has(name) || funEnv.has(name)) {
+        return { ok: false, code: "lean-duplicate-decl", message: `duplicate SMT declaration '${name}'` };
       }
       const sort = parseSmtSort(cmd.items[2]!);
       if (sort === null) {
         return { ok: false, code: "lean-unsupported-sort", message: `unsupported sort on '${name}'` };
       }
-      constDecls.push({ name, sort });
+      const leanName = allocLeanName("c", name);
+      constDecls.push({ name, leanName, sort });
       env.set(name, sort);
+      constLeanNames.set(name, leanName);
       continue;
     }
     if (head.text === "declare-fun" && cmd.items.length === 4 && cmd.items[1]!.kind === "atom" && cmd.items[2]!.kind === "list") {
       const name = cmd.items[1]!.text;
-      if (!isSafeLeanIdent(name)) {
+      if (!isValidSmtSymbolName(name)) {
         return { ok: false, code: "lean-bad-ident", message: `unsupported SMT identifier '${name}'` };
+      }
+      if (env.has(name) || funEnv.has(name)) {
+        return { ok: false, code: "lean-duplicate-decl", message: `duplicate SMT declaration '${name}'` };
       }
       const params: SortInfo[] = [];
       for (let j = 0; j < cmd.items[2]!.items.length; j++) {
@@ -492,11 +580,15 @@ export function emitLeanBvDecideModule(
         return { ok: false, code: "lean-unsupported-sort", message: `unsupported return sort on '${name}'` };
       }
       if (params.length === 0) {
-        constDecls.push({ name, sort: ret });
+        const leanName = allocLeanName("c", name);
+        constDecls.push({ name, leanName, sort: ret });
         env.set(name, ret);
+        constLeanNames.set(name, leanName);
       } else {
-        funDecls.push({ name, params, ret });
+        const leanName = allocLeanName("f", name);
+        funDecls.push({ name, leanName, params, ret });
         funEnv.set(name, { params, ret });
+        funLeanNames.set(name, leanName);
       }
       continue;
     }
@@ -586,20 +678,6 @@ export function emitLeanBvDecideModule(
   }
 
   let translateError: string | null = null;
-  let quantBinderCounter = 0;
-  const reservedNames = new Set<string>();
-  for (const k of env.keys()) reservedNames.add(k);
-  for (const k of funEnv.keys()) reservedNames.add(k);
-
-  function substMentionsIdent(subst: ReadonlyMap<string, string>, ident: string): boolean {
-    for (const val of subst.values()) {
-      const tokens = val.match(/[A-Za-z_][A-Za-z0-9_]*/g);
-      if (tokens !== null && tokens.indexOf(ident) >= 0) {
-        return true;
-      }
-    }
-    return false;
-  }
 
   function toLean(
     e: SExpr,
@@ -608,10 +686,10 @@ export function emitLeanBvDecideModule(
     subst: ReadonlyMap<string, string>,
     quantDepth: number,
   ): string {
-    if (translateError !== null) return "False";
+    if (translateError !== null) return "_root_.False";
     if (e.kind === "atom") {
-      if (e.text === "true") return asProp ? "True" : "true";
-      if (e.text === "false") return asProp ? "False" : "false";
+      if (e.text === "true") return asProp ? "_root_.True" : "_root_.Bool.true";
+      if (e.text === "false") return asProp ? "_root_.False" : "_root_.Bool.false";
       if (/^#x[0-9a-fA-F]+$/.test(e.text)) {
         const w = (e.text.length - 2) * 4;
         return `(0x${e.text.slice(2)}#${String(w)})`;
@@ -622,15 +700,20 @@ export function emitLeanBvDecideModule(
       }
       const mapped = subst.get(e.text);
       if (mapped !== undefined) {
-        return asProp ? `(${mapped} = true)` : mapped;
+        return asProp ? `(${mapped} = _root_.Bool.true)` : mapped;
       }
-      if (!locals.has(e.text) && env.has(e.text)) usedConsts.add(e.text);
-      return asProp ? `(${e.text} = true)` : e.text;
+      const constLean = constLeanNames.get(e.text);
+      if (constLean !== undefined) {
+        usedConsts.add(e.text);
+        return asProp ? `(${constLean} = _root_.Bool.true)` : constLean;
+      }
+      translateError = `undeclared SMT symbol '${e.text}'`;
+      return "_root_.False";
     }
 
     if (e.items.length === 0) {
       translateError = "empty S-expression";
-      return "False";
+      return "_root_.False";
     }
     const h = e.items[0]!;
     if (h.kind === "list" && h.items.length >= 3 && h.items[0]!.kind === "atom" && h.items[0]!.text === "_") {
@@ -638,25 +721,25 @@ export function emitLeanBvDecideModule(
       if (op === "extract" && h.items.length === 4 && h.items[2]!.kind === "atom" && h.items[3]!.kind === "atom") {
         const hi = Number(h.items[2]!.text);
         const lo = Number(h.items[3]!.text);
-        return `(BitVec.extractLsb' ${String(lo)} ${String(hi - lo + 1)} ${toLean(e.items[1]!, locals, false, subst, quantDepth)})`;
+        return `(_root_.BitVec.extractLsb' ${String(lo)} ${String(hi - lo + 1)} ${toLean(e.items[1]!, locals, false, subst, quantDepth)})`;
       }
       if ((op === "zero_extend" || op === "sign_extend") && h.items[2]!.kind === "atom" && e.items.length === 2) {
         const ext = Number(h.items[2]!.text);
         const inner = inferSort(e.items[1]!, locals);
         if (inner === null || inner.kind !== "bv") {
           translateError = `cannot infer BitVec width for ${op}`;
-          return "False";
+          return "_root_.False";
         }
-        const fn = op === "zero_extend" ? "BitVec.zeroExtend" : "BitVec.signExtend";
+        const fn = op === "zero_extend" ? "_root_.BitVec.zeroExtend" : "_root_.BitVec.signExtend";
         return `(${fn} ${String(inner.width + ext)} ${toLean(e.items[1]!, locals, false, subst, quantDepth)})`;
       }
       translateError = `unsupported indexed SMT operator '${op}'`;
-      return "False";
+      return "_root_.False";
     }
 
     if (h.kind !== "atom") {
       translateError = "unexpected compound operator";
-      return "False";
+      return "_root_.False";
     }
     const op = h.text;
 
@@ -667,9 +750,13 @@ export function emitLeanBvDecideModule(
         const b = e.items[1]!.items[j]!;
         if (b.kind !== "list" || b.items.length !== 2 || b.items[0]!.kind !== "atom") {
           translateError = "malformed let binding";
-          return "False";
+          return "_root_.False";
         }
         const bName = b.items[0]!.text;
+        if (!isValidSmtSymbolName(bName)) {
+          translateError = `unsupported let binder name '${bName}'`;
+          return "_root_.False";
+        }
         const bs = inferSort(b.items[1]!, locals);
         if (bs !== null) nextLocals.set(bName, bs);
         nextSubst.set(bName, toLean(b.items[1]!, locals, false, subst, quantDepth));
@@ -686,23 +773,19 @@ export function emitLeanBvDecideModule(
         const b = e.items[1]!.items[j]!;
         if (b.kind !== "list" || b.items.length !== 2 || b.items[0]!.kind !== "atom") {
           translateError = `malformed ${op} binder`;
-          return "False";
+          return "_root_.False";
         }
         const bName = b.items[0]!.text;
-        if (!isSafeLeanIdent(bName)) {
+        if (!isValidSmtSymbolName(bName)) {
           translateError = `unsupported ${op} binder name '${bName}'`;
-          return "False";
+          return "_root_.False";
         }
         const bs = parseSmtSort(b.items[1]!);
         if (bs === null) {
           translateError = `unsupported binder sort in ${op}`;
-          return "False";
+          return "_root_.False";
         }
-        let fresh = bName;
-        while (reservedNames.has(fresh) || subst.has(fresh) || nextSubst.has(fresh) || substMentionsIdent(subst, fresh)) {
-          fresh = `${bName}_q${String(quantBinderCounter++)}`;
-        }
-        reservedNames.add(fresh);
+        const fresh = allocLeanName("q", bName);
         nextLocals.set(bName, bs);
         nextSubst.set(bName, fresh);
         binders.push(`(${fresh} : ${leanTypeOfSort(bs)})`);
@@ -730,7 +813,7 @@ export function emitLeanBvDecideModule(
     if (op === "xor" && e.items.length === 3) {
       const a = toLean(e.items[1]!, locals, false, subst, quantDepth);
       const b = toLean(e.items[2]!, locals, false, subst, quantDepth);
-      return asProp ? `((${a} ^^ ${b}) = true)` : `(${a} ^^ ${b})`;
+      return asProp ? `((${a} ^^ ${b}) = _root_.Bool.true)` : `(${a} ^^ ${b})`;
     }
     if (op === "=" && e.items.length === 3) {
       const a = toLean(e.items[1]!, locals, false, subst, quantDepth);
@@ -751,15 +834,15 @@ export function emitLeanBvDecideModule(
       const b = toLean(e.items[2]!, locals, false, subst, quantDepth);
       const fn =
         op === "bvult" || op === "bvugt"
-          ? "BitVec.ult"
+          ? "_root_.BitVec.ult"
           : op === "bvule" || op === "bvuge"
-            ? "BitVec.ule"
+            ? "_root_.BitVec.ule"
             : op === "bvslt" || op === "bvsgt"
-              ? "BitVec.slt"
-              : "BitVec.sle";
+              ? "_root_.BitVec.slt"
+              : "_root_.BitVec.sle";
       const swap = op === "bvugt" || op === "bvuge" || op === "bvsgt" || op === "bvsge";
       const call = swap ? `(${fn} ${b} ${a})` : `(${fn} ${a} ${b})`;
-      return asProp ? `(${call} = true)` : call;
+      return asProp ? `(${call} = _root_.Bool.true)` : call;
     }
     if (op === "bvadd" && e.items.length === 3) return `(${toLean(e.items[1]!, locals, false, subst, quantDepth)} + ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
     if (op === "bvsub" && e.items.length === 3) return `(${toLean(e.items[1]!, locals, false, subst, quantDepth)} - ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
@@ -769,10 +852,10 @@ export function emitLeanBvDecideModule(
     if (op === "bvxor" && e.items.length === 3) return `(${toLean(e.items[1]!, locals, false, subst, quantDepth)} ^^^ ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
     if (op === "bvshl" && e.items.length === 3) return `(${toLean(e.items[1]!, locals, false, subst, quantDepth)} <<< ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
     if (op === "bvlshr" && e.items.length === 3) return `(${toLean(e.items[1]!, locals, false, subst, quantDepth)} >>> ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
-    if (op === "bvashr" && e.items.length === 3) return `(BitVec.sshiftRight' ${toLean(e.items[1]!, locals, false, subst, quantDepth)} ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
+    if (op === "bvashr" && e.items.length === 3) return `(_root_.BitVec.sshiftRight' ${toLean(e.items[1]!, locals, false, subst, quantDepth)} ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
     if (op === "bvnot" && e.items.length === 2) return `(~~~ ${toLean(e.items[1]!, locals, false, subst, quantDepth)})`;
     if (op === "bvneg" && e.items.length === 2) return `(- ${toLean(e.items[1]!, locals, false, subst, quantDepth)})`;
-    if (op === "concat" && e.items.length === 3) return `(BitVec.append ${toLean(e.items[1]!, locals, false, subst, quantDepth)} ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
+    if (op === "concat" && e.items.length === 3) return `(_root_.BitVec.append ${toLean(e.items[1]!, locals, false, subst, quantDepth)} ${toLean(e.items[2]!, locals, false, subst, quantDepth)})`;
     if (op === "select" && e.items.length === 3) {
       hasUfOrArr = true;
       const fn = toLean(e.items[1]!, locals, false, subst, quantDepth);
@@ -785,15 +868,16 @@ export function emitLeanBvDecideModule(
     if (funEnv.has(op) && e.items.length === 2) {
       hasUfOrArr = true;
       usedFuns.add(op);
+      const leanFn = funLeanNames.get(op) as string;
       const arg = toLean(e.items[1]!, locals, false, subst, quantDepth);
       if (quantDepth === 0) {
-        recordGroundApp(op, arg);
+        recordGroundApp(leanFn, arg);
       }
-      return `(${op} ${arg})`;
+      return `(${leanFn} ${arg})`;
     }
 
     translateError = `unsupported SMT operator '${op}'`;
-    return "False";
+    return "_root_.False";
   }
 
   // Detect top-level array equalities `(= a b)` or `(and (= a b) ...)` for kernel-checked `subst`.
@@ -804,7 +888,12 @@ export function emitLeanBvDecideModule(
         const s1 = env.get(a.items[1]!.text);
         const s2 = env.get(a.items[2]!.text);
         if (s1?.kind === "arr" && s2?.kind === "arr" && a.items[1]!.text !== a.items[2]!.text) {
-          topArrayEqs.push({ hypIdx: i, lhs: a.items[1]!.text, rhs: a.items[2]!.text, isConjunct: false });
+          topArrayEqs.push({
+            hypIdx: i,
+            lhs: constLeanNames.get(a.items[1]!.text) as string,
+            rhs: constLeanNames.get(a.items[2]!.text) as string,
+            isConjunct: false,
+          });
         }
       }
     } else if (a.kind === "list" && a.items.length >= 3 && a.items[0]!.kind === "atom" && a.items[0]!.text === "and") {
@@ -814,7 +903,12 @@ export function emitLeanBvDecideModule(
           const s1 = env.get(first.items[1]!.text);
           const s2 = env.get(first.items[2]!.text);
           if (s1?.kind === "arr" && s2?.kind === "arr" && first.items[1]!.text !== first.items[2]!.text) {
-            topArrayEqs.push({ hypIdx: i, lhs: first.items[1]!.text, rhs: first.items[2]!.text, isConjunct: true });
+            topArrayEqs.push({
+              hypIdx: i,
+              lhs: constLeanNames.get(first.items[1]!.text) as string,
+              rhs: constLeanNames.get(first.items[2]!.text) as string,
+              isConjunct: true,
+            });
           }
         }
       }
@@ -835,7 +929,7 @@ export function emitLeanBvDecideModule(
     const d = constDecls[i]!;
     if (!usedConsts.has(d.name)) continue;
     if (d.sort.kind === "arr") hasUfOrArr = true;
-    params.push(`  (${d.name} : ${leanTypeOfSort(d.sort)})`);
+    params.push(`  (${d.leanName} : ${leanTypeOfSort(d.sort)})`);
   }
   for (let i = 0; i < funDecls.length; i++) {
     const f = funDecls[i]!;
@@ -844,7 +938,7 @@ export function emitLeanBvDecideModule(
     const parts: string[] = [];
     for (let j = 0; j < f.params.length; j++) parts.push(leanTypeOfSort(f.params[j]!));
     parts.push(leanTypeOfSort(f.ret));
-    params.push(`  (${f.name} : ${parts.join(" → ")})`);
+    params.push(`  (${f.leanName} : ${parts.join(" → ")})`);
   }
 
   const fragment: VcFragmentKind = hasQuant ? "quantified" : hasUfOrArr ? "qf-uf-array" : "pure-qfbv";
@@ -868,7 +962,7 @@ export function emitLeanBvDecideModule(
       ackermannLemmas += 1;
     }
     if (replacedArr.size > 0) {
-      tacticLines.push("  simp only [eq_self, true_and] at *");
+      tacticLines.push("  simp only [_root_.eq_self, _root_.true_and] at *");
     }
 
     // 2. Merge ground argument sets for substituted arrays, then emit kernel-proved `congrArg` lemmas.
@@ -888,7 +982,7 @@ export function emitLeanBvDecideModule(
       for (let i = 0; i < args.length; i++) {
         for (let j = i + 1; j < args.length; j++) {
           tacticLines.push(
-            `  have hc_${String(ci++)} : ${args[i]} = ${args[j]} → ${fn} ${args[i]} = ${fn} ${args[j]} := congrArg ${fn}`,
+            `  have hc_${String(ci++)} : ${args[i]} = ${args[j]} → ${fn} ${args[i]} = ${fn} ${args[j]} := _root_.congrArg ${fn}`,
           );
           ackermannLemmas += 1;
         }
@@ -904,7 +998,7 @@ export function emitLeanBvDecideModule(
     `theorem ${theoremName}`,
     ...params,
     ...hyps,
-    "  : False := by",
+    "  : _root_.False := by",
     ...tacticLines,
     "",
     `#print axioms ${theoremName}`,

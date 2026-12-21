@@ -567,6 +567,24 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
       ),
     },
     {
+      id: "neg_bsf32_zero_src_preserves_upper32",
+      category: "negative-control",
+      description: "negative control: on AMD, 32-bit `bsf eax, edx` with `edx == 0` leaves `rax` unchanged (upper 32 bits preserved), so `eax < 8` does not imply `rax < 8` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const raxOld (_ BitVec 64))",
+          "(declare-const edx (_ BitVec 32))",
+          "(define-fun raxNew () (_ BitVec 64) (ite (= edx #x00000000) raxOld ((_ zero_extend 32) #x00000000)))",
+        ],
+        [
+          "(assert (= edx #x00000000))",
+          "(assert (bvult ((_ extract 31 0) raxNew) #x00000008))",
+          "(assert (bvuge raxNew #x0000000000000008))",
+        ],
+      ),
+    },
+    {
       id: "neg_bsf32_zf_clear_dst_zero",
       category: "negative-control",
       description: "negative control: on `bsf eax, edx; jnz` (`ZF == 0` from `edx != 0`), `eax` can be 0 (e.g. `edx = 1`), so `sub eax, 1` wraps to `0xffffffff` (must be SAT)",

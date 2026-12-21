@@ -76,6 +76,11 @@ export const NON_OVERRIDABLE_CODES: readonly string[] = [
   "profile-verify-only",
   "decoder-missing-align",
   "unaligned-memory-access",
+  "elf-isa-profile-violation",
+  "elf-isa-note-missing",
+  "elf-missing-cpu-gate",
+  "cpu-feature-missing",
+  "cpu-scan-undecodable",
 ];
 
 export type ExceptionEntry = {

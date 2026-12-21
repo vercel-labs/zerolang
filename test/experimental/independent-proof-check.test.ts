@@ -10,6 +10,7 @@
  *     Alethe proofs refused fail-closed).
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -131,7 +132,7 @@ test("step10 translator: classifies and deterministically translates all 15 proo
   );
   assert.equal(shadowRes.ok, true, shadowRes.ok ? "" : shadowRes.message);
   if (shadowRes.ok) {
-    assert.ok(shadowRes.leanSource.includes("(∃ (x_q0 : BitVec 8), (x_q0 = (0x02#8)))"), shadowRes.leanSource);
+    assert.ok(shadowRes.leanSource.includes("(∃ (smt_q_0_x : _root_.BitVec 8), (smt_q_0_x = (0x02#8)))"), shadowRes.leanSource);
     assert.equal(shadowRes.leanSource.includes("(0x01#8) = (0x02#8)"), false, "outer let must not leak into shadowed quantifier");
   }
 
@@ -144,9 +145,83 @@ test("step10 translator: classifies and deterministically translates all 15 proo
   );
   assert.equal(captureRes.ok, true, captureRes.ok ? "" : captureRes.message);
   if (captureRes.ok) {
-    assert.ok(captureRes.leanSource.includes("(y : BitVec 8)"), captureRes.leanSource);
-    assert.ok(captureRes.leanSource.includes("(∀ (y_q0 : BitVec 8), (y = y_q0))"), captureRes.leanSource);
-    assert.equal(captureRes.leanSource.includes("(y = y)"), false, "free variable y must not be captured by inner quantifier");
+    assert.ok(captureRes.leanSource.includes("(smt_c_0_y : _root_.BitVec 8)"), captureRes.leanSource);
+    assert.ok(captureRes.leanSource.includes("(∀ (smt_q_0_y : _root_.BitVec 8), (smt_c_0_y = smt_q_0_y))"), captureRes.leanSource);
+    assert.equal(captureRes.leanSource.includes("(smt_c_0_y = smt_c_0_y)"), false, "free variable y must not be captured by inner quantifier");
+  }
+});
+
+test("step10 security regression: SMT symbols named True, False, or theorem name cannot shadow Lean constants", () => {
+  // Satisfiable VC declaring Boolean symbols named `True`, `False`, and the theorem's own name.
+  const shadowGoalSmt = [
+    "(declare-const True Bool)",
+    "(declare-const False Bool)",
+    "(declare-const goal_shadow Bool)",
+    "(assert (and (= True true) (= False false) (= goal_shadow true)))",
+    "(assert (=> true (or True False)))",
+    "(check-sat)",
+  ].join("\n");
+
+  const res = emitLeanBvDecideModule("goal_shadow", shadowGoalSmt, "bare");
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  if (res.ok) {
+    assert.ok(res.leanSource.includes(": _root_.False := by"), res.leanSource);
+    assert.equal(res.leanSource.includes("(True :"), false, `raw True binder leaked:\n${res.leanSource}`);
+    assert.equal(res.leanSource.includes("(False :"), false, `raw False binder leaked:\n${res.leanSource}`);
+    assert.equal(res.leanSource.includes("(goal_shadow :"), false, `raw goal name binder leaked:\n${res.leanSource}`);
+    assert.equal(
+      /(?<!_root_\.)\b(True|False)\b/.test(res.leanSource),
+      false,
+      `unqualified True/False emitted:\n${res.leanSource}`,
+    );
+  }
+
+  // Quantifier binders named `True` / `False` must also be renamed and never shadow `_root_.True`/`_root_.False`.
+  const quantShadowSmt = [
+    "(assert (exists ((False Bool) (True Bool)) (and (= False false) (= True true))))",
+    "(check-sat)",
+  ].join("\n");
+  const qRes = emitLeanBvDecideModule("quant_shadow_vc", quantShadowSmt, "bare");
+  assert.equal(qRes.ok, true, qRes.ok ? "" : qRes.message);
+  if (qRes.ok) {
+    assert.ok(qRes.leanSource.includes(": _root_.False := by"), qRes.leanSource);
+    assert.equal(qRes.leanSource.includes("(True :"), false, qRes.leanSource);
+    assert.equal(qRes.leanSource.includes("(False :"), false, qRes.leanSource);
+    assert.equal(/(?<!_root_\.)\b(True|False)\b/.test(qRes.leanSource), false, qRes.leanSource);
+  }
+
+  // Undeclared symbol named `False` must fail closed instead of emitting raw Lean `False`.
+  assert.equal(emitLeanBvDecideModule("undecl_vc", "(assert False)\n(check-sat)\n", "bare").ok, false);
+
+  // Reserved Lean names (`True`, `False`) must not be accepted as theorem names.
+  assert.equal(emitLeanBvDecideModule("True", "(assert false)\n(check-sat)\n", "bare").ok, false);
+  assert.equal(emitLeanBvDecideModule("False", "(assert false)\n(check-sat)\n", "bare").ok, false);
+
+  // Confirm with Z3 (when installed) that the regression VC is genuinely satisfiable.
+  const z3Check = spawnSync("z3", ["-smt2", "-in"], { input: shadowGoalSmt, encoding: "utf8", timeout: 5000 });
+  if (!z3Check.error && z3Check.status === 0) {
+    assert.equal((z3Check.stdout ?? "").trim().split(/\r?\n/)[0]?.trim(), "sat");
+  }
+
+  // When Lean is available on PATH, satisfiable VCs with True/False/goal-named symbols MUST NOT prove.
+  if (probeLean() !== null) {
+    const r1 = runLeanBvDecideCheck("goal_shadow", shadowGoalSmt, { mode: "bare", timeoutMs: 20_000 });
+    assert.equal(r1.ok, false, `SAT VC with True/False/goal_shadow symbols must not prove: ${r1.detail}`);
+    assert.equal(r1.status, "failed");
+
+    const satFalseSmt = "(declare-const False Bool)\n(assert False)\n(check-sat)\n";
+    const r2 = runLeanBvDecideCheck("sat_false_sym", satFalseSmt, { mode: "bare", timeoutMs: 20_000 });
+    assert.equal(r2.ok, false, `SAT VC (declare-const False Bool) (assert False) must not prove: ${r2.detail}`);
+    assert.equal(r2.status, "failed");
+
+    const satTrueSmt = "(declare-const True Bool)\n(assert (and true (= True false)))\n(check-sat)\n";
+    const r3 = runLeanBvDecideCheck("sat_true_sym", satTrueSmt, { mode: "bare", timeoutMs: 20_000 });
+    assert.equal(r3.ok, false, `SAT VC (declare-const True Bool) must not prove: ${r3.detail}`);
+    assert.equal(r3.status, "failed");
+
+    const unsatSmt = "(declare-const True Bool)\n(declare-const False Bool)\n(assert (= True true))\n(assert (= True false))\n(check-sat)\n";
+    const r4 = runLeanBvDecideCheck("unsat_tf_sym", unsatSmt, { mode: "bare", timeoutMs: 20_000 });
+    assert.equal(r4.ok, true, `UNSAT VC with True/False symbols must still prove: ${r4.detail}`);
   }
 });
 

@@ -275,8 +275,8 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     ]);
   }
 
-  // `lea dst, [addr]`
-  if (insn.opClass === "lea" && insn.dstReg !== null && mem !== null) {
+  // `lea dst, [addr]` (64-bit effective address only; 0x67 addr32 overrides are not exact-lifted)
+  if (insn.opClass === "lea" && insn.dstReg !== null && mem !== null && insn.addr32 !== true) {
     const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
     return makeExact(insn, [
       { kind: "writeReg", place: dst, value: { kind: "lea", addr: memToAddr(mem, nextOffset), width: w } },
