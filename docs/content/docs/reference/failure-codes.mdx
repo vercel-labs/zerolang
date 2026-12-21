@@ -188,7 +188,7 @@ caller runs with a contract attached.
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
 | `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
-| `no-project` | <Num>2</Num> | `run-elf` has no project to verify the image against: no `--project`, no `project.json` beside the image, and no `--unverified` |
+| `no-project` | <Num>2</Num> | `run-elf` was given no `--project` to verify the image against and no `--unverified`. The project is never read from beside the image |
 | `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
 | `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, holds no steps list, or holds a step the format does not define |
 | `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |

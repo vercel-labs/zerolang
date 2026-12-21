@@ -168,18 +168,18 @@ absent), supporting both `ET_EXEC` and static PIE `ET_DYN` images. An unreadable
 `elf-unreadable` with status 2.
 
 Before the guest starts, the image is verified with the verification `zero verify-elf` performs:
-the same ranges, catalog pins, target, and layout, and the same report. The project is
-`--project <dir>` when given, and otherwise the directory holding the image, when that directory
-has a `project.json`. An image the verifier refuses is printed as that report, with status 1, and
-nothing runs. A run with no project to verify against is refused as `no-project` with status 2,
-naming `--project` and `--unverified`.
+the same ranges, catalog pins, target, and layout, and the same report. `--project <dir>` names the
+project to verify against, and a run without it is refused as `no-project` with status 2. The
+project is never read from beside the image, so an image cannot supply the ranges that decide
+whether it passes. An image the verifier refuses is printed as that report, with status 1, and
+nothing runs. `--project` and `--unverified` together are a usage error.
 
 ### `run-elf` flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--elf <path>` | required | The image, a static ELF64 file (`EM_X86_64` `ET_EXEC`, or `EM_AARCH64` `ET_EXEC` / static PIE `ET_DYN` in the emulator) |
-| `--project <dir>` | the image's directory | The project the image is verified against |
+| `--project <dir>` | required unless `--unverified` | The project the image is verified against |
 | `--unverified` | off | Runs an image without verifying it, for lab work, and the report says so |
 | `--argv <value>` | none | One guest argument. Repeat the flag for each one, `argv[0]` is always `image` |
 | `--stdin <path>`, `--stdin-hex <hex>` | empty | The input, on descriptor zero |

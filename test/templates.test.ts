@@ -718,11 +718,11 @@ test("elf64-pie-arm64 template and zero new --target linux-aarch64 build, verify
   assert.equal(vj.ok, true);
 
   // Execute starter leaf (returns stdin length): empty -> "0\n", "hello" -> "5\n".
-  const rEmpty = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "", "--json"]);
+  const rEmpty = runCli(["run-elf", "--elf", join(dir, "app"), "--project", dir, "--stdin-hex", "", "--json"]);
   assert.equal(rEmpty.status, 0, rEmpty.stdout + rEmpty.stderr);
   assert.equal(Buffer.from(String(json(rEmpty).stdout), "hex").toString("utf8"), "0\n");
 
-  const rHello = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "68656c6c6f", "--json"]);
+  const rHello = runCli(["run-elf", "--elf", join(dir, "app"), "--project", dir, "--stdin-hex", "68656c6c6f", "--json"]);
   assert.equal(rHello.status, 0, rHello.stdout + rHello.stderr);
   assert.equal(Buffer.from(String(json(rHello).stdout), "hex").toString("utf8"), "5\n");
 
@@ -740,7 +740,7 @@ test("elf64-pie-arm64 template and zero new --target linux-aarch64 build, verify
     "--tests-file", negFiles.testsFile,
   ]);
   assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
-  const rNeg = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "", "--json"]);
+  const rNeg = runCli(["run-elf", "--elf", join(dir, "app"), "--project", dir, "--stdin-hex", "", "--json"]);
   assert.equal(rNeg.status, 0, rNeg.stdout + rNeg.stderr);
   assert.equal(Buffer.from(String(json(rNeg).stdout), "hex").toString("utf8"), "-42\n");
 

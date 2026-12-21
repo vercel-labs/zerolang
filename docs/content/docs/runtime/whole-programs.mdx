@@ -74,16 +74,16 @@ with `unknown-syscall`.
 ## Verification before the run
 
 `run-elf` verifies the image before the guest starts, with the verification `zero verify-elf`
-performs: the project's ranges, its catalog pins, its target, and the same report. The project is
-`--project <dir>` when given, and otherwise the directory holding the image, when that directory
-has a `project.json`. The template layout is `proj/app` beside `proj/project.json`, so a run of
-`proj/app` is verified with no flag.
+performs: the project's ranges, its catalog pins, its target, and the same report. `--project <dir>`
+names the project. A run without it is refused, and the project is never read from beside the
+image, so an image cannot supply the ranges that decide whether it passes. A project image beside
+its `project.json` is no exception: `proj/app` is run as `--elf proj/app --project proj`.
 
 An image the verifier refuses is printed as the report `zero verify-elf` prints for it, with exit
 status `1`, and nothing runs:
 
 ```sh
-$ zero run-elf --elf app
+$ zero run-elf --elf app --project .
 {
   "ok": false,
   "code": "elf-inline-data",
@@ -92,8 +92,8 @@ $ zero run-elf --elf app
 }
 ```
 
-A run with no project to verify against is refused as `no-project` with exit status `2`, naming
-both `--project <dir>` and `--unverified`. `--unverified` runs an image without verifying it, for
+A run with no project is refused as `no-project` with exit status `2`, naming both
+`--project <dir>` and `--unverified`. `--unverified` runs an image without verifying it, for
 lab work on bytes the verifier would refuse, and the verdict then carries `"verified": false`.
 Every other run carries `"verified": true`.
 

@@ -434,19 +434,36 @@ test("run-elf verifies the image against its project, and runs neither a refused
   const spec = JSON.parse(created.stdout) as { range_offset: number };
   const appPath: string = join(dir, "app");
 
-  /* The project image beside its project.json is verified without a flag, and the report
-   * says so. */
-  const verified = runCli(["run-elf", "--elf", appPath, "--stdin-hex", "6162", "--json"]);
+  /* The project is named on the command line and never taken from the image's own
+   * directory: an image beside a project.json still needs --project, so an untrusted image
+   * cannot supply the ranges that decide whether it passes. */
+  const unnamed = runCli(["run-elf", "--elf", appPath, "--stdin-hex", "6162", "--json"]);
+  assert.equal(unnamed.status, 2);
+  assert.equal(unnamed.stdout, "");
+  assert.equal((JSON.parse(unnamed.stderr) as { error: string }).error, "no-project");
+
+  /* A named project verifies the image, and the report says so. */
+  const verified = runCli(["run-elf", "--elf", appPath, "--project", dir, "--stdin-hex", "6162", "--json"]);
   assert.equal(verified.status, 0, verified.stdout + verified.stderr);
   const verifiedReport = JSON.parse(verified.stdout) as { verified: boolean; stdout: string };
   assert.equal(verifiedReport.verified, true);
   assert.equal(Buffer.from(verifiedReport.stdout, "hex").toString("utf8"), "2\n");
 
-  /* --project names the project for an image that sits somewhere else. */
+  /* --project also verifies an image that sits somewhere else. */
   const elsewhere: string = elfFile("verified-copy.bin", readFileSync(appPath));
   const named = runCli(["run-elf", "--elf", elsewhere, "--project", dir, "--stdin-hex", "61", "--json"]);
   assert.equal(named.status, 0, named.stdout + named.stderr);
   assert.equal((JSON.parse(named.stdout) as { verified: boolean }).verified, true);
+
+  /* Naming a project and asking to skip verification at once is a usage error, so a flag
+   * in a wrapper script cannot turn a verified run into an unverified one. */
+  const both = runCli(["run-elf", "--elf", appPath, "--project", dir, "--unverified", "--json"]);
+  assert.equal(both.status, 2);
+  assert.equal(both.stdout, "");
+  const bothReply = JSON.parse(both.stderr) as { error: string; detail: string };
+  assert.equal(bothReply.error, "usage");
+  assert.match(bothReply.detail, /--project/);
+  assert.match(bothReply.detail, /--unverified/);
 
   /* Two bytes of `ud2` replace the start of the leaf, which the verifier refuses as inline
    * data. The refusal is the one `verify-elf` prints for the same image, and nothing runs. */
@@ -457,7 +474,7 @@ test("run-elf verifies the image against its project, and runs neither a refused
 
   const staticVerdict = runCli(["verify-elf", "--elf", appPath, "--project", dir, "--json"]);
   assert.equal(staticVerdict.status, 1);
-  const refused = runCli(["run-elf", "--elf", appPath, "--json"]);
+  const refused = runCli(["run-elf", "--elf", appPath, "--project", dir, "--json"]);
   assert.equal(refused.status, 1);
   assert.equal(refused.stderr, "");
   assert.deepEqual(JSON.parse(refused.stdout), JSON.parse(staticVerdict.stdout));

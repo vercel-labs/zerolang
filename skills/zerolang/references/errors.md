@@ -58,7 +58,7 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 - `run-leaf --code-hex` expects memory-order hex pairs with no spaces, never `le32` word order.
 - `parseHexInput` accepts `#` comments, but `zero fmt` rewrites `#` to `;`. Use `; word-order: le32` for `fmt --check`.
 - `run-elf` returns `stdout` and `stderr` as lowercase hex (`"3239340a"` = `"294\n"`), while `tests/public.json` uses UTF-8 strings.
-- `run-elf` verifies the image against its project first. Pass `--project <dir>`, keep the image beside its `project.json`, or pass `--unverified` for a hand-written image with no project. A run without one is refused as `no-project` with status 2.
+- `run-elf` verifies the image against the project `--project <dir>` names, and the project is never read from beside the image. A run without `--project` is refused as `no-project` with status 2. `--unverified` runs a hand-written image with no project, and `--project` with `--unverified` is a usage error.
 - `verify-wasm-leaf --file` / `--hex` takes one function body, not a module. Pass whole modules with `--wasm <path>`.
 - x86-64 `guest-exec` runs `ET_EXEC` only and refuses static PIE `ET_DYN` with `elf-dynamic-base` (use `zero test` / `zero run-leaf`). The AArch64 emulator runs both `ET_EXEC` and `ET_DYN`.
 - Forgetting `--target` on `fmt`, `lint`, `lint-offsets`, `offset propose`, or `lsp` decodes as `linux-x86_64` (`lsp` accepts `linux-x86_64` and `linux-aarch64` only).

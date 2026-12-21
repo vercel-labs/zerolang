@@ -17,8 +17,7 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
@@ -561,10 +560,9 @@ const ELF_USAGE: readonly string[] = [
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
-  "  The image is verified against its project first, and an image the verifier refuses",
-  "  never runs. --project names the project. Without it, the directory the image is in",
-  "  is used when it holds project.json. --unverified skips verification for lab work and",
-  "  says so in the report.",
+  "  The image is verified against the project --project names, and an image the verifier",
+  "  refuses never runs. A run with no --project is refused before it starts. --unverified",
+  "  runs an image with no verification, for lab work, and says so in the report.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
   "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
@@ -573,8 +571,6 @@ const ELF_USAGE: readonly string[] = [
 
 export type ElfOptions = {
   elf: Uint8Array | null;
-  /** The path the image was read from, so the project beside it can be found. */
-  elfPath: string;
   argv: string[];
   stdin: Uint8Array;
   fixtureDir: string | null;
@@ -607,7 +603,6 @@ export type ElfOptionsReply = {
 export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
   const options: ElfOptions = {
     elf: null,
-    elfPath: "",
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
@@ -652,7 +647,6 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "elf-unreadable", detail: value };
       options.elf = bytes;
-      options.elfPath = value;
     } else if (flag === "--project") {
       options.projectDir = value;
     } else if (flag === "--argv") {
@@ -696,19 +690,15 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     i++;
   }
+  if (options.projectDir !== null && options.unverified) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
+    };
+  }
   if (options.elf === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
   return { options, error: "", detail: "" };
-}
-
-/**
- * The project an image belongs to: the directory holding it, when that directory has a
- * project file. A project image sits beside the project that describes it (`proj/app` next
- * to `proj/project.json`), so a run of it is verified without a flag. Null when there is
- * no project there.
- */
-function projectBeside(path: string): string | null {
-  const dir: string = dirname(path);
-  return existsSync(join(dir, "project.json")) ? dir : null;
 }
 
 function runElfCommand(args: readonly string[]): number {
@@ -719,24 +709,25 @@ function runElfCommand(args: readonly string[]): number {
   }
   const options: ElfOptions = parsed.options;
   let verified: boolean = false;
+  const projectDir: string | null = options.projectDir;
   if (!options.unverified) {
-    const projectDir: string | null = options.projectDir === null ? projectBeside(options.elfPath) : options.projectDir;
     if (projectDir === null) {
       process.stderr.write(
         JSON.stringify({
           ok: false,
           error: "no-project",
           detail:
-            "run-elf verifies the image against its project first, and no project is beside " +
-            options.elfPath +
-            ". Pass --project <dir>, or --unverified to run an image with no project.",
+            "run-elf verifies the image against a project before it runs one, and no --project was given. " +
+            "Pass --project <dir>, or --unverified to run an image with no project.",
           usage: ELF_USAGE,
         }) + "\n",
       );
       return EXIT_USAGE;
     }
     /* The same verification `zero verify-elf` runs, with the same layout and the same
-     * project, so its refusal is the refusal an author would see from that command. */
+     * project, so its refusal is the refusal an author would see from that command. The
+     * project is named by the caller and never read from beside the image: an image must
+     * not supply the ranges that decide whether it passes. */
     const image: number[] = Array.from(options.elf as Uint8Array);
     const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir);
     if (verdict.status === "usage") {

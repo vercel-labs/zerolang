@@ -102,7 +102,7 @@ printf 'ff' | xxd -r -p > crash.bin
 zero run-elf --unverified --elf scan.elf --stdin crash.bin --source scan.hex
 ```
 
-`scan.elf` is the image the fuzzer read, with no project beside it, so the replay skips
+`scan.elf` is the image the fuzzer read, and no project is named for it, so the replay skips
 verification with `--unverified`, the same way `fuzz --elf` does.
 
 ## 4. The report

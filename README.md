@@ -84,7 +84,7 @@ zero verify-leaf --target linux-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
 zero run-leaf --target linux-aarch64 --code-hex "e00301aac0035fd6" --stdin-hex "616263"
 zero new demo-arm64 --template elf64-pie-arm64
 zero verify --project demo-arm64
-zero run-elf --elf demo-arm64/app --stdin-hex "616263"
+zero run-elf --elf demo-arm64/app --project demo-arm64 --stdin-hex "616263"
 zero fuzz --project demo-arm64 --iterations 20 --seed 1
 ```
 
@@ -214,9 +214,8 @@ PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
   `guest-exec` or the built-in emulator) with `--argv`, read-only `--fixture-dir`, read-write
   `--output-dir`, and `--allow-syscalls`. It verifies the image first, with the same verifier and
   the same project `zero verify-elf` reads, and an image it refuses never runs. `--project DIR`
-  names the project. Without it, the directory holding the image is used when it has
-  `project.json`. `--unverified` skips verification, and the report then carries
-  `"verified": false`.
+  names that project, and a run without it is refused. `--unverified` skips verification, and the
+  report then carries `"verified": false`.
 - `zero fuzz` runs a native ELF (`--elf`), a project (`--project`), or a WebAssembly module
   (`--wasm`) on deterministic seeded inputs, shrinks each fault to the shortest crashing input, and
   maps faulting instructions to `--source`.

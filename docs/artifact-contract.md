@@ -772,10 +772,11 @@ two are different runs with different reports.
   needs. The leaf ceilings are unchanged.
 - `zero run-elf` verifies the image before it runs it, with the verification `zero verify-elf`
   performs: the same ranges, catalog pins, target, and layout, and the same report. An image the
-  verifier refuses is printed as that report and nothing runs. The project is `--project DIR`
-  when given, else the directory holding the image when it has `project.json`. A run with neither
-  is refused as `no-project` with status 2. `--unverified` runs it anyway, as lab work on bytes
-  the verifier would refuse, and that report carries `verified: false`.
+  verifier refuses is printed as that report and nothing runs. `--project DIR` names the project,
+  and a run without it is refused as `no-project` with status 2. The project is never read from
+  beside the image, so an image cannot supply the ranges that decide whether it passes.
+  `--unverified` runs it anyway, as lab work on bytes the verifier would refuse, and that report
+  carries `verified: false`. `--project` and `--unverified` together are a usage error.
 
 ### Crash triage
 
@@ -852,10 +853,10 @@ ELF64 images execute in the built-in pure-TypeScript AArch64 emulator with the s
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
 whole-program fields below. It verifies the image against a project first, with the same
 verifier, ranges, catalog pins, and target `verify-elf` reads, and an image the verifier refuses
-is printed as that command prints it and never runs. `--project DIR` names the project. Without
-it, the directory holding the image is used when it has `project.json`. `--output-dir DIR` mounts
-`DIR` read-write at `/output` (or permits read-write access under `DIR` via Landlock when chroot
-is unavailable), raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
+is printed as that command prints it and never runs. `--project DIR` names the project, and a
+run without it is refused before it starts. `--output-dir DIR` mounts `DIR` read-write at
+`/output` (or permits read-write access under `DIR` via Landlock when chroot is unavailable),
+raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 `output: { path, readOnly: false, mounted }`. `--stdout-cap N` is configurable up to 64 MiB
 (default 64 KiB). When an ELF image's `PT_LOAD` segments plus stack exceed `--rss-bytes`,
 `run-elf` refuses before execution with `rss-limit-exceeded` naming the required byte count and
