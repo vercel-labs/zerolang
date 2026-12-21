@@ -1536,6 +1536,24 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "rol" || op === "ror") {
+    if (insn.dstReg !== null) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = topVal();
+      if (isInt(dst) && dst.lo === 0 && dst.hi === 0) {
+        value = intVal(0, 0, null, null);
+      } else if (insn.opWidth === 8) {
+        value = intVal(0, 0xff, null, null);
+      } else if (insn.opWidth === 16) {
+        value = intVal(0, 0xffff, null, null);
+      } else if (insn.opWidth === 32) {
+        value = intVal(0, 0xffffffff, null, null);
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    }
+    return null;
+  }
+
   if (op === "setcc") {
     if (insn.dstReg !== null) {
       writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 1, null, null));

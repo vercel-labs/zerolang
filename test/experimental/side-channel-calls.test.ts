@@ -508,3 +508,314 @@ test("jmp_indirect: public jump-table target passes, secret target fails with ct
   assert.equal(rNoJt.ok, false);
   if (!rNoJt.ok) assert.equal(rNoJt.code, "ct-indirect-branch-unsupported");
 });
+
+// ============================================================================
+// 4. Tail-call exit obligation & struct_ptr argument regressions
+// ============================================================================
+
+test("tail-call exit enforces caller return secrecy and writable-memory erasure policy", () => {
+  // Part A: tail-call wrapper returning secret callee result as public must fail closed
+  const calleeBytes = [0x89, 0xf8, 0x29, 0xff, 0xc3]; // mov eax, edi; sub edi, edi; ret
+  const calleeContractText = makeContractText({
+    id: "crypto/tail_sec_ret",
+    bytes: calleeBytes,
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const calleeContract = parseContract(calleeContractText);
+  const calleeSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "x", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    calleeContractText,
+  );
+  assert.equal(calleeSpec.ok, true);
+  if (!calleeSpec.ok) return;
+
+  const calleeSummary: CalleeSideChannelSummary = {
+    rangeId: "crypto/tail_sec_ret",
+    codeSha256: calleeContract.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    constantTime: true,
+    secretErasure: "proved",
+    secrets: calleeSpec.spec.secrets ?? null,
+    declassified: [],
+  };
+
+  // Wrapper exits ONLY via tail call: jmp +0x0ffb (0x1005 -> 0x2000)
+  const wrapBytes = [0xe9, 0xfb, 0x0f, 0x00, 0x00];
+  const wrapContractText = makeContractText({
+    id: "crypto/tail_wrap_ret",
+    bytes: wrapBytes,
+    params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const wrapContract = parseContract(wrapContractText);
+  const callCtxA: CallContext = {
+    callerRangeId: "crypto/tail_wrap_ret",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/tail_sec_ret", entryVa: 0x2000, allowedOffsets: [0], contract: calleeContract, callees: [] }],
+  };
+  const wrapVr = verifyLeafWithStates(wrapBytes, FUNC_V2_PROFILE, callCtxA, wrapContract);
+  assert.equal(wrapVr.ok, true, wrapVr.ok ? "" : wrapVr.result.message);
+  if (!wrapVr.ok) return;
+
+  // Negative: wrapper claims public return while tail-called callee returns secret -> ct-secret-return-leak
+  const wrapPubSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    wrapContractText,
+  );
+  assert.equal(wrapPubSpec.ok, true);
+  if (wrapPubSpec.ok) {
+    const rLeak = verifySideChannelX64(
+      wrapVr.insns, wrapVr.states, wrapPubSpec.spec, wrapContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+      { callCtx: callCtxA, calleeSummaries: [calleeSummary] },
+    );
+    assert.equal(rLeak.ok, false);
+    if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+  }
+
+  // Positive: wrapper declares secret return -> passes
+  const wrapSecSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    wrapContractText,
+  );
+  assert.equal(wrapSecSpec.ok, true);
+  if (wrapSecSpec.ok) {
+    const rOk = verifySideChannelX64(
+      wrapVr.insns, wrapVr.states, wrapSecSpec.spec, wrapContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+      { callCtx: callCtxA, calleeSummaries: [calleeSummary] },
+    );
+    assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+  }
+
+  // Part B: tail-call wrapper with writable secret buffer not covered by caller's outputs/erase.memory -> ct-secret-mem-not-erased
+  const memCalleeBytes = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret (takes writable buf[0..16), leaves secret pointee intact)
+  const bufParam = [
+    { reg: "rdi", name: "buf", kind: "ptr", access: "readwrite", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+  ];
+  const memCalleeCText = makeContractText({
+    id: "crypto/tail_mem_callee",
+    bytes: memCalleeBytes,
+    params: bufParam,
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "flags"],
+  });
+  const memCalleeC = parseContract(memCalleeCText);
+  const memCalleeSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        outputs: [{ ptr: "buf", off_bytes: 0, len_bytes: 16, classification: "secret" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    memCalleeCText,
+  );
+  assert.equal(memCalleeSpec.ok, true);
+  if (!memCalleeSpec.ok) return;
+
+  const memCalleeSummary: CalleeSideChannelSummary = {
+    rangeId: "crypto/tail_mem_callee",
+    codeSha256: memCalleeC.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    constantTime: true,
+    secretErasure: "proved",
+    secrets: memCalleeSpec.spec.secrets ?? null,
+    declassified: [],
+  };
+
+  const memWrapCText = makeContractText({
+    id: "crypto/tail_mem_wrap",
+    bytes: wrapBytes,
+    params: bufParam,
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "flags"],
+  });
+  const memWrapC = parseContract(memWrapCText);
+  const callCtxB: CallContext = {
+    callerRangeId: "crypto/tail_mem_wrap",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/tail_mem_callee", entryVa: 0x2000, allowedOffsets: [0], contract: memCalleeC, callees: [] }],
+  };
+  const memWrapVr = verifyLeafWithStates(wrapBytes, FUNC_V2_PROFILE, callCtxB, memWrapC);
+  assert.equal(memWrapVr.ok, true, memWrapVr.ok ? "" : memWrapVr.result.message);
+  if (!memWrapVr.ok) return;
+
+  // Negative: caller omits buf from secrets.outputs and secrets.erase.memory -> ct-secret-mem-not-erased
+  const memWrapBadSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "buf", scope: "pointee" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    memWrapCText,
+  );
+  assert.equal(memWrapBadSpec.ok, true);
+  if (memWrapBadSpec.ok) {
+    const rMemBad = verifySideChannelX64(
+      memWrapVr.insns, memWrapVr.states, memWrapBadSpec.spec, memWrapC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+      { callCtx: callCtxB, calleeSummaries: [memCalleeSummary] },
+    );
+    assert.equal(rMemBad.ok, false);
+    if (!rMemBad.ok) assert.equal(rMemBad.code, "ct-secret-mem-not-erased");
+  }
+
+  // Positive: caller declares buf in secrets.outputs -> passes
+  const memWrapGoodSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        outputs: [{ ptr: "buf", off_bytes: 0, len_bytes: 16, classification: "secret" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    memWrapCText,
+  );
+  assert.equal(memWrapGoodSpec.ok, true);
+  if (memWrapGoodSpec.ok) {
+    const rMemOk = verifySideChannelX64(
+      memWrapVr.insns, memWrapVr.states, memWrapGoodSpec.spec, memWrapC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+      { callCtx: callCtxB, calleeSummaries: [memCalleeSummary] },
+    );
+    assert.equal(rMemOk.ok, true, rMemOk.ok ? "" : rMemOk.message);
+  }
+});
+
+test("struct_ptr arguments enforce callee pointee secrecy classification", () => {
+  const structParam = [
+    {
+      reg: "rdi",
+      name: "ctx",
+      kind: "struct_ptr",
+      struct_type: "crypto_ctx",
+      access: "read",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 16 },
+      align: 8,
+      nullable: false,
+    },
+  ];
+  // Callee: mov eax, [rdi] (8b 07); ret (c3)
+  const calleeBytes = [0x8b, 0x07, 0xc3];
+  const calleeCText = makeContractText({
+    id: "crypto/read_ctx",
+    bytes: calleeBytes,
+    params: structParam,
+    returns: [{ reg: "rax", name: "word", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "flags"],
+  });
+  const calleeC = parseContract(calleeCText);
+
+  // Caller: call +0x0ffb (0x1005 -> 0x2000); ret (c3)
+  const callerBytes = [0xe8, 0xfb, 0x0f, 0x00, 0x00, 0xc3];
+  const callerCText = makeContractText({
+    id: "crypto/call_read_ctx",
+    bytes: callerBytes,
+    params: structParam,
+    returns: [{ reg: "rax", name: "word", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "flags"],
+  });
+  const callerC = parseContract(callerCText);
+  const callCtx: CallContext = {
+    callerRangeId: "crypto/call_read_ctx",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/read_ctx", entryVa: 0x2000, allowedOffsets: [0], contract: calleeC, callees: [] }],
+  };
+  const callerVr = verifyLeafWithStates(callerBytes, FUNC_V2_PROFILE, callCtx, callerC);
+  assert.equal(callerVr.ok, true, callerVr.ok ? "" : callerVr.result.message);
+  if (!callerVr.ok) return;
+
+  const callerSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "ctx", scope: "pointee" }], returns: [{ name: "word", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    callerCText,
+  );
+  assert.equal(callerSpec.ok, true);
+  if (!callerSpec.ok) return;
+
+  // Negative: callee summary treats struct_ptr `ctx` pointees as public (secrets: null) -> ct-callee-secret-arg
+  const publicStructSummary: CalleeSideChannelSummary = {
+    rangeId: "crypto/read_ctx",
+    codeSha256: calleeC.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    constantTime: true,
+    secretErasure: "proved",
+    secrets: null,
+    declassified: [],
+  };
+  const rBad = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSpec.spec, callerC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [publicStructSummary] },
+  );
+  assert.equal(rBad.ok, false);
+  if (!rBad.ok) assert.equal(rBad.code, "ct-callee-secret-arg");
+
+  // Positive: callee summary accepts secret pointee on struct_ptr `ctx` and returns secret `word`,
+  // and caller declares `word` secret -> passes
+  const calleeSecSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "ctx", scope: "pointee" }], returns: [{ name: "word", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    calleeCText,
+  );
+  const callerSecSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "ctx", scope: "pointee" }], returns: [{ name: "word", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    callerCText,
+  );
+  assert.equal(calleeSecSpec.ok, true);
+  assert.equal(callerSecSpec.ok, true);
+  if (!calleeSecSpec.ok || !callerSecSpec.ok) return;
+
+  const secretStructSummary: CalleeSideChannelSummary = {
+    ...publicStructSummary,
+    secrets: calleeSecSpec.spec.secrets ?? null,
+  };
+  const rOk = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecSpec.spec, callerC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [secretStructSummary] },
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});

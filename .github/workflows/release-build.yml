@@ -130,6 +130,21 @@ jobs:
           else
             unset SCRIPTC_TARGET
           fi
+          # scriptc 0.6.0's Windows runtime links scr_stream_ops.o only for a program that also uses
+          # dynamic async, but scr_stream.o calls scr_stream_from_dyn_iter whenever a program uses
+          # streams, so the link fails. Link that unit whenever streams are used, until a runtime
+          # pack declares the dependency itself.
+          if [ "$PACK" = "runtime-win32-x64-msvc" ]; then
+            node -e '
+          const fs = require("node:fs");
+          const path = "node_modules/@scriptc/runtime-win32-x64-msvc/runtime-pack.json";
+          const pack = JSON.parse(fs.readFileSync(path, "utf8"));
+          for (const unit of pack.flavors.release.runtime_units) {
+            if (unit.source === "scr_stream_ops.c") unit.predicate = "stream";
+          }
+          fs.writeFileSync(path, JSON.stringify(pack, null, 1) + "\n");
+            '
+          fi
           # Build the command line directly instead of calling `pnpm run build`, which also
           # compiles the Linux-only guest helper.
           pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o "dist/$ASSET"

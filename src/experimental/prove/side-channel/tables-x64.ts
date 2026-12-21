@@ -322,9 +322,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
 
 export function insnCountForm(insn: DecodedInsn): "imm" | "reg" | "mem" {
   if (insn.opClass === "shift" || insn.opClass === "rotate") {
-    if (insn.shiftCountKind !== undefined) {
-      return insn.shiftCountKind === "reg" ? "reg" : "imm";
-    }
+    if (insn.shiftCountKind === "one" || insn.shiftCountKind === "imm") return "imm";
+    if (insn.shiftCountKind === "reg") return "reg";
     return insn.immediate !== null ? "imm" : "reg";
   }
   if (insn.opClass === "xchg") {
@@ -531,7 +530,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
 
   if (op === "shl" || op === "shr" || op === "sar") {
     if (insn.shiftCountKind === "one") return FLAGS_SHIFT_1;
-    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) return FLAGS_ALL_JOIN;
     const mask = insn.opWidth === 64 ? 63 : 31;
     const cnt = insn.immediate & mask;
     if (cnt === 0) return FLAGS_NONE;
@@ -541,7 +540,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
 
   if (op === "rol" || op === "ror") {
     if (insn.shiftCountKind === "one") return FLAGS_ROTATE_1;
-    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) return FLAGS_ALL_JOIN;
     const mask = insn.opWidth === 64 ? 63 : 31;
     const cnt = insn.immediate & mask;
     if (cnt === 0) return FLAGS_NONE;

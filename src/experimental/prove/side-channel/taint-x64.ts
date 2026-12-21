@@ -982,18 +982,36 @@ function checkCallSiteAndArgs(
         `secret value in '${cp.reg}' passed to public parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
       );
     }
-    if (cp.kind === "ptr" && gIdx >= 0) {
+    if ((cp.kind === "ptr" || cp.kind === "struct_ptr") && gIdx >= 0) {
       const rv = flowState.regs[gIdx];
       if (rv !== undefined && isPtr(rv)) {
         const bases = ptrBases(rv);
         let pointeeSecret = false;
+        let anyStackTainted = false;
+        if (pre.stack !== null) {
+          for (let sb = 0; sb < pre.stack.length; sb++) {
+            if ((pre.stack[sb] as number) !== 0) { anyStackTainted = true; break; }
+          }
+        }
+        let anyRegionTainted = false;
+        for (let rj = 0; rj < regionsMeta.length; rj++) {
+          if ((pre.regions[rj] as number) !== 0) { anyRegionTainted = true; break; }
+        }
         for (let b = 0; b < bases.length; b++) {
-          const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
+          const base = bases[b] as string;
+          if (base === "rodata" || base.startsWith("rodata:")) continue;
+          if (base === "stack" || base === "frame") {
+            if (anyStackTainted) pointeeSecret = true;
+            continue;
+          }
+          const rIdx = findRegionIndexById(regionsMeta, base);
           if (rIdx >= 0) {
             const row = aliasMatrix[rIdx] as readonly boolean[];
             for (let j = 0; j < regionsMeta.length; j++) {
               if (row[j] === true && (pre.regions[j] as number) !== 0) pointeeSecret = true;
             }
+          } else if (anyRegionTainted || anyStackTainted) {
+            pointeeSecret = true;
           }
         }
         if (pointeeSecret && !acceptsPointee) {
@@ -1009,6 +1027,98 @@ function checkCallSiteAndArgs(
     }
   }
   return null;
+}
+
+function applyCalleeSummaryToState(
+  pre: TaintState,
+  insn: DecodedInsn,
+  flowState: FlowState,
+  target: CallTarget,
+  validSum: CalleeSideChannelSummary,
+  regionsMeta: readonly RegionMeta[],
+  aliasMatrix: readonly (readonly boolean[])[],
+  enforceCt: boolean,
+  budget: TaintMemBudget,
+  transitiveDeclassified: DeclassifiedEntry[] | null,
+): StepOutcome {
+  const next = cloneTaintState(pre, budget);
+  if (next === null) {
+    return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+  }
+  // Callee guarantees erasure of every clobbered GPR, vector, mask, and flag.
+  for (let i = 0; i < target.contract.abi.clobbers.length; i++) {
+    const cl = target.contract.abi.clobbers[i] as string;
+    if (cl === "flags") {
+      for (let f = 0; f < FLAG_COUNT; f++) next.flags[f] = 0;
+      continue;
+    }
+    const gIdx = gprIndex(cl);
+    if (gIdx >= 0) { next.gpr[gIdx] = 0; continue; }
+    const vIdx = parseVecReg(cl);
+    if (vIdx !== null) { next.vec[vIdx.vecIdx] = 0; continue; }
+    const kIdx = parseKmaskReg(cl);
+    if (kIdx >= 0) { next.kmask[kIdx] = 0; }
+  }
+  // Apply callee return classifications (both "secret" and "declassified" stay Secret in caller!).
+  const calleeSecRets = validSum.secrets !== null ? validSum.secrets.returns : [];
+  for (let i = 0; i < target.contract.abi.returns.length; i++) {
+    const cr = target.contract.abi.returns[i] as (typeof target.contract.abi.returns)[number];
+    let cls: SpecSecretClassification = "public";
+    let reason: string | null = null;
+    for (let j = 0; j < calleeSecRets.length; j++) {
+      const sr = calleeSecRets[j] as (typeof calleeSecRets)[number];
+      if (sr.name === cr.name) { cls = sr.classification; reason = sr.reason; break; }
+    }
+    const fIdx = flagIdxByName(cr.reg);
+    if (fIdx >= 0) {
+      next.flags[fIdx] = cls === "public" ? 0 : 1;
+    } else {
+      const gIdx = gprIndex(cr.reg);
+      if (gIdx >= 0) {
+        next.gpr[gIdx] = cls === "public" ? 0 : LANE_FULL64;
+      }
+    }
+    if (enforceCt && cls === "declassified" && reason !== null && transitiveDeclassified !== null) {
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:return:${cr.name}`, reason });
+    }
+  }
+  // Propagate callee secret outputs into caller memory regions & log transitive declassifications.
+  const calleeSecOuts = validSum.secrets !== null ? validSum.secrets.outputs : [];
+  for (let i = 0; i < calleeSecOuts.length; i++) {
+    const co = calleeSecOuts[i] as (typeof calleeSecOuts)[number];
+    for (let p = 0; p < target.contract.abi.params.length; p++) {
+      const cp = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+      if (cp.name === co.ptr) {
+        const gIdx = gprIndex(cp.reg);
+        const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
+        if (rv !== undefined && isPtr(rv)) {
+          const bases = ptrBases(rv);
+          for (let b = 0; b < bases.length; b++) {
+            const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
+            if (rIdx >= 0) {
+              const row = aliasMatrix[rIdx] as readonly boolean[];
+              for (let j = 0; j < regionsMeta.length; j++) {
+                if (row[j] === true) {
+                  next.regions[j] = 1;
+                  next.regionBytes[j] = null;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (enforceCt && co.classification === "declassified" && co.reason !== null && transitiveDeclassified !== null) {
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:output:${co.ptr}`, reason: co.reason });
+    }
+  }
+  if (enforceCt && transitiveDeclassified !== null) {
+    for (let i = 0; i < validSum.declassified.length; i++) {
+      const d = validSum.declassified[i] as DeclassifiedEntry;
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
+    }
+  }
+  return { ok: true, next };
 }
 
 function stepTaintInsn(
@@ -1048,79 +1158,18 @@ function stepTaintInsn(
       if (siteErr !== null) return siteErr;
     }
 
-    const next = cloneTaintState(pre, budget);
-    if (next === null) {
-      return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
-    }
-    // Callee guarantees erasure of every clobbered GPR, vector, mask, and flag.
-    for (let i = 0; i < target.contract.abi.clobbers.length; i++) {
-      const cl = target.contract.abi.clobbers[i] as string;
-      if (cl === "flags") {
-        for (let f = 0; f < FLAG_COUNT; f++) next.flags[f] = 0;
-        continue;
-      }
-      const gIdx = gprIndex(cl);
-      if (gIdx >= 0) { next.gpr[gIdx] = 0; continue; }
-      const vIdx = parseVecReg(cl);
-      if (vIdx !== null) { next.vec[vIdx.vecIdx] = 0; continue; }
-      const kIdx = parseKmaskReg(cl);
-      if (kIdx >= 0) { next.kmask[kIdx] = 0; }
-    }
-    // Apply callee return classifications (both "secret" and "declassified" stay Secret in caller!).
-    const calleeSecRets = validSum.secrets !== null ? validSum.secrets.returns : [];
-    for (let i = 0; i < target.contract.abi.returns.length; i++) {
-      const cr = target.contract.abi.returns[i] as (typeof target.contract.abi.returns)[number];
-      let cls: SpecSecretClassification = "public";
-      let reason: string | null = null;
-      for (let j = 0; j < calleeSecRets.length; j++) {
-        const sr = calleeSecRets[j] as (typeof calleeSecRets)[number];
-        if (sr.name === cr.name) { cls = sr.classification; reason = sr.reason; break; }
-      }
-      const gIdx = gprIndex(cr.reg);
-      if (gIdx >= 0) {
-        next.gpr[gIdx] = cls === "public" ? 0 : LANE_FULL64;
-      }
-      if (enforceCt && cls === "declassified" && reason !== null && transitiveDeclassified !== null) {
-        transitiveDeclassified.push({ target: `callee:${target.rangeId}:return:${cr.name}`, reason });
-      }
-    }
-    // Propagate callee secret outputs into caller memory regions & log transitive declassifications.
-    const calleeSecOuts = validSum.secrets !== null ? validSum.secrets.outputs : [];
-    for (let i = 0; i < calleeSecOuts.length; i++) {
-      const co = calleeSecOuts[i] as (typeof calleeSecOuts)[number];
-      for (let p = 0; p < target.contract.abi.params.length; p++) {
-        const cp = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
-        if (cp.name === co.ptr) {
-          const gIdx = gprIndex(cp.reg);
-          const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
-          if (rv !== undefined && isPtr(rv)) {
-            const bases = ptrBases(rv);
-            for (let b = 0; b < bases.length; b++) {
-              const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
-              if (rIdx >= 0) {
-                const row = aliasMatrix[rIdx] as readonly boolean[];
-                for (let j = 0; j < regionsMeta.length; j++) {
-                  if (row[j] === true) {
-                    next.regions[j] = 1;
-                    next.regionBytes[j] = null;
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      if (enforceCt && co.classification === "declassified" && co.reason !== null && transitiveDeclassified !== null) {
-        transitiveDeclassified.push({ target: `callee:${target.rangeId}:output:${co.ptr}`, reason: co.reason });
-      }
-    }
-    if (enforceCt && transitiveDeclassified !== null) {
-      for (let i = 0; i < validSum.declassified.length; i++) {
-        const d = validSum.declassified[i] as DeclassifiedEntry;
-        transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
-      }
-    }
-    return { ok: true, next };
+    return applyCalleeSummaryToState(
+      pre,
+      insn,
+      flowState,
+      target,
+      validSum,
+      regionsMeta,
+      aliasMatrix,
+      enforceCt,
+      budget,
+      transitiveDeclassified,
+    );
   }
 
   if (insn.opClass === "jmp" && tailCallOffsets.has(insn.offset)) {
@@ -1140,32 +1189,19 @@ function stepTaintInsn(
     if (enforceCt) {
       const siteErr = checkCallSiteAndArgs(pre, insn, flowState, target, validSum, regionsMeta, aliasMatrix, true);
       if (siteErr !== null) return siteErr;
-      // Caller's private stack and red zone must be erased before tail-jumping
-      if (pre.stack !== null) {
-        for (let b = 0; b < pre.stack.length; b++) {
-          if ((pre.stack[b] as number) !== 0) {
-            return fail(
-              "ct-secret-stack-not-erased",
-              insn,
-              "secret-erasure",
-              `stack[depth=${String(b + 1)}]`,
-              `stack byte at depth ${String(b + 1)} retains secret taint at tail-call to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
-            );
-          }
-        }
-      }
-      if (transitiveDeclassified !== null) {
-        for (let i = 0; i < validSum.declassified.length; i++) {
-          const d = validSum.declassified[i] as DeclassifiedEntry;
-          transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
-        }
-      }
     }
-    const next = cloneTaintState(pre, budget);
-    if (next === null) {
-      return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
-    }
-    return { ok: true, next };
+    return applyCalleeSummaryToState(
+      pre,
+      insn,
+      flowState,
+      target,
+      validSum,
+      regionsMeta,
+      aliasMatrix,
+      enforceCt,
+      budget,
+      transitiveDeclassified,
+    );
   }
 
   if (insn.opClass === "jmp_indirect") {
@@ -1513,7 +1549,7 @@ function stepTaintInsn(
         // - vvvv on bmi
         // - opmask (k1..k7) and read-before-write vector/mask inputs on EVEX / kmask forms
         //   (e.g. compare-to-mask `vpcmpeqb k1{k2}, ...`, masked `vpshufb zmm1{k2}, ...`, `kortest* k1, k2`)
-        if ((insn.opClass === "shift" || insn.opClass === "rotate") && insn.immediate === null) {
+        if ((insn.opClass === "shift" || insn.opClass === "rotate") && insn.shiftCountKind === "reg") {
           tIn |= readGprTaint(pre, "cl");
         } else if (insn.opClass === "bmi") {
           for (let i = 0; i < insn.readsRegs.length; i++) {
@@ -2013,7 +2049,10 @@ export function verifySideChannelX64(
       maxErasedStackDepth = fState.frame.frameAlloc;
     }
 
-    if (insn.opName === "ret") {
+    const isTailExit = insn.opClass === "jmp" && tailCallOffsets.has(insn.offset);
+    if (insn.opName === "ret" || isTailExit) {
+      const exitState = isTailExit ? checked.next : stIn;
+      const exitKind = isTailExit ? "tail-call" : "ret";
       // 1. Check declared returns and collect allowed return locations
       const allowedRetGprLanes = new Uint8Array(GPR_COUNT);
       const allowedRetFlags = new Uint8Array(FLAG_COUNT);
@@ -2026,13 +2065,13 @@ export function verifySideChannelX64(
         const fIdx = flagIdxByName(loc);
         if (fIdx >= 0) {
           if (cls === "public") {
-            if ((stIn.flags[fIdx] as number) !== 0) {
+            if ((exitState.flags[fIdx] as number) !== 0) {
               return fail(
                 "ct-secret-return-leak",
                 insn,
                 "secret-erasure",
                 "flag:" + loc,
-                `public return '${ret.name}' in flag '${loc}' holds secret taint at 0x${insn.offset.toString(16)}`,
+                `public return '${ret.name}' in flag '${loc}' holds secret taint at ${exitKind} (0x${insn.offset.toString(16)})`,
               );
             }
           } else {
@@ -2048,13 +2087,13 @@ export function verifySideChannelX64(
         }
         const retLanes = sortReturnLanes(ret.sort);
         if (cls === "public") {
-          if (((stIn.gpr[gIdx] as number) & retLanes) !== 0) {
+          if (((exitState.gpr[gIdx] as number) & retLanes) !== 0) {
             return fail(
               "ct-secret-return-leak",
               insn,
               "secret-erasure",
               "reg:" + (REG64[gIdx] as string),
-              `public return '${ret.name}' in '${loc}' holds secret taint at 0x${insn.offset.toString(16)}`,
+              `public return '${ret.name}' in '${loc}' holds secret taint at ${exitKind} (0x${insn.offset.toString(16)})`,
             );
           }
         } else {
@@ -2068,39 +2107,39 @@ export function verifySideChannelX64(
         const isCallerOwnedPreserved =
           contract.abi.preserves.indexOf(regName) >= 0 && fState.written[g] === false;
         if (isCallerOwnedPreserved) continue;
-        const disallowed = (stIn.gpr[g] as number) & (~(allowedRetGprLanes[g] as number) & 0xf);
+        const disallowed = (exitState.gpr[g] as number) & (~(allowedRetGprLanes[g] as number) & 0xf);
         if (disallowed !== 0) {
           return fail(
             "ct-secret-reg-not-erased",
             insn,
             "secret-erasure",
             regName + ":" + formatLaneRange(disallowed),
-            `register '${regName}' retains secret taint in ${formatLaneRange(disallowed)} at ret (0x${insn.offset.toString(16)})`,
+            `register '${regName}' retains secret taint in ${formatLaneRange(disallowed)} at ${exitKind} (0x${insn.offset.toString(16)})`,
           );
         }
       }
 
       // 3. Check all 32 vector registers and all 8 mask registers
       for (let v = 0; v < VEC_COUNT; v++) {
-        const vm = stIn.vec[v] as number;
+        const vm = exitState.vec[v] as number;
         if (vm !== 0) {
           return fail(
             "ct-secret-reg-not-erased",
             insn,
             "secret-erasure",
             "zmm" + String(v) + ":" + formatVecLaneRange(vm),
-            `vector register 'zmm${String(v)}' retains secret taint in ${formatVecLaneRange(vm)} at ret (0x${insn.offset.toString(16)})`,
+            `vector register 'zmm${String(v)}' retains secret taint in ${formatVecLaneRange(vm)} at ${exitKind} (0x${insn.offset.toString(16)})`,
           );
         }
       }
       for (let k = 0; k < KMASK_COUNT; k++) {
-        if ((stIn.kmask[k] as number) !== 0) {
+        if ((exitState.kmask[k] as number) !== 0) {
           return fail(
             "ct-secret-reg-not-erased",
             insn,
             "secret-erasure",
             "k" + String(k),
-            `mask register 'k${String(k)}' retains secret taint at ret (0x${insn.offset.toString(16)})`,
+            `mask register 'k${String(k)}' retains secret taint at ${exitKind} (0x${insn.offset.toString(16)})`,
           );
         }
       }
@@ -2109,7 +2148,7 @@ export function verifySideChannelX64(
       if (!preservedFlags) {
         const dirtyFlags: string[] = [];
         for (let f = 0; f < FLAG_COUNT; f++) {
-          if ((allowedRetFlags[f] as number) === 0 && (stIn.flags[f] as number) !== 0) {
+          if ((allowedRetFlags[f] as number) === 0 && (exitState.flags[f] as number) !== 0) {
             dirtyFlags.push(FLAG_NAMES[f] as string);
           }
         }
@@ -2119,7 +2158,7 @@ export function verifySideChannelX64(
             insn,
             "secret-erasure",
             "flags:" + dirtyFlags.join(","),
-            `status flag(s) [${dirtyFlags.join(", ")}] retain secret taint at ret (0x${insn.offset.toString(16)})`,
+            `status flag(s) [${dirtyFlags.join(", ")}] retain secret taint at ${exitKind} (0x${insn.offset.toString(16)})`,
           );
         }
       }
@@ -2127,9 +2166,9 @@ export function verifySideChannelX64(
       // 5. Check private stack and red-zone bytes (report exact lowest tainted [lo, hi] depth range)
       let firstDirty = -1;
       let lastDirty = -1;
-      if (stIn.stack !== null) {
-        for (let d = 1; d <= stIn.stack.length; d++) {
-          if ((stIn.stack[d - 1] as number) !== 0) {
+      if (exitState.stack !== null) {
+        for (let d = 1; d <= exitState.stack.length; d++) {
+          if ((exitState.stack[d - 1] as number) !== 0) {
             if (firstDirty < 0) firstDirty = d;
             lastDirty = d;
           } else if (firstDirty >= 0) {
@@ -2143,7 +2182,7 @@ export function verifySideChannelX64(
           insn,
           "secret-erasure",
           "stack_depth:[" + String(firstDirty) + ".." + String(lastDirty) + "]",
-          `private stack/red-zone depth [${String(firstDirty)}..${String(lastDirty)}] below entry rsp retains secret taint at ret (0x${insn.offset.toString(16)})`,
+          `private stack/red-zone depth [${String(firstDirty)}..${String(lastDirty)}] below entry rsp retains secret taint at ${exitKind} (0x${insn.offset.toString(16)})`,
         );
       }
 
@@ -2151,9 +2190,9 @@ export function verifySideChannelX64(
       for (let r = 0; r < regionsMeta.length; r++) {
         const meta = regionsMeta[r] as RegionMeta;
         if (!meta.writable) continue;
-        if ((stIn.regions[r] as number) === 0) continue;
-        if (stIn.regionHasBytes[r] === true) {
-          const byteArr = stIn.regionBytes[r] ?? null;
+        if ((exitState.regions[r] as number) === 0) continue;
+        if (exitState.regionHasBytes[r] === true) {
+          const byteArr = exitState.regionBytes[r] ?? null;
           const span = meta.fixedSpan ?? 0;
           for (let b = 0; b < span; b++) {
             const isTainted = byteArr === null ? true : (byteArr[b] as number) !== 0;
@@ -2163,7 +2202,7 @@ export function verifySideChannelX64(
                 insn,
                 "secret-erasure",
                 meta.paramName + "[" + String(b) + "]",
-                `writable parameter '${meta.paramName}' retains secret taint at byte offset ${String(b)} outside secrets.outputs and secrets.erase.memory at ret (0x${insn.offset.toString(16)})`,
+                `writable parameter '${meta.paramName}' retains secret taint at byte offset ${String(b)} outside secrets.outputs and secrets.erase.memory at ${exitKind} (0x${insn.offset.toString(16)})`,
               );
             }
           }
@@ -2174,7 +2213,7 @@ export function verifySideChannelX64(
               insn,
               "secret-erasure",
               "region:" + meta.paramName,
-              `writable parameter '${meta.paramName}' retains secret taint and is not fully covered by secrets.outputs and secrets.erase.memory at ret (0x${insn.offset.toString(16)})`,
+              `writable parameter '${meta.paramName}' retains secret taint and is not fully covered by secrets.outputs and secrets.erase.memory at ${exitKind} (0x${insn.offset.toString(16)})`,
             );
           }
         }
