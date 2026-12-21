@@ -99,8 +99,11 @@ To replay the smallest input, write the hex to a file and pass it as `--stdin`:
 
 ```sh
 printf 'ff' | xxd -r -p > crash.bin
-zero run-elf --elf scan.elf --stdin crash.bin --source scan.hex
+zero run-elf --unverified --elf scan.elf --stdin crash.bin --source scan.hex
 ```
+
+`scan.elf` is the image the fuzzer read, with no project beside it, so the replay skips
+verification with `--unverified`, the same way `fuzz --elf` does.
 
 ## 4. The report
 

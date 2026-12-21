@@ -22,8 +22,13 @@ zero pack --file examples/ocean/src/x86_64/ocean.hex --out ocean --executable
 Run the dry-run under `zero run-elf` (default 16 MiB RSS limit):
 
 ```sh
-zero run-elf --elf ./ocean --source examples/ocean/src/x86_64/ocean.hex --stdin-hex 20000000200000000000000001000000
+zero run-elf --unverified --elf ./ocean --source examples/ocean/src/x86_64/ocean.hex --stdin-hex 20000000200000000000000001000000
 ```
+
+`zero run-elf` verifies an image against a project before it runs it. This image is packed from
+`src/x86_64/ocean.hex`, which is an image and not a project with ranges and a receipt, so there is
+nothing to verify it against. The run passes `--unverified` for that reason, and its report carries
+`"verified": false`.
 
 Run the test:
 

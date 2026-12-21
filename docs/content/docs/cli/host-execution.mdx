@@ -167,11 +167,20 @@ refuses images needing relocation (`elf-dynamic-base` for `ET_DYN`, `elf-interpr
 absent), supporting both `ET_EXEC` and static PIE `ET_DYN` images. An unreadable file is refused as
 `elf-unreadable` with status 2.
 
+Before the guest starts, the image is verified with the verification `zero verify-elf` performs:
+the same ranges, catalog pins, target, and layout, and the same report. The project is
+`--project <dir>` when given, and otherwise the directory holding the image, when that directory
+has a `project.json`. An image the verifier refuses is printed as that report, with status 1, and
+nothing runs. A run with no project to verify against is refused as `no-project` with status 2,
+naming `--project` and `--unverified`.
+
 ### `run-elf` flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--elf <path>` | required | The image, a static ELF64 file (`EM_X86_64` `ET_EXEC`, or `EM_AARCH64` `ET_EXEC` / static PIE `ET_DYN` in the emulator) |
+| `--project <dir>` | the image's directory | The project the image is verified against |
+| `--unverified` | off | Runs an image without verifying it, for lab work, and the report says so |
 | `--argv <value>` | none | One guest argument. Repeat the flag for each one, `argv[0]` is always `image` |
 | `--stdin <path>`, `--stdin-hex <hex>` | empty | The input, on descriptor zero |
 | `--fixture-dir <dir>` | none | The one directory the guest may read, read-only. `fixture.path` in the report names the path to open |
@@ -205,9 +214,9 @@ the image issues only those calls.
 The report is the leaf report with the whole-program fields filled in. `mode` is `elf`. `entry` is
 the address the guest was entered at. `argv` is the vector it was given. `syscalls.declared` is the
 set it could issue. `fixture` names the directory and whether it was mounted, and `regions` lists
-the segments, with the file offset each one came from. Because `run-elf` executes without calling
-`verify-elf` first, `verified` is `false`: use `zero verify-elf` or `zero verify` to verify an image
-statically.
+the segments, with the file offset each one came from. `verified` is true when the verifier
+accepted the image in that call. It is false only under `--unverified`, which runs an image the
+verifier would refuse, for lab work.
 
 A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
 `rsp` while the guest was stopped.

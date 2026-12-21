@@ -396,13 +396,13 @@ test("run-elf prints one JSON verdict, exits 1 on a fault, and names the source 
   const sourcePath: string = join(scratch, "null.hex");
   writeFileSync(sourcePath, hexLines.join("\n") + "\n");
 
-  const faulted = runCli(["run-elf", "--elf", elfPath, "--json"]);
+  const faulted = runCli(["run-elf", "--unverified", "--elf", elfPath, "--json"]);
   assert.equal(faulted.status, 1);
   const verdict = JSON.parse(faulted.stdout) as Record<string, unknown>;
   assert.equal(verdict.outcome, "fault");
   assert.equal(verdict.faultClass, "null-near-deref");
 
-  const sourced = runCli(["run-elf", "--elf", elfPath, "--source", sourcePath, "--json"]);
+  const sourced = runCli(["run-elf", "--unverified", "--elf", elfPath, "--source", sourcePath, "--json"]);
   assert.equal(sourced.status, 1);
   const named = JSON.parse(sourced.stdout) as {
     source: { file: string; line: number; label: string | null; offset: number; authorComment: string; contextLines: { line: number; text: string }[] };
@@ -425,6 +425,69 @@ test("run-elf refuses an image it cannot read", () => {
 
   const usage = runCli(["run-elf", "--json"]);
   assert.equal(usage.status, 2);
+});
+
+test("run-elf verifies the image against its project, and runs neither a refused image nor one with no project", () => {
+  const dir: string = join(scratch, "verified-project");
+  const created = runCli(["new", dir, "--json"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const spec = JSON.parse(created.stdout) as { range_offset: number };
+  const appPath: string = join(dir, "app");
+
+  /* The project image beside its project.json is verified without a flag, and the report
+   * says so. */
+  const verified = runCli(["run-elf", "--elf", appPath, "--stdin-hex", "6162", "--json"]);
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  const verifiedReport = JSON.parse(verified.stdout) as { verified: boolean; stdout: string };
+  assert.equal(verifiedReport.verified, true);
+  assert.equal(Buffer.from(verifiedReport.stdout, "hex").toString("utf8"), "2\n");
+
+  /* --project names the project for an image that sits somewhere else. */
+  const elsewhere: string = elfFile("verified-copy.bin", readFileSync(appPath));
+  const named = runCli(["run-elf", "--elf", elsewhere, "--project", dir, "--stdin-hex", "61", "--json"]);
+  assert.equal(named.status, 0, named.stdout + named.stderr);
+  assert.equal((JSON.parse(named.stdout) as { verified: boolean }).verified, true);
+
+  /* Two bytes of `ud2` replace the start of the leaf, which the verifier refuses as inline
+   * data. The refusal is the one `verify-elf` prints for the same image, and nothing runs. */
+  const damaged: Uint8Array = new Uint8Array(readFileSync(appPath));
+  damaged[spec.range_offset] = 0x0f;
+  damaged[spec.range_offset + 1] = 0x0b;
+  writeFileSync(appPath, damaged);
+
+  const staticVerdict = runCli(["verify-elf", "--elf", appPath, "--project", dir, "--json"]);
+  assert.equal(staticVerdict.status, 1);
+  const refused = runCli(["run-elf", "--elf", appPath, "--json"]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stderr, "");
+  assert.deepEqual(JSON.parse(refused.stdout), JSON.parse(staticVerdict.stdout));
+
+  /* --unverified is the lab escape: the same image runs, and the report says it was
+   * never verified. The leaf traps, so the run ends in a fault rather than an exit. */
+  const skipped = runCli(["run-elf", "--unverified", "--elf", appPath, "--json"]);
+  assert.equal(skipped.status, 1);
+  const skippedReport = JSON.parse(skipped.stdout) as { verified: boolean; outcome: string; signalName: string };
+  assert.equal(skippedReport.verified, false);
+  assert.equal(skippedReport.outcome, "fault");
+  assert.equal(skippedReport.signalName, "SIGILL");
+
+  /* A hand-written image with no project at all cannot be verified, so it is refused
+   * before it runs, and the refusal names both ways forward. */
+  const bare: string = elfFile("bare.elf", elfImage({ codeHex: EXIT_42 }));
+  const noProject = runCli(["run-elf", "--elf", bare, "--json"]);
+  assert.equal(noProject.status, 2);
+  assert.equal(noProject.stdout, "");
+  const noProjectReply = JSON.parse(noProject.stderr) as { ok: boolean; error: string; detail: string };
+  assert.equal(noProjectReply.ok, false);
+  assert.equal(noProjectReply.error, "no-project");
+  assert.match(noProjectReply.detail, /--project/);
+  assert.match(noProjectReply.detail, /--unverified/);
+
+  const bareRun = runCli(["run-elf", "--unverified", "--elf", bare, "--json"]);
+  assert.equal(bareRun.status, 0, bareRun.stdout + bareRun.stderr);
+  const bareReport = JSON.parse(bareRun.stdout) as { exit: number; verified: boolean };
+  assert.equal(bareReport.exit, 42);
+  assert.equal(bareReport.verified, false);
 });
 
 test("the whole-program path reads no leaf decoder", () => {

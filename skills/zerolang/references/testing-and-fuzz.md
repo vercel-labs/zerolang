@@ -28,6 +28,10 @@ zero trace-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-he
 # Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
 zero run-elf --elf prog.elf --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
 
+# The image is verified against its project first: --project dir, or the project.json beside it.
+# --unverified runs an image with no project, for lab work, and the report says verified: false.
+zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
+
 # Profiling (native perf script or built-in wasm interpreter)
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
 zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40

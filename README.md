@@ -212,9 +212,11 @@ PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
   address, image offset, and mapped source line.
 - `zero run-elf` runs a static ELF64 executable (`x86_64` via `guest-exec`, `aarch64` via native
   `guest-exec` or the built-in emulator) with `--argv`, read-only `--fixture-dir`, read-write
-  `--output-dir`, and `--allow-syscalls`. `run-elf` does not invoke static verification on its own,
-  so its report carries `"verified": false`. Verify an image statically with `zero verify-elf` or
-  `zero verify`.
+  `--output-dir`, and `--allow-syscalls`. It verifies the image first, with the same verifier and
+  the same project `zero verify-elf` reads, and an image it refuses never runs. `--project DIR`
+  names the project. Without it, the directory holding the image is used when it has
+  `project.json`. `--unverified` skips verification, and the report then carries
+  `"verified": false`.
 - `zero fuzz` runs a native ELF (`--elf`), a project (`--project`), or a WebAssembly module
   (`--wasm`) on deterministic seeded inputs, shrinks each fault to the shortest crashing input, and
   maps faulting instructions to `--source`.

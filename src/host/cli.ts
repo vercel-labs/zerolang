@@ -1,12 +1,14 @@
 /**
- * `run-leaf` and `trace-leaf`: the host side of the evaluator's command line.
+ * `run-leaf`, `trace-leaf`, and `run-elf`: the host side of the evaluator's command line.
  *
- * Both take program bytes, feed the input, and print one JSON verdict. `trace-leaf` also
+ * Each takes program bytes, feeds the input, and prints one JSON verdict. `trace-leaf` also
  * prints the instruction trace, and, when given a prediction file, the first place the
  * prediction and the machine disagree.
  *
  * Bytes run only after the verifier accepts them. A leaf the verifier rejects is refused
  * before it reaches the host, because isolation is the second boundary and not the first.
+ * A whole image is verified first against the project that describes it, by the same
+ * verifier `zero verify-elf` runs, and an image it refuses never reaches the host.
  * `--unverified` is the explicit escape for lab work on rejected bytes, and every report
  * says whether verification happened.
  *
@@ -15,7 +17,8 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
@@ -51,6 +54,7 @@ import {
   type ByteSourceMap,
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
+import { verifyElfAgainstProject, type ElfProjectVerdict } from "../verify/elf-project.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import {
   ARM64_TRACE_REGISTERS,
@@ -549,7 +553,7 @@ type ElfOutput = {
 };
 
 const ELF_USAGE: readonly string[] = [
-  "  run-elf --elf FILE [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
+  "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
   "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
@@ -557,6 +561,10 @@ const ELF_USAGE: readonly string[] = [
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
+  "  The image is verified against its project first, and an image the verifier refuses",
+  "  never runs. --project names the project. Without it, the directory the image is in",
+  "  is used when it holds project.json. --unverified skips verification for lab work and",
+  "  says so in the report.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
   "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
@@ -565,6 +573,8 @@ const ELF_USAGE: readonly string[] = [
 
 export type ElfOptions = {
   elf: Uint8Array | null;
+  /** The path the image was read from, so the project beside it can be found. */
+  elfPath: string;
   argv: string[];
   stdin: Uint8Array;
   fixtureDir: string | null;
@@ -576,6 +586,10 @@ export type ElfOptions = {
   stackBytes: number;
   timings: boolean;
   requireNamespaces: boolean;
+  /** The project the image is verified against, or null to use the one beside the image. */
+  projectDir: string | null;
+  /** True when the caller skips verification, which the report then says. */
+  unverified: boolean;
   /** The hex source whose lines name the image's bytes, or null. */
   sourcePath: string | null;
   /** Image offsets to stop at before the instruction runs. */
@@ -593,6 +607,7 @@ export type ElfOptionsReply = {
 export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
   const options: ElfOptions = {
     elf: null,
+    elfPath: "",
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
@@ -610,6 +625,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     stackBytes: ELF_DEFAULT_STACK,
     timings: false,
     requireNamespaces: true,
+    projectDir: null,
+    unverified: false,
     sourcePath: null,
     breakOffsets: [],
     watchpoints: [],
@@ -619,6 +636,10 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     if (flag === "--json") continue;
     if (flag === "--timings") {
       options.timings = true;
+      continue;
+    }
+    if (flag === "--unverified") {
+      options.unverified = true;
       continue;
     }
     if (flag === "--allow-no-namespaces") {
@@ -631,6 +652,9 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "elf-unreadable", detail: value };
       options.elf = bytes;
+      options.elfPath = value;
+    } else if (flag === "--project") {
+      options.projectDir = value;
     } else if (flag === "--argv") {
       options.argv.push(value);
     } else if (flag === "--stdin") {
@@ -676,6 +700,17 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
   return { options, error: "", detail: "" };
 }
 
+/**
+ * The project an image belongs to: the directory holding it, when that directory has a
+ * project file. A project image sits beside the project that describes it (`proj/app` next
+ * to `proj/project.json`), so a run of it is verified without a flag. Null when there is
+ * no project there.
+ */
+function projectBeside(path: string): string | null {
+  const dir: string = dirname(path);
+  return existsSync(join(dir, "project.json")) ? dir : null;
+}
+
 function runElfCommand(args: readonly string[]): number {
   const parsed: ElfOptionsReply = parseElfArgs(args);
   if (parsed.options === null) {
@@ -683,6 +718,41 @@ function runElfCommand(args: readonly string[]): number {
     return EXIT_USAGE;
   }
   const options: ElfOptions = parsed.options;
+  let verified: boolean = false;
+  if (!options.unverified) {
+    const projectDir: string | null = options.projectDir === null ? projectBeside(options.elfPath) : options.projectDir;
+    if (projectDir === null) {
+      process.stderr.write(
+        JSON.stringify({
+          ok: false,
+          error: "no-project",
+          detail:
+            "run-elf verifies the image against its project first, and no project is beside " +
+            options.elfPath +
+            ". Pass --project <dir>, or --unverified to run an image with no project.",
+          usage: ELF_USAGE,
+        }) + "\n",
+      );
+      return EXIT_USAGE;
+    }
+    /* The same verification `zero verify-elf` runs, with the same layout and the same
+     * project, so its refusal is the refusal an author would see from that command. */
+    const image: number[] = Array.from(options.elf as Uint8Array);
+    const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir);
+    if (verdict.status === "usage") {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: verdict.message, usage: ELF_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    if (verdict.status === "refused") {
+      process.stdout.write(JSON.stringify(verdict.report, null, 2) + "\n");
+      return EXIT_FAIL;
+    }
+    if (verdict.status === "project") {
+      process.stdout.write(JSON.stringify({ ok: false, code: verdict.code, message: verdict.message }, null, 2) + "\n");
+      return EXIT_FAIL;
+    }
+    verified = true;
+  }
   const reply = runElf({
     elf: options.elf as Uint8Array,
     argv: options.argv,
@@ -744,8 +814,8 @@ function runElfCommand(args: readonly string[]): number {
     hwSlots: run.hwSlots,
     hwHits: hitsWithSource(run.hwHits, options.sourcePath),
     hwHitsTruncated: run.hwHitsTruncated,
-    /* There is no whole-program verifier yet, and the report says what ran. */
-    verified: false,
+    /* Whether the verifier accepted the image before it ran. False under --unverified. */
+    verified,
     wallUs: options.timings ? run.wallUs : 0,
     source,
   };

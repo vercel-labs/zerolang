@@ -100,7 +100,7 @@ test("parseElfArgs and elfArguments wire --output-dir and >1 MiB --stdout-cap", 
   writeFileSync(elfPath, elfWithBss([0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05], 4096));
 
   const parsed = parseElfArgs([
-    "run-elf", "--elf", elfPath, "--output-dir", outDir, "--stdout-cap", "8388608",
+    "run-elf", "--unverified", "--elf", elfPath, "--output-dir", outDir, "--stdout-cap", "8388608",
   ]);
   assert.equal(parsed.error, "");
   assert.notEqual(parsed.options, null);
@@ -131,7 +131,7 @@ test("parseElfArgs and elfArguments wire --output-dir and >1 MiB --stdout-cap", 
   assert.equal(argv[capIdx + 1], "8388608");
 
   // Missing value for --output-dir -> usage error.
-  const bad = parseElfArgs(["run-elf", "--elf", elfPath, "--output-dir"]);
+  const bad = parseElfArgs(["run-elf", "--unverified", "--elf", elfPath, "--output-dir"]);
   assert.equal(bad.options, null);
   assert.equal(bad.error, "usage");
 });
@@ -152,7 +152,7 @@ test("elfRssProblem and run-elf report an explicit rss-limit-exceeded error nami
   assert.equal(ok, null);
 
   // CLI path refuses before spawning guest-exec, reporting rss-limit-exceeded on stderr (exit 1).
-  const res = runCli(["run-elf", "--elf", elfPath, "--rss-bytes", "4194304"]);
+  const res = runCli(["run-elf", "--unverified", "--elf", elfPath, "--rss-bytes", "4194304"]);
   assert.equal(res.status, 1, res.stdout + res.stderr);
   const err = JSON.parse(res.stderr) as { ok: boolean; error: string; detail: string };
   assert.equal(err.ok, false);

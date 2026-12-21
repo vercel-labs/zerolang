@@ -22,7 +22,7 @@ block below was captured verbatim from that binary on Linux `x86_64`.
 | <Num>4</Num> | Countdown to zero (`leaf_sum_from_end`) | <Num>24</Num> | <Num>9</Num> | `run-leaf` | `leaf-v1` |
 | <Num>5</Num> | Direct call to `core/find_byte@0.0.0` | <Num>13</Num> | <Num>5</Num> | `verify-leaf --calls` | `leaf-v1` + `--calls` |
 | <Num>6</Num> | Trace prediction diff | <Num>25</Num> | <Num>10</Num> | `trace-leaf --predict` | `leaf-v1` |
-| <Num>7</Num> | Whole-program ELF64 (`xor.elf`, 8,256 B) | <Num>69</Num> | <Num>22</Num> | `run-elf` | `verified: false` |
+| <Num>7</Num> | Whole-program ELF64 (`xor.elf`, 8,256 B) | <Num>69</Num> | <Num>22</Num> | `run-elf --unverified` | `verified: false` |
 | <Num>8</Num> | Crash triage (`oob.hex`) | <Num>5</Num> | <Num>2</Num> | `run-leaf --unverified` | `verified: false` |
 | <Num>9</Num> | Profile samples and hardware debug slots | <Num>25</Num> | <Num>10</Num> | `profile`, `--break-offset` | `leaf-v1` / `run-elf` |
 
@@ -255,7 +255,9 @@ exit status to `1`.
 ## Whole-program ELF64 run
 
 `run-elf` executes a complete static ELF64 binary. Every `PT_LOAD` segment is mapped at the virtual
-address declared in its program header, with zero translation and zero relocation.
+address declared in its program header, with zero translation and zero relocation. Before the guest
+starts, the image is verified against its project. `xor.elf` is a hand-written image with no
+project, so this walkthrough runs it with `--unverified` and the report says it was not verified.
 
 The binary `xor.elf` is 8,256 bytes: a 64-byte ELF header and three 56-byte program headers in a
 header page mapped `rx` at `0x400000`, a code page mapped `rx` at `0x401000`, and a writable data
@@ -265,7 +267,7 @@ single result byte at `0x402010`, writes that byte to file descriptor 1, and exi
 
 <Figure
   id="fig-elf-regions"
-  caption="Figure 1: Five virtual address regions reported by zero run-elf for xor.elf (8,256 bytes). Code executes directly from 0x401000 with verified set to false."
+  caption="Figure 1: Five virtual address regions reported by zero run-elf for xor.elf (8,256 bytes). Code executes directly from 0x401000 with verified set to false, because the image has no project to verify it against."
 >
   <svg
     className="h-auto w-full max-w-[760px]"
@@ -333,7 +335,7 @@ single result byte at `0x402010`, writes that byte to file descriptor 1, and exi
 1043: 0f 05          ; syscall (exit_group)
 ```
 
-`zero run-elf --elf xor.elf --stdin-hex <input>` reports `stdout` as lowercase hex bytes:
+`zero run-elf --unverified --elf xor.elf --stdin-hex <input>` reports `stdout` as lowercase hex bytes:
 
 | Case | `stdin_hex` | `stdout` | `exit` |
 | --- | --- | --- | --- |
@@ -342,8 +344,9 @@ single result byte at `0x402010`, writes that byte to file descriptor 1, and exi
 | `zerolang` | `7a65726f6c616e67` | `06` | <Num>0</Num> |
 | `empty` | `""` | `00` | <Num>0</Num> |
 
-The report records the execution mode, entry address, and mapped regions, and sets `verified` to
-`false` because no whole-program verifier exists:
+The report records the execution mode, entry address, and mapped regions. It sets `verified` to
+`false` because `--unverified` skipped the verification, which needs a project to check the image
+against:
 
 ```json title="Selected fields from the captured report"
 {
@@ -568,5 +571,5 @@ writes the XOR byte. Because x86-64 data watchpoints trap after the writing inst
 | --- | --- | --- |
 | Standalone leaves | 1, 2, 3, 4, 6, 9 (`sum.hex`) | Verified under `zerolang-leaf-v1` and checked by `test/docs-examples.test.ts` |
 | Direct catalog call | 5 (`leaf_find_nl`) | Verified under `zerolang-leaf-v1` with `--calls calls.json` against `catalog/core/find_byte@0.0.0/contract.json` |
-| Whole-program ELF64 | 7 (`xor.elf`), 9 (`--watch-addr`) | Executed directly with `run-elf` (`verified: false` because `run-elf` does not invoke `verify-elf`). Verify static ELF64 images with `zero verify-elf` or `zero verify` |
+| Whole-program ELF64 | 7 (`xor.elf`), 9 (`--watch-addr`) | Executed with `run-elf --unverified` (`verified: false`), because the hand-written image has no project. A `run-elf` of a project image verifies it with `zero verify-elf`'s verifier before it runs |
 | Fault triage | 8 (`oob.hex`) | Refused by `verify-leaf` (`illegal-memory-access`). Executed only with `--unverified` (`verified: false`) |
