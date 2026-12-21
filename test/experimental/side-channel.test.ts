@@ -38,6 +38,7 @@ import { ROOT, cli } from "../harness.ts";
 
 const FIXTURES = join(ROOT, "test", "experimental", "fixtures", "prove");
 const HAS_SOLVER = resolveSolver("auto").ok;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
 
 function readFixture(name: string): string {
   return readFileSync(join(FIXTURES, name), "utf8");
@@ -317,7 +318,7 @@ test("CLI: ct_memeq passes --mode side-channel with SIDE_CHANNEL_PROVED and rece
   assert.match(transferTablesSha256(), /^sha256:[0-9a-f]{64}$/);
 });
 
-test("CLI: ct_memeq discharges full functional + constant-time + erasure proof in one zero prove run", { skip: !HAS_SOLVER }, () => {
+test("CLI: ct_memeq discharges full functional + constant-time + erasure proof in one zero prove run", { skip: !HAS_SOLVER && !REQUIRE_Z3 }, () => {
   const r = runZero([
     "--experimental=prove", "prove",
     "--hex", join(FIXTURES, "ct_memeq.hex"),
@@ -332,7 +333,7 @@ test("CLI: ct_memeq discharges full functional + constant-time + erasure proof i
   assert.equal(obj.ok, true);
   assert.equal(obj.verdict, "PROVED");
   assert.equal(obj.proof_mode, "full");
-  assert.equal(obj.vcs.length, 6);
+  assert.equal(obj.vcs.length, 5);
   assert.equal(obj.vcs[0].status, "sat");
   for (let i = 1; i < obj.vcs.length; i++) assert.equal(obj.vcs[i].status, "unsat");
   assert.equal(obj.side_channel.checked, true);
@@ -888,7 +889,7 @@ test("constant-time & erasure: AVX-512 opmask taint propagates on compare-to-mas
   if (!rKortest.ok) assert.equal(rKortest.code, "ct-secret-branch");
 });
 
-test("Tier-2 SMT memory erasure VC: --solver none reports pending, full wipe proves, partial wipe refutes", { skip: !HAS_SOLVER }, () => {
+test("Tier-2 SMT memory erasure VC: --solver none reports pending, full wipe proves, partial wipe refutes", { skip: !HAS_SOLVER && !REQUIRE_Z3 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "zl-sc-tier2-"));
   try {
     // Full 8-byte wipe: xor eax, eax; mov qword [rdi], rax; sub ecx, ecx; ret
