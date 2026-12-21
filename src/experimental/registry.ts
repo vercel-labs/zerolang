@@ -75,6 +75,8 @@ export type ExperimentalCommand = {
   summary: string;
   /** Runs the command with the arguments that follow its name. Writes nothing. */
   run: (args: readonly string[]) => ExperimentalResult;
+  /** Optional asynchronous entry point for commands that spawn concurrent child processes. */
+  runAsync?: (args: readonly string[]) => Promise<ExperimentalResult>;
 };
 
 /** One experiment: a name to opt in with, and the commands it adds. */
@@ -329,6 +331,30 @@ export function experimentalRun(
         continue;
       }
       return finishExperimentalResult(candidate.run(rest), feature.name);
+    }
+    if (feature.intercept !== undefined) {
+      const intercepted = feature.intercept(command, rest);
+      if (intercepted !== null) {
+        return finishExperimentalResult(intercepted, feature.name);
+      }
+    }
+  }
+  return { handled: false, status: 0, stdout: "", stderr: "" };
+}
+
+export async function experimentalRunAsync(
+  argv: readonly string[],
+  features: readonly ExperimentalFeature[],
+): Promise<ExperimentalRun> {
+  const command = commandOf(argv);
+  const rest = argv.slice(3);
+  for (const feature of features) {
+    for (const candidate of feature.commands) {
+      if (candidate.name !== command) {
+        continue;
+      }
+      const res = candidate.runAsync !== undefined ? await candidate.runAsync(rest) : candidate.run(rest);
+      return finishExperimentalResult(res, feature.name);
     }
     if (feature.intercept !== undefined) {
       const intercepted = feature.intercept(command, rest);
