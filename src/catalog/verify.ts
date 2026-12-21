@@ -7611,7 +7611,8 @@ export function verifyContractBytes(
     };
   }
 
-  const report: CatalogVerifyReport = {
+  const isVerifyOnly = profileScope(contract.isa_profile) === "verify-only";
+  return {
     ok: true,
     code: "verified",
     message: dirPath === null ? "verified against its contract" : "catalog bundle statically verified against contract",
@@ -7629,10 +7630,7 @@ export function verifyContractBytes(
       oracleName: cross.oracle,
     },
     cases,
+    scope: isVerifyOnly ? "verify-only" : undefined,
+    project_and_prove_supported: isVerifyOnly ? false : undefined,
   };
-  if (profileScope(contract.isa_profile) === "verify-only") {
-    report.scope = "verify-only";
-    report.project_and_prove_supported = false;
-  }
-  return report;
 }

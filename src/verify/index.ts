@@ -181,11 +181,11 @@ export function verifyLeafWithStates(
     intendedLabel: null,
     intendedOffset: null,
     actualTarget: null,
+    scope: profileScope(profile.id) === "verify-only" ? "verify-only" : undefined,
+    project_and_prove_supported: profileScope(profile.id) === "verify-only" ? false : undefined,
+    requiredProfile: undefined,
+    reason: undefined,
   };
-  if (profileScope(profile.id) === "verify-only") {
-    base.scope = "verify-only";
-    base.project_and_prove_supported = false;
-  }
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -209,18 +209,18 @@ export function verifyLeafWithStates(
         };
       }
     }
-    const failResult: VerifyResult = {
-      ...base,
-      code: decoded.code,
-      message: decoded.message,
-      offset: decoded.offset,
-      bytesHex: decoded.bytesHex,
-      violatedInvariant: "decoding",
+    return {
+      ok: false,
+      result: {
+        ...base,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+        bytesHex: decoded.bytesHex,
+        violatedInvariant: "decoding",
+        reason: decoded.reason,
+      },
     };
-    if (decoded.reason !== undefined) {
-      failResult.reason = decoded.reason;
-    }
-    return { ok: false, result: failResult };
   }
 
   // Decoding is separate from the allowlist. The decoder reads every form it knows;
@@ -229,18 +229,18 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      const refuseResult: VerifyResult = {
-        ...base,
-        code: verdict.code,
-        message: verdict.message,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        violatedInvariant: "decoding",
+      return {
+        ok: false,
+        result: {
+          ...base,
+          code: verdict.code,
+          message: verdict.message,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          violatedInvariant: "decoding",
+          requiredProfile: verdict.requiredProfile,
+        },
       };
-      if (verdict.requiredProfile !== undefined) {
-        refuseResult.requiredProfile = verdict.requiredProfile;
-      }
-      return { ok: false, result: refuseResult };
     }
   }
 

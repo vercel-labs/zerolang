@@ -19,6 +19,7 @@ import {
   LEAF_PROFILE,
   SIMD_PROFILE,
 } from "../src/verify/isa-profile.ts";
+import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import {
   deriveX64FormKeyFromDecoded,
   deriveX64FormKeyFromOracle,
@@ -337,17 +338,58 @@ test("side-channel DOITM fix refuses secret popcnt/bextr/bzhi and allows public 
     assert.equal(publicDoitm.ok, true, `${op.name} on public under doitm must pass: ${publicDoitm.ok ? "" : publicDoitm.message}`);
   }
 
-  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. bswap / vpgatherdd)
-  const bswapForm = {
-    opName: "bswap",
-    opClass: "bswap",
-    dstReg: "rax",
-    srcReg: "rax",
-    readsRegs: ["rax"],
-    writesRegs: ["rax"],
-    memAccess: [],
-  };
-  assert.equal(deriveX64FormKeyFromDecoded(bswapForm), "base:bswap:reg");
-  assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, false);
-  assert.equal(isX64FormCtEligible(bswapForm), false);
+  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. bswap)
+  const bswapDec = decodeLeaf(hexBytes("48 0f c8 c3"));
+  assert.equal(bswapDec.ok, true);
+  if (bswapDec.ok) {
+    const bswapForm = bswapDec.insns[0]!;
+    assert.equal(deriveX64FormKeyFromDecoded(bswapForm), "base:bswap:reg");
+    assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, false);
+    assert.equal(isX64FormCtEligible(bswapForm), false);
+  }
+});
+
+test("formKey normalizes AArch64 bti variants, NEON lane operands, and x86-64 pushfq/popfq cleanly", () => {
+  // AArch64 `bti c`, `bti j`, `bti jc` + `ret` must decode, cross-check, and verify in both profiles.
+  const btiCases: { name: string; hex: string }[] = [
+    { name: "bti c", hex: "5f 24 03 d5 c0 03 5f d6" },
+    { name: "bti j", hex: "9f 24 03 d5 c0 03 5f d6" },
+    { name: "bti jc", hex: "df 24 03 d5 c0 03 5f d6" },
+  ];
+  for (const c of btiCases) {
+    const bytes = hexBytes(c.hex);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, c.name);
+    if (!dec.ok) continue;
+    assert.equal(dec.insns[0]!.formKey, "base:bti:none", c.name);
+    assert.equal(crossCheckArm64(bytes, dec.insns).ok, true, `${c.name}: crossCheckArm64`);
+    assert.equal(verifyLeaf(bytes, LEAF_ARM64_PROFILE).ok, true, `${c.name}: leaf-arm64`);
+    assert.equal(verifyLeaf(bytes, NEON_ARM64_PROFILE).ok, true, `${c.name}: neon-arm64`);
+  }
+
+  // AArch64 NEON lane extract `umov w0, v0.b[0]; ret` (00 3c 01 0e c0 03 5f d6) must classify as reg, not mem.
+  const umovBytes = hexBytes("00 3c 01 0e c0 03 5f d6");
+  const umovDec = decodeArm64Leaf(umovBytes);
+  assert.equal(umovDec.ok, true);
+  if (umovDec.ok) {
+    assert.equal(umovDec.insns[0]!.formKey, "neon:umov:reg");
+    const cc = crossCheckArm64(umovBytes, umovDec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+    const ver = verifyLeaf(umovBytes, NEON_ARM64_PROFILE);
+    assert.equal(ver.ok, true, `${ver.code}: ${ver.message}`);
+  }
+
+  // x86-64 `pushfq` (9c) and `popfq` (9d) must agree across primary and oracle formKeys (no decoder-disagreement).
+  for (const [name, hex, expectedKey] of [
+    ["pushfq", "9c c3", "base:pushf:none"],
+    ["popfq", "9d c3", "base:popf:none"],
+  ] as const) {
+    const bytes = hexBytes(hex);
+    const dec = decodeLeaf(bytes);
+    assert.equal(dec.ok, true, name);
+    if (!dec.ok) continue;
+    assert.equal(dec.insns[0]!.formKey, expectedKey, name);
+    const cc = crossCheck(bytes, dec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : `${name}: ${cc.message}`);
+  }
 });
