@@ -2196,6 +2196,16 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const di = decoded.insns[i] as (typeof decoded.insns)[number];
+    if (di.addr32 === true) {
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: `${di.opName} with a 32-bit address-size override at 0x${di.offset.toString(16)} is not supported`,
+      };
+    }
+  }
   const liftedRes = liftAndCheckX64(decoded.insns);
   if (!liftedRes.ok) {
     return {

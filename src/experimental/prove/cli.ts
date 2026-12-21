@@ -16,6 +16,7 @@ import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
+import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
@@ -878,6 +879,23 @@ function prepareProve(args: readonly string[]): PreparedProve {
       }
       for (let i = 0; i < decCheck.insns.length; i++) {
         const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        const commonRefusal = commonProfileRefusal(di, "smt-only");
+        if (commonRefusal !== null && commonRefusal.ok === false) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: commonRefusal.code,
+                profile: "smt-only",
+                offset: di.offset,
+                message: commonRefusal.message,
+              }),
+            ),
+          );
+        }
         if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
           return donePrep(
             jsonOut(

@@ -768,8 +768,15 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
               const srcVal = srcIdx >= 0 ? (state.regs[srcIdx] as RegVal) : topVal();
               const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
               const srcNz = effectiveNonZeroWidth(srcVal);
-              const out = srcNz !== undefined && srcNz <= w ? intVal(0, w - 1, null, null) : topVal();
-              writeReg(next, reg, insn.dstSubReg, out, arch);
+              if (srcNz !== undefined && srcNz <= w) {
+                writeReg(next, reg, insn.dstSubReg, intVal(0, w - 1, null, null), arch);
+              } else {
+                // When the source may be zero, AMD preserves the destination (including upper
+                // 32 bits) and Intel leaves it undefined, so 32-bit bsf/bsr must not claim
+                // zero-extension through low-32 write handling.
+                next.regs[idx] = topVal();
+                markWritten(next, idx);
+              }
             } else {
               next.regs[idx] = topVal();
               markWritten(next, idx);
