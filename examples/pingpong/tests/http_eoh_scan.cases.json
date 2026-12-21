@@ -1,0 +1,63 @@
+{
+  "cases": [
+    {
+      "name": "empty_buffer_preserves_state",
+      "inputs": { "buf_hex": "", "len": 0, "state": 2 },
+      "expected": { "next_state": 2 }
+    },
+    {
+      "name": "complete_http11_request",
+      "inputs": {
+        "buf_hex": "474554202f20485454502f312e310d0a486f73743a203132372e302e302e310d0a0d0a",
+        "len": 35,
+        "state": 0
+      },
+      "expected": { "next_state": 4 }
+    },
+    {
+      "name": "partial_header_ends_at_crlf_cr",
+      "inputs": {
+        "buf_hex": "474554202f20485454502f312e310d0a0d",
+        "len": 17,
+        "state": 0
+      },
+      "expected": { "next_state": 3 }
+    },
+    {
+      "name": "split_packet_final_lf_completes",
+      "inputs": {
+        "buf_hex": "0a",
+        "len": 1,
+        "state": 3
+      },
+      "expected": { "next_state": 4 }
+    },
+    {
+      "name": "double_cr_before_crlf_crlf",
+      "inputs": {
+        "buf_hex": "0d0d0a0d0a",
+        "len": 5,
+        "state": 0
+      },
+      "expected": { "next_state": 4 }
+    },
+    {
+      "name": "false_start_crlf_cr_cr_lf_crlf",
+      "inputs": {
+        "buf_hex": "0d0a0d0d0a0d0a",
+        "len": 7,
+        "state": 0
+      },
+      "expected": { "next_state": 4 }
+    },
+    {
+      "name": "done_state_is_absorbing",
+      "inputs": {
+        "buf_hex": "616263",
+        "len": 3,
+        "state": 4
+      },
+      "expected": { "next_state": 4 }
+    }
+  ]
+}

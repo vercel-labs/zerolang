@@ -872,6 +872,7 @@ function verifyElfCommand(args: readonly string[]): number {
     cet,
     btiPac,
     indirectTargets,
+    allowedSyscalls: loaded.project.file.allowed_syscalls,
   });
   if (result.ok === false) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");

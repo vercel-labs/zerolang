@@ -2073,6 +2073,7 @@ function writeCommand(args: Args): number {
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
     memory_subregions: project.file.memory_subregions,
+    allowed_syscalls: project.file.allowed_syscalls,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -2661,6 +2662,7 @@ function rollbackCommand(args: Args): number {
     ranges: restoredRanges,
     catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
     memory_subregions: project.file.memory_subregions,
+    allowed_syscalls: project.file.allowed_syscalls,
   };
   const previousText = readProjectText(project.dir);
   const previousIntent = readProjectFileText(project.dir, ["intent.md"]);
@@ -2795,6 +2797,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
     memory_subregions: project.file.memory_subregions,
+    allowed_syscalls: project.file.allowed_syscalls,
   };
   const nextProject: Project = {
     dir: project.dir,

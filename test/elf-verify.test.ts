@@ -35,7 +35,8 @@ import {
   type ElfVerifyResult,
   type SyscallSpan,
 } from "../src/verify/elf.ts";
-import { syscallPolicy } from "../src/verify/syscalls.ts";
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { deriveAllowedSyscalls, syscallPolicy } from "../src/verify/syscalls.ts";
 
 /*
  * The v1 envelope, written out independently of the verifier's own constant so a wrong
@@ -326,11 +327,16 @@ const CATALOG: CatalogRange[] = [
 
 function verify(
   bytes: readonly number[],
-  options: { ranges?: readonly AuthoredRange[]; catalog?: readonly CatalogRange[] } = {},
+  options: {
+    ranges?: readonly AuthoredRange[];
+    catalog?: readonly CatalogRange[];
+    allowedSyscalls?: readonly string[];
+  } = {},
 ): ElfVerifyResult {
   return verifyElf(bytes, {
     ranges: options.ranges ?? RANGES,
     catalog: options.catalog ?? CATALOG,
+    allowedSyscalls: options.allowedSyscalls,
   });
 }
 
@@ -1487,4 +1493,251 @@ test("linux-aarch64 static PIE projects pin ARM64_PIE_ENVELOPE_SHA256 and refuse
   const rBadSvc = runCli(["verify-elf", "--elf", badSvcFile, "--project", dir]);
   assert.equal(rBadSvc.status, 1);
   assert.equal((JSON.parse(rBadSvc.stdout) as ElfVerifyResult).code, "elf-syscall");
+});
+
+/* ---- per-project allowed_syscalls allowlist ----------------------------- */
+
+test("verify-elf accepts authored x86-64 syscalls whose constant numbers match project allowed_syscalls", () => {
+  // Hand-authored x86-64 sequence:
+  //   31 c0              xor eax, eax          ; read (0)
+  //   31 ff              xor edi, edi
+  //   0f 05              syscall               ; offset +4
+  //   b8 29 00 00 00     mov eax, 41           ; socket (41)
+  //   bf 02 00 00 00     mov edi, 2
+  //   0f 05              syscall               ; offset +16
+  //   b8 e7 00 00 00     mov eax, 231          ; exit_group (231)
+  //   31 ff              xor edi, edi
+  //   0f 05              syscall               ; offset +25
+  //   c3                 ret                   ; offset +27 (total 28 bytes)
+  const leafHex =
+    "31c0" +
+    "31ff" +
+    "0f05" +
+    "b829000000" +
+    "bf02000000" +
+    "0f05" +
+    "b8e7000000" +
+    "31ff" +
+    "0f05" +
+    "c3";
+  const img = image({ codeHex: codeHex({ leafHex }) });
+  const allowed = ["read", "socket", "exit_group"];
+  const leafRanges: AuthoredRange[] = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: leafHex.length / 2,
+      allowed_edges: [],
+    },
+  ];
+
+  // Direct API check.
+  const ok = verify(bytesOf(img), { ranges: leafRanges, allowedSyscalls: allowed });
+  assert.equal(ok.ok, true, ok.message);
+  assert.equal(ok.code, "verified");
+  const authoredSites = ok.syscalls.filter((s) => s.span_kind === "authored");
+  assert.equal(authoredSites.length, 3);
+  assert.equal(authoredSites[0]?.allowed, true);
+  assert.equal(authoredSites[0]?.syscall_number, 0);
+  assert.equal(authoredSites[0]?.syscall_name, "read");
+  assert.equal(authoredSites[1]?.allowed, true);
+  assert.equal(authoredSites[1]?.syscall_number, 41);
+  assert.equal(authoredSites[1]?.syscall_name, "socket");
+  assert.equal(authoredSites[2]?.allowed, true);
+  assert.equal(authoredSites[2]?.syscall_number, 231);
+  assert.equal(authoredSites[2]?.syscall_name, "exit_group");
+  const derived = deriveAllowedSyscalls(ok.syscalls);
+  assert.ok(derived.includes("read"));
+  assert.ok(derived.includes("socket"));
+  assert.ok(derived.includes("exit_group"));
+
+  // CLI check through project.json allowed_syscalls.
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), img);
+  const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+    allowed_syscalls?: string[];
+  };
+  (proj.ranges[0] as { used_length: number }).used_length = leafHex.length / 2;
+  proj.allowed_syscalls = allowed;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+  const cliOk = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliOk.status, 0, cliOk.stdout + cliOk.stderr);
+  const report = JSON.parse(cliOk.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.syscalls.filter((s) => s.span_kind === "authored" && s.allowed).length, 3);
+
+  // Without allowed_syscalls in project.json, the exact same image is still refused.
+  delete proj.allowed_syscalls;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+  const cliDefault = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliDefault.status, 1);
+  assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
+});
+
+test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {
+  const allowed = ["read", "write", "exit_group"];
+  const verifyLeafHex = (leafHex: string): ElfVerifyResult =>
+    verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: leafHex.length / 2,
+          allowed_edges: [],
+        },
+      ],
+      allowedSyscalls: allowed,
+    });
+
+  // 1. Undeclared constant syscall (execve = 59 = 0x3b).
+  const undeclared = verifyLeafHex("b83b0000000f05c3");
+  assert.equal(undeclared.ok, false);
+  assert.equal(undeclared.code, "elf-syscall");
+  assert.match(undeclared.message, /execve/);
+
+  // 2. Dynamic syscall number loaded from register (mov eax, edi; syscall; ret).
+  const dynamicReg = verifyLeafHex("89f80f05c3");
+  assert.equal(dynamicReg.ok, false);
+  assert.equal(dynamicReg.code, "elf-syscall");
+  assert.match(dynamicReg.message, /unproved syscall number/);
+
+  // 3. Arithmetic modification destroys constant proof (mov eax, 1; add eax, edi; syscall; ret).
+  const computed = verifyLeafHex("b80100000001f80f05c3");
+  assert.equal(computed.ok, false);
+  assert.equal(computed.code, "elf-syscall");
+
+  // 4. Partial 8-bit / 16-bit write to al / ax leaves upper bits of rax unknown.
+  const partialAl = verifyLeafHex("b0010f05c3");
+  assert.equal(partialAl.ok, false);
+  assert.equal(partialAl.code, "elf-syscall");
+
+  const partialAx = verifyLeafHex("66b801000f05c3");
+  assert.equal(partialAx.ok, false);
+  assert.equal(partialAx.code, "elf-syscall");
+
+  // 5. Branch target landing directly on syscall bypasses mov eax, 231 (eb 05 b8 e7 00 00 00 0f 05 c3).
+  const branchBypass = verifyLeafHex("eb05b8e70000000f05c3");
+  assert.equal(branchBypass.ok, false);
+  assert.equal(branchBypass.code, "elf-syscall");
+
+  // 6. Call clobbers rax before syscall (b8 e7 00 00 00 e8 03 00 00 00 0f 05 c3 c3).
+  const callClobber = verifyLeafHex("b8e7000000e8030000000f05c3c3");
+  assert.equal(callClobber.ok, false);
+  assert.equal(callClobber.code, "elf-syscall");
+
+  // 7. Second syscall without reloading rax after first syscall clobbers rax.
+  const doubleSyscall = verifyLeafHex("b8010000000f050f05c3");
+  assert.equal(doubleSyscall.ok, false);
+  assert.equal(doubleSyscall.code, "elf-syscall");
+
+  // 8. Hidden 0f 05 bytes inside an immediate operand (mov eax, 0x0000050f; ret) remain refused.
+  const hiddenImm = verifyLeafHex("b80f050000c3");
+  assert.equal(hiddenImm.ok, false);
+  assert.equal(hiddenImm.code, "elf-syscall");
+  assert.match(hiddenImm.message, /do not start a decoded syscall instruction/);
+
+  // 9. Indirect jump (jmp rax = ff e0) prevents proving constant syscall numbers.
+  const indirectCf = verifyLeafHex("b8010000000f05ffe0");
+  assert.equal(indirectCf.ok, false);
+  assert.equal(indirectCf.code, "elf-syscall");
+  assert.match(indirectCf.message, /indirect control flow/);
+
+  // 10. sysenter bytes (0f 34) are always refused even inside a decodable immediate when allowed_syscalls is set.
+  const sysenterRes = verifyLeafHex("b80f340000c3");
+  assert.equal(sysenterRes.ok, false);
+  assert.equal(sysenterRes.code, "elf-syscall");
+  assert.match(sysenterRes.message, /sysenter/);
+
+  // 11. Unknown syscall name passed directly to verifyElf fails closed.
+  const unknownDirect = verify(bytesOf(image()), { allowedSyscalls: ["not_a_syscall"] });
+  assert.equal(unknownDirect.ok, false);
+  assert.equal(unknownDirect.code, "elf-syscall");
+});
+
+test("project.json allowed_syscalls validation fails closed on malformed or target-mismatched lists", () => {
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), image());
+  const baseProj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+
+  const badCases: { label: string; value: unknown }[] = [
+    { label: "non-array", value: "read" },
+    { label: "non-string item", value: [0] },
+    { label: "unknown syscall", value: ["read", "totally_fake_syscall"] },
+    { label: "duplicate syscall", value: ["read", "read"] },
+  ];
+  for (const bad of badCases) {
+    const next = { ...baseProj, allowed_syscalls: bad.value };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(next, null, 2));
+    const res = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+    assert.equal(res.status, 1, bad.label);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; code: string };
+    assert.equal(parsed.ok, false, bad.label);
+    assert.equal(parsed.code, "project-invalid", bad.label);
+  }
+});
+
+test("syscallPolicy supports constant-number AArch64 allowed_syscalls and fails closed on unproved or undeclared svc #0", () => {
+  // AArch64 little-endian words:
+  //   movz x8, #64  (write)      = 0xd2800808 -> 08 08 80 d2
+  //   svc #0                     = 0xd4000001 -> 01 00 00 d4
+  //   movz x8, #94  (exit_group) = 0xd2800bc8 -> c8 0b 80 d2
+  //   svc #0                     = 0xd4000001 -> 01 00 00 d4
+  //   ret                        = 0xd65f03c0 -> c0 03 5f d6
+  const okSpan: SyscallSpan = {
+    span_id: "main",
+    kind: "authored",
+    file_offset: 0x1000,
+    vaddr: 0x1000,
+    bytes: [
+      0x08, 0x08, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc8, 0x0b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ],
+    audited: false,
+    side_effect_class: null,
+  };
+  const ok = syscallPolicy([okSpan], AARCH64_ARCH, ["write", "exit_group"]);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.sites.length, 2);
+  assert.equal(ok.sites[0]?.syscall_number, 64);
+  assert.equal(ok.sites[0]?.syscall_name, "write");
+  assert.equal(ok.sites[1]?.syscall_number, 94);
+  assert.equal(ok.sites[1]?.syscall_name, "exit_group");
+
+  // Negative 1: undeclared AArch64 syscall (execve = 221: movz x8, #221 = 0xd2801ba8).
+  const undeclaredSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xa8, 0x1b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ],
+  };
+  const badUndeclared = syscallPolicy([undeclaredSpan], AARCH64_ARCH, ["write", "exit_group"]);
+  assert.equal(badUndeclared.ok, false);
+  if (!badUndeclared.ok) {
+    assert.equal(badUndeclared.code, "elf-syscall");
+    assert.match(badUndeclared.message, /execve/);
+  }
+
+  // Negative 2: unproved x8 (mov x8, x0 = 0xaa0003e8; svc #0; ret).
+  const unprovedSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xe8, 0x03, 0x00, 0xaa,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ],
+  };
+  const badUnproved = syscallPolicy([unprovedSpan], AARCH64_ARCH, ["write", "exit_group"]);
+  assert.equal(badUnproved.ok, false);
+  if (!badUnproved.ok) {
+    assert.equal(badUnproved.code, "elf-syscall");
+    assert.match(badUnproved.message, /unproved syscall number/);
+  }
 });

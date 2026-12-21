@@ -1283,7 +1283,13 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     return false;
   }
   if (isAllowedBundleRelPath(path, arch)) return true;
-  if (path === "intent.md" || path === "spec.json" || path === "contract.json" || path === "tests/public.json") {
+  if (
+    path === "intent.md" ||
+    path === "spec.json" ||
+    path === "contract.json" ||
+    path === "project.json" ||
+    path === "tests/public.json"
+  ) {
     return true;
   }
   const parts = path.split("/");

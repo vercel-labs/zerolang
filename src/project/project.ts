@@ -14,6 +14,7 @@ import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
+import { validateAllowedSyscalls } from "../verify/syscalls.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
@@ -63,6 +64,13 @@ export type ProjectFile = {
    * native ELF targets.
    */
   memory_subregions?: WasmMemorySubRegion[];
+  /**
+   * Optional per-project syscall allowlist of canonical Linux syscall names (`["read", "write", ...]`).
+   * Enforced by `zero verify-elf` on native ELF targets: every authored `syscall` / `svc #0`
+   * must carry a statically proved constant syscall number whose name is in this list.
+   * Refused on `wasm32-*` targets.
+   */
+  allowed_syscalls?: string[];
 };
 
 export type Project = {
@@ -511,6 +519,46 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
       return { ok: false, code: "project-invalid", message: checkedSubs.message };
     }
     parsed.memory_subregions = checkedSubs.regions;
+  }
+  if (parsed.allowed_syscalls !== undefined) {
+    if (isWasmTarget(parsed.target)) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "allowed_syscalls is only supported on native ELF targets",
+      };
+    }
+    const strictDoc = parseJson(projectText);
+    if (strictDoc.ok === false) {
+      return { ok: false, code: "project-invalid", message: strictDoc.message };
+    }
+    const rootObj = asObj(strictDoc.value);
+    const rawArr = rootObj !== null ? asArr(objGet(rootObj, "allowed_syscalls")) : null;
+    if (rawArr === null) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "allowed_syscalls must be an array of syscall names",
+      };
+    }
+    const names: string[] = [];
+    for (let i = 0; i < rawArr.length; i++) {
+      const s = asString(rawArr[i] ?? null);
+      if (s === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `allowed_syscalls[${String(i)}] must be a string`,
+        };
+      }
+      names.push(s);
+    }
+    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+    const checked = validateAllowedSyscalls(names, arch);
+    if (checked.ok === false) {
+      return { ok: false, code: "project-invalid", message: checked.message };
+    }
+    parsed.allowed_syscalls = checked.syscalls;
   }
   let intent = "";
   let tests = "";

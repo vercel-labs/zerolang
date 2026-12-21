@@ -445,6 +445,7 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     catalog: catList.list,
     layout: "envelope",
     arch,
+    allowedSyscalls: project.file.allowed_syscalls,
   });
   const derivedSyscalls = elfCheck.ok ? deriveAllowedSyscalls(elfCheck.syscalls) : [];
   let chosenSyscalls: string;

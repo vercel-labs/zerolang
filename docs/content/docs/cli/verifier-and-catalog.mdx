@@ -296,10 +296,16 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   becomes `elf-coverage`, and a non-trap byte past a range's used length becomes `elf-padding`.
 - The used bytes of every authored range decode as instructions. Bytes that do not frame as
   instructions are `elf-inline-data`.
-- A raw syscall instruction (`syscall` `0f 05` on x86-64, `svc` on AArch64) appears only in the
-  envelope or in a catalog range whose contract mode is `audited_syscall_primitive` with a
-  `syscall:*` side effect. Anywhere else, including an authored range, it is `elf-syscall`.
-  `sysenter`, `hvc`, and `smc` are refused everywhere.
+- A raw syscall instruction (`syscall` `0f 05` on x86-64, `svc #0` on AArch64) appears only in the
+  envelope, in a catalog range whose contract mode is `audited_syscall_primitive` with a
+  `syscall:*` side effect, or in an authored range when `project.json` declares `allowed_syscalls`.
+  With `allowed_syscalls`, every authored site must start a decoded syscall instruction, no authored
+  range may contain an indirect jump or indirect call, every direct branch target must land on an
+  instruction boundary, and the syscall-number register (`rax` on x86-64, `x8` on AArch64) must be
+  statically proved to hold a constant in `allowed_syscalls` at the call site. Any unproved,
+  partial-register, branch-bypassed, clobbered, hidden-immediate, or undeclared site fails closed
+  with `elf-syscall`. `sysenter`, `hvc`, `smc`, and non-zero `svc` immediates are refused
+  everywhere.
 - With `--cet required` on x86-64, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64`
   entry), failing with `elf-cet` otherwise (including on AArch64 images). On AArch64,
   `PT_GNU_PROPERTY` BTI and PAC bits are parsed and reported in `elf.hardening` (`arm64_bti` and

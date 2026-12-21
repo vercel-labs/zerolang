@@ -397,6 +397,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       cet: options.cet ?? "optional",
       btiPac: options.btiPac ?? "optional",
       indirectTargets: options.indirectTargets,
+      allowedSyscalls: project.file.allowed_syscalls,
     });
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
