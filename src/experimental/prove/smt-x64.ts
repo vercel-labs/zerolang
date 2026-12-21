@@ -185,6 +185,7 @@ type ExecLoc =
 type RecordedMemAccess = {
   addr: string;
   width: number;
+  requiredAlign: number;
   write: boolean;
   declCount: number;
   defCount: number;
@@ -701,6 +702,7 @@ function lowerVecExpr(
       s.memAccesses.push({
         addr: boundAddr,
         width: expr.bytes,
+        requiredAlign: 1,
         write: false,
         declCount: s.decls.length,
         defCount: s.defs.length,
@@ -969,6 +971,7 @@ function lowerIrExpr(
       s.memAccesses.push({
         addr: boundAddr,
         width: expr.width,
+        requiredAlign: 1,
         write: false,
         declCount: s.decls.length,
         defCount: s.defs.length,
@@ -1271,7 +1274,12 @@ function applyIrFlagSpec(
 type StepResult = { ok: true; next: SymState[] } | { ok: false; code: string; message: string };
 
 /** Symbolically steps one lifted x86-64 IR instruction (`LiftedInsn`), refusing `havoc` tier fail-closed. */
-function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResult {
+function stepIrInsn(
+  st: SymState,
+  lifted: LiftedInsn,
+  codeLen: number,
+  reqAlignByOffset: ReadonlyMap<number, number> | null = null,
+): StepResult {
   const tierCheck = requireTierForConsumer(lifted, "prover");
   if (!tierCheck.ok) {
     return {
@@ -1284,6 +1292,8 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
   const s = cloneState(st);
   s.loc = { kind: "at", offset: lifted.offset + lifted.length };
   const tmps = new Map<number, string>();
+  const insnRequiredAlign = reqAlignByOffset !== null ? (reqAlignByOffset.get(lifted.offset) ?? 1) : 1;
+  const prevMemAccessCount = s.memAccesses.length;
 
   for (let i = 0; i < lifted.stmts.length; i++) {
     const stmt = lifted.stmts[i] as IrStmt;
@@ -1403,6 +1413,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: boundAddr,
           width: stmt.bytes,
+          requiredAlign: 1,
           write: true,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -1431,6 +1442,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: boundAddr,
           width: stmt.width,
+          requiredAlign: 1,
           write: true,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -1449,6 +1461,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: newRsp,
           width: 8,
+          requiredAlign: 1,
           write: true,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -1462,6 +1475,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: curRsp,
           width: 8,
+          requiredAlign: 1,
           write: false,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -1496,6 +1510,11 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
           code: "prove-unmodeled-insn",
           message: `unmodeled IR stmt '${stmt.kind}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
         };
+    }
+  }
+  if (insnRequiredAlign > 1) {
+    for (let k = prevMemAccessCount; k < s.memAccesses.length; k++) {
+      (s.memAccesses[k] as RecordedMemAccess).requiredAlign = insnRequiredAlign;
     }
   }
   return { ok: true, next: [s] };
@@ -2083,6 +2102,7 @@ function runAcyclic(
   codeLen: number,
   start: SymState,
   stopOffsets: Set<number>,
+  reqAlignByOffset: ReadonlyMap<number, number> | null = null,
 ): { ok: true; exits: SymState[] } | { ok: false; code: string; message: string } {
   const work: { st: SymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: SymState[] = [];
@@ -2129,7 +2149,7 @@ function runAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
-    const stepped = stepIrInsn(st, lifted, codeLen);
+    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -2795,6 +2815,7 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
+  const reqAlignByOffset = new Map<number, number>();
   for (let i = 0; i < decoded.insns.length; i++) {
     const di = decoded.insns[i] as (typeof decoded.insns)[number];
     if (di.addr32 === true) {
@@ -2804,6 +2825,12 @@ export function emitX64ProofVcs(
         message: `${di.opName} with a 32-bit address-size override at 0x${di.offset.toString(16)} is not supported`,
       };
     }
+    let maxReq = 1;
+    for (let m = 0; m < di.memAccess.length; m++) {
+      const ra = (di.memAccess[m] as { requiredAlign: number }).requiredAlign;
+      if (ra > maxReq) maxReq = ra;
+    }
+    if (maxReq > 1) reqAlignByOffset.set(di.offset, maxReq);
   }
   const liftedRes = liftAndCheckX64(decoded.insns);
   if (!liftedRes.ok) {
@@ -3056,7 +3083,12 @@ export function emitX64ProofVcs(
       inAny.push("(and (bvuge " + acc.addr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
     }
     const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
-    return "(and " + noWrap + " " + inRegions + ")";
+    const bounds = "(and " + noWrap + " " + inRegions + ")";
+    if (acc.requiredAlign > 1) {
+      const alignOk = "(= (bvand " + acc.addr + " " + bv64Int(acc.requiredAlign - 1) + ") #x0000000000000000)";
+      return "(and " + bounds + " " + alignOk + ")";
+    }
+    return bounds;
   }
 
   function buildMemBoundsQfPart(
@@ -3174,7 +3206,7 @@ export function emitX64ProofVcs(
       const ex = exits[e] as SymState;
       for (let a = 0; a < ex.memAccesses.length; a++) {
         const acc = ex.memAccesses[a] as RecordedMemAccess;
-        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + String(acc.requiredAlign) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
         if (seen.has(dedupKey)) continue;
         seen.add(dedupKey);
         const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
@@ -3189,7 +3221,7 @@ export function emitX64ProofVcs(
         for (let k = 0; k < acc.pathSnapshot.length; k++) bLines.push("(assert " + (acc.pathSnapshot[k] as string) + ")");
         bLines.push("(assert (not " + boundsGoal + "))");
         bLines.push("(check-sat)");
-        const bQfPart = buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
+        const bQfPart = acc.requiredAlign > 1 ? null : buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
         const bPushed = pushVc("vc_" + vcPrefix + "_mem_bounds_" + String(idx), "proof", bLines, bQfPart !== null ? [bQfPart] : undefined);
         idx += 1;
         if (!bPushed.ok) return bPushed;
@@ -3602,7 +3634,7 @@ export function emitX64ProofVcs(
   }
 
   // Entry VCs: 0 -> {cutpoints, ret}
-  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets);
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset);
   if (!entryRun.ok) return entryRun;
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as SymState;
@@ -3712,7 +3744,7 @@ export function emitX64ProofVcs(
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets);
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset);
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {

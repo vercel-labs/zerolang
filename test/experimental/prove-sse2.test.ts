@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT, runCli } from "../harness.ts";
@@ -644,4 +645,163 @@ test("security regressions: packssdw exact -32768 SMT bound (refutes -32767 bug)
   assert.equal(bad3Shadow.diff, null);
   assert.equal(bad3Shadow.oldResult.ok, false, "width-mismatched 32-bit lea + 64-bit and MUST be refused");
   assert.equal(bad3Shadow.oldResult.code, "non-monotone-back-edge");
+});
+
+test("security regression: --smt-only enforces MemAccess.requiredAlign on movdqa loads/stores while allowing aligned movdqa and movdqu", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-smt-only-align-"));
+  try {
+    const hintsJson = JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { buf: "rdi", len: "rsi" },
+      ret_bindings: { out: "rax" },
+    });
+    const hintsPath = join(tmpDir, "align.x86_64.proof.json");
+    writeFileSync(hintsPath, hintsJson, "utf8");
+
+    const makeLoadSpec = (requireAlign16: boolean, minLen: number): string =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: minLen } },
+          ...(requireAlign16
+            ? [
+                {
+                  op: "eq",
+                  a: {
+                    op: "bitand",
+                    a: { op: "param", name: "buf" },
+                    b: { op: "lit", sort: "u64", v: 15 },
+                  },
+                  b: { op: "lit", sort: "u64", v: 0 },
+                },
+              ]
+            : []),
+        ],
+        ensures: [{ op: "mem_unchanged_all" }],
+      });
+
+    const makeStoreSpec = (requireAlign16: boolean, minLen: number): string =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: minLen } },
+          ...(requireAlign16
+            ? [
+                {
+                  op: "eq",
+                  a: {
+                    op: "bitand",
+                    a: { op: "param", name: "buf" },
+                    b: { op: "lit", sort: "u64", v: 15 },
+                  },
+                  b: { op: "lit", sort: "u64", v: 0 },
+                },
+              ]
+            : []),
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } },
+        ],
+      });
+
+    // Routines:
+    // A. movdqa xmm0, [rdi]; movd eax, xmm0; ret
+    const alignedLoadHex = "66 0f 6f 07 66 0f 7e c0 c3";
+    // B. movdqa xmm0, [rdi + 1]; movd eax, xmm0; ret (in-bounds for len>=17, misaligned by 1)
+    const misalignedLoadHex = "66 0f 6f 47 01 66 0f 7e c0 c3";
+    // C. pxor xmm0, xmm0; movdqa [rdi], xmm0; xor eax, eax; ret
+    const alignedStoreHex = "66 0f ef c0 66 0f 7f 07 31 c0 c3";
+    // D. pxor xmm0, xmm0; movdqa [rdi + 1], xmm0; xor eax, eax; ret (in-bounds for len>=17, misaligned by 1)
+    const misalignedStoreHex = "66 0f ef c0 66 0f 7f 47 01 31 c0 c3";
+    // E. movdqu xmm0, [rdi + 1]; movd eax, xmm0; ret (unaligned load allowed without align16)
+    const unalignedLoadHex = "f3 0f 6f 47 01 66 0f 7e c0 c3";
+
+    // Structural VC checks (always run, with or without local Z3):
+    const checkVc = (
+      hexStr: string,
+      specJson: string,
+      expectAlignClause: boolean,
+      label: string,
+    ): void => {
+      const specRes = parseAndValidateSpec(specJson, null);
+      assert.equal(specRes.ok, true, specRes.ok ? "" : `${label}: ${specRes.message}`);
+      if (!specRes.ok) return;
+      const hintsRes = parseProofHints(hintsJson, specRes.spec);
+      assert.equal(hintsRes.ok, true, hintsRes.ok ? "" : `${label}: ${hintsRes.message}`);
+      if (!hintsRes.ok) return;
+      const emitted = emitX64ProofVcs(hexBytes(hexStr), specRes.spec, hintsRes.hints, false, true);
+      assert.equal(emitted.ok, true, emitted.ok ? "" : `${label}: ${emitted.message}`);
+      if (!emitted.ok) return;
+      const memVcs = emitted.vcs.filter((v) => v.name.includes("_mem_bounds_"));
+      assert.ok(memVcs.length >= 1, `${label}: expected at least one --smt-only mem_bounds VC`);
+      const hasAlign = memVcs.some((v) => v.smt2.includes("#x000000000000000f) #x0000000000000000)"));
+      assert.equal(hasAlign, expectAlignClause, `${label}: unexpected requiredAlign clause presence`);
+    };
+
+    checkVc(misalignedLoadHex, makeLoadSpec(true, 17), true, "misaligned-movdqa-load");
+    checkVc(alignedLoadHex, makeLoadSpec(false, 16), true, "unconstrained-movdqa-load");
+    checkVc(misalignedStoreHex, makeStoreSpec(true, 17), true, "misaligned-movdqa-store");
+    checkVc(alignedLoadHex, makeLoadSpec(true, 16), true, "aligned-movdqa-load");
+    checkVc(alignedStoreHex, makeStoreSpec(true, 16), true, "aligned-movdqa-store");
+    checkVc(unalignedLoadHex, makeLoadSpec(false, 17), false, "unaligned-movdqu-load");
+
+    // End-to-end live Z3 checks via `zero --experimental=prove prove --smt-only`:
+    if (HAS_Z3) {
+      const runCase = (name: string, hexStr: string, specJson: string, expectProved: boolean): void => {
+        const hexFile = join(tmpDir, `${name}.hex`);
+        const specFile = join(tmpDir, `${name}.spec.json`);
+        writeFileSync(hexFile, hexStr + "\n", "utf8");
+        writeFileSync(specFile, specJson, "utf8");
+        const res = spawnSync(
+          process.execPath,
+          [
+            join(ROOT, "src/cli.ts"),
+            "--experimental=prove",
+            "prove",
+            "--hex",
+            hexFile,
+            "--spec",
+            specFile,
+            "--hints",
+            hintsPath,
+            "--smt-only",
+            "--no-cache",
+            "--solver",
+            "z3",
+          ],
+          { encoding: "utf8" },
+        );
+        const out = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+        if (expectProved) {
+          assert.equal(res.status, 0, `${name} expected PROVED, got ${res.stdout}`);
+          assert.equal(out.ok, true);
+          assert.equal(out.verdict, "PROVED");
+        } else {
+          assert.equal(res.status, 1, `${name} expected REFUTED, got ${res.stdout}`);
+          assert.equal(out.ok, false);
+          assert.equal(out.verdict, "REFUTED");
+        }
+      };
+
+      runCase("misaligned-movdqa-load", misalignedLoadHex, makeLoadSpec(true, 17), false);
+      runCase("unconstrained-movdqa-load", alignedLoadHex, makeLoadSpec(false, 16), false);
+      runCase("misaligned-movdqa-store", misalignedStoreHex, makeStoreSpec(true, 17), false);
+      runCase("aligned-movdqa-load", alignedLoadHex, makeLoadSpec(true, 16), true);
+      runCase("aligned-movdqa-store", alignedStoreHex, makeStoreSpec(true, 16), true);
+      runCase("unaligned-movdqu-load", unalignedLoadHex, makeLoadSpec(false, 17), true);
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
