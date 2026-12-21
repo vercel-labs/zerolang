@@ -8,7 +8,7 @@
  *   - `proveExact`: whether the form lifts to exact tier for functional proving
  *   - `ctEligible`: whether the side-channel taint checker may consult latency tables
  */
-import type { MemAccess, OracleInsn } from "../arch/insn.ts";
+import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 
 export type CpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8-a";
 
@@ -21,19 +21,7 @@ export type FormPolicyEntry = {
   ctEligible: boolean;
 };
 
-export type PolicyInsnShape = {
-  opName: string;
-  opClass: string;
-  dstReg: string | null;
-  srcReg: string | null;
-  readsRegs: readonly string[];
-  writesRegs: readonly string[];
-  lockPrefix?: boolean;
-  immediate?: number | null;
-  memAccess?: readonly MemAccess[];
-  addr32?: boolean;
-  formKey?: string;
-};
+export type PolicyInsnShape = DecodedInsn;
 
 export type PolicyCheckVerdict =
   | { ok: true }
@@ -146,6 +134,8 @@ function normalizeX64MnemonicForKey(raw: string): string {
   if (m === "movabs") return "mov";
   if (m === "movsxd") return "movsx";
   if (m === "sal") return "shl";
+  if (m === "pushfq") return "pushf";
+  if (m === "popfq") return "popf";
   if (m === "rep movsb" || m === "rep stosb" || m === "rep movsq" || m === "rep stosq") {
     return m.slice(4);
   }
@@ -339,7 +329,18 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
 function normalizeArm64MnemonicForKey(raw: string): string {
   const m = raw.toLowerCase();
   if (m.startsWith("b.") || m === "b.cc") return "b.cc";
+  if (m === "bti" || m.startsWith("bti ")) return "bti";
   return m;
+}
+
+function hasArm64MemOperand(operands: string): boolean {
+  const ops = splitTopLevelCommas(operands);
+  for (let i = 0; i < ops.length; i++) {
+    if ((ops[i] as string).startsWith("[")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function arm64ShapeFromDecoded(insn: PolicyInsnShape): string {
@@ -373,7 +374,7 @@ export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string
            op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
            op === "ssbb" || op === "pssbb" || op === "dfb") {
     shape = "none";
-  } else if (oracle.operands.indexOf("[") >= 0) {
+  } else if (hasArm64MemOperand(oracle.operands)) {
     shape = "mem";
   }
   return enc + ":" + op + ":" + shape;

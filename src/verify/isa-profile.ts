@@ -17,7 +17,7 @@ import {
   archWidthOfReg,
   type ArchId,
 } from "../arch/descriptor.ts";
-import type { MemAccess, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
+import type { DecodedInsn, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
 import { lookupX64FormPolicy, profileAdmits } from "./isa-policy.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
@@ -291,28 +291,8 @@ export const ALLOWED_OPS: readonly string[] = [
   "cet_endbr",
 ];
 
-/**
- * The instruction facts the allowlist policy reads. `DecodedInsn` satisfies this shape,
- * so the policy is independent of the decoder it judges.
- */
-export type PolicyInsn = {
-  opName: string;
-  opClass: string;
-  dstReg: string | null;
-  srcReg: string | null;
-  readsRegs: readonly string[];
-  writesRegs: readonly string[];
-  /** Whether a lock prefix modifies this instruction. */
-  lockPrefix?: boolean;
-  /** Immediate operand, when present. */
-  immediate?: number | null;
-  /** Memory accesses, when present. */
-  memAccess?: readonly MemAccess[];
-  /** Whether the instruction carries a 0x67 32-bit address-size override. */
-  addr32?: boolean;
-  /** Canonical per-form key `(encoding:opName:operandShape)` derived by the decoder. */
-  formKey?: string;
-};
+/** The decoded instruction judged by a profile's allowlist policy. */
+export type PolicyInsn = DecodedInsn;
 
 export type PolicyVerdict =
   | { ok: true }

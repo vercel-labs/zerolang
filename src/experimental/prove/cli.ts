@@ -798,30 +798,52 @@ function runProve(args: readonly string[]): ExperimentalResult {
     const codeHashBuf = Buffer.alloc(routineBytes.length);
     for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
     const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
-    const scReport: Record<string, unknown> = {
-      ok: true,
-      verdict: "SIDE_CHANNEL_PROVED",
-      code: "ok",
-      proof_mode: proofMode,
-      profile: profile.id,
-      code_bytes: routineBytes.length,
-      code_sha256: codeSha,
-      contract_sha256: contractSha256,
-      spec_sha256: specSha256,
-      hints_sha256: hintsSha256,
-      vc_set_sha256: null,
-      solved_query_set_sha256: null,
-      solver: "none",
-      solver_version: null,
-      vcs: [],
-      solved_queries: [] as SolvedQueryRecord[],
-      side_channel: buildSideChannelReceipt("proved"),
-    };
-    if (profileScope(profile.id) === "verify-only") {
-      scReport.scope = "verify-only";
-      scReport.project_and_prove_supported = false;
-    }
-    return jsonOut(EXIT_OK, JSON.stringify(scReport));
+    const scReceipt = buildSideChannelReceipt("proved");
+    const emptyVcs: string[] = [];
+    const emptyQueries: SolvedQueryRecord[] = [];
+    const payload =
+      profileScope(profile.id) === "verify-only"
+        ? JSON.stringify({
+            ok: true,
+            verdict: "SIDE_CHANNEL_PROVED",
+            code: "ok",
+            proof_mode: proofMode,
+            profile: profile.id,
+            scope: "verify-only",
+            project_and_prove_supported: false,
+            code_bytes: routineBytes.length,
+            code_sha256: codeSha,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: null,
+            solved_query_set_sha256: null,
+            solver: "none",
+            solver_version: null,
+            vcs: emptyVcs,
+            solved_queries: emptyQueries,
+            side_channel: scReceipt,
+          })
+        : JSON.stringify({
+            ok: true,
+            verdict: "SIDE_CHANNEL_PROVED",
+            code: "ok",
+            proof_mode: proofMode,
+            profile: profile.id,
+            code_bytes: routineBytes.length,
+            code_sha256: codeSha,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: null,
+            solved_query_set_sha256: null,
+            solver: "none",
+            solver_version: null,
+            vcs: emptyVcs,
+            solved_queries: emptyQueries,
+            side_channel: scReceipt,
+          });
+    return jsonOut(EXIT_OK, payload);
   }
 
   const emitted =
