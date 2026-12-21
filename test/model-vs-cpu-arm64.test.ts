@@ -549,13 +549,19 @@ test("step5 fail-closed ARM64 CPU feature gate refuses missing features instead 
 
 test("step5 ARM64 model vs legacy emulator (and real ARM64 CPU when on arm64): 100% of EXACT_ARM64_FORM_IDS verified with 0 mismatches", () => {
   const alsoRealCpu = process.arch === "arm64" || process.env["ZERO_REQUIRE_ARM64_CPU"] === "1";
+  const catalog = buildArm64FormCatalog();
   if (alsoRealCpu) {
-    // Fails closed if ZERO_REQUIRE_ARM64_CPU=1 on a non-arm64 host!
+    // Fails closed if ZERO_REQUIRE_ARM64_CPU=1 on a non-arm64 host or if any required CPU feature is missing.
     const host = probeArm64HostFeatures();
     assert.equal(host.arch, "arm64");
+    const hostCheck = checkArm64CpuFeatures(host, catalog);
+    assert.equal(
+      hostCheck.ok,
+      true,
+      hostCheck.ok ? "" : `missing host ARM64 features: ${JSON.stringify(hostCheck.missing)}`,
+    );
   }
 
-  const catalog = buildArm64FormCatalog();
   const covered = new Set<string>();
   let totalCases = 0;
   for (const spec of catalog) {
@@ -572,6 +578,19 @@ test("step5 ARM64 model vs legacy emulator (and real ARM64 CPU when on arm64): 1
 
 test("step5 ARM64 all 16 condition codes (b.cc and csel) across all 16 NZCV flag combinations", () => {
   const alsoRealCpu = process.arch === "arm64" || process.env["ZERO_REQUIRE_ARM64_CPU"] === "1";
+  if (alsoRealCpu) {
+    const host = probeArm64HostFeatures();
+    assert.equal(host.arch, "arm64");
+    const hostCheck = checkArm64CpuFeatures(host, [
+      { formId: "jcc/b_cc", requiredFeatures: ["aarch64"] },
+      { formId: "cmovcc/csel64", requiredFeatures: ["aarch64"] },
+    ]);
+    assert.equal(
+      hostCheck.ok,
+      true,
+      hostCheck.ok ? "" : `missing host ARM64 features: ${JSON.stringify(hostCheck.missing)}`,
+    );
+  }
   const nzcv16 = all16Nzcv();
   const mem = emptyMem();
   for (let cc = 0; cc < 16; cc++) {
