@@ -332,9 +332,9 @@ test("CLI: ct_memeq discharges full functional + constant-time + erasure proof i
   assert.equal(obj.ok, true);
   assert.equal(obj.verdict, "PROVED");
   assert.equal(obj.proof_mode, "full");
-  assert.equal(obj.vcs.length, 5);
+  assert.equal(obj.vcs.length, 6);
   assert.equal(obj.vcs[0].status, "sat");
-  for (let i = 1; i < 5; i++) assert.equal(obj.vcs[i].status, "unsat");
+  for (let i = 1; i < obj.vcs.length; i++) assert.equal(obj.vcs[i].status, "unsat");
   assert.equal(obj.side_channel.checked, true);
   assert.equal(obj.side_channel.constant_time, true);
   assert.equal(obj.side_channel.secret_erasure, "proved");

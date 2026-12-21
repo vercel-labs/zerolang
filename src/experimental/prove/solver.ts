@@ -775,6 +775,256 @@ export async function crosscheckSolversSideBySide(
   };
 }
 
+function u64HexToDecimal(hex16: string): string {
+  // Exact 64-bit unsigned hex -> decimal without BigInt (scriptc --strict safe).
+  const digits: number[] = [0];
+  for (let i = 0; i < hex16.length; i++) {
+    const c = hex16.charCodeAt(i);
+    const v = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c - 87;
+    let carry = v;
+    for (let j = 0; j < digits.length; j++) {
+      const cur = (digits[j] as number) * 16 + carry;
+      digits[j] = cur % 10;
+      carry = Math.floor(cur / 10);
+    }
+    while (carry > 0) {
+      digits.push(carry % 10);
+      carry = Math.floor(carry / 10);
+    }
+  }
+  let out = "";
+  for (let j = digits.length - 1; j >= 0; j--) out += String(digits[j] as number);
+  return out;
+}
+
+/**
+ * Verify via exact S-expression sort inference that every `(bvadd ...)`, `(bvsub ...)`,
+ * `(bvult ...)`, `(bvule ...)`, `(bvugt ...)`, and `(bvuge ...)` in `text` has strictly
+ * `bv64` operands (never `bv8`), so rewriting them to `uadd64`/`usub64`/`<`/`<=`/`>`/`>=`
+ * is a 100% bit-exact isomorphism.
+ */
+function checkBv64LinearExpr(
+  text: string,
+  bv64Vars: Set<string>,
+  bv8Vars: Set<string>,
+  memVars: Set<string>,
+  boolVars: Set<string>,
+  ufNames: Set<string>,
+): boolean {
+  const n = text.length;
+  let pos = 0;
+  function skipWs(): void {
+    while (pos < n) {
+      const c = text.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13) pos += 1;
+      else break;
+    }
+  }
+  function inferSort(depth: number): "bv64" | "bv8" | "bool" | "mem" | null {
+    if (depth > 256) return null;
+    skipWs();
+    if (pos >= n) return null;
+    if (text.charCodeAt(pos) !== 40) {
+      const start = pos;
+      while (pos < n) {
+        const c = text.charCodeAt(pos);
+        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
+        pos += 1;
+      }
+      const tok = text.slice(start, pos);
+      if (tok === "true" || tok === "false") return "bool";
+      if (tok.startsWith("#x")) {
+        if (tok.length === 18) return "bv64";
+        if (tok.length === 4) return "bv8";
+        return null;
+      }
+      if (bv64Vars.has(tok)) return "bv64";
+      if (bv8Vars.has(tok)) return "bv8";
+      if (memVars.has(tok)) return "mem";
+      if (boolVars.has(tok)) return "bool";
+      return null;
+    }
+    pos += 1; // '('
+    skipWs();
+    const headStart = pos;
+    while (pos < n) {
+      const c = text.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
+      pos += 1;
+    }
+    const head = text.slice(headStart, pos);
+    const args: ("bv64" | "bv8" | "bool" | "mem")[] = [];
+    while (true) {
+      skipWs();
+      if (pos >= n) return null;
+      if (text.charCodeAt(pos) === 41) {
+        pos += 1;
+        break;
+      }
+      const a = inferSort(depth + 1);
+      if (a === null) return null;
+      args.push(a);
+    }
+    if (head === "assert") return args.length === 1 && args[0] === "bool" ? "bool" : null;
+    if (head === "not") return args.length === 1 && args[0] === "bool" ? "bool" : null;
+    if (head === "and" || head === "or" || head === "=>") {
+      for (let i = 0; i < args.length; i++) if (args[i] !== "bool") return null;
+      return "bool";
+    }
+    if (head === "=") {
+      return args.length === 2 && args[0] === args[1] ? "bool" : null;
+    }
+    if (head === "ite") {
+      return args.length === 3 && args[0] === "bool" && args[1] === args[2] ? (args[1] ?? null) : null;
+    }
+    if (head === "bvadd" || head === "bvsub") {
+      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bv64" : null;
+    }
+    if (head === "bvult" || head === "bvule" || head === "bvugt" || head === "bvuge") {
+      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bool" : null;
+    }
+    if (head === "select") {
+      return args.length === 2 && args[0] === "mem" && args[1] === "bv64" ? "bv8" : null;
+    }
+    if (head === "store") {
+      return args.length === 3 && args[0] === "mem" && args[1] === "bv64" && args[2] === "bv8" ? "mem" : null;
+    }
+    if (ufNames.has(head)) {
+      return args.length === 1 && args[0] === "bv64" ? "bv64" : null;
+    }
+    return null;
+  }
+  const s = inferSort(0);
+  skipWs();
+  return s === "bool" && pos === n;
+}
+
+/**
+ * Exact bit-precise isomorphism from linear 64-bit `QF_AUFBV` (`bvadd`/`bvsub`/unsigned
+ * comparisons + 8-bit memory arrays + `fold_k` UFs) to `QF_AUFLIA` using exact mod-2^64
+ * arithmetic (`uadd64`/`usub64`). Returns `null` if any non-linear BV op, unsupported
+ * bit-width, quantifier, or 8-bit arithmetic/comparison appears.
+ */
+function tryConvertQfBvToQfAuflia(smt: string): string | null {
+  if (
+    /\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend|forall|exists|let)\b/.test(
+      smt,
+    )
+  ) {
+    return null;
+  }
+  let bvPos = 0;
+  while ((bvPos = smt.indexOf("(_ BitVec ", bvPos)) >= 0) {
+    const after = smt.slice(bvPos + 10);
+    if (!after.startsWith("64)") && !after.startsWith("8)")) return null;
+    bvPos += 10;
+  }
+  const lines = smt.split("\n");
+  const out: string[] = [
+    "(set-logic QF_AUFLIA)",
+    "(set-option :produce-models false)",
+    "(define-fun M64 () Int 18446744073709551616)",
+    "(define-fun uadd64 ((a Int) (b Int)) Int (ite (< (+ a b) M64) (+ a b) (- (+ a b) M64)))",
+    "(define-fun usub64 ((a Int) (b Int)) Int (ite (>= a b) (- a b) (+ (- a b) M64)))",
+  ];
+  const rangeAsserts: string[] = [];
+  const bv64Vars = new Set<string>();
+  const bv8Vars = new Set<string>();
+  const memVars = new Set<string>();
+  const boolVars = new Set<string>();
+  const ufNames = new Set<string>();
+  const ufTerms = new Set<string>();
+
+  const isReservedLiaName = (nm: string): boolean => nm === "M64" || nm === "uadd64" || nm === "usub64";
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (line.length === 0 || line.startsWith(";") || line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
+    let m: RegExpExecArray | null;
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
+      bv64Vars.add(nm);
+      out.push("(declare-const " + nm + " Int)");
+      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " M64)))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 8\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
+      bv8Vars.add(nm);
+      out.push("(declare-const " + nm + " Int)");
+      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " 256)))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(Array \(_ BitVec 64\) \(_ BitVec 8\)\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
+      memVars.add(nm);
+      out.push("(declare-const " + nm + " (Array Int Int))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) Bool\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
+      boolVars.add(nm);
+      out.push(line);
+      continue;
+    }
+    if ((m = /^\(declare-fun ([a-zA-Z0-9_]+) \(\(_ BitVec 64\)\) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
+      ufNames.add(nm);
+      out.push("(declare-fun " + nm + " (Int) Int)");
+      continue;
+    }
+    if (line.startsWith("(declare-const ") || line.startsWith("(declare-fun ")) {
+      return null;
+    }
+    if (line === "(check-sat)") {
+      for (const ft of ufTerms) {
+        rangeAsserts.push("(assert (and (<= 0 " + ft + ") (< " + ft + " M64)))");
+      }
+      for (let k = 0; k < rangeAsserts.length; k++) out.push(rangeAsserts[k] as string);
+      out.push("(check-sat)");
+      continue;
+    }
+    if (!checkBv64LinearExpr(line, bv64Vars, bv8Vars, memVars, boolVars, ufNames)) {
+      return null;
+    }
+    let rw = line
+      .replace(/#x([0-9a-fA-F]{16})\b/g, (_all: string, h: string) => u64HexToDecimal(h))
+      .replace(/#x([0-9a-fA-F]{2})\b/g, (_all: string, h: string) => String(parseInt(h, 16)))
+      .replace(/\bbvadd\b/g, "uadd64")
+      .replace(/\bbvsub\b/g, "usub64")
+      .replace(/\bbvult\b/g, "<")
+      .replace(/\bbvule\b/g, "<=")
+      .replace(/\bbvugt\b/g, ">")
+      .replace(/\bbvuge\b/g, ">=");
+    if (rw.indexOf("#x") >= 0 || rw.indexOf("#b") >= 0) return null;
+    let fPos = 0;
+    while ((fPos = rw.indexOf("(fold_", fPos)) >= 0) {
+      let d = 0;
+      let q = fPos;
+      for (; q < rw.length; q++) {
+        const ch = rw.charCodeAt(q);
+        if (ch === 40) d += 1;
+        else if (ch === 41) {
+          d -= 1;
+          if (d === 0) {
+            q += 1;
+            break;
+          }
+        }
+      }
+      ufTerms.add(rw.slice(fPos, q));
+      fPos += 1;
+    }
+    out.push(rw);
+  }
+  return out.join("\n") + "\n";
+}
+
 function roleFor(
   scope: "main" | "callee" | "callee_entailment",
   kind: "non_vacuity" | "original" | "reduced_part" | "refute_confirmation" | "fallback_original" | "crosscheck",
@@ -841,6 +1091,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     partIndex: number | null,
     smt2: string,
     reductionChecked: boolean,
+    capMs?: number,
   ): SmtCheckResult {
     const rem = remainingBudgetMs(deadline, nowFn());
     if (rem <= 0) {
@@ -852,7 +1103,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       record(role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
     }
-    const res = runner(opts.solver, smt2, rem);
+    const budget = capMs !== undefined && capMs < rem ? capMs : rem;
+    const res = runner(opts.solver, smt2, budget);
     record(role, partIndex, smt2, res, reductionChecked);
     return res;
   }
@@ -879,13 +1131,22 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     } else {
       let allUnsat = true;
       for (let p = 0; p < candidateParts.length; p++) {
-        const pr = runWithCumulativeBudget(
-          roleFor(scope, "reduced_part"),
-          p,
-          candidateParts[p] as string,
-          true,
-        );
-        totalMs += pr.ms;
+        const partSmt = candidateParts[p] as string;
+        let pr: SmtCheckResult | null = null;
+        if (opts.solver === "z3" && opts.runQuery === undefined) {
+          const lia = tryConvertQfBvToQfAuflia(partSmt);
+          if (lia !== null) {
+            const lr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, lia, true, 1_500);
+            totalMs += lr.ms;
+            if (lr.status === "unsat") {
+              pr = lr;
+            }
+          }
+        }
+        if (pr === null) {
+          pr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, partSmt, true);
+          totalMs += pr.ms;
+        }
         if (pr.status !== "unsat") {
           allUnsat = false;
           if (pr.status === "sat") satPart = pr;
