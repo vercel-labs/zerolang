@@ -1769,6 +1769,40 @@ test("verify-elf refuses a signal handler that could enter an approved syscall s
     assert.equal(refused.code, "elf-syscall", variant.name);
     assert.match(refused.message, variant.message, variant.name);
   }
+
+  // A no-op that rewrites the act register must not stand in for zeroing it. The published check
+  // treated `mov rsi, rsi` as "act = 0", so a handler address went in with the proof skipped.
+  const imm32 = (value: number): string => {
+    let out = "";
+    for (let i = 0; i < 4; i++) {
+      out += (Math.floor(value / 2 ** (8 * i)) % 256).toString(16).padStart(2, "0");
+    }
+    return out;
+  };
+  const withExtra = (extra: string): string => head + imm32(LEAF_VA + 30) + extra + tail;
+  const selfMoves: { name: string; extra: string }[] = [
+    { name: "mov rsi, rsi", extra: "4889f6" },
+    { name: "mov esi, esi", extra: "89f6" },
+    { name: "add rsi, 0", extra: "4883c600" },
+    { name: "mov rdi, rdi", extra: "4889ff" },
+  ];
+  for (const variant of selfMoves) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // The real zeroing forms still prove a null act argument, so the struct is never installed.
+  const zeroed: { name: string; extra: string }[] = [
+    { name: "xor rsi, rsi", extra: "4831f6" },
+    { name: "mov esi, 0", extra: "be00000000" },
+  ];
+  for (const variant of zeroed) {
+    const accepted = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(accepted.ok, true, `${variant.name} must prove a null act: ${accepted.message}`);
+    assert.equal(accepted.code, "verified");
+  }
 });
 
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {

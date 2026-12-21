@@ -936,6 +936,29 @@ function nextSyscallConst(
 }
 
 /**
+ * True only when `insn` provably writes zero to the whole of `reg`. A move from the register
+ * itself is a no-op, not a zero, so it is refused here along with any other form that leaves the
+ * previous value in place.
+ */
+function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): boolean {
+  if (insn.memAccess.length > 0) return false;
+  if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return false;
+  if (insn.opName === "mov" && insn.srcReg === null && insn.immediate === 0) {
+    return insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
+  }
+  if (arch.id === "linux-x86_64") {
+    return (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      archNormalizeReg(arch, insn.srcReg) === reg &&
+      insn.srcSubReg === insn.dstSubReg &&
+      insn.immediate === null
+    );
+  }
+  return insn.opName === "mov" && (insn.srcReg === "xzr" || insn.srcReg === "wzr");
+}
+
+/**
  * `rt_sigaction` can name an entry point the rest of the policy never sees: a handler address is
  * data, not a branch, so the kernel can start executing at any instruction with the interrupted
  * registers. On x86-64 that is `rax = 0` at the handler, which would run an approved `read` site
@@ -956,24 +979,16 @@ function sigactionHandlerProblem(
   const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
   let frameSlot: number | null = null;
   let actFound = false;
-  let actIndex = -1;
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
     const insn = insns[i] as DecodedInsn;
     if (writesRegister(arch, actReg, insn) === false) continue;
     actFound = true;
-    actIndex = i;
     if (insn.opName === "lea" && insn.memAccess.length === 1) {
       const mem = insn.memAccess[0] as MemAccess;
       if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
         frameSlot = mem.disp;
       }
-    } else if (insn.immediate === 0) {
-      return null;
-    } else if (
-      (insn.opName === "xor" || insn.opName === "mov") &&
-      (insn.srcReg === actReg || insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
-      insn.srcSubReg === insn.dstSubReg
-    ) {
+    } else if (zeroesRegister(arch, actReg, insn)) {
       return null;
     }
     break;

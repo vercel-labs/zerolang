@@ -64,8 +64,9 @@ There is no parallel source tree, no per-module hex directory, and no build step
   on x86-64 via full 32-bit or 64-bit constant load or self-zeroing, `x8` on AArch64) is
   statically proved constant along straight-line basic blocks to the site, and that
   constant resolves to a name in `allowed_syscalls`. An `rt_sigaction` call also needs its
-  `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, because a code address would enter a
-  site with the interrupted registers instead of the proved constant. Any unproved,
+  `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or an act argument proved null, because a
+  code address would enter a site with the interrupted registers instead of the proved
+  constant. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or
   undeclared site fails closed with `elf-syscall`. Allowed authored sites report
   `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`.
