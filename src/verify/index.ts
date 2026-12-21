@@ -23,6 +23,7 @@ import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
@@ -62,6 +63,14 @@ export type VerifyResult = {
   intendedLabel: string | null;
   intendedOffset: number | null;
   actualTarget: number | null;
+  /** Set to `"verify-only"` when the profile is excluded from project, ELF, and functional prove flows. */
+  scope?: ProfileScope;
+  /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
+  project_and_prove_supported?: boolean;
+  /** Minimum profile that admits a refused instruction, when applicable. */
+  requiredProfile?: string | null;
+  /** Structured decode failure reason (such as `"unimplemented-opcode"`). */
+  reason?: string;
 };
 
 function summarize(insns: readonly DecodedInsn[]): InstructionSummary[] {
@@ -172,6 +181,10 @@ export function verifyLeafWithStates(
     intendedLabel: null,
     intendedOffset: null,
     actualTarget: null,
+    scope: profileScope(profile.id) === "verify-only" ? "verify-only" : undefined,
+    project_and_prove_supported: profileScope(profile.id) === "verify-only" ? false : undefined,
+    requiredProfile: undefined,
+    reason: undefined,
   };
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
@@ -205,6 +218,7 @@ export function verifyLeafWithStates(
         offset: decoded.offset,
         bytesHex: decoded.bytesHex,
         violatedInvariant: "decoding",
+        reason: decoded.reason,
       },
     };
   }
@@ -224,6 +238,7 @@ export function verifyLeafWithStates(
           offset: insn.offset,
           bytesHex: insn.bytesHex,
           violatedInvariant: "decoding",
+          requiredProfile: verdict.requiredProfile,
         },
       };
     }

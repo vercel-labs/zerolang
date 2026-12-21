@@ -134,10 +134,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.1";
+export const VERSION = "0.14.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.1";
+export const VERIFIER_VERSION = "0.14.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -244,7 +244,9 @@ export const USAGE = [
   "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
-  "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
+  "  zero run-elf     --elf FILE [--project DIR] [--json]",
+  "                                          run a whole static ELF64 program in the guest, verified",
+  "                                          against its project first (--unverified skips that)",
   "  zero fuzz        --elf FILE [--source FILE] [--iterations N] [--seed N] [--json]",
   "                                          run a whole program on generated input, and report each crash's line",
   "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
@@ -1055,6 +1057,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     const abi = abiFlag ?? defaultAbi;
     const bounds = rangeBoundsFor(target, abi);
     if (bounds.ok === false) {
+      if (bounds.code === "profile-verify-only") {
+        refuse(bounds.code, bounds.message);
+        return { ok: false, status: EXIT_REJECTED };
+      }
       if (target === TARGET) {
         usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
       } else {

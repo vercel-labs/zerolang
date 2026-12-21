@@ -23,8 +23,11 @@ import {
 import {
   crossCheckForArch,
   decodeForArch,
+  defaultProfileForArch,
+  profileByIdForArch,
   profileVerdictForArch,
 } from "../arch/dispatch.ts";
+import { profileScope, type ProfileScope } from "../verify/isa-policy.ts";
 import type { Arm64OperandModifier, DecodedInsn } from "../arch/insn.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 import { limitValue } from "../verify/contract-check.ts";
@@ -83,6 +86,10 @@ export type CatalogVerifyReport = {
    * refused the bundle, because then no case ran.
    */
   cases?: CaseReport;
+  /** Set to `"verify-only"` when the bundle's profile is excluded from project, ELF, and functional prove flows. */
+  scope?: ProfileScope;
+  /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
+  project_and_prove_supported?: boolean;
 };
 
 type CatWalk = {
@@ -1655,7 +1662,8 @@ function parseSpanSpec(
 }
 
 function profileForContract(contract: RoutineContract): LeafProfile {
-  return contract.isa_profile === "zerolang-simd-v1" ? SIMD_PROFILE : LEAF_PROFILE;
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  return profileByIdForArch(arch, contract.isa_profile) ?? defaultProfileForArch(arch);
 }
 
 function isWideU64Param(width: number, max: RoutineContract["abi"]["params"][number] extends never ? never : number | string): boolean {
@@ -7603,6 +7611,7 @@ export function verifyContractBytes(
     };
   }
 
+  const isVerifyOnly = profileScope(contract.isa_profile) === "verify-only";
   return {
     ok: true,
     code: "verified",
@@ -7621,5 +7630,7 @@ export function verifyContractBytes(
       oracleName: cross.oracle,
     },
     cases,
+    scope: isVerifyOnly ? "verify-only" : undefined,
+    project_and_prove_supported: isVerifyOnly ? false : undefined,
   };
 }

@@ -24,28 +24,18 @@ import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
 import type { JumpTableContext } from "./verify/jump-tables.ts";
-import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
   ENVELOPE_VA,
   MAX_BSS_BYTES,
   MAX_IMAGE_BYTES,
-  verifyElf,
-  type AuthoredRange,
-  type CatalogRange,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
 } from "./verify/elf.ts";
-import {
-  defaultAbiForTarget,
-  isKnownTarget,
-  KNOWN_TARGETS,
-  loadProject,
-  profileForAbi,
-  projectPath,
-} from "./project/project.ts";
+import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
@@ -74,7 +64,7 @@ import {
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.14.1";
+const VERSION: string = "0.14.2";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -100,7 +90,8 @@ const USAGE: string = [
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
   `  ${NAME} trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--timeout-ms N] [--max-memory N] [--json]`,
   `                                          step and trace a .wasm module on the built-in interpreter`,
-  `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
+  `  ${NAME} run-elf    --elf <path> [--project <dir>] [--json]  run a verified static ELF64 program in the guest`,
+  `                                          verified against its project first, and --unverified skips that`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
   `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
   `                                          validate a WebAssembly Core + SIMD module`,
@@ -603,78 +594,6 @@ function inferContractCommand(args: readonly string[]): number {
 }
 
 /**
- * The optional `catalog_ranges` list a project carries: the catalog bundles placed into
- * its image, each with the contract fields the syscall policy reads. A list that will not
- * parse is a refusal, never an empty list, so a placement cannot slip past the check.
- */
-function catalogRangesOf(dir: string): CatalogRange[] | number {
-  let text: string;
-  try {
-    text = readFileSync(projectPath(dir), "utf8");
-  } catch (error) {
-    return usageError(`cannot read the project file in ${dir}: ${(error as Error).message}`);
-  }
-  const parsed = parseJson(text);
-  if (parsed.ok === false) {
-    return usageError(`invalid JSON in ${projectPath(dir)} at offset ${String(parsed.offset)}: ${parsed.message}`);
-  }
-  const root = asObj(parsed.value);
-  if (root === null) {
-    return usageError(`the project file in ${dir} is not an object`);
-  }
-  const raw = objGet(root, "catalog_ranges");
-  if (raw === null) {
-    return [];
-  }
-  const items = asArr(raw);
-  if (items === null) {
-    process.stdout.write(
-      JSON.stringify({ ok: false, code: "project-invalid", message: "catalog_ranges is not a list" }, null, 2) + "\n",
-    );
-    return EXIT_REJECTED;
-  }
-  const out: CatalogRange[] = [];
-  for (const item of items) {
-    const obj = asObj(item);
-    if (obj === null) {
-      process.stdout.write(
-        JSON.stringify({ ok: false, code: "project-invalid", message: "a catalog range is not an object" }, null, 2) + "\n",
-      );
-      return EXIT_REJECTED;
-    }
-    const range_id = asString(objGet(obj, "range_id"));
-    const file_offset = asSafeInt(objGet(obj, "file_offset"));
-    const capacity = asSafeInt(objGet(obj, "capacity"));
-    const used_length = asSafeInt(objGet(obj, "used_length"));
-    const verification_mode = asString(objGet(obj, "verification_mode"));
-    const side_effect_class = asString(objGet(obj, "side_effect_class"));
-    if (
-      range_id === null ||
-      file_offset === null ||
-      capacity === null ||
-      used_length === null ||
-      verification_mode === null ||
-      side_effect_class === null
-    ) {
-      process.stdout.write(
-        JSON.stringify(
-          {
-            ok: false,
-            code: "project-invalid",
-            message: "a catalog range needs range_id, file_offset, capacity, used_length, verification_mode, and side_effect_class",
-          },
-          null,
-          2,
-        ) + "\n",
-      );
-      return EXIT_REJECTED;
-    }
-    out.push({ range_id, file_offset, capacity, used_length, verification_mode, side_effect_class });
-  }
-  return out;
-}
-
-/**
  * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
  * ranges, and prints the verifier's own report. It runs nothing.
  */
@@ -839,68 +758,24 @@ function verifyElfCommand(args: readonly string[]): number {
     process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
     return EXIT_REJECTED;
   }
-  const image = read.bytes;
 
-  const loaded = loadProject(projectArg);
-  if (loaded.ok === false) {
-    process.stdout.write(JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }, null, 2) + "\n");
-    return EXIT_REJECTED;
-  }
-  const ranges: AuthoredRange[] = [];
-  for (const range of loaded.project.file.ranges) {
-    ranges.push({
-      range_id: range.range_id,
-      file_offset: range.file_offset,
-      capacity: range.capacity,
-      used_length: range.used_length,
-      allowed_edges: range.allowed_edges,
-    });
-  }
-  const catalog = catalogRangesOf(projectArg);
-  if (typeof catalog === "number") {
-    return catalog;
-  }
-
-  const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
-  const result: ElfVerifyResult = verifyElf(image, {
-    ranges,
-    catalog,
+  const verdict: ElfProjectVerdict = verifyElfAgainstProject(read.bytes, projectArg, {
     layout,
-    arch,
     maxBssBytes,
-    requireGuardGaps,
     cet,
     btiPac,
+    requireGuardGaps,
     indirectTargets,
   });
-  if (result.ok === false) {
-    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  if (verdict.status === "usage") {
+    return usageError(verdict.message);
+  }
+  if (verdict.status === "project") {
+    process.stdout.write(JSON.stringify({ ok: false, code: verdict.code, message: verdict.message }, null, 2) + "\n");
     return EXIT_REJECTED;
   }
-  // The range table records a catalog pin and the catalog pass checks the span. Neither
-  // reads the bundle, so the bytes in the image are checked against the ones the bundle
-  // was audited with here, before the image is reported as verified.
-  const elfProfile = profileForAbi(loaded.project.file.abi, arch);
-  const envFileOffset = layout === "envelope" ? result.elf.envelope.file_offset : null;
-  for (const range of loaded.project.file.ranges) {
-    if (range.catalog === undefined) {
-      continue;
-    }
-    const resolved = resolveBundle(range.catalog);
-    if (resolved.ok === false) {
-      process.stdout.write(JSON.stringify({ ok: false, code: resolved.code, message: resolved.message }, null, 2) + "\n");
-      return EXIT_REJECTED;
-    }
-    const problem =
-      placedRangeProblem(image, range, resolved) ??
-      (elfProfile !== null ? envelopeEntryPlacementProblem(envFileOffset, range, resolved, elfProfile) : null);
-    if (problem !== null) {
-      process.stdout.write(JSON.stringify({ ok: false, code: problem.code, message: problem.message }, null, 2) + "\n");
-      return EXIT_REJECTED;
-    }
-  }
-  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-  return EXIT_OK;
+  process.stdout.write(JSON.stringify(verdict.report, null, 2) + "\n");
+  return verdict.status === "refused" ? EXIT_REJECTED : EXIT_OK;
 }
 
 function catalogCommand(args: readonly string[]): number {

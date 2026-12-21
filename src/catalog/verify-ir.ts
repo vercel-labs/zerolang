@@ -1,0 +1,545 @@
+/**
+ * Step 7 catalog cutover in shadow mode: runs the shared two-tier IR verifier
+ * (`liftAndCheckX64` / `liftAndCheckArm64` + `makeIrStepInsnX64` / `makeIrStepInsnArm64`
+ * via `verifyStructure`) on catalog bundles alongside the legacy catalog verifier
+ * (`verifyCatalogBundle` in `src/catalog/verify.ts`).
+ *
+ * - All 94 catalog bundles undergo full contract validation, SHA-256 verification,
+ *   decoder cross-check, and IR lifter/decoder semantic-field equality assertion.
+ * - `audited_syscall_primitive` bundles (30) enforce the audited syscall policy and
+ *   return `audited-syscall-verified` (0 diffs vs `verifyCatalogBundle`).
+ * - `self_verified` bundles (64) run through the shared IR verifier with the catalog
+ *   size/widening envelope (`maxLeafBytes: 65536`, `widenCap: 67108864`).
+ * - Any verdict difference outside `CATALOG_CUTOVER_KNOWN_GAPS` or any false acceptance
+ *   (where `verifyCatalogBundle` refuses and `verifyCatalogBundleIr` accepts) fails CI
+ *   and lists every difference for a decision.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { verifyStructure } from "../verify/bounds.ts";
+import { requireArm64TierForConsumer } from "../verify/ir-arm64.ts";
+import { requireTierForConsumer } from "../verify/ir-x64.ts";
+import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../verify/isa-arm64.ts";
+import { LEAF_PROFILE, profileById, type LeafProfile } from "../verify/isa-profile.ts";
+import { liftAndCheckArm64 } from "../verify/lift-arm64.ts";
+import { liftAndCheckX64 } from "../verify/lift-x64.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
+import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../verify/transfer-ir.ts";
+import { parseJson } from "./json.ts";
+import { validateContract, type RoutineContract } from "./schema.ts";
+import { resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
+import { verifyCatalogBundle, type CatalogVerifyReport } from "./verify.ts";
+
+export type CatalogIrVerifyResult = {
+  ok: boolean;
+  code: string;
+  message: string;
+  id: string | null;
+  version: string | null;
+  offset: number | null;
+  exactCount: number;
+  havocCount: number;
+};
+
+export type CatalogCutoverGap = {
+  id: string;
+  irCode: string;
+  catalogOnlyFeature:
+    | "struct-ptr-field-return"
+    | "doubling-loop-counter"
+    | "signed-int-param-and-doubling-loop"
+    | "nonlinear-product-span"
+    | "dead-runtime-guard-and-struct-ptr"
+    | "2d-nested-event-loop";
+  reason: string;
+};
+
+/**
+ * Exact set of `self_verified` catalog bundles that legacy `verifyCatalogBundle` accepts via
+ * catalog-only abstract-domain extensions not yet ported to the shared `src/verify/` IR engine.
+ * Every other bundle (80 accepted + 4 pinned refusals = 84/94) matches in shadow mode.
+ * Any drift in this list (either a new gap or a resolved gap) fails CI so each change is reviewed.
+ */
+export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
+  {
+    id: "arena/alloc",
+    irCode: "return-value",
+    catalogOnlyFeature: "struct-ptr-field-return",
+    reason: "returns bump pointer loaded from struct_ptr arena header [rdi+8]",
+  },
+  {
+    id: "core/fmt_i64_dec",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "signed-int-param-and-doubling-loop",
+    reason: "signed i64 input parameter (min < 0) plus doubling reciprocal-division loop",
+  },
+  {
+    id: "core/fmt_u64_dec",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "doubling-loop-counter",
+    reason: "reciprocal-division loop doubles counter via `add ecx, ecx` (4->8->16->32->64)",
+  },
+  {
+    id: "core/sort_u64",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
+  },
+  {
+    id: "geom/bvh_traverse",
+    irCode: "unreachable-instruction",
+    catalogOnlyFeature: "dead-runtime-guard-and-struct-ptr",
+    reason: "defensive `cmp r9d, 65535; jbe` guard is statically dead under contract max=65535",
+  },
+  {
+    id: "geom/grid_traverse",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "DDA traversal loop uses catalog-only event-counter postpass",
+  },
+  {
+    id: "img/aa_resolve",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
+    id: "img/fmt_ppm_header",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "doubling-loop-counter",
+    reason: "decimal header formatter uses doubling reciprocal-division loop",
+  },
+  {
+    id: "img/write_png_stored",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "doubling-loop-counter",
+    reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "rast/tri_raster_z",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
+  },
+];
+
+const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
+  CATALOG_CUTOVER_KNOWN_GAPS.map((g) => [g.id, g]),
+);
+
+export type CatalogShadowDiff = {
+  dirPath: string;
+  id: string;
+  oldOk: boolean;
+  oldCode: string;
+  oldMessage: string;
+  irOk: boolean;
+  irCode: string;
+  irMessage: string;
+  irOffset: number | null;
+  knownGap: CatalogCutoverGap | null;
+  unexpected: boolean;
+};
+
+export type CatalogShadowResult = {
+  dirPath: string;
+  id: string;
+  oldResult: CatalogVerifyReport;
+  irResult: CatalogIrVerifyResult;
+  diff: CatalogShadowDiff | null;
+};
+
+function sha256Hex(bytes: Uint8Array): string {
+  return "sha256:" + createHash("sha256").update(bytes).digest("hex");
+}
+
+function catalogIrProfile(contract: RoutineContract): LeafProfile {
+  const isArm64 = contract.target === "linux-aarch64";
+  const base =
+    (isArm64 ? arm64ProfileById(contract.isa_profile) : profileById(contract.isa_profile)) ??
+    (isArm64 ? LEAF_ARM64_PROFILE : LEAF_PROFILE);
+  return {
+    ...base,
+    maxLeafBytes: 65536,
+    widenCap: Math.max(base.widenCap, 67108864),
+  };
+}
+
+function irFail(
+  code: string,
+  message: string,
+  id: string | null = null,
+  version: string | null = null,
+  offset: number | null = null,
+  exactCount: number = 0,
+  havocCount: number = 0,
+): CatalogIrVerifyResult {
+  return { ok: false, code, message, id, version, offset, exactCount, havocCount };
+}
+
+/** Verifies one catalog bundle directory using the two-tier IR verifier (`src/verify/`). */
+export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
+  const bundleValidated = validateBundleDir(dirPath);
+  if (bundleValidated.ok === false) {
+    return irFail(bundleValidated.code, bundleValidated.message, bundleValidated.id, bundleValidated.version);
+  }
+  const resolved = resolveSealedRoutinePaths(dirPath);
+  if (resolved.ok === false) {
+    return irFail(resolved.code, resolved.message, bundleValidated.id, bundleValidated.version);
+  }
+  const contract = resolved.contract;
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  const hexParsed = parseHexInput(resolved.codeHexData.toString("utf8"));
+  if (hexParsed.ok === false) {
+    return irFail("bad-hex", hexParsed.error.message, contract.id, contract.version);
+  }
+  const bytes = hexParsed.bytes;
+  if (bytes.length !== contract.code_bytes) {
+    return irFail(
+      "code-length-mismatch",
+      `${arch.codeHexFile} is ${String(bytes.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+      contract.id,
+      contract.version,
+    );
+  }
+  const digest = sha256Hex(Uint8Array.from(bytes));
+  if (digest !== contract.code_sha256) {
+    return irFail(
+      "code-digest-mismatch",
+      `${arch.codeHexFile} digest ${digest} does not match contract ${contract.code_sha256}`,
+      contract.id,
+      contract.version,
+    );
+  }
+
+  if (contract.rodata !== null) {
+    const rodataFile = arch.codeHexFile.replace("code.hex", "rodata.hex");
+    let rawRodata: string;
+    try {
+      rawRodata = readFileSync(join(dirPath, rodataFile), "utf8");
+    } catch {
+      return irFail("missing-file", `${rodataFile} declared in contract but missing`, contract.id, contract.version);
+    }
+    const rodataParsed = parseHexInput(rawRodata);
+    if (rodataParsed.ok === false) {
+      return irFail("hex-parse-error", rodataParsed.error.message, contract.id, contract.version);
+    }
+    const rodataBytes = Uint8Array.from(rodataParsed.bytes);
+    if (rodataBytes.length !== contract.rodata.bytes) {
+      return irFail("rodata-length-mismatch", `${rodataFile} length mismatch`, contract.id, contract.version);
+    }
+    if (sha256Hex(rodataBytes) !== contract.rodata.sha256) {
+      return irFail("rodata-digest-mismatch", `${rodataFile} digest mismatch`, contract.id, contract.version);
+    }
+  }
+  void parseJson;
+  void validateContract;
+
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) {
+    return irFail(decoded.code, decoded.message, contract.id, contract.version, decoded.offset);
+  }
+  const insns = decoded.insns;
+
+  let syscallCount = 0;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (insn.opClass === "call") {
+      return irFail(
+        "external-call-not-allowed",
+        "catalog bundles must not contain external call instructions",
+        contract.id,
+        contract.version,
+        insn.offset,
+      );
+    }
+    if (insn.opClass === "jmp_indirect") {
+      return irFail(
+        "opcode-not-allowed",
+        "catalog bundles must not contain uncertified indirect jump instructions",
+        contract.id,
+        contract.version,
+        insn.offset,
+      );
+    }
+    if (insn.opClass === "syscall") {
+      syscallCount += 1;
+      if (contract.verification_mode === "audited_syscall_primitive") {
+        if (arch.id === "linux-aarch64" && insn.immediate !== 0) {
+          return irFail(
+            "opcode-not-allowed",
+            "linux-aarch64 audited_syscall_primitive bundles may only issue svc #0",
+            contract.id,
+            contract.version,
+            insn.offset,
+          );
+        }
+        continue;
+      }
+    }
+    const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
+    if (verdict.ok === false) {
+      return irFail(verdict.code, verdict.message, contract.id, contract.version, insn.offset);
+    }
+  }
+
+  if (contract.verification_mode === "audited_syscall_primitive" && syscallCount === 0) {
+    return irFail(
+      "contract-violation",
+      "audited_syscall_primitive bundle must contain at least one syscall instruction",
+      contract.id,
+      contract.version,
+    );
+  }
+
+  const cross = crossCheckForArch(arch, bytes, insns);
+  if (cross.ok === false) {
+    return irFail(cross.code, cross.message, contract.id, contract.version);
+  }
+
+  const offsets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) offsets.add(insns[i]!.offset);
+  for (let i = 0; i < contract.allowed_entry_offsets.length; i++) {
+    const off = contract.allowed_entry_offsets[i]!;
+    if (!offsets.has(off)) {
+      return irFail(
+        "entry-into-interior",
+        `allowed_entry_offsets contains offset ${String(off)}, which is not a decoded instruction boundary`,
+        contract.id,
+        contract.version,
+      );
+    }
+  }
+
+  // Two-tier IR lifting + decoder semantic-field cross-check on EVERY catalog bundle.
+  let exactCount = 0;
+  let havocCount = 0;
+  if (arch.id === "linux-aarch64") {
+    const lifted = liftAndCheckArm64(insns);
+    if (lifted.ok === false) {
+      return irFail(
+        "ir-lifter-mismatch",
+        `arm64 lifter disagreed with decoder at offset ${String(lifted.offset)} (${lifted.opName}): ${lifted.mismatches.join("; ")}`,
+        contract.id,
+        contract.version,
+        lifted.offset,
+      );
+    }
+    for (let i = 0; i < lifted.lifted.length; i++) {
+      const item = lifted.lifted[i]!;
+      const tier = requireArm64TierForConsumer(item, "verifier");
+      if (tier.ok === false) {
+        return irFail(tier.code, tier.message, contract.id, contract.version, item.offset, exactCount, havocCount);
+      }
+      if (item.tier === "exact") exactCount += 1;
+      else havocCount += 1;
+    }
+
+    if (contract.verification_mode === "audited_syscall_primitive") {
+      for (let i = 0; i < insns.length; i++) {
+        for (const mem of insns[i]!.memAccess) {
+          if (mem.ripRelative || mem.base === null) {
+            return irFail(
+              "illegal-memory-access",
+              "RIP-relative or absolute addressing is not allowed",
+              contract.id,
+              contract.version,
+              insns[i]!.offset,
+              exactCount,
+              havocCount,
+            );
+          }
+        }
+      }
+      return {
+        ok: true,
+        code: "audited-syscall-verified",
+        message: "audited syscall primitive verified via IR",
+        id: contract.id,
+        version: contract.version,
+        offset: null,
+        exactCount,
+        havocCount,
+      };
+    }
+
+    const prof = catalogIrProfile(contract);
+    const stepFn = makeIrStepInsnArm64(lifted.lifted);
+    const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+    if (structRes.ok === false) {
+      return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+    }
+    return {
+      ok: true,
+      code: "verified",
+      message: "catalog bundle verified via IR",
+      id: contract.id,
+      version: contract.version,
+      offset: null,
+      exactCount,
+      havocCount,
+    };
+  }
+
+  const lifted = liftAndCheckX64(insns);
+  if (lifted.ok === false) {
+    return irFail(
+      "ir-lifter-mismatch",
+      `x64 lifter disagreed with decoder at offset ${String(lifted.offset)} (${lifted.opName}): ${lifted.mismatches.join("; ")}`,
+      contract.id,
+      contract.version,
+      lifted.offset,
+    );
+  }
+  for (let i = 0; i < lifted.lifted.length; i++) {
+    const item = lifted.lifted[i]!;
+    const tier = requireTierForConsumer(item, "verifier");
+    if (tier.ok === false) {
+      return irFail(tier.code, tier.message, contract.id, contract.version, item.offset, exactCount, havocCount);
+    }
+    if (item.tier === "exact") exactCount += 1;
+    else havocCount += 1;
+  }
+
+  if (contract.verification_mode === "audited_syscall_primitive") {
+    for (let i = 0; i < insns.length; i++) {
+      for (const mem of insns[i]!.memAccess) {
+        if (mem.ripRelative || mem.base === null) {
+          return irFail(
+            "illegal-memory-access",
+            "RIP-relative or absolute addressing is not allowed",
+            contract.id,
+            contract.version,
+            insns[i]!.offset,
+            exactCount,
+            havocCount,
+          );
+        }
+      }
+    }
+    return {
+      ok: true,
+      code: "audited-syscall-verified",
+      message: "audited syscall primitive verified via IR",
+      id: contract.id,
+      version: contract.version,
+      offset: null,
+      exactCount,
+      havocCount,
+    };
+  }
+
+  const prof = catalogIrProfile(contract);
+  const stepFn = makeIrStepInsnX64(lifted.lifted);
+  const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+  if (structRes.ok === false) {
+    return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+  }
+  return {
+    ok: true,
+    code: "verified",
+    message: "catalog bundle verified via IR",
+    id: contract.id,
+    version: contract.version,
+    offset: null,
+    exactCount,
+    havocCount,
+  };
+}
+
+/**
+ * Runs both legacy `verifyCatalogBundle` and IR-backed `verifyCatalogBundleIr` on a bundle
+ * directory in shadow mode, flagging every verdict difference and every false acceptance.
+ */
+export function verifyCatalogBundleShadow(dirPath: string): CatalogShadowResult {
+  const oldResult = verifyCatalogBundle(dirPath);
+  const irResult = verifyCatalogBundleIr(dirPath);
+  const id = oldResult.id ?? irResult.id ?? dirPath;
+  const knownGap = KNOWN_GAP_BY_ID.get(id) ?? null;
+
+  if (oldResult.ok === irResult.ok) {
+    // Both accepted: require exact code agreement (`verified` vs `audited-syscall-verified`)
+    if (oldResult.ok && oldResult.code !== irResult.code) {
+      return {
+        dirPath,
+        id,
+        oldResult,
+        irResult,
+        diff: {
+          dirPath,
+          id,
+          oldOk: oldResult.ok,
+          oldCode: oldResult.code,
+          oldMessage: oldResult.message,
+          irOk: irResult.ok,
+          irCode: irResult.code,
+          irMessage: irResult.message,
+          irOffset: irResult.offset,
+          knownGap,
+          unexpected: true,
+        },
+      };
+    }
+    // If a known gap now passes under IR, surface it as unexpected so the table is updated!
+    if (oldResult.ok && knownGap !== null) {
+      return {
+        dirPath,
+        id,
+        oldResult,
+        irResult,
+        diff: {
+          dirPath,
+          id,
+          oldOk: oldResult.ok,
+          oldCode: oldResult.code,
+          oldMessage: oldResult.message,
+          irOk: irResult.ok,
+          irCode: irResult.code,
+          irMessage: "known gap now verified via IR; remove from CATALOG_CUTOVER_KNOWN_GAPS",
+          irOffset: irResult.offset,
+          knownGap,
+          unexpected: true,
+        },
+      };
+    }
+    return { dirPath, id, oldResult, irResult, diff: null };
+  }
+
+  // False acceptance (`!oldResult.ok && irResult.ok`) is ALWAYS unexpected (fail-closed!).
+  const isPinnedGap = oldResult.ok && !irResult.ok && knownGap !== null && knownGap.irCode === irResult.code;
+  return {
+    dirPath,
+    id,
+    oldResult,
+    irResult,
+    diff: {
+      dirPath,
+      id,
+      oldOk: oldResult.ok,
+      oldCode: oldResult.code,
+      oldMessage: oldResult.message,
+      irOk: irResult.ok,
+      irCode: irResult.code,
+      irMessage: irResult.message,
+      irOffset: irResult.offset,
+      knownGap,
+      unexpected: !isPinnedGap,
+    },
+  };
+}
+
+export function formatCatalogShadowDiffs(diffs: readonly CatalogShadowDiff[]): string {
+  const lines: string[] = [];
+  for (let i = 0; i < diffs.length; i++) {
+    const d = diffs[i]!;
+    const tag = d.unexpected ? "UNEXPECTED" : "KNOWN-GAP";
+    lines.push(
+      `[${tag}] ${d.id}: old=(${String(d.oldOk)}:${d.oldCode} "${d.oldMessage}") vs ir=(${String(d.irOk)}:${d.irCode}@${String(d.irOffset)} "${d.irMessage}")`,
+    );
+  }
+  return lines.join("\n");
+}

@@ -19,6 +19,7 @@ import {
   ARM64_REG_V,
   arm64NormalizeReg,
 } from "./isa-arm64.ts";
+import { deriveArm64FormKeyFromDecoded, deriveArm64FormKeyFromOracle } from "./isa-policy.ts";
 import {
   ORACLE_ARM64_NAME,
   decodeArm64WithOracle,
@@ -438,6 +439,17 @@ export function compareWithArm64Oracle(
         field: "operands",
         ours: decodedArm64OperandRegisters(mine).join(","),
         oracle: `${regProblem}; oracle: ${theirs.mnemonic} ${theirs.operands}`,
+      });
+      continue;
+    }
+    const ourFormKey = mine.formKey ?? deriveArm64FormKeyFromDecoded(mine);
+    const theirFormKey = deriveArm64FormKeyFromOracle(theirs, theirClass);
+    if (ourFormKey !== theirFormKey) {
+      out.push({
+        offset: mine.offset,
+        field: "formKey",
+        ours: ourFormKey,
+        oracle: theirFormKey,
       });
     }
   }

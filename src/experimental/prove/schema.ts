@@ -21,6 +21,8 @@ import { validateContract, type ContractParam, type ContractReturn, type Routine
 import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
 import {
   MAX_SPEC_DEPTH,
+  PROOF_RECEIPT_LEGACY_SCHEMA,
+  PROOF_RECEIPT_SCHEMA,
   SPEC_SCHEMA,
   type RoutineSpec,
   type SpecBinaryOp,
@@ -1462,4 +1464,104 @@ export function parseExprForHints(
     return { ok: false, code: "hints-type-error", message: `hint expression has sort '${checked.sort}', expected '${expectedSort}'` };
   }
   return { ok: true, expr: checked.expr };
+}
+
+export type ProofReceiptValidationResult =
+  | {
+      ok: true;
+      schema: string;
+      legacy: boolean;
+      lowering: string | null;
+      irSchema: string | null;
+      verdict: string;
+      vcSetSha256: string;
+    }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Validates a proof receipt JSON string, accepting `zerolang-proof-receipt-v2` (with
+ * explicit `lowering` and `ir_schema`), explicitly tagging legacy `zerolang-proof-receipt-v1`
+ * or pre-versioned receipts (`legacy: true`), and failing closed on unknown schema versions.
+ */
+export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptValidationResult {
+  const parsed = parseJson(jsonText);
+  if (!parsed.ok) {
+    return { ok: false, code: "receipt-parse-error", message: `${parsed.message} at offset ${String(parsed.offset)}` };
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return { ok: false, code: "receipt-invalid", message: "proof receipt root must be a JSON object" };
+  }
+  const rawSchemaVal = objGet(root, "schema");
+  const verdict = asString(objGet(root, "verdict"));
+  const vcSetSha256 = asString(objGet(root, "vc_set_sha256"));
+  if (verdict === null || vcSetSha256 === null) {
+    return { ok: false, code: "receipt-invalid", message: "proof receipt requires string fields 'verdict' and 'vc_set_sha256'" };
+  }
+
+  // Legacy unversioned or explicit v1 receipt
+  if (rawSchemaVal === null) {
+    return {
+      ok: true,
+      schema: PROOF_RECEIPT_LEGACY_SCHEMA,
+      legacy: true,
+      lowering: null,
+      irSchema: null,
+      verdict,
+      vcSetSha256,
+    };
+  }
+  const schema = asString(rawSchemaVal);
+  if (schema === PROOF_RECEIPT_LEGACY_SCHEMA) {
+    return {
+      ok: true,
+      schema: PROOF_RECEIPT_LEGACY_SCHEMA,
+      legacy: true,
+      lowering: null,
+      irSchema: null,
+      verdict,
+      vcSetSha256,
+    };
+  }
+  if (schema !== PROOF_RECEIPT_SCHEMA) {
+    return {
+      ok: false,
+      code: "receipt-unknown-schema",
+      message: `unsupported proof receipt schema '${String(schema)}' (expected '${PROOF_RECEIPT_SCHEMA}')`,
+    };
+  }
+
+  const lowering = asString(objGet(root, "lowering"));
+  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1") {
+    return {
+      ok: false,
+      code: "receipt-invalid",
+      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', or 'wasm32-v1'`,
+    };
+  }
+  const rawIrSchema = objGet(root, "ir_schema");
+  const irSchema = rawIrSchema === null || rawIrSchema.kind === "null" ? null : asString(rawIrSchema);
+  if (lowering === "x64-ir-v1" && irSchema !== "zerolang-ir-x64-v1") {
+    return {
+      ok: false,
+      code: "receipt-invalid",
+      message: `proof receipt v2 with lowering 'x64-ir-v1' requires ir_schema 'zerolang-ir-x64-v1'`,
+    };
+  }
+  if ((lowering === "arm64-v1" || lowering === "wasm32-v1") && irSchema !== null) {
+    return {
+      ok: false,
+      code: "receipt-invalid",
+      message: `proof receipt v2 with lowering '${lowering}' requires ir_schema null`,
+    };
+  }
+  return {
+    ok: true,
+    schema,
+    legacy: false,
+    lowering,
+    irSchema,
+    verdict,
+    vcSetSha256,
+  };
 }

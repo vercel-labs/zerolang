@@ -26,7 +26,13 @@ zero run-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 
 zero trace-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
 
 # Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
-zero run-elf --elf prog.elf --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
+zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
+
+# The image is verified against the project --project names, by the verifier verify-elf runs.
+# No project means no run. --unverified runs an image with no project, for lab work, and the
+# report says verified: false. The two flags together are a usage error.
+zero run-elf --elf prog.elf --project demo --stdin-hex 616263
+zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
 
 # Profiling (native perf script or built-in wasm interpreter)
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10

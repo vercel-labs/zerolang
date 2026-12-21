@@ -20,6 +20,7 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
+import { profileAllowsVector } from "./isa-policy.ts";
 import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -823,11 +824,7 @@ export function checkReturnValue(
 ): Violation | null {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   if (ret.kind === "f32" || ret.kind === "vec4f") {
-    if (
-      profile.id !== "zerolang-simd-v1" &&
-      profile.id !== "zerolang-module-v1" &&
-      profile.id !== "zerolang-neon-arm64-v1"
-    ) {
+    if (!profileAllowsVector(profile.id)) {
       return refuse(
         "return-value",
         insn,
@@ -1148,7 +1145,7 @@ export function checkTailCallContractCompat(
 
   for (const ret of callerContract.abi.returns) {
     if (ret.kind === "f32" || ret.kind === "vec4f") {
-      if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+      if (!profileAllowsVector(profile.id)) {
         return refuse(
           "return-value",
           insn,

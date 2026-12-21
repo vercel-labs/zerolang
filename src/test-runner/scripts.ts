@@ -193,7 +193,7 @@ function spawnSuiteWithHardTimeout(
   if (process.platform !== "win32") {
     return spawnSync(
       nodeExec,
-      ["-e", PG_SUPERVISOR_SCRIPT, String(limitMs), String(MAX_SUITE_OUTPUT_BYTES), spawnCmd, ...spawnArgs],
+      ["-e", PG_SUPERVISOR_SCRIPT, "--", String(limitMs), String(MAX_SUITE_OUTPUT_BYTES), spawnCmd, ...spawnArgs],
       {
         cwd,
         env: childEnv,

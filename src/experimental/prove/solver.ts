@@ -337,7 +337,8 @@ function checkBv64LinearExpr(
       else break;
     }
   }
-  function inferSort(): "bv64" | "bv8" | "bool" | "mem" | null {
+  function inferSort(depth: number): "bv64" | "bv8" | "bool" | "mem" | null {
+    if (depth > 256) return null;
     skipWs();
     if (pos >= n) return null;
     if (text.charCodeAt(pos) !== 40) {
@@ -377,7 +378,7 @@ function checkBv64LinearExpr(
         pos += 1;
         break;
       }
-      const a = inferSort();
+      const a = inferSort(depth + 1);
       if (a === null) return null;
       args.push(a);
     }
@@ -410,7 +411,7 @@ function checkBv64LinearExpr(
     }
     return null;
   }
-  const s = inferSort();
+  const s = inferSort(0);
   skipWs();
   return s === "bool" && pos === n;
 }
@@ -451,12 +452,15 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
   const ufNames = new Set<string>();
   const ufTerms = new Set<string>();
 
+  const isReservedLiaName = (nm: string): boolean => nm === "M64" || nm === "uadd64" || nm === "usub64";
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
     if (line.length === 0 || line.startsWith(";") || line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
     let m: RegExpExecArray | null;
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
       bv64Vars.add(nm);
       out.push("(declare-const " + nm + " Int)");
       rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " M64)))");
@@ -464,6 +468,7 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
     }
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 8\)\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
       bv8Vars.add(nm);
       out.push("(declare-const " + nm + " Int)");
       rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " 256)))");
@@ -471,18 +476,21 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
     }
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(Array \(_ BitVec 64\) \(_ BitVec 8\)\)\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
       memVars.add(nm);
       out.push("(declare-const " + nm + " (Array Int Int))");
       continue;
     }
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) Bool\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
       boolVars.add(nm);
       out.push(line);
       continue;
     }
     if ((m = /^\(declare-fun ([a-zA-Z0-9_]+) \(\(_ BitVec 64\)\) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      if (isReservedLiaName(nm)) return null;
       ufNames.add(nm);
       out.push("(declare-fun " + nm + " (Int) Int)");
       continue;
@@ -527,7 +535,7 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
         }
       }
       ufTerms.add(rw.slice(fPos, q));
-      fPos = q;
+      fPos += 1;
     }
     out.push(rw);
   }
