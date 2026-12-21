@@ -80,6 +80,7 @@ function makeContract(opts: {
   sideEffect?: "pure" | "mem_write";
   disjointPairs?: [string, string][];
   termination?: unknown;
+  rodata?: { bytes: number; align: 1 | 2 | 4 | 8 | 16 | 32 | 64 };
 }): string {
   const clobSet = new Set(opts.clobbers);
   const pres = [...opts.preserves];
@@ -95,7 +96,14 @@ function makeContract(opts: {
     verification_mode: "self_verified",
     code_sha256: sha256OfBytes(opts.bytes),
     code_bytes: opts.bytes.length,
-    rodata: null,
+    rodata:
+      opts.rodata === undefined
+        ? null
+        : {
+            sha256: sha256OfBytes(new Array<number>(opts.rodata.bytes).fill(0)),
+            bytes: opts.rodata.bytes,
+            align: opts.rodata.align,
+          },
     allowed_entry_offsets: [0],
     abi: {
       params: opts.params,
@@ -1086,7 +1094,6 @@ test("security regression: lazy COW taint buffers stay bounded on large module-p
   const contract = valContract.value;
   const moduleProfile = profileById("zerolang-module-v1")!;
 
-  const rssBefore = process.memoryUsage().rss;
   const t0 = Date.now();
   const verified = verifyLeafWithStates(nopBytes, moduleProfile, null, contract);
   assert.equal(verified.ok, true, verified.ok ? "" : verified.result.message);
@@ -1095,6 +1102,10 @@ test("security regression: lazy COW taint buffers stay bounded on large module-p
   assert.equal(parsedSpec.ok, true);
   if (!parsedSpec.ok) return;
 
+  // Sample RSS after the existing verifier has run: the ceiling below bounds the taint analysis,
+  // not the ordinary verifier's allocations, which are not this test's subject.
+  global.gc?.();
+  const rssBefore = process.memoryUsage().rss;
   const okRes = verifySideChannelX64(
     verified.insns,
     verified.states,
@@ -1125,6 +1136,93 @@ test("security regression: lazy COW taint buffers stay bounded on large module-p
     assert.equal(capped.code, "ct-analysis-budget");
     assert.equal(capped.violatedInvariant, "taint-memory");
   }
+});
+
+test("security regression: a secret opmask on a RIP-relative rodata load is refused, public and unmasked ones prove", () => {
+  // The masked load reads pinned constant data, which the address check exempts, but the mask
+  // itself carries the secret: the opmask check must run before that exemption.
+  const dispTarget = 0x40; // rodata base for a 0x24-byte routine with 64-byte alignment
+  const insnEnd = 0x14; // end of the EVEX vpcmpeqb below
+  const disp = dispTarget - insnEnd;
+  const bytes = [
+    0x48, 0x83, 0xfe, 0x40, // cmp rsi, 64
+    0x72, 0x1b, // jb 0x21 (.done)
+    0xc5, 0xf8, 0x92, 0xca, // kmovw k1, edx
+    0x62, 0xf1, 0x7d, 0x49, 0x74, 0x15, // vpcmpeqb k2{k1}, zmm0 | zmm0, [rip+disp32]
+    disp & 0xff, (disp >>> 8) & 0xff, (disp >>> 16) & 0xff, (disp >>> 24) & 0xff,
+    0xc5, 0xf8, 0x93, 0xc2, // kmovw eax, k2
+    0xc5, 0xf4, 0x47, 0xc9, // kxorw k1, k1, k1
+    0xc5, 0xec, 0x47, 0xd2, // kxorw k2, k2, k2
+    0xc3, // ret
+    0x31, 0xc0, // xor eax, eax
+    0xc3, // ret
+  ];
+  assert.equal(insnEnd, 0x14);
+  assert.equal(bytes.length, 0x24);
+  const contractJson = makeContract({
+    bytes,
+    profile: "zerolang-avx512-v1",
+    sideEffect: "pure",
+    rodata: { bytes: 64, align: 64 },
+    params: [
+      { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "param", reg: "rsi" }, align: 1, nullable: false },
+      { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: 4096 },
+      { reg: "rdx", name: "mask", kind: "int", width: 64, signed: false, min: 0, max: 65535 },
+    ],
+    returns: [],
+    clobbers: ["rax", "flags", "k1", "k2"],
+    preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "rdx"],
+  });
+  const avx512Profile = profileById("zerolang-avx512-v1")!;
+  const cParsed = parseJson(contractJson);
+  assert.equal(cParsed.ok, true);
+  if (!cParsed.ok) return;
+  const cVal = validateContract(cParsed.value);
+  assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+  if (!cVal.ok) return;
+  const verified = verifyLeafWithStates(bytes, avx512Profile, null, cVal.value);
+  assert.equal(verified.ok, true, verified.ok ? "" : `${verified.result.code}: ${verified.result.message}`);
+  if (!verified.ok) return;
+
+  const secretMaskSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "mask", scope: "value" }],
+        returns: [],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(secretMaskSpec.ok, true, secretMaskSpec.ok ? "" : secretMaskSpec.message);
+  if (!secretMaskSpec.ok) return;
+  const refused = verifySideChannelX64(verified.insns, verified.states, secretMaskSpec.spec, cVal.value, null, avx512Profile);
+  assert.equal(refused.ok, false, "a secret opmask on a RIP-relative rodata load must be refused");
+  if (!refused.ok) {
+    assert.equal(refused.code, "ct-secret-mem-addr");
+    assert.equal(refused.detail, "opmask:k1");
+  }
+
+  const publicMaskSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(publicMaskSpec.ok, true, publicMaskSpec.ok ? "" : publicMaskSpec.message);
+  if (!publicMaskSpec.ok) return;
+  const proved = verifySideChannelX64(verified.insns, verified.states, publicMaskSpec.spec, cVal.value, null, avx512Profile);
+  assert.equal(proved.ok, true, proved.ok ? "" : `${proved.code}: ${proved.message}`);
 });
 
 test("security regression: AVX-512 masked memory access with secret opmask k1 is refused while public opmask proves", () => {

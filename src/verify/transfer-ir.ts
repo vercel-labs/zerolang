@@ -715,6 +715,16 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           const reg = stmt.place.reg;
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
+          // PAC/AUT re-sign the pointer but leave the register's role alone, so the untouched
+          // link-register entry identity (`saved` x30) must survive for the callee-saved return
+          // check, exactly as the existing verifier keeps it.
+          if (idx >= 0 && insn.opClass === "pac" && archNormalizeReg(arch, reg) === "x30") {
+            const cur = next.regs[idx] as RegVal;
+            if (cur.tag === "saved" && cur.origReg === idx) {
+              markWritten(next, idx);
+              break;
+            }
+          }
           if (idx >= 0) {
             next.regs[idx] = topVal();
             markWritten(next, idx);
@@ -1191,6 +1201,16 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           const reg = stmt.place.reg;
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
+          // PAC/AUT re-sign the pointer but leave the register's role alone, so the untouched
+          // link-register entry identity (`saved` x30) survives for the callee-saved return
+          // check, exactly as the existing verifier keeps it.
+          if (idx >= 0 && insn.opClass === "pac" && archNormalizeReg(arch, reg) === "x30") {
+            const cur = next.regs[idx] as RegVal;
+            if (cur.tag === "saved" && cur.origReg === idx) {
+              markWritten(next, idx);
+              break;
+            }
+          }
           if (idx >= 0) {
             // Post/pre-indexed NEON/FP load/store (`ld1 {v0.16b}, [x0], #16`, `ldr q0, [x0], #16`):
             // the vector register is havoc'd, while the base pointer advances by exact `insn.immediate`.

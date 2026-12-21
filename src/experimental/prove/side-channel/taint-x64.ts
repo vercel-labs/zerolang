@@ -337,8 +337,15 @@ function joinTaintInto(
       }
     }
   }
+  // Remember the destination's own summary for each region before the join overwrites it: the
+  // byte-level merge below must not mistake a bit this join just added for one the destination
+  // already carried, or a public region joined with a partly tainted one would be treated as
+  // uniformly tainted and every untouched byte would come out secret-tainted.
+  const dstUniformBefore: number[] = new Array<number>(dst.regions.length);
   for (let i = 0; i < dst.regions.length; i++) {
-    const n = (dst.regions[i] as number) | (src.regions[i] as number);
+    const before = dst.regions[i] as number;
+    dstUniformBefore[i] = before;
+    const n = before | (src.regions[i] as number);
     if (n !== dst.regions[i]) { dst.regions[i] = n; changed = true; }
   }
   for (let i = 0; i < dst.regionBytes.length; i++) {
@@ -346,7 +353,7 @@ function joinTaintInto(
     const da = dst.regionBytes[i] ?? null;
     const sa = src.regionBytes[i] ?? null;
     const span = (regionsMeta[i] as RegionMeta).fixedSpan ?? 0;
-    const dUniform = dst.regions[i] as number;
+    const dUniform = dstUniformBefore[i] as number;
     const sUniform = src.regions[i] as number;
     if (da === sa) {
       // Both null (uniform) or same shared COW buffer: if both null, dst.regions[i] already joined above!
@@ -589,6 +596,22 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
 }
 
 function checkMemAddrPublic(st: TaintState, insn: DecodedInsn, access: MemAccess): SideChannelViolation | null {
+  // AVX-512 masked memory operations suppress memory faults and cache-line touches per opmask lane,
+  // so a secret-tainted opmask register (k0-k7) leaks secrets through memory access footprint. That
+  // leak does not depend on where the bytes live, so the mask check runs before the RIP-relative
+  // exemption below: a masked load from pinned constant data still leaks its mask.
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const rr = insn.readsRegs[i] as string;
+    if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
+      return fail(
+        "ct-secret-mem-addr",
+        insn,
+        "constant-time",
+        "opmask:" + rr,
+        `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
+      );
+    }
+  }
   if (access.ripRelative) return null;
   if (access.base !== null && readGprTaint(st, access.base) !== 0) {
     return fail(
@@ -607,20 +630,6 @@ function checkMemAddrPublic(st: TaintState, insn: DecodedInsn, access: MemAccess
       "index:" + access.index,
       `memory address index register '${access.index}' depends on secret data at 0x${insn.offset.toString(16)}`,
     );
-  }
-  // AVX-512 masked memory operations suppress memory faults and cache-line touches per opmask lane,
-  // so a secret-tainted opmask register (k0-k7) leaks secrets through memory access footprint.
-  for (let i = 0; i < insn.readsRegs.length; i++) {
-    const rr = insn.readsRegs[i] as string;
-    if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
-      return fail(
-        "ct-secret-mem-addr",
-        insn,
-        "constant-time",
-        "opmask:" + rr,
-        `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
-      );
-    }
   }
   return null;
 }
