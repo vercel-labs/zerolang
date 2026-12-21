@@ -905,14 +905,12 @@ function checkCallSiteAndArgs(
     const idx = gprIndex(cp.reg);
     if (idx >= 0) calleeParamGprs.add(idx);
   }
-  const calleePreserved = new Set<string>(target.contract.abi.preserves);
-
-  // 1. Cleanliness check: non-param, non-preserved GPRs, vectors, masks, and flags must be Public
+  // 1. Cleanliness check: every non-parameter GPR, vector, mask, and flag must be Public.
+  // A callee's standalone proof seeds all non-parameter registers (including callee-preserved ones)
+  // and flags as Public, so passing secret taint in any of them could let the callee branch on it.
   for (let g = 0; g < GPR_COUNT; g++) {
     const rName = REG64[g] as string;
     if (calleeParamGprs.has(g)) continue;
-    if (!isTailCall && calleePreserved.has(rName)) continue;
-    if (isTailCall && calleePreserved.has(rName) && flowState.written[g] === false) continue;
     if ((pre.gpr[g] as number) !== 0) {
       return fail(
         "ct-callee-dirty-call-site",
@@ -945,17 +943,36 @@ function checkCallSiteAndArgs(
       );
     }
   }
-  if (!calleePreserved.has("flags")) {
-    for (let f = 0; f < FLAG_COUNT; f++) {
-      if ((pre.flags[f] as number) !== 0) {
-        return fail(
-          "ct-callee-dirty-call-site",
-          insn,
-          "interprocedural",
-          "flag:" + (FLAG_NAMES[f] as string),
-          `status flag '${FLAG_NAMES[f] as string}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
-        );
+  for (let f = 0; f < FLAG_COUNT; f++) {
+    if ((pre.flags[f] as number) !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        "flag:" + (FLAG_NAMES[f] as string),
+        `status flag '${FLAG_NAMES[f] as string}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  if (pre.stack !== null) {
+    let firstDirty = -1;
+    let lastDirty = -1;
+    for (let d = 1; d <= pre.stack.length; d++) {
+      if ((pre.stack[d - 1] as number) !== 0) {
+        if (firstDirty < 0) firstDirty = d;
+        lastDirty = d;
+      } else if (firstDirty >= 0) {
+        break;
       }
+    }
+    if (firstDirty >= 0) {
+      return fail(
+        isTailCall ? "ct-secret-stack-not-erased" : "ct-callee-dirty-call-site",
+        insn,
+        isTailCall ? "secret-erasure" : "interprocedural",
+        "stack_depth:[" + String(firstDirty) + ".." + String(lastDirty) + "]",
+        `stack/red-zone depth [${String(firstDirty)}..${String(lastDirty)}] holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
     }
   }
 
@@ -1473,16 +1490,39 @@ function stepTaintInsn(
         );
       }
     } else if (insn.opName === "vpsllvd") {
-      const cntVec = insn.srcReg2 ?? (insn.readsRegs.length >= 2 ? (insn.readsRegs[1] as string) : null);
-      if (cntVec === null || readAnyRegTaint(pre, cntVec) !== 0) {
-        return fail(
-          "ct-secret-var-latency",
-          insn,
-          "constant-time",
-          "vpsllvd:count",
-          `variable vector shift 'vpsllvd' uses secret count vector at 0x${insn.offset.toString(16)}`,
-        );
+      if (insn.memAccess.length > 0) {
+        for (let i = 0; i < insn.memAccess.length; i++) {
+          const m = insn.memAccess[i] as MemAccess;
+          if (readMemTaint(pre, flowState, m, regionsMeta, aliasMatrix) !== 0) {
+            return fail(
+              "ct-secret-var-latency",
+              insn,
+              "constant-time",
+              "vpsllvd:count:mem",
+              `variable vector shift 'vpsllvd' uses secret memory count operand at 0x${insn.offset.toString(16)}`,
+            );
+          }
+        }
+      } else {
+        const cntVec = insn.srcReg2 ?? (insn.readsRegs.length >= 2 ? (insn.readsRegs[1] as string) : null);
+        if (cntVec === null || readAnyRegTaint(pre, cntVec) !== 0) {
+          return fail(
+            "ct-secret-var-latency",
+            insn,
+            "constant-time",
+            "vpsllvd:count",
+            `variable vector shift 'vpsllvd' uses secret count vector at 0x${insn.offset.toString(16)}`,
+          );
+        }
       }
+    } else {
+      return fail(
+        "ct-secret-var-latency",
+        insn,
+        "constant-time",
+        insn.opName + ":ctrl",
+        `instruction '${insn.opName}' requires an explicit public control operand check at 0x${insn.offset.toString(16)}`,
+      );
     }
   }
 

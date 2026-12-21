@@ -819,3 +819,301 @@ test("struct_ptr arguments enforce callee pointee secrecy classification", () =>
   );
   assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
 });
+
+test("call site refuses secret taint in callee-preserved non-parameter register", () => {
+  // Callee preserves rbx (and does not take rbx as a parameter): mov eax, edi; sub edi, edi; ret
+  const calleeBytes = [0x89, 0xf8, 0x29, 0xff, 0xc3];
+  const calleeCText = makeContractText({
+    id: "crypto/pres_callee",
+    bytes: calleeBytes,
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const calleeC = parseContract(calleeCText);
+  const calleeSummary: CalleeSideChannelSummary = {
+    rangeId: "crypto/pres_callee",
+    codeSha256: calleeC.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    constantTime: true,
+    secretErasure: "proved",
+    secrets: null,
+    declassified: [],
+  };
+
+  // Caller saves rbx, copies secret rsi into rbx, calls callee (which preserves rbx!), then wipes/restores rbx:
+  // push rbx (53); mov ebx, esi (89 f3); sub esi, esi (29 f6); call +0x0ff6 (e8 f6 0f 00 00, next VA = 0x100a -> 0x2000);
+  // sub ebx, ebx (29 db); pop rbx (5b); ret (c3)
+  const callerBytes = [0x53, 0x89, 0xf3, 0x29, 0xf6, 0xe8, 0xf6, 0x0f, 0x00, 0x00, 0x29, 0xdb, 0x5b, 0xc3];
+  const callerCText = makeContractText({
+    id: "crypto/pres_caller",
+    bytes: callerBytes,
+    params: [
+      { reg: "rdi", name: "pub_x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      { reg: "rsi", name: "sec_y", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "rsi", "flags"],
+    stackBytes: 8,
+  });
+  const callerC = parseContract(callerCText);
+  const callCtx: CallContext = {
+    callerRangeId: "crypto/pres_caller",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/pres_callee", entryVa: 0x2000, allowedOffsets: [0], contract: calleeC, callees: [] }],
+  };
+  const callerVr = verifyLeafWithStates(callerBytes, FUNC_V2_PROFILE, callCtx, callerC);
+  assert.equal(callerVr.ok, true, callerVr.ok ? "" : callerVr.result.message);
+  if (!callerVr.ok) return;
+
+  const callerSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "sec_y", scope: "value" }], returns: [{ name: "res", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    callerCText,
+  );
+  assert.equal(callerSpec.ok, true);
+  if (!callerSpec.ok) return;
+
+  // Negative: secret in callee-preserved rbx at call site must fail closed -> ct-callee-dirty-call-site
+  const rBad = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSpec.spec, callerC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [calleeSummary] },
+  );
+  assert.equal(rBad.ok, false);
+  if (!rBad.ok) assert.equal(rBad.code, "ct-callee-dirty-call-site");
+});
+
+test("memory-form vpsllvd refuses secret count data at public address and accepts public memory counts", () => {
+  // vpsllvd zmm0, zmm1, [rdi] (62 f2 75 48 47 07); vpxord zmm0, zmm0, zmm0 (62 f1 7d 48 ef c0);
+  // vpxord zmm1, zmm1, zmm1 (62 f1 75 48 ef c9); xor eax, eax (31 c0); ret (c3)
+  const bytes = [
+    0x62, 0xf2, 0x75, 0x48, 0x47, 0x07,
+    0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0,
+    0x62, 0xf1, 0x75, 0x48, 0xef, 0xc9,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const cText = makeContractText({
+    id: "crypto/vpsllvd_mem",
+    bytes,
+    params: [
+      { reg: "rdi", name: "cnt", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 1, nullable: false },
+      { reg: "rsi", name: "other", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "flags"],
+  });
+  const contract = parseContract(cText);
+  const dec = decodeLeaf(bytes);
+  assert.equal(dec.ok, true, dec.ok ? "" : dec.message);
+  if (!dec.ok) return;
+  // Synthesize FlowStates with rdi bound to ptr region for `cnt` (same length as dec.insns = 5)
+  const probeVr = verifyLeafWithStates([0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3], FUNC_V2_PROFILE, null, contract);
+  assert.equal(probeVr.ok, true, probeVr.ok ? "" : probeVr.result.message);
+  if (!probeVr.ok) return;
+  const flowStates = probeVr.states.slice(0, dec.insns.length);
+
+  // Negative: `cnt` pointee is secret (rdi pointer itself is public) -> ct-secret-var-latency under BOTH models
+  const secCntSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "cnt", scope: "pointee" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    cText,
+  );
+  assert.equal(secCntSpec.ok, true);
+  if (secCntSpec.ok) {
+    for (const model of ["x86_64-doitm-v1", "x86_64-no-mul-v1"] as const) {
+      const rBad = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, model);
+      assert.equal(rBad.ok, false);
+      if (!rBad.ok) assert.equal(rBad.code, "ct-secret-var-latency");
+    }
+  }
+
+  // Positive: `cnt` pointee is public (only `other` in rsi is secret, erased before ret via sub esi, esi) -> passes
+  const pubBytes = [
+    0x62, 0xf2, 0x75, 0x48, 0x47, 0x07,
+    0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0,
+    0x29, 0xf6,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const pubCText = makeContractText({
+    id: "crypto/vpsllvd_mem_pub",
+    bytes: pubBytes,
+    params: [
+      { reg: "rdi", name: "cnt", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 1, nullable: false },
+      { reg: "rsi", name: "other", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rsi", "flags"],
+  });
+  const pubC = parseContract(pubCText);
+  const pubDec = decodeLeaf(pubBytes);
+  assert.equal(pubDec.ok, true);
+  if (!pubDec.ok) return;
+  const pubProbe = verifyLeafWithStates([0x90, 0x90, 0x29, 0xf6, 0x31, 0xc0, 0xc3], FUNC_V2_PROFILE, null, pubC);
+  assert.equal(pubProbe.ok, true);
+  if (!pubProbe.ok) return;
+  const pubSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "other", scope: "value" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    pubCText,
+  );
+  assert.equal(pubSpec.ok, true);
+  if (pubSpec.ok) {
+    const rOk = verifySideChannelX64(pubDec.insns, pubProbe.states.slice(0, pubDec.insns.length), pubSpec.spec, pubC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1");
+    assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+  }
+});
+
+test("call site refuses secret stack/red-zone spill and secret preserved flags before call", () => {
+  // Pure callee that preserves flags: mov eax, edi (89 f8); ret (c3)
+  const calleeBytes = [0x89, 0xf8, 0xc3];
+  const calleeCText = JSON.stringify({
+    schema: "zerolang-contract-v1",
+    id: "crypto/pure_callee",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: sha256OfBytes(calleeBytes),
+    code_bytes: calleeBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      clobbers: ["rax"],
+      preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "flags"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line" },
+  });
+  const calleeC = parseContract(calleeCText);
+  const calleeSummary: CalleeSideChannelSummary = {
+    rangeId: "crypto/pure_callee",
+    codeSha256: calleeC.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    constantTime: true,
+    secretErasure: "proved",
+    secrets: null,
+    declassified: [],
+  };
+
+  // Part A: secret spilled into red zone [rsp - 8] before call, wiped only after call -> ct-callee-dirty-call-site
+  // mov [rsp - 8], esi (89 74 24 f8); sub esi, esi (29 f6);
+  // call +0x0ff5 (e8 f5 0f 00 00, next VA = 0x100b -> 0x2000);
+  // mov dword [rsp - 8], 0 (c7 44 24 f8 00 00 00 00); ret (c3)
+  const spillBytes = [
+    0x89, 0x74, 0x24, 0xf8,
+    0x29, 0xf6,
+    0xe8, 0xf5, 0x0f, 0x00, 0x00,
+    0xc7, 0x44, 0x24, 0xf8, 0x00, 0x00, 0x00, 0x00,
+    0xc3,
+  ];
+  const spillCText = makeContractText({
+    id: "crypto/spill_caller",
+    bytes: spillBytes,
+    params: [
+      { reg: "rdi", name: "pub_x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      { reg: "rsi", name: "sec_y", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rsi", "flags"],
+  });
+  const spillC = parseContract(spillCText);
+  const spillCtx: CallContext = {
+    callerRangeId: "crypto/spill_caller",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/pure_callee", entryVa: 0x2000, allowedOffsets: [0], contract: calleeC, callees: [] }],
+  };
+  const spillVr = verifyLeafWithStates(spillBytes, FUNC_V2_PROFILE, spillCtx, spillC);
+  assert.equal(spillVr.ok, true, spillVr.ok ? "" : spillVr.result.message);
+  if (spillVr.ok) {
+    const spillSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec_y", scope: "value" }], returns: [{ name: "res", classification: "public" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      spillCText,
+    );
+    assert.equal(spillSpec.ok, true);
+    if (spillSpec.ok) {
+      const rSpill = verifySideChannelX64(
+        spillVr.insns, spillVr.states, spillSpec.spec, spillC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx: spillCtx, calleeSummaries: [calleeSummary] },
+      );
+      assert.equal(rSpill.ok, false);
+      if (!rSpill.ok) assert.equal(rSpill.code, "ct-callee-dirty-call-site");
+    }
+  }
+
+  // Part B: secret status flag set before calling callee that preserves flags -> ct-callee-dirty-call-site
+  // xor esi, esi leaves AF undefined? Even clearer: add esi, 1 (83 c6 01) taints ALL 6 flags from secret esi,
+  // then mov esi, 0 (be 00 00 00 00) wipes esi WITHOUT clearing flags, then call pure_callee, then sub esi, esi (29 f6), ret (c3).
+  // Offsets: add(3) + mov(5) + call(5) -> next VA = 0x100d -> 0x2000: rel32 = 0x0ff3
+  const flagBytes = [
+    0x83, 0xc6, 0x01,
+    0xbe, 0x00, 0x00, 0x00, 0x00,
+    0xe8, 0xf3, 0x0f, 0x00, 0x00,
+    0x29, 0xf6,
+    0xc3,
+  ];
+  const flagCText = makeContractText({
+    id: "crypto/flag_caller",
+    bytes: flagBytes,
+    params: [
+      { reg: "rdi", name: "pub_x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      { reg: "rsi", name: "sec_y", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rsi", "flags"],
+  });
+  const flagC = parseContract(flagCText);
+  const flagCtx: CallContext = {
+    callerRangeId: "crypto/flag_caller",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "crypto/pure_callee", entryVa: 0x2000, allowedOffsets: [0], contract: calleeC, callees: [] }],
+  };
+  const flagVr = verifyLeafWithStates(flagBytes, FUNC_V2_PROFILE, flagCtx, flagC);
+  assert.equal(flagVr.ok, true, flagVr.ok ? "" : flagVr.result.message);
+  if (flagVr.ok) {
+    const flagSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec_y", scope: "value" }], returns: [{ name: "res", classification: "public" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      flagCText,
+    );
+    assert.equal(flagSpec.ok, true);
+    if (flagSpec.ok) {
+      const rFlag = verifySideChannelX64(
+        flagVr.insns, flagVr.states, flagSpec.spec, flagC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx: flagCtx, calleeSummaries: [calleeSummary] },
+      );
+      assert.equal(rFlag.ok, false);
+      if (!rFlag.ok) assert.equal(rFlag.code, "ct-callee-dirty-call-site");
+    }
+  }
+});
