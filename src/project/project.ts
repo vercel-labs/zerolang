@@ -14,7 +14,7 @@ import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import { validateAllowedSyscalls } from "../verify/syscalls.ts";
+import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
@@ -539,6 +539,13 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
         ok: false,
         code: "project-invalid",
         message: "allowed_syscalls must be an array of syscall names",
+      };
+    }
+    if (rawArr.length > MAX_ALLOWED_SYSCALLS) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `allowed_syscalls lists ${String(rawArr.length)} entries, past the ${String(MAX_ALLOWED_SYSCALLS)}-entry bound`,
       };
     }
     const names: string[] = [];

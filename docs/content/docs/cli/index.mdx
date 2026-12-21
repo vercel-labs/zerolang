@@ -37,7 +37,7 @@ on the built-in interpreter.
 | `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
-| `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
+| `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Verifies a static ELF64 program against its project, then runs it at the addresses its headers name |
 | `zero fuzz` | | [Fuzzing](/docs/cli/fuzzing) | Runs a whole program on generated input and maps every crash to its hex source line |
 | `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
 | `zero new` | | [Project commands](/docs/cli/project-commands) | Starts a project from a template and reports the starter and the next command |
@@ -193,7 +193,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
-| `--project` | `verify`, `audit`, `verify-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
+| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |
 | `--require-padded` | `validate-wasm` |
@@ -218,7 +218,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
 | `--top` | `profile` |
-| `--unverified` | `run-leaf`, `trace-leaf` |
+| `--unverified` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--version` | first argument only |
 | `--wasm` | `validate-wasm`, `trace`, `verify-wasm-leaf`, `fuzz`, `profile` |
 | `--watch` | `trace` |

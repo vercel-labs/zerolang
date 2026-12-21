@@ -1443,9 +1443,14 @@ export function verifySideChannelX64(
       if (rIdx < 0) {
         return fail("ct-unmapped-secret-region", null, "entry-binding", sp.name, `secret pointee parameter '${sp.name}' has no entry region in FlowState`);
       }
-      // Uniformly tainted across full span (`regionBytes[rIdx] === null` represents uniform `regions[rIdx]`).
-      entryTaint.regions[rIdx] = 1;
-      entryTaint.regionBytes[rIdx] = null;
+      // Propagate initial secret pointee taint to every region allowed to alias it at entry.
+      // Uniformly tainted across full span (`regionBytes[j] === null` represents uniform `regions[j]`).
+      const row = aliasMatrix[rIdx] as readonly boolean[];
+      for (let j = 0; j < regionsMeta.length; j++) {
+        if (row[j] !== true) continue;
+        entryTaint.regions[j] = 1;
+        entryTaint.regionBytes[j] = null;
+      }
     }
   }
 

@@ -8,6 +8,8 @@
  */
 
 export const SPEC_SCHEMA = "zerolang-spec-v1";
+export const PROOF_RECEIPT_SCHEMA = "zerolang-proof-receipt-v2";
+export const PROOF_RECEIPT_LEGACY_SCHEMA = "zerolang-proof-receipt-v1";
 export const MAX_SPEC_DEPTH = 32;
 export const DEFAULT_QUANTIFIER_CAP = 65_536;
 export const MAX_QUANTIFIER_CAP = 1_000_000;

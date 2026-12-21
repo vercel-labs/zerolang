@@ -538,3 +538,22 @@ test("parseFuzzArgs checks --max-input before reading --stdin-seed and reads at 
     assert.match(procReply.detail, /65 bytes, above --max-input 64/);
   }
 });
+
+test("fuzz refuses an ELF exceeding --max-code with elf-too-large and exit 1", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-maxcode-"));
+  const huge = join(dir, "huge.elf");
+  writeFileSync(huge, "");
+  truncateSync(huge, 128 * 1024 * 1024);
+
+  const parsed = parseFuzzArgs(["fuzz", "--elf", huge, "--max-code", "4096"]);
+  assert.equal(parsed.options, null);
+  assert.equal(parsed.status, 1);
+  assert.equal(parsed.error, "elf-too-large");
+
+  const cli = runCli(["fuzz", "--elf", huge, "--max-code", "4096"]);
+  assert.equal(cli.status, 1);
+  assert.equal(cli.stdout, "");
+  const body = JSON.parse(cli.stderr.trimEnd()) as { ok: boolean; error: string };
+  assert.equal(body.ok, false);
+  assert.equal(body.error, "elf-too-large");
+});

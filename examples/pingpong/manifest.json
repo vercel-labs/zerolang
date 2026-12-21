@@ -20,8 +20,8 @@
     "specs/release_tracked_count.spec.json": "sha256:a2c13cbd6631f41465bcdba26cded61c35101044c82e0452c666b9cecc1d90b3",
     "src/x86_64/pingpong.hex": "sha256:ba9c95f38b08a6dd54478e2c2a007a5a1803f09f77dc9eda83ffd25f219f2554",
     "tests/http_eoh_scan.cases.json": "sha256:bd420f1a1423d8655a28cd100c3f6c866468e7b5437615ea6a7afc58146ae42c",
-    "tests/pingpong.test.ts": "sha256:c50008e9fca361e3cbc0ac48d84940f1e3e5e8825a9a7cea998297256ccf042c",
+    "tests/pingpong.test.ts": "sha256:6521e8385f1b3de64215f6ef7171d619d1e9f2c8f58e2a009436a021525a9935",
     "tests/public.json": "sha256:be640f26884ad2467a22595388635ebd0f7e71b580e1a7808b1ea0efdfc7516f"
   },
-  "bundle_digest": "sha256:9bb122e013360f645fc62d8e795834b19bdfc3581be94bae1ab063d378039004"
+  "bundle_digest": "sha256:5c61863034e7b2df022b174dd127bb55289ecc9f32a9b542209892953534bbdb"
 }

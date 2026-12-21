@@ -3,7 +3,7 @@
  *
  * Pins exact outcomes (exit status, ok, code, and offset where applicable) across:
  *   - All 88 catalog bundles (catalog validate, catalog verify, verify-leaf)
- *   - All 26 examples (verify-elf, verify, verify-leaf, validate-wasm, verify-wasm-leaf)
+ *   - All 27 examples (verify-elf, verify, verify-leaf, validate-wasm, verify-wasm-leaf)
  *   - Pinned full 0grep commit (when ZERO_0GREP_DIR is set; no 0grep bytes live in this repo)
  *
  * Runs against Node CLI dispatch under `pnpm run test:node` and against the compiled
@@ -77,7 +77,22 @@ type ComposedExampleBaseline = {
   };
 };
 
-type ExampleBaseline = ElfExampleBaseline | WasmExampleBaseline | ComposedExampleBaseline;
+type ElfProjectExampleBaseline = {
+  name: string;
+  kind: "elf64-project";
+  target: string;
+  profile: string;
+  commands: {
+    catalog_validate: BasicOutcome;
+    verify_elf: BasicOutcome;
+  };
+};
+
+type ExampleBaseline =
+  | ElfExampleBaseline
+  | ElfProjectExampleBaseline
+  | WasmExampleBaseline
+  | ComposedExampleBaseline;
 
 type ZeroGrepBaseline = {
   pinned_commit: string;
@@ -306,11 +321,11 @@ test("baseline pins all 94 catalog bundles across validate, catalog verify, and 
   assert.equal(catalogRefused, 4);
 });
 
-test("baseline pins all 26 examples by target, profile, and command", () => {
+test("baseline pins all 27 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
     .filter((name) => name !== "README.md" && name !== "_harness.ts")
     .sort();
-  assert.equal(liveExamples.length, 26, "expected 26 examples in tree");
+  assert.equal(liveExamples.length, 27, "expected 27 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);
   assert.deepEqual(
     BASELINE.examples.map((e) => e.name),
@@ -369,6 +384,31 @@ test("baseline pins all 26 examples by target, profile, and command", () => {
           ]);
           assert.deepEqual(got, expected, `${entry.name} verify-leaf (${profile}) drifted`);
         }
+      } else if (entry.kind === "elf64-project") {
+        assert.deepEqual(
+          outcomeOf(["catalog", "validate", "--dir", dir, "--json"]),
+          entry.commands.catalog_validate,
+          `${entry.name} catalog validate drifted`,
+        );
+        const hexPath = resolveExampleHex(dir, "x86_64", `${entry.name}.hex`);
+        const binPath = join(tmp, `${entry.name}.bin`);
+        const packed = invokeZero(["pack", "--file", hexPath, "--out", binPath]);
+        assert.equal(packed.status, 0, `${entry.name} pack failed: ${packed.stderr}`);
+        assert.deepEqual(
+          outcomeOf([
+            "verify-elf",
+            "--elf",
+            binPath,
+            "--project",
+            dir,
+            "--layout",
+            "standalone",
+            "--require-guard-gaps",
+            "--json",
+          ]),
+          entry.commands.verify_elf,
+          `${entry.name} verify-elf drifted`,
+        );
       } else {
         const hexPath = resolveExampleHex(dir, "x86_64", `${entry.name}.hex`);
         const binPath = join(tmp, `${entry.name}.bin`);

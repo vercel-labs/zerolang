@@ -43,7 +43,8 @@ import {
   type SolvedQueryRecord,
   type SolverChoice,
 } from "./solver.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
+import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -834,6 +835,19 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const lowering =
+    target === "wasm32"
+      ? "wasm32-v1"
+      : target === "linux-aarch64"
+        ? (emitted.lowering ?? "arm64-v1")
+        : (emitted.lowering ?? "x64-ir-v1");
+  const irSchema =
+    target === "wasm32"
+      ? null
+      : target === "linux-aarch64"
+        ? (emitted.irSchema ?? null)
+        : (emitted.irSchema ?? IR_X64_SCHEMA);
+
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
       name: v.name,
@@ -849,6 +863,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
     return jsonOut(
       EXIT_OK,
       JSON.stringify({
+        schema: PROOF_RECEIPT_SCHEMA,
+        lowering,
+        ir_schema: irSchema,
         ok: true,
         verdict: "EMITTED",
         code: "ok",
@@ -933,6 +950,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
   return jsonOut(
     batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
+      schema: PROOF_RECEIPT_SCHEMA,
+      lowering,
+      ir_schema: irSchema,
       ok: batch.ok,
       verdict,
       target,

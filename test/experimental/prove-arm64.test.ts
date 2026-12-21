@@ -891,6 +891,102 @@ test("linux-aarch64 disjoint_pairs: an empty span may alias inside the other spa
   }
 });
 
+test("linux-aarch64 stack-disjointness: an empty pointer span may fall inside the private stack window", () => {
+  // Allocates a 16-byte stack frame and returns 1 iff `sp < buf < entry_sp` (else 0):
+  //   sub sp, sp, #16      ; 0xd10043ff
+  //   add x2, sp, #0       ; 0x910003e2
+  //   sub x2, x0, x2       ; 0xcb020002
+  //   sub x2, x2, #1       ; 0xd1000442
+  //   cmp x2, #15          ; 0xf1003c5f
+  //   cset x0, lo          ; 0x9a9f27e0
+  //   add sp, sp, #16      ; 0x910043ff
+  //   ret                  ; 0xd65f03c0
+  const leafWords: readonly number[] = [
+    0xd10043ff, 0x910003e2, 0xcb020002, 0xd1000442,
+    0xf1003c5f, 0x9a9f27e0, 0x910043ff, 0xd65f03c0,
+  ];
+  const leafBytes = wordsToBytes(leafWords);
+  assert.equal(verifyLeaf(leafBytes, LEAF_ARM64_PROFILE).ok, true, "the fixture leaf verifies");
+  const digest = createHash("sha256").update(Buffer.from(leafBytes)).digest("hex");
+
+  const solverCheck = resolveSolver("z3");
+  if (process.env.ZERO_REQUIRE_Z3 === "1") {
+    assert.equal(solverCheck.ok, true, "ZERO_REQUIRE_Z3=1 but z3 not found");
+  }
+  if (!solverCheck.ok) return;
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-arm64-stack-empty-"));
+  try {
+    const hexPath = join(tmpDir, "stack_empty.hex");
+    writeFileSync(hexPath, wordsToHex(leafWords), "utf8");
+    const contractPath = writeJson(tmpDir, "stack_empty.contract.json", {
+      schema: "zerolang-contract-v1",
+      id: "test/stack_empty_span",
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: "zerolang-leaf-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + digest,
+      code_bytes: leafBytes.length,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          { reg: "x0", name: "buf", kind: "ptr", access: "read", regions: ["buf", "rodata", "scratch", "arena", "framebuf", "stack"], span_bytes: { op: "param", reg: "x1" }, align: 1, nullable: false },
+          { reg: "x1", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+        ],
+        returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+        clobbers: ["x0", "x2", "flags"],
+        preserves: arm64Preserves(["x0", "x2", "flags"]),
+        stack_bytes: 16,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    });
+
+    // Unconditional `r == 0` fails when `len == 0` and `buf` lies inside `(s0_sp - 16, s0_sp)`.
+    const unguardedSpec = writeJson(tmpDir, "stack_empty_unguarded.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    });
+    const wrong = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", hexPath, "--spec", unguardedSpec, "--contract", contractPath, "--solver", "z3",
+    ]);
+    assert.equal(
+      wrong.status,
+      1,
+      "a leaf that returns 1 when an empty pointer falls inside the private stack window must not be proved: " + wrong.stdout + wrong.stderr,
+    );
+    assert.equal((JSON.parse(wrong.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Guarding on `len > 0` excludes the empty span, so the non-empty disjointness still proves `r == 0`.
+    const guardedSpec = writeJson(tmpDir, "stack_empty_guarded.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "or",
+          args: [
+            { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } },
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+          ],
+        },
+      ],
+    });
+    const right = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", hexPath, "--spec", guardedSpec, "--contract", contractPath, "--solver", "z3",
+    ]);
+    assert.equal(right.status, 0, right.stdout + right.stderr);
+    assert.equal((JSON.parse(right.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("linux-aarch64 fail-closed negative checks and security regressions", () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-arm64-neg-"));
   try {

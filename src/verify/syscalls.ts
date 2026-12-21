@@ -759,6 +759,10 @@ function isIndirectControlFlow(insn: DecodedInsn): boolean {
   ) {
     return true;
   }
+  // AArch64 `ret Xn` with a non-LR register (`x30`) is an arbitrary register jump.
+  if (insn.opName === "ret" && insn.srcReg !== null && insn.srcReg !== "x30") {
+    return true;
+  }
   return false;
 }
 
@@ -810,6 +814,7 @@ function nextSyscallConst(
     if (
       (insn.opName === "xor" || insn.opName === "sub") &&
       insn.srcReg !== null &&
+      insn.immediate === null &&
       archNormalizeReg(arch, insn.srcReg) === syscallReg &&
       insn.srcSubReg === insn.dstSubReg
     ) {
@@ -818,9 +823,13 @@ function nextSyscallConst(
     return null;
   }
   if (arch.id === "linux-aarch64") {
+    const noSrc2Mod = insn.src2Modifier === null || insn.src2Modifier === undefined;
     if (
       (insn.opName === "movz" || insn.opName === "mov") &&
       insn.srcReg === null &&
+      insn.srcReg2 === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod &&
       insn.immediate !== null &&
       Number.isSafeInteger(insn.immediate) &&
       insn.immediate >= 0 &&
@@ -832,7 +841,9 @@ function nextSyscallConst(
       (insn.opName === "mov" || insn.opName === "orr") &&
       (insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
       insn.srcReg2 === null &&
-      insn.operandModifier === false
+      insn.immediate === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod
     ) {
       return 0;
     }
@@ -840,8 +851,10 @@ function nextSyscallConst(
       (insn.opName === "eor" || insn.opName === "sub") &&
       insn.srcReg !== null &&
       insn.srcReg2 !== null &&
-      archNormalizeReg(arch, insn.srcReg) === archNormalizeReg(arch, insn.srcReg2) &&
-      insn.operandModifier === false
+      insn.srcReg === insn.srcReg2 &&
+      insn.immediate === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod
     ) {
       return 0;
     }
@@ -860,17 +873,18 @@ function analyzeAuthoredSyscalls(
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
+  const decodedCatalog: { span: SyscallSpan; insns: readonly DecodedInsn[] }[] = [];
 
   for (let s = 0; s < ordered.length; s++) {
     const span = ordered[s] as SyscallSpan;
-    if (span.kind !== "authored") {
+    if (span.kind !== "authored" && span.kind !== "catalog") {
       continue;
     }
     const decoded = decodeForArch(arch, span.bytes);
     if (decoded.ok === false) {
       return {
         provedBySpan,
-        globalBlockReason: "authored span " + span.span_id + " failed to decode: " + decoded.message,
+        globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
       };
     }
     const starts = new Set<number>();
@@ -882,11 +896,15 @@ function analyzeAuthoredSyscalls(
           provedBySpan,
           globalBlockReason:
             "indirect control flow at offset " + String(span.file_offset + insn.offset) +
-            " in authored " + span.span_id + " prevents proving constant syscall numbers",
+            " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
         };
       }
     }
-    decodedAuthored.push({ span, insns: decoded.insns, starts });
+    if (span.kind === "authored") {
+      decodedAuthored.push({ span, insns: decoded.insns, starts });
+    } else {
+      decodedCatalog.push({ span, insns: decoded.insns });
+    }
   }
 
   // Collect all basic-block leaders per authored span, including cross-span direct targets.
@@ -899,45 +917,68 @@ function analyzeAuthoredSyscalls(
     if (edges !== undefined) {
       for (let e = 0; e < edges.length; e++) {
         const edge = edges[e] as number;
-        if (edge >= 0 && edge < item.span.bytes.length) {
-          if (item.starts.has(edge) === false) {
-            return {
-              provedBySpan,
-              globalBlockReason:
-                "allowed edge +" + String(edge) + " in authored " + item.span.span_id +
-                " does not land on a decoded instruction boundary",
-            };
-          }
-          leaders.add(edge);
+        if (Number.isInteger(edge) === false || edge < 0 || edge >= item.span.bytes.length) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "allowed edge +" + String(edge) + " in authored " + item.span.span_id +
+              " is out of range",
+          };
         }
+        if (item.starts.has(edge) === false) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "allowed edge +" + String(edge) + " in authored " + item.span.span_id +
+              " does not land on a decoded instruction boundary",
+          };
+        }
+        leaders.add(edge);
       }
     }
     leadersBySpan.set(item.span.span_id, leaders);
   }
 
-  for (let s = 0; s < decodedAuthored.length; s++) {
-    const src = decodedAuthored[s]!;
-    const srcLeaders = leadersBySpan.get(src.span.span_id) as Set<number>;
-    for (let i = 0; i < src.insns.length; i++) {
-      const insn = src.insns[i] as DecodedInsn;
+  const recordBranchTargetsIntoAuthored = (srcSpan: SyscallSpan, insns: readonly DecodedInsn[]): string | null => {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
       if (insn.branchTarget !== null) {
-        const targetVa = src.span.vaddr + insn.branchTarget;
+        const targetVa = srcSpan.vaddr + insn.branchTarget;
         for (let d = 0; d < decodedAuthored.length; d++) {
           const dst = decodedAuthored[d]!;
           if (targetVa >= dst.span.vaddr && targetVa < dst.span.vaddr + dst.span.bytes.length) {
             const rel = targetVa - dst.span.vaddr;
             if (dst.starts.has(rel) === false) {
-              return {
-                provedBySpan,
-                globalBlockReason:
-                  "branch at offset " + String(src.span.file_offset + insn.offset) +
-                  " targets interior offset +" + String(rel) + " of authored " + dst.span.span_id,
-              };
+              return (
+                "branch at offset " + String(srcSpan.file_offset + insn.offset) +
+                " targets interior offset +" + String(rel) + " of authored " + dst.span.span_id
+              );
             }
             (leadersBySpan.get(dst.span.span_id) as Set<number>).add(rel);
           }
         }
       }
+    }
+    return null;
+  };
+
+  for (let s = 0; s < decodedCatalog.length; s++) {
+    const cat = decodedCatalog[s]!;
+    const err = recordBranchTargetsIntoAuthored(cat.span, cat.insns);
+    if (err !== null) {
+      return { provedBySpan, globalBlockReason: err };
+    }
+  }
+
+  for (let s = 0; s < decodedAuthored.length; s++) {
+    const src = decodedAuthored[s]!;
+    const err = recordBranchTargetsIntoAuthored(src.span, src.insns);
+    if (err !== null) {
+      return { provedBySpan, globalBlockReason: err };
+    }
+    const srcLeaders = leadersBySpan.get(src.span.span_id) as Set<number>;
+    for (let i = 0; i < src.insns.length; i++) {
+      const insn = src.insns[i] as DecodedInsn;
       if (
         (insn.branchKind === "jmp" ||
           insn.branchKind === "ret" ||
@@ -1337,16 +1378,14 @@ function isSafeDerivedSyscall(name: string): boolean {
 /**
  * Derives the exact Linux syscall allowlist required by an ELF64 image's verified
  * executable spans: the pinned startup envelope's syscalls, each audited catalog syscall
- * primitive's declared `syscall:*` side-effect class from the closed allowlist, and each
- * statically proved authored syscall from a project's declared `allowed_syscalls`.
+ * primitive's declared `syscall:*` side-effect class, and each statically proved authored
+ * syscall, all filtered through the closed `SAFE_DERIVED_SYSCALLS` allowlist so an
+ * untrusted project manifest cannot widen `guest-exec` seccomp policy.
  */
 export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
   const out: string[] = [];
   const pushSafe = (name: string): void => {
     if (isSafeDerivedSyscall(name) && out.indexOf(name) < 0) out.push(name);
-  };
-  const pushProved = (name: string): void => {
-    if (out.indexOf(name) < 0) out.push(name);
   };
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i]!;
@@ -1359,7 +1398,7 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
       continue;
     }
     if (site.span_kind === "authored" && site.syscall_name !== undefined && site.syscall_name !== null) {
-      pushProved(site.syscall_name);
+      pushSafe(site.syscall_name);
       continue;
     }
     const cls = site.side_effect_class;

@@ -562,7 +562,7 @@ test("examples/pingpong live server handles large requests, header cap, EINTR, f
   }
 
   // Low RLIMIT_NOFILE (EMFILE) evicts oldest silent client and does not busy-spin.
-  const emfileSrv = spawn("sh", ["-c", `ulimit -n 24 && exec "${binPath}"`], { stdio: "ignore" });
+  const emfileSrv = spawn("sh", ["-c", 'ulimit -n 24 && exec "$1"', "sh", binPath], { stdio: "ignore" });
   try {
     await waitServerReady();
     const holders: Socket[] = [];
@@ -593,7 +593,7 @@ test("examples/pingpong live server handles large requests, header cap, EINTR, f
   // Under ulimit -n 10, fds 0..4 are stdio/lfd/epfd and only 5 client slots (5..9) exist.
   // Repeating 8 rounds of SIGSTOP -> queue new connect (triggers EMFILE + evict_oldest) + make oldest fd readable -> SIGCONT
   // would underflow r13 if stale events[] entries double-decremented r13.
-  const batchSrv = spawn("sh", ["-c", `ulimit -n 10 && exec "${binPath}"`], { stdio: "ignore" });
+  const batchSrv = spawn("sh", ["-c", 'ulimit -n 10 && exec "$1"', "sh", binPath], { stdio: "ignore" });
   try {
     await waitServerReady();
     const activeHolders: Socket[] = [];

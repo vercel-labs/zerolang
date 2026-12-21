@@ -20,7 +20,16 @@ export {
   type ProofHints,
   type ProofTarget,
 } from "./hints.ts";
-export { fitsSort, parseAndValidateSpec, parseExprForHints, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
+export {
+  fitsSort,
+  parseAndValidateProofReceipt,
+  parseAndValidateSpec,
+  parseExprForHints,
+  parseU65String,
+  u65FromSafeInt,
+  u65Zero,
+  type ProofReceiptValidationResult,
+} from "./schema.ts";
 export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {
   checkVcReduction,
@@ -85,6 +94,8 @@ export {
   DEFAULT_QUANTIFIER_CAP,
   MAX_QUANTIFIER_CAP,
   MAX_SPEC_DEPTH,
+  PROOF_RECEIPT_LEGACY_SCHEMA,
+  PROOF_RECEIPT_SCHEMA,
   SPEC_SCHEMA,
   type CaseEvalOutcome,
   type ClauseOutcome,

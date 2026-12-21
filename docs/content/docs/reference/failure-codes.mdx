@@ -21,6 +21,7 @@ fields depend on the command and on how far the command got:
 | `catalog verify` refuses a bundle, or one of its public cases disagrees | <Num>1</Num> | `stdout` | the verify report, with `code`, `message`, and a `cases` list |
 | `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
 | `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
+| `run-elf` refuses the image before a guest starts | <Num>1</Num> | `stdout` | the report `verify-elf` prints for the same image, with `code`, `message`, `offset`, and `bytesHex` |
 | `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
 | `fuzz` finds a crash | <Num>1</Num> | `stdout` | the fuzz report, with `ok` false, `code` `"crash"`, and one `faults` row per distinct fault |
 | `fuzz` refuses a source | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>}` |
@@ -187,6 +188,7 @@ caller runs with a contract attached.
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
 | `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
+| `no-project` | <Num>2</Num> | `run-elf` was given no `--project` to verify the image against and no `--unverified`. The project is never read from beside the image |
 | `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
 | `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, holds no steps list, or holds a step the format does not define |
 | `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |

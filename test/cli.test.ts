@@ -210,7 +210,7 @@ test("refusals report on the stream and fields the failure-codes page documents"
   const built = buildGuest();
   assert.equal(built.error, "", "building native/guest-exec.c failed: " + built.detail);
   writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
-  const image = runCli(["run-elf", "--elf", join(dir, "bad.elf")]);
+  const image = runCli(["run-elf", "--unverified", "--elf", join(dir, "bad.elf")]);
   assert.equal(image.status, 1);
   assert.equal(image.stdout, "");
   const imageError = JSON.parse(image.stderr) as Record<string, unknown>;

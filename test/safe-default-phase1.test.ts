@@ -417,6 +417,7 @@ test("elf64-pie-cet template passes verify-elf --require-guard-gaps --cet requir
     const elfRun = runCli([
       "run-elf",
       "--elf", appPath,
+      "--project", dir,
       "--stdin", inFile,
       "--allow-syscalls", "leaf",
     ]);

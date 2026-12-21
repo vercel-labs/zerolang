@@ -407,7 +407,7 @@ test("run-elf executes static ET_EXEC and ET_DYN EM_AARCH64 binaries with syscal
     helloPath,
     arm64Elf({ codeHex: HELLO_CODE, dataHex: Buffer.from(HELLO_MESSAGE).toString("hex") }),
   );
-  const rh = runCli(["run-elf", "--elf", helloPath, "--json"]);
+  const rh = runCli(["run-elf", "--unverified", "--elf", helloPath, "--json"]);
   assert.equal(rh.status, 0, rh.stdout + rh.stderr);
   const jh = JSON.parse(rh.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
   assert.equal(jh.ok, true);
@@ -417,36 +417,36 @@ test("run-elf executes static ET_EXEC and ET_DYN EM_AARCH64 binaries with syscal
 
   const countPath = join(scratch, "count.elf");
   writeFileSync(countPath, arm64Elf({ codeHex: WRAPPED_COUNT.codeHex, dataHex: WRAPPED_COUNT.dataHex }));
-  const rc = runCli(["run-elf", "--elf", countPath, "--json"]);
+  const rc = runCli(["run-elf", "--unverified", "--elf", countPath, "--json"]);
   assert.equal(rc.status, 0, rc.stdout + rc.stderr);
   assert.equal((JSON.parse(rc.stdout) as { exit: number }).exit, 3);
 
   const argcPath = join(scratch, "argc.elf");
   writeFileSync(argcPath, arm64Elf({ codeHex: EXIT_ARGC }));
-  const ra = runCli(["run-elf", "--elf", argcPath, "--argv", "one", "--argv", "two", "--json"]);
+  const ra = runCli(["run-elf", "--unverified", "--elf", argcPath, "--argv", "one", "--argv", "two", "--json"]);
   assert.equal(ra.status, 0, ra.stdout + ra.stderr);
   assert.equal((JSON.parse(ra.stdout) as { exit: number }).exit, 3);
 
   const stdinPath = join(scratch, "stdin.elf");
   writeFileSync(stdinPath, arm64Elf({ codeHex: READ_STDIN_EXIT }));
-  const rs = runCli(["run-elf", "--elf", stdinPath, "--stdin-hex", "2a", "--json"]);
+  const rs = runCli(["run-elf", "--unverified", "--elf", stdinPath, "--stdin-hex", "2a", "--json"]);
   assert.equal(rs.status, 0, rs.stdout + rs.stderr);
   assert.equal((JSON.parse(rs.stdout) as { exit: number }).exit, 42);
 
   // Static PIE ET_DYN ELF64
   const piePath = join(scratch, "pie42.elf");
   writeFileSync(piePath, arm64PieElf(EXIT_42));
-  const rp = runCli(["run-elf", "--elf", piePath, "--json"]);
+  const rp = runCli(["run-elf", "--unverified", "--elf", piePath, "--json"]);
   assert.equal(rp.status, 0, rp.stdout + rp.stderr);
   assert.equal((JSON.parse(rp.stdout) as { exit: number }).exit, 42);
 
   // Syscall allowlist: getpid denied under default elf-static, allowed when declared
   const pidPath = join(scratch, "getpid.elf");
   writeFileSync(pidPath, arm64Elf({ codeHex: GETPID }));
-  const rDenied = runCli(["run-elf", "--elf", pidPath, "--json"]);
+  const rDenied = runCli(["run-elf", "--unverified", "--elf", pidPath, "--json"]);
   assert.equal(rDenied.status, 1);
   assert.equal((JSON.parse(rDenied.stdout) as { outcome: string; signalName: string }).outcome, "seccomp");
-  const rAllowed = runCli(["run-elf", "--elf", pidPath, "--allow-syscalls", "getpid,exit_group", "--json"]);
+  const rAllowed = runCli(["run-elf", "--unverified", "--elf", pidPath, "--allow-syscalls", "getpid,exit_group", "--json"]);
   assert.equal(rAllowed.status, 0, rAllowed.stdout + rAllowed.stderr);
   assert.equal((JSON.parse(rAllowed.stdout) as { ok: boolean }).ok, true);
 
@@ -459,26 +459,26 @@ test("run-elf executes static ET_EXEC and ET_DYN EM_AARCH64 binaries with syscal
 
   const openRoPath = join(scratch, "open-ro.elf");
   writeFileSync(openRoPath, arm64Elf({ codeHex: OPEN_ARGV1_RDONLY }));
-  const rFixRo = runCli(["run-elf", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
+  const rFixRo = runCli(["run-elf", "--unverified", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
   assert.equal(rFixRo.status, 0, rFixRo.stdout + rFixRo.stderr);
   assert.equal((JSON.parse(rFixRo.stdout) as { exit: number }).exit, 3); // fd 3
 
   // Host path outside /fixture is invisible (-ENOENT -> 254 as exit & 0xff)
-  const rEscape = runCli(["run-elf", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/etc/passwd", "--json"]);
+  const rEscape = runCli(["run-elf", "--unverified", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/etc/passwd", "--json"]);
   assert.equal(rEscape.status, 0);
   assert.equal((JSON.parse(rEscape.stdout) as { exit: number }).exit, 254);
 
   // Writing into /fixture is refused (-EROFS -> 226 as exit & 0xff)
   const openWoPath = join(scratch, "open-wo.elf");
   writeFileSync(openWoPath, arm64Elf({ codeHex: OPEN_ARGV1_WRONLY }));
-  const rFixWo = runCli(["run-elf", "--elf", openWoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
+  const rFixWo = runCli(["run-elf", "--unverified", "--elf", openWoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
   assert.equal(rFixWo.status, 0);
   assert.equal((JSON.parse(rFixWo.stdout) as { exit: number }).exit, 226);
 
   // Writing into /output creates the file with exact bytes
   const createOutPath = join(scratch, "create-out.elf");
   writeFileSync(createOutPath, arm64Elf({ codeHex: CREATE_WRITE_ARGV1, dataHex: "6f6b21" }));
-  const rOut = runCli(["run-elf", "--elf", createOutPath, "--output-dir", outDir, "--argv", "/output/out.txt", "--json"]);
+  const rOut = runCli(["run-elf", "--unverified", "--elf", createOutPath, "--output-dir", outDir, "--argv", "/output/out.txt", "--json"]);
   assert.equal(rOut.status, 0, rOut.stdout + rOut.stderr);
   assert.equal(readFileSync(join(outDir, "out.txt"), "utf8"), "ok!");
 });
@@ -492,7 +492,7 @@ test("run-elf triages arm64 memory faults accurately", () => {
   for (const c of cases) {
     const p = join(scratch, `fault-${c.name}.elf`);
     writeFileSync(p, arm64Elf({ codeHex: c.code }));
-    const res = runCli(["run-elf", "--elf", p, "--json"]);
+    const res = runCli(["run-elf", "--unverified", "--elf", p, "--json"]);
     assert.equal(res.status, 1);
     const j = JSON.parse(res.stdout) as { outcome: string; faultClass: string; fault: { offset: number } };
     assert.equal(j.outcome, "fault", c.name);
@@ -676,14 +676,14 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
 
   // Dangling symlink pointing outside /output must not create outsideTarget.
   const rDangling = runCli([
-    "run-elf", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/dangling.txt", "--json",
+    "run-elf", "--unverified", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/dangling.txt", "--json",
   ]);
   assert.equal(rDangling.status, 0, rDangling.stdout + rDangling.stderr);
   assert.equal(existsSync(outsideTarget), false, "dangling symlink must never create file outside /output");
 
   // Intermediate symlink component inside /output must be rejected (file must not be created).
   const rSubLink = runCli([
-    "run-elf", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/sub-link/new.txt", "--json",
+    "run-elf", "--unverified", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/sub-link/new.txt", "--json",
   ]);
   assert.equal(rSubLink.status, 0, rSubLink.stdout + rSubLink.stderr);
   assert.equal(existsSync(join(secRealSub, "new.txt")), false, "symlink in intermediate path component must be rejected");
@@ -692,7 +692,7 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
   const openRoPath = join(scratch, "sec-open-ro.elf");
   writeFileSync(openRoPath, arm64Elf({ codeHex: OPEN_ARGV1_RDONLY }));
   const rFixLink = runCli([
-    "run-elf", "--elf", openRoPath, "--fixture-dir", secFix, "--argv", "/fixture/link.txt", "--json",
+    "run-elf", "--unverified", "--elf", openRoPath, "--fixture-dir", secFix, "--argv", "/fixture/link.txt", "--json",
   ]);
   assert.equal(rFixLink.status, 0, rFixLink.stdout + rFixLink.stderr);
   const fixLinkExit = (JSON.parse(rFixLink.stdout) as { exit: number }).exit;
@@ -713,7 +713,7 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
     "0000a8d2 8100c0d2 020080d2 430680d2 04008092 050080d2 c81b80d2 010000d4 c80b80d2 010000d4";
   const mmapPath = join(scratch, "sec-mmap.elf");
   writeFileSync(mmapPath, arm64Elf({ codeHex: HUGE_PROT_NONE_MMAP }));
-  const rMmap = runCli(["run-elf", "--elf", mmapPath, "--timeout-ms", "1500", "--json"]);
+  const rMmap = runCli(["run-elf", "--unverified", "--elf", mmapPath, "--timeout-ms", "1500", "--json"]);
   assert.equal(rMmap.status, 0, rMmap.stdout + rMmap.stderr);
   const jMmap = JSON.parse(rMmap.stdout) as { outcome: string; exit: number };
   assert.equal(jMmap.outcome, "exited");
@@ -731,7 +731,7 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
     "200080d2 010080d2 0200a8d2 080880d2 010000d4 c80b80d2 010000d4";
   const writePath = join(scratch, "sec-write.elf");
   writeFileSync(writePath, arm64Elf({ codeHex: HUGE_WRITE_UNMAPPED }));
-  const rWrite = runCli(["run-elf", "--elf", writePath, "--json"]);
+  const rWrite = runCli(["run-elf", "--unverified", "--elf", writePath, "--json"]);
   assert.equal(rWrite.status, 0, rWrite.stdout + rWrite.stderr);
   const jWrite = JSON.parse(rWrite.stdout) as { outcome: string; exit: number };
   assert.equal(jWrite.outcome, "exited");
@@ -753,7 +753,7 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
     "0000a8d2 8100c0d2 e81a80d2 010000d4 0000a8d2 8100c0d2 220080d2 481c80d2 010000d4 c80b80d2 010000d4";
   const mpPath = join(scratch, "sec-mp.elf");
   writeFileSync(mpPath, arm64Elf({ codeHex: HUGE_MUNMAP_MPROTECT }));
-  const rMp = runCli(["run-elf", "--elf", mpPath, "--timeout-ms", "1500", "--json"]);
+  const rMp = runCli(["run-elf", "--unverified", "--elf", mpPath, "--timeout-ms", "1500", "--json"]);
   assert.equal(rMp.status, 0, rMp.stdout + rMp.stderr);
   assert.equal((JSON.parse(rMp.stdout) as { exit: number }).exit, 244); // -ENOMEM
 
@@ -773,7 +773,7 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
     "ff4300d1 ff0300f9 0900a8d2 e90700f9 200080d2 e1030091 220080d2 480880d2 010000d4 c80b80d2 010000d4";
   const wvPath = join(scratch, "sec-writev.elf");
   writeFileSync(wvPath, arm64Elf({ codeHex: HUGE_WRITEV_UNMAPPED }));
-  const rWv = runCli(["run-elf", "--elf", wvPath, "--json"]);
+  const rWv = runCli(["run-elf", "--unverified", "--elf", wvPath, "--json"]);
   assert.equal(rWv.status, 0, rWv.stdout + rWv.stderr);
   assert.equal((JSON.parse(rWv.stdout) as { exit: number }).exit, 242); // -EFAULT
 });
@@ -848,7 +848,7 @@ test("tight mmap and 4 MiB write syscall loops stop near --timeout-ms", () => {
   writeFileSync(mmapLoopPath, arm64Elf({ codeHex: MMAP_LOOP }));
   const t0 = performance.now();
   const rMmapLoop = runCli([
-    "run-elf", "--elf", mmapLoopPath, "--rss-bytes", "300000000", "--timeout-ms", "100", "--timings", "--json",
+    "run-elf", "--unverified", "--elf", mmapLoopPath, "--rss-bytes", "300000000", "--timeout-ms", "100", "--timings", "--json",
   ]);
   const wallMmapMs = performance.now() - t0;
   assert.equal(rMmapLoop.status, 1, rMmapLoop.stdout + rMmapLoop.stderr);
@@ -865,7 +865,7 @@ test("tight mmap and 4 MiB write syscall loops stop near --timeout-ms", () => {
   writeFileSync(writeLoopPath, arm64Elf({ codeHex: WRITE_4M_LOOP }));
   const t1 = performance.now();
   const rWriteLoop = runCli([
-    "run-elf", "--elf", writeLoopPath, "--timeout-ms", "100", "--timings", "--json",
+    "run-elf", "--unverified", "--elf", writeLoopPath, "--timeout-ms", "100", "--timings", "--json",
   ]);
   const wallWriteMs = performance.now() - t1;
   assert.equal(rWriteLoop.status, 1, rWriteLoop.stdout + rWriteLoop.stderr);

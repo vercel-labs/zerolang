@@ -1125,6 +1125,76 @@ test("padding reports cover every gap between many ranges in file order", () => 
   assert.equal(paddings[64]?.file_offset, CODE_OFFSET + firstRange + 63 * stride + 0x10);
 });
 
+test("padding reporting stays linear on large range counts and refuses declared ranges past the cap", () => {
+  // Build a standalone ELF with a 256 KiB RX segment (starts at file offset 0x1000, vaddr 0x401000).
+  const segSize = 0x40000;
+  const buf = image();
+  const big = new Uint8Array(CODE_OFFSET + segSize);
+  big.set(buf.subarray(0, 0x1000), 0);
+  // Drop RW data segment by shrinking e_phnum from 4 to 3 (keep PHDR/LOAD0, LOAD1 RX, move PT_GNU_STACK to slot 2).
+  // Copy PT_GNU_STACK (slot 3 at 64 + 3*56) over slot 2 (64 + 2*56) and set e_phnum = 3.
+  big.set(buf.subarray(64 + 3 * 56, 64 + 4 * 56), 64 + 2 * 56);
+  big[56] = 3;
+  big[57] = 0;
+  // Patch RX PT_LOAD (slot 1) fileSize and memSize to segSize.
+  write64(big, 64 + 56 + 32, segSize);
+  write64(big, 64 + 56 + 40, segSize);
+  big.fill(0xcc, CODE_OFFSET, CODE_OFFSET + segSize);
+
+  const leafBytes = parseHex(LEAF);
+  // 2048 authored ranges spaced by 0x40 across 256 KiB -> must verify linearly with exact gaps.
+  const linearCount = 2048;
+  const stride = 0x40;
+  const linearRanges: AuthoredRange[] = [];
+  for (let k = 0; k < linearCount; k++) {
+    const off = CODE_OFFSET + k * stride;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    linearRanges.push({
+      range_id: "r_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const t0 = Date.now();
+  const linearRes = verifyElf(bytesOf(big), { layout: "standalone", ranges: linearRanges, catalog: [] });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(linearRes.ok, true, linearRes.message);
+  const paddings = linearRes.elf.regions.filter((r) => r.kind === "padding");
+  assert.equal(paddings.length, linearCount, "one gap after each range including trailing gap");
+  assert.equal(paddings[0]?.file_offset, CODE_OFFSET + 0x10);
+  assert.equal(paddings[0]?.capacity, stride - 0x10);
+  assert.equal(paddings[linearCount - 1]?.file_offset, CODE_OFFSET + (linearCount - 1) * stride + 0x10);
+  assert.equal(
+    paddings[linearCount - 1]?.capacity,
+    CODE_OFFSET + segSize - (CODE_OFFSET + (linearCount - 1) * stride + 0x10),
+  );
+  assert.ok(elapsedMs < 2000, "linear padding report should finish quickly, took " + String(elapsedMs) + "ms");
+
+  // Exceeding the 4096-range cap must be refused with elf-region.
+  const overCapCount = 4097;
+  const overCapRanges: AuthoredRange[] = [];
+  for (let k = 0; k < overCapCount; k++) {
+    const off = CODE_OFFSET + k * 0x20;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    overCapRanges.push({
+      range_id: "cap_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const overRes = verifyElf(bytesOf(big), { layout: "standalone", ranges: overCapRanges, catalog: [] });
+  assert.equal(overRes.ok, false, "range count past cap must be refused");
+  assert.equal(overRes.code, "elf-region");
+});
+
 test("syscallPolicy ignores an empty span before a nonempty span when computing offsets", () => {
   const policy = syscallPolicy([
     {
@@ -1549,8 +1619,9 @@ test("verify-elf accepts authored x86-64 syscalls whose constant numbers match p
   assert.equal(authoredSites[2]?.syscall_name, "exit_group");
   const derived = deriveAllowedSyscalls(ok.syscalls);
   assert.ok(derived.includes("read"));
-  assert.ok(derived.includes("socket"));
   assert.ok(derived.includes("exit_group"));
+  // Syscalls outside SAFE_DERIVED_SYSCALLS (such as socket/openat/execve) must never widen derived seccomp.
+  assert.equal(derived.includes("socket"), false);
 
   // CLI check through project.json allowed_syscalls.
   const dir = projectDir();
@@ -1739,5 +1810,36 @@ test("syscallPolicy supports constant-number AArch64 allowed_syscalls and fails 
   if (!badUnproved.ok) {
     assert.equal(badUnproved.code, "elf-syscall");
     assert.match(badUnproved.message, /unproved syscall number/);
+  }
+
+  // Negative 3: AArch64 `ret x0` (0xd65f0000) is an indirect register branch and must fail closed.
+  const retX0Span: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0x08, 0x08, 0x80, 0xd2, // movz x8, #64 (write)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+      0x00, 0x00, 0x5f, 0xd6, // ret x0
+    ],
+  };
+  const badRetX0 = syscallPolicy([retX0Span], AARCH64_ARCH, ["write"]);
+  assert.equal(badRetX0.ok, false);
+  if (!badRetX0.ok) {
+    assert.equal(badRetX0.code, "elf-syscall");
+    assert.match(badRetX0.message, /indirect control flow/);
+  }
+
+  // Negative 4: AArch64 `orr x8, xzr, #0xff` (logical bitmask immediate = 255) must not be misproved as 0.
+  const orrImmSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xe8, 0x1f, 0x40, 0xb2, // orr x8, xzr, #0xff (mov x8, #0xff = 255)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+  };
+  const badOrrImm = syscallPolicy([orrImmSpan], AARCH64_ARCH, ["write"]);
+  assert.equal(badOrrImm.ok, false);
+  if (!badOrrImm.ok) {
+    assert.equal(badOrrImm.code, "elf-syscall");
   }
 });

@@ -396,13 +396,13 @@ test("run-elf prints one JSON verdict, exits 1 on a fault, and names the source 
   const sourcePath: string = join(scratch, "null.hex");
   writeFileSync(sourcePath, hexLines.join("\n") + "\n");
 
-  const faulted = runCli(["run-elf", "--elf", elfPath, "--json"]);
+  const faulted = runCli(["run-elf", "--unverified", "--elf", elfPath, "--json"]);
   assert.equal(faulted.status, 1);
   const verdict = JSON.parse(faulted.stdout) as Record<string, unknown>;
   assert.equal(verdict.outcome, "fault");
   assert.equal(verdict.faultClass, "null-near-deref");
 
-  const sourced = runCli(["run-elf", "--elf", elfPath, "--source", sourcePath, "--json"]);
+  const sourced = runCli(["run-elf", "--unverified", "--elf", elfPath, "--source", sourcePath, "--json"]);
   assert.equal(sourced.status, 1);
   const named = JSON.parse(sourced.stdout) as {
     source: { file: string; line: number; label: string | null; offset: number; authorComment: string; contextLines: { line: number; text: string }[] };
@@ -427,6 +427,86 @@ test("run-elf refuses an image it cannot read", () => {
   assert.equal(usage.status, 2);
 });
 
+test("run-elf verifies the image against its project, and runs neither a refused image nor one with no project", () => {
+  const dir: string = join(scratch, "verified-project");
+  const created = runCli(["new", dir, "--json"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const spec = JSON.parse(created.stdout) as { range_offset: number };
+  const appPath: string = join(dir, "app");
+
+  /* The project is named on the command line and never taken from the image's own
+   * directory: an image beside a project.json still needs --project, so an untrusted image
+   * cannot supply the ranges that decide whether it passes. */
+  const unnamed = runCli(["run-elf", "--elf", appPath, "--stdin-hex", "6162", "--json"]);
+  assert.equal(unnamed.status, 2);
+  assert.equal(unnamed.stdout, "");
+  assert.equal((JSON.parse(unnamed.stderr) as { error: string }).error, "no-project");
+
+  /* A named project verifies the image, and the report says so. */
+  const verified = runCli(["run-elf", "--elf", appPath, "--project", dir, "--stdin-hex", "6162", "--json"]);
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  const verifiedReport = JSON.parse(verified.stdout) as { verified: boolean; stdout: string };
+  assert.equal(verifiedReport.verified, true);
+  assert.equal(Buffer.from(verifiedReport.stdout, "hex").toString("utf8"), "2\n");
+
+  /* --project also verifies an image that sits somewhere else. */
+  const elsewhere: string = elfFile("verified-copy.bin", readFileSync(appPath));
+  const named = runCli(["run-elf", "--elf", elsewhere, "--project", dir, "--stdin-hex", "61", "--json"]);
+  assert.equal(named.status, 0, named.stdout + named.stderr);
+  assert.equal((JSON.parse(named.stdout) as { verified: boolean }).verified, true);
+
+  /* Naming a project and asking to skip verification at once is a usage error, so a flag
+   * in a wrapper script cannot turn a verified run into an unverified one. */
+  const both = runCli(["run-elf", "--elf", appPath, "--project", dir, "--unverified", "--json"]);
+  assert.equal(both.status, 2);
+  assert.equal(both.stdout, "");
+  const bothReply = JSON.parse(both.stderr) as { error: string; detail: string };
+  assert.equal(bothReply.error, "usage");
+  assert.match(bothReply.detail, /--project/);
+  assert.match(bothReply.detail, /--unverified/);
+
+  /* Two bytes of `ud2` replace the start of the leaf, which the verifier refuses as inline
+   * data. The refusal is the one `verify-elf` prints for the same image, and nothing runs. */
+  const damaged: Uint8Array = new Uint8Array(readFileSync(appPath));
+  damaged[spec.range_offset] = 0x0f;
+  damaged[spec.range_offset + 1] = 0x0b;
+  writeFileSync(appPath, damaged);
+
+  const staticVerdict = runCli(["verify-elf", "--elf", appPath, "--project", dir, "--json"]);
+  assert.equal(staticVerdict.status, 1);
+  const refused = runCli(["run-elf", "--elf", appPath, "--project", dir, "--json"]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stderr, "");
+  assert.deepEqual(JSON.parse(refused.stdout), JSON.parse(staticVerdict.stdout));
+
+  /* --unverified is the lab escape: the same image runs, and the report says it was
+   * never verified. The leaf traps, so the run ends in a fault rather than an exit. */
+  const skipped = runCli(["run-elf", "--unverified", "--elf", appPath, "--json"]);
+  assert.equal(skipped.status, 1);
+  const skippedReport = JSON.parse(skipped.stdout) as { verified: boolean; outcome: string; signalName: string };
+  assert.equal(skippedReport.verified, false);
+  assert.equal(skippedReport.outcome, "fault");
+  assert.equal(skippedReport.signalName, "SIGILL");
+
+  /* A hand-written image with no project at all cannot be verified, so it is refused
+   * before it runs, and the refusal names both ways forward. */
+  const bare: string = elfFile("bare.elf", elfImage({ codeHex: EXIT_42 }));
+  const noProject = runCli(["run-elf", "--elf", bare, "--json"]);
+  assert.equal(noProject.status, 2);
+  assert.equal(noProject.stdout, "");
+  const noProjectReply = JSON.parse(noProject.stderr) as { ok: boolean; error: string; detail: string };
+  assert.equal(noProjectReply.ok, false);
+  assert.equal(noProjectReply.error, "no-project");
+  assert.match(noProjectReply.detail, /--project/);
+  assert.match(noProjectReply.detail, /--unverified/);
+
+  const bareRun = runCli(["run-elf", "--unverified", "--elf", bare, "--json"]);
+  assert.equal(bareRun.status, 0, bareRun.stdout + bareRun.stderr);
+  const bareReport = JSON.parse(bareRun.stdout) as { exit: number; verified: boolean };
+  assert.equal(bareReport.exit, 42);
+  assert.equal(bareReport.verified, false);
+});
+
 test("the whole-program path reads no leaf decoder", () => {
   /* A2 must not depend on decode-x64.ts or oracle-x64.ts: the helper maps bytes and the
    * host reports them. This is a source-level check of that constraint. */
@@ -441,4 +521,28 @@ test("the whole-program path reads no leaf decoder", () => {
   assert.equal(helper.includes("PTRACE_POKETEXT"), false, "the helper never writes a guest byte");
   const archX64: string = readFileSync(join(ROOT, "native", "guest-arch-x64.h"), "utf8");
   assert.equal(archX64.includes("PTRACE_POKETEXT"), false, "the x64 arch header never writes a guest byte");
+});
+
+test("default ELF syscalls cannot rewrite supervisor-shared metadata via mprotect", () => {
+  /* mprotect(0x50000000, 4096, PROT_READ|PROT_WRITE), then write entry=0xdeadbeef and
+   * region_count=0 into the shared metadata page at 0x50000000, then exit_group(0). */
+  const REWRITE_SHARED_METADATA: string =
+    "b80a000000" + // mov eax, 10 (SYS_mprotect)
+    "bf00000050" + // mov edi, 0x50000000 (SHARE_BASE)
+    "be00100000" + // mov esi, 4096
+    "ba03000000" + // mov edx, PROT_READ|PROT_WRITE
+    "0f05" + // syscall
+    "bf00000050" + // mov edi, 0x50000000
+    "c74730efbeadde" + // mov dword [rdi+48], 0xdeadbeef (entry lo)
+    "c7473400000000" + // mov dword [rdi+52], 0 (entry hi)
+    "c7476000000000" + // mov dword [rdi+96], 0 (region_count)
+    "b8e7000000" + // mov eax, 231 (SYS_exit_group)
+    "31ff" + // xor edi, edi
+    "0f05"; // syscall
+
+  const attempt = run(elfImage({ codeHex: REWRITE_SHARED_METADATA }));
+  assert.equal(attempt.outcome, "fault", "writing to SHARE_BASE must fault once unmapped");
+  assert.equal(attempt.signalName, "SIGSEGV");
+  assert.equal(attempt.entry, "0x401000", "supervisor entry metadata must remain intact");
+  assert.ok(attempt.regions.length > 0, "supervisor region table must remain intact");
 });

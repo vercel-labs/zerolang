@@ -1341,7 +1341,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
             const hi = base.hi + access.disp;
-            value = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
+            const minRel =
+              state.regions.length > 0 && base.minMinusLen !== null ? base.minMinusLen + access.disp : null;
+            const maxRel =
+              state.regions.length > 0 && base.maxMinusLen !== null ? base.maxMinusLen + access.disp : null;
+            value = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, minRel, maxRel) : topVal();
           }
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);
@@ -2706,6 +2710,38 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi)) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo), rhs.hi) && pruneDead) return null;
+    if (next.regions.length > 0 && lhsReg >= 0 && rhsReg >= 0) {
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        if (rhsValue.maxMinusLen !== null) {
+          setRegIdx(
+            next,
+            lhsReg,
+            intVal(
+              lhsValue.lo,
+              lhsValue.hi,
+              lhsValue.minMinusLen,
+              tightenUpperRel(lhsValue.maxMinusLen, rhsValue.maxMinusLen),
+              lhsValue.align,
+            ),
+          );
+        }
+        if (lhsValue.minMinusLen !== null) {
+          setRegIdx(
+            next,
+            rhsReg,
+            intVal(
+              rhsValue.lo,
+              rhsValue.hi,
+              tightenLowerRel(rhsValue.minMinusLen, lhsValue.minMinusLen),
+              rhsValue.maxMinusLen,
+              rhsValue.align,
+            ),
+          );
+        }
+      }
+    }
     if (rhsIsLen && lhsReg >= 0) {
       const value = getRegIdx(next, lhsReg);
       if (isInt(value)) {
