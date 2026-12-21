@@ -16,16 +16,20 @@ import { join } from "node:path";
 
 import {
   MAX_CUTPOINTS,
+  PROOF_RECEIPT_SCHEMA,
   computeCutpointSccs,
   emitX64ProofVcs,
   evaluateCasesJson,
   formatSpecInfix,
+  parseAndValidateProofReceipt,
   parseAndValidateSpec,
   parseProofHints,
   resolveSolver,
   runSmt2,
   type RoutineSpec,
 } from "../../src/experimental/prove/index.ts";
+import { u64FromLoHi } from "../../src/verify/ir-x64.ts";
+import { runBatchOnRealCpu } from "../x64-cpu-oracle.ts";
 import { ROOT, cli } from "../harness.ts";
 
 const FIXTURES = join(ROOT, "test", "experimental", "fixtures", "prove");
@@ -2129,5 +2133,231 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
         assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
       }
     }
+  }
+});
+
+test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-closed, and versions proof receipts", () => {
+  const simpleSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(simpleSpecRes.ok, true);
+  if (!simpleSpecRes.ok) return;
+
+  // 1. Exact-tier IR lowering metadata (`lowering: "x64-ir-v1"`, `irSchema: "zerolang-ir-x64-v1"`),
+  //    including newly IR-supported exact forms (`bswap eax` twice = identity on u32, `rol`/`ror` inverse!).
+  const idBytes = [0x48, 0x89, 0xf8, 0x48, 0x0f, 0xc8, 0x48, 0x0f, 0xc8, 0xc3]; // mov rax,rdi; bswap rax; bswap rax; ret
+  const emitted = emitX64ProofVcs(idBytes, simpleSpecRes.spec, null);
+  assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+  if (!emitted.ok) return;
+  assert.equal(emitted.lowering, "x64-ir-v1");
+  assert.equal(emitted.irSchema, "zerolang-ir-x64-v1");
+  assert.ok(emitted.vcs.length >= 2);
+
+  // Also check `rol`/`ror` inverse (`mov rax, rdi; rol rax, 7; ror rax, 7; ret`)
+  const rotBytes = [0x48, 0x89, 0xf8, 0x48, 0xc1, 0xc0, 0x07, 0x48, 0xc1, 0xc8, 0x07, 0xc3];
+  const rotEmit = emitX64ProofVcs(rotBytes, simpleSpecRes.spec, null);
+  assert.equal(rotEmit.ok, true, rotEmit.ok ? "" : rotEmit.message);
+  if (!rotEmit.ok) return;
+
+  const solver = resolveSolver("z3");
+  if (solver.ok) {
+    for (const vc of [...emitted.vcs, ...rotEmit.vcs]) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    }
+  }
+
+  // 2. Havoc-tier instructions MUST be refused fail-closed by the prover (`prove-unmodeled-insn`):
+  //    - SSE2 `pxor xmm0, xmm0; mov rax, rdi; ret`
+  //    - AVX2 `vpxor ymm0, ymm0, ymm0; mov rax, rdi; ret`
+  //    - `syscall; ret`
+  const havocCases: { name: string; bytes: number[] }[] = [
+    { name: "sse2 pxor", bytes: [0x66, 0x0f, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "avx2 vpxor", bytes: [0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
+  ];
+  for (const hc of havocCases) {
+    const res = emitX64ProofVcs(hc.bytes, simpleSpecRes.spec, null);
+    assert.equal(res.ok, false, `${hc.name} must be refused by prover`);
+    if (!res.ok) {
+      assert.equal(res.code, "prove-unmodeled-insn", `${hc.name} wrong error code`);
+      assert.ok(res.message.includes("havoc"), `${hc.name} message should cite havoc tier: ${res.message}`);
+    }
+  }
+
+  // 3. Proof receipt schema versioning (`zerolang-proof-receipt-v2`) via CLI + validator:
+  const wordHex = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+  const wordSpec = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
+  const wordHints = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+  const cliOut = runZero([
+    "--experimental=prove",
+    "prove",
+    "--hex",
+    wordHex,
+    "--spec",
+    wordSpec,
+    "--hints",
+    wordHints,
+    "--solver",
+    "none",
+  ]);
+  assert.equal(cliOut.status, 0, cliOut.stderr);
+  const parsedReceipt = parseAndValidateProofReceipt(cliOut.stdout);
+  assert.equal(parsedReceipt.ok, true, parsedReceipt.ok ? "" : parsedReceipt.message);
+  if (parsedReceipt.ok) {
+    assert.equal(parsedReceipt.schema, PROOF_RECEIPT_SCHEMA);
+    assert.equal(parsedReceipt.legacy, false);
+    assert.equal(parsedReceipt.lowering, "x64-ir-v1");
+    assert.equal(parsedReceipt.irSchema, "zerolang-ir-x64-v1");
+  }
+
+  // 4. Legacy v1/unversioned receipts are distinguished; unknown versions & mismatched lowering fail closed!
+  const legacyRes = parseAndValidateProofReceipt(
+    JSON.stringify({ ok: true, verdict: "PROVED", vc_set_sha256: "sha256:" + "0".repeat(64) }),
+  );
+  assert.equal(legacyRes.ok, true);
+  if (legacyRes.ok) assert.equal(legacyRes.legacy, true);
+
+  const badVer = parseAndValidateProofReceipt(
+    JSON.stringify({ schema: "zerolang-proof-receipt-v99", verdict: "PROVED", vc_set_sha256: "sha256:" + "0".repeat(64) }),
+  );
+  assert.equal(badVer.ok, false);
+  if (!badVer.ok) assert.equal(badVer.code, "receipt-unknown-schema");
+
+  const badIr = parseAndValidateProofReceipt(
+    JSON.stringify({
+      schema: PROOF_RECEIPT_SCHEMA,
+      lowering: "x64-ir-v1",
+      ir_schema: null,
+      verdict: "PROVED",
+      vc_set_sha256: "sha256:" + "0".repeat(64),
+    }),
+  );
+  assert.equal(badIr.ok, false);
+  if (!badIr.ok) assert.equal(badIr.code, "receipt-invalid");
+});
+
+test("pr666 security regression: NEG CF and OF flags match real x86-64 CPU and refute false specs that buggy lowering would prove", () => {
+  // Routine A: `neg rdi; setc al; movzx eax, al; ret` -> returns 1 iff rdi != 0.
+  const negCfBytes = [0x48, 0xf7, 0xdf, 0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3];
+  // Routine B: `neg rdi; seto al; movzx eax, al; ret` -> returns 1 iff rdi == 0x8000000000000000.
+  const negOfBytes = [0x48, 0xf7, 0xdf, 0x0f, 0x90, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3];
+
+  // False spec (`r == 0` for all `x`): the buggy lowering (`setFlagsSub(s, 0, lhs=0, r)` and `cf = 0 != 0`)
+  // made CF and OF identically false and therefore FALSELY PROVED `r == 0` for both routines!
+  const falseZeroSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(falseZeroSpecRes.ok, true);
+  if (!falseZeroSpecRes.ok) return;
+
+  // True specs matching Intel SDM & real hardware:
+  const trueCfSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: {
+            op: "ite",
+            cond: { op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } },
+            then: { op: "lit", sort: "u64", v: 0 },
+            else: { op: "lit", sort: "u64", v: 1 },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  const trueOfSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: {
+            op: "ite",
+            cond: { op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x8000000000000000" } },
+            then: { op: "lit", sort: "u64", v: 1 },
+            else: { op: "lit", sort: "u64", v: 0 },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(trueCfSpecRes.ok && trueOfSpecRes.ok, true);
+  if (!trueCfSpecRes.ok || !trueOfSpecRes.ok) return;
+
+  const badCfVcs = emitX64ProofVcs(negCfBytes, falseZeroSpecRes.spec, null);
+  const badOfVcs = emitX64ProofVcs(negOfBytes, falseZeroSpecRes.spec, null);
+  const goodCfVcs = emitX64ProofVcs(negCfBytes, trueCfSpecRes.spec, null);
+  const goodOfVcs = emitX64ProofVcs(negOfBytes, trueOfSpecRes.spec, null);
+  assert.equal(badCfVcs.ok && badOfVcs.ok && goodCfVcs.ok && goodOfVcs.ok, true);
+  if (!badCfVcs.ok || !badOfVcs.ok || !goodCfVcs.ok || !goodOfVcs.ok) return;
+
+  // Verify the emitted SMT-LIB2 directly references `s0_rdi` (never constant `0 <u 0`) in CF/OF!
+  const cfProofSmt = badCfVcs.vcs.find((v) => v.kind === "proof")!.smt2;
+  const ofProofSmt = badOfVcs.vcs.find((v) => v.kind === "proof")!.smt2;
+  assert.ok(cfProofSmt.includes("(bvult #x0000000000000000 s0_rdi)"), "NEG CF must compare 0 <u rdi");
+  assert.ok(!cfProofSmt.includes("(bvult #x0000000000000000 #x0000000000000000)"), "NEG must not compare 0 <u 0");
+  assert.ok(ofProofSmt.includes("s0_rdi"), "NEG OF must depend on rdi");
+
+  // Live Z3 check: both false specs MUST be REFUTED (`sat`), both true specs MUST be PROVED (`unsat`)!
+  const solver = resolveSolver("z3");
+  if (solver.ok) {
+    assert.equal(runSmt2(solver.solver, cfProofSmt, 5000).status, "sat", "false NEG CF spec must be refuted (sat)");
+    assert.equal(runSmt2(solver.solver, ofProofSmt, 5000).status, "sat", "false NEG OF spec must be refuted (sat)");
+    for (const vc of [...goodCfVcs.vcs, ...goodOfVcs.vcs]) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    }
+  }
+
+  // Real x86-64 CPU cross-check (on Linux x86-64): confirm `neg rdi` (48 f7 df) hardware flags match!
+  if (process.platform === "linux" && process.arch === "x64") {
+    const emptyMem = new Uint8Array(64);
+    const mkRegs = (rdiLo: number, rdiHi: number) => {
+      const regs = Array.from({ length: 16 }, () => u64FromLoHi(0, 0));
+      regs[7] = u64FromLoHi(rdiLo, rdiHi); // rdi
+      return regs;
+    };
+    const cases = [
+      { regs: mkRegs(0, 0), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // 0 -> CF=0, OF=0, ZF=1, SF=0
+      { regs: mkRegs(1, 0), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // 1 -> CF=1, OF=0, ZF=0, SF=1
+      { regs: mkRegs(0, 0x80000000), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // INT64_MIN -> CF=1, OF=1, ZF=0, SF=1
+    ];
+    const outs = runBatchOnRealCpu("48 f7 df", "linear", cases);
+    assert.equal(outs[0]!.flags.cf, false);
+    assert.equal(outs[0]!.flags.of, false);
+    assert.equal(outs[0]!.flags.zf, true);
+    assert.equal(outs[1]!.flags.cf, true);
+    assert.equal(outs[1]!.flags.of, false);
+    assert.equal(outs[1]!.flags.sf, true);
+    assert.equal(outs[2]!.flags.cf, true);
+    assert.equal(outs[2]!.flags.of, true);
+    assert.equal(outs[2]!.flags.sf, true);
   }
 });

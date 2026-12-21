@@ -26,7 +26,8 @@ import { parseAndValidateSpec } from "./schema.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
+import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -593,12 +594,17 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const specSha256 = sha256Utf8(specFile.text);
+  const lowering = targetRaw === "wasm32" ? "wasm32-v1" : (emitted.lowering ?? "x64-ir-v1");
+  const irSchema = targetRaw === "wasm32" ? null : (emitted.irSchema ?? IR_X64_SCHEMA);
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({ name: v.name, kind: v.kind, status: "emitted", ms: 0, sha256: v.sha256 }));
     return jsonOut(
       EXIT_OK,
       JSON.stringify({
+        schema: PROOF_RECEIPT_SCHEMA,
+        lowering,
+        ir_schema: irSchema,
         ok: true,
         verdict: "EMITTED",
         code: "ok",
@@ -660,6 +666,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
   return jsonOut(
     ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
+      schema: PROOF_RECEIPT_SCHEMA,
+      lowering,
+      ir_schema: irSchema,
       ok,
       verdict,
       code,
