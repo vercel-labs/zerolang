@@ -2576,3 +2576,70 @@ test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only ref
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("smt-only stack discipline: unbalanced rsp or overwritten return address at ret refutes, balanced frame proves", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-smt-stack-"));
+  try {
+    const specPath = join(tmpDir, "id.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+        stack_bytes: 16,
+      }),
+      "utf8",
+    );
+
+    // 1. Unbalanced stack at ret (`sub rsp, 8; mov rax, rdi; ret`) must REFUTE.
+    const unbalSubHex = join(tmpDir, "unbal-sub.hex");
+    writeFileSync(unbalSubHex, "48 83 ec 08 48 89 f8 c3\n", "utf8");
+    const unbalSubRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", unbalSubHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(unbalSubRes.status, 1, `unbalanced sub rsp must REFUTE under --smt-only: ${unbalSubRes.stdout}`);
+    assert.equal((JSON.parse(unbalSubRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 2. Unbalanced push without matching pop (`push rbx; mov rax, rdi; ret`) must REFUTE.
+    const unbalPushHex = join(tmpDir, "unbal-push.hex");
+    writeFileSync(unbalPushHex, "53 48 89 f8 c3\n", "utf8");
+    const unbalPushRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", unbalPushHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(unbalPushRes.status, 1, `unbalanced push must REFUTE under --smt-only: ${unbalPushRes.stdout}`);
+    assert.equal((JSON.parse(unbalPushRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 3. Overwriting the caller's return address at `[rsp]` (`mov byte [rsp], 0; mov rax, rdi; ret`) must REFUTE.
+    const clobberRaHex = join(tmpDir, "clobber-ra.hex");
+    writeFileSync(clobberRaHex, "c6 04 24 00 48 89 f8 c3\n", "utf8");
+    const clobberRaRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", clobberRaHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(clobberRaRes.status, 1, `overwritten return address at [rsp] must REFUTE under --smt-only: ${clobberRaRes.stdout}`);
+    assert.equal((JSON.parse(clobberRaRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 4. Positive control: balanced stack frame preserving `[rsp]` (`sub rsp, 8; mov [rsp], rdi; mov rax, [rsp]; add rsp, 8; ret`) PROVES.
+    const balancedHex = join(tmpDir, "balanced.hex");
+    writeFileSync(balancedHex, "48 83 ec 08 48 89 3c 24 48 8b 04 24 48 83 c4 08 c3\n", "utf8");
+    const balancedRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", balancedHex, "--spec", specPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(balancedRes.status, 0, `balanced stack frame must PROVE under --smt-only: ${balancedRes.stdout}${balancedRes.stderr}`);
+    assert.equal((JSON.parse(balancedRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

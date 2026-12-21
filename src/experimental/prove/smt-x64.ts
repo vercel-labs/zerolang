@@ -2159,9 +2159,35 @@ export function emitX64ProofVcs(
     };
   }
   const insnMap = new Map<number, LiftedInsn>();
+  let rspWritten = false;
+  let memWritten = false;
   for (let i = 0; i < liftedRes.lifted.length; i++) {
     const ins = liftedRes.lifted[i] as LiftedInsn;
     insnMap.set(ins.offset, ins);
+    if (ins.opName !== "ret") {
+      if (ins.opName === "push" || ins.opName === "pop" || ins.opName === "call" || ins.opName === "leave") {
+        rspWritten = true;
+      }
+      for (let s = 0; s < ins.stmts.length; s++) {
+        const st = ins.stmts[s] as IrStmt;
+        if (st.kind === "writeReg" && st.place.reg === "rsp") rspWritten = true;
+        if (st.kind === "havocReg" && st.place.reg === "rsp") rspWritten = true;
+        if (st.kind === "push" || st.kind === "pop" || st.kind === "call") rspWritten = true;
+        if (st.kind === "store" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
+      }
+    }
+  }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const di = decoded.insns[i] as (typeof decoded.insns)[number];
+    if (di.opName === "ret") continue;
+    for (let w = 0; w < di.writesRegs.length; w++) {
+      const wr = di.writesRegs[w] as string;
+      if (wr === "rsp" || wr === "esp" || wr === "sp" || wr === "spl") rspWritten = true;
+    }
+    for (let m = 0; m < di.memAccess.length; m++) {
+      const mk = (di.memAccess[m] as (typeof di.memAccess)[number]).kind;
+      if (mk === "write" || mk === "readwrite") memWritten = true;
+    }
   }
   if (!insnMap.has(0)) {
     return { ok: false, code: "prove-decode-failed", message: "no instruction at offset 0" };
@@ -2444,6 +2470,16 @@ export function emitX64ProofVcs(
   function lowerPost(curState: SymState): string | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
+    // Stack discipline at every `ret`: `rsp` must equal entry `s0_rsp` and the 8-byte caller
+    // return-address slot `[s0_rsp, s0_rsp + 8)` must still hold its original entry bytes.
+    const curRsp = curState.regs.get("rsp") as string;
+    clauses.push("(= " + curRsp + " s0_rsp)");
+    if (curState.mem !== "s0_mem") {
+      for (let rb = 0; rb < 8; rb++) {
+        const ra = rb === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(rb) + ")";
+        clauses.push("(= (select " + curState.mem + " " + ra + ") (select s0_mem " + ra + "))");
+      }
+    }
     if (!eraseOnly) {
       for (let i = 0; i < spec.ensures.length; i++) {
         const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
@@ -2550,6 +2586,8 @@ export function emitX64ProofVcs(
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
       const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget);
+      if (!rspWritten) lp.st.regs.set("rsp", "s0_rsp");
+      if (!memWritten) lp.st.mem = "s0_mem";
       const preInvLowered = lowerInv(inv, lp.st);
       if (preInvLowered === null) {
         return termBudget.remaining < 0
