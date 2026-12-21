@@ -4821,6 +4821,8 @@ function stepCatalogInsn(
             arenaCursorId: zeroDisp ? baseVal.arenaCursorId : null,
             arenaAlignMask: zeroDisp ? baseVal.arenaAlignMask : null,
             arenaAlignOverflowOk: zeroDisp ? baseVal.arenaAlignOverflowOk : false,
+            offAlign: gcdAlign(baseVal.offAlign, access.disp),
+            absAlign: gcdAlign(baseVal.absAlign, access.disp),
           };
         } else {
           const iIdx = gprIdx(arch, access.index);
@@ -5242,6 +5244,8 @@ function stepCatalogInsn(
               arenaCursorId: zeroDelta ? dv.arenaCursorId : null,
               arenaAlignMask: zeroDelta ? dv.arenaAlignMask : null,
               arenaAlignOverflowOk: zeroDelta ? dv.arenaAlignOverflowOk : false,
+              offAlign: gcdAlign(dv.offAlign, delta),
+              absAlign: gcdAlign(dv.absAlign, delta),
             }
           : { tag: "other" };
       } else if (op === "add" && insn.srcReg !== null) {
@@ -5373,10 +5377,10 @@ function stepCatalogInsn(
             res = mkInt(lo, hi < Number.MAX_SAFE_INTEGER ? hi : Number.MAX_SAFE_INTEGER, null, null, 1, null, symExact, symMax);
           }
         } else {
-          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false };
+          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false, offAlign: 1, absAlign: 1 };
         }
       } else {
-        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false };
+        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false, offAlign: 1, absAlign: 1 };
       }
     } else if (dv.tag === "int" && delta !== null) {
       const lo = dv.lo + delta;

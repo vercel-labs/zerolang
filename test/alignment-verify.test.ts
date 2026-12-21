@@ -9,6 +9,7 @@ import { ROOT } from "./harness.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
@@ -387,4 +388,57 @@ test("cross-engine alignment parity holds across all 40 zerolang-simd-v1 catalog
   }
   assert.equal(simdCount, 40);
   assert.ok(threeEngineParityCount >= 31, `expected >= 31 three-engine parity bundles, got ${threeEngineParityCount}`);
+});
+
+test("catalog verify refuses constant-offset misaligned aligned-vector accesses after add or lea", () => {
+  // Both routines start with an align=16 pointer in rdi (span=32) and step by +4 before `movaps xmm0, [rdi]`.
+  const cases: { name: string; hex: string }[] = [
+    // add rdi, 4; movaps xmm0, [rdi]; ret
+    { name: "add rdi, 4 + movaps", hex: "48 83 c7 04 0f 28 07 c3" },
+    // lea rdi, [rdi + 4]; movaps xmm0, [rdi]; ret
+    { name: "lea rdi, [rdi + 4] + movaps", hex: "48 8d 7f 04 0f 28 07 c3" },
+  ];
+  for (const c of cases) {
+    const dir = mkdtempSync(join(tmpdir(), "zl-cat-align-reg-"));
+    try {
+      mkdirSync(join(dir, "tests"), { recursive: true });
+      mkdirSync(join(dir, "x86_64"), { recursive: true });
+      const contract = makeContract(c.hex, {
+        isaProfile: "zerolang-simd-v1",
+        align: 16,
+        spanBytes: 32,
+        access: "read",
+        clobbers: ["rdi", "xmm0", "flags"],
+      });
+      const files: { path: string; data: Buffer }[] = [
+        { path: "intent.md", data: Buffer.from("# test\n", "utf8") },
+        { path: "tests/public.json", data: Buffer.from('{"cases":[]}\n', "utf8") },
+        { path: "contract.json", data: Buffer.from(JSON.stringify(contract, null, 2) + "\n", "utf8") },
+        { path: "x86_64/convention.md", data: Buffer.from("# test\n", "utf8") },
+        { path: "x86_64/proof-card.md", data: Buffer.from("# test\n", "utf8") },
+        { path: "x86_64/code.hex", data: Buffer.from(c.hex + "\n", "utf8") },
+      ];
+      const manifestFiles: Record<string, string> = {};
+      const entries: { path: string; sha256: string }[] = [];
+      for (const f of files) {
+        writeFileSync(join(dir, f.path), f.data);
+        const d = sha256Buf(f.data);
+        manifestFiles[f.path] = d;
+        entries.push({ path: f.path, sha256: d });
+      }
+      const manifest = {
+        schema: "zerolang-manifest-v1",
+        id: contract.id,
+        version: contract.version,
+        files: manifestFiles,
+        bundle_digest: computeBundleDigest(entries),
+      };
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+      const rep = verifyCatalogBundle(dir, false);
+      assert.equal(rep.ok, false, `${c.name}: catalog verify must refuse misaligned movaps`);
+      assert.equal(rep.code, "unaligned-memory-access", `${c.name}: ${rep.code}: ${rep.message}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
