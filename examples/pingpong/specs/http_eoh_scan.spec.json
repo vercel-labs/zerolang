@@ -1,0 +1,121 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "buf",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "state",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "next_state",
+      "sort": "u64"
+    }
+  ],
+  "folds": [
+    {
+      "name": "eoh_dfa",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "param",
+        "name": "state"
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": { "op": "acc" },
+          "b": { "op": "lit", "sort": "u64", "v": 4 }
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 4 },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": { "op": "elem" },
+            "b": { "op": "lit", "sort": "u8", "v": 13 }
+          },
+          "then": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": { "op": "acc" },
+              "b": { "op": "lit", "sort": "u64", "v": 2 }
+            },
+            "then": { "op": "lit", "sort": "u64", "v": 3 },
+            "else": { "op": "lit", "sort": "u64", "v": 1 }
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": { "op": "elem" },
+              "b": { "op": "lit", "sort": "u8", "v": 10 }
+            },
+            "then": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": { "op": "acc" },
+                "b": { "op": "lit", "sort": "u64", "v": 1 }
+              },
+              "then": { "op": "lit", "sort": "u64", "v": 2 },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": { "op": "acc" },
+                  "b": { "op": "lit", "sort": "u64", "v": 3 }
+                },
+                "then": { "op": "lit", "sort": "u64", "v": 4 },
+                "else": { "op": "lit", "sort": "u64", "v": 0 }
+              }
+            },
+            "else": { "op": "lit", "sort": "u64", "v": 0 }
+          }
+        }
+      }
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "state" },
+      "b": { "op": "lit", "sort": "u64", "v": 4 }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "next_state" },
+      "b": {
+        "op": "fold_at",
+        "name": "eoh_dfa",
+        "index": { "op": "param", "name": "len" }
+      }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "next_state" },
+      "b": { "op": "lit", "sort": "u64", "v": 4 }
+    }
+  ]
+}

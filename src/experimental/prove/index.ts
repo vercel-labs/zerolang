@@ -51,14 +51,23 @@ export {
   type VcFragmentKind,
 } from "./independent-check.ts";
 export {
+  checkBvToAufliaTranslation,
+  checkConcatExtractSimplification,
   checkVcReduction,
   parseSmtScript,
   sexprEquals,
   sexprKey,
+  type ConcatSimplifyCheckResult,
   type ParseSmtResult,
   type ReductionCheckResult,
   type SExpr,
+  type TheoryTranslationCheckResult,
 } from "./reduction-check.ts";
+export {
+  simplifyBvConcatExtracts,
+  tryCheckedLowerQfBvToQfAuflia,
+  tryLowerQfBvToQfAuflia,
+} from "./lia-translate.ts";
 export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {

@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-spec-v1",
+  "secrets": {
+    "params": [
+      { "name": "state", "scope": "pointee" }
+    ],
+    "returns": [
+      { "name": "ok", "classification": "public" }
+    ],
+    "outputs": [
+      { "ptr": "state", "off_bytes": 0, "len_bytes": 16, "classification": "secret" }
+    ],
+    "erase": {
+      "memory": []
+    }
+  },
+  "lets": {
+    "w01": { "op": "load_u64", "mem": "pre", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+    "w23": { "op": "load_u64", "mem": "pre", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+    "a0": { "op": "trunc", "target": "u32", "x": { "op": "let", "name": "w01" } },
+    "b0": { "op": "trunc", "target": "u32", "x": { "op": "lshr", "a": { "op": "let", "name": "w01" }, "b": { "op": "lit", "sort": "u64", "v": 32 } } },
+    "c0": { "op": "trunc", "target": "u32", "x": { "op": "let", "name": "w23" } },
+    "d0": { "op": "trunc", "target": "u32", "x": { "op": "lshr", "a": { "op": "let", "name": "w23" }, "b": { "op": "lit", "sort": "u64", "v": 32 } } },
+
+    "a1": { "op": "add", "a": { "op": "let", "name": "a0" }, "b": { "op": "let", "name": "b0" } },
+    "dx1": { "op": "bitxor", "a": { "op": "let", "name": "d0" }, "b": { "op": "let", "name": "a1" } },
+    "d1": { "op": "bitor", "a": { "op": "shl", "a": { "op": "let", "name": "dx1" }, "b": { "op": "lit", "sort": "u32", "v": 16 } }, "b": { "op": "lshr", "a": { "op": "let", "name": "dx1" }, "b": { "op": "lit", "sort": "u32", "v": 16 } } },
+
+    "c1": { "op": "add", "a": { "op": "let", "name": "c0" }, "b": { "op": "let", "name": "d1" } },
+    "bx1": { "op": "bitxor", "a": { "op": "let", "name": "b0" }, "b": { "op": "let", "name": "c1" } },
+    "b1": { "op": "bitor", "a": { "op": "shl", "a": { "op": "let", "name": "bx1" }, "b": { "op": "lit", "sort": "u32", "v": 12 } }, "b": { "op": "lshr", "a": { "op": "let", "name": "bx1" }, "b": { "op": "lit", "sort": "u32", "v": 20 } } },
+
+    "a2": { "op": "add", "a": { "op": "let", "name": "a1" }, "b": { "op": "let", "name": "b1" } },
+    "dx2": { "op": "bitxor", "a": { "op": "let", "name": "d1" }, "b": { "op": "let", "name": "a2" } },
+    "d2": { "op": "bitor", "a": { "op": "shl", "a": { "op": "let", "name": "dx2" }, "b": { "op": "lit", "sort": "u32", "v": 8 } }, "b": { "op": "lshr", "a": { "op": "let", "name": "dx2" }, "b": { "op": "lit", "sort": "u32", "v": 24 } } },
+
+    "c2": { "op": "add", "a": { "op": "let", "name": "c1" }, "b": { "op": "let", "name": "d2" } },
+    "bx2": { "op": "bitxor", "a": { "op": "let", "name": "b1" }, "b": { "op": "let", "name": "c2" } },
+    "b2": { "op": "bitor", "a": { "op": "shl", "a": { "op": "let", "name": "bx2" }, "b": { "op": "lit", "sort": "u32", "v": 7 } }, "b": { "op": "lshr", "a": { "op": "let", "name": "bx2" }, "b": { "op": "lit", "sort": "u32", "v": 25 } } },
+
+    "out01": { "op": "bitor", "a": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "a2" } }, "b": { "op": "shl", "a": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "b2" } }, "b": { "op": "lit", "sort": "u64", "v": 32 } } },
+    "out23": { "op": "bitor", "a": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "c2" } }, "b": { "op": "shl", "a": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "d2" } }, "b": { "op": "lit", "sort": "u64", "v": 32 } } }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "eq", "a": { "op": "result", "name": "ok" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+    { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "let", "name": "out01" } },
+    { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 8 } }, "b": { "op": "let", "name": "out23" } },
+    { "op": "frame_outside", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 }, "len": { "op": "lit", "sort": "u64", "v": 16 } }
+  ]
+}

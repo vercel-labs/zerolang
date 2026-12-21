@@ -4,7 +4,7 @@
     "bundles_total": 94,
     "bundles_catalog_verify_ok": 90,
     "bundles_catalog_verify_refused": 4,
-    "examples_total": 26
+    "examples_total": 27
   },
   "bundles": [
     {
@@ -2696,6 +2696,24 @@
           "code": "valid"
         },
         "verify_wasm_leaf": {
+          "status": 0,
+          "ok": true,
+          "code": "verified"
+        }
+      }
+    },
+    {
+      "name": "pingpong",
+      "kind": "elf64-project",
+      "target": "linux-x86_64",
+      "profile": "zerolang-func-v2",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "verify_elf": {
           "status": 0,
           "ok": true,
           "code": "verified"

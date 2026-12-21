@@ -1330,13 +1330,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (insn.dstReg !== null) {
       let value: RegVal = topVal();
       if (insn.memAccess.length > 0) {
-        const access = insn.memAccess[0] as {
-          base: string | null;
-          index: string | null;
-          scale: number;
-          disp: number;
-          ripRelative: boolean;
-        };
+        const access = insn.memAccess[0]!;
         if (access.ripRelative) {
           value = topVal();
         } else if (access.base !== null && access.index === null) {
@@ -1491,15 +1485,21 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if ((op === "bsf" || op === "bsr") && insn.dstReg !== null) {
-    let value: RegVal = topVal();
+    let provenNonZero = false;
+    let w: NonZeroWidth = 64;
     if (insn.memAccess.length === 0 && insn.srcReg !== null) {
-      const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+      w = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
       const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
-      if (srcNz !== undefined && srcNz <= w) {
-        value = intVal(0, w - 1, null, null);
-      }
+      provenNonZero = srcNz !== undefined && srcNz <= w;
     }
-    writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    if (provenNonZero) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, w - 1, null, null));
+    } else {
+      // When the source may be zero, AMD preserves the destination (including upper
+      // 32 bits) and Intel leaves it undefined, so 32-bit bsf/bsr must not claim
+      // zero-extension through low-32 write handling.
+      writeReg(state, insn.dstReg, "full64", topVal());
+    }
     return null;
   }
 
@@ -1530,6 +1530,24 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
             value = intVal(Math.floor(dst.lo / factor), Math.floor(dst.hi / factor), null, null);
           }
         }
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    }
+    return null;
+  }
+
+  if (op === "rol" || op === "ror") {
+    if (insn.dstReg !== null) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = topVal();
+      if (isInt(dst) && dst.lo === 0 && dst.hi === 0) {
+        value = intVal(0, 0, null, null);
+      } else if (insn.opWidth === 8) {
+        value = intVal(0, 0xff, null, null);
+      } else if (insn.opWidth === 16) {
+        value = intVal(0, 0xffff, null, null);
+      } else if (insn.opWidth === 32) {
+        value = intVal(0, 0xffffffff, null, null);
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
@@ -1690,7 +1708,7 @@ export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescrip
     if (insn.opName !== "lea") {
       return null;
     }
-    const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
+    const access = insn.memAccess[0]!;
     if (access.index === null && access.base !== null && archGprIndex(arch, access.base) === regIdx) {
       return access.disp;
     }

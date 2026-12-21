@@ -225,3 +225,25 @@ jobs:
 
       - name: Run live Z3 proofs on ${{ matrix.runtime }} (fails if Z3 missing)
         run: pnpm run test:prove:${{ matrix.runtime }}
+
+  arm64-model-vs-cpu:
+    name: Verify (ARM64 model vs real CPU)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run ARM64 model vs real CPU differential suite
+        env:
+          ZERO_REQUIRE_ARM64_CPU: "1"
+        run: node --test test/model-vs-cpu-arm64.test.ts

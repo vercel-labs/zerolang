@@ -2739,3 +2739,72 @@ test("smt-only per-load span bounds: 1-byte overread and undeclared load refute 
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("security regression: --smt-only refuses 0x67 address-size override prefixes fail-closed", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-smt-addr32-"));
+  try {
+    // `67 48 8d 04 25 00 00 00 80 c3` = `addr32 lea rax, [0x80000000]; ret`.
+    // Hardware computes 32-bit effective address 0x80000000 and zero-extends to 0x0000000080000000.
+    // A spec asserting the sign-extended 0xffffffff80000000 (0 - 2^31 mod 2^64) is FALSE on hardware
+    // and must NEVER prove under `--smt-only` or direct `emitX64ProofVcs`.
+    const falseSignExtSpec = {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "res", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "res" },
+          b: { op: "sub", a: { op: "lit", sort: "u64", v: 0 }, b: { op: "lit", sort: "u64", v: 2147483648 } },
+        },
+      ],
+    };
+    const specPath = join(tmpDir, "signext.spec.json");
+    writeFileSync(specPath, JSON.stringify(falseSignExtSpec), "utf8");
+
+    const addr32DispHex = join(tmpDir, "addr32-disp.hex");
+    writeFileSync(addr32DispHex, "67 48 8d 04 25 00 00 00 80 c3\n", "utf8");
+
+    const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+    const solverArgs = hasZ3 ? ["--solver", "z3", "--timeout-ms", "15000"] : ["--solver", "none"];
+    const dispRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", addr32DispHex, "--spec", specPath,
+      "--smt-only", ...solverArgs,
+    ]);
+    assert.equal(dispRes.status, 1, `addr32 displacement-only LEA under --smt-only must be refused: ${dispRes.stdout}`);
+    const dispJson = JSON.parse(dispRes.stdout) as { verdict: string; code: string; verify_code?: string };
+    assert.equal(dispJson.verdict, "VERIFY_FAILED");
+    assert.equal(dispJson.code, "prove-verify-failed");
+    assert.equal(dispJson.verify_code, "opcode-not-allowed");
+
+    // Register-base addr32 LEA (`67 8d 50 bf c3` = `addr32 lea edx, [eax-0x41]; ret`) must also be refused.
+    const addr32RegHex = join(tmpDir, "addr32-reg.hex");
+    writeFileSync(addr32RegHex, "67 8d 50 bf c3\n", "utf8");
+    const regRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", addr32RegHex, "--spec", specPath,
+      "--smt-only", "--solver", "none",
+    ]);
+    assert.equal(regRes.status, 1, `addr32 register LEA under --smt-only must be refused: ${regRes.stdout}`);
+    const regJson = JSON.parse(regRes.stdout) as { verdict: string; code: string; verify_code?: string };
+    assert.equal(regJson.verdict, "VERIFY_FAILED");
+    assert.equal(regJson.code, "prove-verify-failed");
+    assert.equal(regJson.verify_code, "opcode-not-allowed");
+
+    // Direct `emitX64ProofVcs` must also fail closed on addr32 instructions.
+    const parsedSpec = parseAndValidateSpec(JSON.stringify(falseSignExtSpec), null);
+    assert.equal(parsedSpec.ok, true);
+    if (parsedSpec.ok) {
+      const em = emitX64ProofVcs(
+        [0x67, 0x48, 0x8d, 0x04, 0x25, 0x00, 0x00, 0x00, 0x80, 0xc3],
+        parsedSpec.spec,
+        null,
+      );
+      assert.equal(em.ok, false, "emitX64ProofVcs must fail closed on 0x67 address-size override");
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -18,7 +18,9 @@ import { join } from "node:path";
 import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
 import { KEY_FILE, runCli } from "./harness.ts";
 import {
+  ARM64_PIE_ENVELOPE_BYTES,
   ARM64_PIE_ENVELOPE_SHA256,
+  ENVELOPE_BYTES,
   ENVELOPE_HEX,
   ENVELOPE_SHA256,
   LEAF_VA,
@@ -35,7 +37,8 @@ import {
   type ElfVerifyResult,
   type SyscallSpan,
 } from "../src/verify/elf.ts";
-import { syscallPolicy } from "../src/verify/syscalls.ts";
+import { AARCH64_ARCH, X86_64_ARCH } from "../src/arch/descriptor.ts";
+import { deriveAllowedSyscalls, syscallPolicy } from "../src/verify/syscalls.ts";
 
 /*
  * The v1 envelope, written out independently of the verifier's own constant so a wrong
@@ -326,11 +329,16 @@ const CATALOG: CatalogRange[] = [
 
 function verify(
   bytes: readonly number[],
-  options: { ranges?: readonly AuthoredRange[]; catalog?: readonly CatalogRange[] } = {},
+  options: {
+    ranges?: readonly AuthoredRange[];
+    catalog?: readonly CatalogRange[];
+    allowedSyscalls?: readonly string[];
+  } = {},
 ): ElfVerifyResult {
   return verifyElf(bytes, {
     ranges: options.ranges ?? RANGES,
     catalog: options.catalog ?? CATALOG,
+    allowedSyscalls: options.allowedSyscalls,
   });
 }
 
@@ -784,6 +792,40 @@ test("verify-elf verifies a project image", () => {
   assert.equal(report.ok, true);
   assert.equal(report.code, "verified");
   assert.equal(report.elf.regions.length >= 3, true);
+});
+
+test("verify-elf accepts the pingpong example's authored syscalls under its own project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-pingpong-"));
+  const elf = join(dir, "pingpong");
+  const packed = runCli([
+    "pack",
+    "--file",
+    "examples/pingpong/src/x86_64/pingpong.hex",
+    "--out",
+    elf,
+    "--executable",
+  ]);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+
+  const result = runCli([
+    "verify-elf",
+    "--elf",
+    elf,
+    "--project",
+    "examples/pingpong",
+    "--layout",
+    "standalone",
+    "--require-guard-gaps",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.code, "verified");
+  assert.equal(
+    report.syscalls.some((site) => site.span_kind === "authored" && site.allowed === true),
+    true,
+  );
 });
 
 test("a project with no catalog placements fails the image as elf-coverage", () => {
@@ -1557,4 +1599,730 @@ test("linux-aarch64 static PIE projects pin ARM64_PIE_ENVELOPE_SHA256 and refuse
   const rBadSvc = runCli(["verify-elf", "--elf", badSvcFile, "--project", dir]);
   assert.equal(rBadSvc.status, 1);
   assert.equal((JSON.parse(rBadSvc.stdout) as ElfVerifyResult).code, "elf-syscall");
+});
+
+/* ---- per-project allowed_syscalls allowlist ----------------------------- */
+
+test("verify-elf accepts authored x86-64 syscalls whose constant numbers match project allowed_syscalls", () => {
+  // Hand-authored x86-64 sequence (terminates via exit_group; no uncontrolled ret):
+  //   31 c0              xor eax, eax          ; read (0)
+  //   31 ff              xor edi, edi
+  //   0f 05              syscall               ; offset +4
+  //   b8 29 00 00 00     mov eax, 41           ; socket (41)
+  //   bf 02 00 00 00     mov edi, 2
+  //   0f 05              syscall               ; offset +16
+  //   b8 e7 00 00 00     mov eax, 231          ; exit_group (231)
+  //   31 ff              xor edi, edi
+  //   0f 05              syscall               ; offset +25
+  //   eb fe              jmp -2                ; offset +27 (total 29 bytes)
+  const leafHex =
+    "31c0" +
+    "31ff" +
+    "0f05" +
+    "b829000000" +
+    "bf02000000" +
+    "0f05" +
+    "b8e7000000" +
+    "31ff" +
+    "0f05" +
+    "ebfe";
+  const img = image({ codeHex: codeHex({ leafHex }) });
+  const allowed = ["read", "socket", "exit_group"];
+  const leafRanges: AuthoredRange[] = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: leafHex.length / 2,
+      allowed_edges: [],
+    },
+  ];
+
+  // Direct API check.
+  const ok = verify(bytesOf(img), { ranges: leafRanges, allowedSyscalls: allowed });
+  assert.equal(ok.ok, true, ok.message);
+  assert.equal(ok.code, "verified");
+  const authoredSites = ok.syscalls.filter((s) => s.span_kind === "authored");
+  assert.equal(authoredSites.length, 3);
+  assert.equal(authoredSites[0]?.allowed, true);
+  assert.equal(authoredSites[0]?.syscall_number, 0);
+  assert.equal(authoredSites[0]?.syscall_name, "read");
+  assert.equal(authoredSites[1]?.allowed, true);
+  assert.equal(authoredSites[1]?.syscall_number, 41);
+  assert.equal(authoredSites[1]?.syscall_name, "socket");
+  assert.equal(authoredSites[2]?.allowed, true);
+  assert.equal(authoredSites[2]?.syscall_number, 231);
+  assert.equal(authoredSites[2]?.syscall_name, "exit_group");
+  const derived = deriveAllowedSyscalls(ok.syscalls);
+  assert.ok(derived.includes("read"));
+  assert.ok(derived.includes("exit_group"));
+  // Syscalls outside SAFE_DERIVED_SYSCALLS (such as socket/openat/execve) must never widen derived seccomp.
+  assert.equal(derived.includes("socket"), false);
+
+  // CLI check through project.json allowed_syscalls.
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), img);
+  const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+    allowed_syscalls?: string[];
+  };
+  (proj.ranges[0] as { used_length: number }).used_length = leafHex.length / 2;
+  proj.allowed_syscalls = allowed;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+  const cliOk = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliOk.status, 0, cliOk.stdout + cliOk.stderr);
+  const report = JSON.parse(cliOk.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.syscalls.filter((s) => s.span_kind === "authored" && s.allowed).length, 3);
+
+  // Without allowed_syscalls in project.json, the exact same image is still refused.
+  delete proj.allowed_syscalls;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+  const cliDefault = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliDefault.status, 1);
+  assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
+});
+
+test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {
+  // rt_sigaction(0, &{sa_handler=leaf+30}, NULL, 8), then an approved exit_group at +30.
+  // The handler address is the exit_group `syscall`, so a signal would run it with rax from
+  // the interrupted context instead of the proved 231.
+  const head = "488d75f0" + "48c745f0";
+  const tail =
+    "b80d000000" + "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const leafHexAt = (handler: number): string => {
+    let imm = "";
+    for (let i = 0; i < 4; i++) {
+      const byte = Math.floor(handler / 2 ** (8 * i)) % 256;
+      imm += byte.toString(16).padStart(2, "0");
+    }
+    return head + imm + tail;
+  };
+  const verifyLeafHex = (leafHex: string): ElfVerifyResult =>
+    verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: leafHex.length / 2,
+          allowed_edges: [],
+        },
+      ],
+      allowedSyscalls: ["rt_sigaction", "exit_group"],
+    });
+
+  const codeHandler = verifyLeafHex(leafHexAt(LEAF_VA + 30));
+  assert.equal(codeHandler.ok, false);
+  assert.equal(codeHandler.code, "elf-syscall");
+  assert.match(codeHandler.message, /signal handler/);
+
+  // SIG_IGN enters no code, so the same leaf with sa_handler = 1 verifies.
+  const ignored = verifyLeafHex(leafHexAt(1));
+  assert.equal(ignored.ok, true, ignored.message);
+  assert.equal(ignored.code, "verified");
+
+  // Every other way to name the handler is refused rather than assumed safe.
+  const tailOnly = tail;
+  const variants: { name: string; leafHex: string; message: RegExp }[] = [
+    {
+      name: "act pointer from another register",
+      leafHex: "4889c6" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act struct loaded from memory",
+      leafHex: "488b75e8" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act pointer set before the call's basic block",
+      leafHex:
+        "48c745f001000000" + "31c0" + "0f05" + "488d75f0" + "b80d000000" + "31ff" + "31d2" +
+        "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler written at another width",
+      leafHex: "488d75f0" + "c745f001000000" + "b80d000000" + "31ff" + "31d2" + "0f05" +
+        "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through the stack pointer",
+      leafHex:
+        "488d75f0" + "48c745f001000000" + "50" + "48c7042402000000" + "58" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through an indexed frame address",
+      leafHex:
+        "488d75f0" + "31c9" + "48c745f001000000" + "48c7440df000000000" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+  ];
+  for (const variant of variants) {
+    const refused = verifyLeafHex(variant.leafHex);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, variant.message, variant.name);
+  }
+
+  // A no-op that rewrites the act register must not stand in for zeroing it. The published check
+  // treated `mov rsi, rsi` as "act = 0", so a handler address went in with the proof skipped.
+  const imm32 = (value: number): string => {
+    let out = "";
+    for (let i = 0; i < 4; i++) {
+      out += (Math.floor(value / 2 ** (8 * i)) % 256).toString(16).padStart(2, "0");
+    }
+    return out;
+  };
+  const withExtra = (extra: string): string => head + imm32(LEAF_VA + 30) + extra + tail;
+  const selfMoves: { name: string; extra: string }[] = [
+    { name: "mov rsi, rsi", extra: "4889f6" },
+    { name: "mov esi, esi", extra: "89f6" },
+    { name: "add rsi, 0", extra: "4883c600" },
+    { name: "mov rdi, rdi", extra: "4889ff" },
+  ];
+  for (const variant of selfMoves) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // The real zeroing forms still prove a null act argument, so the struct is never installed.
+  const zeroed: { name: string; extra: string }[] = [
+    { name: "xor rsi, rsi", extra: "4831f6" },
+    { name: "mov esi, 0", extra: "be00000000" },
+  ];
+  for (const variant of zeroed) {
+    const accepted = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(accepted.ok, true, `${variant.name} must prove a null act: ${accepted.message}`);
+    assert.equal(accepted.code, "verified");
+  }
+
+  // A partial self-xor leaves the upper bits of the act register in place, so it proves nothing.
+  const partialZero: { name: string; extra: string }[] = [
+    { name: "xor sil, sil", extra: "4030f6" },
+    { name: "xor si, si", extra: "6631f6" },
+  ];
+  for (const variant of partialZero) {
+    const refused = verifyLeafHex(withExtra(variant.extra));
+    assert.equal(refused.ok, false, `${variant.name} must not prove act = 0`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /signal handler/, variant.name);
+  }
+
+  // A store that lands inside the eight-byte sa_handler field also decides the handler, so a
+  // partial or overlapping store after the full one is refused rather than skipped.
+  const storeHead = "488d75f0";
+  const fullIgn = "48c745f001000000";
+  const overlapping = verifyLeafHex(storeHead + fullIgn + "c645f140" + tail);
+  assert.equal(overlapping.ok, false, "an overlapping byte store must be refused");
+  assert.equal(overlapping.code, "elf-syscall");
+  assert.match(overlapping.message, /partial or overlapping store/);
+
+  const dwordAtField = verifyLeafHex(storeHead + "c745f001000000" + tail);
+  assert.equal(dwordAtField.ok, false, "a four-byte handler store must be refused");
+  assert.equal(dwordAtField.code, "elf-syscall");
+  assert.match(dwordAtField.message, /partial or overlapping store/);
+
+  // A full-width store of 0 or 1 after an overlapping one still decides the whole field.
+  const overwritten = verifyLeafHex(storeHead + "c645f140" + fullIgn + tail);
+  assert.equal(overwritten.ok, true, overwritten.message);
+  assert.equal(overwritten.code, "verified");
+
+  // A read-modify-write after the store leaves the code address in the field while reading as
+  // 0 or 1, so every such opcode is refused rather than taken for SIG_DFL or SIG_IGN.
+  const codeStore = imm32(LEAF_VA + 30);
+  const rmwOps: { name: string; op: string }[] = [
+    { name: "or qword [slot], 1", op: "48834df001" },
+    { name: "and qword [slot], 1", op: "488365f001" },
+    { name: "xor qword [slot], 1", op: "488375f001" },
+    { name: "add qword [slot], 1", op: "488345f001" },
+    { name: "sub qword [slot], 1", op: "48836df001" },
+    { name: "inc qword [slot]", op: "48ff45f0" },
+    { name: "not qword [slot]", op: "48f755f0" },
+    { name: "or byte [slot], 1", op: "804df001" },
+  ];
+  for (const variant of rmwOps) {
+    const refused = verifyLeafHex(storeHead + "48c745f0" + codeStore + variant.op + tail);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /read-modify-write/, variant.name);
+  }
+
+  // A plain store of 0 or 1 after a read-modify-write still decides the field.
+  const rmwThenStore = verifyLeafHex(storeHead + "48834df001" + fullIgn + tail);
+  assert.equal(rmwThenStore.ok, true, rmwThenStore.message);
+  assert.equal(rmwThenStore.code, "verified");
+});
+
+test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {
+  const allowed = ["read", "write", "exit_group"];
+  const verifyLeafHex = (leafHex: string): ElfVerifyResult =>
+    verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: leafHex.length / 2,
+          allowed_edges: [],
+        },
+      ],
+      allowedSyscalls: allowed,
+    });
+
+  // 1. Undeclared constant syscall (execve = 59 = 0x3b).
+  const undeclared = verifyLeafHex("b83b0000000f05ebfe");
+  assert.equal(undeclared.ok, false);
+  assert.equal(undeclared.code, "elf-syscall");
+  assert.match(undeclared.message, /execve/);
+
+  // 2. Dynamic syscall number loaded from register (mov eax, edi; syscall; jmp -2).
+  const dynamicReg = verifyLeafHex("89f80f05ebfe");
+  assert.equal(dynamicReg.ok, false);
+  assert.equal(dynamicReg.code, "elf-syscall");
+  assert.match(dynamicReg.message, /unproved syscall number/);
+
+  // 3. Arithmetic modification destroys constant proof (mov eax, 1; add eax, edi; syscall; jmp -2).
+  const computed = verifyLeafHex("b80100000001f80f05ebfe");
+  assert.equal(computed.ok, false);
+  assert.equal(computed.code, "elf-syscall");
+  assert.match(computed.message, /unproved syscall number/);
+
+  // 4. Partial 8-bit / 16-bit write to al / ax leaves upper bits of rax unknown.
+  const partialAl = verifyLeafHex("b0010f05ebfe");
+  assert.equal(partialAl.ok, false);
+  assert.equal(partialAl.code, "elf-syscall");
+  assert.match(partialAl.message, /unproved syscall number/);
+
+  const partialAx = verifyLeafHex("66b801000f05ebfe");
+  assert.equal(partialAx.ok, false);
+  assert.equal(partialAx.code, "elf-syscall");
+  assert.match(partialAx.message, /unproved syscall number/);
+
+  // 5. Branch target landing directly on syscall bypasses mov eax, 231 (eb 05 b8 e7 00 00 00 0f 05 eb fe).
+  const branchBypass = verifyLeafHex("eb05b8e70000000f05ebfe");
+  assert.equal(branchBypass.ok, false);
+  assert.equal(branchBypass.code, "elf-syscall");
+  assert.match(branchBypass.message, /unproved syscall number/);
+
+  // 6. Call clobbers rax before syscall (b8 e7 00 00 00 e8 04 00 00 00 0f 05 eb fe eb fe).
+  const callClobber = verifyLeafHex("b8e7000000e8040000000f05ebfeebfe");
+  assert.equal(callClobber.ok, false);
+  assert.equal(callClobber.code, "elf-syscall");
+  assert.match(callClobber.message, /unproved syscall number/);
+
+  // 7. Second syscall without reloading rax after first syscall clobbers rax.
+  const doubleSyscall = verifyLeafHex("b8010000000f050f05ebfe");
+  assert.equal(doubleSyscall.ok, false);
+  assert.equal(doubleSyscall.code, "elf-syscall");
+  assert.match(doubleSyscall.message, /unproved syscall number/);
+
+  // 8. Hidden 0f 05 bytes inside an immediate operand (mov eax, 0x0000050f; jmp -2) remain refused.
+  const hiddenImm = verifyLeafHex("b80f050000ebfe");
+  assert.equal(hiddenImm.ok, false);
+  assert.equal(hiddenImm.code, "elf-syscall");
+  assert.match(hiddenImm.message, /do not start a decoded syscall instruction/);
+
+  // 9. Indirect jump (jmp rax = ff e0) prevents proving constant syscall numbers.
+  const indirectCf = verifyLeafHex("b8010000000f05ffe0");
+  assert.equal(indirectCf.ok, false);
+  assert.equal(indirectCf.code, "elf-syscall");
+  assert.match(indirectCf.message, /indirect control flow/);
+
+  // 10. sysenter bytes (0f 34) are always refused even inside a decodable immediate when allowed_syscalls is set.
+  const sysenterRes = verifyLeafHex("b80f340000ebfe");
+  assert.equal(sysenterRes.ok, false);
+  assert.equal(sysenterRes.code, "elf-syscall");
+  assert.match(sysenterRes.message, /sysenter/);
+
+  // 11. Unknown syscall name passed directly to verifyElf fails closed.
+  const unknownDirect = verify(bytesOf(image()), { allowedSyscalls: ["not_a_syscall"] });
+  assert.equal(unknownDirect.ok, false);
+  assert.equal(unknownDirect.code, "elf-syscall");
+
+  // 12. Pinned envelope call target (0x401100) landing after a constant load inside an authored
+  // range must invalidate the skipped load (cannot bypass constant setup via envelope entry).
+  const envPrefixBypassHex = "b8e7000000" + "0f05" + "ebfe"; // +0: mov eax, 231; +5 (0x401100): syscall; jmp -2
+  const gapBeforeBypass = LEAF_RANGE_OFFSET - 5 - (CODE_OFFSET + ENVELOPE_BYTES.length);
+  const envBypassCode =
+    ENVELOPE_HEX +
+    cc(gapBeforeBypass) +
+    envPrefixBypassHex +
+    cc(LEAF_CAPACITY + 5 - envPrefixBypassHex.length / 2) +
+    CATALOG_EXIT +
+    cc(CATALOG_CAPACITY - CATALOG_USED) +
+    cc(CODE_SIZE - (CATALOG_OFFSET - CODE_OFFSET) - CATALOG_CAPACITY);
+  const envBypassRes = verify(bytesOf(image({ codeHex: envBypassCode })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET - 5,
+        capacity: LEAF_CAPACITY + 5,
+        used_length: envPrefixBypassHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: allowed,
+  });
+  assert.equal(envBypassRes.ok, false);
+  assert.equal(envBypassRes.code, "elf-syscall");
+  assert.match(envBypassRes.message, /unproved syscall number/);
+
+  // 13. Pinned envelope call target (0x401100) landing inside a multi-byte instruction in an
+  // authored range must also fail closed.
+  const envInteriorHex = "b8e7000000" + "0f05" + "ebfe";
+  const gapBeforeInterior = LEAF_RANGE_OFFSET - 2 - (CODE_OFFSET + ENVELOPE_BYTES.length);
+  const envInteriorCode =
+    ENVELOPE_HEX +
+    cc(gapBeforeInterior) +
+    envInteriorHex +
+    cc(LEAF_CAPACITY + 2 - envInteriorHex.length / 2) +
+    CATALOG_EXIT +
+    cc(CATALOG_CAPACITY - CATALOG_USED) +
+    cc(CODE_SIZE - (CATALOG_OFFSET - CODE_OFFSET) - CATALOG_CAPACITY);
+  const envInteriorRes = verify(bytesOf(image({ codeHex: envInteriorCode })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET - 2,
+        capacity: LEAF_CAPACITY + 2,
+        used_length: envInteriorHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: allowed,
+  });
+  assert.equal(envInteriorRes.ok, false);
+  assert.equal(envInteriorRes.code, "elf-syscall");
+  assert.match(envInteriorRes.message, /interior offset/);
+
+  // 14. ROP-style `push; ret` targeting an authored syscall after its constant setup must fail closed.
+  //   48 8d 05 0c 00 00 00  lea rax, [rip+12]  ; points directly at `0f 05` below
+  //   50                    push rax
+  //   b8 3b 00 00 00        mov eax, 59        ; execve (not in allowed_syscalls)
+  //   c3                    ret
+  //   b8 e7 00 00 00        mov eax, 231       ; dead setup
+  //   0f 05                 syscall
+  //   eb fe                 jmp -2
+  const ropPushRet = verifyLeafHex("488d050c00000050b83b000000c3b8e70000000f05ebfe");
+  assert.equal(ropPushRet.ok, false);
+  assert.equal(ropPushRet.code, "elf-syscall");
+  assert.match(ropPushRet.message, /uncontrolled return/);
+
+  // 15. Stack-slot overwrite `mov [rsp], rax; ret` onto an authored syscall must fail closed.
+  const stackOverwriteRet = verifyLeafHex("488d050f00000048890424b83b000000c3b8e70000000f05ebfe");
+  assert.equal(stackOverwriteRet.ok, false);
+  assert.equal(stackOverwriteRet.code, "elf-syscall");
+  assert.match(stackOverwriteRet.message, /uncontrolled return/);
+
+  // 16. A `ret` in the same span as an authored `syscall` (e.g. `read` overwriting `[rsp]`) must fail closed.
+  const syscallThenRet = verifyLeafHex("31c00f05c3");
+  assert.equal(syscallThenRet.ok, false);
+  assert.equal(syscallThenRet.code, "elf-syscall");
+  assert.match(syscallThenRet.message, /uncontrolled return/);
+
+  // 17. Jumping (`jmp`) into a separate pure `ret` gadget after pushing a forged target must fail closed.
+  const mainJmpToRet = "488d050c00000050b83b000000e909000000b8e70000000f05ebfe"; // 27 B (0x1000..0x101a)
+  const pureRetGadget = "c3"; // 1 B at 0x101b
+  const jmpRetRes = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: parseHex(mainJmpToRet),
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "ret_gadget",
+        kind: "authored",
+        file_offset: 0x101b,
+        vaddr: 0x101b,
+        bytes: parseHex(pureRetGadget),
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    X86_64_ARCH,
+    allowed,
+    0x1000,
+  );
+  assert.equal(jmpRetRes.ok, false);
+  if (!jmpRetRes.ok) {
+    assert.equal(jmpRetRes.code, "elf-syscall");
+    assert.match(jmpRetRes.message, /uncontrolled return/);
+  }
+
+  // 18. Falling through from a preceding span into a pure `ret` span must fail closed even if also called.
+  const fallthroughCaller = "e808000000b8e70000000f05"; // 12 B (ends with syscall, falls through to 0x100c!)
+  const fallthroughRetRes = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: parseHex(fallthroughCaller),
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "pure_leaf",
+        kind: "authored",
+        file_offset: 0x100c,
+        vaddr: 0x100c,
+        bytes: [0xc3],
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    X86_64_ARCH,
+    allowed,
+    0x1000,
+  );
+  assert.equal(fallthroughRetRes.ok, false);
+  if (!fallthroughRetRes.ok) {
+    assert.equal(fallthroughRetRes.code, "elf-syscall");
+    assert.match(fallthroughRetRes.message, /uncontrolled return/);
+  }
+
+  // 19. Positive control: a call-only pure leaf containing `ret` preceded by an unconditional jmp verifies cleanly.
+  const safeCaller = "e809000000b8e70000000f05ebfe"; // 14 B (0x1000..0x100d): call 0x100e; mov eax,231; syscall; jmp -2
+  const safePureLeaf = "31c0c3"; // 3 B (0x100e..0x1010): xor eax,eax; ret
+  const safeRetRes = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: parseHex(safeCaller),
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "pure_leaf",
+        kind: "authored",
+        file_offset: 0x100e,
+        vaddr: 0x100e,
+        bytes: parseHex(safePureLeaf),
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    X86_64_ARCH,
+    allowed,
+    0x1000,
+  );
+  assert.equal(safeRetRes.ok, true);
+});
+
+test("project.json allowed_syscalls validation fails closed on malformed or target-mismatched lists", () => {
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), image());
+  const baseProj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+
+  const badCases: { label: string; value: unknown }[] = [
+    { label: "non-array", value: "read" },
+    { label: "non-string item", value: [0] },
+    { label: "unknown syscall", value: ["read", "totally_fake_syscall"] },
+    { label: "duplicate syscall", value: ["read", "read"] },
+  ];
+  for (const bad of badCases) {
+    const next = { ...baseProj, allowed_syscalls: bad.value };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(next, null, 2));
+    const res = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+    assert.equal(res.status, 1, bad.label);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; code: string };
+    assert.equal(parsed.ok, false, bad.label);
+    assert.equal(parsed.code, "project-invalid", bad.label);
+  }
+});
+
+test("syscallPolicy supports constant-number AArch64 allowed_syscalls and fails closed on unproved or undeclared svc #0", () => {
+  // AArch64 little-endian words:
+  //   movz x8, #64  (write)      = 0xd2800808 -> 08 08 80 d2
+  //   svc #0                     = 0xd4000001 -> 01 00 00 d4
+  //   movz x8, #94  (exit_group) = 0xd2800bc8 -> c8 0b 80 d2
+  //   svc #0                     = 0xd4000001 -> 01 00 00 d4
+  //   b .                        = 0x14000000 -> 00 00 00 14
+  const okSpan: SyscallSpan = {
+    span_id: "main",
+    kind: "authored",
+    file_offset: 0x1000,
+    vaddr: 0x1000,
+    bytes: [
+      0x08, 0x08, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc8, 0x0b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0x00, 0x00, 0x00, 0x14,
+    ],
+    audited: false,
+    side_effect_class: null,
+  };
+  const ok = syscallPolicy([okSpan], AARCH64_ARCH, ["write", "exit_group"], 0x1000);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.sites.length, 2);
+  assert.equal(ok.sites[0]?.syscall_number, 64);
+  assert.equal(ok.sites[0]?.syscall_name, "write");
+  assert.equal(ok.sites[1]?.syscall_number, 94);
+  assert.equal(ok.sites[1]?.syscall_name, "exit_group");
+
+  // Negative 1: undeclared AArch64 syscall (execve = 221: movz x8, #221 = 0xd2801ba8).
+  const undeclaredSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xa8, 0x1b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+      0x00, 0x00, 0x00, 0x14,
+    ],
+  };
+  const badUndeclared = syscallPolicy([undeclaredSpan], AARCH64_ARCH, ["write", "exit_group"], 0x1000);
+  assert.equal(badUndeclared.ok, false);
+  if (!badUndeclared.ok) {
+    assert.equal(badUndeclared.code, "elf-syscall");
+    assert.match(badUndeclared.message, /execve/);
+  }
+
+  // Negative 2: unproved x8 (mov x8, x0 = 0xaa0003e8; svc #0; b .).
+  const unprovedSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xe8, 0x03, 0x00, 0xaa,
+      0x01, 0x00, 0x00, 0xd4,
+      0x00, 0x00, 0x00, 0x14,
+    ],
+  };
+  const badUnproved = syscallPolicy([unprovedSpan], AARCH64_ARCH, ["write", "exit_group"], 0x1000);
+  assert.equal(badUnproved.ok, false);
+  if (!badUnproved.ok) {
+    assert.equal(badUnproved.code, "elf-syscall");
+    assert.match(badUnproved.message, /unproved syscall number/);
+  }
+
+  // Negative 3: AArch64 `ret x0` (0xd65f0000) is an indirect register branch and must fail closed.
+  const retX0Span: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0x08, 0x08, 0x80, 0xd2, // movz x8, #64 (write)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+      0x00, 0x00, 0x5f, 0xd6, // ret x0
+    ],
+  };
+  const badRetX0 = syscallPolicy([retX0Span], AARCH64_ARCH, ["write"], 0x1000);
+  assert.equal(badRetX0.ok, false);
+  if (!badRetX0.ok) {
+    assert.equal(badRetX0.code, "elf-syscall");
+    assert.match(badRetX0.message, /indirect control flow/);
+  }
+
+  // Negative 4: AArch64 `orr x8, xzr, #0xff` (logical bitmask immediate = 255) must not be misproved as 0.
+  const orrImmSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0xe8, 0x1f, 0x40, 0xb2, // orr x8, xzr, #0xff (mov x8, #0xff = 255)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+      0x00, 0x00, 0x00, 0x14, // b .
+    ],
+  };
+  const badOrrImm = syscallPolicy([orrImmSpan], AARCH64_ARCH, ["write"], 0x1000);
+  assert.equal(badOrrImm.ok, false);
+  if (!badOrrImm.ok) {
+    assert.equal(badOrrImm.code, "elf-syscall");
+  }
+
+  // Negative 5: AArch64 pinned envelope `bl 0x1100` landing after `movz x8, #94` at 0x10fc must fail closed.
+  const armEnvSpan: SyscallSpan = {
+    span_id: "envelope",
+    kind: "envelope",
+    file_offset: 0x1000,
+    vaddr: 0x1000,
+    bytes: ARM64_PIE_ENVELOPE_BYTES,
+    audited: true,
+    side_effect_class: null,
+  };
+  const armEnvBypassAuthored: SyscallSpan = {
+    span_id: "leaf_main",
+    kind: "authored",
+    file_offset: 0x10fc,
+    vaddr: 0x10fc,
+    bytes: [
+      0xc8, 0x0b, 0x80, 0xd2, // 0x10fc: movz x8, #94 (exit_group) — skipped by envelope bl 0x1100
+      0x01, 0x00, 0x00, 0xd4, // 0x1100: svc #0
+      0x00, 0x00, 0x00, 0x14, // 0x1104: b .
+    ],
+    audited: false,
+    side_effect_class: null,
+  };
+  const badArmEnvBypass = syscallPolicy([armEnvSpan, armEnvBypassAuthored], AARCH64_ARCH, ["exit_group"], 0x1000);
+  assert.equal(badArmEnvBypass.ok, false);
+  if (!badArmEnvBypass.ok) {
+    assert.equal(badArmEnvBypass.code, "elf-syscall");
+    assert.match(badArmEnvBypass.message, /unproved syscall number/);
+  }
+
+  // Negative 6: AArch64 `adr x30, +16; movz x8, #221; ret` onto `svc #0` must fail closed.
+  const armAdrRetSpan: SyscallSpan = {
+    ...okSpan,
+    bytes: [
+      0x9e, 0x00, 0x00, 0x10, // +0:  adr x30, +16 (0x1010 -> svc #0)
+      0xa8, 0x1b, 0x80, 0xd2, // +4:  movz x8, #221 (execve)
+      0xc0, 0x03, 0x5f, 0xd6, // +8:  ret
+      0xc8, 0x0b, 0x80, 0xd2, // +12: movz x8, #94 (dead setup)
+      0x01, 0x00, 0x00, 0xd4, // +16: svc #0
+      0x00, 0x00, 0x00, 0x14, // +20: b .
+    ],
+  };
+  const badArmAdrRet = syscallPolicy([armAdrRetSpan], AARCH64_ARCH, ["exit_group"], 0x1000);
+  assert.equal(badArmAdrRet.ok, false);
+  if (!badArmAdrRet.ok) {
+    assert.equal(badArmAdrRet.code, "elf-syscall");
+    assert.match(badArmAdrRet.message, /uncontrolled return/);
+  }
+
+  // Negative 7: AArch64 `b` (non-`bl`) into a separate pure `ret` span must fail closed.
+  const armBranchToRet = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: [
+          0x03, 0x00, 0x00, 0x14, // +0:  b +12 (0x100c -> ret_gadget)
+          0xc8, 0x0b, 0x80, 0xd2, // +4:  movz x8, #94
+          0x01, 0x00, 0x00, 0xd4, // +8:  svc #0
+        ],
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "ret_gadget",
+        kind: "authored",
+        file_offset: 0x100c,
+        vaddr: 0x100c,
+        bytes: [0xc0, 0x03, 0x5f, 0xd6], // ret
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    AARCH64_ARCH,
+    ["exit_group"],
+    0x1000,
+  );
+  assert.equal(armBranchToRet.ok, false);
+  if (!armBranchToRet.ok) {
+    assert.equal(armBranchToRet.code, "elf-syscall");
+    assert.match(armBranchToRet.message, /uncontrolled return/);
+  }
 });

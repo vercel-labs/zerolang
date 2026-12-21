@@ -59,6 +59,17 @@ const CASES: readonly Case[] = [
   {
     args: [
       "--experimental=prove", "prove",
+      "--hex", "test/experimental/fixtures/prove/chacha20_qr.hex",
+      "--contract", "test/experimental/fixtures/prove/chacha20_qr.contract.json",
+      "--spec", "test/experimental/fixtures/prove/chacha20_qr.spec.json",
+      "--profile", "zerolang-func-v2",
+      "--mode", "side-channel",
+    ],
+    env: {},
+  },
+  {
+    args: [
+      "--experimental=prove", "prove",
       "--target", "wasm32",
       "--hex", "test/experimental/fixtures/prove/ct_memeq8-wasm32.hex",
       "--func", "ct_memeq8",

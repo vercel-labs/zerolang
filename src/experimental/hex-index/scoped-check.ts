@@ -702,6 +702,7 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): Expe
     cet,
     btiPac,
     indirectTargets,
+    allowedSyscalls: loaded.project.file.allowed_syscalls,
   });
   if (result.ok === false) {
     return jsonResult(EXIT_REFUSED, buildScopedVerifyElfPayload(result, resolvedScope.scope));

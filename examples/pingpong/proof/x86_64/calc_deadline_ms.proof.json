@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "now_ms": "rdi"
+  },
+  "ret_bindings": {
+    "deadline_ms": "rax"
+  },
+  "invariants": []
+}

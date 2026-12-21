@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 import { ROOT, runCli } from "./harness.ts";
-import { parseFrontmatter, moduleRoot } from "../src/skills/skills.ts";
+import { parseFrontmatter, moduleRoot, skillsDirCandidates } from "../src/skills/skills.ts";
 
 /** The skill this repository ships, which the command serves. */
 const SHIPPED: string = join(ROOT, "skills", "zerolang", "SKILL.md");
@@ -36,6 +36,24 @@ test("moduleRoot reads a module URL whose path holds a space", () => {
     : "file:///tmp/zero%20skills/src/skills/skills.ts";
 
   assert.match(moduleRoot(url), /zero skills$/);
+});
+
+test("skills directory candidates drop a build root the module URL cannot resolve", () => {
+  const saved = process.env.ZEROLANG_SKILLS_DIR;
+  process.env.ZEROLANG_SKILLS_DIR = "";
+  try {
+    const beside = dirname(process.execPath);
+    const candidates = skillsDirCandidates("file:///home/runner/zero%2Fskills/src/skills/skills.ts");
+
+    assert.deepEqual(candidates, [
+      resolve(join(beside, "skills")),
+      resolve(join(beside, "..", "skills")),
+      resolve(join(homedir(), ".zerolang", "skills")),
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.ZEROLANG_SKILLS_DIR;
+    else process.env.ZEROLANG_SKILLS_DIR = saved;
+  }
 });
 
 test("parseFrontmatter joins a description that continues on indented lines", () => {

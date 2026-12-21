@@ -1,24 +1,41 @@
 /**
  * The whole-image syscall policy for the ELF64 verifier.
  *
- * A zerolang image may issue the raw `syscall` encoding (`0f 05`) in exactly two places:
- * the pinned startup envelope, whose bytes are fixed by digest, and a catalog range whose
- * contract declares `verification_mode: audited_syscall_primitive` and a `syscall:*`
- * side-effect class. Anywhere else the encoding is refused, because nothing else in an
- * image is allowed to own the process boundary.
+ * By default, a zerolang image may issue the raw `syscall` encoding (`0f 05` on x86-64,
+ * `svc #0` on AArch64) in exactly two places: the pinned startup envelope, whose bytes are
+ * fixed by digest, and a catalog range whose contract declares
+ * `verification_mode: audited_syscall_primitive` and a `syscall:*` side-effect class.
  *
- * `sysenter` (`0f 34`) is refused everywhere, envelope included: no zerolang image, and
- * no catalog bundle, is authored with it.
+ * A project manifest (`project.json`) may additionally declare an explicit per-project
+ * `allowed_syscalls` allowlist of canonical Linux syscall names for its target architecture.
+ * When present, an authored range may issue `syscall` / `svc #0` only when every site is a
+ * decoded syscall instruction (never bytes inside an immediate or straddling spans), the
+ * image contains no indirect jump or indirect call that could bypass constant setup, every
+ * direct branch target lands on an instruction boundary, the syscall-number register (`rax`
+ * on x86-64, `x8` on AArch64) is statically proved to hold a constant non-negative integer
+ * along every straight-line basic-block entry to the site, and that constant maps to a name
+ * in `allowed_syscalls`. Anything else fails closed with `elf-syscall`.
  *
- * The scan is byte-literal and fails closed. It does not decode first, so an immediate
- * that happens to hold `0f 05` is refused too, and a decoder bug cannot hide a syscall.
+ * `sysenter` (`0f 34`), `hvc`, `smc`, and non-zero `svc` immediates are refused everywhere.
+ *
+ * The raw byte scan is byte-literal and fails closed, so an immediate that happens to hold
+ * `0f 05` or a decoder bug can never hide a syscall.
  */
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
+import { arm64NormalizeReg } from "./isa-arm64.ts";
+import { normalizeReg } from "./isa-profile.ts";
+
+function archNormalizeReg(arch: ArchDescriptor, name: string): string {
+  return arch.id === "linux-aarch64" ? arm64NormalizeReg(name) : normalizeReg(name);
+}
 
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
+export const MAX_ALLOWED_SYSCALLS: number = 128;
 
 /**
  * The exact Linux x86-64 syscalls issued by the pinned v1 startup envelopes (both `ET_EXEC`
@@ -27,10 +44,6 @@ export const SYSENTER_BYTES_HEX: string = "0f 34";
  */
 export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "exit_group"];
 
-/**
- * The bytes the scan compares, read from the two encodings above: `0f` opens both, and the
- * second byte tells `syscall` from the refused `sysenter`.
- */
 const SYSCALL_FIRST: number = 0x0f;
 const SYSCALL_SECOND: number = 0x05;
 const SYSENTER_SECOND: number = 0x34;
@@ -53,6 +66,8 @@ export type SyscallSpan = {
   audited: boolean;
   /** The declared `syscall:*` side-effect class of an audited catalog range. */
   side_effect_class: string | null;
+  /** Optional declared interior entry edges for an authored range (treated as basic-block leaders). */
+  allowed_edges?: readonly number[];
 };
 
 export type SyscallSite = {
@@ -64,6 +79,10 @@ export type SyscallSite = {
   encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
   allowed: boolean;
   side_effect_class: string | null;
+  /** Proved constant syscall number when checked against a project `allowed_syscalls` allowlist. */
+  syscall_number?: number | null;
+  /** Canonical Linux syscall name for `syscall_number`, when proved. */
+  syscall_name?: string | null;
 };
 
 export type SyscallPolicyOk = { ok: true; sites: SyscallSite[] };
@@ -87,6 +106,594 @@ export type SyscallPolicyResult = SyscallPolicyOk | SyscallPolicyRefusal;
  * later policy layers (such as derived seccomp-bpf) can inspect or tighten the same spans.
  */
 export type SyscallPolicyEvaluator = (spans: readonly SyscallSpan[]) => SyscallPolicyResult;
+
+/** Canonical Linux x86-64 (`asm/unistd_64.h`) syscall name -> number table. */
+function x64SyscallNumberForName(name: string): number | null {
+  switch (name) {
+    case "read": return 0;
+    case "write": return 1;
+    case "open": return 2;
+    case "close": return 3;
+    case "stat": return 4;
+    case "fstat": return 5;
+    case "lstat": return 6;
+    case "poll": return 7;
+    case "lseek": return 8;
+    case "mmap": return 9;
+    case "mprotect": return 10;
+    case "munmap": return 11;
+    case "brk": return 12;
+    case "rt_sigaction": return 13;
+    case "rt_sigprocmask": return 14;
+    case "rt_sigreturn": return 15;
+    case "ioctl": return 16;
+    case "pread64": return 17;
+    case "pwrite64": return 18;
+    case "readv": return 19;
+    case "writev": return 20;
+    case "access": return 21;
+    case "pipe": return 22;
+    case "select": return 23;
+    case "sched_yield": return 24;
+    case "mremap": return 25;
+    case "madvise": return 28;
+    case "dup": return 32;
+    case "dup2": return 33;
+    case "nanosleep": return 35;
+    case "getpid": return 39;
+    case "sendfile": return 40;
+    case "socket": return 41;
+    case "connect": return 42;
+    case "accept": return 43;
+    case "sendto": return 44;
+    case "recvfrom": return 45;
+    case "sendmsg": return 46;
+    case "recvmsg": return 47;
+    case "shutdown": return 48;
+    case "bind": return 49;
+    case "listen": return 50;
+    case "getsockname": return 51;
+    case "getpeername": return 52;
+    case "socketpair": return 53;
+    case "setsockopt": return 54;
+    case "getsockopt": return 55;
+    case "clone": return 56;
+    case "fork": return 57;
+    case "vfork": return 58;
+    case "execve": return 59;
+    case "exit": return 60;
+    case "wait4": return 61;
+    case "kill": return 62;
+    case "uname": return 63;
+    case "fcntl": return 72;
+    case "fsync": return 74;
+    case "fdatasync": return 75;
+    case "truncate": return 76;
+    case "ftruncate": return 77;
+    case "getdents": return 78;
+    case "getcwd": return 79;
+    case "chdir": return 80;
+    case "rename": return 82;
+    case "mkdir": return 83;
+    case "rmdir": return 84;
+    case "creat": return 85;
+    case "link": return 86;
+    case "unlink": return 87;
+    case "symlink": return 88;
+    case "readlink": return 89;
+    case "chmod": return 90;
+    case "fchmod": return 91;
+    case "umask": return 95;
+    case "gettimeofday": return 96;
+    case "getrlimit": return 97;
+    case "getuid": return 102;
+    case "getgid": return 104;
+    case "geteuid": return 107;
+    case "getegid": return 108;
+    case "getppid": return 110;
+    case "statfs": return 137;
+    case "fstatfs": return 138;
+    case "prctl": return 157;
+    case "arch_prctl": return 158;
+    case "setrlimit": return 160;
+    case "gettid": return 186;
+    case "tkill": return 200;
+    case "futex": return 202;
+    case "epoll_create": return 213;
+    case "getdents64": return 217;
+    case "set_tid_address": return 218;
+    case "clock_gettime": return 228;
+    case "clock_getres": return 229;
+    case "clock_nanosleep": return 230;
+    case "exit_group": return 231;
+    case "epoll_wait": return 232;
+    case "epoll_ctl": return 233;
+    case "tgkill": return 234;
+    case "waitid": return 247;
+    case "openat": return 257;
+    case "mkdirat": return 258;
+    case "newfstatat": return 262;
+    case "unlinkat": return 263;
+    case "renameat": return 264;
+    case "linkat": return 265;
+    case "symlinkat": return 266;
+    case "readlinkat": return 267;
+    case "fchmodat": return 268;
+    case "faccessat": return 269;
+    case "pselect6": return 270;
+    case "ppoll": return 271;
+    case "set_robust_list": return 273;
+    case "splice": return 275;
+    case "utimensat": return 280;
+    case "epoll_pwait": return 281;
+    case "signalfd": return 282;
+    case "timerfd_create": return 283;
+    case "eventfd": return 284;
+    case "timerfd_settime": return 286;
+    case "timerfd_gettime": return 287;
+    case "accept4": return 288;
+    case "signalfd4": return 289;
+    case "eventfd2": return 290;
+    case "epoll_create1": return 291;
+    case "dup3": return 292;
+    case "pipe2": return 293;
+    case "recvmmsg": return 299;
+    case "prlimit64": return 302;
+    case "sendmmsg": return 307;
+    case "renameat2": return 316;
+    case "seccomp": return 317;
+    case "getrandom": return 318;
+    case "copy_file_range": return 326;
+    case "statx": return 332;
+    case "rseq": return 334;
+    case "clone3": return 435;
+    case "epoll_pwait2": return 441;
+    default: return null;
+  }
+}
+
+/** Canonical Linux x86-64 (`asm/unistd_64.h`) syscall number -> name table. */
+function x64SyscallNameForNumber(num: number): string | null {
+  switch (num) {
+    case 0: return "read";
+    case 1: return "write";
+    case 2: return "open";
+    case 3: return "close";
+    case 4: return "stat";
+    case 5: return "fstat";
+    case 6: return "lstat";
+    case 7: return "poll";
+    case 8: return "lseek";
+    case 9: return "mmap";
+    case 10: return "mprotect";
+    case 11: return "munmap";
+    case 12: return "brk";
+    case 13: return "rt_sigaction";
+    case 14: return "rt_sigprocmask";
+    case 15: return "rt_sigreturn";
+    case 16: return "ioctl";
+    case 17: return "pread64";
+    case 18: return "pwrite64";
+    case 19: return "readv";
+    case 20: return "writev";
+    case 21: return "access";
+    case 22: return "pipe";
+    case 23: return "select";
+    case 24: return "sched_yield";
+    case 25: return "mremap";
+    case 28: return "madvise";
+    case 32: return "dup";
+    case 33: return "dup2";
+    case 35: return "nanosleep";
+    case 39: return "getpid";
+    case 40: return "sendfile";
+    case 41: return "socket";
+    case 42: return "connect";
+    case 43: return "accept";
+    case 44: return "sendto";
+    case 45: return "recvfrom";
+    case 46: return "sendmsg";
+    case 47: return "recvmsg";
+    case 48: return "shutdown";
+    case 49: return "bind";
+    case 50: return "listen";
+    case 51: return "getsockname";
+    case 52: return "getpeername";
+    case 53: return "socketpair";
+    case 54: return "setsockopt";
+    case 55: return "getsockopt";
+    case 56: return "clone";
+    case 57: return "fork";
+    case 58: return "vfork";
+    case 59: return "execve";
+    case 60: return "exit";
+    case 61: return "wait4";
+    case 62: return "kill";
+    case 63: return "uname";
+    case 72: return "fcntl";
+    case 74: return "fsync";
+    case 75: return "fdatasync";
+    case 76: return "truncate";
+    case 77: return "ftruncate";
+    case 78: return "getdents";
+    case 79: return "getcwd";
+    case 80: return "chdir";
+    case 82: return "rename";
+    case 83: return "mkdir";
+    case 84: return "rmdir";
+    case 85: return "creat";
+    case 86: return "link";
+    case 87: return "unlink";
+    case 88: return "symlink";
+    case 89: return "readlink";
+    case 90: return "chmod";
+    case 91: return "fchmod";
+    case 95: return "umask";
+    case 96: return "gettimeofday";
+    case 97: return "getrlimit";
+    case 102: return "getuid";
+    case 104: return "getgid";
+    case 107: return "geteuid";
+    case 108: return "getegid";
+    case 110: return "getppid";
+    case 137: return "statfs";
+    case 138: return "fstatfs";
+    case 157: return "prctl";
+    case 158: return "arch_prctl";
+    case 160: return "setrlimit";
+    case 186: return "gettid";
+    case 200: return "tkill";
+    case 202: return "futex";
+    case 213: return "epoll_create";
+    case 217: return "getdents64";
+    case 218: return "set_tid_address";
+    case 228: return "clock_gettime";
+    case 229: return "clock_getres";
+    case 230: return "clock_nanosleep";
+    case 231: return "exit_group";
+    case 232: return "epoll_wait";
+    case 233: return "epoll_ctl";
+    case 234: return "tgkill";
+    case 247: return "waitid";
+    case 257: return "openat";
+    case 258: return "mkdirat";
+    case 262: return "newfstatat";
+    case 263: return "unlinkat";
+    case 264: return "renameat";
+    case 265: return "linkat";
+    case 266: return "symlinkat";
+    case 267: return "readlinkat";
+    case 268: return "fchmodat";
+    case 269: return "faccessat";
+    case 270: return "pselect6";
+    case 271: return "ppoll";
+    case 273: return "set_robust_list";
+    case 275: return "splice";
+    case 280: return "utimensat";
+    case 281: return "epoll_pwait";
+    case 282: return "signalfd";
+    case 283: return "timerfd_create";
+    case 284: return "eventfd";
+    case 286: return "timerfd_settime";
+    case 287: return "timerfd_gettime";
+    case 288: return "accept4";
+    case 289: return "signalfd4";
+    case 290: return "eventfd2";
+    case 291: return "epoll_create1";
+    case 292: return "dup3";
+    case 293: return "pipe2";
+    case 299: return "recvmmsg";
+    case 302: return "prlimit64";
+    case 307: return "sendmmsg";
+    case 316: return "renameat2";
+    case 317: return "seccomp";
+    case 318: return "getrandom";
+    case 326: return "copy_file_range";
+    case 332: return "statx";
+    case 334: return "rseq";
+    case 435: return "clone3";
+    case 441: return "epoll_pwait2";
+    default: return null;
+  }
+}
+
+/** Canonical Linux AArch64 (`asm-generic/unistd.h`) syscall name -> number table. */
+function arm64SyscallNumberForName(name: string): number | null {
+  switch (name) {
+    case "getcwd": return 17;
+    case "eventfd2": return 19;
+    case "epoll_create1": return 20;
+    case "epoll_ctl": return 21;
+    case "epoll_pwait": return 22;
+    case "dup": return 23;
+    case "dup3": return 24;
+    case "fcntl": return 25;
+    case "ioctl": return 29;
+    case "mkdirat": return 34;
+    case "unlinkat": return 35;
+    case "symlinkat": return 36;
+    case "linkat": return 37;
+    case "renameat": return 38;
+    case "statfs": return 43;
+    case "fstatfs": return 44;
+    case "truncate": return 45;
+    case "ftruncate": return 46;
+    case "faccessat": return 48;
+    case "chdir": return 49;
+    case "fchmod": return 52;
+    case "fchmodat": return 53;
+    case "openat": return 56;
+    case "close": return 57;
+    case "pipe2": return 59;
+    case "getdents64": return 61;
+    case "lseek": return 62;
+    case "read": return 63;
+    case "write": return 64;
+    case "readv": return 65;
+    case "writev": return 66;
+    case "pread64": return 67;
+    case "pwrite64": return 68;
+    case "sendfile": return 71;
+    case "pselect6": return 72;
+    case "ppoll": return 73;
+    case "signalfd4": return 74;
+    case "splice": return 76;
+    case "readlinkat": return 78;
+    case "newfstatat": return 79;
+    case "fstat": return 80;
+    case "fsync": return 82;
+    case "fdatasync": return 83;
+    case "timerfd_create": return 85;
+    case "timerfd_settime": return 86;
+    case "timerfd_gettime": return 87;
+    case "utimensat": return 88;
+    case "exit": return 93;
+    case "exit_group": return 94;
+    case "waitid": return 95;
+    case "set_tid_address": return 96;
+    case "futex": return 98;
+    case "set_robust_list": return 99;
+    case "nanosleep": return 101;
+    case "clock_gettime": return 113;
+    case "clock_getres": return 114;
+    case "clock_nanosleep": return 115;
+    case "sched_yield": return 124;
+    case "kill": return 129;
+    case "tkill": return 130;
+    case "tgkill": return 131;
+    case "rt_sigaction": return 134;
+    case "rt_sigprocmask": return 135;
+    case "rt_sigreturn": return 139;
+    case "uname": return 160;
+    case "umask": return 166;
+    case "prctl": return 167;
+    case "gettimeofday": return 169;
+    case "getpid": return 172;
+    case "getppid": return 173;
+    case "getuid": return 174;
+    case "geteuid": return 175;
+    case "getgid": return 176;
+    case "getegid": return 177;
+    case "gettid": return 178;
+    case "socket": return 198;
+    case "socketpair": return 199;
+    case "bind": return 200;
+    case "listen": return 201;
+    case "accept": return 202;
+    case "connect": return 203;
+    case "getsockname": return 204;
+    case "getpeername": return 205;
+    case "sendto": return 206;
+    case "recvfrom": return 207;
+    case "setsockopt": return 208;
+    case "getsockopt": return 209;
+    case "shutdown": return 210;
+    case "sendmsg": return 211;
+    case "recvmsg": return 212;
+    case "brk": return 214;
+    case "munmap": return 215;
+    case "mremap": return 216;
+    case "clone": return 220;
+    case "execve": return 221;
+    case "mmap": return 222;
+    case "mprotect": return 226;
+    case "madvise": return 233;
+    case "accept4": return 242;
+    case "recvmmsg": return 243;
+    case "wait4": return 260;
+    case "prlimit64": return 261;
+    case "sendmmsg": return 269;
+    case "renameat2": return 276;
+    case "seccomp": return 277;
+    case "getrandom": return 278;
+    case "copy_file_range": return 285;
+    case "statx": return 291;
+    case "rseq": return 293;
+    case "clone3": return 435;
+    case "epoll_pwait2": return 441;
+    default: return null;
+  }
+}
+
+/** Canonical Linux AArch64 (`asm-generic/unistd.h`) syscall number -> name table. */
+function arm64SyscallNameForNumber(num: number): string | null {
+  switch (num) {
+    case 17: return "getcwd";
+    case 19: return "eventfd2";
+    case 20: return "epoll_create1";
+    case 21: return "epoll_ctl";
+    case 22: return "epoll_pwait";
+    case 23: return "dup";
+    case 24: return "dup3";
+    case 25: return "fcntl";
+    case 29: return "ioctl";
+    case 34: return "mkdirat";
+    case 35: return "unlinkat";
+    case 36: return "symlinkat";
+    case 37: return "linkat";
+    case 38: return "renameat";
+    case 43: return "statfs";
+    case 44: return "fstatfs";
+    case 45: return "truncate";
+    case 46: return "ftruncate";
+    case 48: return "faccessat";
+    case 49: return "chdir";
+    case 52: return "fchmod";
+    case 53: return "fchmodat";
+    case 56: return "openat";
+    case 57: return "close";
+    case 59: return "pipe2";
+    case 61: return "getdents64";
+    case 62: return "lseek";
+    case 63: return "read";
+    case 64: return "write";
+    case 65: return "readv";
+    case 66: return "writev";
+    case 67: return "pread64";
+    case 68: return "pwrite64";
+    case 71: return "sendfile";
+    case 72: return "pselect6";
+    case 73: return "ppoll";
+    case 74: return "signalfd4";
+    case 76: return "splice";
+    case 78: return "readlinkat";
+    case 79: return "newfstatat";
+    case 80: return "fstat";
+    case 82: return "fsync";
+    case 83: return "fdatasync";
+    case 85: return "timerfd_create";
+    case 86: return "timerfd_settime";
+    case 87: return "timerfd_gettime";
+    case 88: return "utimensat";
+    case 93: return "exit";
+    case 94: return "exit_group";
+    case 95: return "waitid";
+    case 96: return "set_tid_address";
+    case 98: return "futex";
+    case 99: return "set_robust_list";
+    case 101: return "nanosleep";
+    case 113: return "clock_gettime";
+    case 114: return "clock_getres";
+    case 115: return "clock_nanosleep";
+    case 124: return "sched_yield";
+    case 129: return "kill";
+    case 130: return "tkill";
+    case 131: return "tgkill";
+    case 134: return "rt_sigaction";
+    case 135: return "rt_sigprocmask";
+    case 139: return "rt_sigreturn";
+    case 160: return "uname";
+    case 166: return "umask";
+    case 167: return "prctl";
+    case 169: return "gettimeofday";
+    case 172: return "getpid";
+    case 173: return "getppid";
+    case 174: return "getuid";
+    case 175: return "geteuid";
+    case 176: return "getgid";
+    case 177: return "getegid";
+    case 178: return "gettid";
+    case 198: return "socket";
+    case 199: return "socketpair";
+    case 200: return "bind";
+    case 201: return "listen";
+    case 202: return "accept";
+    case 203: return "connect";
+    case 204: return "getsockname";
+    case 205: return "getpeername";
+    case 206: return "sendto";
+    case 207: return "recvfrom";
+    case 208: return "setsockopt";
+    case 209: return "getsockopt";
+    case 210: return "shutdown";
+    case 211: return "sendmsg";
+    case 212: return "recvmsg";
+    case 214: return "brk";
+    case 215: return "munmap";
+    case 216: return "mremap";
+    case 220: return "clone";
+    case 221: return "execve";
+    case 222: return "mmap";
+    case 226: return "mprotect";
+    case 233: return "madvise";
+    case 242: return "accept4";
+    case 243: return "recvmmsg";
+    case 260: return "wait4";
+    case 261: return "prlimit64";
+    case 269: return "sendmmsg";
+    case 276: return "renameat2";
+    case 277: return "seccomp";
+    case 278: return "getrandom";
+    case 285: return "copy_file_range";
+    case 291: return "statx";
+    case 293: return "rseq";
+    case 435: return "clone3";
+    case 441: return "epoll_pwait2";
+    default: return null;
+  }
+}
+
+export function linuxSyscallNumberForName(arch: ArchDescriptor, name: string): number | null {
+  if (arch.id === "linux-x86_64") {
+    return x64SyscallNumberForName(name);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64SyscallNumberForName(name);
+  }
+  return null;
+}
+
+export function linuxSyscallNameForNumber(arch: ArchDescriptor, num: number): string | null {
+  if (arch.id === "linux-x86_64") {
+    return x64SyscallNameForNumber(num);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64SyscallNameForNumber(num);
+  }
+  return null;
+}
+
+export type AllowedSyscallsValidation =
+  | { ok: true; syscalls: string[] }
+  | { ok: false; message: string };
+
+/**
+ * Validates a project's declared `allowed_syscalls` list against the target architecture's
+ * canonical Linux syscall table. Fails closed on unknown names, duplicates, or oversized lists.
+ */
+export function validateAllowedSyscalls(
+  names: readonly string[],
+  arch: ArchDescriptor,
+): AllowedSyscallsValidation {
+  if (names.length > MAX_ALLOWED_SYSCALLS) {
+    return {
+      ok: false,
+      message:
+        "allowed_syscalls lists " + String(names.length) + " entries, past the " +
+        String(MAX_ALLOWED_SYSCALLS) + "-entry bound",
+    };
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i] as string;
+    if (name.length === 0 || linuxSyscallNumberForName(arch, name) === null) {
+      return {
+        ok: false,
+        message: 'unknown syscall "' + name + '" in allowed_syscalls for target ' + arch.id,
+      };
+    }
+    if (seen.has(name)) {
+      return {
+        ok: false,
+        message: 'duplicate syscall "' + name + '" in allowed_syscalls',
+      };
+    }
+    seen.add(name);
+    out.push(name);
+  }
+  return { ok: true, syscalls: out };
+}
 
 /**
  * The raw `syscall` encoding is allowed in the pinned envelope and in an audited catalog
@@ -135,6 +742,568 @@ export function findOpcodePair(bytes: readonly number[], first: number, second: 
   return findOpcodePattern(bytes, [first, second], 1);
 }
 
+type AuthoredSyscallAnalysis = {
+  /** Per-span map from span-local decoded `syscall` instruction offset -> proved constant nr or null. */
+  provedBySpan: Map<string, Map<number, number | null>>;
+  /** Non-null when control flow or decoding prevents proving constant syscall numbers soundly. */
+  globalBlockReason: string | null;
+};
+
+function isReturnInsn(insn: DecodedInsn): boolean {
+  return (
+    insn.opClass === "ret" ||
+    insn.branchKind === "ret" ||
+    insn.opName === "ret" ||
+    insn.opName === "retaa" ||
+    insn.opName === "retab"
+  );
+}
+
+function writesRegister(arch: ArchDescriptor, canonicalReg: string, insn: DecodedInsn): boolean {
+  if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === canonicalReg) {
+    return true;
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === canonicalReg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true only when every instruction in `insns` provably preserves the hardware return
+ * address established by a direct `call` (x86-64 `[rsp]`) or `bl` (AArch64 `x30`) entry:
+ * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
+ * (on AArch64) zero writes to `x30`. Only plain `ret` encodings are accepted.
+ */
+function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "syscall" || insn.branchKind === "call") {
+      return false;
+    }
+    if (isReturnInsn(insn)) {
+      if (arch.id === "linux-x86_64") {
+        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
+          return false;
+        }
+      } else if (arch.id === "linux-aarch64") {
+        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (arch.id === "linux-x86_64") {
+      if (insn.opClass === "string" || insn.stackDelta !== 0) {
+        return false;
+      }
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind !== "read") {
+          return false;
+        }
+      }
+      if (writesRegister(arch, "rsp", insn)) {
+        return false;
+      }
+    } else if (arch.id === "linux-aarch64") {
+      if (writesRegister(arch, "x30", insn)) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isIndirectControlFlow(insn: DecodedInsn): boolean {
+  if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
+    return true;
+  }
+  if (
+    (insn.branchKind === "jmp" || insn.branchKind === "call") &&
+    insn.branchTarget === null
+  ) {
+    return true;
+  }
+  // AArch64 `ret Xn` with a non-LR register (`x30`) is an arbitrary register jump.
+  if (insn.opName === "ret" && insn.srcReg !== null && insn.srcReg !== "x30") {
+    return true;
+  }
+  return false;
+}
+
+function writesSyscallRegister(arch: ArchDescriptor, syscallReg: string, insn: DecodedInsn): boolean {
+  if (insn.branchKind === "call") {
+    return true;
+  }
+  if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === syscallReg) {
+    return true;
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === syscallReg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextSyscallConst(
+  arch: ArchDescriptor,
+  syscallReg: string,
+  insn: DecodedInsn,
+  current: number | null,
+): number | null {
+  if (writesSyscallRegister(arch, syscallReg, insn) === false) {
+    return current;
+  }
+  // Only full 32-bit (zero-extending to 64-bit) or full 64-bit register writes can establish a
+  // known 64-bit syscall number. Partial 8-bit or 16-bit writes leave upper bits unknown.
+  if (
+    insn.memAccess.length > 0 ||
+    insn.dstReg === null ||
+    archNormalizeReg(arch, insn.dstReg) !== syscallReg ||
+    (insn.dstSubReg !== "low32" && insn.dstSubReg !== "full64")
+  ) {
+    return null;
+  }
+  if (arch.id === "linux-x86_64") {
+    if (
+      insn.opName === "mov" &&
+      insn.srcReg === null &&
+      insn.immediate !== null &&
+      Number.isSafeInteger(insn.immediate) &&
+      insn.immediate >= 0 &&
+      insn.immediate <= 0xffff
+    ) {
+      return insn.immediate;
+    }
+    if (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      insn.immediate === null &&
+      archNormalizeReg(arch, insn.srcReg) === syscallReg &&
+      insn.srcSubReg === insn.dstSubReg
+    ) {
+      return 0;
+    }
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    const noSrc2Mod = insn.src2Modifier === null || insn.src2Modifier === undefined;
+    if (
+      (insn.opName === "movz" || insn.opName === "mov") &&
+      insn.srcReg === null &&
+      insn.srcReg2 === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod &&
+      insn.immediate !== null &&
+      Number.isSafeInteger(insn.immediate) &&
+      insn.immediate >= 0 &&
+      insn.immediate <= 0xffff
+    ) {
+      return insn.immediate;
+    }
+    if (
+      (insn.opName === "mov" || insn.opName === "orr") &&
+      (insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
+      insn.srcReg2 === null &&
+      insn.immediate === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod
+    ) {
+      return 0;
+    }
+    if (
+      (insn.opName === "eor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      insn.srcReg2 !== null &&
+      insn.srcReg === insn.srcReg2 &&
+      insn.immediate === null &&
+      insn.operandModifier === false &&
+      noSrc2Mod
+    ) {
+      return 0;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * True only when `insn` provably writes zero to the whole of `reg`. A move from the register
+ * itself is a no-op, not a zero, so it is refused here along with any other form that leaves the
+ * previous value in place.
+ */
+function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): boolean {
+  if (insn.memAccess.length > 0) return false;
+  if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return false;
+  if (insn.opName === "mov" && insn.srcReg === null && insn.immediate === 0) {
+    return insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
+  }
+  if (arch.id === "linux-x86_64") {
+    /* Only a 32- or 64-bit self-xor or self-sub zeroes the whole register. `xor sil,sil` leaves
+     * the upper 56 bits of rsi in place, so it proves nothing about the act argument. */
+    return (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      archNormalizeReg(arch, insn.srcReg) === reg &&
+      insn.srcSubReg === insn.dstSubReg &&
+      (insn.dstSubReg === "low32" || insn.dstSubReg === "full64") &&
+      insn.immediate === null
+    );
+  }
+  return insn.opName === "mov" && (insn.srcReg === "xzr" || insn.srcReg === "wzr");
+}
+
+/**
+ * `rt_sigaction` can name an entry point the rest of the policy never sees: a handler address is
+ * data, not a branch, so the kernel can start executing at any instruction with the interrupted
+ * registers. On x86-64 that is `rax = 0` at the handler, which would run an approved `read` site
+ * where the verifier proved `write`. A handler is accepted only when the act argument is null or
+ * its `sa_handler` is proved to be SIG_DFL (0) or SIG_IGN (1), which enter no code.
+ */
+function sigactionHandlerProblem(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  syscallIndex: number,
+  leaders: ReadonlySet<number>,
+): string | null {
+  let blockStart = syscallIndex;
+  while (blockStart > 0 && leaders.has((insns[blockStart] as DecodedInsn).offset) === false) {
+    blockStart--;
+  }
+
+  const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
+  let frameSlot: number | null = null;
+  let actFound = false;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (writesRegister(arch, actReg, insn) === false) continue;
+    actFound = true;
+    if (insn.opName === "lea" && insn.memAccess.length === 1) {
+      const mem = insn.memAccess[0] as MemAccess;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        frameSlot = mem.disp;
+      }
+    } else if (zeroesRegister(arch, actReg, insn)) {
+      return null;
+    }
+    break;
+  }
+  if (actFound === false) {
+    return "rt_sigaction act argument is not set in the same basic block";
+  }
+  if (frameSlot === null) {
+    return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+  }
+
+  const slot: number = frameSlot;
+  const fieldEnd: number = slot + 8;
+  let handler: number | null = null;
+  let found = false;
+  for (let i = syscallIndex - 1; i >= blockStart; i--) {
+    const insn = insns[i] as DecodedInsn;
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const mem = insn.memAccess[m] as MemAccess;
+      /* A plain store replaces the field, so it can be read as the value it writes. A
+       * read-modify-write reads the previous value and puts something else there, so it never
+       * proves the field's value and is refused below. A read alone leaves the field alone. */
+      const plainStore = mem.kind === "write";
+      if (mem.kind === "read") continue;
+      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
+        const start = mem.disp;
+        const end = mem.disp + (mem.width > 0 ? mem.width : 8);
+        if (start >= fieldEnd || end <= slot) continue;
+        /* Any write that lands inside the eight-byte sa_handler field decides its value, so a
+         * partial store, an overlapping store, or a read-modify-write is refused instead of
+         * skipped. Only one plain full-width store of 0 or 1 at the field's start proves
+         * SIG_DFL or SIG_IGN. */
+        if (plainStore === false) {
+          return "rt_sigaction sa_handler field is rewritten by a read-modify-write";
+        }
+        if (start !== slot || mem.width !== 8 || insn.immediate === null) {
+          return "rt_sigaction sa_handler field is written by a partial or overlapping store";
+        }
+        handler = insn.immediate;
+        found = true;
+        break;
+      }
+      /* A store closer to the call than the handler store could rewrite the slot after it. */
+      if (mem.base === "rbp" && mem.index !== null) {
+        return "rt_sigaction sa_handler slot may be rewritten through an indexed frame address";
+      }
+      if (mem.base === "rsp") {
+        return "rt_sigaction sa_handler slot may be rewritten through the stack pointer";
+      }
+      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rip") {
+        return "rt_sigaction sa_handler slot may be rewritten through an unknown base register";
+      }
+    }
+    if (found) break;
+  }
+  if (found === false) {
+    return "rt_sigaction sa_handler is not written in the same basic block";
+  }
+  if (handler !== 0 && handler !== 1) {
+    return "rt_sigaction registers a code address as a signal handler, which would enter an approved syscall site with unverified registers";
+  }
+  return null;
+}
+
+/**
+ * Decodes every authored span and proves constant syscall numbers along straight-line basic
+ * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
+ */
+function analyzeAuthoredSyscalls(
+  ordered: readonly SyscallSpan[],
+  arch: ArchDescriptor,
+  entryVaddr?: number,
+): AuthoredSyscallAnalysis {
+  const provedBySpan = new Map<string, Map<number, number | null>>();
+  const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
+  const decodedExternal: { span: SyscallSpan; insns: readonly DecodedInsn[] }[] = [];
+  const allDecoded: { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }[] = [];
+
+  for (let s = 0; s < ordered.length; s++) {
+    const span = ordered[s] as SyscallSpan;
+    if (span.kind === "padding") {
+      continue;
+    }
+    const decoded = decodeForArch(arch, span.bytes);
+    if (decoded.ok === false) {
+      return {
+        provedBySpan,
+        globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
+      };
+    }
+    const starts = new Set<number>();
+    let firstRetOffset: number | null = null;
+    for (let i = 0; i < decoded.insns.length; i++) {
+      const insn = decoded.insns[i] as DecodedInsn;
+      starts.add(insn.offset);
+      if (isIndirectControlFlow(insn)) {
+        return {
+          provedBySpan,
+          globalBlockReason:
+            "indirect control flow at offset " + String(span.file_offset + insn.offset) +
+            " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
+        };
+      }
+      if (firstRetOffset === null && isReturnInsn(insn)) {
+        firstRetOffset = insn.offset;
+      }
+    }
+    allDecoded.push({ span, insns: decoded.insns, firstRetOffset });
+    if (span.kind === "authored") {
+      decodedAuthored.push({ span, insns: decoded.insns, starts });
+    } else {
+      decodedExternal.push({ span, insns: decoded.insns });
+    }
+  }
+
+  // Enforce return-target soundness: any return instruction can transfer control to an
+  // attacker-chosen authored syscall (bypassing constant setup) unless its entire span is
+  // entered exclusively via direct `call`/`bl` at offset 0 and never modifies the return
+  // address (`[rsp]` on x86-64, `x30` on AArch64).
+  const hasCallToStart = new Set<string>();
+  const hasUnsafeReturnEntry = new Set<string>();
+  for (let s = 0; s < allDecoded.length; s++) {
+    const item = allDecoded[s]!;
+    if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
+      hasUnsafeReturnEntry.add(item.span.span_id);
+    }
+    if (
+      entryVaddr !== undefined &&
+      entryVaddr >= item.span.vaddr &&
+      entryVaddr < item.span.vaddr + item.span.bytes.length
+    ) {
+      hasUnsafeReturnEntry.add(item.span.span_id);
+    }
+  }
+  const byVaddr = allDecoded.slice();
+  byVaddr.sort((a, b) => a.span.vaddr - b.span.vaddr);
+  for (let s = 1; s < byVaddr.length; s++) {
+    const prev = byVaddr[s - 1]!;
+    const curr = byVaddr[s]!;
+    if (prev.span.vaddr + prev.span.bytes.length === curr.span.vaddr) {
+      const last = prev.insns.length > 0 ? (prev.insns[prev.insns.length - 1] as DecodedInsn) : null;
+      const stopsFallthrough =
+        last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
+      if (stopsFallthrough === false) {
+        hasUnsafeReturnEntry.add(curr.span.span_id);
+      }
+    }
+  }
+  for (let s = 0; s < allDecoded.length; s++) {
+    const src = allDecoded[s]!;
+    for (let i = 0; i < src.insns.length; i++) {
+      const insn = src.insns[i] as DecodedInsn;
+      if (insn.branchTarget === null) {
+        continue;
+      }
+      const targetVa = src.span.vaddr + insn.branchTarget;
+      for (let d = 0; d < allDecoded.length; d++) {
+        const dst = allDecoded[d]!;
+        if (targetVa < dst.span.vaddr || targetVa >= dst.span.vaddr + dst.span.bytes.length) {
+          continue;
+        }
+        if (src.span.span_id === dst.span.span_id) {
+          continue;
+        }
+        if (insn.branchKind === "call" && targetVa === dst.span.vaddr) {
+          hasCallToStart.add(dst.span.span_id);
+        } else {
+          hasUnsafeReturnEntry.add(dst.span.span_id);
+        }
+      }
+    }
+  }
+  for (let s = 0; s < allDecoded.length; s++) {
+    const item = allDecoded[s]!;
+    if (item.firstRetOffset === null) {
+      continue;
+    }
+    const callOnlyEntry =
+      hasCallToStart.has(item.span.span_id) && hasUnsafeReturnEntry.has(item.span.span_id) === false;
+    if (callOnlyEntry === false || isPureReturnSafeBody(item.insns, arch) === false) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "uncontrolled return at offset " + String(item.span.file_offset + item.firstRetOffset) +
+          " in " + item.span.kind + " " + item.span.span_id +
+          " prevents proving constant syscall numbers",
+      };
+    }
+  }
+
+  // Collect all basic-block leaders per authored span, including cross-span direct targets.
+  const leadersBySpan = new Map<string, Set<number>>();
+  for (let s = 0; s < decodedAuthored.length; s++) {
+    const item = decodedAuthored[s]!;
+    const leaders = new Set<number>();
+    leaders.add(0);
+    const edges = item.span.allowed_edges;
+    if (edges !== undefined) {
+      for (let e = 0; e < edges.length; e++) {
+        const edge = edges[e] as number;
+        if (Number.isInteger(edge) === false || edge < 0 || edge >= item.span.bytes.length) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "allowed edge +" + String(edge) + " in authored " + item.span.span_id +
+              " is out of range",
+          };
+        }
+        if (item.starts.has(edge) === false) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "allowed edge +" + String(edge) + " in authored " + item.span.span_id +
+              " does not land on a decoded instruction boundary",
+          };
+        }
+        leaders.add(edge);
+      }
+    }
+    leadersBySpan.set(item.span.span_id, leaders);
+  }
+
+  const recordBranchTargetsIntoAuthored = (srcSpan: SyscallSpan, insns: readonly DecodedInsn[]): string | null => {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.branchTarget !== null) {
+        const targetVa = srcSpan.vaddr + insn.branchTarget;
+        for (let d = 0; d < decodedAuthored.length; d++) {
+          const dst = decodedAuthored[d]!;
+          if (targetVa >= dst.span.vaddr && targetVa < dst.span.vaddr + dst.span.bytes.length) {
+            const rel = targetVa - dst.span.vaddr;
+            if (dst.starts.has(rel) === false) {
+              return (
+                "branch at offset " + String(srcSpan.file_offset + insn.offset) +
+                " targets interior offset +" + String(rel) + " of authored " + dst.span.span_id
+              );
+            }
+            (leadersBySpan.get(dst.span.span_id) as Set<number>).add(rel);
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  for (let s = 0; s < decodedExternal.length; s++) {
+    const ext = decodedExternal[s]!;
+    const err = recordBranchTargetsIntoAuthored(ext.span, ext.insns);
+    if (err !== null) {
+      return { provedBySpan, globalBlockReason: err };
+    }
+  }
+
+  for (let s = 0; s < decodedAuthored.length; s++) {
+    const src = decodedAuthored[s]!;
+    const err = recordBranchTargetsIntoAuthored(src.span, src.insns);
+    if (err !== null) {
+      return { provedBySpan, globalBlockReason: err };
+    }
+    const srcLeaders = leadersBySpan.get(src.span.span_id) as Set<number>;
+    for (let i = 0; i < src.insns.length; i++) {
+      const insn = src.insns[i] as DecodedInsn;
+      if (
+        (insn.branchKind === "jmp" ||
+          isReturnInsn(insn) ||
+          insn.branchKind === "call" ||
+          insn.opClass === "syscall" ||
+          insn.terminates) &&
+        i + 1 < src.insns.length
+      ) {
+        srcLeaders.add((src.insns[i + 1] as DecodedInsn).offset);
+      }
+    }
+  }
+
+  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const sigactionNumber = linuxSyscallNumberForName(arch, "rt_sigaction");
+  for (let s = 0; s < decodedAuthored.length; s++) {
+    const item = decodedAuthored[s]!;
+    const leaders = leadersBySpan.get(item.span.span_id) as Set<number>;
+    const proved = new Map<number, number | null>();
+    let trackedConst: number | null = null;
+
+    for (let i = 0; i < item.insns.length; i++) {
+      const insn = item.insns[i] as DecodedInsn;
+      if (leaders.has(insn.offset)) {
+        trackedConst = null;
+      }
+      if (insn.opClass === "syscall") {
+        if (sigactionNumber !== null && trackedConst === sigactionNumber) {
+          const problem = sigactionHandlerProblem(arch, item.insns, i, leaders);
+          if (problem !== null) {
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
+                item.span.span_id + ": " + problem,
+            };
+          }
+        }
+        proved.set(insn.offset, trackedConst);
+        trackedConst = null;
+        continue;
+      }
+      trackedConst = nextSyscallConst(arch, syscallReg, insn, trackedConst);
+    }
+    provedBySpan.set(item.span.span_id, proved);
+  }
+
+  return { provedBySpan, globalBlockReason: null };
+}
+
 /**
  * Applies the syscall policy across the executable spans of one image, in file order.
  * Adjacent spans are scanned as concatenated runs so a two-byte `0f 05` or `0f 34`
@@ -144,9 +1313,30 @@ export function findOpcodePair(bytes: readonly number[], first: number, second: 
 export function syscallPolicy(
   spans: readonly SyscallSpan[],
   arch: ArchDescriptor = DEFAULT_ARCH,
+  allowedSyscalls?: readonly string[],
+  entryVaddr?: number,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
+
+  const allowedSet = new Set<string>();
+  if (allowedSyscalls !== undefined && allowedSyscalls.length > 0) {
+    const checked = validateAllowedSyscalls(allowedSyscalls, arch);
+    if (checked.ok === false) {
+      return {
+        ok: false,
+        code: "elf-syscall",
+        message: checked.message,
+        offset: 0,
+        bytesHex: "",
+        violatedInvariant: "syscall policy",
+        sites,
+      };
+    }
+    for (let i = 0; i < checked.syscalls.length; i++) {
+      allowedSet.add(checked.syscalls[i] as string);
+    }
+  }
 
   const ordered: SyscallSpan[] = [];
   for (const span of spans) {
@@ -155,6 +1345,10 @@ export function syscallPolicy(
     }
   }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
+
+  const analysis: AuthoredSyscallAnalysis | null =
+    allowedSet.size > 0 ? analyzeAuthoredSyscalls(ordered, arch, entryVaddr) : null;
+  const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
 
   // Partition sorted spans into maximal runs that are contiguous in the file and in
   // memory, and scan each run's concatenated bytes while tracking which span owns each
@@ -206,16 +1400,71 @@ export function syscallPolicy(
         const encoding: "svc" | "hvc" | "smc" =
           masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
         const isSvcZero = word === 0xd4000001;
-        const allowed = isSvcZero && straddles === false && allowsRawSyscall(firstOwner);
-        sites.push({
+
+        let allowed = isSvcZero && straddles === false && allowsRawSyscall(firstOwner);
+        let siteSideEffect: string | null = straddles ? null : firstOwner.side_effect_class;
+        let provedNum: number | null | undefined = undefined;
+        let provedName: string | null | undefined = undefined;
+        let denyReason: string | null = null;
+
+        if (
+          allowed === false &&
+          isSvcZero &&
+          straddles === false &&
+          firstOwner.kind === "authored" &&
+          allowedSyscalls !== undefined &&
+          allowedSyscalls.length > 0
+        ) {
+          if (analysis !== null && analysis.globalBlockReason !== null) {
+            denyReason = analysis.globalBlockReason;
+          } else if (analysis !== null) {
+            const localOff = fileOffset - firstOwner.file_offset;
+            const spanMap = analysis.provedBySpan.get(firstOwner.span_id);
+            if (spanMap === undefined || spanMap.has(localOff) === false) {
+              provedNum = null;
+              provedName = null;
+              denyReason =
+                "raw svc bytes at image offset " + String(fileOffset) + " in " +
+                describeSpan(firstOwner) + " do not start a decoded svc instruction";
+            } else {
+              const num = spanMap.get(localOff) ?? null;
+              provedNum = num;
+              if (num === null) {
+                provedName = null;
+                denyReason =
+                  "raw svc at image offset " + String(fileOffset) + " in " +
+                  describeSpan(firstOwner) + " has unproved syscall number (must be a statically proved constant in " +
+                  syscallRegName + ")";
+              } else {
+                const resolvedName = linuxSyscallNameForNumber(arch, num);
+                provedName = resolvedName;
+                if (resolvedName === null || allowedSet.has(resolvedName) === false) {
+                  const label = resolvedName !== null ? resolvedName + " (nr " + String(num) + ")" : "nr " + String(num);
+                  denyReason =
+                    "raw svc " + label + " at image offset " + String(fileOffset) + " in " +
+                    describeSpan(firstOwner) + " is not in allowed_syscalls";
+                } else {
+                  allowed = true;
+                  siteSideEffect = "syscall:" + resolvedName;
+                }
+              }
+            }
+          }
+        }
+
+        const site: SyscallSite = {
           span_id: firstOwner.span_id,
           span_kind: firstOwner.kind,
           file_offset: fileOffset,
           bytes_hex: hex,
           encoding,
           allowed,
-          side_effect_class: straddles ? null : firstOwner.side_effect_class,
-        });
+          side_effect_class: siteSideEffect,
+        };
+        if (provedNum !== undefined) site.syscall_number = provedNum;
+        if (provedName !== undefined) site.syscall_name = provedName;
+        sites.push(site);
+
         if (allowed === false && refusal === null) {
           const where = straddles
             ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(lastOwner)
@@ -224,11 +1473,13 @@ export function syscallPolicy(
             ok: false,
             code: "elf-syscall",
             message:
-              encoding === "svc"
-                ? "raw svc at image offset " + String(fileOffset) + " " + where +
-                  "; only the pinned envelope and an audited catalog syscall primitive may issue one"
-                : encoding + " at image offset " + String(fileOffset) + " " + where +
-                  "; no zerolang image may contain it",
+              denyReason !== null
+                ? denyReason
+                : encoding === "svc"
+                  ? "raw svc at image offset " + String(fileOffset) + " " + where +
+                    "; only the pinned envelope and an audited catalog syscall primitive may issue one"
+                  : encoding + " at image offset " + String(fileOffset) + " " + where +
+                    "; no zerolang image may contain it",
             offset: fileOffset,
             bytesHex: hex,
             violatedInvariant: "syscall policy",
@@ -253,16 +1504,69 @@ export function syscallPolicy(
       const fileOffset = runStart + i;
 
       if (second === SYSCALL_SECOND) {
-        const allowed = straddles === false && allowsRawSyscall(firstOwner);
-        sites.push({
+        let allowed = straddles === false && allowsRawSyscall(firstOwner);
+        let siteSideEffect: string | null = straddles ? null : firstOwner.side_effect_class;
+        let provedNum: number | null | undefined = undefined;
+        let provedName: string | null | undefined = undefined;
+        let denyReason: string | null = null;
+
+        if (
+          allowed === false &&
+          straddles === false &&
+          firstOwner.kind === "authored" &&
+          allowedSyscalls !== undefined &&
+          allowedSyscalls.length > 0
+        ) {
+          if (analysis !== null && analysis.globalBlockReason !== null) {
+            denyReason = analysis.globalBlockReason;
+          } else if (analysis !== null) {
+            const localOff = fileOffset - firstOwner.file_offset;
+            const spanMap = analysis.provedBySpan.get(firstOwner.span_id);
+            if (spanMap === undefined || spanMap.has(localOff) === false) {
+              provedNum = null;
+              provedName = null;
+              denyReason =
+                "raw syscall bytes at image offset " + String(fileOffset) + " in " +
+                describeSpan(firstOwner) + " do not start a decoded syscall instruction";
+            } else {
+              const num = spanMap.get(localOff) ?? null;
+              provedNum = num;
+              if (num === null) {
+                provedName = null;
+                denyReason =
+                  "raw syscall at image offset " + String(fileOffset) + " in " +
+                  describeSpan(firstOwner) + " has unproved syscall number (must be a statically proved constant in " +
+                  syscallRegName + ")";
+              } else {
+                const resolvedName = linuxSyscallNameForNumber(arch, num);
+                provedName = resolvedName;
+                if (resolvedName === null || allowedSet.has(resolvedName) === false) {
+                  const label = resolvedName !== null ? resolvedName + " (nr " + String(num) + ")" : "nr " + String(num);
+                  denyReason =
+                    "raw syscall " + label + " at image offset " + String(fileOffset) + " in " +
+                    describeSpan(firstOwner) + " is not in allowed_syscalls";
+                } else {
+                  allowed = true;
+                  siteSideEffect = "syscall:" + resolvedName;
+                }
+              }
+            }
+          }
+        }
+
+        const site: SyscallSite = {
           span_id: firstOwner.span_id,
           span_kind: firstOwner.kind,
           file_offset: fileOffset,
           bytes_hex: SYSCALL_BYTES_HEX,
           encoding: "syscall",
           allowed,
-          side_effect_class: straddles ? null : firstOwner.side_effect_class,
-        });
+          side_effect_class: siteSideEffect,
+        };
+        if (provedNum !== undefined) site.syscall_number = provedNum;
+        if (provedName !== undefined) site.syscall_name = provedName;
+        sites.push(site);
+
         if (allowed === false && refusal === null) {
           const where = straddles
             ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
@@ -271,8 +1575,10 @@ export function syscallPolicy(
             ok: false,
             code: "elf-syscall",
             message:
-              "raw syscall at image offset " + String(fileOffset) + " " + where +
-              "; only the pinned envelope and an audited catalog syscall primitive may issue one",
+              denyReason !== null
+                ? denyReason
+                : "raw syscall at image offset " + String(fileOffset) + " " + where +
+                  "; only the pinned envelope and an audited catalog syscall primitive may issue one",
             offset: fileOffset,
             bytesHex: SYSCALL_BYTES_HEX,
             violatedInvariant: "syscall policy",
@@ -359,12 +1665,14 @@ function isSafeDerivedSyscall(name: string): boolean {
 
 /**
  * Derives the exact Linux syscall allowlist required by an ELF64 image's verified
- * executable spans: the pinned startup envelope's syscalls plus each audited catalog
- * syscall primitive's declared `syscall:*` side-effect class from the closed allowlist.
+ * executable spans: the pinned startup envelope's syscalls, each audited catalog syscall
+ * primitive's declared `syscall:*` side-effect class, and each statically proved authored
+ * syscall, all filtered through the closed `SAFE_DERIVED_SYSCALLS` allowlist so an
+ * untrusted project manifest cannot widen `guest-exec` seccomp policy.
  */
 export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
   const out: string[] = [];
-  const push = (name: string): void => {
+  const pushSafe = (name: string): void => {
     if (isSafeDerivedSyscall(name) && out.indexOf(name) < 0) out.push(name);
   };
   for (let i = 0; i < sites.length; i++) {
@@ -372,32 +1680,35 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
     if (!site.allowed) continue;
     if (site.span_kind === "envelope") {
       for (let j = 0; j < ENVELOPE_PROVED_SYSCALLS.length; j++) {
-        push(ENVELOPE_PROVED_SYSCALLS[j] as string);
+        pushSafe(ENVELOPE_PROVED_SYSCALLS[j] as string);
       }
-      push("rt_sigreturn");
+      pushSafe("rt_sigreturn");
+      continue;
+    }
+    if (site.span_kind === "authored" && site.syscall_name !== undefined && site.syscall_name !== null) {
+      pushSafe(site.syscall_name);
       continue;
     }
     const cls = site.side_effect_class;
-    if (cls === "syscall:read") push("read");
-    else if (cls === "syscall:write") push("write");
+    if (cls === "syscall:read") pushSafe("read");
+    else if (cls === "syscall:write") pushSafe("write");
     else if (cls === "syscall:exit") {
-      push("exit");
-      push("exit_group");
+      pushSafe("exit");
+      pushSafe("exit_group");
     } else if (cls === "syscall:mmap_rw") {
-      push("mmap");
-      push("munmap");
-      push("mprotect");
+      pushSafe("mmap");
+      pushSafe("munmap");
+      pushSafe("mprotect");
     } else if (cls === "syscall:mprotect") {
-      push("mprotect");
+      pushSafe("mprotect");
     } else if (cls === "syscall:seccomp") {
-      push("prctl");
-      push("seccomp");
-    } else if (cls === "syscall:futex") push("futex");
+      pushSafe("prctl");
+      pushSafe("seccomp");
+    } else if (cls === "syscall:futex") pushSafe("futex");
     else if (cls !== null && cls.startsWith("syscall:")) {
       const bare = cls.slice("syscall:".length);
-      if (isSafeDerivedSyscall(bare)) push(bare);
+      if (isSafeDerivedSyscall(bare)) pushSafe(bare);
     }
   }
-  push("rt_sigreturn");
   return out;
 }

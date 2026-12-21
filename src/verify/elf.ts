@@ -30,8 +30,15 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import { toHex } from "./bytes.ts";
+import {
+  isProjectSupportedProfile,
+  lookupX64FormPolicy,
+  maxCpuLevel,
+  type CpuLevel,
+} from "./isa-policy.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
@@ -222,6 +229,9 @@ const GNU_PROPERTY_AARCH64_FEATURE_1_PAC: number = 0x2;
 const GNU_PROPERTY_X86_FEATURE_1_AND: number = 0xc0000002;
 const GNU_PROPERTY_X86_FEATURE_1_IBT: number = 0x1;
 const GNU_PROPERTY_X86_FEATURE_1_SHSTK: number = 0x2;
+const GNU_PROPERTY_X86_ISA_1_NEEDED: number = 0xc0008002;
+const GNU_PROPERTY_X86_ISA_1_V2: number = 0x2;
+const GNU_PROPERTY_X86_ISA_1_V3: number = 0x4;
 const ARM64_GUARD_GAP_BYTES: number = 0x10000;
 
 const ELF_HEADER_BYTES: number = 64;
@@ -294,6 +304,10 @@ export type ElfVerifyOptions = {
   syscallPolicy?: SyscallPolicyEvaluator;
   /** Target Linux architecture descriptor; defaults to `DEFAULT_ARCH` (`linux-x86_64`). */
   arch?: ArchDescriptor;
+  /** Optional ISA profile enforced across authored and non-audited catalog spans. */
+  profile?: LeafProfile;
+  /** True when the ELF passes through a pinned CPUID-checking envelope for x86-64-v2/v3. */
+  hasCpuGate?: boolean;
   /**
    * Maximum `p_memsz` allowed for a non-executable zero-filled BSS segment (`p_filesz === 0`).
    * Defaults to `MAX_IMAGE_BYTES` and is clamped at `MAX_BSS_BYTES`.
@@ -316,6 +330,12 @@ export type ElfVerifyOptions = {
   btiPac?: ElfCetPolicy;
   /** Virtual addresses of declared indirect branch/call targets checked for `endbr64` (x86-64) or `bti` (AArch64). */
   indirectTargets?: readonly number[];
+  /**
+   * Optional per-project syscall allowlist declared in `project.json` (`allowed_syscalls`).
+   * When non-empty, authored ranges may issue `syscall` / `svc #0` only when every site is
+   * a decoded syscall instruction with a statically proved constant syscall number in this list.
+   */
+  allowedSyscalls?: readonly string[];
 };
 
 export type SegmentFacts = {
@@ -566,7 +586,7 @@ function hasEndbr64At(bytes: readonly number[], offset: number): boolean {
 }
 
 type GnuPropertyResult =
-  | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean }
+  | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean; isa1Needed: number }
   | { ok: false; offset: number; message: string };
 
 /** True when the 4-byte A64 word at `at` is a valid BTI call landing pad (`bti c`/`bti jc`/`paciasp`/`pacibsp`). */
@@ -616,6 +636,7 @@ function parseGnuPropertyNote(
      accept an image whose notes disagree, and the loader would then run it without CET. */
   let feature1Seen = false;
   let feature1And = 0xffffffff;
+  let isa1NeededOr = 0;
   let arm64Feature1Seen = false;
   let arm64Feature1And = 0xffffffff;
   while (pos < end) {
@@ -667,6 +688,12 @@ function parseGnuPropertyNote(
           const mask = readU32(image, dataPos);
           feature1Seen = true;
           feature1And = feature1And & mask;
+        } else if (prType === GNU_PROPERTY_X86_ISA_1_NEEDED) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_ISA_1_NEEDED must have 4-byte data" };
+          }
+          const mask = readU32(image, dataPos);
+          isa1NeededOr = (isa1NeededOr | mask) >>> 0;
         } else if (prType === GNU_PROPERTY_AARCH64_FEATURE_1_AND) {
           if (prDatasz !== 4) {
             return { ok: false, offset: p, message: "GNU_PROPERTY_AARCH64_FEATURE_1_AND must have 4-byte data" };
@@ -693,6 +720,7 @@ function parseGnuPropertyNote(
     shstk: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0,
     arm64Bti: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_BTI) !== 0,
     arm64Pac: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_PAC) !== 0,
+    isa1Needed: isa1NeededOr,
   };
 }
 
@@ -1337,6 +1365,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
   base.elf.hardening.guard_gaps = hasGuardGaps;
 
+  let isa1Needed = 0;
   if (propertyHeader !== null) {
     if (
       (propertyHeader.flags & PF_R) === 0 ||
@@ -1377,6 +1406,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     if (parsedProp.ok === false) {
       return refuse("elf-cet", parsedProp.message, parsedProp.offset, "CET properties");
     }
+    isa1Needed = parsedProp.isa1Needed;
     base.elf.hardening.cet_ibt = parsedProp.ibt;
     base.elf.hardening.cet_shstk = parsedProp.shstk;
     if (arch.id === AARCH64_ARCH.id) {
@@ -2253,6 +2283,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
+    const edgeSet = allowedEdgesBySpan.get(span.id);
+    const spanEdges: number[] = [];
+    if (edgeSet !== undefined) {
+      for (const edge of edgeSet) {
+        spanEdges.push(edge);
+      }
+    }
     syscallSpans.push({
       span_id: span.id,
       kind: span.kind,
@@ -2261,13 +2298,16 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       bytes,
       audited: span.audited,
       side_effect_class: span.sideEffectClass,
+      allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
-    customPolicy === undefined ? syscallPolicy(syscallSpans, arch) : customPolicy(syscallSpans);
+    customPolicy === undefined
+      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls, entry)
+      : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {
@@ -2278,6 +2318,120 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       bytesHex: policy.bytesHex,
       violatedInvariant: policy.violatedInvariant,
     };
+  }
+
+  // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
+  // all authored and catalog executable spans.
+  const activeProfile = options.profile ?? null;
+  if (activeProfile !== null && !isProjectSupportedProfile(activeProfile.id)) {
+    return refuse(
+      "profile-verify-only",
+      "profile " + activeProfile.id + " is verify-only and is not supported for ELF verification",
+      null,
+      "ISA profile",
+    );
+  }
+  let elfMaxCpuLevel: CpuLevel = arch.id === AARCH64_ARCH.id ? "armv8-a" : "x86-64-v1";
+  for (const span of spans) {
+    if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
+      continue;
+    }
+    const bytes: number[] = [];
+    for (let i = span.offset; i < span.offset + span.used; i++) {
+      bytes.push(image[i] as number);
+    }
+    const decoded = decodeForArch(arch, bytes);
+    if (decoded.ok === false) {
+      return refuse(
+        "elf-inline-data",
+        "range " + span.id + " byte at offset " + String(decoded.offset) + " does not decode as an instruction: " +
+          decoded.message,
+        span.offset + decoded.offset,
+        "inline data",
+      );
+    }
+    for (const insn of decoded.insns) {
+      if (activeProfile !== null && insn.opClass !== "syscall") {
+        const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
+        if (verdict.ok === false) {
+          return refuse(
+            "elf-isa-profile-violation",
+            "range " + span.id + " at offset +" + String(insn.offset) + ": " + verdict.message,
+            span.offset + insn.offset,
+            "ISA profile",
+          );
+        }
+      }
+      if (arch.id === X86_64_ARCH.id) {
+        const formPolicy = lookupX64FormPolicy(insn);
+        const opLower = insn.opName.toLowerCase();
+        if (
+          opLower === "vpmaskmovd" ||
+          opLower === "vpmaskmovq" ||
+          opLower.startsWith("vpgather") ||
+          insn.opClass.startsWith("evex_") ||
+          insn.opClass === "kmask" ||
+          (formPolicy !== null && formPolicy.requiredCpuLevel === "x86-64-v4")
+        ) {
+          return refuse(
+            "elf-isa-profile-violation",
+            "range " + span.id + " at offset +" + String(insn.offset) + ": " + insn.opName +
+              " is not allowed in ELF images",
+            span.offset + insn.offset,
+            "ISA profile",
+          );
+        }
+        if (formPolicy !== null) {
+          elfMaxCpuLevel = maxCpuLevel(elfMaxCpuLevel, formPolicy.requiredCpuLevel);
+        } else if (insn.opClass.startsWith("avx_") || insn.opClass === "bmi") {
+          elfMaxCpuLevel = maxCpuLevel(elfMaxCpuLevel, "x86-64-v3");
+        }
+      }
+      if (insn.opClass !== "lea" && insn.opClass !== "push" && insn.opClass !== "pop") {
+        const seg = span.seg;
+        for (let mi = 0; mi < insn.memAccess.length; mi++) {
+          const access = insn.memAccess[mi]!;
+          const req = access.requiredAlign ?? 1;
+          if (req > 1 && access.ripRelative) {
+            const targetVa = span.vaddr + insn.offset + insn.length + access.disp;
+            if (
+              (targetVa % req) !== 0 ||
+              seg.align < req ||
+              (seg.vaddr % seg.align) !== (seg.fileOffset % seg.align)
+            ) {
+              return refuse(
+                "unaligned-memory-access",
+                "range " + span.id + " at offset +" + String(insn.offset) + " requires " + String(req) +
+                  "-byte alignment for RIP-relative access at vaddr 0x" + targetVa.toString(16) +
+                  " (segment p_align " + String(seg.align) + ")",
+                span.offset + insn.offset,
+                "segment alignment",
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+  if (arch.id === X86_64_ARCH.id && (elfMaxCpuLevel === "x86-64-v2" || elfMaxCpuLevel === "x86-64-v3")) {
+    const neededBit = elfMaxCpuLevel === "x86-64-v3" ? GNU_PROPERTY_X86_ISA_1_V3 : GNU_PROPERTY_X86_ISA_1_V2;
+    if ((isa1Needed & neededBit) === 0) {
+      return refuse(
+        "elf-isa-note-missing",
+        "ELF uses " + elfMaxCpuLevel + " instructions but lacks GNU_PROPERTY_X86_ISA_1_NEEDED bit 0x" +
+          neededBit.toString(16),
+        null,
+        "ISA note",
+      );
+    }
+    if (options.hasCpuGate !== true) {
+      return refuse(
+        "elf-missing-cpu-gate",
+        "ELF uses " + elfMaxCpuLevel + " instructions without a pinned CPUID-checking startup envelope",
+        null,
+        "CPU feature gate",
+      );
+    }
   }
 
   return {

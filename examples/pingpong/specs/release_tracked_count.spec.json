@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "active_clients", "kind": "int", "sort": "u64" },
+    { "name": "slot_deadline", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "next_active", "sort": "u64" }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "next_active" },
+      "b": { "op": "param", "name": "active_clients" }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "next_active" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ne",
+              "a": { "op": "param", "name": "slot_deadline" },
+              "b": { "op": "lit", "sort": "u64", "v": 0 }
+            },
+            {
+              "op": "ugt",
+              "a": { "op": "param", "name": "active_clients" },
+              "b": { "op": "lit", "sort": "u64", "v": 0 }
+            }
+          ]
+        },
+        "then": {
+          "op": "sub",
+          "a": { "op": "param", "name": "active_clients" },
+          "b": { "op": "lit", "sort": "u64", "v": 1 }
+        },
+        "else": { "op": "param", "name": "active_clients" }
+      }
+    }
+  ]
+}

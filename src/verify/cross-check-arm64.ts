@@ -313,7 +313,7 @@ function decodedArm64OperandRegisters(insn: DecodedInsn): string[] {
   add(insn.srcReg);
   add(insn.srcReg2);
   for (let i = 0; i < insn.memAccess.length; i++) {
-    const access = insn.memAccess[i] as { base: string | null; index: string | null };
+    const access = insn.memAccess[i]!;
     add(access.base);
     add(access.index);
   }
@@ -389,7 +389,7 @@ export function compareArm64OperandRegisters(mine: DecodedInsn, oracle: OracleIn
   if (mine.srcReg !== null) explicitOurs.push(mine.srcReg);
   if (mine.srcReg2 !== null) explicitOurs.push(mine.srcReg2);
   for (let i = 0; i < mine.memAccess.length; i++) {
-    const access = mine.memAccess[i] as { base: string | null; index: string | null };
+    const access = mine.memAccess[i]!;
     if (access.base !== null) explicitOurs.push(access.base);
     if (access.index !== null) explicitOurs.push(access.index);
   }

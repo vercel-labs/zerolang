@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "ret", "kind": "int", "sort": "u64" },
+    { "name": "wpos", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "action", "sort": "u64" }
+  ],
+  "requires": [
+    {
+      "op": "ult",
+      "a": { "op": "param", "name": "wpos" },
+      "b": { "op": "lit", "sort": "u64", "v": 61 }
+    }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "action" },
+      "b": { "op": "lit", "sort": "u64", "v": 4 }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "action" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": { "op": "param", "name": "ret" },
+          "b": { "op": "lit", "sort": "u64", "v": "18446744073709551612" }
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 1 },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": { "op": "param", "name": "ret" },
+            "b": { "op": "lit", "sort": "u64", "v": "18446744073709551605" }
+          },
+          "then": { "op": "lit", "sort": "u64", "v": 2 },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "ugt",
+                  "a": { "op": "param", "name": "ret" },
+                  "b": { "op": "lit", "sort": "u64", "v": 0 }
+                },
+                {
+                  "op": "ule",
+                  "a": { "op": "param", "name": "ret" },
+                  "b": { "op": "lit", "sort": "u64", "v": 61 }
+                }
+              ]
+            },
+            "then": {
+              "op": "ite",
+              "cond": {
+                "op": "ult",
+                "a": {
+                  "op": "add",
+                  "a": { "op": "param", "name": "wpos" },
+                  "b": { "op": "param", "name": "ret" }
+                },
+                "b": { "op": "lit", "sort": "u64", "v": 61 }
+              },
+              "then": { "op": "lit", "sort": "u64", "v": 3 },
+              "else": { "op": "lit", "sort": "u64", "v": 4 }
+            },
+            "else": { "op": "lit", "sort": "u64", "v": 0 }
+          }
+        }
+      }
+    }
+  ]
+}

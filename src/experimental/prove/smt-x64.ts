@@ -576,6 +576,15 @@ function lowerIrExpr(
       if (expr.op === "rol" || expr.op === "ror") {
         const a = bindBv(s, w, aRaw);
         const wMask = w - 1;
+        if (bRaw.startsWith("#x")) {
+          const k = Number.parseInt(bRaw.slice(2), 16) & wMask;
+          if (k === 0) return a;
+          const rotated =
+            expr.op === "rol"
+              ? "(concat ((_ extract " + String(w - 1 - k) + " 0) " + a + ") ((_ extract " + String(w - 1) + " " + String(w - k) + ") " + a + "))"
+              : "(concat ((_ extract " + String(k - 1) + " 0) " + a + ") ((_ extract " + String(w - 1) + " " + String(k) + ") " + a + "))";
+          return bindBv(s, w, rotated);
+        }
         const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
         const cnt = bindBv(s, w, "(bvand " + bWide + " " + bvLit(wMask, w) + ")");
         const inv = "(bvsub " + bvLit(w, w) + " " + cnt + ")";
@@ -1300,8 +1309,17 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const wHi = "(bvadd " + wLo + " " + len.term + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outOfBuf = "(or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + "))";
+      const privBytes = Math.max(ctx.spec.stackBytes, ctx.spec.redZoneBytes);
+      let guard = outOfBuf;
+      if (privBytes > 0) {
+        const rsp0 = ctx.entryState.regs.get("rsp") as string;
+        const stkLo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
+        const outOfStk = "(or (bvult " + fa + " " + stkLo + ") (bvuge " + fa + " " + rsp0 + "))";
+        guard = "(and " + outOfBuf + " " + outOfStk + ")";
+      }
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: andSafe([off.safe, len.safe]),
       };
     }
@@ -2196,6 +2214,16 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const di = decoded.insns[i] as (typeof decoded.insns)[number];
+    if (di.addr32 === true) {
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: `${di.opName} with a 32-bit address-size override at 0x${di.offset.toString(16)} is not supported`,
+      };
+    }
+  }
   const liftedRes = liftAndCheckX64(decoded.insns);
   if (!liftedRes.ok) {
     return {
@@ -2700,7 +2728,7 @@ export function emitX64ProofVcs(
     if (!pushed.ok) return pushed;
   }
 
-  function lowerPost(curState: SymState): string | null {
+  function lowerPostClauses(curState: SymState): string[] | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
     // Stack discipline at every `ret`: `rsp` must equal entry `s0_rsp` and the 8-byte caller
@@ -2717,8 +2745,7 @@ export function emitX64ProofVcs(
       for (let i = 0; i < spec.ensures.length; i++) {
         const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
         if (c === null) return null;
-        if (c.safe !== "true") clauses.push(c.safe);
-        clauses.push(c.term);
+        clauses.push(andSafe([c.safe, c.term]));
       }
     }
     if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
@@ -2747,6 +2774,12 @@ export function emitX64ProofVcs(
         clauses.push(c.term);
       }
     }
+    return clauses;
+  }
+
+  function lowerPost(curState: SymState): string | null {
+    const clauses = lowerPostClauses(curState);
+    if (clauses === null) return null;
     if (clauses.length === 0) return "true";
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
@@ -2768,9 +2801,13 @@ export function emitX64ProofVcs(
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as SymState;
     let goal: string | null = null;
+    let postClauses: string[] | null = null;
     let tag = "ret";
     if (ex.loc.kind === "returned") {
-      goal = lowerPost(ex);
+      postClauses = lowerPostClauses(ex);
+      if (postClauses !== null) {
+        goal = postClauses.length === 0 ? "true" : postClauses.length === 1 ? (postClauses[0] as string) : "(and " + postClauses.join(" ") + ")";
+      }
     } else {
       const dstOff = ex.loc.offset;
       const inv = invByOffset.get(dstOff);
@@ -2784,20 +2821,54 @@ export function emitX64ProofVcs(
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on entry_${String(i)}_${tag}` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower goal for entry_${String(i)}_${tag}` };
     }
-    const lines: string[] = [...baseHeader, ...ex.decls];
-    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
-    for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
-    for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
-    for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
-    lines.push("(assert (not " + goal + "))");
-    lines.push("(check-sat)");
+    const prefixLines: string[] = [...baseHeader, ...ex.decls];
+    for (let k = 0; k < preAsserts.length; k++) prefixLines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < foldAxioms.length; k++) prefixLines.push("(assert " + (foldAxioms[k] as string) + ")");
+    for (let k = 0; k < ex.defs.length; k++) prefixLines.push("(assert " + (ex.defs[k] as string) + ")");
+    for (let k = 0; k < ex.path.length; k++) prefixLines.push("(assert " + (ex.path[k] as string) + ")");
+    const lines: string[] = [...prefixLines, "(assert (not " + goal + "))", "(check-sat)"];
     const qfFold = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
-    const qfParts =
-      qfFold !== null
-        ? [qfFold]
-        : foldInfos.length === 0
-          ? buildScalarQuantQfParts([...baseHeader, ...ex.decls], preAsserts, null, ex.defs, ex.path, goal, ptrBases)
-          : null;
+    let qfParts: string[][] | null = qfFold !== null ? [qfFold] : null;
+    if (qfParts === null && postClauses !== null && postClauses.length > 1) {
+      let hasQuant = false;
+      for (let c = 0; c < postClauses.length; c++) {
+        if ((postClauses[c] as string).indexOf("(forall ") >= 0) { hasQuant = true; break; }
+      }
+      if (hasQuant) {
+        // Order fast non-return-address QF functional clauses first so counterexamples refute fast,
+        // followed by stack/return-address clauses and quantified frame clauses.
+        const fastParts: string[][] = [];
+        const slowParts: string[][] = [];
+        // For pure memory-preservation clauses (return-address bytes and quantified frame_outside),
+        // omit spec `let_*` bindings and non-store value computations; store-address and pointer-bound
+        // hypotheses suffice and are verified by Gate-0 reduction-check.
+        const preservePrefix: string[] = [...baseHeader, ...ex.decls];
+        for (let k = 0; k < preAsserts.length; k++) {
+          const pa = preAsserts[k] as string;
+          if (pa.indexOf("let_") < 0) preservePrefix.push("(assert " + pa + ")");
+        }
+        for (let k = 0; k < foldAxioms.length; k++) preservePrefix.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < ex.defs.length; k++) {
+          const d = ex.defs[k] as string;
+          if (d.indexOf("(store ") >= 0 || d.indexOf("(select ") < 0) {
+            preservePrefix.push("(assert " + d + ")");
+          }
+        }
+        for (let k = 0; k < ex.path.length; k++) preservePrefix.push("(assert " + (ex.path[k] as string) + ")");
+        for (let c = 0; c < postClauses.length; c++) {
+          const clause = postClauses[c] as string;
+          if (clause.indexOf("(forall ") >= 0 || clause.indexOf("s0_rsp") >= 0) {
+            slowParts.push([...preservePrefix, "(assert (not " + clause + "))", "(check-sat)"]);
+          } else {
+            fastParts.push([...prefixLines, "(assert (not " + clause + "))", "(check-sat)"]);
+          }
+        }
+        qfParts = [...fastParts, ...slowParts];
+      }
+    }
+    if (qfParts === null && foldInfos.length === 0) {
+      qfParts = buildScalarQuantQfParts([...baseHeader, ...ex.decls], preAsserts, null, ex.defs, ex.path, goal, ptrBases);
+    }
     const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
     if (!pushed.ok) return pushed;
   }
