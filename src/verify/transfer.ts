@@ -1330,13 +1330,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (insn.dstReg !== null) {
       let value: RegVal = topVal();
       if (insn.memAccess.length > 0) {
-        const access = insn.memAccess[0] as {
-          base: string | null;
-          index: string | null;
-          scale: number;
-          disp: number;
-          ripRelative: boolean;
-        };
+        const access = insn.memAccess[0]!;
         if (access.ripRelative) {
           value = topVal();
         } else if (access.base !== null && access.index === null) {
@@ -1696,7 +1690,7 @@ export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescrip
     if (insn.opName !== "lea") {
       return null;
     }
-    const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
+    const access = insn.memAccess[0]!;
     if (access.index === null && access.base !== null && archGprIndex(arch, access.base) === regIdx) {
       return access.disp;
     }

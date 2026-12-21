@@ -678,3 +678,293 @@ export function lookupArm64FormPolicy(insn: PolicyInsnShape): FormPolicyEntry | 
   const key = insn.formKey ?? deriveArm64FormKeyFromDecoded(insn);
   return ARM64_FORM_POLICY.get(key) ?? null;
 }
+
+/** Rank of an x86-64 or AArch64 CPU level for taking maxima across instructions. */
+export function cpuLevelRank(level: CpuLevel): number {
+  if (level === "x86-64-v1" || level === "armv8-a") return 1;
+  if (level === "x86-64-v2") return 2;
+  if (level === "x86-64-v3") return 3;
+  return 4;
+}
+
+/** Returns the stronger of two CPU levels on the same architecture. */
+export function maxCpuLevel(a: CpuLevel, b: CpuLevel): CpuLevel {
+  return cpuLevelRank(a) >= cpuLevelRank(b) ? a : b;
+}
+
+/** Minimum host CPU level implied by an ISA profile name. */
+export function minCpuLevelForProfile(profileId: string): CpuLevel {
+  if (profileId === "zerolang-leaf-arm64-v1" || profileId === "zerolang-neon-arm64-v1") {
+    return "armv8-a";
+  }
+  if (profileId === "zerolang-sse4-v1") return "x86-64-v2";
+  if (profileId === "zerolang-avx2-v1") return "x86-64-v3";
+  if (profileId === "zerolang-avx512-v1") return "x86-64-v4";
+  return "x86-64-v1";
+}
+
+/**
+ * Computes the maximum required CPU level across a decoded instruction stream using the
+ * closed per-form policy table (including VEX `kmask` -> `x86-64-v4`, SSSE3 `pshufb` ->
+ * `x86-64-v2`, `popcnt` -> `x86-64-v2`, and `tzcnt`/`lzcnt` -> `x86-64-v3`).
+ */
+export function maxRequiredCpuLevel(insns: readonly DecodedInsn[], archId: string): CpuLevel {
+  if (archId === "linux-aarch64") {
+    return "armv8-a";
+  }
+  let level: CpuLevel = "x86-64-v1";
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const entry = lookupX64FormPolicy(insn);
+    if (entry !== null) {
+      level = maxCpuLevel(level, entry.requiredCpuLevel);
+    } else if (insn.opClass.startsWith("evex_") || insn.opClass === "kmask") {
+      level = maxCpuLevel(level, "x86-64-v4");
+    } else if (insn.opClass.startsWith("avx_") || insn.opClass === "bmi") {
+      level = maxCpuLevel(level, "x86-64-v3");
+    }
+  }
+  return level;
+}
+
+/**
+ * Instruction-boundary-aware x86-64 raw-byte ISA level scanner mirroring the C scanner in
+ * `native/guest-exec.c`. Skips ModRM, SIB, displacements, and immediates so non-opcode
+ * bytes (such as `48 89 c5` `mov rbp, rax`) never trigger false VEX/EVEX detections.
+ */
+export type X64ScanResult =
+  | { ok: true; level: CpuLevel }
+  | { ok: false; offset: number; message: string };
+
+function x64ModrmExtraBytes(bytes: readonly number[], pos: number): number {
+  if (pos >= bytes.length) return -1;
+  const modrm = bytes[pos] as number;
+  const mod = (modrm >>> 6) & 3;
+  const rm = modrm & 7;
+  let extra = 1;
+  if (mod === 3) return extra;
+  let sibBase = rm;
+  if (rm === 4) {
+    if (pos + extra >= bytes.length) return -1;
+    const sib = bytes[pos + extra] as number;
+    sibBase = sib & 7;
+    extra += 1;
+  }
+  if (mod === 0) {
+    if (rm === 5 || (rm === 4 && sibBase === 5)) extra += 4;
+  } else if (mod === 1) {
+    extra += 1;
+  } else if (mod === 2) {
+    extra += 4;
+  }
+  return pos + extra <= bytes.length ? extra : -1;
+}
+
+function isVexKmaskOpcode(map: number, op: number): boolean {
+  if (map !== 1) return false;
+  return (
+    (op >= 0x90 && op <= 0x99) ||
+    (op >= 0x41 && op <= 0x4b) ||
+    (op >= 0x30 && op <= 0x33)
+  );
+}
+
+export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolean): X64ScanResult {
+  let pos = 0;
+  let level: CpuLevel = "x86-64-v1";
+  while (pos < bytes.length) {
+    const start = pos;
+    let has66 = false;
+    let hasF3 = false;
+    let hasF2 = false;
+    let rexW = false;
+    let pfxCount = 0;
+
+    while (pos < bytes.length && pfxCount < 15) {
+      const b = bytes[pos] as number;
+      if (b === 0x66) { has66 = true; pos += 1; pfxCount += 1; continue; }
+      if (b === 0xf3) { hasF3 = true; pos += 1; pfxCount += 1; continue; }
+      if (b === 0xf2) { hasF2 = true; pos += 1; pfxCount += 1; continue; }
+      if (b === 0x2e || b === 0x3e || b === 0x26 || b === 0x64 || b === 0x65 || b === 0xf0 || b === 0x67) {
+        pos += 1; pfxCount += 1; continue;
+      }
+      break;
+    }
+    if (pos >= bytes.length) {
+      return strict ? { ok: false, offset: start, message: "truncated prefix" } : { ok: true, level };
+    }
+    const lead = bytes[pos] as number;
+
+    // EVEX (0x62): requires x86-64-v4
+    if (lead === 0x62) {
+      if (pos + 5 > bytes.length) {
+        return strict ? { ok: false, offset: start, message: "truncated EVEX" } : { ok: true, level: "x86-64-v4" };
+      }
+      const p1 = bytes[pos + 1] as number;
+      const map = p1 & 0x07;
+      const op = bytes[pos + 4] as number;
+      level = maxCpuLevel(level, "x86-64-v4");
+      pos += 5;
+      const modrmLen = x64ModrmExtraBytes(bytes, pos);
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : { ok: true, level };
+      pos += modrmLen;
+      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2))) {
+        pos += 1;
+      }
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : { ok: true, level };
+      continue;
+    }
+
+    // VEX2 (0xC5) or VEX3 (0xC4): requires x86-64-v3, or x86-64-v4 for kmask opcodes
+    if (lead === 0xc5 || lead === 0xc4) {
+      let map = 1;
+      let op = 0;
+      if (lead === 0xc5) {
+        if (pos + 3 > bytes.length) {
+          return strict ? { ok: false, offset: start, message: "truncated VEX2" } : { ok: true, level: maxCpuLevel(level, "x86-64-v3") };
+        }
+        op = bytes[pos + 2] as number;
+        pos += 3;
+      } else {
+        if (pos + 4 > bytes.length) {
+          return strict ? { ok: false, offset: start, message: "truncated VEX3" } : { ok: true, level: maxCpuLevel(level, "x86-64-v3") };
+        }
+        map = (bytes[pos + 1] as number) & 0x1f;
+        op = bytes[pos + 3] as number;
+        pos += 4;
+      }
+      if (isVexKmaskOpcode(map, op)) {
+        level = maxCpuLevel(level, "x86-64-v4");
+      } else {
+        level = maxCpuLevel(level, "x86-64-v3");
+      }
+      // vzeroupper / vzeroall (map 1, op 0x77) have no ModRM byte
+      if (map === 1 && op === 0x77) continue;
+      const modrmLen = x64ModrmExtraBytes(bytes, pos);
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated VEX ModRM" } : { ok: true, level };
+      pos += modrmLen;
+      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2 || op === 0xc6))) {
+        pos += 1;
+      }
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated VEX imm" } : { ok: true, level };
+      continue;
+    }
+
+    // Optional REX (0x40..0x4F)
+    if (lead >= 0x40 && lead <= 0x4f) {
+      rexW = (lead & 0x08) !== 0;
+      pos += 1;
+      if (pos >= bytes.length) {
+        return strict ? { ok: false, offset: start, message: "truncated REX" } : { ok: true, level };
+      }
+    }
+
+    const op = bytes[pos] as number;
+    pos += 1;
+
+    // Two-byte opcode escape 0x0F
+    if (op === 0x0f) {
+      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F" } : { ok: true, level };
+      const op2 = bytes[pos] as number;
+      pos += 1;
+
+      if (op2 === 0x38 || op2 === 0x3a) {
+        if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A" } : { ok: true, level };
+        pos += 1;
+        level = maxCpuLevel(level, "x86-64-v2");
+        const modrmLen = x64ModrmExtraBytes(bytes, pos);
+        if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A ModRM" } : { ok: true, level };
+        pos += modrmLen;
+        if (op2 === 0x3a) pos += 1;
+        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 3A imm" } : { ok: true, level };
+        continue;
+      }
+      if (hasF3 && (op2 === 0xbc || op2 === 0xbd)) {
+        level = maxCpuLevel(level, "x86-64-v3");
+      } else if (hasF3 && op2 === 0xb8) {
+        level = maxCpuLevel(level, "x86-64-v2");
+      }
+      // 0F 80..8F rel32 Jcc
+      if (op2 >= 0x80 && op2 <= 0x8f) {
+        pos += 4;
+        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated jcc rel32" } : { ok: true, level };
+        continue;
+      }
+      // 0F 05 syscall, 0F A2 cpuid, 0F 0B ud2, 0F 31 rdtsc, 0F C8..CF bswap
+      if (op2 === 0x05 || op2 === 0xa2 || op2 === 0x0b || op2 === 0x31 || (op2 >= 0xc8 && op2 <= 0xcf)) {
+        continue;
+      }
+      // 0F 01 D0 xgetbv / 0F 1E FA endbr64 / ModRM instructions
+      const modrmLen = x64ModrmExtraBytes(bytes, pos);
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F ModRM" } : { ok: true, level };
+      pos += modrmLen;
+      if (op2 === 0x70 || op2 === 0x71 || op2 === 0x72 || op2 === 0x73 || op2 === 0xa4 || op2 === 0xac ||
+          op2 === 0xba || op2 === 0xc2 || op2 === 0xc4 || op2 === 0xc5 || op2 === 0xc6) {
+        pos += 1;
+      }
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F imm" } : { ok: true, level };
+      continue;
+    }
+
+    // One-byte opcodes
+    const immWidth = has66 && !rexW ? 2 : 4;
+    if ((op >= 0x50 && op <= 0x5f) || (op >= 0x90 && op <= 0x97) || op === 0x98 || op === 0x99 || op === 0x9c || op === 0x9d ||
+        op === 0xc3 || op === 0xcc || op === 0xf4 || op === 0xf5 || op === 0xf8 || op === 0xf9 ||
+        op === 0xfc || op === 0xfd || op === 0xa4 || op === 0xa5 || op === 0xa6 || op === 0xaa ||
+        op === 0xab || op === 0xac || op === 0xae) {
+      continue;
+    }
+    if ((op >= 0x70 && op <= 0x7f) || op === 0xeb || op === 0x6a || op === 0xcd ||
+        op === 0x04 || op === 0x0c || op === 0x14 || op === 0x1c || op === 0x24 || op === 0x2c ||
+        op === 0x34 || op === 0x3c || op === 0xa8 || (op >= 0xb0 && op <= 0xb7)) {
+      pos += 1;
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm8" } : { ok: true, level };
+      continue;
+    }
+    if (op === 0x05 || op === 0x0d || op === 0x15 || op === 0x1d || op === 0x25 || op === 0x2d ||
+        op === 0x35 || op === 0x3d || op === 0xa9 || op === 0x68) {
+      pos += immWidth;
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm" } : { ok: true, level };
+      continue;
+    }
+    if (op === 0xe8 || op === 0xe9) {
+      pos += 4;
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated rel32" } : { ok: true, level };
+      continue;
+    }
+    if (op >= 0xb8 && op <= 0xbf) {
+      pos += rexW ? 8 : immWidth;
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated mov imm" } : { ok: true, level };
+      continue;
+    }
+    // Standard ModRM one-byte ops
+    if ((op <= 0x3b && (op & 7) <= 3) || op === 0x63 || op === 0x69 || op === 0x6b ||
+        (op >= 0x80 && op <= 0x8f && op !== 0x82) || op === 0xc0 || op === 0xc1 ||
+        op === 0xc6 || op === 0xc7 || op === 0xd0 || op === 0xd1 || op === 0xd2 || op === 0xd3 ||
+        op === 0xf6 || op === 0xf7 || op === 0xfe || op === 0xff) {
+      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : { ok: true, level };
+      const regField = ((bytes[pos] as number) >>> 3) & 7;
+      const modrmLen = x64ModrmExtraBytes(bytes, pos);
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : { ok: true, level };
+      pos += modrmLen;
+      if (op === 0x80 || op === 0x83 || op === 0x6b || op === 0xc0 || op === 0xc1 || op === 0xc6) {
+        pos += 1;
+      } else if (op === 0x81 || op === 0x69 || op === 0xc7) {
+        pos += immWidth;
+      } else if (op === 0xf6 && (regField === 0 || regField === 1)) {
+        pos += 1;
+      } else if (op === 0xf7 && (regField === 0 || regField === 1)) {
+        pos += immWidth;
+      }
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM imm" } : { ok: true, level };
+      continue;
+    }
+
+    void hasF2;
+    if (strict) {
+      return { ok: false, offset: start, message: `undecodable opcode 0x${op.toString(16)}` };
+    }
+    return { ok: true, level };
+  }
+  return { ok: true, level };
+}

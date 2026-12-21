@@ -156,6 +156,27 @@ const ELF64_HEADER = [
   "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
 ].join("\n");
 
+const ELF64_SIMD_HEADER = [
+  "0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; magic, class 2, LSB, current",
+  "0010: 03 00 3e 00 01 00 00 00 00 10 00 00 00 00 00 00  ; ET_DYN, x86_64, entry 0x1000",
+  "0020: 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; phoff 0x40, no sections",
+  "0030: 00 00 00 00 40 00 38 00 04 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 4",
+  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PH0: PT_LOAD, R, offset 0",
+  "0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; vaddr 0x0, paddr 0x0",
+  "0060: 20 01 00 00 00 00 00 00 20 01 00 00 00 00 00 00  ; filesz 0x120, memsz 0x120",
+  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000 | PH1: PT_LOAD, RX",
+  "0080: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; offset 0x1000, vaddr 0x1000",
+  "0090: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; paddr 0x1000, filesz 0x1000",
+  "00a0: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x1000, align 0x1000",
+  "00b0: 01 00 00 00 06 00 00 00 00 20 00 00 00 00 00 00  ; PH2: PT_LOAD, RW, offset 0x2000",
+  "00c0: 00 20 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; vaddr 0x2000, paddr 0x2000",
+  "00d0: 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; filesz 0x0, memsz 0x2000",
+  "00e0: 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00  ; align 0x1000 | PH3: PT_GNU_STACK, RW",
+  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; offset 0, vaddr 0",
+  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; paddr 0, filesz 0",
+  "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
+].join("\n");
+
 /**
  * The pinned v1 static PIE startup envelope (147 bytes), authored instruction by instruction.
  * Matches `PIE_ENVELOPE_HEX` and `PIE_ENVELOPE_SHA256` in `src/verify/elf.ts`.
@@ -388,6 +409,24 @@ export const TEMPLATES: readonly Template[] = [
     file_offset: 0x1100,
     capacity: 128,
     header_hex: ELF64_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_PIE_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-simd",
+    target: X86_64_ARCH.id,
+    summary: "a static PIE ELF64 image under zerolang-simd-v1 with a 3840-byte leaf_main slot at 0x1100",
+    abi: "zerolang-simd-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 3840,
+    header_hex: ELF64_SIMD_HEADER,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_PIE_ENVELOPE,
     image_size: 0x2000,

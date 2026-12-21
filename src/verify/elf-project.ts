@@ -147,11 +147,13 @@ export function verifyElfAgainstProject(
   }
 
   const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
+  const elfProfile = profileForAbi(loaded.project.file.abi, arch);
   const report: ElfVerifyResult = verifyElf(image, {
     ranges,
     catalog: catalog.ranges === null ? [] : catalog.ranges,
     layout,
     arch,
+    profile: elfProfile ?? undefined,
     maxBssBytes: options.maxBssBytes,
     requireGuardGaps: options.requireGuardGaps,
     cet: options.cet,
@@ -165,7 +167,6 @@ export function verifyElfAgainstProject(
   /* The range table records a catalog pin and the catalog pass checks the span. Neither
    * reads the bundle, so the bytes in the image are checked against the ones the bundle
    * was audited with here, before the image is reported as verified. */
-  const elfProfile = profileForAbi(loaded.project.file.abi, arch);
   const envFileOffset = layout === "envelope" ? report.elf.envelope.file_offset : null;
   for (const range of loaded.project.file.ranges) {
     if (range.catalog === undefined) {
