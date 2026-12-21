@@ -2331,6 +2331,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       "ISA profile",
     );
   }
+  const allowedSyscallOffsets = new Set<number>();
+  for (let i = 0; i < policy.sites.length; i++) {
+    const site = policy.sites[i]!;
+    if (site.allowed) allowedSyscallOffsets.add(site.file_offset);
+  }
   let elfMaxCpuLevel: CpuLevel = arch.id === AARCH64_ARCH.id ? "armv8-a" : "x86-64-v1";
   for (const span of spans) {
     if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
@@ -2351,7 +2356,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
     }
     for (const insn of decoded.insns) {
-      if (activeProfile !== null && !(span.audited && insn.opClass === "syscall")) {
+      const syscallAuthorized =
+        insn.opClass === "syscall" &&
+        (span.audited || allowedSyscallOffsets.has(span.offset + insn.offset));
+      if (activeProfile !== null && !syscallAuthorized) {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
           return refuse(
