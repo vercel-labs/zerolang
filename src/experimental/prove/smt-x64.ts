@@ -649,7 +649,7 @@ function writeVecReg(s: SymState, reg: string, width: 128 | 256, preserveUpper12
 }
 
 function smtClampSigned(val: string, srcBits: number, dstBits: number, minSigned: number, maxSigned: number): string {
-  const minLit = bvLit(minSigned >= 0 ? minSigned : (1 << srcBits) + minSigned, srcBits);
+  const minLit = minSigned >= 0 ? bvLit(minSigned, srcBits) : "(bvneg " + bvLit(-minSigned, srcBits) + ")";
   const maxLit = bvLit(maxSigned, srcBits);
   const clamped = "(ite (bvslt " + val + " " + minLit + ") " + minLit + " (ite (bvsgt " + val + " " + maxLit + ") " + maxLit + " " + val + "))";
   return "((_ extract " + String(dstBits - 1) + " 0) " + clamped + ")";
@@ -665,7 +665,7 @@ function smtVecShiftLanes(
 ): string {
   const nLanes = width / laneBits;
   const zeroLane = bvLit(0, laneBits);
-  const allOnes = bvLit(laneBits === 16 ? 0xffff : laneBits === 32 ? 0xffffffff : 0xffffffff, laneBits);
+  const allOnes = laneBits === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(laneBits === 16 ? 0xffff : 0xffffffff, laneBits);
   const limit64 = bv64Int(laneBits);
   const sat = bindBool(s, "(bvuge " + cnt64 + " " + limit64 + ")");
   const cntLane = bindBv(s, laneBits, laneBits === 64 ? cnt64 : "((_ extract " + String(laneBits - 1) + " 0) " + cnt64 + ")");

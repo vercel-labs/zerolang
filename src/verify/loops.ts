@@ -231,22 +231,32 @@ function stepOf(
   }
   // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any integer `reg >= 1`,
   // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot underflow.
+  // Both `lea` and `and` must write the full 32-bit or 64-bit register with matching widths
+  // (a 16-bit `lea` preserves upper bits of `tmp` and can leave a positive counter unchanged).
   if (
     insn.opName === "and" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
     insn.memAccess.length === 0 &&
     insn.srcReg !== null &&
     isInt(value) &&
     value.lo >= 1 &&
+    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED) &&
     updateIdx > 0 &&
     unionBody.indexOf(updateIdx - 1) >= 0 &&
     (cfg.pred[updateIdx]?.length ?? 0) === 1 &&
     cfg.pred[updateIdx]?.[0] === updateIdx - 1
   ) {
+    const reqSub = insn.opWidth === 32 ? "low32" : "full64";
     const prev = insns[updateIdx - 1] as DecodedInsn;
     const tmpReg = archNormalizeReg(arch, insn.srcReg);
     if (
       tmpReg !== reg &&
+      insn.dstSubReg === reqSub &&
+      insn.srcSubReg === reqSub &&
       prev.opName === "lea" &&
+      prev.opWidth === insn.opWidth &&
+      prev.dstSubReg === reqSub &&
+      prev.addr32 !== true &&
       prev.dstReg !== null &&
       archNormalizeReg(arch, prev.dstReg) === tmpReg &&
       prev.memAccess.length > 0

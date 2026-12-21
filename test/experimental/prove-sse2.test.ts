@@ -12,6 +12,7 @@ import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
 import { lintSource } from "../../src/lint/lint.ts";
 import { parseHexWithMap } from "../../src/verify/source-map.ts";
+import { verifyLeafShadow } from "../../src/verify/shadow-ir.ts";
 import { crossCheck } from "../../src/verify/cross-check.ts";
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
 import { evalX64Ir, type X64ConcreteState } from "../../src/verify/eval-x64-ir.ts";
@@ -120,6 +121,43 @@ test("two-phase 256-bit emitX64DiffCheckSmt2 verifies SSE2 ops, upper-128 preser
         s.ymm[0] = 0xff808000; s.ymm[1] = 0x0100007f;
         s.ymm[4] = 0xcafebabe;
         s.ymm[8] = 0xffff00ff; s.ymm[9] = 0x7fff0000;
+      },
+    },
+    {
+      name: "packssdw signed 32->16 clamping (-32768 / -100000 -> -32768 = 0x8000, not -32767)",
+      hex: "66 0f 6b c1",
+      setup: (s) => {
+        s.ymm[0] = 0xffff8000; // -32768
+        s.ymm[1] = 0xfffe7960; // -100000
+        s.ymm[2] = 0x80000000; // INT32_MIN
+        s.ymm[3] = 0x000186a0; // +100000
+        s.ymm[4] = 0xfeedface;
+        s.ymm[8] = 0xffff7fff; // -32769
+        s.ymm[9] = 0x00007fff; // +32767
+        s.ymm[10] = 0x00008000; // +32768
+        s.ymm[11] = 0xffffffff; // -1
+      },
+    },
+    {
+      name: "packsswb signed 16->8 clamping (-128 / -1000 -> -128 = 0x80)",
+      hex: "66 0f 63 c1",
+      setup: (s) => {
+        s.ymm[0] = 0xff80fc18; // -128, -1000
+        s.ymm[1] = 0x80000080; // -32768, +128
+        s.ymm[4] = 0xdeadbeef;
+        s.ymm[8] = 0xff7f007f; // -129, +127
+        s.ymm[9] = 0x7fffffff; // +32767, -1
+      },
+    },
+    {
+      name: "paddsb / psubsb / paddsw / psubsw saturating 9-bit and 17-bit clamps",
+      hex: "66 0f ed c1",
+      setup: (s) => {
+        s.ymm[0] = 0x80008000;
+        s.ymm[1] = 0x7fff7fff;
+        s.ymm[4] = 0x13572468;
+        s.ymm[8] = 0xffff8000;
+        s.ymm[9] = 0x00017fff;
       },
     },
     {
@@ -522,4 +560,88 @@ test("read-only lens recognizes jmp/js/jns, SSE2 integer mnemonics, and xmm regi
     }
   }
   assert.ok(checked >= 80, `expected >= 80 x86_64 catalog hex files checked, got ${String(checked)}`);
+});
+
+test("security regressions: packssdw exact -32768 SMT bound (refutes -32767 bug) and 16-bit lea bitmask-drain loop refusal", () => {
+  // 1. PACKSSDW exact 32-bit signed lower clamp (-32768 = (bvneg #x00008000), never #xffff8001 = -32767).
+  const packBytes = hexBytes("66 0f 6b c1");
+  const dec = decodeLeaf(packBytes);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const lifted = liftAndCheckX64(dec.insns);
+  assert.equal(lifted.ok, true);
+  if (!lifted.ok) return;
+  const pre: X64ConcreteState = {
+    regs: Array.from({ length: 16 }, () => u64FromLoHi(0, 0)),
+    ymm: new Uint32Array(128),
+    flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false },
+    mem: new Uint8Array(16),
+    memBase: u64FromLoHi(0x406000, 0),
+    rip: 0,
+    halted: false,
+    indirectTarget: null,
+  };
+  pre.ymm[0] = 0xffff8000; // -32768
+  pre.ymm[1] = 0x80000000; // INT32_MIN
+  pre.ymm[8] = 0xfffe0000; // -131072
+  const postRes = evalX64Ir(lifted.lifted[0]!, pre);
+  assert.equal(postRes.ok, true);
+  if (!postRes.ok) return;
+  // Evaluator saturates both negative lanes to 0x8000 (-32768).
+  assert.equal(postRes.state.ymm[0], 0x80008000);
+  const diffOk = emitX64DiffCheckSmt2(packBytes, toDiffState(pre), toDiffState(postRes.state));
+  assert.equal(diffOk.ok, true);
+  if (!diffOk.ok) return;
+  assert.ok(diffOk.mismatchSmt2.includes("(bvneg #x00008000)"), "packssdw SMT clamp must use exact (bvneg #x00008000)");
+  assert.equal(diffOk.mismatchSmt2.includes("#xffff8001"), false, "packssdw SMT clamp must never emit -32767 (#xffff8001)");
+
+  // Wrong-answer post-state (saturating to -32767 = 0x8001 instead of -32768 = 0x8000) MUST be REFUTED (sat)!
+  const wrongPost = toDiffState(postRes.state);
+  wrongPost.ymm[0] = 0x80018001;
+  const diffWrong = emitX64DiffCheckSmt2(packBytes, toDiffState(pre), wrongPost);
+  assert.equal(diffWrong.ok, true);
+  if (diffWrong.ok && HAS_Z3) {
+    assert.equal(runSmt2("z3", diffOk.feasibleSmt2, 10_000).status, "sat");
+    assert.equal(runSmt2("z3", diffOk.mismatchSmt2, 10_000).status, "unsat");
+    assert.equal(runSmt2("z3", diffWrong.mismatchSmt2, 10_000).status, "sat", "wrong -32767 packssdw output must be REFUTED");
+  }
+
+  // 2. Bitmask-drain loop recognizer must refuse 16-bit LEA (which preserves upper bits of tmp) and width-mismatched LEA/AND!
+  // Positive control: 32-bit `lea r8d, [rcx - 1]; and ecx, r8d; jne`
+  // 0000: b9 10 00 00 00    ; mov ecx, 16
+  // 0005: 44 8d 41 ff       ; lea r8d, [rcx - 1]
+  // 0009: 44 21 c1          ; and ecx, r8d
+  // 000c: 75 f7             ; jne 0x05
+  // 000e: 31 c0 c3          ; xor eax, eax; ret
+  const okDrain = hexBytes("b9 10 00 00 00 44 8d 41 ff 44 21 c1 75 f7 31 c0 c3");
+  const okShadow = verifyLeafShadow("drain-32-ok", okDrain, SIMD_PROFILE);
+  assert.equal(okShadow.diff, null);
+  assert.equal(okShadow.oldResult.ok, true, okShadow.oldResult.message);
+
+  // Negative 1: 16-bit `lea r8w, [rcx - 1]; and ecx, r8d; jne` (66 44 8d 41 ff keeps upper bits of r8!)
+  // 0000: b9 00 00 01 00    ; mov ecx, 0x10000
+  // 0005: 41 b8 00 00 01 00 ; mov r8d, 0x10000
+  // 000b: 66 44 8d 41 ff    ; lea r8w, [rcx - 1]  -> r8d stays 0x0001ffff!
+  // 0010: 44 21 c1          ; and ecx, r8d        -> ecx stays 0x10000 (INFINITE LOOP!)
+  // 0013: 75 f6             ; jne 0x0b
+  // 0015: 31 c0 c3          ; xor eax, eax; ret
+  const bad16Lea32And = hexBytes("b9 00 00 01 00 41 b8 00 00 01 00 66 44 8d 41 ff 44 21 c1 75 f6 31 c0 c3");
+  const bad1Shadow = verifyLeafShadow("drain-16lea-32and", bad16Lea32And, SIMD_PROFILE);
+  assert.equal(bad1Shadow.diff, null);
+  assert.equal(bad1Shadow.oldResult.ok, false, "16-bit lea + 32-bit and bitmask-drain loop MUST be refused");
+  assert.equal(bad1Shadow.oldResult.code, "non-monotone-back-edge");
+
+  // Negative 2: 16-bit `lea r8w, [rcx - 1]; and rcx, r8; jne`
+  const bad16Lea64And = hexBytes("b9 00 00 01 00 41 b8 00 00 01 00 66 44 8d 41 ff 4c 21 c1 75 f6 31 c0 c3");
+  const bad2Shadow = verifyLeafShadow("drain-16lea-64and", bad16Lea64And, SIMD_PROFILE);
+  assert.equal(bad2Shadow.diff, null);
+  assert.equal(bad2Shadow.oldResult.ok, false, "16-bit lea + 64-bit and bitmask-drain loop MUST be refused");
+  assert.equal(bad2Shadow.oldResult.code, "non-monotone-back-edge");
+
+  // Negative 3: width-mismatched 32-bit `lea r8d, [rcx - 1]; and rcx, r8; jne`
+  const badWidthMismatch = hexBytes("b9 10 00 00 00 44 8d 41 ff 4c 21 c1 75 f7 31 c0 c3");
+  const bad3Shadow = verifyLeafShadow("drain-32lea-64and", badWidthMismatch, SIMD_PROFILE);
+  assert.equal(bad3Shadow.diff, null);
+  assert.equal(bad3Shadow.oldResult.ok, false, "width-mismatched 32-bit lea + 64-bit and MUST be refused");
+  assert.equal(bad3Shadow.oldResult.code, "non-monotone-back-edge");
 });
