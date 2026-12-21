@@ -18,6 +18,7 @@ fields depend on the command and on how far the command got:
 | `lint-offsets`, `lint`, or `fmt --check` finds a problem | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,...}`, with every problem in `problems` |
 | `verify-leaf` refuses the bytes | <Num>1</Num> | `stdout` | the full report, with `code`, `message`, `offset`, and `bytesHex` |
 | `catalog validate` refuses a bundle or contract | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"errors":[...]}` |
+| `catalog verify` refuses a bundle, or one of its public cases disagrees | <Num>1</Num> | `stdout` | the verify report, with `code`, `message`, and a `cases` list |
 | `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
 | `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
 | `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
@@ -44,12 +45,15 @@ part of the binary that produces them.
 | `bad-hex` | <Num>1</Num> | A token is not hex, or a `--leaf` value is not hex bytes |
 | `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
 | `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
+| `bad-word` | <Num>1</Num> | A token in a source declaring `word-order: le32` is neither a 2-digit byte nor an 8-digit word |
+| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order, or two comments declare different orders |
 
 ## Decoding and the allowlist
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
+| `word-order` | <Num>1</Num> | An AArch64 source's bytes decode as A64 only when each 4-byte word is reversed, so it reads as 32-bit words without a declaration. The message names the line, the word, the bytes in memory order, and the declaration to add |
 | `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
 
 ## Structure, bounds, and loops
@@ -97,7 +101,7 @@ caller runs with a contract attached.
 | `contract-precondition-failed` | <Num>1</Num> | The caller's state at a call site does not satisfy the callee's contract |
 | `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
 | `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
-| `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed |
+| `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed, or a placed range's bytes or length no longer match the bundle it pins |
 
 ## The project store and receipts
 
@@ -106,45 +110,68 @@ caller runs with a contract attached.
 | `exists` | <Num>1</Num> | `zero create` names a directory that already holds a `project.json` |
 | `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
 | `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
+| `image-truncated` | <Num>1</Num> | A range declares `used_length` bytes past the end of `app`, so the image does not hold the leaf the project declares |
 | `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
-| `stale-base` | <Num>1</Num> | `app` no longer equals the current revision |
+| `leaf-file-too-large` | <Num>1</Num> | A `--leaf-file` is larger than <Num>1048576</Num> bytes. Its size alone decides the refusal, and the text it holds is read up to that limit only. A leaf path that is not a regular file is a usage error, exit <Num>2</Num> |
+| `stale-base` | <Num>1</Num> | `app` no longer equals the current revision, or `test` and `receipt` find a working image the revision's receipt does not describe |
 | `expected-mismatch` | <Num>1</Num> | The bytes at the offset differ from `--expected` |
 | `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |
 | `envelope-mismatch` | <Num>1</Num> | A digest in the receipt does not match what was re-derived |
-| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, or the project's ranges differ from the receipt's |
+| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, the project's ranges (including the catalog bundle a range places) differ from the receipt's, or the working `intent.md` or `tests/public.json` is not the text the accepted revision recorded |
+| `placement-untrusted` | <Num>1</Num> | A project declares a catalog placement that no published revision recorded |
 | `key-missing` | <Num>1</Num> | The evaluator's key does not exist yet |
 | `key-unavailable` | <Num>1</Num> | The key cannot be written or read with owner-only permissions |
 | `app-symlink` | <Num>1</Num> | `app` or the project directory is a symbolic link |
+| `project-symlink` | <Num>1</Num> | `intent.md`, `tests/`, or `tests/public.json` is a symbolic link, or reaches outside the project directory |
+| `criteria-frozen` | <Num>1</Num> | `--intent-file` or `--tests-file` names new criteria for a revision that is not the first authored one |
 | `revision-exists` | <Num>1</Num> | A revision directory with that digest is already stored, with a different receipt |
 | `store-unavailable` | <Num>1</Num> | The revision store cannot be opened or written |
+| `range-occupied` | <Num>1</Num> | `catalog place` names a range that already holds bytes, or a byte in its unused part is not `0xCC` |
+| `bundle-unknown` | <Num>1</Num> | A range places a bundle the catalog in this checkout does not hold |
 | `suite-invalid` | <Num>1</Num> | `tests/public.json` is not valid JSON or breaks the case schema |
 | `case-invalid` | <Num>1</Num> | One case has a bad `stdin_hex`, `stdout`, `exit`, or limit |
 | `host-unavailable` | <Num>1</Num> | The host cannot build the helper, give the guest its namespaces, or deny it the host file system, so the case never ran |
-| `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return |
+| `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return. `catalog verify` reports a bundle's case the same way |
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
+| `catalog-range` | <Num>0</Num> | `observe --flow` names a range that holds a catalog placement, so no leaf state exists for it. The range was read and the report is `ok`, and the refusal sits in its `flow` field |
 
 ## `verify-elf`
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `elf-malformed` | <Num>1</Num> | The image header, program header table, or section header table is truncated or malformed |
-| `elf-machine` | <Num>1</Num> | `e_machine` is not x86_64 |
-| `elf-type` | <Num>1</Num> | `e_type` is not `ET_EXEC` |
+| `elf-machine` | <Num>1</Num> | `e_machine` is not `EM_X86_64` or `EM_AARCH64` |
+| `elf-type` | <Num>1</Num> | `e_type` is not `ET_EXEC` or static PIE `ET_DYN` |
 | `elf-program-header` | <Num>1</Num> | A program header has a type this profile does not define |
-| `elf-interpreter`, `elf-dynamic`, `elf-dynamic-base` | <Num>1</Num> | The image asks for an interpreter, carries a dynamic section, or is `ET_DYN` |
+| `elf-interpreter`, `elf-dynamic` | <Num>1</Num> | The image asks for an interpreter or carries a dynamic section |
 | `elf-relocation` | <Num>1</Num> | A section holds relocations |
 | `elf-stack` | <Num>1</Num> | `PT_GNU_STACK` is missing or requests an executable stack |
 | `elf-wx` | <Num>1</Num> | A segment is writable and executable, or not readable |
+| `elf-guard-gap` | <Num>1</Num> | `--require-guard-gaps` is set and adjacent loadable segments lack a 4 KiB unmapped gap |
+| `elf-cet` | <Num>1</Num> | `--cet required` is set and the image is not an x86-64 CET image (`PT_GNU_PROPERTY` lacks IBT+SHSTK, entry lacks `endbr64`, or the image is AArch64) |
+| `elf-bti-pac` | <Num>1</Num> | AArch64 BTI/PAC policy check (`btiPac: "required"` in `verifyElf`) fails (`PT_GNU_PROPERTY` lacks BTI/PAC, entry or indirect target lacks a BTI landing pad, or an undeclared interior `bti` is present) |
 | `elf-segment-unaligned`, `elf-segment-overlap`, `elf-layout` | <Num>1</Num> | A segment is not page-aligned, overlaps another, or lies outside the image |
-| `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address |
+| `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address (or outside executable text in `--layout standalone`) |
 | `elf-envelope` | <Num>1</Num> | The executable segment does not start at the envelope, or an envelope byte differs from the pinned byte |
 | `elf-region` | <Num>1</Num> | A range or catalog placement lies outside the executable segment, overlaps another, repeats an id, or has less capacity than used length |
 | `edge-into-trap` | <Num>1</Num> | A range names an allowed edge past its used length |
-| `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or `0xCC` padding |
-| `elf-padding` | <Num>1</Num> | A byte past a range's used length is not `0xCC` |
+| `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or trap padding |
+| `elf-padding` | <Num>1</Num> | A byte past a range's used length is not trap padding (`0xCC` on x86-64, `brk #0` on AArch64) |
 | `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
-| `elf-syscall` | <Num>1</Num> | A raw `syscall` or `sysenter` lies outside the envelope and the audited catalog syscall ranges |
+| `elf-syscall` | <Num>1</Num> | A raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope and audited catalog syscall ranges |
 | `project-missing`, `project-invalid` | <Num>1</Num> | The `--project` directory holds no project, or its catalog placement list will not parse |
+
+## Exception auditing (`verify` and `audit`)
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `exception-invalid` | <Num>1</Num> | `exceptions.json` fails schema validation or uses a non-overridable failure code |
+| `exception-budget-exceeded` | <Num>1</Num> | Active exceptions exceed `max_exceptions` |
+| `exception-span-too-large` | <Num>1</Num> | An exception span exceeds the per-exception byte cap |
+| `exception-stale` | <Num>1</Num> | `bytes_sha256` in `exceptions.json` does not match the live bytes in `app` |
+| `exception-unapproved` | <Num>1</Num> | An inline `@unsafe` marker in `--source` has no matching entry in `exceptions.json` |
+| `exception-unnecessary` | <Num>1</Num> | An exception covers a site that the verifier already proves safe |
+| `exception-unused` | <Num>1</Num> | An entry in `exceptions.json` does not correspond to a failing site |
 
 ## The guest and the ELF loader
 
@@ -161,7 +188,7 @@ caller runs with a contract attached.
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
 | `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
 | `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
-| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, or holds no steps list |
+| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, holds no steps list, or holds a step the format does not define |
 | `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |
 | `too-many-arguments` | <Num>2</Num> | More `--argv` values than the vector holds |
 | `too-many-debug-slots` | <Num>2</Num> | A run names more than four hardware slots |
@@ -170,6 +197,7 @@ caller runs with a contract attached.
 | `debug-arming` | <Num>2</Num> | The kernel refuses the debug registers, so no instruction ran |
 | `fixture-unreadable` | <Num>2</Num> | The fixture directory cannot be read by the helper |
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
+| `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
 
@@ -188,7 +216,7 @@ caller runs with a contract attached.
 | `source-length-mismatch` | <Num>1</Num> | The source describes more bytes than the image holds |
 | `ruler-backwards` | <Num>1</Num> | A ruler names an offset before the bytes the source already wrote |
 | `ruler-gap` | <Num>1</Num> | A ruler skips more than <Num>64</Num> MiB of zeros |
-| `bad-hex`, `odd-digit`, `bad-offset`, `empty-input` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
+| `bad-hex`, `odd-digit`, `bad-offset`, `empty-input`, `bad-word`, `bad-word-order` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
 | `crash` | <Num>1</Num> | A case faulted. This is the report's `code`, not a refusal |
 
 The four host codes of section 7 apply here too: a helper that cannot run, a host without
@@ -199,7 +227,8 @@ namespaces, and an image the loader refuses.
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `ruler-mismatch` | <Num>1</Num> | A line's ruler does not equal the byte offset the line starts at |
-| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names |
+| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names. The verifier's refusal also carries `sourceLine`, `intendedLabel`, `intendedOffset`, and `actualTarget` |
+| `branch-kind-mismatch` | <Num>1</Num> | A branch or call comment names a transfer the line does not decode to, such as `call` on a line that begins `eb` |
 | `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
 | `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
 
@@ -230,15 +259,44 @@ source they read carries bad hex or a byte the decoder refuses.
 | `proposal-inconsistent` | <Num>1</Num> | The proposed window does not keep the targets the window had |
 | `bad-hex` | <Num>1</Num> | `--expected` or `--new` is not hex |
 
+## Language server
+
+`zero lsp` answers each request with a JSON-RPC result or an error, so a preview refusal travels
+inside the result, as `ok` false with `code`, `message`, and `offset`, and again in the
+`window/showMessage` line that follows. The server's own request errors use the protocol's codes:
+<Num>-32700</Num> for a body that is not JSON, <Num>-32600</Num> for a message that is not JSON-RPC
+2.0, <Num>-32601</Num> for an unknown method, and <Num>-32602</Num> for parameters it cannot read.
+
+| Code | Condition |
+| --- | --- |
+| `document-not-open` | A preview names a document the server does not hold |
+| `outside-code-span` | The span is not inside one `; code:` span, or it reaches across a `; data:` section |
+| `bad-params` | The request names neither a non-zero length change nor the replacement bytes |
+| `bad-hex` | The replacement bytes are not hex |
+| `negative-length` | The span cannot shrink to the length the request asks for |
+| `unaligned-offset`, `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`, `disp32-overflow`, `span-splits-instruction`, `relocation-unsupported` | The conditions `zero offset propose` refuses, checked the same way |
+
+## Skills
+
+`zero skills` prints `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, and `skill-unknown`
+also carries the names that exist in `available`.
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
+| `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
+
 ## Usage
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
-| `unknown-command` | <Num>2</Num> | The first argument is not one of the 22 commands or their aliases |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 32 stable commands (or an enabled experimental command) |
 
-Eight codes report success rather than failure: `verified` for a leaf, a project check, a case run,
-or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, `fuzzed`
-for a fuzz report with no crash, `offsets-match` for a hex file whose rulers and branch comments
-agree with its bytes, `lint-clean` for a hex file `zero lint` found no problem in, `format-ok` for
-a hex file already in canonical form, and `formatted` for a hex file `zero fmt` rewrote.
+Success codes include `verified` for a leaf, ELF, contract inference, project check, case run, or
+receipt, `audited` for an exception audit, `valid` for a catalog bundle, contract, or wasm module,
+`packed` for `zero pack`, `traced` for `zero trace`, `profiled` for a profile report, `fuzzed` or
+`fuzz-clean` for a fuzz report with no crash, `offsets-match` for a hex file whose rulers and branch
+comments agree with its bytes, `lint-clean` for a hex file `zero lint` found no problem in,
+`format-ok` for a hex file already in canonical form, and `formatted` for a hex file `zero fmt`
+rewrote.

@@ -5,23 +5,77 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
-import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
+import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
+import { auditProject } from "./audit/audit.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
+import { verifyProject } from "./verify/project-verify.ts";
+import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
-import { verifyCatalogBundle } from "./catalog/verify.ts";
+import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
-import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
-import { verifyElf, type AuthoredRange, type CatalogRange, type ElfVerifyResult } from "./verify/elf.ts";
-import { loadProject, projectPath } from "./project/project.ts";
+import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
+import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
+import type { JumpTableContext } from "./verify/jump-tables.ts";
+import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "./catalog/place.ts";
+import {
+  ENVELOPE_BYTES,
+  ENVELOPE_SHA256,
+  ENVELOPE_VA,
+  MAX_BSS_BYTES,
+  MAX_IMAGE_BYTES,
+  verifyElf,
+  type AuthoredRange,
+  type CatalogRange,
+  type ElfCetPolicy,
+  type ElfLayout,
+  type ElfVerifyResult,
+} from "./verify/elf.ts";
+import {
+  defaultAbiForTarget,
+  isKnownTarget,
+  KNOWN_TARGETS,
+  loadProject,
+  profileForAbi,
+  projectPath,
+} from "./project/project.ts";
+import { catalogPlaceCommand } from "./cli/commands.ts";
+import { readWasmFileBounded } from "./wasm/interp/io.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
+import {
+  DEFAULT_TRACE_MAX_STEPS,
+  DEFAULT_TRACE_STACK_TOP,
+  MAX_TRACE_MAX_STEPS,
+  parseWasmTypedArg,
+  traceWasmModule,
+  type WasmTraceMemoryWrite,
+  type WasmTracePcBreak,
+  type WasmTraceWatchSpec,
+} from "./wasm/trace.ts";
+import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
+import {
+  MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  parseWasmMemorySubRegionsJson,
+  parseWasmMemorySubRegionsSpec,
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+  type WasmCallContext,
+  type WasmCalleeSpec,
+  type WasmMemorySubRegion,
+} from "./wasm/verify-leaf.ts";
+import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.11.0";
-const TARGET: string = "linux-x86_64";
+const VERSION: string = "0.14.1";
+const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
 
@@ -35,14 +89,21 @@ const USAGE: string = [
   "Usage:",
   `  ${NAME} --version [--json]                  evaluator version and target profile`,
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
-  `  ${NAME} verify-leaf --hex "<hex>" [--calls <json>] [--json]  verify one leaf from hex bytes`,
-  `  ${NAME} verify-leaf --file <path>  [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--json]`,
+  `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
+  `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
+  `  ${NAME} trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--timeout-ms N] [--max-memory N] [--json]`,
+  `                                          step and trace a .wasm module on the built-in interpreter`,
   `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
+  `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
+  `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
   `                                          run a program on generated input, report each crash's line`,
   "",
@@ -127,17 +188,227 @@ function callContextOf(path: string, callerVa: number | null): CallContext | nul
   return context.context;
 }
 
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+/** Byte cap for contract files, matching the closed JSON parser's character limit. */
+const MAX_CONTRACT_BYTES: number = MAX_JSON_CHARS;
+
+export type BoundedTextRead =
+  | { ok: true; text: string }
+  | { ok: false; kind: "unreadable"; detail: string }
+  | { ok: false; kind: "too-large"; size: number };
+
+/**
+ * Opens a path without following symlinks or blocking on special files, verifies via `fstat`
+ * that the descriptor refers to a regular file within `maxBytes`, and reads at most
+ * `maxBytes + 1` bytes so a file growing after the size check cannot exceed the cap.
+ */
+export function readRegularTextFileBounded(path: string, maxBytes: number): BoundedTextRead {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, kind: "unreadable", detail: `cannot read ${path}: symbolic link refused` };
+      }
+    } catch {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    let isSym = message.indexOf("ELOOP") >= 0 || message.toLowerCase().indexOf("symbolic link") >= 0;
+    if (isSym === false) {
+      try {
+        isSym = lstatSync(path).isSymbolicLink();
+      } catch {
+        isSym = false;
+      }
+    }
+    if (isSym) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: symbolic link refused` };
+    }
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit = maxBytes + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, kind: "too-large", size: total };
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readContractText(path: string): string | number {
+  const read = readRegularTextFileBounded(path, MAX_CONTRACT_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      return usageError(
+        `contract file ${path} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`,
+      );
+    }
+    return usageError(read.detail);
+  }
+  return read.text;
+}
+
+function contractOf(path: string): RoutineContract | number {
+  const text = readContractText(path);
+  if (typeof text === "number") {
+    return text;
+  }
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
+    return usageError(`invalid JSON in ${path} at offset ${String(parsed.offset)}: ${parsed.message}`);
+  }
+  const validated = validateContract(parsed.value);
+  if (validated.ok === false) {
+    const first = validated.errors[0];
+    const detail = first === undefined ? "invalid contract" : `${first.path}: ${first.message}`;
+    process.stdout.write(
+      JSON.stringify({ ok: false, code: "contract-violation", message: detail }, null, 2) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+  return validated.value;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const contractArg = flagValue(args, "--contract");
+  const rodataHexArg = flagValue(args, "--rodata-hex");
+  const rodataVaArg = flagValue(args, "--rodata-va");
+  const codeVaArg = flagValue(args, "--code-va");
 
   if (hexArg !== null && fileArg !== null) {
     return usageError("pass either --hex or --file, not both");
   }
   if (hexArg === null && fileArg === null) {
     return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  const target = targetArg ?? TARGET;
+  if (isKnownTarget(target) === false) {
+    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
+  }
+
+  if (isWasmTarget(target)) {
+    const abi = profileArg ?? (defaultAbiForTarget(target) ?? "");
+    const checked = validateWasmTargetAndAbi(target, abi);
+    if (checked.ok === false) {
+      return usageError(checked.message);
+    }
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (error) {
+        return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+      }
+    }
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    if (parsed.bytes.length > checked.profile.maxSlotBytes) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "capacity-overflow",
+            target,
+            profile: checked.profile.id,
+            message:
+              `leaf is ${String(parsed.bytes.length)} bytes, past the ${String(checked.profile.maxSlotBytes)}-byte slot ` +
+              `profile ${checked.profile.id} reserves`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: "target-not-implemented",
+          target,
+          profile: checked.profile.id,
+          message: `verifier for target ${target} is not implemented in this build`,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  const arch = archById(target) ?? DEFAULT_ARCH;
+  let profile: LeafProfile = defaultProfileForArch(arch);
+  if (profileArg !== null) {
+    const wasmProfile = wasmProfileById(profileArg);
+    if (wasmProfile !== null) {
+      return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ${target}`);
+    }
+    const resolved = profileByIdForArch(arch, profileArg);
+    if (resolved === null) {
+      for (const otherId of SUPPORTED_ARCHS) {
+        if (otherId === arch.id) continue;
+        const otherArch = archById(otherId);
+        if (otherArch !== null && profileByIdForArch(otherArch, profileArg) !== null) {
+          return usageError(`profile "${profileArg}" belongs to target ${otherId}, not ${target}`);
+        }
+      }
+      const known =
+        arch.id === "linux-aarch64"
+          ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
+      return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
+    }
+    profile = resolved;
   }
 
   let text = hexArg ?? "";
@@ -180,7 +451,43 @@ function verifyCommand(args: readonly string[]): number {
     callCtx = resolved;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx);
+  let contract: RoutineContract | null = null;
+  if (contractArg !== null) {
+    const resolved = contractOf(contractArg);
+    if (typeof resolved === "number") return resolved;
+    contract = resolved;
+  }
+
+  let jumpTableCtx: JumpTableContext | null = null;
+  if (rodataHexArg !== null || rodataVaArg !== null || codeVaArg !== null) {
+    if (rodataHexArg === null || rodataVaArg === null) {
+      return usageError("constant jump-table verification requires both --rodata-hex and --rodata-va");
+    }
+    const roParsed = parseHexInput(rodataHexArg);
+    if (roParsed.ok === false) {
+      return usageError(`invalid --rodata-hex: ${roParsed.error.message}`);
+    }
+    const roVa = parseNonNegativeInt(rodataVaArg);
+    if (roVa === null) {
+      return usageError(`invalid --rodata-va value: ${rodataVaArg}`);
+    }
+    const cVa = codeVaArg !== null ? parseNonNegativeInt(codeVaArg) : (callerVa ?? 0);
+    if (cVa === null) {
+      return usageError(`invalid --code-va value: ${codeVaArg}`);
+    }
+    jumpTableCtx = { codeVa: cVa, roRegions: [{ va: roVa, bytes: roParsed.bytes }] };
+  }
+
+  const result: VerifyResult = verifyLeaf(
+    parsed.bytes,
+    profile,
+    callCtx,
+    contract,
+    parsed.lines,
+    parsed.wordOrder,
+    null,
+    jumpTableCtx,
+  );
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */
@@ -193,6 +500,106 @@ function verifyCommand(args: readonly string[]): number {
   }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function inferContractCommand(args: readonly string[]): number {
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const idArg = flagValue(args, "--id");
+  const overridesArg = flagValue(args, "--overrides");
+  const callsArg = flagValue(args, "--calls");
+  const callerVaArg = flagValue(args, "--caller-va");
+
+  if (hexArg !== null && fileArg !== null) {
+    return usageError("pass either --hex or --file, not both");
+  }
+  if (hexArg === null && fileArg === null) {
+    return usageError("infer-contract needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  const target = targetArg ?? TARGET;
+  if (isKnownTarget(target) === false || isWasmTarget(target)) {
+    return usageError(`infer-contract does not support target "${target}"`);
+  }
+  const arch = archById(target) ?? DEFAULT_ARCH;
+  let profile: LeafProfile = defaultProfileForArch(arch);
+  if (profileArg !== null) {
+    const resolved = profileByIdForArch(arch, profileArg);
+    if (resolved === null) {
+      return usageError(`unknown profile "${profileArg}" for target ${target}`);
+    }
+    profile = resolved;
+  }
+
+  let text = hexArg ?? "";
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, MAX_CONTRACT_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `hex file ${fileArg} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : read.detail,
+      );
+    }
+    text = read.text;
+  }
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        { ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  let callerVa: number | null = null;
+  if (callerVaArg !== null) {
+    callerVa = parseNonNegativeInt(callerVaArg);
+    if (callerVa === null) {
+      return usageError(`invalid --caller-va value: ${callerVaArg}`);
+    }
+  }
+  let callCtx: CallContext | null = null;
+  if (callsArg !== null) {
+    const resolved = callContextOf(callsArg, callerVa);
+    if (typeof resolved === "number") return resolved;
+    callCtx = resolved;
+  }
+
+  let overrides: ContractOverrides | null = null;
+  if (overridesArg !== null) {
+    const ovRead = readRegularTextFileBounded(overridesArg, MAX_CONTRACT_BYTES);
+    if (ovRead.ok === false) {
+      return usageError(
+        ovRead.kind === "too-large"
+          ? `overrides file ${overridesArg} is ${String(ovRead.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : ovRead.detail,
+      );
+    }
+    const ovJson = parseJson(ovRead.text);
+    if (ovJson.ok === false) {
+      return usageError(`invalid JSON in ${overridesArg}: ${ovJson.message}`);
+    }
+    const parsedOv = parseContractOverrides(ovJson.value);
+    if (parsedOv.ok === false) {
+      return usageError(`invalid overrides in ${overridesArg}: ${parsedOv.message}`);
+    }
+    overrides = parsedOv.overrides;
+  }
+
+  const inferred = inferContract(parsed.bytes, {
+    id: idArg ?? undefined,
+    profile,
+    callCtx,
+    overrides,
+  });
+  process.stdout.write(JSON.stringify(inferred, null, 2) + "\n");
+  return inferred.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 /**
@@ -271,25 +678,168 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
  * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
  * ranges, and prints the verifier's own report. It runs nothing.
  */
+
+const ELF_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+
+type ElfFileRead =
+  | { ok: true; bytes: number[] }
+  | { ok: false; kind: "unreadable"; detail: string }
+  | { ok: false; kind: "too-large"; size: number };
+
+/**
+ * Opens an ELF path non-blocking, refuses non-regular files, checks `fstat` size before
+ * allocating, and reads at most `MAX_IMAGE_BYTES + 1` bytes.
+ */
+function readElfFileBounded(path: string): ElfFileRead {
+  let fd = -1;
+  try {
+    fd = openSync(path, ELF_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
+    }
+    if (stat.size > MAX_IMAGE_BYTES) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit = MAX_IMAGE_BYTES + 1;
+    const chunk = Buffer.alloc(65536);
+    const out: number[] = [];
+    while (out.length < limit) {
+      const remaining = limit - out.length;
+      const want = remaining < chunk.length ? remaining : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      for (let i = 0; i < n; i++) {
+        out.push(chunk[i] as number);
+      }
+    }
+    if (out.length > MAX_IMAGE_BYTES) {
+      return { ok: false, kind: "too-large", size: out.length };
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parseNonNegInt(raw: string): number | null {
+  const hex = raw.startsWith("0x") || raw.startsWith("0X");
+  const digits = hex ? raw.slice(2) : raw;
+  if (digits.length === 0) return null;
+  if (hex ? /^[0-9a-fA-F]+$/.test(digits) === false : /^[0-9]+$/.test(digits) === false) {
+    return null;
+  }
+  const value = parseInt(digits, hex ? 16 : 10);
+  if (!Number.isSafeInteger(value) || value < 0) return null;
+  return value;
+}
+
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
+  const layoutArg = flagValue(args, "--layout");
+  const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const cetArg = flagValue(args, "--cet");
+  const btiPacArg = flagValue(args, "--bti-pac");
+  const indirectArg = flagValue(args, "--indirect-targets");
+  const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   if (elfArg === null) {
     return usageError("verify-elf needs --elf <path>");
   }
   if (projectArg === null) {
     return usageError("verify-elf needs --project <dir>");
   }
-
-  const image: number[] = [];
-  try {
-    const bytes = readFileSync(elfArg);
-    for (const byte of bytes) {
-      image.push(byte);
+  let layout: ElfLayout = "envelope";
+  if (layoutArg !== null) {
+    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
     }
-  } catch (error) {
-    return usageError(`cannot read ${elfArg}: ${(error as Error).message}`);
+    layout = layoutArg;
   }
+  let maxBssBytes: number | undefined = undefined;
+  if (maxBssArg !== null) {
+    const parsedBss = parseNonNegInt(maxBssArg);
+    if (parsedBss === null || parsedBss < MAX_IMAGE_BYTES || parsedBss > MAX_BSS_BYTES) {
+      return usageError(
+        `--max-bss-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_BSS_BYTES)}`,
+      );
+    }
+    maxBssBytes = parsedBss;
+  }
+  let cet: ElfCetPolicy = "optional";
+  if (cetArg !== null) {
+    if (cetArg !== "optional" && cetArg !== "required") {
+      return usageError(`unknown --cet "${cetArg}"; expected "optional" or "required"`);
+    }
+    cet = cetArg;
+  }
+  let btiPac: ElfCetPolicy = "optional";
+  if (btiPacArg !== null) {
+    if (btiPacArg !== "optional" && btiPacArg !== "required") {
+      return usageError(`unknown --bti-pac "${btiPacArg}"; expected "optional" or "required"`);
+    }
+    btiPac = btiPacArg;
+  }
+  const indirectTargets: number[] = [];
+  if (indirectArg !== null && indirectArg.trim().length > 0) {
+    const parts = indirectArg.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const token = (parts[i] as string).trim();
+      const parsedVa = parseNonNegInt(token);
+      if (parsedVa === null) {
+        return usageError(`invalid --indirect-targets entry "${token}"`);
+      }
+      indirectTargets.push(parsedVa);
+    }
+  }
+
+  const read = readElfFileBounded(elfArg);
+  if (read.ok === false) {
+    if (read.kind === "unreadable") {
+      return usageError(read.detail);
+    }
+    const refused: ElfVerifyResult = {
+      ok: false,
+      code: "elf-layout",
+      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+      offset: null,
+      bytesHex: null,
+      violatedInvariant: "image bound",
+      elf: {
+        bytes: read.size,
+        sha256: "",
+        type: 0,
+        machine: 0,
+        entry: 0,
+        segments: [],
+        regions: [],
+        envelope: {
+          vaddr: ENVELOPE_VA,
+          file_offset: 0,
+          bytes: ENVELOPE_BYTES.length,
+          sha256: ENVELOPE_SHA256,
+        },
+        hardening: {
+          wx: false,
+          nx_stack: false,
+          guard_gaps: false,
+          cet_ibt: false,
+          cet_shstk: false,
+          entry_endbr64: false,
+        },
+      },
+      syscalls: [],
+    };
+    process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  const image = read.bytes;
 
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -311,9 +861,46 @@ function verifyElfCommand(args: readonly string[]): number {
     return catalog;
   }
 
-  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog });
+  const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
+  const result: ElfVerifyResult = verifyElf(image, {
+    ranges,
+    catalog,
+    layout,
+    arch,
+    maxBssBytes,
+    requireGuardGaps,
+    cet,
+    btiPac,
+    indirectTargets,
+  });
+  if (result.ok === false) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  // The range table records a catalog pin and the catalog pass checks the span. Neither
+  // reads the bundle, so the bytes in the image are checked against the ones the bundle
+  // was audited with here, before the image is reported as verified.
+  const elfProfile = profileForAbi(loaded.project.file.abi, arch);
+  const envFileOffset = layout === "envelope" ? result.elf.envelope.file_offset : null;
+  for (const range of loaded.project.file.ranges) {
+    if (range.catalog === undefined) {
+      continue;
+    }
+    const resolved = resolveBundle(range.catalog);
+    if (resolved.ok === false) {
+      process.stdout.write(JSON.stringify({ ok: false, code: resolved.code, message: resolved.message }, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const problem =
+      placedRangeProblem(image, range, resolved) ??
+      (elfProfile !== null ? envelopeEntryPlacementProblem(envFileOffset, range, resolved, elfProfile) : null);
+    if (problem !== null) {
+      process.stdout.write(JSON.stringify({ ok: false, code: problem.code, message: problem.message }, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-  return result.ok ? EXIT_OK : EXIT_REJECTED;
+  return EXIT_OK;
 }
 
 function catalogCommand(args: readonly string[]): number {
@@ -321,15 +908,66 @@ function catalogCommand(args: readonly string[]): number {
   if (sub === "verify") {
     const rest: readonly string[] = args.slice(1);
     const dirArg = flagValue(rest, "--dir");
-    if (dirArg === null) {
-      return usageError("catalog verify needs --dir <bundle-dir>");
+    const contractArg = flagValue(rest, "--contract");
+    const hexArg = flagValue(rest, "--hex");
+    if (dirArg !== null && (contractArg !== null || hexArg !== null)) {
+      return usageError("pass either --dir, or --contract with --hex");
     }
-    const report = verifyCatalogBundle(dirArg);
+    if (dirArg !== null) {
+      const report = verifyCatalogBundle(dirArg);
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return report.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (contractArg === null || hexArg === null) {
+      return usageError("catalog verify needs --dir <bundle-dir>, or --contract <contract.json> with --hex <hex>");
+    }
+    const contractText = readContractText(contractArg);
+    if (typeof contractText === "number") {
+      return contractText;
+    }
+    const contractJson = parseJson(contractText);
+    if (contractJson.ok === false) {
+      return usageError("invalid JSON in " + contractArg + ": " + contractJson.message);
+    }
+    const contractRes = validateContract(contractJson.value);
+    if (contractRes.ok === false) {
+      const report = {
+        ok: false,
+        code: "contract-violation",
+        message: "contract validation failed",
+        id: null,
+        version: null,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const parsedHex = parseHexInput(hexArg);
+    if (parsedHex.ok === false) {
+      const report = {
+        ok: false,
+        code: "bad-hex",
+        message: parsedHex.error.message,
+        id: contractRes.value.id,
+        version: contractRes.value.version,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const report = verifyContractBytes(contractRes.value, parsedHex.bytes);
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
+  if (sub === "place") {
+    return catalogPlaceCommand(args.slice(1));
+  }
   if (sub !== "validate") {
-    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify)" : `unknown catalog subcommand: ${sub}`);
+    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
   }
   const rest: readonly string[] = args.slice(1);
   const dirArg = flagValue(rest, "--dir");
@@ -345,8 +983,828 @@ function catalogCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function parseHexBytesCompact(text: string): number[] | null {
+  const cleaned = text.replace(/\s+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: number[] = [];
+  for (let i = 0; i < cleaned.length; i += 2) {
+    const pair = cleaned.slice(i, i + 2);
+    if (!/^[0-9a-fA-F]{2}$/.test(pair)) return null;
+    out.push(parseInt(pair, 16));
+  }
+  return out;
+}
+
+function traceWasmCommand(args: readonly string[]): number {
+  let wasmPath = "";
+  let hexInput: string | null = null;
+  let exportName: string | null = null;
+  let sourcePath: string | null = null;
+  let stdinPath: string | null = null;
+  let stdinHex: string | null = null;
+  let maxSteps = DEFAULT_TRACE_MAX_STEPS;
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
+  let stackTop = DEFAULT_TRACE_STACK_TOP;
+  let recordMemoryEvents = true;
+  let memDump: { offset: number; len: number } | null = null;
+  const argValues: WasmValue[] = [];
+  const memoryWrites: WasmTraceMemoryWrite[] = [];
+  const breakOffsets: number[] = [];
+  const breakPcs: WasmTracePcBreak[] = [];
+  const watchpoints: WasmTraceWatchSpec[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i] as string;
+    const takeVal = (): string | null => {
+      if (i + 1 >= args.length) return null;
+      i += 1;
+      return args[i] as string;
+    };
+    if (flag === "--json") {
+      continue;
+    } else if (flag === "--no-memory-events") {
+      recordMemoryEvents = false;
+    } else if (flag === "--wasm") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasm requires a path");
+      wasmPath = v;
+    } else if (flag === "--hex") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --hex requires hex bytes");
+      hexInput = v;
+    } else if (flag === "--invoke") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --invoke requires an export name");
+      exportName = v;
+    } else if (flag === "--arg") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --arg requires type:value");
+      const parsed = parseWasmTypedArg(v);
+      if (parsed === null) return usageError(`trace: invalid --arg "${v}"`);
+      argValues.push(parsed);
+    } else if (flag === "--source") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --source requires a path");
+      sourcePath = v;
+    } else if (flag === "--stdin") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stdin requires a path");
+      stdinPath = v;
+    } else if (flag === "--stdin-hex") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stdin-hex requires hex bytes");
+      stdinHex = v;
+    } else if (flag === "--mem-write") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --mem-write requires offset:hex");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --mem-write "${v}"`);
+      const off = parseNonNegativeInt(v.slice(0, colon));
+      const bytes = parseHexBytesCompact(v.slice(colon + 1));
+      if (off === null || bytes === null) return usageError(`trace: invalid --mem-write "${v}"`);
+      memoryWrites.push({ offset: off, bytes });
+    } else if (flag === "--max-steps") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-steps requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n > MAX_TRACE_MAX_STEPS) {
+        return usageError(`trace: --max-steps must be between 0 and ${String(MAX_TRACE_MAX_STEPS)}`);
+      }
+      maxSteps = n;
+    } else if (flag === "--fuel") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --fuel requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --fuel "${v}"`);
+      fuel = n;
+    } else if (flag === "--timeout-ms") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --timeout-ms requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --timeout-ms "${v}"`);
+      timeoutMs = n;
+    } else if (flag === "--max-memory") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-memory requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --max-memory "${v}"`);
+      maxMemoryBytes = n;
+    } else if (flag === "--max-depth") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-depth requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --max-depth "${v}"`);
+      maxCallDepth = n;
+    } else if (flag === "--stack-top") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stack-top requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --stack-top "${v}"`);
+      stackTop = n;
+    } else if (flag === "--break-offset") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --break-offset requires an offset");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --break-offset "${v}"`);
+      breakOffsets.push(n);
+    } else if (flag === "--break-pc") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --break-pc requires func:pc");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --break-pc "${v}"`);
+      const fn = parseNonNegativeInt(v.slice(0, colon));
+      const pc = parseNonNegativeInt(v.slice(colon + 1));
+      if (fn === null || pc === null) return usageError(`trace: invalid --break-pc "${v}"`);
+      breakPcs.push({ funcIndex: fn, pc });
+    } else if (flag === "--watch") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --watch requires addr:len:r|w|rw");
+      const parts = v.split(":");
+      if (parts.length !== 3) return usageError(`trace: invalid --watch "${v}"`);
+      const addr = parseNonNegativeInt(parts[0] as string);
+      const len = parseNonNegativeInt(parts[1] as string);
+      const mode = parts[2] as string;
+      let kind: WatchKind | null = null;
+      if (mode === "r" || mode === "read") kind = "read";
+      else if (mode === "w" || mode === "write") kind = "write";
+      else if (mode === "rw" || mode === "read-write") kind = "read-write";
+      if (addr === null || len === null || len < 1 || kind === null) {
+        return usageError(`trace: invalid --watch "${v}"`);
+      }
+      watchpoints.push({ addr, len, kind });
+    } else if (flag === "--mem-dump") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --mem-dump requires offset:len");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --mem-dump "${v}"`);
+      const off = parseNonNegativeInt(v.slice(0, colon));
+      const len = parseNonNegativeInt(v.slice(colon + 1));
+      if (off === null || len === null || len < 1) return usageError(`trace: invalid --mem-dump "${v}"`);
+      memDump = { offset: off, len };
+    } else {
+      return usageError(`trace: unknown flag "${flag}"`);
+    }
+  }
+
+  if (wasmPath === "" && hexInput === null) {
+    return usageError("trace needs --wasm <path> or --hex \"<bytes>\"");
+  }
+  if (wasmPath !== "" && hexInput !== null) {
+    return usageError("trace: pass either --wasm or --hex, not both");
+  }
+  if (stdinPath !== null && stdinHex !== null) {
+    return usageError("trace: pass either --stdin or --stdin-hex, not both");
+  }
+
+  let rawBytes: Uint8Array;
+  if (wasmPath !== "") {
+    const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "decode-error",
+              status: "decode-error",
+              detail: `WebAssembly module (${String(read.size)} bytes) exceeds decode byte limit (${String(MAX_DECODE_MODULE_BYTES)} bytes)`,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    rawBytes = read.bytes;
+  } else {
+    const parsed = parseHexInput(hexInput as string);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    rawBytes = new Uint8Array(parsed.bytes);
+  }
+
+  let stdinBytes: number[] | null = null;
+  if (stdinPath !== null) {
+    const read = readWasmFileBounded(stdinPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      return usageError(read.kind === "too-large" ? `${stdinPath} exceeds input cap` : read.detail);
+    }
+    stdinBytes = [];
+    for (let i = 0; i < read.bytes.length; i++) stdinBytes.push(read.bytes[i] as number);
+  } else if (stdinHex !== null) {
+    const parsed = parseHexBytesCompact(stdinHex);
+    if (parsed === null) return usageError("trace: invalid --stdin-hex bytes");
+    stdinBytes = parsed;
+  }
+
+  let sourceMap = null;
+  if (sourcePath !== null) {
+    const srcRead = readRegularTextFileBounded(sourcePath, MAX_CONTRACT_BYTES);
+    if (srcRead.ok === false) {
+      return usageError(srcRead.kind === "too-large" ? `${sourcePath} exceeds size cap` : srcRead.detail);
+    }
+    const mapped = parseHexWithMap(srcRead.text, sourcePath);
+    if (mapped.ok === false) {
+      return usageError(`cannot parse --source ${sourcePath}: ${mapped.error.message}`);
+    }
+    sourceMap = mapped.map;
+  }
+
+  const report = traceWasmModule(rawBytes, {
+    exportName,
+    args: argValues,
+    stdinBytes,
+    memoryWrites,
+    sourceMap,
+    maxSteps,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+    breakOffsets,
+    breakPcs,
+    watchpoints,
+    memDump,
+    recordMemoryEvents,
+    stackTop,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function parseWasmValTypeList(text: string): WasmValType[] | null {
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed === "none") return [];
+  const parts = trimmed.split(",");
+  const out: WasmValType[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = (parts[i] as string).trim();
+    if (p === "i32" || p === "i64" || p === "f32" || p === "f64" || p === "v128" || p === "funcref" || p === "externref") {
+      out.push(p);
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+function parseWasmCallContextFile(path: string): WasmCallContext | number {
+  const read = readRegularTextFileBounded(path, MAX_CONTRACT_BYTES);
+  if (read.ok === false) {
+    return usageError(read.kind === "too-large" ? `${path} exceeds size cap` : read.detail);
+  }
+  const parsed = parseJson(read.text);
+  if (parsed.ok === false) {
+    return usageError(`invalid JSON in ${path} at offset ${String(parsed.offset)}: ${parsed.message}`);
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return usageError(`${path}: expected JSON object`);
+  }
+  const selfIdx = asSafeInt(objGet(root, "self"));
+  if (selfIdx === null || selfIdx < 0) {
+    return usageError(`${path}: expected non-negative integer "self"`);
+  }
+  const rawCallees = asArr(objGet(root, "callees"));
+  if (rawCallees === null) {
+    return usageError(`${path}: expected array "callees"`);
+  }
+  const callees: WasmCalleeSpec[] = [];
+  for (let i = 0; i < rawCallees.length; i++) {
+    const item = asObj(rawCallees[i] ?? null);
+    if (item === null) return usageError(`${path}: callees[${String(i)}] must be an object`);
+    const index = asSafeInt(objGet(item, "index"));
+    if (index === null || index < 0) return usageError(`${path}: callees[${String(i)}].index must be non-negative int`);
+    const rawParams = asArr(objGet(item, "params"));
+    const rawResults = asArr(objGet(item, "results"));
+    const rawCalls = asArr(objGet(item, "calls"));
+    const pureVal = asBool(objGet(item, "pure"));
+    if (rawParams === null || rawResults === null || rawCalls === null || pureVal === null) {
+      return usageError(`${path}: callees[${String(i)}] needs params, results, calls, and boolean pure`);
+    }
+    const params: WasmValType[] = [];
+    for (let j = 0; j < rawParams.length; j++) {
+      const s = asString(rawParams[j] ?? null);
+      if (s === null) return usageError(`${path}: invalid param type`);
+      const vt = parseWasmValTypeList(s);
+      if (vt === null || vt.length !== 1) return usageError(`${path}: invalid param type "${s}"`);
+      params.push(vt[0]!);
+    }
+    const results: WasmValType[] = [];
+    for (let j = 0; j < rawResults.length; j++) {
+      const s = asString(rawResults[j] ?? null);
+      if (s === null) return usageError(`${path}: invalid result type`);
+      const vt = parseWasmValTypeList(s);
+      if (vt === null || vt.length !== 1) return usageError(`${path}: invalid result type "${s}"`);
+      results.push(vt[0]!);
+    }
+    const calls: number[] = [];
+    for (let j = 0; j < rawCalls.length; j++) {
+      const ci = asSafeInt(rawCalls[j] ?? null);
+      if (ci === null || ci < 0) return usageError(`${path}: invalid call target index`);
+      calls.push(ci);
+    }
+    callees.push({ index, params, results, calls, pure: pureVal });
+  }
+  return { selfIndex: selfIdx, callees };
+}
+
+function parseWasmSubRegionsFlags(
+  args: readonly string[],
+): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; status: number } {
+  const inlineArg = flagValue(args, "--memory-subregions");
+  const fileArg = flagValue(args, "--memory-subregions-file");
+  if (inlineArg !== null && fileArg !== null) {
+    return { ok: false, status: usageError("pass only one of --memory-subregions or --memory-subregions-file") };
+  }
+  if (inlineArg !== null) {
+    const parsed = parseWasmMemorySubRegionsSpec(inlineArg);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(parsed.message) };
+    }
+    return { ok: true, regions: parsed.regions };
+  }
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (read.ok === false) {
+      return {
+        ok: false,
+        status: usageError(
+          read.kind === "too-large"
+            ? `${fileArg} exceeds sub-regions file size cap`
+            : `cannot read --memory-subregions-file ${fileArg}: ${read.detail}`,
+        ),
+      };
+    }
+    const parsed = parseWasmMemorySubRegionsJson(read.text);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(`${fileArg}: ${parsed.message}`) };
+    }
+    return { ok: true, regions: parsed.regions };
+  }
+  return { ok: true, regions: undefined };
+}
+
+function verifyWasmLeafCommand(args: readonly string[]): number {
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const wasmArg = flagValue(args, "--wasm");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const funcArg = flagValue(args, "--func");
+  const callsArg = flagValue(args, "--calls");
+  const paramsArg = flagValue(args, "--params");
+  const resultsArg = flagValue(args, "--results");
+  const memPagesArg = flagValue(args, "--memory-pages");
+
+  let sources = 0;
+  if (hexArg !== null) sources += 1;
+  if (fileArg !== null) sources += 1;
+  if (wasmArg !== null) sources += 1;
+  if (sources === 0) {
+    return usageError("verify-wasm-leaf needs --hex \"<bytes>\", --file <path>, or --wasm <path>");
+  }
+  if (sources > 1) {
+    return usageError("pass only one of --hex, --file, or --wasm");
+  }
+
+  const subRegionsRes = parseWasmSubRegionsFlags(args);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const memorySubRegions = subRegionsRes.regions;
+
+  let profile: WasmProfile = WASM32_LEAF_PROFILE;
+  if (targetArg !== null) {
+    const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
+    const checked = validateWasmTargetAndAbi(targetArg, abi);
+    if (checked.ok === false) return usageError(checked.message);
+    profile = checked.profile;
+  } else if (profileArg !== null) {
+    const resolved = wasmProfileById(profileArg);
+    if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
+    profile = resolved;
+  }
+
+  if (wasmArg !== null) {
+    const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "module-too-large",
+              message: `module (${String(read.size)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
+              profile: profile.id,
+              target: profile.target,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const bytes: number[] = [];
+    for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
+    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  let text = hexArg ?? "";
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, WASM_MAX_MODULE_BYTES);
+    if (read.ok === false) {
+      return usageError(read.kind === "too-large" ? `${fileArg} exceeds size cap` : read.detail);
+    }
+    text = read.text;
+  }
+
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: parsed.error.code,
+          message: parsed.error.message,
+          line: parsed.error.line,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  let signature: WasmFuncType = { params: ["i32", "i32"], results: ["i32"] };
+  if (paramsArg !== null || resultsArg !== null) {
+    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : ["i32", "i32"] as WasmValType[];
+    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : ["i32"] as WasmValType[];
+    if (pList === null) return usageError(`invalid --params value: ${paramsArg}`);
+    if (rList === null) return usageError(`invalid --results value: ${resultsArg}`);
+    signature = { params: pList, results: rList };
+  }
+
+  let memoryPages: number = profile.memory.maxPages;
+  if (memPagesArg !== null) {
+    const parsedPages = parseNonNegativeInt(memPagesArg);
+    if (parsedPages === null) return usageError(`invalid --memory-pages value: ${memPagesArg}`);
+    memoryPages = parsedPages;
+  }
+
+  let callContext: WasmCallContext | null = null;
+  if (callsArg !== null) {
+    const cc = parseWasmCallContextFile(callsArg);
+    if (typeof cc === "number") return cc;
+    callContext = cc;
+  }
+
+  const result = verifyWasmLeaf(parsed.bytes, {
+    profile,
+    signature,
+    memoryPages,
+    memorySubRegions,
+    callContext,
+  });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function validateWasmCommand(args: readonly string[]): number {
+  const wasmArg = flagValue(args, "--wasm");
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const requirePadded = args.includes("--require-padded");
+  const noSimd = args.includes("--no-simd");
+
+  let sources = 0;
+  if (wasmArg !== null) sources += 1;
+  if (hexArg !== null) sources += 1;
+  if (fileArg !== null) sources += 1;
+  if (sources === 0) {
+    return usageError("validate-wasm needs --wasm <path>, --hex \"<bytes>\", or --file <path>");
+  }
+  if (sources > 1) {
+    return usageError("pass only one of --wasm, --hex, or --file");
+  }
+
+  let profile: WasmProfile | null = null;
+  if (targetArg !== null) {
+    const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
+    const checked = validateWasmTargetAndAbi(targetArg, abi);
+    if (checked.ok === false) {
+      return usageError(checked.message);
+    }
+    profile = checked.profile;
+  } else if (profileArg !== null) {
+    const resolved = wasmProfileById(profileArg);
+    if (resolved === null) {
+      return usageError(`unknown wasm profile "${profileArg}"`);
+    }
+    profile = resolved;
+  }
+
+  const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  let rawBytes: number[];
+  if (wasmArg !== null) {
+    const read = readWasmFileBounded(wasmArg, maxModuleBytes);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "module-too-large",
+              message: `WebAssembly module (${String(read.size)} bytes) exceeds limit of ${String(maxModuleBytes)} bytes`,
+              section: null,
+              funcIndex: null,
+              offset: 0,
+              bytesHex: null,
+              facts: null,
+              oracle: { used: false, name: null, checked: 0 },
+              disagreements: [],
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    rawBytes = [];
+    for (let i = 0; i < read.bytes.length; i++) {
+      rawBytes.push(read.bytes[i] as number);
+    }
+  } else {
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      const read = readRegularTextFileBounded(fileArg, maxModuleBytes * 8);
+      if (read.ok === false) {
+        return usageError(read.kind === "too-large" ? `${fileArg} exceeds hex input size cap` : read.detail);
+      }
+      text = read.text;
+    }
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    rawBytes = parsed.bytes;
+  }
+
+  const simd = noSimd ? false : (profile !== null ? profile.simd : true);
+  const result = validateWasmModuleBytes(rawBytes, {
+    profile,
+    simd,
+    requirePadded,
+    maxModuleBytes,
+  });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+const MAX_SOURCE_TEXT_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Reads a regular text file up to `maxBytes` via `openSync(REGULAR_READ_FLAGS)` + `fstatSync`
+ * + bounded `readSync`, refusing symlinks, devices, FIFOs, and oversized inputs without TOCTOU.
+ */
+function readBoundedTextFile(
+  path: string,
+  maxBytes: number,
+): { ok: true; text: string } | { ok: false; message: string } {
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, message: path + " must be a regular file" };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, message: path + " exceeds " + String(maxBytes) + "-byte limit" };
+    }
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const n = readSync(fd, buf, total, maxBytes + 1 - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, message: path + " exceeds " + String(maxBytes) + "-byte limit" };
+    }
+    return { ok: true, text: buf.subarray(0, total).toString("utf8") };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Parses per-exception hit counts from a `zero fuzz --project` JSON report. */
+function parseFuzzHitsFile(path: string): Map<string, number> | null {
+  const file = readBoundedTextFile(path, MAX_JSON_CHARS);
+  if (file.ok === false) return null;
+  const parsed = parseJson(file.text);
+  if (parsed.ok === false) return null;
+  const root = asObj(parsed.value);
+  if (root === null) return null;
+  const cov = asObj(objGet(root, "exception_coverage"));
+  if (cov === null) return null;
+  const hitsArr = asArr(objGet(cov, "hits"));
+  if (hitsArr === null) return null;
+  const out = new Map<string, number>();
+  for (let i = 0; i < hitsArr.length; i++) {
+    const item = asObj(hitsArr[i] as JsonValue);
+    if (item === null) continue;
+    const id = asString(objGet(item, "id"));
+    const count = asSafeInt(objGet(item, "hits"));
+    if (id !== null && count !== null && count >= 0) {
+      out.set(id, count);
+    }
+  }
+  return out;
+}
+
+function auditCommand(args: readonly string[]): number {
+  const projectArg = flagValue(args, "--project");
+  const sourceArg = flagValue(args, "--source");
+  const rangeArg = flagValue(args, "--range");
+  const fuzzReportArg = flagValue(args, "--fuzz-report");
+  if (projectArg === null) {
+    return usageError("audit needs --project <dir>");
+  }
+  const loaded = loadProject(projectArg);
+  if (loaded.ok === false) {
+    process.stdout.write(JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  let sourceText: string | null = null;
+  if (sourceArg !== null) {
+    const read = readBoundedTextFile(sourceArg, MAX_SOURCE_TEXT_BYTES);
+    if (read.ok === false) {
+      return usageError("cannot read --source " + sourceArg + ": " + read.message);
+    }
+    sourceText = read.text;
+  }
+  let fuzzHitsById: Map<string, number> | null = null;
+  if (fuzzReportArg !== null) {
+    fuzzHitsById = parseFuzzHitsFile(fuzzReportArg);
+    if (fuzzHitsById === null) {
+      return usageError("cannot parse --fuzz-report " + fuzzReportArg);
+    }
+  }
+  const report = auditProject({
+    project: loaded.project,
+    sourceText,
+    sourceName: sourceArg,
+    sourceRangeId: rangeArg,
+    fuzzHitsById,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function projectVerifyCommand(args: readonly string[]): number {
+  const projectArg = flagValue(args, "--project");
+  const layoutArg = flagValue(args, "--layout");
+  const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const cetArg = flagValue(args, "--cet");
+  const btiPacArg = flagValue(args, "--bti-pac");
+  const indirectArg = flagValue(args, "--indirect-targets");
+  const sourceArg = flagValue(args, "--source");
+  const rangeArg = flagValue(args, "--range");
+  const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
+  const full = args.indexOf("--full") >= 0;
+  if (projectArg === null) {
+    return usageError("verify needs --project <dir>");
+  }
+  let layout: ElfLayout = "envelope";
+  if (layoutArg !== null) {
+    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    layout = layoutArg;
+  }
+  let maxBssBytes: number | undefined = undefined;
+  if (maxBssArg !== null) {
+    const parsedBss = parseNonNegInt(maxBssArg);
+    if (parsedBss === null || parsedBss < MAX_IMAGE_BYTES || parsedBss > MAX_BSS_BYTES) {
+      return usageError(
+        `--max-bss-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_BSS_BYTES)}`,
+      );
+    }
+    maxBssBytes = parsedBss;
+  }
+  let cet: ElfCetPolicy = "optional";
+  if (cetArg !== null) {
+    if (cetArg !== "optional" && cetArg !== "required") {
+      return usageError(`unknown --cet "${cetArg}"; expected "optional" or "required"`);
+    }
+    cet = cetArg;
+  }
+  let btiPac: ElfCetPolicy = "optional";
+  if (btiPacArg !== null) {
+    if (btiPacArg !== "optional" && btiPacArg !== "required") {
+      return usageError(`unknown --bti-pac "${btiPacArg}"; expected "optional" or "required"`);
+    }
+    btiPac = btiPacArg;
+  }
+  const indirectTargets: number[] = [];
+  if (indirectArg !== null && indirectArg.trim().length > 0) {
+    const parts = indirectArg.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const token = (parts[i] as string).trim();
+      const parsedVa = parseNonNegInt(token);
+      if (parsedVa === null) {
+        return usageError(`invalid --indirect-targets entry "${token}"`);
+      }
+      indirectTargets.push(parsedVa);
+    }
+  }
+  let sourceText: string | null = null;
+  if (sourceArg !== null) {
+    const read = readBoundedTextFile(sourceArg, MAX_SOURCE_TEXT_BYTES);
+    if (read.ok === false) {
+      return usageError("cannot read --source " + sourceArg + ": " + read.message);
+    }
+    sourceText = read.text;
+  }
+  const subRegionsRes = parseWasmSubRegionsFlags(args);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const report = verifyProject({
+    projectDir: projectArg,
+    verifierVersion: VERSION,
+    layout,
+    maxBssBytes,
+    requireGuardGaps,
+    cet,
+    btiPac,
+    indirectTargets,
+    memorySubRegions: subRegionsRes.regions,
+    full,
+    sourceText,
+    sourceName: sourceArg,
+    sourceRangeId: rangeArg,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = [
+  "verify",
+  "audit",
+  "verify-leaf",
+  "infer-contract",
+  "verify-wasm-leaf",
+  "verify-elf",
+  "validate-wasm",
+  "run-leaf",
+  "trace-leaf",
+  "trace",
+  "run-elf",
+  "fuzz",
+  "catalog",
+];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -363,12 +1821,36 @@ export function runEvaluator(argv: readonly string[]): number {
     return EXIT_OK;
   }
 
+  if (command === "verify") {
+    return projectVerifyCommand(args.slice(1));
+  }
+
+  if (command === "audit") {
+    return auditCommand(args.slice(1));
+  }
+
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
   }
 
+  if (command === "infer-contract") {
+    return inferContractCommand(args.slice(1));
+  }
+
+  if (command === "verify-wasm-leaf") {
+    return verifyWasmLeafCommand(args.slice(1));
+  }
+
   if (command === "verify-elf") {
     return verifyElfCommand(args.slice(1));
+  }
+
+  if (command === "validate-wasm") {
+    return validateWasmCommand(args.slice(1));
+  }
+
+  if (command === "trace") {
+    return traceWasmCommand(args.slice(1));
   }
 
   if (command === "catalog") {

@@ -49,9 +49,11 @@ resolved.
 
 Before verifying any call instruction, `verifyStructure` checks two whole-graph invariants:
 
-1. **Acyclic call graph (`call-cycle`):** a topological sort (Kahn's algorithm) over
-   `caller_range_id` and every target's `callees` list refuses both direct recursion and mutual
-   recursion. A call that resolves back to the caller's own range is refused at the call site.
+1. **Acyclic call graph (`call-cycle`) or declared bounded recursion:** by default, a topological
+   sort (Kahn's algorithm) over `caller_range_id` and every target's `callees` list refuses both
+   direct and mutual recursion. A routine that declares `recursion: { max_depth: N }` in its
+   contract may recurse directly when `src/verify/recursion.ts` proves a strictly decreasing
+   non-negative argument and bounded total stack use across `max_depth` frames.
 2. **Side-effect capability (`capability-denied`):** every target's `memory.side_effect_class` must
    appear in the caller profile's `allowedSideEffects` (`["pure"]` in `zerolang-leaf-v1`). Calling a
    `mem_write`, `stateful_arena`, or `syscall:*` bundle from `zerolang-leaf-v1` is refused.
@@ -64,8 +66,8 @@ entering `FlowState`, without re-analyzing the callee's machine-code body:
 | Check | What is verified | Refusal code |
 | --- | --- | --- |
 | Target resolution | `targetVa` falls inside a pinned range and at an allowed entry offset | `edge-out-of-range` or `entry-into-interior` |
-| Stack budget | Saved registers, the 8-byte return address, and `abi.stack_bytes` stay within `maxStackBytes` | `stack-imbalance` |
-| Stack alignment | When `abi.stack_align` is `16`, the saved bytes plus the return address leave `rsp` on a 16-byte boundary at the call | `stack-imbalance` |
+| Stack budget | Pushed registers, the local frame, the 8-byte return address, and `abi.stack_bytes` stay within `maxStackBytes` | `stack-imbalance` |
+| Stack alignment | When `abi.stack_align` is `16`, the frame plus the return address leave `rsp` on a 16-byte boundary at the call | `stack-imbalance` |
 | Integer parameters | Entering `int` interval lies within `[param.min, max]`. `profile.max_u64` places no upper limit on a tracked value | `contract-precondition-failed` |
 | Pointer parameters | Entering `ptr` region is in `param.regions`, the access mode fits (the input buffer is read-only), any alignment above `INPUT_BASE_ALIGN` (`1`) is proved, and the span stays inside the buffer and the input length | `contract-precondition-failed` |
 | Disjoint pointer pairs | Every pair in `memory.disjoint_pairs` is proved non-overlapping by its spans | `aliasing-unproven` |
@@ -82,3 +84,25 @@ After all preconditions pass, the verifier applies the callee's postconditions:
 - The loop certifier counts a call as writing the registers the contract clobbers and returns. A
   loop that contains a call stays provable only when the callee does not write the induction
   register.
+
+## Cross-range tail calls
+
+A direct relative `jmp` whose decoded target lies outside the current range is verified as a
+cross-range tail call when a call-target table is supplied. Without a call-target table, any
+out-of-range `jmp` stays `edge-out-of-range`. Conditional jumps (`jcc`) never leave the range.
+
+At a tail call site, the verifier checks all of the following before accepting:
+
+- Target VA resolves to a pinned target range at an allowed entry offset, and adding the edge
+  keeps the inter-range call graph acyclic (`edge-out-of-range`, `entry-into-interior`,
+  `call-cycle`).
+- The caller's stack frame is balanced (`rsp` at entry depth and zero live pushes), every
+  callee-saved register is restored to its entry value, the callee does not clobber any
+  callee-saved register, and `callee.abi.stack_bytes` stays within `maxStackBytes`
+  (`stack-imbalance`).
+- Callee capability class, ISA profile, parameter preconditions, and `disjoint_pairs` hold on the
+  caller's state at the `jmp` (`capability-denied`, `contract-precondition-failed`,
+  `aliasing-unproven`).
+- When the caller is checked against a contract (`--contract` or API), the callee's side-effect
+  class, clobbers, and return postconditions satisfy the caller's contract (`capability-denied`,
+  `preserved-register`, `undeclared-write`, `return-value`, `return-range-violation`).

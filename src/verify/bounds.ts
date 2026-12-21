@@ -5,32 +5,46 @@
  *
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
+  applyTailCallContract,
   checkCallGraphAcyclic,
   resolveCallTarget,
   type CallContext,
   type CallTarget,
 } from "./calls.ts";
-import { buildCfg, type Violation } from "./cfg.ts";
+import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
+  evalWalkInterval,
   findRegionState,
+  frameAccessRange,
+  frameSlotDepth,
   isInt,
   isLength,
   isPtr,
   MAX_TRACKED,
+  ptrBases,
   regionLength,
   regionWritable,
   regIndex,
   type FlowState,
+  type FrameState,
   type PtrVal,
   type RegVal,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
-import { solveFlow } from "./transfer.ts";
-import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  discoverJumpTables,
+  verifyJumpTablesPostFlow,
+  type CertifiedJumpTable,
+  type JumpTableContext,
+} from "./jump-tables.ts";
+import { isReturnInsn, solveFlow } from "./transfer.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
 
@@ -42,11 +56,77 @@ export type LeafFacts = {
   calleeSavedUsed: string[];
   branches: number;
   calls: number;
+  maxRecursionDepth?: number;
+  jumpTables?: number;
+  jumpTableTargets?: number[];
 };
 
-export type StructureOk = { ok: true; facts: LeafFacts };
+export type StructureOk = {
+  ok: true;
+  facts: LeafFacts;
+  states: FlowState[];
+  tailCallOffsets?: ReadonlySet<number>;
+};
 
 export type StructureResult = StructureOk | Violation;
+
+/** A byte span inside one range that an approved exception covers. */
+export type WaiverWindow = {
+  start: number;
+  end: number;
+  exceptionId: string;
+};
+
+/** A memory-access violation an approved exception waived. */
+export type WaivedSite = {
+  offset: number;
+  length: number;
+  code: string;
+  message: string;
+  bytesHex: string;
+  exceptionId: string;
+};
+
+/** Where a waiver sweep has reached, and how much work it may still do. */
+export type WaiverCursor = {
+  index: number;
+  work: number;
+  exhausted: boolean;
+};
+
+/**
+ * The window that covers a whole instruction, or null. Instructions are visited in offset
+ * order and the windows are sorted by start, so the cursor walks the list once. Each window
+ * is passed at most twice, and `work` bounds the whole sweep: a list that would cost more is
+ * refused rather than searched, so a crafted ledger cannot buy unlimited checking.
+ */
+function waiverAt(
+  windows: readonly WaiverWindow[],
+  cursor: WaiverCursor,
+  insn: DecodedInsn,
+): WaiverWindow | null {
+  while (cursor.index < windows.length) {
+    const head = windows[cursor.index] as WaiverWindow;
+    if (head.end > insn.offset) break;
+    cursor.index += 1;
+    cursor.work -= 1;
+    if (cursor.work < 0) {
+      cursor.exhausted = true;
+      return null;
+    }
+  }
+  for (let i = cursor.index; i < windows.length; i++) {
+    const window = windows[i] as WaiverWindow;
+    if (window.start > insn.offset) break;
+    cursor.work -= 1;
+    if (cursor.work < 0) {
+      cursor.exhausted = true;
+      return null;
+    }
+    if (window.end >= insn.offset + insn.length) return window;
+  }
+  return null;
+}
 
 function violation(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -72,73 +152,193 @@ function walkBounds(
   state: FlowState,
   value: PtrVal,
   related: boolean,
+  scale: number = 1,
+  bias: number = 0,
 ): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
   let offLo = value.offLo;
   let offHi = value.offHi;
-  let maxOffMinusLen = value.maxOffMinusLen;
-  if (!related) {
-    return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
-  }
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
   for (const walk of value.walks) {
-    const index = regIndex(walk.reg);
-    if (index < 0) {
+    if (walk.lenScale > 0 && !related) {
+      continue;
+    }
+    const index = walk.reg;
+    if (index < 0 || index >= state.regs.length) {
       continue;
     }
     const counter = state.regs[index] as RegVal;
     if (!isInt(counter)) {
       continue;
     }
-    const lo = state.lenLo + walk.sum - counter.hi;
-    const hi = state.lenHi + walk.sum - counter.lo;
-    if (lo > offLo) {
-      offLo = lo;
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
     }
-    if (hi < offHi) {
-      offHi = hi;
+    if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
     }
-    const rel = walk.sum - counter.lo;
-    if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-      maxOffMinusLen = rel;
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
+    }
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
 }
 
-/** The memory region a RIP-relative operand reads, when the contract pins one. */
-function rodataBounds(state: FlowState): { lenLo: number; lenHi: number } | null {
-  const region = regionLength(state, "rodata");
-  if (region === null) {
+/** The pinned constant segment's address span `[base, end)` after `byteLength` code bytes. */
+function rodataSegment(
+  contract: RoutineContract | null,
+  byteLength: number,
+): { base: number; end: number; bytes: number } | null {
+  if (contract === null || contract.rodata === null || contract.rodata.bytes <= 0) {
     return null;
   }
-  return { lenLo: region.lenLo, lenHi: region.lenHi };
+  const align = contract.rodata.align;
+  const base = Math.ceil(byteLength / align) * align;
+  return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes };
+}
+
+/** A stack operand written the way the source writes it, `[rsp-8]` or `[sp+8]`. */
+function stackOperand(stackReg: string, disp: number): string {
+  return disp >= 0 ? "[" + stackReg + "+" + String(disp) + "]" : "[" + stackReg + "-" + String(-disp) + "]";
+}
+
+/**
+ * Whether an access at `[rsp + disp]` (or `[sp + disp]`) stays in memory the routine owns.
+ * It has to lie inside the live frame below the current stack pointer, or in the red zone
+ * below it. For AArch64 pre-index stack writeback (`stp ..., [sp, #-16]!`), the hardware
+ * updates `sp` before the memory access, so the check runs against that post-update offset.
+ */
+function frameAccessProblem(
+  frame: FrameState,
+  profile: LeafProfile,
+  disp: number,
+  width: number,
+  insn: DecodedInsn,
+  arch: ArchDescriptor,
+): string | null {
+  let effectiveFrame = frame;
+  let effectiveDisp = disp;
+  if (insn.writeback === "pre" && insn.stackDelta !== 0) {
+    const nextOffset = frame.rspOffset - insn.stackDelta;
+    if (nextOffset < 0 || nextOffset > profile.maxFrameBytes) {
+      return (
+        "stack access at " +
+        stackOperand(profile.stackReg, disp) +
+        " leaves the " +
+        String(profile.maxFrameBytes) +
+        "-byte frame bound"
+      );
+    }
+    effectiveFrame = {
+      rspOffset: nextOffset,
+      frameAlloc: nextOffset > frame.frameAlloc ? nextOffset : frame.frameAlloc,
+      pushes: frame.pushes,
+      pushedDepths: frame.pushedDepths,
+      slots: frame.slots,
+    };
+    effectiveDisp = disp - insn.stackDelta;
+  }
+  const range = frameAccessRange(effectiveFrame, effectiveDisp, width);
+  const inFrame = range.lo >= 1 && range.hi <= effectiveFrame.rspOffset;
+  const inRedZone =
+    profile.redZoneBytes > 0 &&
+    range.lo >= effectiveFrame.rspOffset + 1 &&
+    range.hi <= effectiveFrame.rspOffset + profile.redZoneBytes;
+  if (!inFrame && !inRedZone) {
+    if (range.lo <= 0) {
+      return (
+        "stack access at " +
+        stackOperand(profile.stackReg, disp) +
+        " reaches the return address at " +
+        stackOperand(profile.stackReg, effectiveFrame.rspOffset) +
+        " or the caller's frame above it"
+      );
+    }
+    if (range.hi > effectiveFrame.rspOffset + profile.redZoneBytes) {
+      return "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone";
+    }
+    return (
+      "stack access at " +
+      stackOperand(profile.stackReg, disp) +
+      " leaves the " +
+      String(effectiveFrame.frameAlloc) +
+      "-byte frame this routine allocated"
+    );
+  }
+  let depth = frameSlotDepth(range.lo);
+  if (depth < 8) {
+    depth = 8;
+  }
+  // The access meets every slot it touches, including the one that holds its highest
+  // byte: a store that covers the upper half of a slot rewrites the register saved there.
+  const last = frameSlotDepth(range.hi);
+  for (; depth <= last; depth += arch.slotBytes) {
+    const slot = effectiveFrame.slots.get(depth);
+    if (slot !== undefined && slot.kind === "savedReg") {
+      return (
+        "stack access overlaps " +
+        archRegName64(arch, slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
+        String(effectiveFrame.rspOffset - depth) +
+        "] and has not popped"
+      );
+    }
+  }
+  return null;
 }
 
 function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number } | null,
+  arch: ArchDescriptor,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
-      // A RIP-relative operand reads the routine's pinned constant segment. The segment
-      // is read-only and its size is the contract's, so a load is allowed exactly where
-      // it stays inside those bytes.
-      const pinned = rodataBounds(state);
-      if (pinned === null) {
+      // A RIP-relative operand addresses `(insn.offset + insn.length) + disp` and may only
+      // read inside the routine's pinned constant segment `[rodata.base, rodata.end)`.
+      if (rodata === null) {
         return "RIP-relative addressing needs a pinned read-only constant segment, and this routine declares none";
       }
       if (access.kind !== "read") {
         return "the pinned constant segment is read-only";
       }
-      if (access.disp < 0) {
+      const target = insn.offset + insn.length + access.disp;
+      if (target < rodata.base) {
         return "this RIP-relative read addresses bytes before the pinned constant segment";
       }
-      if (access.disp + access.width > pinned.lenLo) {
+      if (target + access.width > rodata.end) {
         return (
           "this RIP-relative read reaches " +
-          String(access.disp + access.width) +
+          String(target + access.width - rodata.base) +
           " bytes into a " +
-          String(pinned.lenLo) +
+          String(rodata.bytes) +
           "-byte constant segment"
         );
       }
@@ -152,126 +352,195 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      if (access.disp < -128) {
-        return "stack access below the 128-byte red zone";
-      }
-      if (access.disp + access.width > 0) {
-        return "stack access reaches the saved registers or the return address at [rsp]";
+      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, insn, arch);
+      if (frameProblem !== null) {
+        return frameProblem;
       }
       continue;
     }
 
-    const baseValue = state.regs[regIndex(access.base)] as RegVal;
+    const baseIdx = archGprIndex(arch, access.base);
+    const baseValue = baseIdx >= 0 ? (state.regs[baseIdx] as RegVal) : ({ tag: "top" } as RegVal);
     if (!isPtr(baseValue)) {
       return "memory access through " + access.base + ", which is not a proven pointer to a declared region";
     }
     if (baseValue.nullable) {
       return "memory access through " + access.base + ", which may be the null pointer";
     }
-    const region = regionLength(state, baseValue.base);
-    if (region === null) {
-      return (
-        "memory access through " +
-        access.base +
-        ', which points into region "' +
-        baseValue.base +
-        '", and no declared span bounds that region'
-      );
-    }
-    if (access.kind !== "read" && !regionWritable(state, baseValue.base)) {
-      return "region " + baseValue.base + " is read-only";
-    }
-    const declared = findRegionState(state, baseValue.base);
-    if (declared !== null && region.related) {
-      // Every span expression that measures this region beyond the length variable's own
-      // must equal the length variable here, or the offset would be checked against a
-      // length the pointer was never declared over.
-      for (let d = 1; d < declared.drivers.length; d++) {
-        const driver = declared.drivers[d] as string;
-        if (driver === state.lengthRegion) {
-          continue;
+    // Check the access against every candidate base this pointer may originate from.
+    // A pointer returned from a multi-parameter region must stay within every candidate's
+    // own permission, length drivers, and bounds, even if a later guard widens one of them.
+    const candidateBases = ptrBases(baseValue);
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const region = regionLength(state, candidateBase, arch);
+      if (region === null) {
+        return (
+          "memory access through " +
+          access.base +
+          ', which points into region "' +
+          candidateBase +
+          '", and no declared span bounds that region'
+        );
+      }
+      if (access.kind !== "read" && !regionWritable(state, candidateBase)) {
+        return "region " + candidateBase + " is read-only";
+      }
+      const declared = findRegionState(state, candidateBase);
+      if (declared !== null && region.related) {
+        // Every span expression that measures this region beyond the length variable's own
+        // must equal the length variable here, or the offset would be checked against a
+        // length the pointer was never declared over.
+        for (let d = 1; d < declared.drivers.length; d++) {
+          const driver = declared.drivers[d] as string;
+          if (driver === state.lengthRegion) {
+            continue;
+          }
+          const index = archGprIndex(arch, driver);
+          const other = index < 0 ? null : (state.regs[index] as RegVal);
+          if (other === null || !isLength(other)) {
+            return (
+              "region " +
+              candidateBase +
+              " is measured by " +
+              driver +
+              ", which is not proven equal to the length variable at this access"
+            );
+          }
         }
-        const index = regIndex(driver);
-        const other = index < 0 ? null : (state.regs[index] as RegVal);
-        if (other === null || !isLength(other)) {
-          return (
-            "region " +
-            baseValue.base +
-            " is measured by " +
-            driver +
-            ', which is not proven equal to the length variable at this access'
-          );
+      } else if (declared !== null && declared.drivers.length > 0) {
+        // A region the access does not tie to the length variable has no span that this
+        // access measures, so any driver left on it refuses the access.
+        const driver = declared.drivers[0] as string;
+        return (
+          "region " +
+          candidateBase +
+          " is measured by " +
+          driver +
+          ", which is not proven equal to the length variable at this access"
+        );
+      }
+
+      const walked = walkBounds(state, baseValue, region.related, region.scale, region.bias);
+      let offLo = walked.offLo + access.disp;
+      let offHi = walked.offHi + access.disp;
+      let offMaxMinusLen =
+        walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
+      if (access.index !== null) {
+        const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+        let indexValue: RegVal;
+        if (zeroIndex) {
+          indexValue = { tag: "int", lo: 0, hi: 0, minMinusLen: null, maxMinusLen: null, align: 1 };
+        } else {
+          const idxReg = archGprIndex(arch, access.index);
+          indexValue = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+        }
+        if (!isInt(indexValue)) {
+          return "indexed access through " + access.index + ", which has no bounded value";
+        }
+        if (access.indexSigned32 === true && indexValue.hi > 0x7fffffff) {
+          return "signed 32-bit indexed access through " + access.index + " may sign-extend negative";
+        }
+        if (
+          access.scale !== 1 &&
+          access.scale !== 2 &&
+          access.scale !== 4 &&
+          access.scale !== 8 &&
+          access.scale !== 16
+        ) {
+          return "unsupported index scale";
+        }
+        if (indexValue.hi * access.scale > MAX_TRACKED) {
+          return "the index times its scale is too large to bound";
+        }
+        offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
+        offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
+        const simpleIndex =
+          region.related &&
+          walked.offLo === 0 &&
+          walked.offHi === 0 &&
+          access.scale === region.scale &&
+          indexValue.maxMinusLen !== null;
+        if (simpleIndex) {
+          const prod = (indexValue.maxMinusLen as number) * access.scale;
+          const rel = prod + access.disp - region.bias;
+          offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
+        } else {
+          offMaxMinusLen = null;
         }
       }
-    }
 
-    const walked = walkBounds(state, baseValue, region.related);
-    let offLo = walked.offLo + access.disp;
-    let offHi = walked.offHi + access.disp;
-    let offMaxMinusLen =
-      walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
-    if (access.index !== null) {
-      const indexValue = state.regs[regIndex(access.index)] as RegVal;
-      if (!isInt(indexValue)) {
-        return "indexed access through " + access.index + ", which has no bounded value";
+      if (offLo > offHi) {
+        return "this access has no offset the analysis can reach, so it cannot be placed inside the region";
       }
-      if (access.scale !== 1 && access.scale !== 2 && access.scale !== 4 && access.scale !== 8) {
-        return "unsupported index scale";
+      if (offLo < 0) {
+        return "this access starts before the region";
       }
-      if (indexValue.hi * access.scale > MAX_TRACKED) {
-        return "the index times its scale is too large to bound";
+      if (offHi + access.width > region.lenHi) {
+        return (
+          "this access can reach " +
+          String(offHi + access.width) +
+          " bytes into a region bounded at " +
+          String(region.lenHi)
+        );
       }
-      offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
-      offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
-      const simpleIndex =
-        region.related &&
-        walked.offLo === 0 &&
-        walked.offHi === 0 &&
-        access.scale === 1 &&
-        indexValue.maxMinusLen !== null;
-      offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
-    }
-
-    if (offLo > offHi) {
-      return "this access has no offset the analysis can reach, so it cannot be placed inside the region";
-    }
-    if (offLo < 0) {
-      return "this access starts before the region";
-    }
-    if (offHi + access.width > region.lenHi) {
-      return (
-        "this access can reach " +
-        String(offHi + access.width) +
-        " bytes into a region bounded at " +
-        String(region.lenHi)
-      );
-    }
-    const guardedByLength = offHi + access.width <= region.lenLo;
-    const guardedByRelative =
-      offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
-    if (!guardedByLength && !guardedByRelative) {
-      return "this access is not proven to stay inside the region's declared span";
+      const guardedByLength = offHi + access.width <= region.lenLo;
+      const guardedByRelative =
+        offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
+      if (!guardedByLength && !guardedByRelative) {
+        return "this access is not proven to stay inside the region's declared span";
+      }
     }
   }
   return null;
 }
 
-export function verifyStructure(
+/** The abstract state before every instruction, with the graph it was solved over. */
+export type StructureFlow = {
+  ok: true;
+  cfg: Cfg;
+  /** One state per instruction, in instruction order. */
+  states: FlowState[];
+  callTargets: Map<number, CallTarget>;
+  /** Tail calls resolved to a callee, by the `jmp` offset that issues them. */
+  tailCallTargets: Map<number, CallTarget>;
+  /** The `jmp` offsets that leave the range, or null when there are none. */
+  tailCallOffsets: ReadonlySet<number> | null;
+  /** The natural loops the certificate covered. */
+  loops: number;
+  maxRecursionDepth: number;
+  recursiveStackBytes: number;
+  recursiveTargetIds: ReadonlySet<string>;
+  jumpTables: CertifiedJumpTable[];
+  certifiedLeaOffsets: ReadonlySet<number>;
+  certifiedLoadOffsets: ReadonlySet<number>;
+};
+
+/**
+ * The proof a routine has to pass before any instruction is checked: the call graph and
+ * its targets, the entry state, the control-flow graph, the abstract interpretation over
+ * it, and the loop certificates. `verifyStructure` continues from here with the per
+ * instruction checks; a reader that only wants the states (`zero lsp` hover) stops here
+ * instead, so both read the same solution.
+ */
+export function structureStates(
   insns: readonly DecodedInsn[],
   byteLength: number,
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
-): StructureResult {
+  jumpTableCtx: JumpTableContext | null = null,
+): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
   }
   if (byteLength > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
     return violation(
       "capacity-overflow",
       null,
       "leaf size",
-      "leaf is " + String(byteLength) + " bytes; the v1 maximum is " + String(profile.maxLeafBytes),
+      "leaf is " + String(byteLength) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
     );
   }
 
@@ -280,8 +549,11 @@ export function verifyStructure(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
-  // Resolve all direct call targets and verify the inter-range call graph is acyclic.
+  // Resolve all direct call targets and cross-range tail calls, and verify the inter-range
+  // call graph is acyclic.
   const callTargets = new Map<number, CallTarget>();
+  const tailCallTargets = new Map<number, CallTarget>();
+  const tailCallOffsets = new Set<number>();
   const callerCallees: string[] = [];
   let firstCallInsn: DecodedInsn | null = null;
   for (const insn of insns) {
@@ -289,7 +561,7 @@ export function verifyStructure(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx);
+      const resolved = resolveCallTarget(insn, callCtx, "call", contract);
       if (resolved.ok === false) {
         return resolved.violation;
       }
@@ -297,10 +569,28 @@ export function verifyStructure(
       if (callerCallees.indexOf(resolved.target.rangeId) < 0) {
         callerCallees.push(resolved.target.rangeId);
       }
+    } else if (
+      insn.opClass === "jmp" &&
+      insn.branchTarget !== null &&
+      (insn.branchTarget < 0 || insn.branchTarget >= byteLength) &&
+      callCtx !== null
+    ) {
+      if (firstCallInsn === null) {
+        firstCallInsn = insn;
+      }
+      const resolved = resolveCallTarget(insn, callCtx, "tail-call", contract);
+      if (resolved.ok === false) {
+        return resolved.violation;
+      }
+      tailCallTargets.set(insn.offset, resolved.target);
+      tailCallOffsets.add(insn.offset);
+      if (callerCallees.indexOf(resolved.target.rangeId) < 0) {
+        callerCallees.push(resolved.target.rangeId);
+      }
     }
   }
   if (callCtx !== null && callerCallees.length > 0) {
-    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn);
+    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn, contract);
     if (cycle !== null) {
       return cycle;
     }
@@ -317,92 +607,325 @@ export function verifyStructure(
       return bound.violation;
     }
     entry = bound.state;
-    const discipline = checkContractRegisters(contract, insns, profile);
+    const discipline = checkContractRegisters(contract, insns, profile, callTargets);
     if (discipline !== null) {
       return discipline;
     }
   }
 
-  const built = buildCfg(insns, indexOf, byteLength);
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return discoveredJt.violation;
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const certifiedLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+  }
+
+  const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
+  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap);
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract);
   if (flow.ok === false) {
     return flow.violation;
   }
   const states = flow.states;
+
+  if (discoveredJt.tables.length > 0) {
+    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, states, arch);
+    if (jtProblem !== null) {
+      return jtProblem;
+    }
+  }
 
   const certified = certifyLoops(insns, cfg, states, profile, callTargets);
   if (certified.ok === false) {
     return certified.violation;
   }
 
+  let maxRecursionDepth = 0;
+  let recursiveStackBytes = 0;
+  let recursiveTargetIds = new Set<string>();
+  if (callCtx !== null && callerCallees.length > 0) {
+    const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
+    if (cycleIds.size > 0) {
+      recursiveTargetIds = cycleIds;
+      const recCheck = verifyBoundedRecursion(
+        insns,
+        cfg,
+        states,
+        callTargets,
+        tailCallTargets,
+        cycleIds,
+        contract,
+        profile,
+        arch,
+        callCtx.callerVa,
+      );
+      if (recCheck.ok === false) {
+        return recCheck.violation;
+      }
+      maxRecursionDepth = recCheck.maxDepth;
+      recursiveStackBytes = recCheck.totalStackBytes;
+    }
+  }
+
+  return {
+    ok: true,
+    cfg,
+    states,
+    callTargets,
+    tailCallTargets,
+    tailCallOffsets: tailSet,
+    loops: certified.loops,
+    maxRecursionDepth,
+    recursiveStackBytes,
+    recursiveTargetIds,
+    jumpTables: discoveredJt.tables,
+    certifiedLeaOffsets,
+    certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
+  };
+}
+
+/**
+ * Verifies exact ARMv8.3-A Pointer Authentication (PAC) sign/authenticate pairing across
+ * every reachable CFG path and join on AArch64 (`0 = unsigned`, `1 = IA`, `2 = IB`).
+ * Fails closed (`pac-mismatch`) on unauthenticated `ret`, wrong key, double-sign, `xpaclri`
+ * stripping of signed `x30`, or conflicting PAC states across control-flow joins.
+ */
+function checkArm64PacPairing(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  reachable: readonly boolean[],
+): StructureResult | null {
+  let hasPac = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "pac" || insn.opName === "retaa" || insn.opName === "retab") {
+      hasPac = true;
+      break;
+    }
+  }
+  if (!hasPac) return null;
+
+  const entryState: number[] = [];
+  for (let i = 0; i < insns.length; i++) entryState.push(-1);
+  const queue: number[] = [0];
+  entryState[0] = 0;
+
+  for (let qHead = 0; qHead < queue.length; qHead++) {
+    const idx = queue[qHead] as number;
+    if (!reachable[idx]) continue;
+    const pacIn = entryState[idx] as number;
+    const insn = insns[idx] as DecodedInsn;
+    let pacOut = pacIn;
+
+    if (insn.opName === "paciasp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "paciasp executed while x30 is already signed");
+      }
+      pacOut = 1;
+    } else if (insn.opName === "pacibsp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "pacibsp executed while x30 is already signed");
+      }
+      pacOut = 2;
+    } else if (insn.opName === "autiasp") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autiasp requires x30 to be signed with paciasp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "autibsp") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autibsp requires x30 to be signed with pacibsp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "xpaclri") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "xpaclri strips PAC without authenticating x30");
+      }
+    } else if (insn.opName === "retaa") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retaa requires x30 to be signed with paciasp");
+      }
+      continue;
+    } else if (insn.opName === "retab") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retab requires x30 to be signed with pacibsp");
+      }
+      continue;
+    } else if (isReturnInsn(insn)) {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "ret executed with unauthenticated PAC-signed x30");
+      }
+      continue;
+    }
+
+    const succs = cfg.succ[idx] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      const succ = succs[s] as number;
+      if (!reachable[succ]) continue;
+      const prev = entryState[succ] as number;
+      if (prev === -1) {
+        entryState[succ] = pacOut;
+        queue.push(succ);
+      } else if (prev !== pacOut) {
+        return violation(
+          "pac-mismatch",
+          insns[succ] as DecodedInsn,
+          "PAC pairing",
+          "control-flow join merges incompatible PAC signing states for x30",
+        );
+      }
+    }
+  }
+  return null;
+}
+
+export function verifyStructure(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
+  /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
+  waivedSites: WaivedSite[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
+): StructureResult {
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx);
+  if (solved.ok === false) {
+    return solved;
+  }
+  const states = solved.states;
+  const callTargets = solved.callTargets;
+  const tailSet = solved.tailCallOffsets;
+  const tailCallTargets = solved.tailCallTargets;
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let maxStackBytes = 0;
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
+  const windows: readonly WaiverWindow[] = waiverWindows ?? [];
+  const cursor: WaiverCursor = {
+    index: 0,
+    work: 4 * (insns.length + windows.length) + 64,
+    exhausted: false,
+  };
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
-    const frameBytes = state.stack.length * 8;
+    const frameBytes = state.frame.frameAlloc;
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
+    const tailTarget = tailCallTargets.get(insn.offset);
     if (insn.opClass === "call") {
       calls += 1;
       const target = callTargets.get(insn.offset);
-      if (target !== undefined) {
-        const callDepth = frameBytes + 8 + target.contract.abi.stack_bytes;
+      if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
+        const callDepth = frameBytes + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
         }
       }
-    } else if (insn.branchTarget !== null) {
+    } else if (tailTarget !== undefined) {
+      calls += 1;
+      const tailRes = applyTailCallContract(state, insn, tailTarget, profile, contract);
+      if (tailRes.ok === false) {
+        return tailRes.violation;
+      }
+      if (!solved.recursiveTargetIds.has(tailTarget.rangeId) && tailTarget.contract.abi.stack_bytes > maxStackBytes) {
+        maxStackBytes = tailTarget.contract.abi.stack_bytes;
+      }
+    } else if (insn.branchTarget !== null || insn.opClass === "jmp_indirect") {
       branches += 1;
     }
     for (const written of insn.writesRegs) {
-      const reg = normalizeReg(written);
+      const reg = archNormalizeReg(arch, written);
       if (profile.calleeSaved.indexOf(reg) >= 0) {
         calleeSavedUsed.add(reg);
       }
     }
-    if (insn.opName === "lea") {
+    const rodata = rodataSegment(contract, byteLength);
+    if (insn.opName === "lea" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
+      let leaProblem: string | null = null;
       for (const access of insn.memAccess) {
         if (access.ripRelative) {
-          const pinned = rodataBounds(state);
-          if (pinned === null || access.disp < 0 || access.disp > pinned.lenLo) {
-            return violation(
-              "illegal-memory-access",
-              insn,
-              "memory access",
-              "this RIP-relative address leaves the pinned read-only constant segment",
-            );
+          const target = insn.offset + insn.length + access.disp;
+          if (rodata === null || target < rodata.base || target > rodata.end) {
+            leaProblem = "this RIP-relative address leaves the pinned read-only constant segment";
+            break;
           }
           continue;
         }
         if (access.base === null) {
-          return violation(
-            "illegal-memory-access",
-            insn,
-            "memory access",
-            "absolute addressing is not part of the leaf contract",
-          );
+          leaProblem = "absolute addressing is not part of the leaf contract";
+          break;
+        }
+      }
+      if (leaProblem !== null) {
+        const window = waiverAt(windows, cursor, insn);
+        if (cursor.exhausted) {
+          return violation("exception-budget-exceeded", insn, "waivers", "the waiver index is past its work budget");
+        }
+        if (window === null) {
+          return violation("illegal-memory-access", insn, "memory access", leaProblem);
+        }
+        if (waivedSites !== null) {
+          waivedSites.push({
+            offset: insn.offset,
+            length: insn.length,
+            code: "illegal-memory-access",
+            message: leaProblem,
+            bytesHex: insn.bytesHex,
+            exceptionId: window.exceptionId,
+          });
         }
       }
     }
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
-      const problem = checkAccess(insn, state, profile);
+    if (
+      insn.memAccess.length > 0 &&
+      insn.opName !== "push" &&
+      insn.opName !== "pop" &&
+      insn.opName !== "lea" &&
+      !solved.certifiedLoadOffsets.has(insn.offset)
+    ) {
+      const problem = checkAccess(insn, state, profile, rodata, arch);
       if (problem !== null) {
-        return violation("illegal-memory-access", insn, "memory access", problem);
+        /* An approved exception waives the violation it covers, at the instruction it was
+         * reviewed at. Every other instruction is still checked in this same pass, so a
+         * later access the exception does not cover is found and fails the range. */
+        const window = waiverAt(windows, cursor, insn);
+        if (cursor.exhausted) {
+          return violation("exception-budget-exceeded", insn, "waivers", "the waiver index is past its work budget");
+        }
+        if (window === null) {
+          return violation("illegal-memory-access", insn, "memory access", problem);
+        }
+        if (waivedSites !== null) {
+          waivedSites.push({
+            offset: insn.offset,
+            length: insn.length,
+            code: "illegal-memory-access",
+            message: problem,
+            bytesHex: insn.bytesHex,
+            exceptionId: window.exceptionId,
+          });
+        }
       }
     }
-    if (contract !== null && insn.opClass === "ret") {
+    if (contract !== null && isReturnInsn(insn)) {
       const returned = checkContractReturns(contract, state, insn, profile);
       if (returned !== null) {
         return returned;
@@ -410,14 +933,41 @@ export function verifyStructure(
     }
   }
 
+  if (arch.id === "linux-aarch64") {
+    const pacErr = checkArm64PacPairing(insns, solved.cfg, states.map((s) => s !== null));
+    if (pacErr !== null) {
+      return pacErr;
+    }
+  }
+
+  if (solved.recursiveStackBytes > maxStackBytes) {
+    maxStackBytes = solved.recursiveStackBytes;
+  }
+
   const facts: LeafFacts = {
     bytes: byteLength,
     instructions: insns.length,
-    loops: certified.loops,
+    loops: solved.loops,
     stackBytes: maxStackBytes,
     calleeSavedUsed: Array.from(calleeSavedUsed).sort(),
     branches,
     calls,
   };
-  return { ok: true, facts };
+  if (solved.maxRecursionDepth > 0) {
+    facts.maxRecursionDepth = solved.maxRecursionDepth;
+  }
+  if (solved.jumpTables.length > 0) {
+    facts.jumpTables = solved.jumpTables.length;
+    const allTargets: number[] = [];
+    for (let t = 0; t < solved.jumpTables.length; t++) {
+      const tbl = solved.jumpTables[t] as CertifiedJumpTable;
+      for (let k = 0; k < tbl.targetOffsets.length; k++) {
+        const off = tbl.targetOffsets[k] as number;
+        if (allTargets.indexOf(off) < 0) allTargets.push(off);
+      }
+    }
+    allTargets.sort((a, b) => a - b);
+    facts.jumpTableTargets = allTargets;
+  }
+  return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }

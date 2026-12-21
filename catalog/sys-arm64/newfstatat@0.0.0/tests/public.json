@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "newfstatat_file",
+      "op": "newfstatat"
+    }
+  ]
+}

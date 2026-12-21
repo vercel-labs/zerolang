@@ -9,7 +9,22 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
+import type { CatalogRange } from "../verify/elf.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
+import { validateSubRegionsStructure, type WasmMemorySubRegion } from "../wasm/verify-leaf.ts";
+
+/** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
+export type CatalogRecord = {
+  id: string;
+  version: string;
+  bundle_digest: string;
+};
 
 export type RangeSpec = {
   range_id: string;
@@ -22,6 +37,13 @@ export type RangeSpec = {
    */
   used_length: number;
   allowed_edges: number[];
+  /**
+   * The catalog bundle placed into this range, when the range holds one. The bytes are the
+   * bundle's and the record only names them: every command resolves the bundle from the
+   * catalog and checks the digest before it reads a contract, so a hand-edited record
+   * cannot loosen what a caller is held to.
+   */
+  catalog?: CatalogRecord;
 };
 
 export type ProjectFile = {
@@ -29,6 +51,18 @@ export type ProjectFile = {
   target: string;
   abi: string;
   ranges: RangeSpec[];
+  /**
+   * The catalog bundles the image carries, as the author wrote them. `verify-elf` reads
+   * and validates this list, and it belongs to the image rather than to the range table:
+   * a command that replaces the table writes this list back unchanged.
+   */
+  catalog_ranges?: CatalogRange[];
+  /**
+   * Optional wasm32 linear-memory sub-regions (`[{ name, base, size, access }]`).
+   * Enforced by `zero verify --project` when target is a `wasm32-*` target; refused on
+   * native ELF targets.
+   */
+  memory_subregions?: WasmMemorySubRegion[];
 };
 
 export type Project = {
@@ -42,6 +76,12 @@ export type Project = {
 export type Problem = { ok: false; code: string; message: string };
 
 export const PROJECT_SCHEMA = "zerolang-project-v1";
+export const DEFAULT_TARGET = "linux-x86_64";
+
+export const KNOWN_TARGETS: readonly string[] = [
+  ...SUPPORTED_ARCHS,
+  ...WASM_TARGETS,
+];
 
 /**
  * The largest image a project may describe. `create` fills an image up to the furthest
@@ -50,11 +90,190 @@ export const PROJECT_SCHEMA = "zerolang-project-v1";
  */
 export const MAX_IMAGE_BYTES = 1048576;
 
+export function isKnownTarget(target: string): boolean {
+  for (let i = 0; i < KNOWN_TARGETS.length; i++) {
+    if (KNOWN_TARGETS[i] === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function defaultAbiForTarget(target: string): string | null {
+  const arch = archById(target);
+  if (arch !== null) {
+    return defaultProfileForArch(arch).abi;
+  }
+  const wasm = wasmTargetById(target);
+  return wasm === null ? null : wasm.defaultAbi;
+}
+
+export function trapByteForTarget(target: string): number {
+  if (isWasmTarget(target)) {
+    return WASM_TRAP_BYTE;
+  }
+  const arch = archById(target);
+  if (arch !== null) {
+    return arch.trapPattern[0] as number;
+  }
+  return LEAF_PROFILE.trapByte;
+}
+
+export type RangeBounds =
+  | { ok: true; maxBytes: number; profileId: string }
+  | { ok: false; code: string; message: string };
+
+/** Resolves the slot capacity bound for a `(target, abi)` pair across native and wasm32 targets. */
+export function rangeBoundsFor(target: string, abi: string): RangeBounds {
+  const arch = archById(target);
+  if (arch !== null) {
+    const profile = profileForAbi(abi, arch);
+    if (profile === null) {
+      return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
+    }
+    return { ok: true, maxBytes: profile.maxLeafBytes, profileId: profile.id };
+  }
+  const wasm = validateWasmTargetAndAbi(target, abi);
+  if (wasm.ok === false) {
+    return { ok: false, code: wasm.code, message: wasm.message };
+  }
+  return { ok: true, maxBytes: wasm.profile.maxSlotBytes, profileId: wasm.profile.id };
+}
+
+/**
+ * The profile a project's ABI names, or null when this build has no profile for it. A
+ * range can only hold what its profile verifies, so the profile decides how large a
+ * range may be: the leaf profile caps a range at its leaf size, and the SIMD profile
+ * allows the larger slots its verifier accepts.
+ */
+export function profileForAbi(abi: string, arch: ArchDescriptor = DEFAULT_ARCH): LeafProfile | null {
+  return profileForAbiForArch(arch, abi);
+}
+
 export function projectPath(dir: string): string {
   return join(dir, "project.json");
 }
 
-export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
+/**
+ * The first pair of ranges that overlap, as a problem, or null. Ranges are disjoint slots
+ * in one image: an overlap would let a write through one range change bytes the other
+ * range's receipt covers, so `create` and `loadProject` both refuse it.
+ *
+ * The table is untrusted input and can hold as many entries as the image has bytes, so the
+ * check sorts by offset and sweeps once. A project file with a hundred thousand entries
+ * costs a sort and one pass, not every pair, before the receipt that describes it is
+ * authenticated.
+ */
+function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
+  const seen = new Set<string>();
+  for (const range of ranges) {
+    if (seen.has(range.range_id)) {
+      return { ok: false, code: "usage", message: `two ranges are named ${range.range_id}` };
+    }
+    seen.add(range.range_id);
+  }
+  if (ranges.length < 2) {
+    return null;
+  }
+  const ordered = ranges.slice().sort((left, right) => left.file_offset - right.file_offset);
+  let furthest = ordered[0] as RangeSpec;
+  for (let i = 1; i < ordered.length; i++) {
+    const next = ordered[i] as RangeSpec;
+    const furthestEnd = furthest.file_offset + furthest.capacity;
+    if (next.file_offset < furthestEnd) {
+      return {
+        ok: false,
+        code: "usage",
+        message:
+          `range ${furthest.range_id} at ${furthest.file_offset}..${furthestEnd} overlaps range ` +
+          `${next.range_id} at ${next.file_offset}..${next.file_offset + next.capacity}`,
+      };
+    }
+    if (next.file_offset + next.capacity > furthestEnd) {
+      furthest = next;
+    }
+  }
+  return null;
+}
+
+/** Maximum byte length of a range identifier. */
+export const MAX_RANGE_ID_LENGTH = 64;
+
+/**
+ * Whether `id` is a safe range identifier: starts with an ASCII letter or digit and holds
+ * only ASCII letters, digits, `.`, `_`, `/`, `@`, or `-` (with no `..`), up to 64
+ * characters. Rejects leading `-`, whitespace, control characters, traversal, and shell
+ * metacharacters.
+ */
+export function isSafeRangeId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id.length <= MAX_RANGE_ID_LENGTH &&
+    /^[A-Za-z0-9][A-Za-z0-9._/@-]*$/.test(id) &&
+    id.indexOf("..") < 0
+  );
+}
+
+/** Whether `path` contains NUL or ASCII control characters (including CR/LF). */
+export function hasUnsafePathChars(path: string): boolean {
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Quotes one CLI argument for the target platform's shell, or returns `null` when the
+ * argument cannot be safely represented as a shell token (control characters on any
+ * platform, or cmd.exe / PowerShell metacharacters and ambiguous escapes on `win32`).
+ * Plain safe tokens stay unquoted.
+ */
+export function shellQuoteArgOrNull(arg: string, platform: string = process.platform): string | null {
+  if (arg.length === 0 || hasUnsafePathChars(arg)) {
+    return null;
+  }
+  if (platform === "win32") {
+    if (/^[A-Za-z0-9_./:\\@+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+      return arg;
+    }
+    if (arg.endsWith("\\") || /[&|<>()^%!"`$;']/.test(arg)) {
+      return null;
+    }
+    return '"' + arg + '"';
+  }
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+    return arg;
+  }
+  return "'" + arg.replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * Quotes one CLI argument for the target platform's shell when it contains whitespace,
+ * shell metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ */
+export function shellQuoteArg(arg: string, platform: string = process.platform): string {
+  const quoted = shellQuoteArgOrNull(arg, platform);
+  if (quoted !== null) {
+    return quoted;
+  }
+  if (platform === "win32") {
+    return '"' + arg.replace(/[\r\n\0"]/g, "") + '"';
+  }
+  return "'" + arg.replace(/'/g, "'\\''") + "'";
+}
+
+export function parseRanges(
+  texts: readonly string[],
+  abi: string,
+  target: string = DEFAULT_TARGET,
+): RangeSpec[] | Problem {
+  const bounds = rangeBoundsFor(target, abi);
+  if (bounds.ok === false) {
+    return { ok: false, code: "usage", message: bounds.message };
+  }
   const ranges: RangeSpec[] = [];
   for (const text of texts) {
     // id:offset:capacity[:edge,edge]
@@ -68,8 +287,19 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
     if (range_id.length === 0 || Number.isInteger(file_offset) === false || Number.isInteger(capacity) === false) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
     }
-    if (file_offset < 0 || capacity <= 0 || capacity > 128) {
-      return { ok: false, code: "capacity-overflow", message: `range ${range_id} has an impossible offset or capacity` };
+    if (!isSafeRangeId(range_id)) {
+      return {
+        ok: false,
+        code: "usage",
+        message: `range id "${range_id}" must start with an ASCII letter or digit and use only letters, digits, ., _, or -`,
+      };
+    }
+    if (file_offset < 0 || capacity <= 0 || capacity > bounds.maxBytes) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `range ${range_id} has an impossible offset or capacity; profile ${bounds.profileId} caps a range at ${bounds.maxBytes} bytes`,
+      };
     }
     if (file_offset + capacity > MAX_IMAGE_BYTES) {
       return {
@@ -92,19 +322,33 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
       }
     }
     edges.sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      if (edges[i] === edges[i - 1]) {
+        return { ok: false, code: "edge-out-of-range", message: `range ${range_id} lists edge ${edges[i]} twice` };
+      }
+    }
     ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
+  }
+  const overlap = rangeOverlap(ranges);
+  if (overlap !== null) {
+    return overlap;
   }
   return ranges;
 }
 
 export function loadProject(dir: string): { ok: true; project: Project } | Problem {
+  if (hasUnsafePathChars(dir)) {
+    return { ok: false, code: "project-invalid", message: "the project path contains control characters" };
+  }
   const file = projectPath(dir);
   if (!existsSync(file)) {
     return { ok: false, code: "project-missing", message: `${dir} does not hold a project` };
   }
+  let projectText = "";
   let parsed: ProjectFile;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8")) as ProjectFile;
+    projectText = readFileSync(file, "utf8");
+    parsed = JSON.parse(projectText) as ProjectFile;
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
@@ -113,6 +357,24 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   }
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
+  }
+  if (typeof parsed.target !== "string" || isKnownTarget(parsed.target) === false) {
+    return { ok: false, code: "project-invalid", message: `the project names no known target: ${String(parsed.target)}` };
+  }
+  // The ranges a project file holds are bounded by the profile the project names, not by a
+  // number written into this build: a range larger than its profile's slot could never
+  // hold a leaf the verifier accepts.
+  const bounds = rangeBoundsFor(parsed.target, parsed.abi);
+  if (bounds.ok === false) {
+    return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+  }
+  // A native target also has to name an ABI its architecture descriptor knows. A wasm
+  // target's ABI is the one its target names, and `rangeBoundsFor` has just checked it.
+  if (isWasmTarget(parsed.target) === false) {
+    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+    if (profileForAbi(parsed.abi, arch) === null) {
+      return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+    }
   }
   if (Array.isArray(parsed.ranges) === false) {
     return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
@@ -124,11 +386,25 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (typeof range.range_id !== "string" || range.range_id.length === 0) {
       return { ok: false, code: "project-invalid", message: "the project has a range with no id" };
     }
+    if (!isSafeRangeId(range.range_id)) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range id "${range.range_id}" uses disallowed characters`,
+      };
+    }
     if (Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable offset` };
     }
     if (Number.isInteger(range.capacity) === false || range.capacity <= 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
+    }
+    if (range.capacity > bounds.maxBytes) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id} has capacity ${range.capacity}, past the ${bounds.maxBytes}-byte slot profile ${bounds.profileId} reserves`,
+      };
     }
     if (range.file_offset + range.capacity > MAX_IMAGE_BYTES) {
       return {
@@ -143,6 +419,98 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (Array.isArray(range.allowed_edges) === false) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
     }
+    if (range.catalog !== undefined) {
+      const record = range.catalog;
+      if (
+        record === null ||
+        typeof record !== "object" ||
+        typeof record.id !== "string" ||
+        record.id.length === 0 ||
+        typeof record.version !== "string" ||
+        record.version.length === 0 ||
+        typeof record.bundle_digest !== "string" ||
+        /^sha256:[0-9a-f]{64}$/.test(record.bundle_digest) === false
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id} has no usable catalog record`,
+        };
+      }
+    }
+    const edges = edgesProblem(range.allowed_edges, range.capacity);
+    if (edges !== null) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id}: ${edges}` };
+    }
+  }
+  const overlap = rangeOverlap(parsed.ranges);
+  if (overlap !== null) {
+    return { ok: false, code: "project-invalid", message: overlap.message };
+  }
+  if (parsed.memory_subregions !== undefined) {
+    if (isWasmTarget(parsed.target) === false) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "memory_subregions is only supported on wasm32 targets",
+      };
+    }
+    const strictDoc = parseJson(projectText);
+    if (strictDoc.ok === false) {
+      return { ok: false, code: "project-invalid", message: strictDoc.message };
+    }
+    const rootObj = asObj(strictDoc.value);
+    const rawArr = rootObj !== null ? asArr(objGet(rootObj, "memory_subregions")) : null;
+    if (rawArr === null || rawArr.length === 0) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "memory_subregions must be a non-empty array of sub-region objects",
+      };
+    }
+    const rawSubs: WasmMemorySubRegion[] = [];
+    for (let i = 0; i < rawArr.length; i++) {
+      const entry = asObj(rawArr[i] ?? null);
+      if (entry === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `memory_subregions[${String(i)}] must be an object`,
+        };
+      }
+      for (let k = 0; k < entry.keys.length; k++) {
+        const key = entry.keys[k] as string;
+        if (key !== "name" && key !== "base" && key !== "size" && key !== "access") {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `memory_subregions[${String(i)}] has unexpected key "${key}"`,
+          };
+        }
+      }
+      const name = asString(objGet(entry, "name"));
+      const base = asSafeInt(objGet(entry, "base"));
+      const size = asSafeInt(objGet(entry, "size"));
+      const access = asString(objGet(entry, "access"));
+      if (
+        name === null ||
+        base === null ||
+        size === null ||
+        (access !== "read" && access !== "read_write")
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `memory_subregions[${String(i)}] requires { name, base, size, access: "read" | "read_write" }`,
+        };
+      }
+      rawSubs.push({ name, base, size, access });
+    }
+    const checkedSubs = validateSubRegionsStructure(rawSubs);
+    if (checkedSubs.ok === false) {
+      return { ok: false, code: "project-invalid", message: checkedSubs.message };
+    }
+    parsed.memory_subregions = checkedSubs.regions;
   }
   let intent = "";
   let tests = "";
@@ -163,6 +531,28 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     return { ok: false, code: "project-invalid", message: `the image is ${app.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
   }
   return { ok: true, project: { dir, file: parsed, intent, tests, app } };
+}
+
+/**
+ * The first problem with a range's allowed edges, or null. The list is read from an
+ * editable file, so it is treated as a plain value: a real array, no longer than the range
+ * has offsets, holding integer offsets inside the range. A comparison that read an
+ * array-like value with a huge length would run for its claimed length.
+ */
+export function edgesProblem(edges: readonly number[], capacity: number): string | null {
+  if (Array.isArray(edges) === false) {
+    return "the allowed edges are not a list";
+  }
+  if (Number.isInteger(capacity) === false || capacity <= 0 || edges.length > capacity) {
+    return "the allowed edges are " + String(edges.length) + " entries for a capacity of " + String(capacity);
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i] as unknown;
+    if (typeof edge !== "number" || Number.isInteger(edge) === false || edge < 0 || edge >= capacity) {
+      return "an allowed edge is not an offset inside the range";
+    }
+  }
+  return null;
 }
 
 export function findRange(project: Project, rangeId: string): RangeSpec | null {

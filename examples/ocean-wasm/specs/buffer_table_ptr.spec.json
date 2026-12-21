@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [],
+  "returns": [
+    { "name": "ptr", "sort": "u32" }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "ptr" },
+      "b": { "op": "lit", "sort": "u32", "v": "4739392" }
+    }
+  ]
+}

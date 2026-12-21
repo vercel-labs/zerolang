@@ -48,5 +48,5 @@ vacated slot to keep the live records contiguous.
 Run the example tests on Linux x86-64 from the repository root:
 
 ```sh
-node --test examples/kv4/kv4.test.ts
+node --test examples/kv4/tests/kv4.test.ts
 ```

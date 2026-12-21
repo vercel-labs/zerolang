@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "img/linear_to_srgb",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:87ea456b4ae3e03a9e963553dd2507689e6de8bfc3c3482b729be545d154b212",
+    "intent.md": "sha256:f04ca34caf8fdcb30d6705e58395a36712e75972c621e9e18c68adec84dc82d9",
+    "tests/public.json": "sha256:7455ecd41ba55171167219a29502e8d636c6087f98bca2e9a4bd219798cc1a29",
+    "x86_64/code.hex": "sha256:7ff61b1556baf8880e0ca2e14fff55b5ec95329909e23bfb54de90fec6c62870",
+    "x86_64/convention.md": "sha256:291e8fb5cbef8c1c7ea1b2e92eebb652f2c1c5d89292313991e17e10e44cc3de",
+    "x86_64/proof-card.md": "sha256:5c9601c0adec1d302de4fcf850568f1b7238b544d87772d990a62f134b4f134f",
+    "x86_64/rodata.hex": "sha256:d14a506611a7aa897285066032579b8baf2ec039ea430f1c8a00b7223be609fc"
+  },
+  "bundle_digest": "sha256:ccbf198a63146926a3ad759e704e5d995379f809b00290faa8e34ec5f23a42e1"
+}

@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { parseFuzzArgs } from "../src/host/cli.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { caseInput, createRng, mutate, nextUint, shrinkInput, type Rng } from "../src/fuzz/inputs.ts";
-import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage } from "./elf-fixture.ts";
+import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage, OPEN_ARGV1_OR_UD2 } from "./elf-fixture.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 /**
@@ -295,6 +297,27 @@ test("a crash names the line, the author comment, and the smallest input that re
   assert.ok(image.length > DATA_OFFSET, "the image carries the data segment");
 });
 
+test("--fuzz-file gives the guest the path its own boundary names, not the host's", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  /* The program opens argv[1] and faults when the open failed, so a case only passes when
+     the guest can read the generated file. `--allow-no-namespaces` permits a run without a
+     root; it does not ask for one, and on a host that still gives a root the guest sees the
+     file only under `/fixture`. Both invocations therefore run the same four cases clean. */
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-guest-file-"));
+  const elf = join(dir, "open-argv1.elf");
+  writeFileSync(elf, elfImage({ codeHex: OPEN_ARGV1_OR_UD2 }));
+  const variants: readonly (readonly string[])[] = [[], ["--allow-no-namespaces"]];
+  for (const variant of variants) {
+    const result = runCli(["fuzz", "--elf", elf, "--fuzz-file", "input.bin", ...variant, "--iterations", "4", "--seed", "4"]);
+    assert.equal(result.status, 0, JSON.stringify(variant) + ": " + result.stdout + result.stderr);
+    const report = JSON.parse(result.stdout.trimEnd()) as Report;
+    assert.equal(report.code, "fuzzed", JSON.stringify(variant));
+    assert.equal(report.crashes, 0, JSON.stringify(variant) + ": " + JSON.stringify(report.faults));
+    assert.deepEqual(report.outcomes, [{ outcome: "exited", cases: 4 }], JSON.stringify(variant));
+  }
+});
+
 test("the same seed prints the same report twice", () => {
   const { elf, hex } = fixtures();
   const args = ["fuzz", "--elf", elf, "--source", hex, "--iterations", "16", "--seed", "21"];
@@ -429,4 +452,89 @@ test("the report names the image and the source path as they were given", () => 
   const report = JSON.parse(result.stdout.trimEnd()) as Report & { file: string; source: string };
   assert.equal(report.file, elf);
   assert.equal(report.source, hex);
+});
+
+test("fuzz refuses non-regular --stdin-seed files and symlinks to special files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-special-"));
+  const image = elfImage({ codeHex: "b8e700000031ff0f05" });
+  const elf = join(dir, "exit0.elf");
+  writeFileSync(elf, image);
+
+  /* A directory is not a regular file. */
+  const dirRes = runCli(["fuzz", "--elf", elf, "--stdin-seed", dir, "--max-input", "64"]);
+  assert.equal(dirRes.status, 2);
+  assert.equal((JSON.parse(dirRes.stderr.trimEnd()) as { error: string }).error, "stdin-unreadable");
+
+  /* A symlink to a character device must be refused without reading it. */
+  if (process.platform !== "win32") {
+    const devLink = join(dir, "zero-link");
+    symlinkSync("/dev/zero", devLink);
+    const linkRes = runCli(["fuzz", "--elf", elf, "--stdin-seed", devLink, "--max-input", "64"]);
+    assert.equal(linkRes.status, 2);
+    assert.equal((JSON.parse(linkRes.stderr.trimEnd()) as { error: string }).error, "stdin-unreadable");
+
+    /* A FIFO must be refused without blocking. */
+    const fifo = join(dir, "seed.fifo");
+    const mkfifo = spawnSync("mkfifo", [fifo]);
+    if (mkfifo.status === 0) {
+      const fifoRes = runCli(["fuzz", "--elf", elf, "--stdin-seed", fifo, "--max-input", "64"]);
+      assert.equal(fifoRes.status, 2);
+      assert.equal((JSON.parse(fifoRes.stderr.trimEnd()) as { error: string }).error, "stdin-unreadable");
+
+      const fifoLink = join(dir, "fifo-link");
+      symlinkSync(fifo, fifoLink);
+      const fifoLinkRes = runCli(["fuzz", "--elf", elf, "--stdin-seed", fifoLink, "--max-input", "64"]);
+      assert.equal(fifoLinkRes.status, 2);
+      assert.equal((JSON.parse(fifoLinkRes.stderr.trimEnd()) as { error: string }).error, "stdin-unreadable");
+    }
+  }
+});
+
+test("fuzz refuses a source whose cumulative ruler gaps exceed the cap without allocating", () => {
+  const { elf, dir } = fixtures();
+  const multiGap = join(dir, "multi-gap.hex");
+  writeFileSync(
+    multiGap,
+    "00000000: 7f\n02800000: 00\n05000000: 00\n",
+  );
+  const res = runCli(["fuzz", "--elf", elf, "--source", multiGap]);
+  assert.equal(res.status, 1);
+  assert.equal((JSON.parse(res.stdout.trimEnd()) as { code: string }).code, "ruler-gap");
+
+  /* A single gap under 64 MiB but larger than the image must still refuse as source-length-mismatch. */
+  const bigGap = join(dir, "big-gap.hex");
+  writeFileSync(bigGap, "00000000: 7f\n02000000: 00\n");
+  const lenRes = runCli(["fuzz", "--elf", elf, "--source", bigGap]);
+  assert.equal(lenRes.status, 1);
+  assert.equal((JSON.parse(lenRes.stdout.trimEnd()) as { code: string }).code, "source-length-mismatch");
+});
+
+test("parseFuzzArgs checks --max-input before reading --stdin-seed and reads at most max+1", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-bounded-"));
+  const image = elfImage({ codeHex: "b8e700000031ff0f05" });
+  const elf = join(dir, "exit0.elf");
+  writeFileSync(elf, image);
+
+  /* Exact boundary: 64 bytes with --max-input 64 is accepted. */
+  const exact = join(dir, "exact.bin");
+  writeFileSync(exact, "a".repeat(64));
+  const okReply = parseFuzzArgs(["fuzz", "--elf", elf, "--stdin-seed", exact, "--max-input", "64"]);
+  assert.equal(okReply.status, 0);
+  assert.equal(okReply.options?.seeds.length, 1);
+  assert.equal(okReply.options?.seeds[0]?.length, 64);
+
+  /* Sparse 128 MiB file with --stdin-seed before --max-input 64 is refused via stat size. */
+  const sparse = join(dir, "sparse.bin");
+  writeFileSync(sparse, "");
+  truncateSync(sparse, 128 * 1024 * 1024);
+  const sparseReply = parseFuzzArgs(["fuzz", "--elf", elf, "--stdin-seed", sparse, "--max-input", "64"]);
+  assert.equal(sparseReply.status, 2);
+  assert.match(sparseReply.detail, /above --max-input 64/);
+
+  /* Zero-stat regular file on Linux (/proc/self/status) stops at max+1 bytes. */
+  if (process.platform === "linux" && existsSync("/proc/self/status")) {
+    const procReply = parseFuzzArgs(["fuzz", "--elf", elf, "--stdin-seed", "/proc/self/status", "--max-input", "64"]);
+    assert.equal(procReply.status, 2);
+    assert.match(procReply.detail, /65 bytes, above --max-input 64/);
+  }
 });

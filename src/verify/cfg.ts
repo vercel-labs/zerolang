@@ -22,7 +22,7 @@
  * termination is certified per back edge: each entry carries that edge's natural loop
  * and the header's full back-edge list in `backs`.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 
 export type Violation = {
   ok: false;
@@ -32,6 +32,8 @@ export type Violation = {
   violatedInvariant: string;
   message: string;
 };
+
+export const MAX_LOOP_BODY_ENTRIES = 262_144;
 
 export type NaturalLoop = {
   header: number;
@@ -126,7 +128,13 @@ function intersect(post: Int32Array, idom: Int32Array, left: number, right: numb
   return a;
 }
 
-export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, number>, byteLength: number): CfgResult {
+export function buildCfg(
+  insns: readonly DecodedInsn[],
+  indexOf: Map<number, number>,
+  byteLength: number,
+  tailCallOffsets: ReadonlySet<number> | null = null,
+  jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
+): CfgResult {
   const n = insns.length;
   if (n === 0) {
     return {
@@ -167,7 +175,9 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
 
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.branchTarget !== null && insn.branchKind !== "call") {
+    const isTailCall =
+      tailCallOffsets !== null && insn.opClass === "jmp" && tailCallOffsets.has(insn.offset);
+    if (insn.branchTarget !== null && insn.branchKind !== "call" && !isTailCall) {
       const target = insn.branchTarget;
       if (target < 0 || target >= byteLength) {
         return {
@@ -193,6 +203,23 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
         };
       }
       addEdge(i, targetIndex);
+    }
+    if (insn.opClass === "jmp_indirect") {
+      const targets = jumpTargets === null ? undefined : jumpTargets.get(i);
+      if (targets === undefined || targets.length === 0) {
+        return {
+          ok: false,
+          violation: bad(
+            "unproven-indirect-jump",
+            insn,
+            "indirect jump",
+            "indirect jump has no certified jump-table targets",
+          ),
+        };
+      }
+      for (let t = 0; t < targets.length; t++) {
+        addEdge(i, targets[t] as number);
+      }
     }
     if (!insn.terminates) {
       if (i + 1 >= n) {
@@ -251,11 +278,21 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
   const endList: number[] = [];
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
-    const branches = insn.branchTarget !== null && insn.branchKind !== "call";
+    const isTailCall =
+      tailCallOffsets !== null && insn.opClass === "jmp" && tailCallOffsets.has(insn.offset);
+    const branches = insn.branchTarget !== null && insn.branchKind !== "call" && !isTailCall;
     if (branches && insn.branchTarget !== null) {
       const targetIndex = indexOf.get(insn.branchTarget);
       if (targetIndex !== undefined) {
         leader[targetIndex] = true;
+      }
+    }
+    if (insn.opClass === "jmp_indirect" && jumpTargets !== null) {
+      const targets = jumpTargets.get(i);
+      if (targets !== undefined) {
+        for (let t = 0; t < targets.length; t++) {
+          leader[targets[t] as number] = true;
+        }
       }
     }
     if ((branches || insn.terminates) && i + 1 < n) {
@@ -496,55 +533,93 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
     };
   }
 
-  // A header's back edges, ascending, so each loop entry can name all of them.
+  // Group back edges by header block so each unique header shares one `backs` list and one
+  // natural-loop `body` array instead of copying both per back edge, and cap total unique
+  // loop-body storage across all headers.
+  const headerOrder: number[] = [];
+  const headerBackBlocks: Map<number, number[]> = new Map<number, number[]>();
   const headerBacks: Map<number, number[]> = new Map<number, number[]>();
   for (let k = 0; k < backFrom.length; k++) {
+    const fromBlock = backFrom[k] as number;
     const headerBlock = backTo[k] as number;
-    const back = endList[backFrom[k] as number] as number;
-    const list = headerBacks.get(headerBlock);
-    if (list === undefined) {
+    const back = endList[fromBlock] as number;
+    const blocks = headerBackBlocks.get(headerBlock);
+    if (blocks === undefined) {
+      headerOrder.push(headerBlock);
+      headerBackBlocks.set(headerBlock, [fromBlock]);
       headerBacks.set(headerBlock, [back]);
     } else {
-      list.push(back);
+      blocks.push(fromBlock);
+      (headerBacks.get(headerBlock) as number[]).push(back);
     }
   }
 
   const loops: NaturalLoop[] = [];
-  for (let k = 0; k < backFrom.length; k++) {
-    const fromBlock = backFrom[k] as number;
-    const headerBlock = backTo[k] as number;
+  const inBodyBlock = new Int32Array(blockCount);
+  let stamp = 0;
+  let totalBodyEntries = 0;
+  for (let h = 0; h < headerOrder.length; h++) {
+    const headerBlock = headerOrder[h] as number;
     const header = startList[headerBlock] as number;
-    const back = endList[fromBlock] as number;
-    const backs = headerBacks.get(headerBlock);
-    const inBody: boolean[] = [];
-    for (let i = 0; i < n; i++) {
-      inBody.push(false);
+    const fromBlocks = headerBackBlocks.get(headerBlock) as number[];
+    const backs = headerBacks.get(headerBlock) as number[];
+    stamp += 1;
+    inBodyBlock[headerBlock] = stamp;
+    const bodyBlocks: number[] = [headerBlock];
+    const work: number[] = [];
+    for (let j = 0; j < fromBlocks.length; j++) {
+      const fb = fromBlocks[j] as number;
+      if ((inBodyBlock[fb] as number) !== stamp) {
+        inBodyBlock[fb] = stamp;
+        bodyBlocks.push(fb);
+        work.push(fb);
+      }
     }
-    const work: number[] = [back];
-    inBody[back] = true;
     while (work.length > 0) {
       const node = work.pop() as number;
-      if (node === header) {
-        continue;
-      }
-      for (const p of pred[node] as number[]) {
-        if (inBody[p] === false) {
-          inBody[p] = true;
+      for (const p of blockPred[node] as number[]) {
+        if ((inBodyBlock[p] as number) !== stamp) {
+          inBodyBlock[p] = stamp;
+          bodyBlocks.push(p);
           work.push(p);
         }
       }
     }
+
+    let bodyCount = 0;
+    for (let j = 0; j < bodyBlocks.length; j++) {
+      const b = bodyBlocks[j] as number;
+      bodyCount += (endList[b] as number) - (startList[b] as number) + 1;
+    }
+    totalBodyEntries += bodyCount;
+    if (totalBodyEntries > MAX_LOOP_BODY_ENTRIES) {
+      return {
+        ok: false,
+        violation: bad(
+          "non-monotone-back-edge",
+          insns[header] as DecodedInsn,
+          "loop body storage",
+          "loop body storage exceeds the " + String(MAX_LOOP_BODY_ENTRIES) + "-entry budget",
+        ),
+      };
+    }
+
+    bodyBlocks.sort((x, y) => x - y);
     const body: number[] = [header];
-    for (let i = 0; i < n; i++) {
-      if (i !== header && inBody[i] === true) {
-        body.push(i);
+    for (let j = 0; j < bodyBlocks.length; j++) {
+      const b = bodyBlocks[j] as number;
+      const firstInsn = startList[b] as number;
+      const lastInsn = endList[b] as number;
+      for (let i = firstInsn; i <= lastInsn; i++) {
+        if (i !== header) {
+          body.push(i);
+        }
       }
     }
-    const names: number[] = [];
-    for (const edge of backs === undefined ? [back] : backs) {
-      names.push(edge);
+
+    for (let j = 0; j < backs.length; j++) {
+      loops.push({ header, back: backs[j] as number, body, backs });
     }
-    loops.push({ header, back, body, backs: names });
   }
   loops.sort((x, y) => x.body.length - y.body.length);
 

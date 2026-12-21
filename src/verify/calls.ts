@@ -24,16 +24,25 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { Violation } from "./cfg.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
+import { checkTailCallContractCompat } from "./contract-check.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
+  clobberBelowRsp,
   copyState,
   flagsMention,
   intVal,
   isInt,
   isPtr,
+  markWritten,
   normalizeState,
+  ptrBases,
   ptrVal,
+  regionBaseAlign,
+  regionLength,
+  regionLogicalId,
+  regionWritable,
   regIndex,
   topVal,
   type FlagFact,
@@ -41,6 +50,7 @@ import {
   type RegVal,
 } from "./domain.ts";
 import { REG64, type LeafProfile } from "./isa-profile.ts";
+import { recursiveCycleParticipants } from "./recursion.ts";
 
 export type CallTarget = {
   rangeId: string;
@@ -73,16 +83,6 @@ type SpanBounds = {
   hi: number;
   maxMinusLen: number | null;
 };
-
-/**
- * The alignment, in bytes, that the input buffer's base address is proven to have.
- *
- * The host maps the buffer at the end of a read-only run (`native/guest-exec.c`), so its
- * base address sits at an arbitrary byte residue within a page. Nothing in the model
- * proves more than byte alignment, and a buffer-relative offset that is a multiple of
- * `align` says nothing about the address itself.
- */
-const INPUT_BASE_ALIGN = 1;
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -206,12 +206,18 @@ export function parseCallContext(raw: JsonValue, callerVaOverride: number | null
   return { ok: true, context: { callerRangeId, callerVa, targets } };
 }
 
-/** Resolves a direct `call rel32` instruction to its pinned target range and contract. */
-export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): CallResolveResult {
+/** Resolves a direct `call rel32` or cross-range tail-call `jmp` instruction to its pinned target range and contract. */
+export function resolveCallTarget(
+  insn: DecodedInsn,
+  ctx: CallContext | null,
+  kind: "call" | "tail-call" = "call",
+  callerContract: RoutineContract | null = null,
+): CallResolveResult {
+  const label = kind === "tail-call" ? "tail call" : "call";
   if (insn.branchTarget === null) {
     return {
       ok: false,
-      violation: bad("edge-out-of-range", insn, "call target", "call instruction has no direct relative target"),
+      violation: bad("edge-out-of-range", insn, `${label} target`, `${label} instruction has no direct relative target`),
     };
   }
   if (ctx === null) {
@@ -221,7 +227,7 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
         "edge-out-of-range",
         insn,
         "call target table",
-        "direct call requires a pinned call-target table; standalone leaves have no callees",
+        `direct ${label} requires a pinned call-target table; standalone leaves have no callees`,
       ),
     };
   }
@@ -241,21 +247,36 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
           violation: bad(
             "entry-into-interior",
             insn,
-            "allowed call entry",
-            `call target VA 0x${targetVa.toString(16)} enters ${target.rangeId} at disallowed offset +${String(offsetInTarget)}`,
+            `allowed ${label} entry`,
+            `${label} target VA 0x${targetVa.toString(16)} enters ${target.rangeId} at disallowed offset +${String(offsetInTarget)}`,
           ),
         };
       }
       if (target.rangeId === ctx.callerRangeId) {
-        return {
-          ok: false,
-          violation: bad(
-            "call-cycle",
-            insn,
-            "acyclic call graph",
-            `direct recursive call to ${target.rangeId} is not allowed`,
-          ),
-        };
+        const callerRec = callerContract?.abi.recursion;
+        const targetRec = target.contract.abi.recursion;
+        if (callerRec === undefined || targetRec === undefined || callerRec.max_depth !== targetRec.max_depth) {
+          return {
+            ok: false,
+            violation: bad(
+              "call-cycle",
+              insn,
+              "acyclic call graph",
+              `direct recursive ${label} to ${target.rangeId} is not allowed without matching abi.recursion`,
+            ),
+          };
+        }
+        if (offsetInTarget !== 0) {
+          return {
+            ok: false,
+            violation: bad(
+              "recursion-unbounded",
+              insn,
+              "bounded recursion entry offset",
+              `direct recursive ${label} to ${target.rangeId} enters at non-zero offset +${String(offsetInTarget)}; bounded recursion requires entry offset 0`,
+            ),
+          };
+        }
       }
       return { ok: true, target };
     }
@@ -266,8 +287,8 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
     violation: bad(
       "edge-out-of-range",
       insn,
-      "pinned call target",
-      `call target VA 0x${targetVa.toString(16)} does not match any pinned range in the profile`,
+      `pinned ${label} target`,
+      `${label} target VA 0x${targetVa.toString(16)} does not match any pinned range in the profile`,
     ),
   };
 }
@@ -280,6 +301,7 @@ export function checkCallGraphAcyclic(
   ctx: CallContext,
   callerEdges: readonly string[],
   firstCallInsn: DecodedInsn | null,
+  callerContract: RoutineContract | null = null,
 ): Violation | null {
   const nodes: string[] = [ctx.callerRangeId];
   const nodeIndex = new Map<string, number>();
@@ -353,11 +375,73 @@ export function checkCallGraphAcyclic(
   }
 
   if (visited !== n) {
+    // Allow cycles ONLY when every cycle participant is part of a bounded recursion group
+    // with matching `abi.recursion.max_depth` and removing that group's internal edges leaves a DAG.
+    const callerRec = callerContract?.abi.recursion;
+    if (callerRec !== undefined) {
+      const cycleNodes = recursiveCycleParticipants(ctx.callerRangeId, callerEdges, ctx.targets);
+      if (cycleNodes.size > 0) {
+        let allDeclared = true;
+        for (const id of cycleNodes) {
+          if (id === ctx.callerRangeId) continue;
+          let matched = false;
+          for (let ti = 0; ti < ctx.targets.length; ti++) {
+            const tgt = ctx.targets[ti] as CallTarget;
+            if (tgt.rangeId === id) {
+              if (tgt.contract.abi.recursion !== undefined && tgt.contract.abi.recursion.max_depth === callerRec.max_depth) {
+                matched = true;
+              }
+              break;
+            }
+          }
+          if (!matched) {
+            allDeclared = false;
+            break;
+          }
+        }
+        if (allDeclared) {
+          // Verify no uncertified cycles remain outside `cycleNodes`.
+          const remIndeg: number[] = [];
+          const remSucc: number[][] = [];
+          for (let i = 0; i < n; i++) {
+            remIndeg.push(0);
+            remSucc.push([]);
+          }
+          for (let u = 0; u < n; u++) {
+            const uId = nodes[u] as string;
+            const outs = succ[u] as number[];
+            for (let k = 0; k < outs.length; k++) {
+              const v = outs[k] as number;
+              const vId = nodes[v] as string;
+              if (cycleNodes.has(uId) && cycleNodes.has(vId)) continue;
+              (remSucc[u] as number[]).push(v);
+              remIndeg[v] = (remIndeg[v] as number) + 1;
+            }
+          }
+          const q2: number[] = [];
+          for (let i = 0; i < n; i++) {
+            if ((remIndeg[i] as number) === 0) q2.push(i);
+          }
+          let v2 = 0;
+          while (q2.length > 0) {
+            const u = q2.pop() as number;
+            v2 += 1;
+            for (const v of remSucc[u] as number[]) {
+              remIndeg[v] = (remIndeg[v] as number) - 1;
+              if ((remIndeg[v] as number) === 0) q2.push(v);
+            }
+          }
+          if (v2 === n) {
+            return null;
+          }
+        }
+      }
+    }
     return bad(
       "call-cycle",
       firstCallInsn,
       "acyclic call graph",
-      "inter-range call graph contains a cycle (direct or mutual recursion is not allowed)",
+      "inter-range call graph contains a cycle (direct or mutual recursion requires bounded abi.recursion)",
     );
   }
   return null;
@@ -365,14 +449,15 @@ export function checkCallGraphAcyclic(
 
 /** GPRs overwritten by calling `contract` (used by loop termination certification). */
 export function callWritesRegs(contract: RoutineContract): string[] {
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
   const out: string[] = [];
   for (const r of contract.abi.clobbers) {
-    if (REG64.indexOf(r) >= 0 && out.indexOf(r) < 0) {
+    if (arch.gpr64.indexOf(r) >= 0 && out.indexOf(r) < 0) {
       out.push(r);
     }
   }
   for (const ret of contract.abi.returns) {
-    if (REG64.indexOf(ret.reg) >= 0 && out.indexOf(ret.reg) < 0) {
+    if (arch.gpr64.indexOf(ret.reg) >= 0 && out.indexOf(ret.reg) < 0) {
       out.push(ret.reg);
     }
   }
@@ -392,8 +477,9 @@ export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null
   if (contract.abi.clobbers.indexOf("flags") >= 0) {
     return null;
   }
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
   for (const reg of callWritesRegs(contract)) {
-    if (flagsMention(flags, reg)) {
+    if (flagsMention(flags, archGprIndex(arch, reg))) {
       return null;
     }
   }
@@ -425,12 +511,12 @@ function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   return UNTRACKABLE_LIMIT;
 }
 
-function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
+function evalSpan(expr: SpanExpr, state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): SpanBounds | null {
   if (expr.op === "const") {
     return { lo: expr.value, hi: expr.value, maxMinusLen: null };
   }
   if (expr.op === "param") {
-    const idx = regIndex(expr.reg);
+    const idx = archGprIndex(arch, expr.reg);
     if (idx < 0) return null;
     const val = state.regs[idx] as RegVal;
     if (!isInt(val) || val.lo < 0) {
@@ -438,8 +524,8 @@ function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
     }
     return { lo: val.lo, hi: val.hi, maxMinusLen: val.maxMinusLen };
   }
-  const a = evalSpan(expr.a, state);
-  const b = evalSpan(expr.b, state);
+  const a = evalSpan(expr.a, state, arch);
+  const b = evalSpan(expr.b, state, arch);
   if (a === null || b === null) {
     return null;
   }
@@ -473,19 +559,89 @@ function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
   return { lo: a.lo * b.lo, hi, maxMinusLen: rel };
 }
 
-/**
- * Applies a callee's verified `contract.json` summary at a direct `call` site:
- * capability gate → stack budget & alignment → param preconditions → disjointness → postconditions.
- */
-export function applyCallContract(
+function paramRegsForBase(callerContract: RoutineContract, base: string): string[] {
+  const hash = base.indexOf("#");
+  if (hash >= 0) {
+    return [base.slice(hash + 1)];
+  }
+  const regs: string[] = [];
+  for (const param of callerContract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    const writable = param.access !== "read";
+    let chosen: string | null = null;
+    for (const id of param.regions) {
+      if (!writable || (id !== "buf" && id !== "rodata")) {
+        chosen = id;
+        break;
+      }
+    }
+    if (chosen === base) {
+      regs.push(param.reg);
+    }
+  }
+  return regs;
+}
+
+function basesDeclaredDisjoint(
+  callerContract: RoutineContract | null,
+  baseA: string,
+  baseB: string,
+): boolean {
+  if (callerContract === null) {
+    return false;
+  }
+  const regsA = paramRegsForBase(callerContract, baseA);
+  const regsB = paramRegsForBase(callerContract, baseB);
+  if (regsA.length === 0 || regsB.length === 0) {
+    return false;
+  }
+  for (const ra of regsA) {
+    for (const rb of regsB) {
+      if (ra === rb) {
+        return false;
+      }
+      let paired = false;
+      for (const pair of callerContract.memory.disjoint_pairs) {
+        if ((pair[0] === ra && pair[1] === rb) || (pair[0] === rb && pair[1] === ra)) {
+          paired = true;
+          break;
+        }
+      }
+      if (!paired) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function applyContractCall(
   state: FlowState,
   insn: DecodedInsn,
   target: CallTarget,
   profile: LeafProfile,
+  isTailCall: boolean,
+  callerContract: RoutineContract | null,
 ): CallTransferResult {
   const contract = target.contract;
+  const label = isTailCall ? "tail call" : "call";
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
-  // 1. Side-effect capability gate
+  if (contract.target !== profile.target) {
+    return {
+      ok: false,
+      violation: bad(
+        "contract-violation",
+        insn,
+        "target architecture",
+        `${label} to ${contract.id}@${contract.version} targets "${contract.target}", not "${profile.target}"`,
+      ),
+    };
+  }
+
+  // 1. Side-effect and ISA capability gate
   if (profile.allowedSideEffects.indexOf(contract.memory.side_effect_class) < 0) {
     return {
       ok: false,
@@ -493,73 +649,110 @@ export function applyCallContract(
         "capability-denied",
         insn,
         "side-effect capability",
-        `call to ${contract.id}@${contract.version} requires "${contract.memory.side_effect_class}", which profile "${profile.id}" denies`,
+        `${label} to ${contract.id}@${contract.version} requires "${contract.memory.side_effect_class}", which profile "${profile.id}" denies`,
       ),
     };
   }
-  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1") {
+  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
     return {
       ok: false,
       violation: bad(
         "capability-denied",
         insn,
         "ISA profile capability",
-        `call to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+      ),
+    };
+  }
+  if (contract.isa_profile === "zerolang-neon-arm64-v1" && profile.id !== "zerolang-neon-arm64-v1") {
+    return {
+      ok: false,
+      violation: bad(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-neon-arm64-v1", which profile "${profile.id}" denies`,
       ),
     };
   }
 
-  // 2. Stack budget and alignment check
-  const callerStackBytes = state.stack.length * 8;
-  const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
-  if (totalStack > profile.maxStackBytes) {
-    return {
-      ok: false,
-      violation: bad(
-        "stack-imbalance",
-        insn,
-        "stack budget",
-        `call to ${contract.id}@${contract.version} requires ${String(totalStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
-      ),
-    };
-  }
-  // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
-  // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
-  // further down than the saved registers alone: a 16-byte pre-call boundary needs an
-  // odd number of pushes.
-  const preCallResidue = (callerStackBytes + 8) % 16;
-  if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
-    return {
-      ok: false,
-      violation: bad(
-        "stack-imbalance",
-        insn,
-        "stack alignment",
-        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
-          `the return address and ${String(callerStackBytes)} bytes of saved registers leave rsp ` +
-          `${String(preCallResidue)} bytes past a 16-byte boundary`,
-      ),
-    };
+  // 2. Stack balance, budget, and alignment check
+  if (isTailCall) {
+    if (state.frame.rspOffset !== 0 || state.frame.pushes !== 0) {
+      const locals = state.frame.rspOffset - state.frame.pushes * 8;
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack balance at tail call",
+          `tail call to ${contract.id}@${contract.version} leaves ${String(state.frame.pushes)} saved register(s) and ${String(locals)} byte(s) of local frame on the stack`,
+        ),
+      };
+    }
+    if (contract.abi.stack_bytes > profile.maxStackBytes) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack budget",
+          `tail call to ${contract.id}@${contract.version} requires ${String(contract.abi.stack_bytes)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
+        ),
+      };
+    }
+  } else {
+    const callerStackBytes = state.frame.frameAlloc;
+    const totalStack = callerStackBytes + arch.callReturnPushBytes + contract.abi.stack_bytes;
+    if (totalStack > profile.maxStackBytes) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack budget",
+          `call to ${contract.id}@${contract.version} requires ${String(totalStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
+        ),
+      };
+    }
+    const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
+    if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack alignment",
+          `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
+            `the return address and ${String(state.frame.rspOffset)} bytes of frame leave ${profile.stackReg} ` +
+            `${String(preCallResidue)} bytes past a 16-byte boundary`,
+        ),
+      };
+    }
   }
 
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
     if (param.kind === "f32" || param.kind === "vec4f") {
-      if (profile.id !== "zerolang-simd-v1") {
+      if (
+        profile.id !== "zerolang-simd-v1" &&
+        profile.id !== "zerolang-module-v1" &&
+        profile.id !== "zerolang-neon-arm64-v1"
+      ) {
         return {
           ok: false,
           violation: bad(
             "capability-denied",
             insn,
             "float parameter ABI",
-            `call to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
+            `${label} to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
           ),
         };
       }
       continue;
     }
-    const idx = regIndex(param.reg);
+    const idx = archGprIndex(arch, param.reg);
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
@@ -569,8 +762,8 @@ export function applyCallContract(
           violation: bad(
             "contract-precondition-failed",
             insn,
-            "call precondition",
-            `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) has no proven integer bound`,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) has no proven integer bound`,
           ),
         };
       }
@@ -581,8 +774,8 @@ export function applyCallContract(
           violation: bad(
             "contract-precondition-failed",
             insn,
-            "call precondition",
-            `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
           ),
         };
       }
@@ -599,87 +792,119 @@ export function applyCallContract(
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) is not a proven pointer`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) is not a proven pointer`,
         ),
       };
     }
-    if ((param.regions as readonly string[]).indexOf(val.base) < 0) {
+    if (val.nullable && !param.nullable) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${val.base}", which is not in allowed regions`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) may be null`,
         ),
       };
     }
-    if (val.base === "buf" && param.access !== "read") {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but input buffer "buf" is read-only`,
-        ),
-      };
-    }
-    if (
-      param.align > 1 &&
-      (param.align > INPUT_BASE_ALIGN || val.offLo !== val.offHi || val.offLo % param.align !== 0)
-    ) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
-            `is not proven ${String(param.align)}-byte aligned: the input buffer's base address ` +
-            `has no proven alignment`,
-        ),
-      };
-    }
-
-    const span = evalSpan(param.span_bytes, state);
+    const span = evalSpan(param.span_bytes, state, arch);
     if (span === null) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: span for pointer ${param.name} (${param.reg}) cannot be bounded`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: span for pointer ${param.name} (${param.reg}) cannot be bounded`,
         ),
       };
     }
-    if (val.offLo < 0 || val.offHi + span.hi > profile.maxInputBytes) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed buffer capacity`,
-        ),
-      };
-    }
-    const guardedByLenLo = val.offHi + span.hi <= state.lenLo;
-    const guardedBySpanRel = val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
-    const guardedByPtrRel =
-      val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
-    if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the input length`,
-        ),
-      };
+    const candidateBases = ptrBases(val);
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const logicalBase = regionLogicalId(candidateBase);
+      if ((param.regions as readonly string[]).indexOf(logicalBase) < 0) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${logicalBase}", which is not in allowed regions`,
+          ),
+        };
+      }
+      if (param.access !== "read" && !regionWritable(state, candidateBase)) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but region "${logicalBase}" is read-only`,
+          ),
+        };
+      }
+      const rawBaseAlign = regionBaseAlign(state, candidateBase);
+      const baseAlign = val.align !== undefined && val.align < rawBaseAlign ? val.align : rawBaseAlign;
+      if (
+        param.align > 1 &&
+        (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
+      ) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
+              `is not proven ${String(param.align)}-byte aligned: region "${logicalBase}" ` +
+              `has proven alignment ${String(baseAlign)}`,
+          ),
+        };
+      }
+
+      const region = regionLength(state, candidateBase, arch);
+      if (region === null) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to region "${logicalBase}" with no declared span`,
+          ),
+        };
+      }
+      if (val.offLo < 0 || val.offHi + span.hi > region.lenHi) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
+          ),
+        };
+      }
+      const unitScale = region.scale === 1 && region.bias === 0;
+      const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
+      const guardedBySpanRel =
+        region.related && unitScale && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
+      const guardedByPtrRel =
+        region.related && unitScale && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
+      if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the region length`,
+          ),
+        };
+      }
     }
     ptrSpans.set(param.reg, span);
   }
@@ -688,8 +913,8 @@ export function applyCallContract(
   for (const pair of contract.memory.disjoint_pairs) {
     const regA = pair[0];
     const regB = pair[1];
-    const valA = state.regs[regIndex(regA)] as RegVal;
-    const valB = state.regs[regIndex(regB)] as RegVal;
+    const valA = state.regs[archGprIndex(arch, regA)] as RegVal;
+    const valB = state.regs[archGprIndex(arch, regB)] as RegVal;
     if (!isPtr(valA) || !isPtr(valB)) {
       return {
         ok: false,
@@ -697,36 +922,59 @@ export function applyCallContract(
           "aliasing-unproven",
           insn,
           "pointer disjointness",
-          `call to ${contract.id}@${contract.version}: cannot prove ${regA} and ${regB} disjoint`,
+          `${label} to ${contract.id}@${contract.version}: cannot prove ${regA} and ${regB} disjoint`,
         ),
       };
     }
-    if (valA.base === valB.base) {
-      const spanA = ptrSpans.get(regA);
-      const spanB = ptrSpans.get(regB);
-      if (spanA === undefined || spanB === undefined) {
-        return {
-          ok: false,
-          violation: bad(
-            "aliasing-unproven",
-            insn,
-            "pointer disjointness",
-            `call to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
-          ),
-        };
-      }
-      const disjoint =
-        valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
-      if (!disjoint) {
-        return {
-          ok: false,
-          violation: bad(
-            "aliasing-unproven",
-            insn,
-            "pointer disjointness",
-            `call to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
-          ),
-        };
+    const basesA = ptrBases(valA);
+    const basesB = ptrBases(valB);
+    for (let ai = 0; ai < basesA.length; ai++) {
+      const baseA = basesA[ai] as string;
+      for (let bi = 0; bi < basesB.length; bi++) {
+        const baseB = basesB[bi] as string;
+        if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
+          continue;
+        }
+        if (baseA !== baseB) {
+          if (!basesDeclaredDisjoint(callerContract, baseA, baseB)) {
+            return {
+              ok: false,
+              violation: bad(
+                "aliasing-unproven",
+                insn,
+                "pointer disjointness",
+                `${label} to ${contract.id}@${contract.version}: ${regA} and ${regB} both point into "${regionLogicalId(baseA)}" and are not proven disjoint`,
+              ),
+            };
+          }
+          continue;
+        }
+        const spanA = ptrSpans.get(regA);
+        const spanB = ptrSpans.get(regB);
+        if (spanA === undefined || spanB === undefined) {
+          return {
+            ok: false,
+            violation: bad(
+              "aliasing-unproven",
+              insn,
+              "pointer disjointness",
+              `${label} to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
+            ),
+          };
+        }
+        const disjoint =
+          valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
+        if (!disjoint) {
+          return {
+            ok: false,
+            violation: bad(
+              "aliasing-unproven",
+              insn,
+              "pointer disjointness",
+              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+            ),
+          };
+        }
       }
     }
   }
@@ -734,17 +982,32 @@ export function applyCallContract(
   // 5. Postcondition state update
   const next = copyState(state);
   next.flags = flagsAfterCall(contract, state.flags);
+  // The call itself writes the return address at [rsp-8] and the callee may use the red
+  // zone under it, so every value a store left below this rsp is gone.
+  clobberBelowRsp(next.frame);
+  if (!isTailCall) {
+    // Link-register calls (`bl` on AArch64) overwrite the link register (`x30`) regardless of
+    // whether the callee contract lists it as a clobber.
+    for (const written of insn.writesRegs) {
+      const idx = archGprIndex(arch, written);
+      if (idx >= 0) {
+        next.regs[idx] = topVal();
+      }
+    }
+  }
   for (const reg of contract.abi.clobbers) {
-    const idx = regIndex(reg);
+    const idx = archGprIndex(arch, reg);
     if (idx >= 0) {
       next.regs[idx] = topVal();
+      markWritten(next, idx);
     }
   }
   for (const ret of contract.abi.returns) {
-    const idx = regIndex(ret.reg);
+    const idx = archGprIndex(arch, ret.reg);
     if (idx < 0) continue;
+    markWritten(next, idx);
     if (ret.kind === "ptr_alias") {
-      next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
+      next.regs[idx] = state.regs[archGprIndex(arch, ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
       // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
       // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
@@ -759,7 +1022,7 @@ export function applyCallContract(
       }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
-        const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;
+        const paramVal = state.regs[archGprIndex(arch, ret.max_param)] as RegVal;
         if (isInt(paramVal)) {
           if (paramVal.hi < hi) {
             hi = paramVal.hi;
@@ -776,21 +1039,83 @@ export function applyCallContract(
       // A pointer return names a region, not an offset: the callee may hand back an
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
-      const span = evalSpan(ret.span_bytes, state);
+      const span = evalSpan(ret.span_bytes, state, arch);
+      // Resolve the returned region against every argument this call passes into that
+      // region. Keep every distinct candidate base on the returned pointer so later memory
+      // accesses, call preconditions, disjointness checks, and return postconditions check
+      // every candidate allocation's own permissions and bounds instead of collapsing them
+      // onto one base.
+      const sources = pointerReturnSources(state, contract, ret.region, arch);
+      let retBase: string | null = null;
+      let retBases: string[] | undefined = undefined;
+      let retRelated = false;
+      let retUnitScale = false;
+      let validBounds = true;
+      let lenHi = Infinity;
+      let maxLenHi = 0;
+      let minBaseAlign = Infinity;
+      if (sources.length === 0) {
+        const own = regionLength(state, ret.region, arch);
+        if (own !== null) {
+          retBase = ret.region;
+          retRelated = own.related;
+          retUnitScale = own.scale === 1 && own.bias === 0;
+          validBounds = own.lenLo <= own.lenHi;
+          lenHi = own.lenHi;
+          maxLenHi = own.lenHi;
+          minBaseAlign = regionBaseAlign(state, ret.region);
+        }
+      } else {
+        const candidateBases: string[] = [];
+        let allRelated = true;
+        let allUnitScale = true;
+        for (const source of sources) {
+          if (source.lenLo > source.lenHi) {
+            validBounds = false;
+          }
+          if (source.lenHi < lenHi) {
+            lenHi = source.lenHi;
+          }
+          if (source.lenHi > maxLenHi) {
+            maxLenHi = source.lenHi;
+          }
+          if (source.baseAlign < minBaseAlign) {
+            minBaseAlign = source.baseAlign;
+          }
+          if (!source.related) {
+            allRelated = false;
+          }
+          if (source.scale !== 1 || source.bias !== 0) {
+            allUnitScale = false;
+          }
+          candidateBases.push(source.base);
+        }
+        retBase = candidateBases[0] as string;
+        retBases = candidateBases.length > 1 ? candidateBases : undefined;
+        retRelated = allRelated;
+        retUnitScale = allUnitScale;
+      }
       if (
-        ret.region === "buf" &&
+        retBase !== null &&
+        validBounds &&
         !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
-        span.lo <= profile.maxInputBytes
+        span.lo <= lenHi
       ) {
-        const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
+        const maxOffMinusLen = retRelated && retUnitScale && span.lo > 0 ? -span.lo : null;
+        // Alignment is only guaranteed across every candidate source: if any candidate
+        // allocation is larger than the guaranteed return span, the callee may return an
+        // arbitrary interior offset (alignment 1). Otherwise take the weakest base alignment.
+        const guaranteedAlign = maxLenHi > span.lo ? 1 : (Number.isFinite(minBaseAlign) ? minBaseAlign : 1);
         next.regs[idx] = ptrVal(
           0,
-          profile.maxInputBytes - span.lo,
+          lenHi - span.lo,
           maxOffMinusLen,
-          ret.region,
+          retBase,
           ret.nullable,
+          retBases,
+          guaranteedAlign,
         );
       } else {
         next.regs[idx] = topVal();
@@ -801,6 +1126,147 @@ export function applyCallContract(
   return {
     ok: true,
     state: normalizeState(next),
-    calleeStackBytes: 8 + contract.abi.stack_bytes,
+    calleeStackBytes: (isTailCall ? 0 : 8) + contract.abi.stack_bytes,
   };
+}
+
+
+/**
+ * The caller regions a pointer return may actually name, resolved through the arguments
+ * this call passes. A contract that returns a pointer into a region does not say which
+ * parameter supplied it, and two parameters of one region share its label while carrying
+ * different permissions, so every pointer parameter admitted to that region is a
+ * candidate and the result may only keep what all of them agree on.
+ */
+function pointerReturnSources(
+  state: FlowState,
+  contract: RoutineContract,
+  label: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] {
+  const out: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] = [];
+  for (const param of contract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    if ((param.regions as readonly string[]).indexOf(label) < 0) {
+      continue;
+    }
+    const idx = archGprIndex(arch, param.reg);
+    if (idx < 0) {
+      continue;
+    }
+    const arg = state.regs[idx] as RegVal;
+    if (!isPtr(arg)) {
+      continue;
+    }
+    const argBases = ptrBases(arg);
+    for (let bi = 0; bi < argBases.length; bi++) {
+      const candidateBase = argBases[bi] as string;
+      const rawAlign = regionBaseAlign(state, candidateBase);
+      const effectiveAlign = arg.align !== undefined && arg.align < rawAlign ? arg.align : rawAlign;
+      let existingMatch: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number } | null = null;
+      for (const existing of out) {
+        if (existing.base === candidateBase) {
+          existingMatch = existing;
+          break;
+        }
+      }
+      if (existingMatch !== null) {
+        if (effectiveAlign < existingMatch.baseAlign) {
+          existingMatch.baseAlign = effectiveAlign;
+        }
+        continue;
+      }
+      const region = regionLength(state, candidateBase, arch);
+      if (region === null) {
+        continue;
+      }
+      out.push({
+        base: candidateBase,
+        lenLo: region.lenLo,
+        lenHi: region.lenHi,
+        related: region.related,
+        scale: region.scale,
+        bias: region.bias,
+        baseAlign: effectiveAlign,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Applies a callee's verified `contract.json` summary at a direct `call` site:
+ * capability gate → stack budget & alignment → param preconditions → disjointness → postconditions.
+ */
+export function applyCallContract(
+  state: FlowState,
+  insn: DecodedInsn,
+  target: CallTarget,
+  profile: LeafProfile,
+  callerContract: RoutineContract | null = null,
+): CallTransferResult {
+  return applyContractCall(state, insn, target, profile, false, callerContract);
+}
+
+/**
+ * Verifies a cross-range tail call (`jmp` to a pinned target range) against the callee's
+ * contract and the caller's own ABI/contract obligations: balanced stack, restored
+ * callee-saved registers, capability gate, callee preconditions, disjointness, callee
+ * preservation of callee-saved registers, and caller contract postconditions.
+ */
+export function applyTailCallContract(
+  state: FlowState,
+  insn: DecodedInsn,
+  target: CallTarget,
+  profile: LeafProfile,
+  callerContract: RoutineContract | null = null,
+): CallTransferResult {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  for (const name of profile.calleeSaved) {
+    const idx = archGprIndex(arch, name);
+    const val = state.regs[idx] as RegVal;
+    if (val.tag !== "saved" || val.origReg !== idx) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "callee-saved registers",
+          `${name} is not restored to its entry value at this tail call`,
+        ),
+      };
+    }
+  }
+
+  const called = applyContractCall(state, insn, target, profile, true, callerContract);
+  if (called.ok === false) {
+    return called;
+  }
+
+  for (const name of profile.calleeSaved) {
+    const idx = archGprIndex(arch, name);
+    const val = called.state.regs[idx] as RegVal;
+    if (val.tag !== "saved" || val.origReg !== idx) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "callee-saved registers",
+          `tail call to ${target.contract.id}@${target.contract.version} clobbers callee-saved register ${name}`,
+        ),
+      };
+    }
+  }
+
+  if (callerContract !== null) {
+    const compat = checkTailCallContractCompat(callerContract, target.contract, called.state, insn, profile);
+    if (compat !== null) {
+      return { ok: false, violation: compat };
+    }
+  }
+
+  return called;
 }

@@ -5,10 +5,11 @@
  * every segment. It never shells out to `readelf`, never trusts a section name, and never
  * repairs what it reads. The policy it enforces is `docs/artifact-contract.md` §2:
  *
- *   - ELF64 little-endian x86_64, `ET_EXEC` with no interpreter and no dynamic section;
+ *   - ELF64 little-endian x86_64, `ET_EXEC` or static PIE `ET_DYN`, with no interpreter,
+ *     no dynamic section, and no relocations;
  *   - every `PT_LOAD` segment strictly `W^X`, readable, and page-aligned;
  *   - a non-executable `PT_GNU_STACK`;
- *   - `e_entry` at the pinned startup envelope, whose bytes are pinned by SHA-256;
+ *   - `e_entry` at the pinned startup envelope, whose bytes are hashed and checked by SHA-256;
  *   - every executable byte covered by the envelope, an authored range, a catalog range,
  *     or `0xCC` padding, with no inline data in an executable segment;
  *   - a raw `syscall` only in the envelope or an audited catalog syscall primitive.
@@ -21,22 +22,42 @@
  */
 import { createHash } from "node:crypto";
 
-import { toHex } from "./bytes.ts";
-import { decodeLeaf } from "./decode-x64.ts";
 import {
+  AARCH64_ARCH,
+  DEFAULT_ARCH,
+  X86_64_ARCH,
+  firstNonTrapOffset,
+  trapByteAt,
+  type ArchDescriptor,
+} from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import { toHex } from "./bytes.ts";
+import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
+import {
+  ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
   type ImageSpanKind,
+  type SyscallPolicyEvaluator,
   type SyscallPolicyResult,
   type SyscallSite,
   type SyscallSpan,
 } from "./syscalls.ts";
 
-export const IMAGE_BASE: number = 0x400000;
-export const PAGE_BYTES: number = 0x1000;
+export {
+  ENVELOPE_PROVED_SYSCALLS,
+  type SyscallPolicyEvaluator,
+  type SyscallPolicyResult,
+  type SyscallSite,
+  type SyscallSpan,
+};
+
+export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
+export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
+export const MAX_BSS_BYTES: number = 256 * 1024 * 1024;
 
 /** Every image is entered here, at the first byte of the pinned envelope. */
-export const ENVELOPE_VA: number = 0x401000;
+export const ENVELOPE_VA: number = X86_64_ARCH.envelopeVa;
 
 /**
  * The v1 startup envelope, hand-authored machine code.
@@ -46,25 +67,48 @@ export const ENVELOPE_VA: number = 0x401000;
  * a newline, and exits through `exit_group(0)`. The digits are written downward from
  * `0x403800`, inside the read-write segment.
  */
-export const ENVELOPE_HEX: string =
+export const ENVELOPE_HEX: string = X86_64_ARCH.envelopeHex;
+
+export const ENVELOPE_SHA256: string = X86_64_ARCH.envelopeSha256;
+
+/** Where the envelope calls the leaf. The envelope's `call rel32` is pinned to it. */
+export const LEAF_VA: number = X86_64_ARCH.leafVa;
+
+/** Image-relative entry address of the pinned static PIE (`ET_DYN`) startup envelope. */
+export const PIE_ENVELOPE_VA: number = 0x1000;
+
+/** Image-relative address where the static PIE envelope calls `leaf_main`. */
+export const PIE_LEAF_VA: number = 0x1100;
+
+/**
+ * The v1 static PIE startup envelope, hand-authored position-independent machine code.
+ *
+ * Every buffer address is RIP-relative (`lea reg, [rip + disp32]`) and the leaf call is
+ * relative (`call rel32`), so the image runs at any load base chosen by the kernel without
+ * relocations. It reads up to 4096 bytes from stdin into `envelope + 0x1000` (`0x2000`),
+ * calls the leaf at `envelope + 0x100` (`0x1100`) with `rdi` = buffer and `rsi` = byte count,
+ * formats `rax` as a signed decimal downward from `envelope + 0x2800` (`0x3800`), writes it
+ * to stdout, and exits through `exit_group(0)`.
+ */
+export const PIE_ENVELOPE_HEX: string =
   "31c0" +
   "31ff" +
-  "be00204000" +
+  "488d35f50f0000" +
   "ba00100000" +
   "0f05" +
   "4889c6" +
   "4885c0" +
   "7902" +
   "31f6" +
-  "bf00204000" +
-  "e8dc000000" +
+  "488d3ddd0f0000" +
+  "e8d8000000" +
   "4889c3" +
   "4531c0" +
   "4885db" +
   "7909" +
   "48f7db" +
   "41b801000000" +
-  "bf00384000" +
+  "488d3dbd270000" +
   "c6070a" +
   "4989fa" +
   "41b90a000000" +
@@ -92,11 +136,92 @@ export const ENVELOPE_HEX: string =
   "b8e7000000" +
   "0f05";
 
-export const ENVELOPE_SHA256: string =
-  "sha256:8079c1c657fa297ce90e63450788216043a2fa1dbe750676be94118099599355";
+export const PIE_ENVELOPE_SHA256: string =
+  "sha256:01c35801f39129af106085f2ad2340621e7f78ba070e221ddf9e021ac34d018e";
 
-/** Where the envelope calls the leaf. The envelope's `call rel32` is pinned to it. */
-export const LEAF_VA: number = 0x401100;
+/** Image-relative entry address of the CET-hardened static PIE (`ET_DYN`) startup envelope. */
+export const PIE_CET_ENVELOPE_VA: number = 0x2000;
+
+/** Image-relative address where the CET-hardened static PIE envelope calls `leaf_main`. */
+export const PIE_CET_LEAF_VA: number = 0x2100;
+
+/**
+ * The CET-hardened v1 static PIE startup envelope (151 bytes): begins with `endbr64`
+ * (`f3 0f 1e fa`), sits at vaddr `0x2000` (after a 4 KiB guard gap above the header page),
+ * reads stdin into `envelope + 0x2000` (`0x4000`, after a 4 KiB guard gap above the code page),
+ * calls `leaf_main` at `envelope + 0x100` (`0x2100`), formats `rax` downward from `0x5800`,
+ * writes stdout, and exits via `exit_group(0)`.
+ */
+export const PIE_CET_ENVELOPE_HEX: string =
+  "f30f1efa" +
+  "31c0" +
+  "31ff" +
+  "488d35f11f0000" +
+  "ba00100000" +
+  "0f05" +
+  "4889c6" +
+  "4885c0" +
+  "7902" +
+  "31f6" +
+  "488d3dd91f0000" +
+  "e8d4000000" +
+  "4889c3" +
+  "4531c0" +
+  "4885db" +
+  "7909" +
+  "48f7db" +
+  "41b801000000" +
+  "488d3db9370000" +
+  "c6070a" +
+  "4989fa" +
+  "41b90a000000" +
+  "4889d8" +
+  "31d2" +
+  "49f7f1" +
+  "80c230" +
+  "48ffcf" +
+  "8817" +
+  "4889c3" +
+  "4885db" +
+  "75e8" +
+  "4585c0" +
+  "7406" +
+  "48ffcf" +
+  "c6072d" +
+  "4889fe" +
+  "4c89d2" +
+  "4829fa" +
+  "48ffc2" +
+  "bf01000000" +
+  "b801000000" +
+  "0f05" +
+  "31ff" +
+  "b8e7000000" +
+  "0f05";
+
+export const PIE_CET_ENVELOPE_SHA256: string =
+  "sha256:6e2f047b0780dcbfce2bf120f7ed40868669f12d227ae0705ac934929d5c37fb";
+
+/**
+ * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
+ * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
+ * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
+ */
+export const ARM64_PIE_ENVELOPE_VA: number = 0x1000;
+export const ARM64_PIE_ENVELOPE_HEX: string = AARCH64_ARCH.envelopeHex;
+export const ARM64_PIE_ENVELOPE_SHA256: string = AARCH64_ARCH.envelopeSha256;
+
+/** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
+export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
+
+const NT_GNU_PROPERTY_TYPE_0: number = 5;
+const GNU_PROPERTY_AARCH64_FEATURE_1_AND: number = 0xc0000000;
+const GNU_PROPERTY_AARCH64_FEATURE_1_BTI: number = 0x1;
+const GNU_PROPERTY_AARCH64_FEATURE_1_PAC: number = 0x2;
+const GNU_PROPERTY_X86_FEATURE_1_AND: number = 0xc0000002;
+const GNU_PROPERTY_X86_FEATURE_1_IBT: number = 0x1;
+const GNU_PROPERTY_X86_FEATURE_1_SHSTK: number = 0x2;
+const ARM64_GUARD_GAP_BYTES: number = 0x10000;
 
 const ELF_HEADER_BYTES: number = 64;
 const PROGRAM_HEADER_BYTES: number = 56;
@@ -106,7 +231,6 @@ const MAX_SECTION_HEADERS: number = 256;
 
 const ET_EXEC: number = 2;
 const ET_DYN: number = 3;
-const EM_X86_64: number = 62;
 
 const PT_LOAD: number = 1;
 const PT_DYNAMIC: number = 2;
@@ -126,8 +250,6 @@ const SHT_RELA: number = 4;
 const SHT_DYNAMIC: number = 6;
 const SHT_NOBITS: number = 8;
 const SHT_REL: number = 9;
-
-const TRAP_BYTE: number = 0xcc;
 
 /** One model-authored range the project declares inside the executable segment. */
 export type AuthoredRange = {
@@ -150,9 +272,49 @@ export type CatalogRange = {
   side_effect_class: string;
 };
 
+export type ElfLayout = "envelope" | "standalone";
+export type ElfCetPolicy = "optional" | "required";
+
 export type ElfVerifyOptions = {
   ranges?: readonly AuthoredRange[];
   catalog?: readonly CatalogRange[];
+  /**
+   * `envelope` (default) requires the pinned v1 startup envelope (`ENVELOPE_VA` for `ET_EXEC`,
+   * `PIE_ENVELOPE_VA` or `PIE_CET_ENVELOPE_VA` for static PIE `ET_DYN`) and `e_entry` at that
+   * envelope. `standalone` allows whole programs without that envelope; `e_entry` must then
+   * land at offset 0 of a declared authored or catalog range.
+   */
+  layout?: ElfLayout;
+  /**
+   * Optional syscall policy evaluator hook run across the verified executable spans. Defaults
+   * to `syscallPolicy` so downstream policy layers (such as derived seccomp-bpf) can inspect
+   * or tighten the same spans without duplicating ELF parsing.
+   */
+  syscallPolicy?: SyscallPolicyEvaluator;
+  /** Target Linux architecture descriptor; defaults to `DEFAULT_ARCH` (`linux-x86_64`). */
+  arch?: ArchDescriptor;
+  /**
+   * Maximum `p_memsz` allowed for a non-executable zero-filled BSS segment (`p_filesz === 0`).
+   * Defaults to `MAX_IMAGE_BYTES` and is clamped at `MAX_BSS_BYTES`.
+   */
+  maxBssBytes?: number;
+  /** When true, every pair of adjacent `PT_LOAD` segments must leave at least one unmapped guard page between them. */
+  requireGuardGaps?: boolean;
+  /**
+   * `optional` (default) parses and validates `PT_GNU_PROPERTY` when present and records CET
+   * facts. `required` refuses images lacking `IBT | SHSTK` properties, `endbr64` at `e_entry`
+   * and all declared `indirectTargets`, or containing stray interior `endbr64` instructions.
+   */
+  cet?: ElfCetPolicy;
+  /**
+   * AArch64 BTI/PAC hardening policy (`optional` default). `required` refuses `EM_AARCH64` images
+   * lacking `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (`BTI | PAC`), lacking a valid call landing pad
+   * (`bti c`/`bti jc`/`paciasp`/`pacibsp`) at `e_entry` and all `indirectTargets`, or containing
+   * undeclared interior `bti` instructions.
+   */
+  btiPac?: ElfCetPolicy;
+  /** Virtual addresses of declared indirect branch/call targets checked for `endbr64` (x86-64) or `bti` (AArch64). */
+  indirectTargets?: readonly number[];
 };
 
 export type SegmentFacts = {
@@ -186,6 +348,18 @@ export type EnvelopeFacts = {
   sha256: string;
 };
 
+export type ElfHardeningFacts = {
+  wx: boolean;
+  nx_stack: boolean;
+  guard_gaps: boolean;
+  cet_ibt: boolean;
+  cet_shstk: boolean;
+  entry_endbr64: boolean;
+  arm64_bti?: boolean;
+  arm64_pac?: boolean;
+  entry_bti?: boolean;
+};
+
 export type ElfFacts = {
   bytes: number;
   sha256: string;
@@ -195,6 +369,7 @@ export type ElfFacts = {
   segments: SegmentFacts[];
   regions: RegionFacts[];
   envelope: EnvelopeFacts;
+  hardening: ElfHardeningFacts;
 };
 
 export type ElfVerifyResult = {
@@ -219,6 +394,61 @@ function parseHexBytes(hex: string): number[] {
 }
 
 export const ENVELOPE_BYTES: readonly number[] = parseHexBytes(ENVELOPE_HEX);
+export const PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_ENVELOPE_HEX);
+export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
+  0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0x31, 0xff, 0x48, 0x8d, 0x35, 0xf1, 0x1f, 0x00, 0x00, 0xba,
+  0x00, 0x10, 0x00, 0x00, 0x0f, 0x05, 0x48, 0x89, 0xc6, 0x48, 0x85, 0xc0, 0x79, 0x02, 0x31, 0xf6,
+  0x48, 0x8d, 0x3d, 0xd9, 0x1f, 0x00, 0x00, 0xe8, 0xd4, 0x00, 0x00, 0x00, 0x48, 0x89, 0xc3, 0x45,
+  0x31, 0xc0, 0x48, 0x85, 0xdb, 0x79, 0x09, 0x48, 0xf7, 0xdb, 0x41, 0xb8, 0x01, 0x00, 0x00, 0x00,
+  0x48, 0x8d, 0x3d, 0xb9, 0x37, 0x00, 0x00, 0xc6, 0x07, 0x0a, 0x49, 0x89, 0xfa, 0x41, 0xb9, 0x0a,
+  0x00, 0x00, 0x00, 0x48, 0x89, 0xd8, 0x31, 0xd2, 0x49, 0xf7, 0xf1, 0x80, 0xc2, 0x30, 0x48, 0xff,
+  0xcf, 0x88, 0x17, 0x48, 0x89, 0xc3, 0x48, 0x85, 0xdb, 0x75, 0xe8, 0x45, 0x85, 0xc0, 0x74, 0x06,
+  0x48, 0xff, 0xcf, 0xc6, 0x07, 0x2d, 0x48, 0x89, 0xfe, 0x4c, 0x89, 0xd2, 0x48, 0x29, 0xfa, 0x48,
+  0xff, 0xc2, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x31, 0xff,
+  0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
+];
+export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
+
+export function isPinnedEnvelopeDigest(value: string): boolean {
+  return (
+    value === ENVELOPE_SHA256 ||
+    value === PIE_ENVELOPE_SHA256 ||
+    value === PIE_CET_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_ENVELOPE_SHA256
+  );
+}
+
+export function hasElfMagic(bytes: readonly number[]): boolean {
+  return (
+    bytes.length >= 4 &&
+    (bytes[0] as number) === 0x7f &&
+    (bytes[1] as number) === 0x45 &&
+    (bytes[2] as number) === 0x4c &&
+    (bytes[3] as number) === 0x46
+  );
+}
+
+/** Result of inspecting an image's startup envelope bytes and SHA-256 digest. */
+export type ImageEnvelopeCheck =
+  | { kind: "raw"; ok: true; digest: string }
+  | {
+      kind: "pinned";
+      ok: true;
+      elfType: number;
+      vaddr: number;
+      fileOffset: number;
+      bytes: number;
+      digest: string;
+    }
+  | {
+      kind: "invalid";
+      ok: false;
+      code: string;
+      message: string;
+      offset: number | null;
+      actualDigest: string | null;
+      expectedDigest: string | null;
+    };
 
 function readU16(bytes: readonly number[], at: number): number {
   return (bytes[at] as number) + (bytes[at + 1] as number) * 0x100;
@@ -267,7 +497,470 @@ export function isAuditedSyscallBundle(mode: string, sideEffectClass: string): b
   return mode === "audited_syscall_primitive" && sideEffectClass.startsWith("syscall:");
 }
 
+type EnvelopePin = {
+  vaddr: number;
+  scratchOffset: number;
+  bytes: readonly number[];
+  sha256: string;
+};
+
+function envelopePinFor(arch: ArchDescriptor, elfType: number, entry: number | null = null): EnvelopePin | null {
+  if (arch.id === X86_64_ARCH.id) {
+    if (elfType === ET_EXEC) {
+      return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
+    }
+    if (elfType === ET_DYN) {
+      if (entry === PIE_CET_ENVELOPE_VA) {
+        return {
+          vaddr: PIE_CET_ENVELOPE_VA,
+          scratchOffset: 0x2000,
+          bytes: PIE_CET_ENVELOPE_BYTES,
+          sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+    }
+    return null;
+  }
+  if (arch.id === AARCH64_ARCH.id) {
+    if (elfType === ET_EXEC) {
+      return {
+        vaddr: AARCH64_ARCH.envelopeVa,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
+      };
+    }
+    if (elfType === ET_DYN) {
+      return {
+        vaddr: ARM64_PIE_ENVELOPE_VA,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
+      };
+    }
+    return null;
+  }
+  return null;
+}
+
+function envelopePinsConsistent(): boolean {
+  return (
+    digest(ENVELOPE_BYTES) === ENVELOPE_SHA256 &&
+    digest(PIE_ENVELOPE_BYTES) === PIE_ENVELOPE_SHA256 &&
+    digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
+  );
+}
+
+function hasEndbr64At(bytes: readonly number[], offset: number): boolean {
+  return (
+    offset >= 0 &&
+    offset + 4 <= bytes.length &&
+    (bytes[offset] as number) === 0xf3 &&
+    (bytes[offset + 1] as number) === 0x0f &&
+    (bytes[offset + 2] as number) === 0x1e &&
+    (bytes[offset + 3] as number) === 0xfa
+  );
+}
+
+type GnuPropertyResult =
+  | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean }
+  | { ok: false; offset: number; message: string };
+
+/** True when the 4-byte A64 word at `at` is a valid BTI call landing pad (`bti c`/`bti jc`/`paciasp`/`pacibsp`). */
+function hasArm64CallLandingAt(image: readonly number[], at: number): boolean {
+  if (at < 0 || at + 4 > image.length) return false;
+  const word = readU32(image, at);
+  return word === 0xd503245f || word === 0xd50324df || word === 0xd503233f || word === 0xd503237f;
+}
+
+/** True when the 4-byte A64 word at `at` is any BTI landing pad (`bti*` or implicit `paciasp`/`pacibsp`). */
+function hasArm64LandingPadAt(image: readonly number[], at: number): boolean {
+  if (at < 0 || at + 4 > image.length) return false;
+  const word = readU32(image, at);
+  return (
+    word === 0xd503241f ||
+    word === 0xd503245f ||
+    word === 0xd503249f ||
+    word === 0xd50324df ||
+    word === 0xd503233f ||
+    word === 0xd503237f
+  );
+}
+
+/**
+ * Parses an ELF64 `PT_GNU_PROPERTY` note section (`NT_GNU_PROPERTY_TYPE_0`, name `"GNU\\0"`)
+ * and extracts x86-64 CET feature bits (`IBT` and `SHSTK`). Fails closed on truncation,
+ * unaligned sizes, or malformed property headers.
+ */
+function parseGnuPropertyNote(
+  image: readonly number[],
+  start: number,
+  size: number,
+): GnuPropertyResult {
+  const end = start + size;
+  if (size < 16 || end > image.length || size % 8 !== 0) {
+    return {
+      ok: false,
+      offset: start,
+      message: "PT_GNU_PROPERTY note must be at least 16 bytes, 8-byte aligned, and inside the image",
+    };
+  }
+  let pos = start;
+  let foundPropertyNote = false;
+  /* `GNU_PROPERTY_X86_FEATURE_1_AND` names what it does: a loader starts with every bit
+     set and ANDs each note's entry into it, so a feature is on only when every note that
+     declares the entry declares that bit. Reading one note's bits as the answer would
+     accept an image whose notes disagree, and the loader would then run it without CET. */
+  let feature1Seen = false;
+  let feature1And = 0xffffffff;
+  let arm64Feature1Seen = false;
+  let arm64Feature1And = 0xffffffff;
+  while (pos < end) {
+    if (pos + 12 > end) {
+      return { ok: false, offset: pos, message: "truncated Elf64_Nhdr inside PT_GNU_PROPERTY" };
+    }
+    const namesz = readU32(image, pos);
+    const descsz = readU32(image, pos + 4);
+    const ntype = readU32(image, pos + 8);
+    const namePos = pos + 12;
+    const nameAligned = Math.ceil(namesz / 4) * 4;
+    const descPos = namePos + nameAligned;
+    if (descPos % 8 !== 0 || descPos > end || descPos + descsz > end) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
+    const descAligned = Math.ceil(descsz / 8) * 8;
+    const nextNote = descPos + descAligned;
+    if (nextNote > end) {
+      return { ok: false, offset: pos, message: "truncated note padding inside PT_GNU_PROPERTY" };
+    }
+    const isGnu =
+      namesz === 4 &&
+      (image[namePos] as number) === 0x47 &&
+      (image[namePos + 1] as number) === 0x4e &&
+      (image[namePos + 2] as number) === 0x55 &&
+      (image[namePos + 3] as number) === 0x00;
+    if (isGnu && ntype === NT_GNU_PROPERTY_TYPE_0) {
+      foundPropertyNote = true;
+      let p = descPos;
+      const descEnd = descPos + descsz;
+      while (p < descEnd) {
+        if (p + 8 > descEnd) {
+          return { ok: false, offset: p, message: "truncated GNU property header inside PT_GNU_PROPERTY" };
+        }
+        const prType = readU32(image, p);
+        const prDatasz = readU32(image, p + 4);
+        const dataPos = p + 8;
+        if (dataPos + prDatasz > descEnd) {
+          return { ok: false, offset: p, message: "GNU property data runs past note descriptor" };
+        }
+        const step = Math.ceil((8 + prDatasz) / 8) * 8;
+        if (p + step > descEnd) {
+          return { ok: false, offset: p, message: "GNU property padding runs past note descriptor" };
+        }
+        if (prType === GNU_PROPERTY_X86_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_FEATURE_1_AND must have 4-byte data" };
+          }
+          const mask = readU32(image, dataPos);
+          feature1Seen = true;
+          feature1And = feature1And & mask;
+        } else if (prType === GNU_PROPERTY_AARCH64_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_AARCH64_FEATURE_1_AND must have 4-byte data" };
+          }
+          const mask = readU32(image, dataPos);
+          arm64Feature1Seen = true;
+          arm64Feature1And = arm64Feature1And & mask;
+        }
+        p += step;
+      }
+    }
+    pos = nextNote;
+  }
+  if (!foundPropertyNote) {
+    return {
+      ok: false,
+      offset: start,
+      message: "PT_GNU_PROPERTY carries no NT_GNU_PROPERTY_TYPE_0 GNU note",
+    };
+  }
+  return {
+    ok: true,
+    ibt: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0,
+    shstk: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0,
+    arm64Bti: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_BTI) !== 0,
+    arm64Pac: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_PAC) !== 0,
+  };
+}
+
+/**
+ * Inspects an image's startup envelope and computes its real SHA-256 digest from the image
+ * bytes. Raw-range images without ELF magic return `none:unpinned`. ELF64 images must carry
+ * the pinned envelope for their ELF type (`ET_EXEC` or static PIE `ET_DYN`), and every byte
+ * plus the SHA-256 digest must match the pin.
+ */
+export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeCheck {
+  if (envelopePinsConsistent() === false) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "the pinned envelope bytes do not match the pinned digest",
+      offset: null,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  if (hasElfMagic(image) === false) {
+    return { kind: "raw", ok: true, digest: NONE_ENVELOPE_DIGEST };
+  }
+  if (image.length < ELF_HEADER_BYTES || image.length > MAX_IMAGE_BYTES) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 image length is out of bounds",
+      offset: 0,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  if (
+    (image[4] as number) !== 2 ||
+    (image[5] as number) !== 1 ||
+    (image[6] as number) !== 1 ||
+    (image[7] as number) !== 0
+  ) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 header identification is not Linux x86_64 little-endian",
+      offset: 4,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const type = readU16(image, 16);
+  const machine = readU16(image, 18);
+  const version = readU32(image, 20);
+  let arch: ArchDescriptor | null = null;
+  if (machine === X86_64_ARCH.elfMachine) {
+    arch = X86_64_ARCH;
+  } else if (machine === AARCH64_ARCH.elfMachine) {
+    arch = AARCH64_ARCH;
+  }
+  if (arch === null || version !== 1) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 header is not a supported architecture (x86_64 or aarch64) version 1",
+      offset: 18,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const entry = readU64(image, 24);
+  const pin = envelopePinFor(arch, type, entry);
+  if (pin === null) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-type",
+      message: "e_type is " + String(type) + "; only ET_EXEC or static PIE ET_DYN carries a pinned envelope",
+      offset: 16,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const phoff = readU64(image, 32);
+  const ehsize = readU16(image, 52);
+  const phentsize = readU16(image, 54);
+  const phnum = readU16(image, 56);
+  if (
+    entry === null ||
+    phoff === null ||
+    ehsize !== ELF_HEADER_BYTES ||
+    phentsize !== PROGRAM_HEADER_BYTES ||
+    phnum < 1 ||
+    phnum > MAX_PROGRAM_HEADERS ||
+    phoff < ELF_HEADER_BYTES ||
+    phoff + phnum * PROGRAM_HEADER_BYTES > image.length
+  ) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 program header table is malformed",
+      offset: 32,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+
+  let envelopeOffset: number | null = null;
+  let envelopeFileSize = 0;
+  let hasNonExecStack = false;
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * PROGRAM_HEADER_BYTES;
+    const pType = readU32(image, at);
+    const pFlags = readU32(image, at + 4);
+    const pOffset = readU64(image, at + 8);
+    const pVaddr = readU64(image, at + 16);
+    const pFilesz = readU64(image, at + 32);
+    const pMemsz = readU64(image, at + 40);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-malformed",
+        message: "program header " + String(index) + " holds a field past 2^53",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_INTERP) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-interpreter",
+        message: "the image requests a PT_INTERP interpreter",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_DYNAMIC) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-dynamic",
+        message: "the image carries a PT_DYNAMIC section",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_GNU_STACK) {
+      if ((pFlags & PF_X) !== 0) {
+        return {
+          kind: "invalid",
+          ok: false,
+          code: "elf-stack",
+          message: "the image requests an executable stack",
+          offset: at + 4,
+          actualDigest: null,
+          expectedDigest: pin.sha256,
+        };
+      }
+      hasNonExecStack = true;
+      continue;
+    }
+    if (pType === PT_LOAD && (pFlags & PF_X) !== 0) {
+      if ((pFlags & PF_W) !== 0 || (pFlags & PF_R) === 0) {
+        return {
+          kind: "invalid",
+          ok: false,
+          code: "elf-wx",
+          message: "executable segment " + String(index) + " violates W^X",
+          offset: at + 4,
+          actualDigest: null,
+          expectedDigest: pin.sha256,
+        };
+      }
+      if (pVaddr === pin.vaddr) {
+        envelopeOffset = pOffset;
+        envelopeFileSize = pFilesz;
+      }
+    }
+  }
+  if (hasNonExecStack === false) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-stack",
+      message: "the image has no non-executable PT_GNU_STACK header",
+      offset: phoff,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (envelopeOffset === null) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "no executable segment starts at the pinned envelope address " + String(pin.vaddr),
+      offset: null,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (entry !== pin.vaddr) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-entry",
+      message: "e_entry is " + String(entry) + ", expected pinned envelope address " + String(pin.vaddr),
+      offset: 24,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (envelopeFileSize < pin.bytes.length || envelopeOffset + pin.bytes.length > image.length) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "the executable segment is shorter than the pinned envelope",
+      offset: envelopeOffset,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  const actualBytes: number[] = [];
+  let mismatchAt: number | null = null;
+  for (let i = 0; i < pin.bytes.length; i++) {
+    const b = image[envelopeOffset + i] as number;
+    actualBytes.push(b);
+    if (mismatchAt === null && b !== (pin.bytes[i] as number)) {
+      mismatchAt = i;
+    }
+  }
+  const actualDigest = digest(actualBytes);
+  if (mismatchAt !== null || actualDigest !== pin.sha256) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message:
+        mismatchAt !== null
+          ? "the envelope byte at offset " + String(mismatchAt) + " is not the pinned byte"
+          : "the envelope digest " + actualDigest + " does not match pinned digest " + pin.sha256,
+      offset: mismatchAt !== null ? envelopeOffset + mismatchAt : envelopeOffset,
+      actualDigest,
+      expectedDigest: pin.sha256,
+    };
+  }
+  return {
+    kind: "pinned",
+    ok: true,
+    elfType: type,
+    vaddr: pin.vaddr,
+    fileOffset: envelopeOffset,
+    bytes: pin.bytes.length,
+    digest: actualDigest,
+  };
+}
+
 export function verifyElf(image: readonly number[], options: ElfVerifyOptions = {}): ElfVerifyResult {
+  const arch: ArchDescriptor = options.arch ?? DEFAULT_ARCH;
+  const envelopeBytes: readonly number[] =
+    arch.id === X86_64_ARCH.id ? ENVELOPE_BYTES : parseHexBytes(arch.envelopeHex);
   const base: ElfVerifyResult = {
     ok: false,
     code: "rejected",
@@ -284,10 +977,18 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       segments: [],
       regions: [],
       envelope: {
-        vaddr: ENVELOPE_VA,
+        vaddr: arch.envelopeVa,
         file_offset: 0,
-        bytes: ENVELOPE_BYTES.length,
-        sha256: ENVELOPE_SHA256,
+        bytes: envelopeBytes.length,
+        sha256: arch.envelopeSha256,
+      },
+      hardening: {
+        wx: false,
+        nx_stack: false,
+        guard_gaps: false,
+        cet_ibt: false,
+        cet_shstk: false,
+        entry_endbr64: false,
       },
     },
     syscalls: [],
@@ -305,10 +1006,22 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
-  // The pinned envelope is a constant of the verifier, so it is checked before the image
-  // is read at all. If the two halves of the pin disagree, nothing else can be trusted.
-  if (digest(ENVELOPE_BYTES) !== ENVELOPE_SHA256) {
-    return refuse("elf-envelope", "the pinned envelope bytes do not match the pinned digest", null, "envelope pin");
+  const layout: ElfLayout = options.layout ?? "envelope";
+
+  // The pinned envelope is a constant of the verifier, so when the envelope layout is
+  // requested it is checked before the image is read at all.
+  if (layout === "envelope") {
+    if (arch.envelopeHex === "" || arch.envelopeSha256 === "") {
+      return refuse(
+        "elf-envelope",
+        "no pinned startup envelope is defined for " + arch.archName + "; pass --layout standalone",
+        null,
+        "envelope pin",
+      );
+    }
+    if (digest(envelopeBytes) !== arch.envelopeSha256) {
+      return refuse("elf-envelope", "the pinned envelope bytes do not match the pinned digest", null, "envelope pin");
+    }
   }
 
   if (image.length < ELF_HEADER_BYTES) {
@@ -327,10 +1040,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   ) {
     return refuse("elf-malformed", "the image does not start with the ELF magic", 0, "ELF header");
   }
-  if ((image[4] as number) !== 2) {
+  if ((image[4] as number) !== arch.elfClass) {
     return refuse("elf-malformed", "the image is not ELFCLASS64", 4, "ELF header");
   }
-  if ((image[5] as number) !== 1) {
+  if ((image[5] as number) !== arch.elfData) {
     return refuse("elf-malformed", "the image is not ELFDATA2LSB", 5, "ELF header");
   }
   if ((image[6] as number) !== 1) {
@@ -354,22 +1067,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   base.elf.type = type;
   base.elf.machine = machine;
 
-  if (machine !== EM_X86_64) {
-    return refuse("elf-machine", "e_machine is " + String(machine) + "; the target is x86_64", 18, "ELF header");
+  if (machine !== arch.elfMachine) {
+    return refuse("elf-machine", "e_machine is " + String(machine) + "; the target is " + arch.archName, 18, "ELF header");
   }
   if (version !== 1) {
     return refuse("elf-malformed", "e_version is not 1", 20, "ELF header");
   }
-  if (type === ET_DYN) {
+  if (type !== ET_EXEC && type !== ET_DYN) {
     return refuse(
-      "elf-dynamic-base",
-      "ET_DYN needs a load address chosen at run time; a zerolang image is ET_EXEC",
+      "elf-type",
+      "e_type is " + String(type) + "; only ET_EXEC or static PIE ET_DYN is a whole program",
       16,
       "ELF header",
     );
-  }
-  if (type !== ET_EXEC) {
-    return refuse("elf-type", "e_type is " + String(type) + "; only ET_EXEC is a whole program", 16, "ELF header");
   }
 
   const entry = readU64(image, 24);
@@ -426,6 +1136,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const loads: LoadSegment[] = [];
   const segments: SegmentFacts[] = [];
   let stackHeader: { at: number; flags: number } | null = null;
+  let propertyHeader: {
+    at: number;
+    flags: number;
+    fileOffset: number;
+    vaddr: number;
+    fileSize: number;
+    memorySize: number;
+    align: number;
+  } | null = null;
 
   for (let index = 0; index < phnum; index++) {
     const at = phoff + index * PROGRAM_HEADER_BYTES;
@@ -479,11 +1198,25 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       });
       continue;
     }
+    if (pType === PT_GNU_PROPERTY) {
+      if (propertyHeader !== null) {
+        return refuse("elf-cet", "the image has more than one PT_GNU_PROPERTY header", at, "CET properties");
+      }
+      propertyHeader = {
+        at,
+        flags: pFlags,
+        fileOffset: pOffset,
+        vaddr: pVaddr,
+        fileSize: pFilesz,
+        memorySize: pMemsz,
+        align: pAlign,
+      };
+      continue;
+    }
     if (
       pType === PT_NOTE ||
       pType === PT_PHDR ||
-      pType === PT_GNU_RELRO ||
-      pType === PT_GNU_PROPERTY
+      pType === PT_GNU_RELRO
     ) {
       continue;
     }
@@ -502,13 +1235,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   if ((stackHeader.flags & PF_X) !== 0) {
     return refuse("elf-stack", "the image requests an executable stack", stackHeader.at + 4, "stack permissions");
   }
+  base.elf.hardening.nx_stack = true;
 
   if (loads.length === 0) {
     return refuse("elf-layout", "the image has no PT_LOAD segment", phoff, "segments");
   }
 
+  const rawMaxBss = options.maxBssBytes === undefined ? MAX_IMAGE_BYTES : options.maxBssBytes;
+  /* A bound that is not a finite number would compare false against every size and let any
+     BSS through, so it falls back to the default bound instead of turning the check off. */
+  const finiteMaxBss = Number.isFinite(rawMaxBss) ? rawMaxBss : MAX_IMAGE_BYTES;
+  const maxBssBytes =
+    finiteMaxBss < MAX_IMAGE_BYTES ? MAX_IMAGE_BYTES : finiteMaxBss > MAX_BSS_BYTES ? MAX_BSS_BYTES : finiteMaxBss;
+
   for (const load of loads) {
-    if (load.fileOffset % PAGE_BYTES !== 0 || load.vaddr % PAGE_BYTES !== 0) {
+    if (load.fileOffset % arch.pageBytes !== 0 || load.vaddr % arch.pageBytes !== 0) {
       return refuse(
         "elf-segment-unaligned",
         "segment " + String(load.index) + " is not page-aligned (offset " + String(load.fileOffset) +
@@ -517,7 +1258,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "segments",
       );
     }
-    if (load.vaddr < PAGE_BYTES) {
+    // A static PIE is placed by its loader relative to a base the kernel chooses, so its
+    // first segment legitimately sits at image-relative address 0. Only an `ET_EXEC` image
+    // names absolute addresses, and there a segment that maps the null page is refused.
+    if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
       return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
     }
     if (load.fileSize > 0 && load.fileOffset + load.fileSize > image.length) {
@@ -541,11 +1285,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     if (load.fileSize > load.memorySize) {
       return refuse("elf-layout", "segment " + String(load.index) + " has p_filesz larger than p_memsz", null, "segments");
     }
-    if (load.memorySize > MAX_IMAGE_BYTES) {
+    const isBssOnly = load.fileSize === 0 && (load.flags & PF_X) === 0;
+    const memLimit = isBssOnly ? maxBssBytes : MAX_IMAGE_BYTES;
+    if (load.memorySize > memLimit) {
       return refuse(
         "elf-layout",
         "segment " + String(load.index) + " maps " + String(load.memorySize) + " bytes, past the " +
-          String(MAX_IMAGE_BYTES) + "-byte image bound",
+          String(memLimit) + "-byte image bound",
         null,
         "segments",
       );
@@ -557,9 +1303,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       return refuse("elf-wx", "segment " + String(load.index) + " is both writable and executable", null, "segment permissions");
     }
   }
+  base.elf.hardening.wx = true;
 
   const byAddress = loads.slice();
   byAddress.sort((a, b) => a.vaddr - b.vaddr);
+  let hasGuardGaps = true;
   for (let i = 1; i < byAddress.length; i++) {
     const previous = byAddress[i - 1] as LoadSegment;
     const current = byAddress[i] as LoadSegment;
@@ -570,6 +1318,69 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         null,
         "segments",
       );
+    }
+    const guardGapBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+    const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    if (current.vaddr < prevPageEnd + guardGapBytes) {
+      hasGuardGaps = false;
+      if (options.requireGuardGaps === true) {
+        return refuse(
+          "elf-guard-gap",
+          "segments " + String(previous.index) + " and " + String(current.index) +
+            " lack a " + String(guardGapBytes) + "-byte unmapped guard gap between them",
+          null,
+          "guard pages",
+        );
+      }
+    }
+  }
+  base.elf.hardening.guard_gaps = hasGuardGaps;
+
+  if (propertyHeader !== null) {
+    if (
+      (propertyHeader.flags & PF_R) === 0 ||
+      (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+      propertyHeader.fileSize !== propertyHeader.memorySize ||
+      propertyHeader.align !== 8 ||
+      propertyHeader.fileOffset + propertyHeader.fileSize > image.length
+    ) {
+      return refuse(
+        "elf-cet",
+        "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and inside the image",
+        propertyHeader.at,
+        "CET properties",
+      );
+    }
+    let coveredByRoLoad = false;
+    for (const load of loads) {
+      if (
+        (load.flags & PF_R) !== 0 &&
+        (load.flags & (PF_W | PF_X)) === 0 &&
+        propertyHeader.fileOffset >= load.fileOffset &&
+        propertyHeader.fileOffset + propertyHeader.fileSize <= load.fileOffset + load.fileSize &&
+        propertyHeader.vaddr === load.vaddr + (propertyHeader.fileOffset - load.fileOffset)
+      ) {
+        coveredByRoLoad = true;
+        break;
+      }
+    }
+    if (!coveredByRoLoad) {
+      return refuse(
+        "elf-cet",
+        "PT_GNU_PROPERTY must lie inside a read-only PT_LOAD segment",
+        propertyHeader.at,
+        "CET properties",
+      );
+    }
+    const parsedProp = parseGnuPropertyNote(image, propertyHeader.fileOffset, propertyHeader.fileSize);
+    if (parsedProp.ok === false) {
+      return refuse("elf-cet", parsedProp.message, parsedProp.offset, "CET properties");
+    }
+    base.elf.hardening.cet_ibt = parsedProp.ibt;
+    base.elf.hardening.cet_shstk = parsedProp.shstk;
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.arm64_bti = parsedProp.arm64Bti;
+      base.elf.hardening.arm64_pac = parsedProp.arm64Pac;
     }
   }
   const byOffset = loads.slice();
@@ -591,43 +1402,126 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   if (executable.length === 0) {
     return refuse("elf-layout", "the image has no executable segment", phoff, "segments");
   }
-  if (executable.length > 1) {
-    return refuse("elf-layout", "the image has " + String(executable.length) + " executable segments; executable bytes are one segment", phoff, "segments");
+  executable.sort((a, b) => a.fileOffset - b.fileOffset);
+  for (const seg of executable) {
+    if (seg.fileSize !== seg.memorySize) {
+      return refuse("elf-layout", "the executable segment has a zero-filled tail", null, "segments");
+    }
+    if (arch.insnAlign > 1 && seg.fileSize % arch.insnAlign !== 0) {
+      return refuse(
+        "elf-layout",
+        "executable segment " + String(seg.index) + " size " + String(seg.fileSize) +
+          " is not a multiple of " + String(arch.insnAlign),
+        null,
+        "segments",
+      );
+    }
   }
-  const code = executable[0] as LoadSegment;
-  base.elf.envelope.file_offset = code.fileOffset;
 
-  if (code.fileSize !== code.memorySize) {
-    return refuse("elf-layout", "the executable segment has a zero-filled tail", null, "segments");
-  }
-  if (code.vaddr !== ENVELOPE_VA) {
-    return refuse(
-      "elf-envelope",
-      "the executable segment starts at " + String(code.vaddr) + "; the pinned envelope starts at " + String(ENVELOPE_VA),
-      null,
-      "envelope pin",
-    );
-  }
-  if (code.fileSize < ENVELOPE_BYTES.length) {
-    return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
-  }
-  if (entry !== ENVELOPE_VA) {
-    return refuse(
-      "elf-entry",
-      "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(ENVELOPE_VA),
-      24,
-      "entry point",
-    );
-  }
-  for (let i = 0; i < ENVELOPE_BYTES.length; i++) {
-    if ((image[code.fileOffset + i] as number) !== (ENVELOPE_BYTES[i] as number)) {
+  let envelopeSeg: LoadSegment | null = null;
+  let envelopeLen = 0;
+  if (layout === "envelope") {
+    const pin = envelopePinFor(arch, type, entry);
+    if (pin === null) {
       return refuse(
         "elf-envelope",
-        "the envelope byte at offset " + String(i) + " is not the pinned byte",
-        code.fileOffset + i,
+        "no pinned startup envelope is defined for " + arch.archName + "; pass --layout standalone",
+        null,
         "envelope pin",
       );
     }
+    base.elf.envelope = {
+      vaddr: pin.vaddr,
+      file_offset: 0,
+      bytes: pin.bytes.length,
+      sha256: "",
+    };
+    for (const seg of executable) {
+      if (seg.vaddr === pin.vaddr) {
+        envelopeSeg = seg;
+        break;
+      }
+    }
+    if (envelopeSeg === null) {
+      const firstCode = executable[0] as LoadSegment;
+      return refuse(
+        "elf-envelope",
+        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(pin.vaddr),
+        null,
+        "envelope pin",
+      );
+    }
+    base.elf.envelope.file_offset = envelopeSeg.fileOffset;
+    if (envelopeSeg.fileSize < pin.bytes.length) {
+      return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
+    }
+    if (entry !== pin.vaddr) {
+      return refuse(
+        "elf-entry",
+        "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(pin.vaddr),
+        24,
+        "entry point",
+      );
+    }
+    const actualEnvelope: number[] = [];
+    let mismatchAt: number | null = null;
+    for (let i = 0; i < pin.bytes.length; i++) {
+      const byte = image[envelopeSeg.fileOffset + i] as number;
+      actualEnvelope.push(byte);
+      if (mismatchAt === null && byte !== (pin.bytes[i] as number)) {
+        mismatchAt = i;
+      }
+    }
+    const actualDigest = digest(actualEnvelope);
+    base.elf.envelope.sha256 = actualDigest;
+    if (mismatchAt !== null) {
+      return refuse(
+        "elf-envelope",
+        "the envelope byte at offset " + String(mismatchAt) + " is not the pinned byte",
+        envelopeSeg.fileOffset + mismatchAt,
+        "envelope pin",
+      );
+    }
+    if (actualDigest !== pin.sha256) {
+      return refuse(
+        "elf-envelope",
+        "the envelope digest " + actualDigest + " does not match the pinned digest " + pin.sha256,
+        envelopeSeg.fileOffset,
+        "envelope pin",
+      );
+    }
+    // The pinned envelope reads stdin at envelope+scratchOffset and formats decimal digits
+    // downward inside a 0x2000-byte writable scratch segment covering [rwStart, rwEnd).
+    const rwStart = pin.vaddr + pin.scratchOffset;
+    const rwEnd = rwStart + 0x2000;
+    let hasEnvelopeScratch = false;
+    for (const load of loads) {
+      if (
+        (load.flags & PF_W) !== 0 &&
+        (load.flags & PF_X) === 0 &&
+        load.vaddr <= rwStart &&
+        load.vaddr + load.memorySize >= rwEnd
+      ) {
+        hasEnvelopeScratch = true;
+        break;
+      }
+    }
+    if (hasEnvelopeScratch === false) {
+      return refuse(
+        "elf-layout",
+        "the image has no writable scratch segment covering " + String(rwStart) + ".." + String(rwEnd),
+        null,
+        "segments",
+      );
+    }
+    envelopeLen = pin.bytes.length;
+  } else {
+    base.elf.envelope = {
+      vaddr: 0,
+      file_offset: 0,
+      bytes: 0,
+      sha256: "",
+    };
   }
 
   if (shnum > 0) {
@@ -652,33 +1546,79 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  const codeStart = code.fileOffset;
-  const codeEnd = code.fileOffset + code.fileSize;
+  const segmentFor = (fileOffset: number, capacity: number): LoadSegment | null => {
+    for (const seg of executable) {
+      if (fileOffset >= seg.fileOffset && fileOffset + capacity <= seg.fileOffset + seg.fileSize) {
+        return seg;
+      }
+    }
+    return null;
+  };
 
   type Span = {
     id: string;
     kind: ImageSpanKind;
     offset: number;
+    vaddr: number;
     capacity: number;
     used: number;
     audited: boolean;
     sideEffectClass: string | null;
+    seg: LoadSegment;
   };
-  const spans: Span[] = [
-    {
+  const spans: Span[] = [];
+  const seenIds: string[] = [];
+  if (envelopeSeg !== null) {
+    spans.push({
       id: "envelope",
       kind: "envelope",
-      offset: codeStart,
-      capacity: ENVELOPE_BYTES.length,
-      used: ENVELOPE_BYTES.length,
+      offset: envelopeSeg.fileOffset,
+      vaddr: envelopeSeg.vaddr,
+      capacity: envelopeLen,
+      used: envelopeLen,
       audited: true,
       sideEffectClass: null,
-    },
-  ];
+      seg: envelopeSeg,
+    });
+    seenIds.push("envelope");
+  }
 
-  const seenIds: string[] = ["envelope"];
   const authored = options.ranges ?? [];
+  const catalog = options.catalog ?? [];
+  /* A range that holds a catalog placement is in the range table, because the receipt
+   * records the pin there, and in the catalog list, because that list is what names the
+   * contract. It is one range, verified once as the catalog span. The two records have to
+   * describe the same slot, or one of them is describing an image the other does not have. */
+  const placed: CatalogRange[] = [];
+  const catalogIds: string[] = [];
+  for (const entry of catalog) {
+    if (catalogIds.indexOf(entry.range_id) >= 0) {
+      return refuse("elf-region", "range id " + entry.range_id + " is declared twice", null, "range layout");
+    }
+    catalogIds.push(entry.range_id);
+  }
+  const placedRecord = (rangeId: string): CatalogRange | null => {
+    for (const entry of catalog) {
+      if (entry.range_id === rangeId) {
+        return entry;
+      }
+    }
+    return null;
+  };
+  /* Each range's allowed edges become a set once, before any instruction is decoded: a
+   * membership test per decoded `endbr64` against the list itself costs one comparison per
+   * entry, so a list padded with duplicates would multiply the whole decode sweep. An edge
+   * is a byte offset inside its own range, and the ranges are disjoint slots in the image,
+   * so the image's own byte count is the most entries every list together can add: a longer
+   * list is refused rather than deduplicated, because the extra entries say nothing the
+   * image has room for. */
+  const allowedEdgesBySpan = new Map<string, ReadonlySet<number>>();
+  let allowedEdgeEntries = 0;
   for (const range of authored) {
+    if (seenIds.indexOf(range.range_id) >= 0) {
+      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
+    }
+    seenIds.push(range.range_id);
     if (range.capacity <= 0 || range.used_length < 0 || range.used_length > range.capacity) {
       return refuse(
         "elf-region",
@@ -687,7 +1627,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (range.file_offset < codeStart || range.file_offset + range.capacity > codeEnd) {
+    if (
+      arch.insnAlign > 1 &&
+      (range.file_offset % arch.insnAlign !== 0 ||
+        range.capacity % arch.insnAlign !== 0 ||
+        range.used_length % arch.insnAlign !== 0)
+    ) {
+      return refuse(
+        "elf-region",
+        "range " + range.range_id + " offset, capacity, and used_length must be multiples of " + String(arch.insnAlign),
+        null,
+        "range layout",
+      );
+    }
+    const seg = segmentFor(range.file_offset, range.capacity);
+    if (seg === null) {
       return refuse(
         "elf-region",
         "range " + range.range_id + " lies outside the executable segment",
@@ -695,32 +1649,62 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
-      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
+    allowedEdgeEntries += range.allowed_edges.length;
+    if (allowedEdgeEntries > image.length) {
+      return refuse(
+        "elf-region",
+        "the ranges list more allowed edges than the image has bytes (" + String(image.length) + ")",
+        null,
+        "allowed edges",
+      );
     }
-    seenIds.push(range.range_id);
+    const spanEdges = new Set<number>();
     for (const edge of range.allowed_edges) {
-      if (edge < 0 || edge >= range.used_length) {
+      if (edge < 0 || edge >= range.used_length || (arch.insnAlign > 1 && edge % arch.insnAlign !== 0)) {
         return refuse(
           "edge-into-trap",
-          "range " + range.range_id + " names edge " + String(edge) + " past its used length " + String(range.used_length),
+          "range " + range.range_id + " names invalid edge " + String(edge) + " for used length " + String(range.used_length),
           range.file_offset + Math.max(edge, 0),
           "allowed edges",
         );
       }
+      spanEdges.add(edge);
+    }
+    allowedEdgesBySpan.set(range.range_id, spanEdges);
+    const placement = placedRecord(range.range_id);
+    if (placement !== null) {
+      if (
+        placement.file_offset !== range.file_offset ||
+        placement.capacity !== range.capacity ||
+        placement.used_length !== range.used_length
+      ) {
+        return refuse(
+          "elf-region",
+          "range " + range.range_id + " is declared as a catalog range at offset " +
+            String(placement.file_offset) + " and as an authored range at offset " +
+            String(range.file_offset),
+          null,
+          "range layout",
+        );
+      }
+      // Verified once, by the catalog pass below, which holds the facts the policy reads.
+      placed.push(placement);
+      continue;
     }
     spans.push({
       id: range.range_id,
       kind: "authored",
       offset: range.file_offset,
+      vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
       audited: false,
       sideEffectClass: null,
+      seg,
     });
   }
 
-  const catalog = options.catalog ?? [];
+  const pendingAuditedCatalog: { span: Span; range: CatalogRange }[] = [];
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -730,7 +1714,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (range.file_offset < codeStart || range.file_offset + range.capacity > codeEnd) {
+    if (
+      arch.insnAlign > 1 &&
+      (range.file_offset % arch.insnAlign !== 0 ||
+        range.capacity % arch.insnAlign !== 0 ||
+        range.used_length % arch.insnAlign !== 0)
+    ) {
+      return refuse(
+        "elf-region",
+        "catalog range " + range.range_id + " offset, capacity, and used_length must be multiples of " + String(arch.insnAlign),
+        null,
+        "range layout",
+      );
+    }
+    const seg = segmentFor(range.file_offset, range.capacity);
+    if (seg === null) {
       return refuse(
         "elf-region",
         "catalog range " + range.range_id + " lies outside the executable segment",
@@ -738,19 +1736,54 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
+    /* An id the range table also declared is the placement's own entry, which the authored
+     * pass above matched and left for this one. Anything else that collides is a second
+     * declaration of the same id. */
+    if (seenIds.indexOf(range.range_id) >= 0 && placed.indexOf(range) < 0) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
-    spans.push({
+    const span: Span = {
       id: range.range_id,
       kind: "catalog",
       offset: range.file_offset,
+      vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
-      audited: isAuditedSyscallBundle(range.verification_mode, range.side_effect_class),
+      audited: false,
       sideEffectClass: range.side_effect_class,
-    });
+      seg,
+    };
+    spans.push(span);
+    if (isAuditedSyscallBundle(range.verification_mode, range.side_effect_class)) {
+      pendingAuditedCatalog.push({ span, range });
+    }
+  }
+
+  if (layout === "standalone") {
+    if (arch.insnAlign > 1 && entry % arch.insnAlign !== 0) {
+      return refuse(
+        "elf-entry",
+        "e_entry " + String(entry) + " is not aligned to " + String(arch.insnAlign) + " bytes",
+        24,
+        "entry point",
+      );
+    }
+    let entryMatchesRange = false;
+    for (const span of spans) {
+      if (span.used > 0 && span.vaddr === entry) {
+        entryMatchesRange = true;
+        break;
+      }
+    }
+    if (entryMatchesRange === false) {
+      return refuse(
+        "elf-entry",
+        "e_entry " + String(entry) + " does not land at offset 0 of any declared non-empty range",
+        24,
+        "entry point",
+      );
+    }
   }
 
   const bySpanOffset = spans.slice();
@@ -768,8 +1801,231 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
+  // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
+  // to the executable image size and avoiding hashing non-audited catalog placements.
+  if (pendingAuditedCatalog.length > 0) {
+    const auditedPrimitives = auditedSyscallPrimitives();
+    for (let i = 0; i < pendingAuditedCatalog.length; i++) {
+      const item = pendingAuditedCatalog[i]!;
+      const range = item.range;
+      const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
+      const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
+      const audited =
+        verifiedPrimitive !== undefined &&
+        verifiedPrimitive.target === arch.id &&
+        verifiedPrimitive.code_bytes === range.used_length &&
+        verifiedPrimitive.side_effect_class === range.side_effect_class;
+      // A syscall exception is tied to a verified bundle, not to the label: the range's
+      // bytes have to be the audited primitive's bytes, at the same length, under the same
+      // side-effect class, or the span is not audited and the policy refuses a syscall.
+      item.span.audited = audited;
+      item.span.sideEffectClass = audited
+        ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class
+        : range.side_effect_class;
+    }
+  }
+
+  // Check whether `e_entry` starts with `endbr64` (`f3 0f 1e fa`).
+  let entryFileOffset: number | null = null;
+  for (const seg of executable) {
+    if (entry >= seg.vaddr && entry < seg.vaddr + seg.fileSize) {
+      entryFileOffset = seg.fileOffset + (entry - seg.vaddr);
+      break;
+    }
+  }
+  if (entryFileOffset !== null) {
+    base.elf.hardening.entry_endbr64 = hasEndbr64At(image, entryFileOffset);
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.entry_bti = hasArm64CallLandingAt(image, entryFileOffset);
+    }
+  } else if (arch.id === AARCH64_ARCH.id) {
+    base.elf.hardening.entry_bti = false;
+  }
+
+  const cetPolicy: ElfCetPolicy = options.cet ?? "optional";
+  const btiPacPolicy: ElfCetPolicy = options.btiPac ?? "optional";
+  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
+   * as a set, and a list longer than the image's byte count (the most distinct addresses an
+   * image can hold) is refused before the lookup table is built. */
+  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
+  if (declaredTargets.length > image.length) {
+    return refuse(
+      "elf-cet",
+      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
+      null,
+      "CET indirect targets",
+    );
+  }
+  const indirectTargets = new Set<number>(declaredTargets);
+  if (cetPolicy === "required") {
+    if (base.elf.hardening.cet_ibt === false || base.elf.hardening.cet_shstk === false) {
+      return refuse(
+        "elf-cet",
+        "CET required: image must carry a PT_GNU_PROPERTY note with both IBT and SHSTK bits set",
+        propertyHeader === null ? phoff : propertyHeader.at,
+        "CET properties",
+      );
+    }
+    if (base.elf.hardening.entry_endbr64 === false) {
+      return refuse(
+        "elf-cet",
+        "CET required: e_entry at 0x" + entry.toString(16) + " must start with endbr64 (f3 0f 1e fa)",
+        entryFileOffset,
+        "CET entry",
+      );
+    }
+  }
+
+  /* An `endbr64` is a landing pad wherever its four bytes sit, not only at an instruction
+   * boundary the decoder reports: the pattern hides inside another instruction's immediate
+   * or displacement, or it straddles the end of one range and the start of the next. So the
+   * scan walks every executable byte offset, across range and padding boundaries inside one
+   * segment, and refuses a pattern the project has not declared as a landing site. */
+  if (cetPolicy === "required") {
+    const declaredLanding = new Set<number>();
+    declaredLanding.add(entry);
+    for (const span of spans) {
+      if (span.used === 0) {
+        continue;
+      }
+      declaredLanding.add(span.vaddr);
+      const spanEdges = allowedEdgesBySpan.get(span.id);
+      if (spanEdges === undefined) {
+        continue;
+      }
+      for (const edge of spanEdges) {
+        declaredLanding.add(span.vaddr + edge);
+      }
+    }
+    for (const target of indirectTargets) {
+      declaredLanding.add(target);
+    }
+    const execByVa = executable.slice().sort((a, b) => a.vaddr - b.vaddr);
+    const readExecByteAtVa = (va: number): { byte: number; fileOffset: number } | null => {
+      for (let s = 0; s < execByVa.length; s++) {
+        const seg = execByVa[s] as LoadSegment;
+        if (va >= seg.vaddr && va < seg.vaddr + seg.fileSize) {
+          const fileOffset = seg.fileOffset + (va - seg.vaddr);
+          return { byte: image[fileOffset] as number, fileOffset };
+        }
+      }
+      return null;
+    };
+    for (let s = 0; s < execByVa.length; s++) {
+      const seg = execByVa[s] as LoadSegment;
+      const segStart = seg.fileOffset;
+      const segEnd = seg.fileOffset + seg.fileSize;
+      for (let at = segStart; at + 4 <= segEnd; at++) {
+        if (hasEndbr64At(image, at) === false) {
+          continue;
+        }
+        const landingVa = seg.vaddr + (at - segStart);
+        if (declaredLanding.has(landingVa)) {
+          continue;
+        }
+        return refuse(
+          "elf-cet",
+          "CET required: undeclared endbr64 landing pad at image offset " + String(at) +
+            " (address 0x" + landingVa.toString(16) + ")",
+          at,
+          "CET indirect targets",
+        );
+      }
+      const segVaEnd = seg.vaddr + seg.fileSize;
+      const tailStartVa = segVaEnd - 3 > seg.vaddr ? segVaEnd - 3 : seg.vaddr;
+      for (let va = tailStartVa; va < segVaEnd; va++) {
+        if (va + 4 <= segVaEnd) {
+          continue;
+        }
+        const b0 = readExecByteAtVa(va);
+        const b1 = readExecByteAtVa(va + 1);
+        const b2 = readExecByteAtVa(va + 2);
+        const b3 = readExecByteAtVa(va + 3);
+        if (b0 === null || b1 === null || b2 === null || b3 === null) {
+          continue;
+        }
+        if (b0.byte === 0xf3 && b1.byte === 0x0f && b2.byte === 0x1e && b3.byte === 0xfa) {
+          if (declaredLanding.has(va)) {
+            continue;
+          }
+          return refuse(
+            "elf-cet",
+            "CET required: undeclared endbr64 landing pad across adjacent executable segments at image offset " +
+              String(b0.fileOffset) + " (address 0x" + va.toString(16) + ")",
+            b0.fileOffset,
+            "CET indirect targets",
+          );
+        }
+      }
+    }
+  }
+
+  if (arch.id === AARCH64_ARCH.id && btiPacPolicy === "required") {
+    if (base.elf.hardening.arm64_bti !== true || base.elf.hardening.arm64_pac !== true) {
+      return refuse(
+        "elf-bti-pac",
+        "BTI/PAC required: AArch64 image must carry a PT_GNU_PROPERTY note with GNU_PROPERTY_AARCH64_FEATURE_1_BTI and PAC bits set",
+        propertyHeader === null ? phoff : propertyHeader.at,
+        "AArch64 BTI/PAC properties",
+      );
+    }
+    if (base.elf.hardening.entry_bti !== true) {
+      return refuse(
+        "elf-bti-pac",
+        "BTI/PAC required: e_entry at 0x" + entry.toString(16) + " must start with bti c/jc or paciasp/pacibsp",
+        entryFileOffset,
+        "AArch64 BTI entry",
+      );
+    }
+    const declaredLanding = new Set<number>();
+    declaredLanding.add(entry);
+    for (const span of spans) {
+      if (span.used === 0) continue;
+      declaredLanding.add(span.vaddr);
+      const spanEdges = allowedEdgesBySpan.get(span.id);
+      if (spanEdges !== undefined) {
+        for (const edge of spanEdges) declaredLanding.add(span.vaddr + edge);
+      }
+    }
+    for (const target of indirectTargets) {
+      declaredLanding.add(target);
+      let targetOff: number | null = null;
+      for (const seg of executable) {
+        if (target >= seg.vaddr && target + 4 <= seg.vaddr + seg.fileSize) {
+          targetOff = seg.fileOffset + (target - seg.vaddr);
+          break;
+        }
+      }
+      if (targetOff === null || !hasArm64CallLandingAt(image, targetOff)) {
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI landing pad",
+          targetOff,
+          "AArch64 BTI indirect targets",
+        );
+      }
+    }
+    for (const seg of executable) {
+      const segStart = seg.fileOffset;
+      const segEnd = seg.fileOffset + seg.fileSize;
+      for (let at = segStart; at + 4 <= segEnd; at += 4) {
+        if (!hasArm64LandingPadAt(image, at)) continue;
+        const landingVa = seg.vaddr + (at - segStart);
+        if (declaredLanding.has(landingVa)) continue;
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
+            " (address 0x" + landingVa.toString(16) + ")",
+          at,
+          "AArch64 BTI indirect targets",
+        );
+      }
+    }
+  }
+
   // An authored range holds instructions and then trap padding. Inline data would decode
   // as something, so the sweep has to end exactly at the declared used length.
+  const decodedStartsByVa = new Map<number, string>();
   for (const span of spans) {
     if (span.kind !== "authored" || span.used === 0) {
       continue;
@@ -778,7 +2034,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeLeaf(bytes);
+    const decoded = decodeForArch(arch, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
@@ -788,49 +2044,109 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "inline data",
       );
     }
+    const spanEdges = allowedEdgesBySpan.get(span.id) ?? new Set<number>();
+    for (const insn of decoded.insns) {
+      const va = span.vaddr + insn.offset;
+      decodedStartsByVa.set(va, insn.opClass);
+      if (cetPolicy === "required" && insn.opClass === "cet_endbr") {
+        const isAllowedStart =
+          insn.offset === 0 ||
+          spanEdges.has(insn.offset) ||
+          indirectTargets.has(va);
+        if (!isAllowedStart) {
+          return refuse(
+            "elf-cet",
+            "CET required: stray endbr64 at interior offset +" + String(insn.offset) + " of range " + span.id,
+            span.offset + insn.offset,
+            "CET indirect targets",
+          );
+        }
+      }
+    }
+  }
+
+  if (cetPolicy === "required" && indirectTargets.size > 0) {
+    for (const targetVa of indirectTargets) {
+      let targetFileOff: number | null = null;
+      for (const seg of executable) {
+        if (targetVa >= seg.vaddr && targetVa + 4 <= seg.vaddr + seg.fileSize) {
+          targetFileOff = seg.fileOffset + (targetVa - seg.vaddr);
+          break;
+        }
+      }
+      if (targetFileOff === null) {
+        return refuse(
+          "elf-cet",
+          "CET required: indirect target 0x" + targetVa.toString(16) + " lies outside executable segments",
+          null,
+          "CET indirect targets",
+        );
+      }
+      const opClass = decodedStartsByVa.get(targetVa);
+      if (opClass !== undefined && opClass !== "cet_endbr") {
+        return refuse(
+          "elf-cet",
+          "CET required: indirect target 0x" + targetVa.toString(16) + " does not decode as endbr64",
+          targetFileOff,
+          "CET indirect targets",
+        );
+      }
+      if (!hasEndbr64At(image, targetFileOff)) {
+        return refuse(
+          "elf-cet",
+          "CET required: indirect target 0x" + targetVa.toString(16) + " must start with endbr64 (f3 0f 1e fa)",
+          targetFileOff,
+          "CET indirect targets",
+        );
+      }
+    }
   }
 
   for (const span of spans) {
-    for (let i = span.offset + span.used; i < span.offset + span.capacity; i++) {
-      if ((image[i] as number) === TRAP_BYTE) {
-        continue;
-      }
+    const badAt = firstNonTrapOffset(arch, image, span.offset + span.used, span.offset + span.capacity);
+    if (badAt >= 0) {
       return refuse(
         "elf-padding",
-        "range " + span.id + " has " + toHex([image[i] as number]) + " at offset " + String(i - span.offset) +
-          ", past its used length " + String(span.used) + "; every byte up to capacity must be cc",
-        i,
+        "range " + span.id + " has " + toHex([image[badAt] as number]) + " at offset " + String(badAt - span.offset) +
+          ", past its used length " + String(span.used) + "; every byte up to capacity must be " + arch.trapPatternHex,
+        badAt,
         "trap padding",
       );
     }
   }
 
-  const covered: boolean[] = [];
-  for (let i = 0; i < code.fileSize; i++) {
-    covered.push(false);
-  }
-  for (const span of spans) {
-    for (let i = span.offset; i < span.offset + span.capacity; i++) {
-      covered[i - codeStart] = true;
+  for (const seg of executable) {
+    const segStart = seg.fileOffset;
+    const segEnd = seg.fileOffset + seg.fileSize;
+    const covered = new Uint8Array(seg.fileSize);
+    for (const span of spans) {
+      if (span.seg !== seg) {
+        continue;
+      }
+      for (let i = span.offset; i < span.offset + span.capacity; i++) {
+        covered[i - segStart] = 1;
+      }
     }
-  }
-  for (let i = 0; i < code.fileSize; i++) {
-    if (covered[i] === true) {
-      continue;
+    for (let i = 0; i < seg.fileSize; i++) {
+      if (covered[i] === 1) {
+        continue;
+      }
+      if ((image[segStart + i] as number) === trapByteAt(arch, i)) {
+        continue;
+      }
+      return refuse(
+        "elf-coverage",
+        "executable byte at image offset " + String(segStart + i) + " belongs to no envelope, range, or " +
+          arch.trapPatternHex + " padding",
+        segStart + i,
+        "executable coverage",
+      );
     }
-    if ((image[codeStart + i] as number) === TRAP_BYTE) {
-      continue;
-    }
-    return refuse(
-      "elf-coverage",
-      "executable byte at image offset " + String(codeStart + i) + " belongs to no envelope, range, or cc padding",
-      codeStart + i,
-      "executable coverage",
-    );
+    void segEnd;
   }
 
-  // Report the padding runs as regions of their own, so the whole executable segment is
-  // accounted for in the result.
+  // Report the padding runs across every executable segment as regions of their own, so
+  // every executable byte is accounted for in the result.
   const regions: RegionFacts[] = [];
   for (const span of spans) {
     const bytes: number[] = [];
@@ -841,7 +2157,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       range_id: span.id,
       kind: span.kind,
       file_offset: span.offset,
-      vaddr: code.vaddr + (span.offset - codeStart),
+      vaddr: span.vaddr,
       capacity: span.capacity,
       used_length: span.used,
       bytes: span.used,
@@ -850,49 +2166,53 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
   let paddingIndex = 0;
-  let at = codeStart;
-  while (at < codeEnd) {
-    let inSpan = false;
-    for (const span of spans) {
-      if (at >= span.offset && at < span.offset + span.capacity) {
-        inSpan = true;
-        break;
-      }
-    }
-    if (inSpan) {
-      at++;
-      continue;
-    }
-    const start = at;
-    while (at < codeEnd) {
-      let stillFree = true;
+  for (const seg of executable) {
+    const segStart = seg.fileOffset;
+    const segEnd = seg.fileOffset + seg.fileSize;
+    let at = segStart;
+    while (at < segEnd) {
+      let inSpan = false;
       for (const span of spans) {
-        if (at >= span.offset && at < span.offset + span.capacity) {
-          stillFree = false;
+        if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
+          inSpan = true;
           break;
         }
       }
-      if (stillFree === false) {
-        break;
+      if (inSpan) {
+        at++;
+        continue;
       }
-      at++;
+      const start = at;
+      while (at < segEnd) {
+        let stillFree = true;
+        for (const span of spans) {
+          if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
+            stillFree = false;
+            break;
+          }
+        }
+        if (stillFree === false) {
+          break;
+        }
+        at++;
+      }
+      const bytes: number[] = [];
+      for (let i = start; i < at; i++) {
+        bytes.push(image[i] as number);
+      }
+      regions.push({
+        range_id: "padding_" + String(paddingIndex),
+        kind: "padding",
+        file_offset: start,
+        vaddr: seg.vaddr + (start - segStart),
+        capacity: at - start,
+        used_length: 0,
+        bytes: at - start,
+        sha256: digest(bytes),
+        audited: false,
+      });
+      paddingIndex++;
     }
-    const bytes: number[] = [];
-    for (let i = start; i < at; i++) {
-      bytes.push(image[i] as number);
-    }
-    regions.push({
-      range_id: "padding_" + String(paddingIndex),
-      kind: "padding",
-      file_offset: start,
-      vaddr: code.vaddr + (start - codeStart),
-      capacity: at - start,
-      used_length: 0,
-      bytes: at - start,
-      sha256: digest(bytes),
-      audited: false,
-    });
-    paddingIndex++;
   }
   regions.sort((a, b) => a.file_offset - b.file_offset);
   base.elf.regions = regions;
@@ -907,12 +2227,17 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       span_id: span.id,
       kind: span.kind,
       file_offset: span.offset,
+      vaddr: span.vaddr,
       bytes,
       audited: span.audited,
       side_effect_class: span.sideEffectClass,
     });
   }
-  const policy: SyscallPolicyResult = syscallPolicy(syscallSpans);
+  // A caller may supply its own policy over the same verified spans, so a layer such as a
+  // derived seccomp filter reads the spans without parsing the image again.
+  const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
+  const policy: SyscallPolicyResult =
+    customPolicy === undefined ? syscallPolicy(syscallSpans, arch) : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {

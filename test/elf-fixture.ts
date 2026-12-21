@@ -166,6 +166,17 @@ export const OPEN_ARGV1: string =
 export const OPEN_ARGV1_WRONLY: string =
   "488b742410bf9cffffffba01000000b8010100000f0589c7b8e70000000f05";
 
+/**
+ * `mov rsi, [rsp+16]` ; `mov edi, -100` ; `xor edx, edx` ; `mov eax, 257` ; `syscall` ;
+ * `test rax, rax` ; `js fault` ; `xor edi, edi` ; `mov eax, 231` ; `syscall` ; `ud2`.
+ *
+ * openat(AT_FDCWD, argv[1], O_RDONLY), then exit_group(0) when the descriptor is not
+ * negative. A path the guest cannot reach runs `ud2`, so a caller that hands the guest an
+ * unreachable path sees a fault instead of a quiet exit.
+ */
+export const OPEN_ARGV1_OR_UD2: string =
+  "488b742410" + "bf9cffffff" + "31d2" + "b801010000" + "0f05" + "4885c0" + "7809" + "31ff" + "b8e7000000" + "0f05" + "0f0b";
+
 /** `mov eax, 39` ; `syscall` ; exit_group(0). getpid, which the leaf filter refuses. */
 export const GETPID: string = "b8270000000f05b8e700000031ff0f05";
 

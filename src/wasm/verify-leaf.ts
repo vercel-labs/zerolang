@@ -1,0 +1,5597 @@
+/**
+ * Static verifier for WebAssembly (`wasm32`) leaf functions and modules (`zero verify-wasm-leaf`).
+ *
+ * Enforces five fail-closed obligations:
+ *   1. Slot byte cap, dual-decoder cross-check, WebAssembly stack typing, and profile
+ *      instruction/side-effect allowlist (scalar vs SIMD, memory.grow, pure vs mem_write).
+ *   2. Acyclic call graph (`call_indirect` refused, direct `call` cycles and excessive call
+ *      depth refused).
+ *   3. Bounded loops: every `loop` with a back edge must have an `i32` induction local with
+ *      a monotone nonzero constant step, no 32-bit wraparound at its update, and a dominating
+ *      comparison guard on every back edge (either a bottom-tested `br_if` back edge or a
+ *      top-tested dominating `br_if` loop exit).
+ *   4. Memory bounds with 32-bit wrap safety: every load, store, `memory.copy`, and
+ *      `memory.fill` is checked in unbounded integer arithmetic (`uint32(addr) + uint32(offset)
+ *      + width <= memBytes`), and any `i32` address arithmetic that can wrap modulo `2^32`
+ *      loses pointer provenance and fails closed.
+ *   5. Module policy checks when verifying a `.wasm` container (imports, explicit memory
+ *      bounds, slot caps).
+ *
+ * Nothing in this module executes, assembles, or modifies WebAssembly bytes.
+ */
+import { createHash } from "node:crypto";
+
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import { crossCheckWasmInstructions, crossCheckWasmModule, type WasmDisagreement } from "./cross-check.ts";
+import {
+  decodeWasmInstructions,
+  decodeWasmModule,
+  type WasmBlockType,
+  type WasmDecodedModule,
+  type WasmInsn,
+} from "./decode.ts";
+import { WASM_ORACLE_NAME } from "./oracle.ts";
+import { decodeU32Leb } from "./slot.ts";
+import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
+import {
+  WASM_END_BYTE,
+  WASM_MAX_MODULE_BYTES,
+  WASM_PAGE_BYTES,
+  valTypeCode,
+  valTypeFromCode,
+  type WasmFuncType,
+  type WasmLocalDecl,
+  type WasmProfile,
+  type WasmRefType,
+  type WasmValType,
+} from "./types.ts";
+
+const U32_MAX = 0xffffffff;
+const I32_MAX = 0x7fffffff;
+const I32_MIN = -0x80000000;
+const MAX_STEP_MAGNITUDE = 4096;
+const MAX_MODULE_VERIFY_WORK = 250_000;
+const MAX_CTRL_DEPTH = 256;
+const MAX_TABLE_ELEMENTS = 65536;
+export const MAX_WASM_SUB_REGIONS = 256;
+export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
+
+const VAL_UNKNOWN = 0;
+const VAL_I32 = 0x7f;
+const VAL_I64 = 0x7e;
+const VAL_F32 = 0x7d;
+const VAL_F64 = 0x7c;
+const VAL_V128 = 0x7b;
+const VAL_FUNCREF = 0x70;
+const VAL_EXTERNREF = 0x6f;
+
+export type WasmCalleeSpec = {
+  index: number;
+  params: readonly WasmValType[];
+  results: readonly WasmValType[];
+  /** Transitive direct call targets of this callee, for cycle and depth checks. */
+  calls: readonly number[];
+  /** True when this callee has no memory or global write side effects. */
+  pure: boolean;
+  /** True when this callee is an external host import rather than a locally verified function body. */
+  isImport?: boolean;
+  /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
+  wasiImport?: WasiAllowedFunction;
+};
+
+export type WasmCallContext = {
+  selfIndex: number;
+  callees: readonly WasmCalleeSpec[];
+};
+
+export type WasmMemorySubRegion = {
+  name: string;
+  base: number;
+  size: number;
+  access: "read" | "read_write";
+};
+
+export type WasmImmutableTable = {
+  tableIndex: number;
+  size: number;
+  slots: readonly (number | null)[];
+  /** Canonical interned signature ID per slot (null when slot is empty). */
+  slotSigIds: readonly (number | null)[];
+  /** Deduplicated target function indices grouped by canonical signature ID. */
+  targetsBySigId: ReadonlyMap<number, readonly number[]>;
+};
+
+export type WasmTableBound = {
+  elemType: WasmRefType;
+  min: number;
+  max: number | null;
+  isLocal: boolean;
+  /** True when the table may grow at runtime (via table.grow anywhere in the module or host growth on an exported table). */
+  canGrow?: boolean;
+};
+
+export type WasmLeafVerifyOptions = {
+  profile?: WasmProfile;
+  signature?: WasmFuncType;
+  memoryPages?: number;
+  memoryMaxPages?: number;
+  memorySubRegions?: readonly WasmMemorySubRegion[];
+  callContext?: WasmCallContext | null;
+  tables?: readonly WasmTableBound[];
+  declaredFuncs?: readonly number[];
+  /** Skip the second oracle decoder cross-check (defaults to false). */
+  skipOracle?: boolean;
+};
+
+export type WasmLeafFacts = {
+  bytes: number;
+  instructions: number;
+  locals: number;
+  loops: number;
+  boundedLoops: number;
+  calls: number;
+  indirectCalls?: number;
+  memoryOps: number;
+  maxStackDepth: number;
+  usesSimd: boolean;
+  writesMemory: boolean;
+  memoryBytes: number;
+};
+
+export type WasmWaivedSite = {
+  funcIndex: number;
+  offset: number;
+  code: string;
+  message: string;
+  bytesHex: string | null;
+  exceptionId: string;
+};
+
+export type WasmWaiverChecker = (site: {
+  funcIndex: number;
+  offset: number;
+  code: string;
+  message: string;
+  bytesHex: string | null;
+}) => string | null;
+
+export type WasmLeafVerifyResult = {
+  ok: boolean;
+  code: string;
+  message: string;
+  profile: string;
+  target: string;
+  leaf: {
+    bytes: number;
+    sha256: string;
+    funcIndex: number | null;
+  };
+  facts: WasmLeafFacts | null;
+  oracle: {
+    used: boolean;
+    name: string | null;
+    checked: number;
+  };
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+  disagreements: WasmDisagreement[];
+  waived?: WasmWaivedSite[];
+};
+
+type Failure = {
+  code: string;
+  message: string;
+  offset: number | null;
+  bytesHex: string | null;
+  invariant: string;
+};
+
+type CmpMeta = {
+  op: number;
+  lhsLocal: number;
+  rhsLocal: number;
+  lhsVersion: number;
+  rhsVersion: number;
+  lenVersion: number;
+  rhsConst: number | null;
+  rhsIsLen: boolean;
+  lhsConst: number | null;
+  lhsIsLen: boolean;
+  lhsOffset: number;
+  rhsOffset: number;
+};
+
+type AbsVal = {
+  kind: "ptr" | "len" | "int" | "ref" | "top";
+  lo: number;
+  hi: number;
+  maxMinusLen: number | null;
+  localIdx: number;
+  localVersion: number;
+  localOffset: number;
+  cmp: CmpMeta | null;
+};
+
+function makeTop(): AbsVal {
+  return { kind: "top", lo: 0, hi: U32_MAX, maxMinusLen: null, localIdx: -1, localVersion: -1, localOffset: 0, cmp: null };
+}
+
+function makeRef(localIdx = -1, localVersion = -1): AbsVal {
+  return { kind: "ref", lo: 0, hi: U32_MAX, maxMinusLen: null, localIdx, localVersion, localOffset: 0, cmp: null };
+}
+
+function makeInt(lo: number, hi: number, maxMinusLen: number | null = null, localIdx = -1, localOffset = 0, localVersion = -1): AbsVal {
+  const clo = lo < 0 ? 0 : lo > U32_MAX ? U32_MAX : lo;
+  const chi = hi < clo ? clo : hi > U32_MAX ? U32_MAX : hi;
+  return { kind: "int", lo: clo, hi: chi, maxMinusLen, localIdx, localVersion, localOffset, cmp: null };
+}
+
+function makeConst(u32: number): AbsVal {
+  const v = u32 >>> 0;
+  return { kind: "int", lo: v, hi: v, maxMinusLen: null, localIdx: -1, localVersion: -1, localOffset: 0, cmp: null };
+}
+
+function makePtr(offLo: number, offHi: number, maxOffMinusLen: number | null, localIdx = -1, localVersion = -1): AbsVal {
+  return {
+    kind: "ptr",
+    lo: offLo < 0 ? 0 : offLo,
+    hi: offHi < 0 ? 0 : offHi,
+    maxMinusLen: maxOffMinusLen,
+    localIdx,
+    localVersion,
+    localOffset: 0,
+    cmp: null,
+  };
+}
+
+function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1): AbsVal {
+  return {
+    kind: "len",
+    lo: lo < 0 ? 0 : lo,
+    hi: hi < lo ? lo : hi,
+    maxMinusLen: 0,
+    localIdx,
+    localVersion,
+    localOffset: 0,
+    cmp: null,
+  };
+}
+
+function cloneAbs(v: AbsVal): AbsVal {
+  return {
+    kind: v.kind,
+    lo: v.lo,
+    hi: v.hi,
+    maxMinusLen: v.maxMinusLen,
+    localIdx: v.localIdx,
+    localVersion: v.localVersion,
+    localOffset: v.localOffset,
+    cmp: v.cmp,
+  };
+}
+
+function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "ref" && b.kind === "ref") {
+    return makeRef(a.localIdx === b.localIdx ? a.localIdx : -1);
+  }
+  if (a.kind === "ref" || b.kind === "ref") {
+    return makeRef();
+  }
+  if (a.kind === "top" || b.kind === "top") return makeTop();
+  const maxMinusLen =
+    a.maxMinusLen !== null && b.maxMinusLen !== null
+      ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
+      : null;
+  if (a.kind === "ptr" && b.kind === "ptr") {
+    return makePtr(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, a.localIdx === b.localIdx ? a.localIdx : -1);
+  }
+  if (a.kind === "len" && b.kind === "len") {
+    return makeLen(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, a.localIdx === b.localIdx ? a.localIdx : -1);
+  }
+  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
+    return makeInt(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, -1, 0);
+  }
+  return makeTop();
+}
+
+function sha256Hex(bytes: readonly number[]): string {
+  const buf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    buf[i] = bytes[i] as number;
+  }
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+function valTypeName(code: number): string {
+  if (code === VAL_I32) return "i32";
+  if (code === VAL_I64) return "i64";
+  if (code === VAL_F32) return "f32";
+  if (code === VAL_F64) return "f64";
+  if (code === VAL_V128) return "v128";
+  if (code === VAL_FUNCREF) return "funcref";
+  if (code === VAL_EXTERNREF) return "externref";
+  return "unknown";
+}
+
+function isRefTypeCode(code: number): boolean {
+  return code === VAL_FUNCREF || code === VAL_EXTERNREF;
+}
+
+function defaultAbsForType(code: number, localIdx = -1, localVersion = -1): AbsVal {
+  return isRefTypeCode(code) ? makeRef(localIdx, localVersion) : makeTop();
+}
+
+function isNumOrVecType(code: number): boolean {
+  return (
+    code === VAL_I32 ||
+    code === VAL_I64 ||
+    code === VAL_F32 ||
+    code === VAL_F64 ||
+    code === VAL_V128
+  );
+}
+
+function validateLeafConstExpr(
+  expr: readonly WasmInsn[],
+  expectedType: number,
+  importedGlobals: readonly { valType: WasmValType; mutable: boolean }[],
+  totalFuncs: number,
+  allowSimd: boolean,
+  label: string,
+): Failure | null {
+  if (expr.length === 0) {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: empty constant expression`,
+      offset: null,
+      bytesHex: null,
+      invariant: "type-safety",
+    };
+  }
+  const last = expr[expr.length - 1]!;
+  if (last.opcode !== WASM_END_BYTE) {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: constant expression missing closing end`,
+      offset: last.offset,
+      bytesHex: last.bytesHex,
+      invariant: "decoding",
+    };
+  }
+  if (expr.length !== 2) {
+    const insn = expr[0]!;
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: constant expression must produce exactly one value`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  const insn = expr[0]!;
+  let actualType = VAL_UNKNOWN;
+  if (insn.opcode === 0x41) {
+    actualType = VAL_I32;
+  } else if (insn.opcode === 0x42) {
+    actualType = VAL_I64;
+  } else if (insn.opcode === 0x43) {
+    actualType = VAL_F32;
+  } else if (insn.opcode === 0x44) {
+    actualType = VAL_F64;
+  } else if (insn.opcode === 0xfd && insn.subOpcode === 12) {
+    if (!allowSimd) {
+      return {
+        code: "simd-disallowed",
+        message: `${label}: v128.const is disallowed by profile`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "allowlist",
+      };
+    }
+    actualType = VAL_V128;
+  } else if (insn.opcode === 0xd0) {
+    if (insn.imm.kind !== "reftype") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected reftype immediate for ref.null`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    actualType = valTypeCode(insn.imm.refType);
+  } else if (insn.opcode === 0xd2) {
+    if (insn.imm.kind !== "u32") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected func index for ref.func`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    if (insn.imm.value >= totalFuncs) {
+      return {
+        code: "wasm-unknown-func",
+        message: `${label}: unknown function index ${String(insn.imm.value)} in ref.func`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    actualType = VAL_FUNCREF;
+  } else if (insn.opcode === 0x23) {
+    if (insn.imm.kind !== "u32") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected global index for global.get`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    const g = importedGlobals[insn.imm.value];
+    if (g === undefined) {
+      return {
+        code: "wasm-invalid-const-expr",
+        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an imported global`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (g.mutable) {
+      return {
+        code: "wasm-invalid-const-expr",
+        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an immutable global`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    actualType = valTypeCode(g.valType);
+  } else {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: opcode ${insn.mnemonic} is not allowed in constant expression`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (actualType !== expectedType) {
+    return {
+      code: "wasm-type-mismatch",
+      message: `${label}: constant expression type mismatch (expected ${valTypeName(expectedType)}, got ${valTypeName(actualType)})`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  return null;
+}
+
+function scalarMemInfo(op: number): { isStore: boolean; valType: number; maxAlign: number; width: number } {
+  switch (op) {
+    case 0x28: return { isStore: false, valType: VAL_I32, maxAlign: 2, width: 4 };
+    case 0x29: return { isStore: false, valType: VAL_I64, maxAlign: 3, width: 8 };
+    case 0x2a: return { isStore: false, valType: VAL_F32, maxAlign: 2, width: 4 };
+    case 0x2b: return { isStore: false, valType: VAL_F64, maxAlign: 3, width: 8 };
+    case 0x2c:
+    case 0x2d: return { isStore: false, valType: VAL_I32, maxAlign: 0, width: 1 };
+    case 0x2e:
+    case 0x2f: return { isStore: false, valType: VAL_I32, maxAlign: 1, width: 2 };
+    case 0x30:
+    case 0x31: return { isStore: false, valType: VAL_I64, maxAlign: 0, width: 1 };
+    case 0x32:
+    case 0x33: return { isStore: false, valType: VAL_I64, maxAlign: 1, width: 2 };
+    case 0x34:
+    case 0x35: return { isStore: false, valType: VAL_I64, maxAlign: 2, width: 4 };
+    case 0x36: return { isStore: true, valType: VAL_I32, maxAlign: 2, width: 4 };
+    case 0x37: return { isStore: true, valType: VAL_I64, maxAlign: 3, width: 8 };
+    case 0x38: return { isStore: true, valType: VAL_F32, maxAlign: 2, width: 4 };
+    case 0x39: return { isStore: true, valType: VAL_F64, maxAlign: 3, width: 8 };
+    case 0x3a: return { isStore: true, valType: VAL_I32, maxAlign: 0, width: 1 };
+    case 0x3b: return { isStore: true, valType: VAL_I32, maxAlign: 1, width: 2 };
+    case 0x3c: return { isStore: true, valType: VAL_I64, maxAlign: 0, width: 1 };
+    case 0x3d: return { isStore: true, valType: VAL_I64, maxAlign: 1, width: 2 };
+    default: return { isStore: true, valType: VAL_I64, maxAlign: 2, width: 4 };
+  }
+}
+
+function simdMemInfo(sub: number): { isStore: boolean; maxAlign: number; width: number; isLane: boolean } | null {
+  if (sub === 0) return { isStore: false, maxAlign: 4, width: 16, isLane: false };
+  if (sub >= 1 && sub <= 6) return { isStore: false, maxAlign: 3, width: 8, isLane: false };
+  if (sub === 7) return { isStore: false, maxAlign: 0, width: 1, isLane: false };
+  if (sub === 8) return { isStore: false, maxAlign: 1, width: 2, isLane: false };
+  if (sub === 9 || sub === 92) return { isStore: false, maxAlign: 2, width: 4, isLane: false };
+  if (sub === 10 || sub === 93) return { isStore: false, maxAlign: 3, width: 8, isLane: false };
+  if (sub === 11) return { isStore: true, maxAlign: 4, width: 16, isLane: false };
+  if (sub === 84) return { isStore: false, maxAlign: 0, width: 1, isLane: true };
+  if (sub === 85) return { isStore: false, maxAlign: 1, width: 2, isLane: true };
+  if (sub === 86) return { isStore: false, maxAlign: 2, width: 4, isLane: true };
+  if (sub === 87) return { isStore: false, maxAlign: 3, width: 8, isLane: true };
+  if (sub === 88) return { isStore: true, maxAlign: 0, width: 1, isLane: true };
+  if (sub === 89) return { isStore: true, maxAlign: 1, width: 2, isLane: true };
+  if (sub === 90) return { isStore: true, maxAlign: 2, width: 4, isLane: true };
+  if (sub === 91) return { isStore: true, maxAlign: 3, width: 8, isLane: true };
+  return null;
+}
+
+function isSimdUnary(sub: number): boolean {
+  if (sub === 77 || sub === 94 || sub === 95) return true;
+  if (sub === 96 || sub === 97 || sub === 98) return true;
+  if (sub >= 103 && sub <= 106) return true;
+  if (sub === 116 || sub === 117 || sub === 122) return true;
+  if (sub >= 124 && sub <= 129) return true;
+  if (sub >= 135 && sub <= 138) return true;
+  if (sub === 148) return true;
+  if (sub === 160 || sub === 161) return true;
+  if (sub >= 167 && sub <= 170) return true;
+  if (sub === 192 || sub === 193) return true;
+  if (sub >= 199 && sub <= 202) return true;
+  if (sub === 224 || sub === 225 || sub === 227) return true;
+  if (sub === 236 || sub === 237 || sub === 239) return true;
+  if (sub >= 248 && sub <= 255) return true;
+  return false;
+}
+
+function isSimdBinary(sub: number): boolean {
+  if (sub >= 35 && sub <= 76) return true;
+  if (sub >= 78 && sub <= 81) return true;
+  if (sub === 101 || sub === 102) return true;
+  if (sub >= 110 && sub <= 115) return true;
+  if ((sub >= 118 && sub <= 121) || sub === 123) return true;
+  if (sub === 130 || sub === 133 || sub === 134) return true;
+  if ((sub >= 142 && sub <= 147) || (sub >= 149 && sub <= 153) || (sub >= 155 && sub <= 159)) return true;
+  if (sub === 174 || sub === 177 || (sub >= 181 && sub <= 186) || (sub >= 188 && sub <= 191)) return true;
+  if (sub === 206 || sub === 209 || (sub >= 213 && sub <= 223)) return true;
+  if (sub >= 228 && sub <= 235) return true;
+  if (sub >= 240 && sub <= 247) return true;
+  return false;
+}
+
+function decodeLocalsPrefix(
+  bytes: readonly number[],
+  maxLocals: number,
+  allowSimd: boolean,
+): { ok: true; locals: WasmLocalDecl[]; totalExtra: number; insnsOffset: number } | { ok: false; failure: Failure } {
+  if (bytes.length === 0) {
+    return {
+      ok: false,
+      failure: {
+        code: "empty-leaf",
+        message: "wasm leaf is empty",
+        offset: 0,
+        bytesHex: "",
+        invariant: "decoding",
+      },
+    };
+  }
+  const groupCount = decodeU32Leb(bytes, 0);
+  if (groupCount.ok === false) {
+    return {
+      ok: false,
+      failure: {
+        code: groupCount.code,
+        message: `invalid locals group count: ${groupCount.message}`,
+        offset: groupCount.offset,
+        bytesHex: null,
+        invariant: "decoding",
+      },
+    };
+  }
+  let pos = groupCount.length;
+  const locals: WasmLocalDecl[] = [];
+  let totalExtra = 0;
+  for (let i = 0; i < groupCount.value; i++) {
+    const cnt = decodeU32Leb(bytes, pos);
+    if (cnt.ok === false) {
+      return {
+        ok: false,
+        failure: {
+          code: cnt.code,
+          message: `invalid local run count at offset ${String(pos)}: ${cnt.message}`,
+          offset: pos,
+          bytesHex: null,
+          invariant: "decoding",
+        },
+      };
+    }
+    pos += cnt.length;
+    if (pos >= bytes.length) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-truncated",
+          message: `truncated local value type at offset ${String(pos)}`,
+          offset: pos,
+          bytesHex: null,
+          invariant: "decoding",
+        },
+      };
+    }
+    const vt = valTypeFromCode(bytes[pos] as number);
+    if (vt === null) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-invalid-valtype",
+          message: `invalid local value type 0x${(bytes[pos] as number).toString(16)} at offset ${String(pos)}`,
+          offset: pos,
+          bytesHex: (bytes[pos] as number).toString(16).padStart(2, "0"),
+          invariant: "decoding",
+        },
+      };
+    }
+    if (vt === "v128" && !allowSimd) {
+      return {
+        ok: false,
+        failure: {
+          code: "simd-disallowed",
+          message: `v128 local declaration at offset ${String(pos)} is disallowed by profile`,
+          offset: pos,
+          bytesHex: "7b",
+          invariant: "allowlist",
+        },
+      };
+    }
+    pos += 1;
+    totalExtra += cnt.value;
+    if (totalExtra > maxLocals) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-locals-limit",
+          message: `local declarations (${String(totalExtra)}) exceed profile cap of ${String(maxLocals)}`,
+          offset: pos,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+    locals.push({ count: cnt.value, valType: vt });
+  }
+  return { ok: true, locals, totalExtra, insnsOffset: pos };
+}
+
+/**
+ * Checks that the direct call graph starting from `rootIndex` is acyclic and within
+ * `maxCallDepth` using an explicit iterative stack that enforces `maxCallDepth` while
+ * walking (preventing call-stack overflow on deep chains).
+ */
+export function checkWasmCallGraphAcyclic(
+  rootIndex: number,
+  adjacency: ReadonlyMap<number, readonly number[]>,
+  maxCallDepth: number,
+  workBudget: { remaining: number } | null = null,
+): Failure | null {
+  const state = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
+  const depthMemo = new Map<number, number>();
+  const stack: { node: number; edgeIdx: number; maxChild: number }[] = [
+    { node: rootIndex, edgeIdx: 0, maxChild: 0 },
+  ];
+  state.set(rootIndex, 1);
+
+  while (stack.length > 0) {
+    if (workBudget !== null) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) {
+        return {
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
+          offset: null,
+          bytesHex: null,
+          invariant: "capacity",
+        };
+      }
+    }
+    const top = stack[stack.length - 1]!;
+    const currentDepth = stack.length - 1;
+    if (currentDepth > maxCallDepth) {
+      return {
+        code: "call-depth-exceeded",
+        message: `static call depth (${String(currentDepth)}) exceeds profile cap of ${String(maxCallDepth)}`,
+        offset: null,
+        bytesHex: null,
+        invariant: "acyclic-calls",
+      };
+    }
+
+    const edges = adjacency.get(top.node);
+    if (edges === undefined || top.edgeIdx >= edges.length) {
+      state.set(top.node, 2);
+      depthMemo.set(top.node, top.maxChild);
+      const finishedDepth = top.maxChild;
+      stack.pop();
+      if (stack.length > 0) {
+        const parent = stack[stack.length - 1]!;
+        const cand = 1 + finishedDepth;
+        if (cand > parent.maxChild) parent.maxChild = cand;
+        if (parent.maxChild > maxCallDepth) {
+          return {
+            code: "call-depth-exceeded",
+            message: `static call depth (${String(parent.maxChild)}) exceeds profile cap of ${String(maxCallDepth)}`,
+            offset: null,
+            bytesHex: null,
+            invariant: "acyclic-calls",
+          };
+        }
+      }
+      continue;
+    }
+
+    const next = edges[top.edgeIdx] as number;
+    top.edgeIdx += 1;
+    const st = state.get(next) ?? 0;
+    if (st === 1) {
+      return {
+        code: "call-cycle",
+        message: `call graph contains a cycle involving function ${String(next)}`,
+        offset: null,
+        bytesHex: null,
+        invariant: "acyclic-calls",
+      };
+    }
+    if (st === 2) {
+      const childDepth = depthMemo.get(next) ?? 0;
+      const totalDepth = currentDepth + 1 + childDepth;
+      if (totalDepth > maxCallDepth) {
+        return {
+          code: "call-depth-exceeded",
+          message: `static call depth (${String(totalDepth)}) exceeds profile cap of ${String(maxCallDepth)}`,
+          offset: null,
+          bytesHex: null,
+          invariant: "acyclic-calls",
+        };
+      }
+      const cand = 1 + childDepth;
+      if (cand > top.maxChild) top.maxChild = cand;
+      continue;
+    }
+    if (currentDepth + 1 > maxCallDepth) {
+      return {
+        code: "call-depth-exceeded",
+        message: `static call depth (${String(currentDepth + 1)}) exceeds profile cap of ${String(maxCallDepth)}`,
+        offset: null,
+        bytesHex: null,
+        invariant: "acyclic-calls",
+      };
+    }
+    state.set(next, 1);
+    stack.push({ node: next, edgeIdx: 0, maxChild: 0 });
+  }
+
+  return null;
+}
+
+type ExitGuard = {
+  pc: number;
+  guardCmp: CmpMeta | null;
+  guardNegated: boolean;
+  directCondLocal: number;
+};
+
+type LoopRange = {
+  headerPc: number;
+  endPc: number;
+  ctrlDepth: number;
+  backEdges: {
+    pc: number;
+    kind: "br" | "br_if" | "br_table";
+    insn: WasmInsn;
+    guardCmp: CmpMeta | null;
+    guardNegated: boolean;
+    directCondLocal: number;
+    backEdgeLocals: readonly AbsVal[];
+  }[];
+  exitGuards: ExitGuard[];
+};
+
+type StepUpdate = {
+  pc: number;
+  delta: number;
+  insn: WasmInsn;
+  inBranch: boolean;
+};
+
+function isSafeSubRegionName(name: string): boolean {
+  if (name.length === 0 || name.length > 64) return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    const ok =
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      (c >= 48 && c <= 57) ||
+      c === 46 || // '.'
+      c === 95 || // '_'
+      c === 45; // '-'
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function parseSubRegionBoundToken(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 8) return null;
+    for (let i = 0; i < hex.length; i++) {
+      const c = hex.charCodeAt(i);
+      const isHex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+      if (!isHex) return null;
+    }
+    const v = Number.parseInt(hex, 16);
+    return Number.isSafeInteger(v) && v >= 0 && v <= U32_MAX ? v : null;
+  }
+  if (s.length > 10) return null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+  }
+  const v = Number.parseInt(s, 10);
+  return Number.isSafeInteger(v) && v >= 0 && v <= U32_MAX ? v : null;
+}
+
+/**
+ * Validates structural invariants of a wasm32 linear-memory sub-region list independent of
+ * a specific module's memory size (count cap, safe unique names, integer bounds, access
+ * mode, 32-bit range, and pairwise non-overlap).
+ */
+export function validateSubRegionsStructure(
+  regions: readonly WasmMemorySubRegion[],
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  if (regions.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `linear-memory sub-regions list exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const seenNames = new Set<string>();
+  const sorted: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < regions.length; i++) {
+    const r = regions[i]!;
+    if (typeof r.name !== "string" || !isSafeSubRegionName(r.name)) {
+      return {
+        ok: false,
+        message: `invalid linear-memory sub-region name "${String(r.name)}" (expected 1..64 chars from [A-Za-z0-9._-])`,
+      };
+    }
+    if (seenNames.has(r.name)) {
+      return {
+        ok: false,
+        message: `duplicate linear-memory sub-region name "${r.name}"`,
+      };
+    }
+    seenNames.add(r.name);
+    if (
+      typeof r.base !== "number" ||
+      typeof r.size !== "number" ||
+      !Number.isInteger(r.base) ||
+      !Number.isInteger(r.size) ||
+      r.base < 0 ||
+      r.size <= 0 ||
+      r.base + r.size > U32_MAX + 1 ||
+      (r.access !== "read" && r.access !== "read_write")
+    ) {
+      return {
+        ok: false,
+        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) access="${String(r.access)}"`,
+      };
+    }
+    sorted.push({ name: r.name, base: r.base, size: r.size, access: r.access });
+  }
+  sorted.sort((a, b) => a.base - b.base);
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]!;
+    const cur = sorted[i]!;
+    if (prev.base + prev.size > cur.base) {
+      return {
+        ok: false,
+        message: `linear-memory sub-regions "${prev.name}" and "${cur.name}" overlap`,
+      };
+    }
+  }
+  return { ok: true, regions: sorted };
+}
+
+/**
+ * Parses an inline CLI `--memory-subregions` specification:
+ *   `name:base:size:access[,name:base:size:access...]`
+ * where `base` and `size` are decimal or `0x` hex unsigned integers and `access` is
+ * `"read"` or `"read_write"`.
+ */
+export function parseWasmMemorySubRegionsSpec(
+  spec: string,
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  const trimmed = spec.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, message: "--memory-subregions must name at least one sub-region" };
+  }
+  const items = trimmed.split(",");
+  if (items.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `--memory-subregions exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const parsed: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const raw = (items[i] as string).trim();
+    const parts = raw.split(":");
+    if (parts.length !== 4) {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions entry "${raw}"; expected name:base:size:access`,
+      };
+    }
+    const name = (parts[0] as string).trim();
+    const base = parseSubRegionBoundToken(parts[1] as string);
+    const size = parseSubRegionBoundToken(parts[2] as string);
+    const access = (parts[3] as string).trim();
+    if (base === null || size === null) {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions numeric bounds in "${raw}"`,
+      };
+    }
+    if (access !== "read" && access !== "read_write") {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions access "${access}" in "${raw}"; expected "read" or "read_write"`,
+      };
+    }
+    parsed.push({ name, base, size, access });
+  }
+  return validateSubRegionsStructure(parsed);
+}
+
+/**
+ * Parses a JSON wasm32 linear-memory sub-regions document (either a JSON array of region
+ * objects or `{ "regions": [...] }`) using the closed RFC-8259 parser.
+ */
+export function parseWasmMemorySubRegionsJson(
+  text: string,
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  const doc = parseJson(text);
+  if (doc.ok === false) {
+    return { ok: false, message: `invalid sub-regions JSON: ${doc.message}` };
+  }
+  let rawList = asArr(doc.value);
+  if (rawList === null) {
+    const root = asObj(doc.value);
+    if (root === null) {
+      return { ok: false, message: 'sub-regions JSON must be an array or { "regions": [...] }' };
+    }
+    for (let i = 0; i < root.keys.length; i++) {
+      if (root.keys[i] !== "regions") {
+        return { ok: false, message: `unexpected key "${root.keys[i] as string}" in sub-regions JSON` };
+      }
+    }
+    rawList = asArr(objGet(root, "regions"));
+    if (rawList === null) {
+      return { ok: false, message: 'sub-regions JSON requires a "regions" array' };
+    }
+  }
+  if (rawList.length === 0) {
+    return { ok: false, message: "sub-regions JSON must name at least one sub-region" };
+  }
+  if (rawList.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `sub-regions JSON exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const parsed: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const entry = asObj(rawList[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `sub-region entry ${String(i)} must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "name" && key !== "base" && key !== "size" && key !== "access") {
+        return { ok: false, message: `unexpected key "${key}" in sub-region entry ${String(i)}` };
+      }
+    }
+    const name = asString(objGet(entry, "name"));
+    const base = asSafeInt(objGet(entry, "base"));
+    const size = asSafeInt(objGet(entry, "size"));
+    const access = asString(objGet(entry, "access"));
+    if (name === null || base === null || size === null || (access !== "read" && access !== "read_write")) {
+      return {
+        ok: false,
+        message: `sub-region entry ${String(i)} requires { name, base, size, access: "read" | "read_write" }`,
+      };
+    }
+    parsed.push({ name, base, size, access });
+  }
+  return validateSubRegionsStructure(parsed);
+}
+
+function validateSubRegions(
+  regions: readonly WasmMemorySubRegion[] | undefined,
+  memBytes: number,
+): { ok: true; regions: readonly WasmMemorySubRegion[] } | { ok: false; code: string; message: string } {
+  if (regions === undefined || regions.length === 0) {
+    return { ok: true, regions: [] };
+  }
+  const structural = validateSubRegionsStructure(regions);
+  if (structural.ok === false) {
+    return { ok: false, code: "invalid-memory-region", message: structural.message };
+  }
+  const sorted = structural.regions;
+  for (let i = 0; i < sorted.length; i++) {
+    const r = sorted[i]!;
+    if (r.base + r.size > memBytes) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory`,
+      };
+    }
+  }
+  return { ok: true, regions: sorted };
+}
+
+function checkSubRegionRange(
+  lo: number,
+  hi: number,
+  isWrite: boolean,
+  subRegions: readonly WasmMemorySubRegion[],
+  insn: WasmInsn,
+): Failure | null {
+  if (subRegions.length === 0) return null;
+  for (let i = 0; i < subRegions.length; i++) {
+    const r = subRegions[i]!;
+    if (lo >= r.base && lo < r.base + r.size && hi <= r.base + r.size) {
+      if (isWrite && r.access !== "read_write") {
+        return {
+          code: "memory-region-violation",
+          message: `${insn.mnemonic} writes to read-only linear-memory sub-region "${r.name}" [${String(r.base)}, ${String(r.base + r.size)})`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "memory-regions",
+        };
+      }
+      return null;
+    }
+  }
+  return {
+    code: "memory-region-violation",
+    message: `${insn.mnemonic} access [${String(lo)}, ${String(hi)}) is outside all declared linear-memory sub-regions`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "memory-regions",
+  };
+}
+
+function checkMemoryAccess(
+  addr: AbsVal,
+  memOffset: number,
+  width: number,
+  memBytes: number,
+  maxInputBytes: number,
+  insn: WasmInsn,
+  isWrite: boolean = false,
+  subRegions: readonly WasmMemorySubRegion[] = [],
+): Failure | null {
+  if (addr.kind === "ref") {
+    return {
+      code: "opaque-ref-memory-access",
+      message: `${insn.mnemonic} cannot dereference an opaque reference value as linear memory`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (memOffset < 0 || memOffset > U32_MAX) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset ${String(memOffset)} at ${insn.mnemonic} is outside 32-bit unsigned range`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const offsetPlusWidth = memOffset + width;
+  if (offsetPlusWidth > U32_MAX || offsetPlusWidth > memBytes) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+
+  if (addr.kind === "ptr") {
+    if (addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0) {
+      if (addr.hi + offsetPlusWidth <= U32_MAX && maxInputBytes <= memBytes) {
+        if (subRegions.length > 0) {
+          // An unpinned `(ptr, len)` parameter can start anywhere in `[0, memBytes)`, so it is
+          // only contained in a declared sub-region when one sub-region covers all of `[0, memBytes)`.
+          return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+        }
+        return null;
+      }
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}) is not proven within [ptr, ptr + len)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+
+  if (addr.kind === "int" || addr.kind === "len") {
+    const startAddr = addr.lo + memOffset;
+    const endAddr = addr.hi + offsetPlusWidth;
+    if (endAddr > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (endAddr <= memBytes) {
+      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `memory access ${insn.mnemonic} upper bound ${String(endAddr)} exceeds linear memory (${String(memBytes)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+
+  return {
+    code: "memory-out-of-bounds",
+    message: `memory access ${insn.mnemonic} uses an unbounded or potentially wrapped address`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "memory-bounds",
+  };
+}
+
+function checkBulkMemoryRange(
+  base: AbsVal,
+  count: AbsVal,
+  memBytes: number,
+  maxInputBytes: number,
+  insn: WasmInsn,
+  isWrite: boolean = false,
+  subRegions: readonly WasmMemorySubRegion[] = [],
+): Failure | null {
+  if (base.kind === "ref" || count.kind === "ref") {
+    return {
+      code: "opaque-ref-memory-access",
+      message: `${insn.mnemonic} cannot use an opaque reference value as a linear memory operand`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (count.kind !== "int" && count.kind !== "len") {
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} length must be a non-pointer value with a proven upper bound`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (count.lo < 0 || count.hi < count.lo) {
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} length bound is invalid`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (base.kind === "ptr") {
+    if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+      }
+      return null;
+    }
+    if (base.maxMinusLen !== null && base.maxMinusLen + count.hi <= 0 && base.hi + count.hi <= U32_MAX && maxInputBytes <= memBytes) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+      }
+      return null;
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} pointer range is not proven within [ptr, ptr + len)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (base.kind === "int" || base.kind === "len") {
+    if (base.lo < 0 || base.hi < base.lo) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} base address bound is invalid`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    const startAddr = base.lo;
+    const endAddr = base.hi + count.hi;
+    if (endAddr > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `${insn.mnemonic} range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (endAddr <= memBytes) {
+      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
+    }
+  }
+  return {
+    code: "memory-out-of-bounds",
+    message: `${insn.mnemonic} range is not proven within linear memory (${String(memBytes)} bytes)`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "memory-bounds",
+  };
+}
+
+function checkWasiMemoryAccess(
+  name: WasiAllowedFunction,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  allowMemoryGrow: boolean,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (subRegions.length === 0) return null;
+  if (name === "proc_exit" || name === "fd_close") return null;
+  if (mem0 === undefined) {
+    return {
+      code: "wasm-unknown-memory",
+      message: `WASI ${name} requires linear memory 0`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const memBytes = mem0.minBytes;
+  const maxMemBytes = allowMemoryGrow
+    ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
+    : memBytes;
+
+  const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    return checkMemoryAccess(ptr, 0, width, memBytes, maxInputBytes, insn, isWrite, subRegions);
+  };
+
+  const checkRange = (ptrIdx: number, lenIdx: number, isWrite: boolean): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    const len = args[lenIdx] ?? makeTop();
+    return checkBulkMemoryRange(ptr, len, memBytes, maxInputBytes, insn, isWrite, subRegions);
+  };
+
+  const checkUnboundedWrite = (ptrIdx: number): Failure | null => {
+    const ptr = args[ptrIdx] ?? makeTop();
+    if (ptr.kind === "ref") {
+      return {
+        code: "opaque-ref-memory-access",
+        message: `WASI ${name} cannot dereference an opaque reference value as linear memory`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (ptr.kind === "int" || ptr.kind === "len") {
+      if (ptr.hi > memBytes || ptr.lo >= maxMemBytes) {
+        return {
+          code: "memory-out-of-bounds",
+          message: `WASI ${name} destination pointer is not proven within linear memory (${String(memBytes)} bytes)`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "memory-bounds",
+        };
+      }
+      return checkSubRegionRange(ptr.lo, maxMemBytes, true, subRegions, insn);
+    }
+    return checkSubRegionRange(0, maxMemBytes, true, subRegions, insn);
+  };
+
+  const checkIovecs = (iovsPtrIdx: number, iovsLenIdx: number, isWriteBuffers: boolean): Failure | null => {
+    const iovsPtr = args[iovsPtrIdx] ?? makeTop();
+    const iovsLen = args[iovsLenIdx] ?? makeTop();
+    if (iovsLen.kind === "ref") {
+      return {
+        code: "opaque-ref-memory-access",
+        message: `WASI ${name} cannot use an opaque reference value as an iovec count`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (iovsLen.kind !== "int" && iovsLen.kind !== "len") {
+      return {
+        code: "memory-out-of-bounds",
+        message: `WASI ${name} iovec count is unbounded`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (iovsLen.hi * 8 > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `WASI ${name} iovec table byte length can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    const tableErr = checkBulkMemoryRange(
+      iovsPtr,
+      makeInt(iovsLen.lo * 8, iovsLen.hi * 8),
+      memBytes,
+      maxInputBytes,
+      insn,
+      false,
+      subRegions,
+    );
+    if (tableErr !== null) return tableErr;
+    if (!(iovsLen.kind === "int" && iovsLen.lo === 0 && iovsLen.hi === 0)) {
+      return checkSubRegionRange(0, maxMemBytes, isWriteBuffers, subRegions, insn);
+    }
+    return null;
+  };
+
+  switch (name) {
+    case "args_sizes_get":
+    case "environ_sizes_get":
+      return checkFixed(0, 4, true) ?? checkFixed(1, 4, true);
+    case "args_get":
+    case "environ_get":
+      return checkUnboundedWrite(0) ?? checkUnboundedWrite(1);
+    case "clock_time_get":
+      return checkFixed(2, 8, true);
+    case "fd_fdstat_get":
+      return checkFixed(1, 24, true);
+    case "fd_filestat_get":
+      return checkFixed(1, 64, true);
+    case "fd_prestat_get":
+      return checkFixed(1, 8, true);
+    case "fd_prestat_dir_name":
+      return checkRange(1, 2, true);
+    case "fd_read":
+      return checkIovecs(1, 2, true) ?? checkFixed(3, 4, true);
+    case "fd_readdir":
+      return checkRange(1, 2, true) ?? checkFixed(4, 4, true);
+    case "fd_seek":
+      return checkFixed(3, 8, true);
+    case "fd_write":
+      return checkIovecs(1, 2, false) ?? checkFixed(3, 4, true);
+    case "path_filestat_get":
+      return checkRange(2, 3, false) ?? checkFixed(4, 64, true);
+    case "path_open":
+      return checkRange(2, 3, false) ?? checkFixed(8, 4, true);
+    case "random_get":
+      return checkRange(0, 1, true);
+    default: {
+      const _exhaustive: never = name;
+      return {
+        code: "memory-region-violation",
+        message: `WASI ${String(_exhaustive)} memory effects are not modeled for linear-memory sub-regions`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+  }
+}
+
+function checkImportedCalleeMemory(
+  callee: WasmCalleeSpec,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  allowMemoryGrow: boolean,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (subRegions.length === 0 || callee.isImport !== true) return null;
+  if (callee.wasiImport === undefined) {
+    return {
+      code: "memory-region-violation",
+      message: `${insn.mnemonic} invokes unmodeled imported function ${String(callee.index)} whose memory accesses cannot be proven within linear-memory sub-regions`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-regions",
+    };
+  }
+  return checkWasiMemoryAccess(callee.wasiImport, args, mem0, maxInputBytes, allowMemoryGrow, insn, subRegions);
+}
+
+function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst((a.lo + b.lo) >>> 0);
+  }
+  if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
+    if (a.hi + b.hi > U32_MAX) return makeTop();
+    let newMaxMinusLen: number | null = null;
+    if (a.lo === 0 && a.hi === 0 && b.maxMinusLen !== null) {
+      newMaxMinusLen = b.maxMinusLen;
+    } else if (a.maxMinusLen !== null && b.kind === "int" && b.lo === b.hi && b.lo <= maxInputBytes) {
+      newMaxMinusLen = a.maxMinusLen + b.lo;
+    }
+    return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "ptr") {
+    return evalI32Add(b, a, maxInputBytes);
+  }
+  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
+    let localIdx = -1;
+    let localVersion = -1;
+    let localOffset = 0;
+    if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
+      localIdx = a.localIdx;
+      localVersion = a.localVersion;
+      localOffset = a.localOffset + b.lo;
+    } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
+      localIdx = b.localIdx;
+      localVersion = b.localVersion;
+      localOffset = b.localOffset + a.lo;
+    }
+    if (a.hi + b.hi > U32_MAX) {
+      const top = makeTop();
+      top.localIdx = localIdx;
+      top.localVersion = localVersion;
+      top.localOffset = localOffset;
+      return top;
+    }
+    let maxMinusLen: number | null = null;
+    if (a.maxMinusLen !== null && b.lo === b.hi) {
+      maxMinusLen = a.maxMinusLen + b.lo;
+    } else if (b.maxMinusLen !== null && a.lo === a.hi) {
+      maxMinusLen = b.maxMinusLen + a.lo;
+    }
+    return makeInt(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion);
+  }
+  return makeTop();
+}
+
+function evalI32Sub(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst((a.lo - b.lo) >>> 0);
+  }
+  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
+    if (a.lo < b.hi) return makeTop();
+    const lo = a.lo - b.hi;
+    const hi = a.hi - b.lo;
+    let maxMinusLen: number | null = null;
+    if (a.maxMinusLen !== null && b.lo === b.hi) {
+      maxMinusLen = a.maxMinusLen - b.lo;
+    }
+    return makeInt(lo, hi, maxMinusLen, -1, 0);
+  }
+  return makeTop();
+}
+
+function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst((a.lo & b.lo) >>> 0);
+  }
+  let hi = U32_MAX;
+  if (a.kind === "int" || a.kind === "len") {
+    if (a.hi < hi) hi = a.hi;
+  }
+  if (b.kind === "int" || b.kind === "len") {
+    if (b.hi < hi) hi = b.hi;
+  }
+  if (hi < U32_MAX) return makeInt(0, hi, null, -1, 0);
+  return makeTop();
+}
+
+function evalI32ShrU(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst(a.lo >>> (b.lo & 31));
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "int" && b.lo === b.hi) {
+    const shift = b.lo & 31;
+    return makeInt(a.lo >>> shift, a.hi >>> shift, a.maxMinusLen, -1, 0);
+  }
+  return makeTop();
+}
+
+function evalI32Shl(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst((a.lo << (b.lo & 31)) >>> 0);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "int" && b.lo === b.hi) {
+    const shift = b.lo & 31;
+    const mult = Math.pow(2, shift);
+    if (a.hi * mult > U32_MAX) return makeTop();
+    return makeInt(a.lo * mult, a.hi * mult, null, -1, 0);
+  }
+  return makeTop();
+}
+
+function evalI32Mul(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    return makeConst(Math.imul(a.lo, b.lo) >>> 0);
+  }
+  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
+    if (a.hi * b.hi > U32_MAX) return makeTop();
+    return makeInt(a.lo * b.lo, a.hi * b.hi, null, -1, 0);
+  }
+  return makeTop();
+}
+
+function negateCmpOp(op: number): number {
+  if (op === 0x46) return 0x47;
+  if (op === 0x47) return 0x46;
+  if (op === 0x48) return 0x4e;
+  if (op === 0x4e) return 0x48;
+  if (op === 0x49) return 0x4f;
+  if (op === 0x4f) return 0x49;
+  if (op === 0x4a) return 0x4c;
+  if (op === 0x4c) return 0x4a;
+  if (op === 0x4b) return 0x4d;
+  if (op === 0x4d) return 0x4b;
+  return op;
+}
+
+function cmpStillFresh(
+  cmp: CmpMeta,
+  localVersions: readonly number[] | null,
+  lenLocalIdx: number = -1,
+): boolean {
+  if (localVersions === null) return true;
+  if (cmp.lhsLocal >= 0 && cmp.lhsVersion >= 0 && localVersions[cmp.lhsLocal] !== cmp.lhsVersion) {
+    return false;
+  }
+  if (cmp.rhsLocal >= 0 && cmp.rhsVersion >= 0 && localVersions[cmp.rhsLocal] !== cmp.rhsVersion) {
+    return false;
+  }
+  if (
+    (cmp.lhsIsLen || cmp.rhsIsLen) &&
+    lenLocalIdx >= 0 &&
+    cmp.lenVersion >= 0 &&
+    localVersions[lenLocalIdx] !== cmp.lenVersion
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function refineLocalsFromCmp(
+  locals: AbsVal[],
+  cmp: CmpMeta,
+  truth: boolean,
+  lenLocalIdx: number,
+  maxInputBytes: number,
+  localVersions: readonly number[] | null = null,
+  certifiedLoopLhsWrapSafe: boolean = false,
+): void {
+  if (!cmpStillFresh(cmp, localVersions, lenLocalIdx)) return;
+  const lenHi =
+    lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+      ? locals[lenLocalIdx]!.hi
+      : maxInputBytes;
+
+  if (cmp.op === 0x45 && cmp.lhsLocal >= 0 && cmp.lhsLocal < locals.length) {
+    const cur = locals[cmp.lhsLocal]!;
+    if (truth) {
+      if (cur.kind === "len") {
+        locals[cmp.lhsLocal] = makeLen(0, 0, cmp.lhsLocal, cur.localVersion);
+      } else {
+        locals[cmp.lhsLocal] = makeInt(0, 0, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion);
+      }
+    } else {
+      const nextLo = cur.lo < 1 ? 1 : cur.lo;
+      if (cur.kind === "len") {
+        locals[cmp.lhsLocal] = makeLen(nextLo, cur.hi, cmp.lhsLocal, cur.localVersion);
+      } else if (cur.kind === "int") {
+        locals[cmp.lhsLocal] = makeInt(nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion);
+      }
+      if (cmp.lhsIsLen) {
+        for (let idx = 0; idx < locals.length; idx++) {
+          const lv = locals[idx]!;
+          if (lv.kind === "int" && lv.hi === 0 && (lv.maxMinusLen === null || lv.maxMinusLen > -1)) {
+            locals[idx] = makeInt(lv.lo, lv.hi, -1, idx, 0, lv.localVersion);
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  const op = truth ? cmp.op : negateCmpOp(cmp.op);
+
+  // Account for BOTH operands' offsets (`lOff` and `rOff`) in absolute and length-relative
+  // refinements, and refuse refinement whenever either operand expression can wrap u32.
+  const applyUpper = (
+    lIdx: number,
+    lOff: number,
+    rConst: number | null,
+    rIsLen: boolean,
+    rLocal: number,
+    rOff: number,
+    strict: boolean,
+  ): void => {
+    if (lIdx < 0 || lIdx >= locals.length) return;
+    const cur = locals[lIdx]!;
+    const fromTop = cur.kind === "top";
+    if (cur.kind !== "int" && cur.kind !== "len" && !(fromTop && lOff === 0)) return;
+    // Refuse refinement if `l + lOff` can wrap 32-bit unsigned arithmetic (unless `checkBoundedLoops`
+    // has already proven wrap-safe induction for this loop back edge).
+    if (!certifiedLoopLhsWrapSafe && ((lOff > 0 && cur.hi + lOff > U32_MAX) || (lOff < 0 && cur.lo + lOff < 0))) return;
+    const slack = strict ? 1 : 0;
+    let newHi = cur.hi;
+    let newMaxMinusLen = cur.maxMinusLen;
+
+    if (rConst !== null) {
+      const bound = rConst - lOff - slack;
+      if (bound >= 0 && bound < newHi) newHi = bound;
+    }
+    if (rIsLen) {
+      // Check `len + rOff` cannot wrap u32.
+      if (rOff >= 0 && lenHi + rOff <= U32_MAX) {
+        const rel = rOff - lOff - slack;
+        if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
+        const bound = lenHi + rOff - lOff - slack;
+        if (bound >= 0 && bound < newHi) newHi = bound;
+      }
+    } else if (rLocal >= 0 && rLocal < locals.length) {
+      const rv = locals[rLocal]!;
+      if (rv.kind === "int" || rv.kind === "len") {
+        // Refuse RHS-based refinement if `rLocal + rOff` can wrap 32-bit unsigned arithmetic.
+        const rWraps = (rOff > 0 && rv.hi + rOff > U32_MAX) || (rOff < 0 && rv.lo + rOff < 0);
+        if (!rWraps) {
+          if (rv.maxMinusLen !== null) {
+            const rel = rv.maxMinusLen + rOff - lOff - slack;
+            if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
+          }
+          const bound = rv.hi + rOff - lOff - slack;
+          if (bound >= 0 && bound < newHi) newHi = bound;
+        }
+      }
+    }
+    if (fromTop && newHi >= U32_MAX && newMaxMinusLen === null) return;
+    if (cur.kind === "len") {
+      locals[lIdx] = makeLen(cur.lo, newHi, lIdx, cur.localVersion);
+    } else {
+      locals[lIdx] = makeInt(cur.lo, newHi, newMaxMinusLen, lIdx, 0, cur.localVersion);
+    }
+  };
+
+  const applyLower = (lIdx: number, lOff: number, rConst: number | null, strict: boolean): void => {
+    if (lIdx < 0 || lIdx >= locals.length || rConst === null) return;
+    const cur = locals[lIdx]!;
+    if (cur.kind !== "int" && cur.kind !== "len") return;
+    if ((lOff > 0 && cur.hi + lOff > U32_MAX) || (lOff < 0 && cur.lo + lOff < 0)) return;
+    const bound = rConst - lOff + (strict ? 1 : 0);
+    const nextLo = bound > cur.lo ? bound : cur.lo;
+    if (cur.kind === "len") {
+      locals[lIdx] = makeLen(nextLo, cur.hi, lIdx, cur.localVersion);
+    } else {
+      locals[lIdx] = makeInt(nextLo, cur.hi, cur.maxMinusLen, lIdx, 0, cur.localVersion);
+    }
+  };
+
+  // Sign-aware helper: `x >=s 0` (or `x >s -1`) proves `x` is non-negative (`0 <= x <= I32_MAX`).
+  const markNonNegative = (lIdx: number, lOff: number): void => {
+    if (lIdx < 0 || lIdx >= locals.length || lOff !== 0) return;
+    const cur = locals[lIdx]!;
+    if (cur.kind === "top") {
+      locals[lIdx] = makeInt(0, I32_MAX, null, lIdx, 0, cur.localVersion);
+    } else if (cur.kind === "int" && cur.hi > I32_MAX) {
+      locals[lIdx] = makeInt(cur.lo, I32_MAX, cur.maxMinusLen, lIdx, 0, cur.localVersion);
+    }
+  };
+
+  const isProvenNonNegative = (lIdx: number, lOff: number): boolean => {
+    if (lIdx < 0 || lIdx >= locals.length) return false;
+    const cur = locals[lIdx]!;
+    if (cur.kind !== "int" && cur.kind !== "len") return false;
+    if (lOff < 0 && cur.lo + lOff < 0) return false;
+    return cur.hi + lOff <= I32_MAX;
+  };
+
+  if (op === 0x49) {
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, true);
+    applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, true);
+  } else if (op === 0x4d) {
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false);
+    applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
+  } else if (op === 0x4b) {
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, true);
+    applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, true);
+  } else if (op === 0x4f) {
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false);
+    applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
+  } else if (op === 0x48) {
+    // Signed `lhs <s rhs`: ONLY implies unsigned `lhs <u rhs` when `lhs` is ALREADY proven non-negative!
+    if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
+      if (cmp.rhsConst !== null && cmp.rhsConst <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, true);
+      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi + cmp.rhsOffset <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, true);
+      }
+    }
+    // `const >= 0` <s rhs implies rhs >= 1 (non-negative).
+    if (cmp.lhsConst !== null && cmp.lhsConst <= I32_MAX) {
+      markNonNegative(cmp.rhsLocal, cmp.rhsOffset);
+      applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, true);
+    }
+  } else if (op === 0x4c) {
+    // Signed `lhs <=s rhs`: ONLY implies unsigned `lhs <=u rhs` when `lhs` is ALREADY proven non-negative!
+    if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
+      if (cmp.rhsConst !== null && cmp.rhsConst <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, false);
+      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi + cmp.rhsOffset <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, false);
+      }
+    }
+    if (cmp.lhsConst !== null && cmp.lhsConst <= I32_MAX) {
+      markNonNegative(cmp.rhsLocal, cmp.rhsOffset);
+      applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
+    }
+  } else if (op === 0x4a) {
+    // Signed `lhs >s rhs`: when `rhs` is non-negative constant (or -1 = 0xffffffff), `lhs` is non-negative!
+    if (cmp.rhsConst !== null && (cmp.rhsConst <= I32_MAX || cmp.rhsConst === U32_MAX)) {
+      markNonNegative(cmp.lhsLocal, cmp.lhsOffset);
+      if (cmp.rhsConst <= I32_MAX) {
+        applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, true);
+      }
+    }
+  } else if (op === 0x4e) {
+    // Signed `lhs >=s rhs`: when `rhs` is non-negative constant (`0 <= rhs <= I32_MAX`), `lhs` is non-negative!
+    if (cmp.rhsConst !== null && cmp.rhsConst <= I32_MAX) {
+      markNonNegative(cmp.lhsLocal, cmp.lhsOffset);
+      applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
+    }
+  }
+}
+
+/**
+ * Checks whether one guard condition `(guardCmp, guardNegated, directCondLocal)` certifies
+ * termination for induction local `v` moving with `sign` (`+1` or `-1`) and step `maxStep`.
+ */
+function guardCertifiesLocal(
+  v: number,
+  sign: number,
+  maxStep: number,
+  guardCmp: CmpMeta | null,
+  guardNegated: boolean,
+  directCondLocal: number,
+  updatesByLocal: ReadonlyMap<number, readonly StepUpdate[]>,
+  nonStepLocals: ReadonlySet<number>,
+  lenLocalIdx: number,
+  maxInputBytes: number,
+  insn: WasmInsn,
+): { ok: true } | { ok: false; wrapFailure: Failure | null } {
+  if (guardCmp === null && directCondLocal === v) {
+    if (sign === -1 && maxStep === 1 && !guardNegated) {
+      return { ok: true };
+    }
+    if (sign === -1 && maxStep > 1) {
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `loop decrement step -${String(maxStep)} on local ${String(v)} with nonzero test can underflow past 0`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    return { ok: false, wrapFailure: null };
+  }
+  if (guardCmp === null) {
+    return { ok: false, wrapFailure: null };
+  }
+
+  // Handle `i32.eqz(v)` negated (i.e. `v != 0`) for step -1.
+  if (guardCmp.op === 0x45) {
+    if (guardCmp.lhsLocal === v && guardNegated && sign === -1 && maxStep === 1) {
+      return { ok: true };
+    }
+    return { ok: false, wrapFailure: null };
+  }
+
+  const op = guardNegated ? negateCmpOp(guardCmp.op) : guardCmp.op;
+  const vOnLhs = guardCmp.lhsLocal === v;
+  const vOnRhs = guardCmp.rhsLocal === v;
+  if (!vOnLhs && !vOnRhs) {
+    return { ok: false, wrapFailure: null };
+  }
+
+  let normOp = op;
+  const boundConst = vOnLhs ? guardCmp.rhsConst : guardCmp.lhsConst;
+  const boundIsLen = vOnLhs ? guardCmp.rhsIsLen : guardCmp.lhsIsLen;
+  const boundLocal = vOnLhs ? guardCmp.rhsLocal : guardCmp.lhsLocal;
+  const boundOffset = vOnLhs ? guardCmp.rhsOffset : guardCmp.lhsOffset;
+  const vOffset = vOnLhs ? guardCmp.lhsOffset : guardCmp.rhsOffset;
+  if (vOnRhs) {
+    if (normOp === 0x48) normOp = 0x4a;
+    else if (normOp === 0x4a) normOp = 0x48;
+    else if (normOp === 0x49) normOp = 0x4b;
+    else if (normOp === 0x4b) normOp = 0x49;
+    else if (normOp === 0x4c) normOp = 0x4e;
+    else if (normOp === 0x4e) normOp = 0x4c;
+    else if (normOp === 0x4d) normOp = 0x4f;
+    else if (normOp === 0x4f) normOp = 0x4d;
+  }
+
+  const boundMutated =
+    boundConst === null &&
+    boundLocal >= 0 &&
+    (updatesByLocal.has(boundLocal) || nonStepLocals.has(boundLocal));
+  if (boundMutated || boundOffset < 0) {
+    return { ok: false, wrapFailure: null };
+  }
+
+  const boundMaxKnown: number | null =
+    boundConst !== null
+      ? boundConst
+      : boundIsLen
+        ? maxInputBytes + boundOffset
+        : null;
+  if (boundOffset > 0 && boundMaxKnown === null) {
+    return { ok: false, wrapFailure: null };
+  }
+
+  if (sign > 0) {
+    if (normOp === 0x49) {
+      if (maxStep === 1 && vOffset === 0) return { ok: true };
+      if (boundMaxKnown !== null && boundMaxKnown + maxStep + vOffset <= U32_MAX) return { ok: true };
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `loop increment +${String(maxStep)} on local ${String(v)} can wrap 32 bits against unbounded upper limit`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    if (normOp === 0x4d) {
+      if (boundMaxKnown !== null && boundMaxKnown + maxStep + vOffset <= U32_MAX) return { ok: true };
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `loop guard <=u on local ${String(v)} with step +${String(maxStep)} can wrap 32 bits`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    if (normOp === 0x48 || normOp === 0x4c) {
+      if (boundMaxKnown !== null && boundMaxKnown <= I32_MAX - maxStep - vOffset) return { ok: true };
+      if (normOp === 0x48 && maxStep === 1 && vOffset === 0) return { ok: true };
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `signed loop guard on local ${String(v)} with step +${String(maxStep)} can overflow i32`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    if (normOp === 0x47 && maxStep === 1 && vOffset === 0 && boundMaxKnown !== null && boundMaxKnown <= maxInputBytes) {
+      return { ok: true };
+    }
+    return { ok: false, wrapFailure: null };
+  }
+
+  // sign < 0
+  if (normOp === 0x4b) {
+    if (maxStep === 1) return { ok: true };
+    if (boundConst !== null && boundConst >= maxStep - 1) return { ok: true };
+    return {
+      ok: false,
+      wrapFailure: {
+        code: "loop-wrap-unsafe",
+        message: `loop decrement -${String(maxStep)} on local ${String(v)} with >u guard can underflow past 0`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "bounded-loops",
+      },
+    };
+  }
+  if (normOp === 0x4f) {
+    if (boundConst !== null && boundConst >= maxStep) return { ok: true };
+    return {
+      ok: false,
+      wrapFailure: {
+        code: "loop-wrap-unsafe",
+        message: `loop guard >=u on local ${String(v)} with step -${String(maxStep)} can underflow or never terminate`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "bounded-loops",
+      },
+    };
+  }
+  if (normOp === 0x4a || normOp === 0x4e) {
+    if (boundConst !== null) {
+      const signedBound = boundConst | 0;
+      if (normOp === 0x4a && (maxStep === 1 || signedBound >= I32_MIN + maxStep)) return { ok: true };
+      if (normOp === 0x4e && signedBound >= I32_MIN + maxStep) return { ok: true };
+    }
+    return {
+      ok: false,
+      wrapFailure: {
+        code: "loop-wrap-unsafe",
+        message: `signed decrement guard on local ${String(v)} can underflow i32`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "bounded-loops",
+      },
+    };
+  }
+  if (normOp === 0x47 && maxStep === 1 && boundConst === 0) {
+    return { ok: true };
+  }
+  return { ok: false, wrapFailure: null };
+}
+
+type CertifiedInduction = {
+  localIdx: number;
+  sign: number;
+  totalStep: number;
+  firstUpdatePc: number;
+};
+
+function certifyWasmLoops(
+  insns: readonly WasmInsn[],
+  loops: readonly LoopRange[],
+  localTypes: readonly number[],
+  lenLocalIdx: number,
+  maxInputBytes: number,
+  certifiedOut: Map<number, CertifiedInduction>,
+  funcIndex: number = -1,
+  waiverChecker: WasmWaiverChecker | null = null,
+  waivedOut: WasmWaivedSite[] | null = null,
+): Failure | null {
+  for (let li = 0; li < loops.length; li++) {
+    const loop = loops[li]!;
+    if (loop.backEdges.length === 0) {
+      continue;
+    }
+
+    const updatesByLocal = new Map<number, StepUpdate[]>();
+    const nonStepLocals = new Set<number>();
+
+    let relDepth = 0;
+    let nestedLoopDepth = 0;
+    const innerKinds: number[] = [];
+    for (let pc = loop.headerPc + 1; pc < loop.endPc; pc++) {
+      const insn = insns[pc] as WasmInsn;
+      const op = insn.opcode;
+      if (op === 0x02 || op === 0x03 || op === 0x04) {
+        relDepth += 1;
+        innerKinds.push(op);
+        if (op === 0x03) nestedLoopDepth += 1;
+        continue;
+      }
+      if (op === 0x0b) {
+        if (relDepth > 0) relDepth -= 1;
+        const popped = innerKinds.pop();
+        if (popped === 0x03 && nestedLoopDepth > 0) nestedLoopDepth -= 1;
+        continue;
+      }
+      if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
+        const v = insn.imm.value;
+        if (localTypes[v] !== VAL_I32) continue;
+        // Any write to an outer induction local inside a nested loop can execute arbitrarily many
+        // times per outer iteration, so refuse to certify `v` as a fixed-step induction local.
+        if (nestedLoopDepth > 0) {
+          nonStepLocals.add(v);
+          continue;
+        }
+        let delta: number | null = null;
+        if (pc >= loop.headerPc + 4) {
+          const i1 = insns[pc - 3] as WasmInsn;
+          const i2 = insns[pc - 2] as WasmInsn;
+          const i3 = insns[pc - 1] as WasmInsn;
+          if (i3.opcode === 0x6a) {
+            if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x41 && i2.imm.kind === "i32") {
+              delta = i2.imm.value;
+            } else if (i2.opcode === 0x20 && i2.imm.kind === "u32" && i2.imm.value === v && i1.opcode === 0x41 && i1.imm.kind === "i32") {
+              delta = i1.imm.value;
+            }
+          } else if (i3.opcode === 0x6b) {
+            if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x41 && i2.imm.kind === "i32") {
+              delta = -i2.imm.value;
+            }
+          }
+        }
+        if (delta === null || delta === 0 || Math.abs(delta) > MAX_STEP_MAGNITUDE) {
+          nonStepLocals.add(v);
+        } else {
+          let list = updatesByLocal.get(v);
+          if (list === undefined) {
+            list = [];
+            updatesByLocal.set(v, list);
+          }
+          list.push({ pc, delta, insn, inBranch: relDepth > 0 });
+        }
+      }
+    }
+
+    let certified = false;
+    let specificFailure: Failure | null = null;
+
+    updatesByLocal.forEach((updates, v) => {
+      if (certified) return;
+      if (nonStepLocals.has(v)) return;
+      if (updates.length === 0) return;
+
+      const sign = updates[0]!.delta > 0 ? 1 : -1;
+      // Sum all step magnitudes across the loop body so multiple updates per iteration
+      // (for example, two +1 updates) cannot pass as a unit step.
+      let totalStep = 0;
+      for (let u = 0; u < updates.length; u++) {
+        const upd = updates[u]!;
+        if ((upd.delta > 0 ? 1 : -1) !== sign) {
+          specificFailure = {
+            code: "non-monotone-back-edge",
+            message: `loop induction local ${String(v)} moves in opposite directions across loop paths`,
+            offset: upd.insn.offset,
+            bytesHex: upd.insn.bytesHex,
+            invariant: "bounded-loops",
+          };
+          return;
+        }
+        totalStep += Math.abs(upd.delta);
+        if (totalStep > MAX_STEP_MAGNITUDE) {
+          specificFailure = {
+            code: "loop-wrap-unsafe",
+            message: `aggregate loop step (${String(totalStep)}) on local ${String(v)} exceeds safe bound`,
+            offset: upd.insn.offset,
+            bytesHex: upd.insn.bytesHex,
+            invariant: "bounded-loops",
+          };
+          return;
+        }
+      }
+
+      const hasUnconditionalUpdateBefore = (pc: number): boolean => {
+        for (let u = 0; u < updates.length; u++) {
+          const upd = updates[u]!;
+          if (!upd.inBranch && upd.pc < pc) return true;
+        }
+        return false;
+      };
+
+      let allBackEdgesGuarded = true;
+      for (let bi = 0; bi < loop.backEdges.length; bi++) {
+        const be = loop.backEdges[bi]!;
+        // Never treat a `br_table` multi-way dispatch as a certified loop back edge.
+        if (be.kind === "br_table") {
+          allBackEdgesGuarded = false;
+          break;
+        }
+        if (!hasUnconditionalUpdateBefore(be.pc)) {
+          allBackEdgesGuarded = false;
+          break;
+        }
+
+        // First try the back edge's own guard (`br_if` or enclosing `if`).
+        const direct = guardCertifiesLocal(
+          v,
+          sign,
+          totalStep,
+          be.guardCmp,
+          be.guardNegated,
+          be.directCondLocal,
+          updatesByLocal,
+          nonStepLocals,
+          lenLocalIdx,
+          maxInputBytes,
+          be.insn,
+        );
+        if (direct.ok) continue;
+        if (direct.wrapFailure !== null) {
+          specificFailure = direct.wrapFailure;
+          allBackEdgesGuarded = false;
+          break;
+        }
+
+        // For an unconditional `br` back edge, also accept a dominating top-of-loop exit guard
+        // (`block $exit; loop $L; <exit-cond>; br_if $exit; ...; v += k; br $L; end; end`).
+        if (be.kind === "br") {
+          let exitCertified = false;
+          for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+            const eg = loop.exitGuards[ei]!;
+            if (eg.pc >= be.pc) continue;
+            const egRes = guardCertifiesLocal(
+              v,
+              sign,
+              totalStep,
+              eg.guardCmp,
+              eg.guardNegated,
+              eg.directCondLocal,
+              updatesByLocal,
+              nonStepLocals,
+              lenLocalIdx,
+              maxInputBytes,
+              be.insn,
+            );
+            if (egRes.ok) {
+              exitCertified = true;
+              break;
+            }
+            if (egRes.wrapFailure !== null) {
+              specificFailure = egRes.wrapFailure;
+            }
+          }
+          if (exitCertified) continue;
+        }
+
+        allBackEdgesGuarded = false;
+        break;
+      }
+
+      if (allBackEdgesGuarded) {
+        certified = true;
+        let firstUpdatePc = loop.endPc;
+        for (let u = 0; u < updates.length; u++) {
+          if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
+        }
+        certifiedOut.set(li, { localIdx: v, sign, totalStep, firstUpdatePc });
+      }
+    });
+
+    if (!certified) {
+      if (specificFailure !== null) {
+        const sf: Failure = specificFailure;
+        if (waiverChecker !== null && sf.offset !== null) {
+          const exId = waiverChecker({
+            funcIndex,
+            offset: sf.offset,
+            code: sf.code,
+            message: sf.message,
+            bytesHex: sf.bytesHex,
+          });
+          if (exId !== null) {
+            if (waivedOut !== null) {
+              waivedOut.push({
+                funcIndex,
+                offset: sf.offset,
+                code: sf.code,
+                message: sf.message,
+                bytesHex: sf.bytesHex,
+                exceptionId: exId,
+              });
+            }
+            continue;
+          }
+        }
+        return sf;
+      }
+      const hdr = insns[loop.headerPc] as WasmInsn;
+      return {
+        code: "unbounded-loop",
+        message: `loop at offset ${String(hdr.offset)} has no certified monotone induction variable with a wrap-safe back-edge guard`,
+        offset: hdr.offset,
+        bytesHex: hdr.bytesHex,
+        invariant: "bounded-loops",
+      };
+    }
+  }
+  return null;
+}
+
+type FrameEntry = {
+  opcode: number;
+  headerPc: number;
+  startTypes: readonly number[];
+  endTypes: readonly number[];
+  height: number;
+  unreachable: boolean;
+  /** True when the enclosing frame was already unreachable on entry to this block. */
+  entryUnreachable: boolean;
+  preIfLocals: AbsVal[] | null;
+  preIfVersions: number[] | null;
+  thenEndLocals: AbsVal[] | null;
+  blockExitLocals: AbsVal[] | null;
+  ifCondCmp: CmpMeta | null;
+  ifCondLocal: number;
+  ifCondLocalVersion: number;
+  loopIdx: number;
+};
+
+type WasmMemoryBound = {
+  minBytes: number;
+  maxPages: number;
+  hasExplicitMax: boolean;
+};
+
+function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
+  if (a.params.length !== b.params.length || a.results.length !== b.results.length) return false;
+  for (let i = 0; i < a.params.length; i++) {
+    if (a.params[i] !== b.params[i]) return false;
+  }
+  for (let i = 0; i < a.results.length; i++) {
+    if (a.results[i] !== b.results[i]) return false;
+  }
+  return true;
+}
+
+function checkTableAccess(
+  idx: AbsVal,
+  tableSize: number,
+  insn: WasmInsn,
+): Failure | null {
+  if (idx.kind === "ref") {
+    return {
+      code: "wasm-type-mismatch",
+      message: `${insn.mnemonic} index cannot be an opaque reference value`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (tableSize <= 0) {
+    return {
+      code: "table-out-of-bounds",
+      message: `${insn.mnemonic} accesses empty table (size 0)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "table-bounds",
+    };
+  }
+  if ((idx.kind === "int" || idx.kind === "len") && idx.hi < tableSize) {
+    return null;
+  }
+  return {
+    code: "table-out-of-bounds",
+    message: `${insn.mnemonic} index is not proven within local table size (${String(tableSize)})`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "table-bounds",
+  };
+}
+
+function verifyFunctionBody(
+  insns: readonly WasmInsn[],
+  rawBytesLength: number,
+  localsDecls: readonly WasmLocalDecl[],
+  sig: WasmFuncType,
+  profile: WasmProfile,
+  memories: readonly WasmMemoryBound[],
+  callCtx: WasmCallContext | null,
+  moduleTypes: readonly WasmFuncType[],
+  moduleGlobals: readonly { valType: WasmValType; mutable: boolean }[],
+  allowImplicitReturnEnd: boolean,
+  grantLeafAbiBounds: boolean,
+  prebuiltCalleeMap: ReadonlyMap<number, WasmCalleeSpec> | null = null,
+  workBudget: { remaining: number } | null = null,
+  subRegions: readonly WasmMemorySubRegion[] = [],
+  immutableTables: ReadonlyMap<number, WasmImmutableTable> | null = null,
+  moduleTypeSigIds: readonly number[] | null = null,
+  moduleTables: readonly WasmTableBound[] = [],
+  totalFuncCount: number = 0,
+  declaredFuncs: ReadonlySet<number> | null = null,
+  waiverChecker: WasmWaiverChecker | null = null,
+  waivedOut: WasmWaivedSite[] | null = null,
+): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
+  const allowSimd = profile.simd;
+  const allowMemoryGrow = profile.memory.allowMemoryGrow;
+  const pureOnly = profile.allowedSideEffects.length === 1 && profile.allowedSideEffects[0] === "pure";
+
+  // Finding 9: Check declared local count against profile cap BEFORE allocating `localTypes`.
+  let declaredTotalLocals = sig.params.length;
+  if (declaredTotalLocals > profile.maxLocals) {
+    return {
+      ok: false,
+      failure: {
+        code: "wasm-locals-limit",
+        message: `total locals (${String(declaredTotalLocals)}) exceed profile limit of ${String(profile.maxLocals)}`,
+        offset: 0,
+        bytesHex: null,
+        invariant: "allowlist",
+      },
+    };
+  }
+  for (let i = 0; i < localsDecls.length; i++) {
+    const decl = localsDecls[i]!;
+    if (decl.valType === "v128" && !allowSimd) {
+      return {
+        ok: false,
+        failure: {
+          code: "simd-disallowed",
+          message: "v128 local is disallowed by profile",
+          offset: 0,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+    declaredTotalLocals += decl.count;
+    if (declaredTotalLocals > profile.maxLocals) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-locals-limit",
+          message: `total locals (${String(declaredTotalLocals)}) exceed profile limit of ${String(profile.maxLocals)}`,
+          offset: 0,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+  }
+
+  const localTypes: number[] = [];
+  for (let i = 0; i < sig.params.length; i++) {
+    const pt = sig.params[i] as WasmValType;
+    if (pt === "v128" && !allowSimd) {
+      return {
+        ok: false,
+        failure: {
+          code: "simd-disallowed",
+          message: "v128 parameter is disallowed by profile",
+          offset: 0,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+    localTypes.push(valTypeCode(pt));
+  }
+  for (let i = 0; i < localsDecls.length; i++) {
+    const decl = localsDecls[i]!;
+    const code = valTypeCode(decl.valType);
+    for (let j = 0; j < decl.count; j++) {
+      localTypes.push(code);
+    }
+  }
+
+  const fnResults: number[] = [];
+  for (let i = 0; i < sig.results.length; i++) {
+    const rt = sig.results[i] as WasmValType;
+    if (rt === "v128" && !allowSimd) {
+      return {
+        ok: false,
+        failure: {
+          code: "simd-disallowed",
+          message: "v128 result is disallowed by profile",
+          offset: 0,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+    fnResults.push(valTypeCode(rt));
+  }
+
+  let calleeMap: ReadonlyMap<number, WasmCalleeSpec>;
+  if (prebuiltCalleeMap !== null) {
+    calleeMap = prebuiltCalleeMap;
+  } else {
+    const built = new Map<number, WasmCalleeSpec>();
+    if (callCtx !== null) {
+      for (let i = 0; i < callCtx.callees.length; i++) {
+        const c = callCtx.callees[i]!;
+        built.set(c.index, c);
+      }
+    }
+    calleeMap = built;
+  }
+
+  // Finding 1: Only grant `(ptr, len <= maxInputBytes)` ABI bounds when `grantLeafAbiBounds` is true
+  // (never to internally called functions whose callers only checked WebAssembly value types).
+  const isPtrLenAbi = grantLeafAbiBounds && sig.params.length >= 2 && sig.params[0] === "i32" && sig.params[1] === "i32";
+  const lenLocalIdx = isPtrLenAbi ? 1 : -1;
+
+  const initLocals = (): AbsVal[] => {
+    const arr: AbsVal[] = [];
+    for (let i = 0; i < localTypes.length; i++) {
+      const lt = localTypes[i] as number;
+      if (i < sig.params.length) {
+        if (isPtrLenAbi && i === 0) {
+          arr.push(makePtr(0, 0, null, 0, 0));
+        } else if (isPtrLenAbi && i === 1) {
+          arr.push(makeLen(0, profile.maxInputBytes, 1, 0));
+        } else {
+          arr.push(defaultAbsForType(lt, i, 0));
+        }
+      } else if (lt === VAL_I32) {
+        arr.push(makeInt(0, 0, null, i, 0, 0));
+      } else {
+        arr.push(defaultAbsForType(lt, i, 0));
+      }
+    }
+    return arr;
+  };
+
+  const loopRanges: LoopRange[] = [];
+  const loopMutatedLocals: Set<number>[] = [];
+  const loopHeaderToIdx = new Map<number, number>();
+  {
+    const openLoops: { loopIdx: number; depth: number }[] = [];
+    let depth = 0;
+    for (let pc = 0; pc < insns.length; pc++) {
+      if (workBudget !== null) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) {
+          const curInsn = insns[pc] as WasmInsn;
+          return {
+            ok: false,
+            failure: {
+              code: "wasm-verify-budget",
+              message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+              offset: curInsn.offset,
+              bytesHex: curInsn.bytesHex,
+              invariant: "capacity",
+            },
+          };
+        }
+      }
+      const insn = insns[pc] as WasmInsn;
+      const op = insn.opcode;
+      if (op === 0x03) {
+        depth += 1;
+        const idx = loopRanges.length;
+        loopRanges.push({
+          headerPc: pc,
+          endPc: insns.length - 1,
+          ctrlDepth: depth,
+          backEdges: [],
+          exitGuards: [],
+        });
+        loopMutatedLocals.push(new Set<number>());
+        loopHeaderToIdx.set(pc, idx);
+        openLoops.push({ loopIdx: idx, depth });
+      } else if (op === 0x02 || op === 0x04) {
+        depth += 1;
+      } else if (op === WASM_END_BYTE) {
+        if (openLoops.length > 0 && openLoops[openLoops.length - 1]!.depth === depth) {
+          const top = openLoops.pop()!;
+          loopRanges[top.loopIdx]!.endPc = pc;
+        }
+        if (depth > 0) depth -= 1;
+      } else if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
+        for (let k = 0; k < openLoops.length; k++) {
+          loopMutatedLocals[openLoops[k]!.loopIdx]!.add(insn.imm.value);
+        }
+      }
+    }
+  }
+
+  const loopEntryRefinements = new Map<
+    number,
+    Map<number, { lo: number; hi: number; maxMinusLen: number | null; sign: number }>
+  >();
+
+  let finalFacts: WasmLeafFacts | null = null;
+  let finalFailure: Failure | null = null;
+
+  let lenMutatedAnywhere = false;
+  if (lenLocalIdx >= 0) {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i]!;
+      if ((insn.opcode === 0x21 || insn.opcode === 0x22) && insn.imm.kind === "u32" && insn.imm.value === lenLocalIdx) {
+        lenMutatedAnywhere = true;
+        break;
+      }
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    if (workBudget !== null) {
+      workBudget.remaining -= insns.length;
+      if (workBudget.remaining < 0) {
+        return {
+          ok: false,
+          failure: {
+            code: "wasm-verify-budget",
+            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "capacity",
+          },
+        };
+      }
+    }
+    const valTypes: number[] = [];
+    const valAbs: AbsVal[] = [];
+    const locals: AbsVal[] = initLocals();
+    const localVersions: number[] = new Array<number>(localTypes.length).fill(0);
+    const ctrlStack: FrameEntry[] = [
+      {
+        opcode: 0x00,
+        headerPc: -1,
+        startTypes: [],
+        endTypes: fnResults,
+        height: 0,
+        unreachable: false,
+        entryUnreachable: false,
+        preIfLocals: null,
+        preIfVersions: null,
+        thenEndLocals: null,
+        blockExitLocals: null,
+        ifCondCmp: null,
+        ifCondLocal: -1,
+        ifCondLocalVersion: -1,
+        loopIdx: -1,
+      },
+    ];
+
+    const bumpLocalVersion = (idx: number): void => {
+      if (idx >= 0 && idx < localVersions.length) {
+        localVersions[idx] = (localVersions[idx] as number) + 1;
+      }
+    };
+
+    const joinIntoBlockExit = (target: FrameEntry, state: readonly AbsVal[]): void => {
+      if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
+      if (target.blockExitLocals === null) {
+        target.blockExitLocals = state.map(cloneAbs);
+      } else {
+        for (let i = 0; i < state.length; i++) {
+          target.blockExitLocals[i] = joinAbs(target.blockExitLocals[i]!, state[i]!);
+        }
+      }
+    };
+
+    if (pass === 0) {
+      for (let li = 0; li < loopRanges.length; li++) {
+        loopRanges[li]!.backEdges.length = 0;
+        loopRanges[li]!.exitGuards.length = 0;
+      }
+    }
+
+    const directCalls: number[] = [];
+    let callCount = 0;
+    let indirectCallCount = 0;
+    let memOpCount = 0;
+    let peakStack = 0;
+    let usesSimd = false;
+    let writesMemory = false;
+    let totalGrownPages = 0;
+    let failure: Failure | null = null;
+
+    const fail = (code: string, message: string, insn: WasmInsn | null, invariant: string): void => {
+      if (failure === null) {
+        failure = {
+          code,
+          message,
+          offset: insn === null ? null : insn.offset,
+          bytesHex: insn === null ? null : insn.bytesHex,
+          invariant,
+        };
+      }
+    };
+
+    const topCtrl = (): FrameEntry => ctrlStack[ctrlStack.length - 1] as FrameEntry;
+    const labelTypes = (frame: FrameEntry): readonly number[] =>
+      frame.opcode === 0x03 ? frame.startTypes : frame.endTypes;
+
+    const push = (t: number, a: AbsVal, insn: WasmInsn): void => {
+      valTypes.push(t);
+      valAbs.push(a);
+      if (valTypes.length > peakStack) peakStack = valTypes.length;
+      if (valTypes.length > profile.maxStackDepth) {
+        fail(
+          "wasm-stack-depth-limit",
+          `operand stack depth ${String(valTypes.length)} exceeds profile limit of ${String(profile.maxStackDepth)}`,
+          insn,
+          "stack-depth",
+        );
+      }
+    };
+
+    const pop = (insn: WasmInsn): { t: number; a: AbsVal } => {
+      const ctrl = topCtrl();
+      if (valTypes.length === ctrl.height) {
+        if (ctrl.unreachable) return { t: VAL_UNKNOWN, a: makeTop() };
+        fail("wasm-type-mismatch", "type mismatch: operand stack underflow", insn, "type-safety");
+        return { t: VAL_UNKNOWN, a: makeTop() };
+      }
+      return { t: valTypes.pop() as number, a: valAbs.pop() as AbsVal };
+    };
+
+    const popExpect = (expect: number, insn: WasmInsn): AbsVal => {
+      const p = pop(insn);
+      if (p.t !== VAL_UNKNOWN && expect !== VAL_UNKNOWN && p.t !== expect) {
+        fail(
+          "wasm-type-mismatch",
+          `type mismatch: expected ${valTypeName(expect)}, got ${valTypeName(p.t)}`,
+          insn,
+          "type-safety",
+        );
+        return defaultAbsForType(expect);
+      }
+      if (p.t === VAL_UNKNOWN && isRefTypeCode(expect)) {
+        return makeRef();
+      }
+      return p.a;
+    };
+
+    const popVals = (ts: readonly number[], insn: WasmInsn): void => {
+      for (let i = ts.length - 1; i >= 0; i--) {
+        popExpect(ts[i] as number, insn);
+        if (failure !== null) return;
+      }
+    };
+
+    const popValsWithAbs = (ts: readonly number[], insn: WasmInsn): AbsVal[] => {
+      const out: AbsVal[] = new Array<AbsVal>(ts.length);
+      for (let i = ts.length - 1; i >= 0; i--) {
+        out[i] = popExpect(ts[i] as number, insn);
+        if (failure !== null) return out;
+      }
+      return out;
+    };
+
+    const pushValsTop = (ts: readonly number[], insn: WasmInsn): void => {
+      for (let i = 0; i < ts.length; i++) {
+        const t = ts[i] as number;
+        push(t, defaultAbsForType(t), insn);
+        if (failure !== null) return;
+      }
+    };
+
+    const setUnreachable = (): void => {
+      const ctrl = topCtrl();
+      valTypes.length = ctrl.height;
+      valAbs.length = ctrl.height;
+      ctrl.unreachable = true;
+    };
+
+    const resolveBlock = (bt: WasmBlockType, insn: WasmInsn): { params: readonly number[]; results: readonly number[] } | null => {
+      if (bt.kind === "empty") return { params: [], results: [] };
+      if (bt.kind === "valtype") {
+        if (bt.valType === "v128" && !allowSimd) {
+          fail("simd-disallowed", "v128 block type is disallowed by profile", insn, "allowlist");
+          return null;
+        }
+        return { params: [], results: [valTypeCode(bt.valType)] };
+      }
+      const ft = moduleTypes[bt.typeIndex];
+      if (ft === undefined) {
+        fail("wasm-unknown-type", `unknown block type index ${String(bt.typeIndex)}`, insn, "type-safety");
+        return null;
+      }
+      const params: number[] = [];
+      const results: number[] = [];
+      for (let i = 0; i < ft.params.length; i++) {
+        const pt = ft.params[i]!;
+        if (pt === "v128" && !allowSimd) {
+          fail("simd-disallowed", "v128 block parameter type is disallowed by profile", insn, "allowlist");
+          return null;
+        }
+        params.push(valTypeCode(pt));
+      }
+      for (let i = 0; i < ft.results.length; i++) {
+        const rt = ft.results[i]!;
+        if (rt === "v128" && !allowSimd) {
+          fail("simd-disallowed", "v128 block result type is disallowed by profile", insn, "allowlist");
+          return null;
+        }
+        results.push(valTypeCode(rt));
+      }
+      return { params, results };
+    };
+
+const MAX_LOOP_BACK_EDGES = 256;
+
+    const recordBranchToLoop = (
+      target: FrameEntry,
+      pc: number,
+      kind: "br" | "br_if" | "br_table",
+      insn: WasmInsn,
+      condVal: AbsVal | null,
+      branchLocals: readonly AbsVal[],
+    ): void => {
+      if (target.opcode !== 0x03 || target.loopIdx < 0) return;
+      if (pass !== 0) return;
+      const loop = loopRanges[target.loopIdx]!;
+      if (loop.backEdges.length >= MAX_LOOP_BACK_EDGES) {
+        fail(
+          "wasm-verify-budget",
+          `loop back-edge count exceeds limit of ${String(MAX_LOOP_BACK_EDGES)}`,
+          insn,
+          "capacity",
+        );
+        return;
+      }
+      if (kind === "br_table") {
+        // `certifyWasmLoops` always refuses a `br_table` loop back edge, so avoid cloning
+        // local snapshots for it.
+        loop.backEdges.push({
+          pc,
+          kind,
+          insn,
+          guardCmp: null,
+          guardNegated: false,
+          directCondLocal: -1,
+          backEdgeLocals: [],
+        });
+        return;
+      }
+      if (workBudget !== null) {
+        workBudget.remaining -= branchLocals.length;
+        if (workBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          return;
+        }
+      }
+      let guardCmp: CmpMeta | null = null;
+      let guardNegated = false;
+      let directCondLocal = -1;
+      if (condVal !== null) {
+        // Require the branch guard comparison/local to still be fresh at the exact back-edge PC.
+        if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
+          guardCmp = condVal.cmp;
+        }
+        if (
+          guardCmp === null &&
+          condVal.localIdx >= 0 &&
+          condVal.localOffset === 0 &&
+          condVal.localVersion === localVersions[condVal.localIdx]
+        ) {
+          directCondLocal = condVal.localIdx;
+        }
+      } else {
+        for (let ci = ctrlStack.length - 1; ci >= 0; ci--) {
+          const cf = ctrlStack[ci]!;
+          if (cf === target) break;
+          if (cf.opcode === 0x04 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
+            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+              guardCmp = cf.ifCondCmp;
+            }
+            guardNegated = false;
+            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+              directCondLocal = cf.ifCondLocal;
+            }
+            break;
+          }
+          if (cf.opcode === 0x05 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
+            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+              guardCmp = cf.ifCondCmp;
+            }
+            guardNegated = true;
+            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+              directCondLocal = cf.ifCondLocal;
+            }
+            break;
+          }
+        }
+      }
+      loop.backEdges.push({
+        pc,
+        kind,
+        insn,
+        guardCmp,
+        guardNegated,
+        directCondLocal,
+        backEdgeLocals: branchLocals.map(cloneAbs),
+      });
+    };
+
+    for (let pc = 0; pc < insns.length && failure === null; pc++) {
+      const insn = insns[pc] as WasmInsn;
+      const op = insn.opcode;
+
+      if (op === 0x00) {
+        setUnreachable();
+      } else if (op === 0x01) {
+        // nop
+      } else if (op === 0x02 || op === 0x03 || op === 0x04) {
+        if (ctrlStack.length >= MAX_CTRL_DEPTH) {
+          fail("wasm-control-depth", `control nesting exceeds ${String(MAX_CTRL_DEPTH)}`, insn, "control-flow");
+          break;
+        }
+        let condVal: AbsVal | null = null;
+        if (op === 0x04) {
+          condVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+        }
+        if (insn.imm.kind !== "blocktype") {
+          fail("wasm-invalid-blocktype", "missing blocktype immediate", insn, "decoding");
+          break;
+        }
+        const bt = resolveBlock(insn.imm.blockType, insn);
+        if (bt === null) break;
+        popVals(bt.params, insn);
+        if (failure !== null) break;
+
+        let preIfLocals: AbsVal[] | null = null;
+        let preIfVersions: number[] | null = null;
+        let ifCondCmp: CmpMeta | null = null;
+        let ifCondLocal = -1;
+        let ifCondLocalVersion = -1;
+        let loopIdx = -1;
+        const parentUnreachable = topCtrl().unreachable;
+
+        if (!parentUnreachable) {
+          if (op === 0x04 && condVal !== null) {
+            preIfLocals = locals.map(cloneAbs);
+            preIfVersions = localVersions.slice();
+            if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
+              ifCondCmp = condVal.cmp;
+            }
+            if (
+              ifCondCmp === null &&
+              condVal.localIdx >= 0 &&
+              condVal.localOffset === 0 &&
+              condVal.localVersion === localVersions[condVal.localIdx]
+            ) {
+              ifCondLocal = condVal.localIdx;
+              ifCondLocalVersion = condVal.localVersion;
+            }
+            if (ifCondCmp !== null) {
+              refineLocalsFromCmp(locals, ifCondCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
+            }
+          } else if (op === 0x03) {
+            loopIdx = loopHeaderToIdx.get(pc) ?? -1;
+            if (loopIdx >= 0) {
+              const mutated = loopMutatedLocals[loopIdx]!;
+              const refined = loopEntryRefinements.get(loopIdx);
+              mutated.forEach((lIdx) => {
+                const cur = locals[lIdx];
+                if (cur === undefined) return;
+                bumpLocalVersion(lIdx);
+                const ver = localVersions[lIdx] as number;
+                if (refined !== undefined && refined.has(lIdx)) {
+                  const ref = refined.get(lIdx)!;
+                  const entryFitsHi = cur.kind === "int" && cur.hi <= ref.hi;
+                  const entryFitsRel =
+                    ref.maxMinusLen === null ||
+                    (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
+                    (cur.hi === 0 &&
+                      lenLocalIdx >= 0 &&
+                      locals[lenLocalIdx]!.kind === "len" &&
+                      locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
+                  if (entryFitsHi && entryFitsRel) {
+                    const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
+                    locals[lIdx] = makeInt(entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver);
+                    return;
+                  }
+                }
+                const lt = localTypes[lIdx] as number;
+                locals[lIdx] = lt === VAL_I32 ? makeInt(0, U32_MAX, null, lIdx, 0, ver) : defaultAbsForType(lt, lIdx, ver);
+              });
+            }
+          }
+        }
+
+        ctrlStack.push({
+          opcode: op,
+          headerPc: pc,
+          startTypes: bt.params,
+          endTypes: bt.results,
+          height: valTypes.length,
+          unreachable: parentUnreachable,
+          entryUnreachable: parentUnreachable,
+          preIfLocals,
+          preIfVersions,
+          thenEndLocals: null,
+          blockExitLocals: null,
+          ifCondCmp,
+          ifCondLocal,
+          ifCondLocalVersion,
+          loopIdx,
+        });
+        pushValsTop(bt.params, insn);
+      } else if (op === 0x05) {
+        const frame = ctrlStack.pop();
+        if (frame === undefined || frame.opcode !== 0x04) {
+          fail("wasm-unmatched-else", "else without matching if", insn, "control-flow");
+          break;
+        }
+        ctrlStack.push(frame);
+        popVals(frame.endTypes, insn);
+        if (failure !== null) break;
+        if (valTypes.length !== frame.height) {
+          fail("wasm-type-mismatch", "extra values on operand stack at else", insn, "type-safety");
+          break;
+        }
+        // Finding 7: Capture the `then`-arm ending locals BEFORE restoring `preIfLocals` for `else`!
+        const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
+        ctrlStack.pop();
+        if (!frame.entryUnreachable && frame.preIfLocals !== null) {
+          for (let i = 0; i < locals.length; i++) {
+            locals[i] = cloneAbs(frame.preIfLocals[i]!);
+            bumpLocalVersion(i);
+          }
+          if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
+            refineLocalsFromCmp(locals, frame.ifCondCmp, false, lenLocalIdx, profile.maxInputBytes, frame.preIfVersions);
+          }
+        }
+        ctrlStack.push({
+          opcode: 0x05,
+          headerPc: frame.headerPc,
+          startTypes: frame.startTypes,
+          endTypes: frame.endTypes,
+          height: frame.height,
+          unreachable: frame.entryUnreachable,
+          entryUnreachable: frame.entryUnreachable,
+          preIfLocals: frame.preIfLocals,
+          preIfVersions: frame.preIfVersions,
+          thenEndLocals,
+          blockExitLocals: frame.blockExitLocals,
+          ifCondCmp: frame.ifCondCmp,
+          ifCondLocal: frame.ifCondLocal,
+          ifCondLocalVersion: frame.ifCondLocalVersion,
+          loopIdx: -1,
+        });
+        pushValsTop(frame.startTypes, insn);
+      } else if (op === WASM_END_BYTE) {
+        if (ctrlStack.length === 0) {
+          fail("wasm-unmatched-end", "unexpected end", insn, "control-flow");
+          break;
+        }
+        const frame = topCtrl();
+        if (frame.opcode === 0x04) {
+          if (frame.startTypes.length !== frame.endTypes.length) {
+            fail("wasm-type-mismatch", "if without else must have matching param and result types", insn, "type-safety");
+            break;
+          }
+          for (let i = 0; i < frame.startTypes.length; i++) {
+            if (frame.startTypes[i] !== frame.endTypes[i]) {
+              fail("wasm-type-mismatch", "if without else must have matching param and result types", insn, "type-safety");
+              break;
+            }
+          }
+          if (failure !== null) break;
+        }
+        popVals(frame.endTypes, insn);
+        if (failure !== null) break;
+        if (valTypes.length !== frame.height) {
+          fail("wasm-type-mismatch", "extra values on operand stack at end", insn, "type-safety");
+          break;
+        }
+        ctrlStack.pop();
+
+        // Findings 6 & 7: Join ONLY reachable exit paths of this block/if/else.
+        // Dead code after `br`/`return`/`unreachable` never overwrites live local bounds.
+        if (ctrlStack.length > 0 && !frame.entryUnreachable) {
+          let merged: AbsVal[] | null = null;
+          const mergeArm = (arm: readonly AbsVal[] | null): void => {
+            if (arm === null) return;
+            if (merged === null) {
+              merged = arm.map(cloneAbs);
+            } else {
+              for (let i = 0; i < arm.length; i++) {
+                merged[i] = joinAbs(merged[i]!, arm[i]!);
+              }
+            }
+          };
+
+          if (frame.opcode === 0x04 && frame.preIfLocals !== null) {
+            // `if` without `else`: false arm is always reachable from pre-if state, plus live `then` fallthrough + live `br` exits.
+            const falseLocals = frame.preIfLocals.map(cloneAbs);
+            if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
+              refineLocalsFromCmp(falseLocals, frame.ifCondCmp, false, lenLocalIdx, profile.maxInputBytes, frame.preIfVersions);
+            }
+            mergeArm(falseLocals);
+            if (!frame.unreachable) mergeArm(locals);
+            mergeArm(frame.blockExitLocals);
+          } else if (frame.opcode === 0x05) {
+            // `if`/`else`: join live `then` arm, live `else` arm, and any live `br` exits to this `if`.
+            mergeArm(frame.thenEndLocals);
+            if (!frame.unreachable) mergeArm(locals);
+            mergeArm(frame.blockExitLocals);
+          } else {
+            // `block` / `loop`: join live fallthrough and live `br` exits into this block.
+            if (!frame.unreachable) mergeArm(locals);
+            mergeArm(frame.blockExitLocals);
+          }
+
+          if (merged !== null) {
+            const finalMerged = merged as AbsVal[];
+            for (let i = 0; i < locals.length; i++) {
+              locals[i] = finalMerged[i]!;
+              bumpLocalVersion(i);
+            }
+          } else {
+            // Every path through this block diverged: enclosing frame becomes unreachable.
+            setUnreachable();
+          }
+        }
+        if (ctrlStack.length > 0) {
+          pushValsTop(frame.endTypes, insn);
+        }
+      } else if (op === 0x0c) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected label index for br", insn, "decoding");
+          break;
+        }
+        const depth = insn.imm.value;
+        if (depth >= ctrlStack.length) {
+          fail("wasm-unknown-label", `branch label depth ${String(depth)} out of range`, insn, "control-flow");
+          break;
+        }
+        const target = ctrlStack[ctrlStack.length - 1 - depth] as FrameEntry;
+        if (!topCtrl().unreachable) {
+          recordBranchToLoop(target, pc, "br", insn, null, locals);
+          joinIntoBlockExit(target, locals);
+        }
+        popVals(labelTypes(target), insn);
+        if (failure !== null) break;
+        setUnreachable();
+      } else if (op === 0x0d) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected label index for br_if", insn, "decoding");
+          break;
+        }
+        const depth = insn.imm.value;
+        if (depth >= ctrlStack.length) {
+          fail("wasm-unknown-label", `br_if label depth ${String(depth)} out of range`, insn, "control-flow");
+          break;
+        }
+        const condVal = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        const targetIdx = ctrlStack.length - 1 - depth;
+        const target = ctrlStack[targetIdx] as FrameEntry;
+        const freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx) ? condVal.cmp : null;
+        const freshDirectLocal =
+          freshCmp === null &&
+          condVal.localIdx >= 0 &&
+          condVal.localOffset === 0 &&
+          condVal.localVersion === localVersions[condVal.localIdx]
+            ? condVal.localIdx
+            : -1;
+        const condForGuard: AbsVal = {
+          ...condVal,
+          cmp: freshCmp,
+          localIdx: freshDirectLocal,
+        };
+
+        if (!topCtrl().unreachable) {
+          const takenLocals = locals.map(cloneAbs);
+          if (freshCmp !== null) {
+            refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
+          }
+          recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
+          // Taken branch exits into `target` with `freshCmp === true`.
+          if (target.opcode !== 0x03) {
+            joinIntoBlockExit(target, takenLocals);
+          }
+
+          if (pass === 0 && topCtrl().opcode === 0x03 && topCtrl().loopIdx >= 0 && targetIdx < ctrlStack.length - 1) {
+            const loop = loopRanges[topCtrl().loopIdx]!;
+            loop.exitGuards.push({
+              pc,
+              guardCmp: freshCmp,
+              guardNegated: true,
+              directCondLocal: freshDirectLocal,
+            });
+          }
+        }
+
+        const lt = labelTypes(target);
+        popVals(lt, insn);
+        if (failure !== null) break;
+        pushValsTop(lt, insn);
+        if (!topCtrl().unreachable && freshCmp !== null) {
+          refineLocalsFromCmp(locals, freshCmp, false, lenLocalIdx, profile.maxInputBytes, localVersions);
+        }
+      } else if (op === 0x0e) {
+        popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        if (insn.imm.kind !== "br_table") {
+          fail("wasm-invalid-immediate", "expected br_table immediate", insn, "decoding");
+          break;
+        }
+        const allTargets = [...insn.imm.targets, insn.imm.defaultTarget];
+        if (workBudget !== null) {
+          workBudget.remaining -= allTargets.length;
+          if (workBudget.remaining < 0) {
+            fail(
+              "wasm-verify-budget",
+              `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+              insn,
+              "capacity",
+            );
+            break;
+          }
+        }
+        if (insn.imm.defaultTarget >= ctrlStack.length) {
+          fail("wasm-unknown-label", "br_table default depth out of range", insn, "control-flow");
+          break;
+        }
+        const defTypes = labelTypes(ctrlStack[ctrlStack.length - 1 - insn.imm.defaultTarget] as FrameEntry);
+        const seenDepths = new Set<number>();
+        for (let i = 0; i < allTargets.length; i++) {
+          const d = allTargets[i] as number;
+          if (d >= ctrlStack.length) {
+            fail("wasm-unknown-label", `br_table label depth ${String(d)} out of range`, insn, "control-flow");
+            break;
+          }
+          if (seenDepths.has(d)) continue;
+          seenDepths.add(d);
+          const target = ctrlStack[ctrlStack.length - 1 - d] as FrameEntry;
+          if (!topCtrl().unreachable) {
+            // Finding 5: Never pass `br_table` selector as a conditional loop guard!
+            recordBranchToLoop(target, pc, "br_table", insn, null, locals);
+            if (failure !== null) break;
+            joinIntoBlockExit(target, locals);
+          }
+          const lt = labelTypes(target);
+          if (lt.length !== defTypes.length) {
+            fail("wasm-type-mismatch", "br_table targets have different arities", insn, "type-safety");
+            break;
+          }
+          for (let j = 0; j < lt.length; j++) {
+            if (lt[j] !== defTypes[j]) {
+              fail("wasm-type-mismatch", "br_table targets have different types", insn, "type-safety");
+              break;
+            }
+          }
+          if (failure !== null) break;
+        }
+        if (failure !== null) break;
+        popVals(defTypes, insn);
+        if (failure !== null) break;
+        setUnreachable();
+      } else if (op === 0x0f) {
+        popVals(fnResults, insn);
+        if (failure !== null) break;
+        setUnreachable();
+      } else if (op === 0x10) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected func index for call", insn, "decoding");
+          break;
+        }
+        const calleeIdx = insn.imm.value;
+        const callee = calleeMap.get(calleeIdx);
+        if (callee === undefined) {
+          fail(
+            "call-target-unknown",
+            `direct call to unknown function index ${String(calleeIdx)}`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        if (pureOnly && !callee.pure) {
+          fail(
+            "side-effect-disallowed",
+            `pure profile ${profile.id} forbids calling impure function ${String(calleeIdx)}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
+        const cParams: number[] = [];
+        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
+        const cResults: number[] = [];
+        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
+        const argVals = popValsWithAbs(cParams, insn);
+        if (failure !== null) break;
+        if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+          writesMemory = true;
+        }
+        if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+          const impErr = checkImportedCalleeMemory(
+            callee,
+            argVals,
+            memories[0],
+            profile.maxInputBytes,
+            allowMemoryGrow,
+            insn,
+            subRegions,
+          );
+          if (impErr !== null) {
+            failure = impErr;
+            break;
+          }
+        }
+        pushValsTop(cResults, insn);
+        callCount += 1;
+        if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
+      } else if (op === 0x11) {
+        if (insn.imm.kind !== "call_indirect") {
+          fail("wasm-invalid-immediate", "call_indirect requires (typeIdx, tableIdx) immediate", insn, "decoding");
+          break;
+        }
+        const typeIdx = insn.imm.typeIndex;
+        const tableIdx = insn.imm.tableIndex;
+        const immTable = immutableTables !== null ? immutableTables.get(tableIdx) : undefined;
+        if (immTable === undefined) {
+          fail(
+            "indirect-call-disallowed",
+            `call_indirect through table ${String(tableIdx)} is disallowed: table is not a provably immutable local funcref table`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        const sigType = moduleTypes[typeIdx];
+        if (sigType === undefined) {
+          fail("wasm-unknown-type", `call_indirect references unknown type index ${String(typeIdx)}`, insn, "type-safety");
+          break;
+        }
+        const idxVal = popExpect(VAL_I32, insn);
+        const cParams: number[] = [];
+        for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
+        const cResults: number[] = [];
+        for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
+        const argVals = popValsWithAbs(cParams, insn);
+        if (failure !== null) break;
+
+        // Every table slot whose signature matches `sigType` (or the exact constant slot) must be
+        // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
+        const wantSigId = moduleTypeSigIds !== null ? moduleTypeSigIds[typeIdx] : undefined;
+        let matchedTargets = 0;
+        const isConstSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi;
+        if (isConstSlot) {
+          const s = idxVal.lo;
+          if (s < 0 || s >= immTable.slots.length) {
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const targetFn = immTable.slots[s];
+          if (targetFn === null || targetFn === undefined) {
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect constant slot ${String(s)} in table ${String(tableIdx)} is uninitialized`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const slotSigId = immTable.slotSigIds[s];
+          if (wantSigId !== undefined && slotSigId !== wantSigId) {
+            fail(
+              "wasm-type-mismatch",
+              `call_indirect constant slot ${String(s)} target function ${String(targetFn)} does not match signature ${String(typeIdx)}`,
+              insn,
+              "type-safety",
+            );
+            break;
+          }
+          const callee = calleeMap.get(targetFn);
+          if (callee === undefined) {
+            fail(
+              "wasm-unknown-func",
+              `call_indirect target function ${String(targetFn)} in table ${String(tableIdx)} is not verified`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          if (wantSigId === undefined) {
+            const calleeType: WasmFuncType = { params: callee.params, results: callee.results };
+            if (!funcTypesEqual(calleeType, sigType)) {
+              fail(
+                "wasm-type-mismatch",
+                `call_indirect constant slot ${String(s)} target function ${String(targetFn)} does not match signature ${String(typeIdx)}`,
+                insn,
+                "type-safety",
+              );
+              break;
+            }
+          }
+          if (callCtx !== null && targetFn === callCtx.selfIndex) {
+            fail(
+              "call-cycle",
+              `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          if (pureOnly && !callee.pure) {
+            fail(
+              "side-effect-disallowed",
+              `pure profile ${profile.id} forbids call_indirect to impure function ${String(targetFn)}`,
+              insn,
+              "allowlist",
+            );
+            break;
+          }
+          if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+            writesMemory = true;
+          }
+          if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+            const impErr = checkImportedCalleeMemory(
+              callee,
+              argVals,
+              memories[0],
+              profile.maxInputBytes,
+              allowMemoryGrow,
+              insn,
+              subRegions,
+            );
+            if (impErr !== null) {
+              failure = impErr;
+              break;
+            }
+          }
+          matchedTargets = 1;
+          if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
+        } else {
+          if (immTable.slots.length === 0) {
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const matchingTargets = wantSigId !== undefined ? immTable.targetsBySigId.get(wantSigId) : undefined;
+          if (matchingTargets !== undefined) {
+            for (let ti = 0; ti < matchingTargets.length; ti++) {
+              if (workBudget !== null) {
+                workBudget.remaining -= 1;
+                if (workBudget.remaining < 0) {
+                  fail(
+                    "wasm-verify-budget",
+                    `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+                    insn,
+                    "capacity",
+                  );
+                  break;
+                }
+              }
+              const targetFn = matchingTargets[ti] as number;
+              const callee = calleeMap.get(targetFn);
+              if (callee === undefined) {
+                fail(
+                  "wasm-unknown-func",
+                  `call_indirect target function ${String(targetFn)} in table ${String(tableIdx)} is not verified`,
+                  insn,
+                  "acyclic-calls",
+                );
+                break;
+              }
+              if (callCtx !== null && targetFn === callCtx.selfIndex) {
+                fail(
+                  "call-cycle",
+                  `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
+                  insn,
+                  "acyclic-calls",
+                );
+                break;
+              }
+              if (pureOnly && !callee.pure) {
+                fail(
+                  "side-effect-disallowed",
+                  `pure profile ${profile.id} forbids call_indirect to impure function ${String(targetFn)}`,
+                  insn,
+                  "allowlist",
+                );
+                break;
+              }
+              if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+                writesMemory = true;
+              }
+              if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+                const impErr = checkImportedCalleeMemory(
+                  callee,
+                  argVals,
+                  memories[0],
+                  profile.maxInputBytes,
+                  allowMemoryGrow,
+                  insn,
+                  subRegions,
+                );
+                if (impErr !== null) {
+                  failure = impErr;
+                  break;
+                }
+              }
+              matchedTargets += 1;
+              if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
+            }
+          }
+        }
+        if (failure !== null) break;
+        if (matchedTargets === 0) {
+          fail(
+            "indirect-call-disallowed",
+            `call_indirect through table ${String(tableIdx)} has no matching callee for type ${String(typeIdx)}`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        pushValsTop(cResults, insn);
+        callCount += 1;
+        indirectCallCount += 1;
+      } else if (op === 0x1a) {
+        pop(insn);
+      } else if (op === 0x1b) {
+        popExpect(VAL_I32, insn);
+        const v2 = pop(insn);
+        const v1 = pop(insn);
+        if (failure !== null) break;
+        if ((v1.t !== VAL_UNKNOWN && !isNumOrVecType(v1.t)) || (v2.t !== VAL_UNKNOWN && !isNumOrVecType(v2.t))) {
+          fail("wasm-type-mismatch", "untyped select does not accept reference types", insn, "type-safety");
+          break;
+        }
+        if (v1.t !== VAL_UNKNOWN && v2.t !== VAL_UNKNOWN && v1.t !== v2.t) {
+          fail("wasm-type-mismatch", "select operand types differ", insn, "type-safety");
+          break;
+        }
+        push(v1.t === VAL_UNKNOWN ? v2.t : v1.t, joinAbs(v1.a, v2.a), insn);
+      } else if (op === 0x1c) {
+        if (insn.imm.kind !== "select_typed" || insn.imm.valTypes.length !== 1) {
+          fail("wasm-invalid-immediate", "typed select requires one value type", insn, "decoding");
+          break;
+        }
+        const vtName = insn.imm.valTypes[0]!;
+        if (vtName === "v128" && !allowSimd) {
+          fail("simd-disallowed", "typed select with v128 is disallowed by profile", insn, "allowlist");
+          break;
+        }
+        const vt = valTypeCode(vtName);
+        popExpect(VAL_I32, insn);
+        const a2 = popExpect(vt, insn);
+        const a1 = popExpect(vt, insn);
+        if (failure !== null) break;
+        push(vt, isRefTypeCode(vt) ? makeRef() : joinAbs(a1, a2), insn);
+      } else if (op === 0x20 || op === 0x21 || op === 0x22) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected local index", insn, "decoding");
+          break;
+        }
+        const idx = insn.imm.value;
+        if (idx >= localTypes.length) {
+          fail("wasm-unknown-local", `unknown local index ${String(idx)}`, insn, "type-safety");
+          break;
+        }
+        const lt = localTypes[idx] as number;
+        if (op === 0x20) {
+          const cur = topCtrl().unreachable ? defaultAbsForType(lt) : cloneAbs(locals[idx]!);
+          if (!topCtrl().unreachable) {
+            cur.localIdx = idx;
+            cur.localVersion = localVersions[idx] as number;
+            cur.localOffset = 0;
+          }
+          push(lt, cur, insn);
+        } else if (op === 0x21) {
+          const v = popExpect(lt, insn);
+          if (failure !== null) break;
+          if (!topCtrl().unreachable) {
+            bumpLocalVersion(idx);
+            const ver = localVersions[idx] as number;
+            const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
+            stored.localIdx = idx;
+            stored.localVersion = ver;
+            stored.localOffset = 0;
+            locals[idx] = stored;
+          }
+        } else {
+          const v = popExpect(lt, insn);
+          if (failure !== null) break;
+          if (!topCtrl().unreachable) {
+            bumpLocalVersion(idx);
+            const ver = localVersions[idx] as number;
+            const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
+            stored.localIdx = idx;
+            stored.localVersion = ver;
+            stored.localOffset = 0;
+            locals[idx] = stored;
+            push(lt, cloneAbs(stored), insn);
+          } else {
+            push(lt, defaultAbsForType(lt), insn);
+          }
+        }
+      } else if (op === 0x23) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected global index", insn, "decoding");
+          break;
+        }
+        const g = moduleGlobals[insn.imm.value];
+        if (g === undefined) {
+          fail("wasm-unknown-global", `unknown global index ${String(insn.imm.value)}`, insn, "type-safety");
+          break;
+        }
+        const gt = valTypeCode(g.valType);
+        push(gt, defaultAbsForType(gt), insn);
+      } else if (op === 0x24) {
+        if (pureOnly) {
+          fail("side-effect-disallowed", `pure profile ${profile.id} forbids global.set`, insn, "allowlist");
+          break;
+        }
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected global index", insn, "decoding");
+          break;
+        }
+        const g = moduleGlobals[insn.imm.value];
+        if (g === undefined) {
+          fail("wasm-unknown-global", `unknown global index ${String(insn.imm.value)}`, insn, "type-safety");
+          break;
+        }
+        if (!g.mutable) {
+          fail("wasm-immutable-global", `global ${String(insn.imm.value)} is immutable`, insn, "type-safety");
+          break;
+        }
+        popExpect(valTypeCode(g.valType), insn);
+      } else if (op === 0x25 || op === 0x26) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", `expected table index for ${insn.mnemonic}`, insn, "decoding");
+          break;
+        }
+        const tblIdx = insn.imm.value;
+        const tbl = moduleTables[tblIdx];
+        if (tbl === undefined) {
+          fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+          break;
+        }
+        if (!tbl.isLocal) {
+          fail("table-import-disallowed", `${insn.mnemonic} requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+          break;
+        }
+        const elemCode = valTypeCode(tbl.elemType);
+        if (op === 0x25) {
+          const idxVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          const tblErr = checkTableAccess(idxVal, tbl.min, insn);
+          if (tblErr !== null && pass === 1) {
+            failure = tblErr;
+            break;
+          }
+          push(elemCode, makeRef(), insn);
+        } else {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids table.set`, insn, "allowlist");
+            break;
+          }
+          popExpect(elemCode, insn);
+          const idxVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          const tblErr = checkTableAccess(idxVal, tbl.min, insn);
+          if (tblErr !== null && pass === 1) {
+            failure = tblErr;
+            break;
+          }
+        }
+      } else if (op >= 0x28 && op <= 0x3e) {
+        if (insn.imm.kind !== "memarg") {
+          fail("wasm-invalid-immediate", "expected memarg immediate", insn, "decoding");
+          break;
+        }
+        const spec = scalarMemInfo(op);
+        if (spec.isStore && pureOnly) {
+          fail("side-effect-disallowed", `pure profile ${profile.id} forbids ${insn.mnemonic}`, insn, "allowlist");
+          break;
+        }
+        if (insn.imm.align > spec.maxAlign) {
+          fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment ${String(spec.maxAlign)}`, insn, "type-safety");
+          break;
+        }
+        let addrVal: AbsVal;
+        if (spec.isStore) {
+          writesMemory = true;
+          popExpect(spec.valType, insn);
+          addrVal = popExpect(VAL_I32, insn);
+        } else {
+          addrVal = popExpect(VAL_I32, insn);
+        }
+        if (failure !== null) break;
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, mem0.minBytes, profile.maxInputBytes, insn, spec.isStore, subRegions);
+        if (memErr !== null && pass === 1) {
+          failure = memErr;
+          break;
+        }
+        memOpCount += 1;
+        if (!spec.isStore) {
+          const loaded =
+            op === 0x2d ? makeInt(0, 0xff) :
+            op === 0x2f ? makeInt(0, 0xffff) :
+            makeTop();
+          push(spec.valType, loaded, insn);
+        }
+      } else if (op === 0x3f) {
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+        if (allowMemoryGrow) {
+          const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
+          push(VAL_I32, makeInt(minPages, maxPages), insn);
+        } else {
+          push(VAL_I32, makeConst(minPages), insn);
+        }
+      } else if (op === 0x40) {
+        if (!allowMemoryGrow) {
+          fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
+          break;
+        }
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const deltaVal = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        if (pass === 1) {
+          if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+            fail(
+              "memory-grow-unbounded",
+              `memory.grow requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          let inLoop = false;
+          for (let ci = 0; ci < ctrlStack.length; ci++) {
+            if (ctrlStack[ci]!.opcode === 0x03) {
+              inLoop = true;
+              break;
+            }
+          }
+          if (inLoop) {
+            fail(
+              "memory-grow-unbounded",
+              "memory.grow is disallowed inside a loop",
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+          const growRoom = mem0.maxPages - minPages;
+          if ((deltaVal.kind !== "int" && deltaVal.kind !== "len") || deltaVal.hi < 0 || deltaVal.hi > growRoom) {
+            fail(
+              "memory-grow-unbounded",
+              `memory.grow delta is not proven <= remaining memory capacity (${String(growRoom)} pages)`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          totalGrownPages += deltaVal.hi;
+          if (totalGrownPages > growRoom) {
+            fail(
+              "memory-grow-unbounded",
+              `cumulative memory.grow (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+        }
+        if (failure === null) push(VAL_I32, makeTop(), insn);
+      } else if (op === 0x41) {
+        const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
+        push(VAL_I32, makeConst(c), insn);
+      } else if (op === 0x42) {
+        push(VAL_I64, makeTop(), insn);
+      } else if (op === 0x43) {
+        push(VAL_F32, makeTop(), insn);
+      } else if (op === 0x44) {
+        push(VAL_F64, makeTop(), insn);
+      } else if (op === 0x45) {
+        const v = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        const res = makeInt(0, 1);
+        if (
+          !topCtrl().unreachable &&
+          v.localIdx >= 0 &&
+          v.localOffset === 0 &&
+          v.localVersion === localVersions[v.localIdx]
+        ) {
+          res.cmp = {
+            op: 0x45,
+            lhsLocal: v.localIdx,
+            rhsLocal: -1,
+            lhsVersion: v.localVersion,
+            rhsVersion: -1,
+            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
+            rhsConst: 0,
+            rhsIsLen: false,
+            lhsConst: null,
+            lhsIsLen: v.kind === "len",
+            lhsOffset: 0,
+            rhsOffset: 0,
+          };
+        }
+        push(VAL_I32, res, insn);
+      } else if (op >= 0x46 && op <= 0x4f) {
+        const rhs = popExpect(VAL_I32, insn);
+        const lhs = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        const res = makeInt(0, 1);
+        if (!topCtrl().unreachable) {
+          const lhsFresh = lhs.localIdx >= 0 && lhs.localVersion === localVersions[lhs.localIdx];
+          const rhsFresh = rhs.localIdx >= 0 && rhs.localVersion === localVersions[rhs.localIdx];
+          const lhsLoc = lhsFresh ? lhs.localIdx : -1;
+          const rhsLoc = rhsFresh ? rhs.localIdx : -1;
+          res.cmp = {
+            op,
+            lhsLocal: lhsLoc,
+            rhsLocal: rhsLoc,
+            lhsVersion: lhsFresh ? lhs.localVersion : -1,
+            rhsVersion: rhsFresh ? rhs.localVersion : -1,
+            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
+            lhsConst: lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null,
+            rhsConst: rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null,
+            lhsIsLen: lhs.kind === "len",
+            rhsIsLen: rhs.kind === "len",
+            lhsOffset: lhsFresh ? lhs.localOffset : 0,
+            rhsOffset: rhsFresh ? rhs.localOffset : 0,
+          };
+        }
+        push(VAL_I32, res, insn);
+      } else if (op === 0x50) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op >= 0x51 && op <= 0x5a) {
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op >= 0x5b && op <= 0x60) {
+        popExpect(VAL_F32, insn);
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op >= 0x61 && op <= 0x66) {
+        popExpect(VAL_F64, insn);
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op >= 0x67 && op <= 0x69) {
+        popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_I32, makeInt(0, 32), insn);
+      } else if (op >= 0x6a && op <= 0x78) {
+        const rhs = popExpect(VAL_I32, insn);
+        const lhs = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        let out: AbsVal = makeTop();
+        if (op === 0x6a) out = evalI32Add(lhs, rhs, profile.maxInputBytes);
+        else if (op === 0x6b) out = evalI32Sub(lhs, rhs);
+        else if (op === 0x6c) out = evalI32Mul(lhs, rhs);
+        else if (op === 0x71) out = evalI32And(lhs, rhs);
+        else if (op === 0x74) out = evalI32Shl(lhs, rhs);
+        else if (op === 0x76) out = evalI32ShrU(lhs, rhs);
+        push(VAL_I32, out, insn);
+      } else if (op >= 0x79 && op <= 0x7b) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op >= 0x7c && op <= 0x8a) {
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op >= 0x8b && op <= 0x91) {
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_F32, makeTop(), insn);
+      } else if (op >= 0x92 && op <= 0x98) {
+        popExpect(VAL_F32, insn);
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_F32, makeTop(), insn);
+      } else if (op >= 0x99 && op <= 0x9f) {
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_F64, makeTop(), insn);
+      } else if (op >= 0xa0 && op <= 0xa6) {
+        popExpect(VAL_F64, insn);
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_F64, makeTop(), insn);
+      } else if (op === 0xa7) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I32, makeTop(), insn);
+      } else if (op === 0xa8 || op === 0xa9 || op === 0xbc) {
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_I32, makeTop(), insn);
+      } else if (op === 0xaa || op === 0xab) {
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_I32, makeTop(), insn);
+      } else if (op === 0xac || op === 0xad) {
+        popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op === 0xae || op === 0xaf) {
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op === 0xb0 || op === 0xb1 || op === 0xbd) {
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op === 0xb2 || op === 0xb3 || op === 0xbe) {
+        popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_F32, makeTop(), insn);
+      } else if (op === 0xb4 || op === 0xb5) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_F32, makeTop(), insn);
+      } else if (op === 0xb6) {
+        popExpect(VAL_F64, insn);
+        if (failure === null) push(VAL_F32, makeTop(), insn);
+      } else if (op === 0xb7 || op === 0xb8) {
+        popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_F64, makeTop(), insn);
+      } else if (op === 0xb9 || op === 0xba || op === 0xbf) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_F64, makeTop(), insn);
+      } else if (op === 0xbb) {
+        popExpect(VAL_F32, insn);
+        if (failure === null) push(VAL_F64, makeTop(), insn);
+      } else if (op === 0xc0 || op === 0xc1) {
+        popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_I32, makeTop(), insn);
+      } else if (op === 0xc2 || op === 0xc3 || op === 0xc4) {
+        popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I64, makeTop(), insn);
+      } else if (op === 0xd0) {
+        if (insn.imm.kind !== "reftype") {
+          fail("wasm-invalid-immediate", "expected reftype immediate for ref.null", insn, "decoding");
+          break;
+        }
+        push(valTypeCode(insn.imm.refType), makeRef(), insn);
+      } else if (op === 0xd1) {
+        const v = pop(insn);
+        if (failure !== null) break;
+        if (v.t !== VAL_UNKNOWN && !isRefTypeCode(v.t)) {
+          fail("wasm-type-mismatch", `type mismatch: ref.is_null requires reference type, got ${valTypeName(v.t)}`, insn, "type-safety");
+          break;
+        }
+        push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op === 0xd2) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected func index for ref.func", insn, "decoding");
+          break;
+        }
+        const fnIdx = insn.imm.value;
+        if (fnIdx >= totalFuncCount) {
+          fail("wasm-unknown-func", `unknown function index ${String(fnIdx)} in ref.func`, insn, "type-safety");
+          break;
+        }
+        if (declaredFuncs === null || !declaredFuncs.has(fnIdx)) {
+          fail("wasm-undeclared-func-ref", `undeclared function reference ${String(fnIdx)} in ref.func`, insn, "type-safety");
+          break;
+        }
+        push(VAL_FUNCREF, makeRef(), insn);
+      } else if (op === 0xfc) {
+        const sub = insn.subOpcode;
+        if (sub === 0 || sub === 1) {
+          popExpect(VAL_F32, insn);
+          if (failure === null) push(VAL_I32, makeTop(), insn);
+        } else if (sub === 2 || sub === 3) {
+          popExpect(VAL_F64, insn);
+          if (failure === null) push(VAL_I32, makeTop(), insn);
+        } else if (sub === 4 || sub === 5) {
+          popExpect(VAL_F32, insn);
+          if (failure === null) push(VAL_I64, makeTop(), insn);
+        } else if (sub === 6 || sub === 7) {
+          popExpect(VAL_F64, insn);
+          if (failure === null) push(VAL_I64, makeTop(), insn);
+        } else if (sub === 10) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.copy`, insn, "allowlist");
+            break;
+          }
+          const nVal = popExpect(VAL_I32, insn);
+          const srcVal = popExpect(VAL_I32, insn);
+          const dstVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          writesMemory = true;
+          memOpCount += 1;
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
+          if (pass === 1) {
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions);
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, false, subRegions);
+            if (e2 !== null) {
+              failure = e2;
+              break;
+            }
+          }
+        } else if (sub === 11) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.fill`, insn, "allowlist");
+            break;
+          }
+          const nVal = popExpect(VAL_I32, insn);
+          popExpect(VAL_I32, insn);
+          const dstVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          writesMemory = true;
+          memOpCount += 1;
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
+          if (pass === 1) {
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions);
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
+          }
+        } else if (sub === 16) {
+          if (insn.imm.kind !== "u32") {
+            fail("wasm-invalid-immediate", "expected table index for table.size", insn, "decoding");
+            break;
+          }
+          const tblIdx = insn.imm.value;
+          const tbl = moduleTables[tblIdx];
+          if (tbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!tbl.isLocal) {
+            fail("table-import-disallowed", `table.size requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+          const mayGrow = !fixedByLimits && tbl.canGrow !== false;
+          if (mayGrow) {
+            const upper = tbl.max !== null ? (tbl.max > U32_MAX ? U32_MAX : tbl.max) : U32_MAX;
+            push(VAL_I32, makeInt(tbl.min, upper > tbl.min ? upper : tbl.min), insn);
+          } else {
+            push(VAL_I32, makeConst(tbl.min), insn);
+          }
+        } else {
+          fail("opcode-not-allowed", `0xfc opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
+          break;
+        }
+      } else if (op === 0xfd) {
+        usesSimd = true;
+        if (!allowSimd) {
+          fail("simd-disallowed", `SIMD instruction ${insn.mnemonic} is disallowed by profile ${profile.id}`, insn, "allowlist");
+          break;
+        }
+        const sub = insn.subOpcode;
+        if (sub === null) {
+          fail("wasm-unknown-opcode", "missing 0xfd sub-opcode", insn, "decoding");
+          break;
+        }
+        const memInfo = simdMemInfo(sub);
+        if (memInfo !== null) {
+          if (memInfo.isStore && pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids ${insn.mnemonic}`, insn, "allowlist");
+            break;
+          }
+          const align = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.align : 99;
+          const memOffset = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.offset : -1;
+          if (align > memInfo.maxAlign) {
+            fail("wasm-alignment-exceeded", `alignment ${String(align)} exceeds natural alignment ${String(memInfo.maxAlign)}`, insn, "type-safety");
+            break;
+          }
+          let addrVal: AbsVal;
+          if (memInfo.isStore || memInfo.isLane) {
+            if (memInfo.isStore) writesMemory = true;
+            popExpect(VAL_V128, insn);
+            addrVal = popExpect(VAL_I32, insn);
+          } else {
+            addrVal = popExpect(VAL_I32, insn);
+          }
+          if (failure !== null) break;
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
+          const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, mem0.minBytes, profile.maxInputBytes, insn, memInfo.isStore, subRegions);
+          if (memErr !== null && pass === 1) {
+            failure = memErr;
+            break;
+          }
+          memOpCount += 1;
+          if (!memInfo.isStore) {
+            push(VAL_V128, makeTop(), insn);
+          }
+        } else if (sub === 12) {
+          push(VAL_V128, makeTop(), insn);
+        } else if (sub === 13 || sub === 14) {
+          popExpect(VAL_V128, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 15 || sub === 16 || sub === 17) {
+          popExpect(VAL_I32, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 18) {
+          popExpect(VAL_I64, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 19) {
+          popExpect(VAL_F32, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 20) {
+          popExpect(VAL_F64, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 21 || sub === 22 || sub === 24 || sub === 25 || sub === 27) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_I32, makeTop(), insn);
+        } else if (sub === 23 || sub === 26 || sub === 28) {
+          popExpect(VAL_I32, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 29) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_I64, makeTop(), insn);
+        } else if (sub === 30) {
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 31) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_F32, makeTop(), insn);
+        } else if (sub === 32) {
+          popExpect(VAL_F32, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 33) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_F64, makeTop(), insn);
+        } else if (sub === 34) {
+          popExpect(VAL_F64, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (sub === 82) {
+          popExpect(VAL_V128, insn);
+          popExpect(VAL_V128, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (
+          sub === 83 ||
+          sub === 99 || sub === 100 ||
+          sub === 131 || sub === 132 ||
+          sub === 163 || sub === 164 ||
+          sub === 195 || sub === 196
+        ) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_I32, makeTop(), insn);
+        } else if (
+          sub === 107 || sub === 108 || sub === 109 ||
+          sub === 139 || sub === 140 || sub === 141 ||
+          sub === 171 || sub === 172 || sub === 173 ||
+          sub === 203 || sub === 204 || sub === 205
+        ) {
+          popExpect(VAL_I32, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (isSimdUnary(sub)) {
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (isSimdBinary(sub)) {
+          popExpect(VAL_V128, insn);
+          popExpect(VAL_V128, insn);
+          if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else {
+          fail("wasm-unknown-opcode", `unknown 0xfd sub-opcode ${String(sub)}`, insn, "decoding");
+          break;
+        }
+      } else {
+        fail("wasm-unknown-opcode", `unknown opcode 0x${op.toString(16)}`, insn, "decoding");
+        break;
+      }
+    }
+
+    if (failure === null && ctrlStack.length === 1 && allowImplicitReturnEnd && topCtrl().unreachable) {
+      ctrlStack.pop();
+    }
+    if (failure === null && ctrlStack.length !== 0) {
+      fail("wasm-missing-end", "function body ended without closing 0x0b (end) or return", null, "control-flow");
+    }
+
+    if (failure !== null) {
+      finalFailure = failure;
+      break;
+    }
+
+    if (pass === 0) {
+      if (directCalls.length > 0 && callCtx !== null && prebuiltCalleeMap === null) {
+        const adj = new Map<number, readonly number[]>();
+        adj.set(callCtx.selfIndex, directCalls);
+        for (let i = 0; i < callCtx.callees.length; i++) {
+          const c = callCtx.callees[i]!;
+          adj.set(c.index, c.index === callCtx.selfIndex ? directCalls : c.calls);
+        }
+        const callErr = checkWasmCallGraphAcyclic(callCtx.selfIndex, adj, profile.maxCallDepth);
+        if (callErr !== null) {
+          finalFailure = callErr;
+          break;
+        }
+      }
+
+      const certifiedInductions = new Map<number, CertifiedInduction>();
+      const loopErr = certifyWasmLoops(
+        insns,
+        loopRanges,
+        localTypes,
+        lenLocalIdx,
+        profile.maxInputBytes,
+        certifiedInductions,
+        callCtx !== null ? callCtx.selfIndex : -1,
+        waiverChecker,
+        waivedOut,
+      );
+      if (loopErr !== null) {
+        finalFailure = loopErr;
+        break;
+      }
+
+      for (let li = 0; li < loopRanges.length; li++) {
+        const loop = loopRanges[li]!;
+        if (loop.backEdges.length === 0) continue;
+        const cert = certifiedInductions.get(li);
+        if (cert === undefined) continue;
+        const v = cert.localIdx;
+
+        // Derive an entry invariant ONLY for the certified induction local `v` with its exact
+        // proven `cert.totalStep`, verified across EVERY back edge of the loop. All other
+        // mutated locals keep the full u32 range `[0, U32_MAX]`.
+        let allBackEdgesBounded = true;
+        let worstLo: number | null = null;
+        let worstHi: number | null = null;
+        let worstRel: number | null = null;
+        let relAvailable = true;
+
+        const makeLoopScratch = (backEdgeLocals: readonly AbsVal[]): AbsVal[] => {
+          const scratch: AbsVal[] = [];
+          for (let k = 0; k < localTypes.length; k++) {
+            const existing = backEdgeLocals[k];
+            if (k === lenLocalIdx) {
+              scratch.push(
+                !lenMutatedAnywhere
+                  ? makeLen(0, profile.maxInputBytes, lenLocalIdx)
+                  : makeInt(0, U32_MAX, null, lenLocalIdx, 0),
+              );
+            } else if (loopMutatedLocals[li]!.has(k)) {
+              const lt = localTypes[k] as number;
+              scratch.push(lt === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : defaultAbsForType(lt, k, 0));
+            } else if (existing !== undefined) {
+              scratch.push(cloneAbs(existing));
+            } else {
+              scratch.push(makeTop());
+            }
+          }
+          return scratch;
+        };
+
+        for (let bi = 0; bi < loop.backEdges.length; bi++) {
+          const be = loop.backEdges[bi]!;
+          const guardCmp = be.guardCmp;
+          if (guardCmp !== null) {
+            const scratch = makeLoopScratch(be.backEdgeLocals);
+            refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+            const sv = scratch[v];
+            if (sv === undefined || sv.kind !== "int" || (sv.hi >= U32_MAX && sv.maxMinusLen === null)) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            worstLo = worstLo === null || sv.lo < worstLo ? sv.lo : worstLo;
+            worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
+            if (sv.maxMinusLen === null) {
+              relAvailable = false;
+              worstRel = null;
+            } else if (relAvailable) {
+              worstRel = worstRel === null || sv.maxMinusLen > worstRel ? sv.maxMinusLen : worstRel;
+            }
+          } else if (be.kind === "br" && loop.exitGuards.length > 0) {
+            // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
+            // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
+            // advance its bound by the certified induction local's exact `cert.totalStep`.
+            let bestGuardHi: number | null = null;
+            for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+              const eg = loop.exitGuards[ei]!;
+              if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
+              const scratch = makeLoopScratch(be.backEdgeLocals);
+              refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+              const sv = scratch[v];
+              if (sv !== undefined && sv.kind === "int" && sv.hi < U32_MAX) {
+                if (bestGuardHi === null || sv.hi < bestGuardHi) {
+                  bestGuardHi = sv.hi;
+                }
+              }
+            }
+            if (bestGuardHi === null) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            const backHi = cert.sign > 0 ? bestGuardHi + cert.totalStep : bestGuardHi;
+            if (backHi > U32_MAX) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            worstLo = 0;
+            worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
+            relAvailable = false;
+            worstRel = null;
+          } else {
+            allBackEdgesBounded = false;
+            break;
+          }
+        }
+
+        if (allBackEdgesBounded && worstHi !== null && (worstHi < U32_MAX || worstRel !== null)) {
+          // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
+          // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
+          let coversAllBackStates = true;
+          let refinedLo = worstLo === null ? 0 : worstLo;
+          for (let bi = 0; bi < loop.backEdges.length; bi++) {
+            const be = loop.backEdges[bi]!;
+            const beState = be.backEdgeLocals[v];
+            if (beState === undefined) {
+              coversAllBackStates = false;
+              break;
+            }
+            if (beState.kind === "int" && beState.lo < refinedLo) {
+              refinedLo = beState.lo;
+            }
+            if (beState.kind === "int" && beState.hi > worstHi) {
+              coversAllBackStates = false;
+              break;
+            }
+            if (relAvailable && worstRel !== null && beState.kind === "int") {
+              if (beState.maxMinusLen === null || beState.maxMinusLen > worstRel) {
+                relAvailable = false;
+                worstRel = null;
+              }
+            }
+          }
+          if (coversAllBackStates && (worstHi < U32_MAX || (relAvailable && worstRel !== null))) {
+            const map = new Map<number, { lo: number; hi: number; maxMinusLen: number | null; sign: number }>();
+            map.set(v, { lo: refinedLo, hi: worstHi, maxMinusLen: relAvailable ? worstRel : null, sign: cert.sign });
+            loopEntryRefinements.set(li, map);
+          }
+        }
+      }
+    } else {
+      finalFacts = {
+        bytes: rawBytesLength,
+        instructions: insns.length,
+        locals: localTypes.length,
+        loops: loopRanges.length,
+        boundedLoops: loopRanges.length,
+        calls: callCount,
+        indirectCalls: indirectCallCount,
+        memoryOps: memOpCount,
+        maxStackDepth: peakStack,
+        usesSimd,
+        writesMemory,
+        memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+      };
+    }
+  }
+
+  if (finalFailure !== null) {
+    return { ok: false, failure: finalFailure };
+  }
+  return { ok: true, facts: finalFacts! };
+}
+
+/**
+ * Verifies a standalone raw WebAssembly leaf function body (`vec(locals)` + instructions).
+ */
+export function verifyWasmLeaf(
+  bytes: readonly number[],
+  options: WasmLeafVerifyOptions = {},
+): WasmLeafVerifyResult {
+  const profile = options.profile ?? WASM32_LEAF_PROFILE;
+  const sig: WasmFuncType = options.signature ?? { params: ["i32", "i32"], results: ["i32"] };
+  const pages = options.memoryPages ?? profile.memory.maxPages;
+  const memoryBytes = pages * WASM_PAGE_BYTES;
+  const skipOracle = options.skipOracle ?? false;
+
+  const base: WasmLeafVerifyResult = {
+    ok: false,
+    code: "rejected",
+    message: "",
+    profile: profile.id,
+    target: profile.target,
+    leaf: {
+      bytes: bytes.length,
+      sha256: sha256Hex(bytes),
+      funcIndex: null,
+    },
+    facts: null,
+    oracle: { used: false, name: null, checked: 0 },
+    offset: null,
+    bytesHex: null,
+    violatedInvariant: null,
+    disagreements: [],
+  };
+
+  if (bytes.length > profile.maxSlotBytes) {
+    return {
+      ...base,
+      code: "capacity-overflow",
+      message: `leaf is ${String(bytes.length)} bytes, past the ${String(profile.maxSlotBytes)}-byte slot profile ${profile.id} reserves`,
+      offset: profile.maxSlotBytes,
+      violatedInvariant: "capacity",
+    };
+  }
+
+  if (!Number.isInteger(pages) || pages < 0 || pages > profile.memory.maxPages) {
+    return {
+      ...base,
+      code: "memory-limit-exceeded",
+      message: `memory pages (${String(pages)}) exceed profile ${profile.id} ceiling of ${String(profile.memory.maxPages)}`,
+      offset: 0,
+      violatedInvariant: "memory-bounds",
+    };
+  }
+
+  const locRes = decodeLocalsPrefix(bytes, profile.maxLocals, profile.simd);
+  if (locRes.ok === false) {
+    return {
+      ...base,
+      code: locRes.failure.code,
+      message: locRes.failure.message,
+      offset: locRes.failure.offset,
+      bytesHex: locRes.failure.bytesHex,
+      violatedInvariant: locRes.failure.invariant,
+    };
+  }
+
+  const decoded = decodeWasmInstructions(bytes, {
+    simd: true,
+    startOffset: locRes.insnsOffset,
+    endOffset: bytes.length,
+    requireEnd: false,
+  });
+  if (decoded.ok === false) {
+    return {
+      ...base,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      violatedInvariant: "decoding",
+    };
+  }
+
+  let oracleInfo: { used: boolean; name: string | null; checked: number } = {
+    used: false,
+    name: null,
+    checked: 0,
+  };
+  if (!skipOracle) {
+    const check = crossCheckWasmInstructions(bytes, decoded.insns, {
+      simd: true,
+      startOffset: locRes.insnsOffset,
+      endOffset: bytes.length,
+      requireEnd: false,
+    });
+    if (check.ok === false) {
+      const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
+      return {
+        ...base,
+        code: check.code,
+        message: check.message,
+        offset: first === null ? null : first.offset,
+        violatedInvariant: "oracle-cross-check",
+        oracle: { used: true, name: WASM_ORACLE_NAME, checked: 0 },
+        disagreements: check.disagreements,
+      };
+    }
+    oracleInfo = { used: true, name: WASM_ORACLE_NAME, checked: check.checkedInstructions };
+  }
+
+  const subRegionCheck = validateSubRegions(options.memorySubRegions, memoryBytes);
+  if (subRegionCheck.ok === false) {
+    return {
+      ...base,
+      code: subRegionCheck.code,
+      message: subRegionCheck.message,
+      violatedInvariant: "memory-regions",
+      oracle: oracleInfo,
+    };
+  }
+  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
+  const maxPages = options.memoryMaxPages ?? (profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages);
+  const leafTables = options.tables ?? [];
+  const leafDeclared = new Set<number>();
+  let leafTotalFuncs = 0;
+  if (options.callContext !== undefined && options.callContext !== null) {
+    if (options.callContext.selfIndex + 1 > leafTotalFuncs) leafTotalFuncs = options.callContext.selfIndex + 1;
+    for (let i = 0; i < options.callContext.callees.length; i++) {
+      const idx = options.callContext.callees[i]!.index;
+      if (idx + 1 > leafTotalFuncs) leafTotalFuncs = idx + 1;
+    }
+  }
+  if (options.declaredFuncs !== undefined) {
+    for (let i = 0; i < options.declaredFuncs.length; i++) {
+      const fnIdx = options.declaredFuncs[i] as number;
+      leafDeclared.add(fnIdx);
+      if (fnIdx + 1 > leafTotalFuncs) leafTotalFuncs = fnIdx + 1;
+    }
+  }
+
+  const verified = verifyFunctionBody(
+    decoded.insns,
+    bytes.length,
+    locRes.locals,
+    sig,
+    profile,
+    [{ minBytes: memoryBytes, maxPages, hasExplicitMax }],
+    options.callContext ?? null,
+    [],
+    [],
+    true,
+    true,
+    null,
+    { remaining: MAX_MODULE_VERIFY_WORK },
+    subRegionCheck.regions,
+    null,
+    null,
+    leafTables,
+    leafTotalFuncs,
+    leafDeclared,
+  );
+  if (verified.ok === false) {
+    return {
+      ...base,
+      code: verified.failure.code,
+      message: verified.failure.message,
+      offset: verified.failure.offset,
+      bytesHex: verified.failure.bytesHex,
+      violatedInvariant: verified.failure.invariant,
+      oracle: oracleInfo,
+    };
+  }
+
+  return {
+    ...base,
+    ok: true,
+    code: "verified",
+    message: `verified wasm32 leaf under profile ${profile.id}`,
+    facts: verified.facts,
+    oracle: oracleInfo,
+  };
+}
+
+/**
+ * Verifies one or all defined functions inside a `.wasm` binary module under a wasm32 profile.
+ */
+export function verifyWasmModuleLeaf(
+  moduleBytes: readonly number[],
+  options: {
+    profile?: WasmProfile;
+    funcSelector?: string | number | null;
+    memorySubRegions?: readonly WasmMemorySubRegion[];
+    skipOracle?: boolean;
+    waiverChecker?: WasmWaiverChecker | null;
+  } = {},
+): WasmLeafVerifyResult {
+  const profile = options.profile ?? WASM32_LEAF_PROFILE;
+  const skipOracle = options.skipOracle ?? false;
+  const waiverChecker = options.waiverChecker ?? null;
+  const waivedSites: WasmWaivedSite[] = [];
+
+  const base: WasmLeafVerifyResult = {
+    ok: false,
+    code: "rejected",
+    message: "",
+    profile: profile.id,
+    target: profile.target,
+    leaf: {
+      bytes: moduleBytes.length,
+      sha256: sha256Hex(moduleBytes),
+      funcIndex: null,
+    },
+    facts: null,
+    oracle: { used: false, name: null, checked: 0 },
+    offset: null,
+    bytesHex: null,
+    violatedInvariant: null,
+    disagreements: [],
+  };
+
+  if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
+    return {
+      ...base,
+      code: "module-too-large",
+      message: `module (${String(moduleBytes.length)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
+      offset: 0,
+      violatedInvariant: "capacity",
+    };
+  }
+
+  const decoded = decodeWasmModule(moduleBytes, { simd: true });
+  if (decoded.ok === false) {
+    return {
+      ...base,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      violatedInvariant: "decoding",
+    };
+  }
+
+  let oracleInfo: { used: boolean; name: string | null; checked: number } = {
+    used: false,
+    name: null,
+    checked: 0,
+  };
+  if (!skipOracle) {
+    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true });
+    if (check.ok === false) {
+      const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
+      return {
+        ...base,
+        code: check.code,
+        message: check.message,
+        offset: first === null ? null : first.offset,
+        violatedInvariant: "oracle-cross-check",
+        oracle: { used: true, name: WASM_ORACLE_NAME, checked: 0 },
+        disagreements: check.disagreements,
+      };
+    }
+    oracleInfo = { used: true, name: WASM_ORACLE_NAME, checked: check.checkedInstructions };
+  }
+
+  const mod: WasmDecodedModule = decoded.module;
+  let importedFuncs = 0;
+  const memories: WasmMemoryBound[] = [];
+  const allTables: WasmTableBound[] = [];
+  const allFuncTypes: WasmFuncType[] = [];
+  const allFuncTypeIndices: number[] = [];
+  const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
+  const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
+  const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
+  const declaredFuncs = new Set<number>();
+
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
+    const impCheck = validateWasmImportForProfile(imp, impFt, profile);
+    if (impCheck.ok === false) {
+      return {
+        ...base,
+        code: impCheck.code,
+        message: impCheck.message,
+        violatedInvariant: "import-policy",
+        oracle: oracleInfo,
+      };
+    }
+    if (imp.desc.kind === "func") {
+      if (impFt === null) {
+        return {
+          ...base,
+          code: "wasm-unknown-type",
+          message: `import ${imp.module}.${imp.name}: unknown type index`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      allFuncTypes.push(impFt);
+      allFuncTypeIndices.push(imp.desc.typeIndex);
+      const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
+      importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
+      importedFuncs += 1;
+    } else if (imp.desc.kind === "table") {
+      const lim = imp.desc.tableType.limits;
+      allTables.push({
+        elemType: imp.desc.tableType.elemType,
+        min: lim.min,
+        max: lim.max,
+        isLocal: false,
+      });
+    } else if (imp.desc.kind === "memory") {
+      const memCheck = validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
+      if (memCheck.ok === false) {
+        return {
+          ...base,
+          code: memCheck.code,
+          message: memCheck.message,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
+      memories.push({
+        minBytes: imp.desc.memoryType.limits.min * WASM_PAGE_BYTES,
+        maxPages:
+          imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
+        hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+      });
+    } else if (imp.desc.kind === "global") {
+      importedGlobals.push(imp.desc.globalType);
+      allGlobals.push(imp.desc.globalType);
+    }
+  }
+
+  for (let i = 0; i < mod.memories.length; i++) {
+    const lim = mod.memories[i]!.limits;
+    const memCheck = validateWasmMemoryLimits(lim, profile);
+    if (memCheck.ok === false) {
+      return {
+        ...base,
+        code: memCheck.code,
+        message: memCheck.message,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    memories.push({
+      minBytes: lim.min * WASM_PAGE_BYTES,
+      maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+      hasExplicitMax: lim.max !== null,
+    });
+  }
+
+  const subRegionCheck = validateSubRegions(
+    options.memorySubRegions,
+    memories.length > 0 ? memories[0]!.minBytes : 0,
+  );
+  if (subRegionCheck.ok === false) {
+    return {
+      ...base,
+      code: subRegionCheck.code,
+      message: subRegionCheck.message,
+      violatedInvariant: "memory-regions",
+      oracle: oracleInfo,
+    };
+  }
+
+  if (mod.functions.length !== mod.codes.length) {
+    return {
+      ...base,
+      code: "wasm-func-code-mismatch",
+      message: `function section count (${String(mod.functions.length)}) does not match code section count (${String(mod.codes.length)})`,
+      violatedInvariant: "decoding",
+      oracle: oracleInfo,
+    };
+  }
+
+  for (let i = 0; i < mod.functions.length; i++) {
+    const ft = mod.types[mod.functions[i] as number];
+    if (ft === undefined) {
+      return {
+        ...base,
+        code: "wasm-unknown-type",
+        message: `function ${String(importedFuncs + i)}: unknown type index ${String(mod.functions[i])}`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    allFuncTypes.push(ft);
+    allFuncTypeIndices.push(mod.functions[i] as number);
+  }
+
+  for (let i = 0; i < mod.tables.length; i++) {
+    const tt = mod.tables[i]!;
+    if (
+      !Number.isInteger(tt.limits.min) ||
+      tt.limits.min < 0 ||
+      tt.limits.min > MAX_TABLE_ELEMENTS ||
+      (tt.limits.max !== null && (!Number.isInteger(tt.limits.max) || tt.limits.max < 0 || tt.limits.min > tt.limits.max))
+    ) {
+      return {
+        ...base,
+        code: "wasm-table-limit-invalid",
+        message: `table ${String(i)}: invalid table limits`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    allTables.push({
+      elemType: tt.elemType,
+      min: tt.limits.min,
+      max: tt.limits.max,
+      isLocal: true,
+    });
+  }
+
+  for (let i = 0; i < mod.globals.length; i++) {
+    const g = mod.globals[i]!;
+    if (g.globalType.valType === "v128" && !profile.simd) {
+      return {
+        ...base,
+        code: "simd-disallowed",
+        message: `global ${String(i)}: v128 global is disallowed by profile`,
+        violatedInvariant: "allowlist",
+        oracle: oracleInfo,
+      };
+    }
+    const initErr = validateLeafConstExpr(
+      g.init,
+      valTypeCode(g.globalType.valType),
+      importedGlobals,
+      allFuncTypes.length,
+      profile.simd,
+      `global ${String(i)}`,
+    );
+    if (initErr !== null) {
+      return {
+        ...base,
+        code: initErr.code,
+        message: initErr.message,
+        offset: initErr.offset,
+        bytesHex: initErr.bytesHex,
+        violatedInvariant: initErr.invariant,
+        oracle: oracleInfo,
+      };
+    }
+    for (let k = 0; k < g.init.length; k++) {
+      const insn = g.init[k]!;
+      if (insn.opcode === 0xd2 && insn.imm.kind === "u32") {
+        declaredFuncs.add(insn.imm.value);
+      }
+    }
+    allGlobals.push(g.globalType);
+  }
+
+  const seenExports = new Set<string>();
+  const exportedTables = new Set<number>();
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (seenExports.has(exp.name)) {
+      return {
+        ...base,
+        code: "wasm-duplicate-export",
+        message: `duplicate export name "${exp.name}"`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    seenExports.add(exp.name);
+    if (exp.kind === "func") {
+      if (exp.index >= allFuncTypes.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-func",
+          message: `export "${exp.name}": unknown func ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      declaredFuncs.add(exp.index);
+    } else if (exp.kind === "table") {
+      if (exp.index >= allTables.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-table",
+          message: `export "${exp.name}": unknown table ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      exportedTables.add(exp.index);
+    } else if (exp.kind === "memory" && exp.index >= memories.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-memory",
+        message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    } else if (exp.kind === "global" && exp.index >= allGlobals.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-global",
+        message: `export "${exp.name}": unknown global ${String(exp.index)}`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
+  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
+    ...base,
+    code: "wasm-verify-budget",
+    message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+    offset,
+    violatedInvariant: "capacity",
+    oracle: oracleInfo,
+  });
+
+  for (let i = 0; i < mod.elements.length; i++) {
+    const el = mod.elements[i]!;
+    const elType = valTypeCode(el.refType);
+    if (el.mode === "active") {
+      const tblIdx = el.tableIndex ?? 0;
+      const tbl = allTables[tblIdx];
+      if (tbl === undefined) {
+        return {
+          ...base,
+          code: "wasm-unknown-table",
+          message: `element ${String(i)}: unknown table ${String(tblIdx)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      if (!tbl.isLocal) {
+        return {
+          ...base,
+          code: "table-import-disallowed",
+          message: `element ${String(i)}: active element segment targets imported table ${String(tblIdx)}`,
+          violatedInvariant: "allowlist",
+          oracle: oracleInfo,
+        };
+      }
+      if (valTypeCode(tbl.elemType) !== elType) {
+        return {
+          ...base,
+          code: "wasm-type-mismatch",
+          message: `element ${String(i)}: element type mismatch with table ${String(tblIdx)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      if (el.offsetExpr === null) {
+        return {
+          ...base,
+          code: "wasm-invalid-const-expr",
+          message: `element ${String(i)}: active element segment missing offset expression`,
+          violatedInvariant: "decoding",
+          oracle: oracleInfo,
+        };
+      }
+      workBudget.remaining -= 1 + el.offsetExpr.length;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(null);
+      }
+      const offErr = validateLeafConstExpr(
+        el.offsetExpr,
+        VAL_I32,
+        importedGlobals,
+        allFuncTypes.length,
+        profile.simd,
+        `element ${String(i)} offset`,
+      );
+      if (offErr !== null) {
+        return {
+          ...base,
+          code: offErr.code,
+          message: offErr.message,
+          offset: offErr.offset,
+          bytesHex: offErr.bytesHex,
+          violatedInvariant: offErr.invariant,
+          oracle: oracleInfo,
+        };
+      }
+    }
+    if (el.funcIndices !== null) {
+      if (el.refType !== "funcref") {
+        return {
+          ...base,
+          code: "wasm-type-mismatch",
+          message: `element ${String(i)}: function index list requires funcref element type`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      workBudget.remaining -= el.funcIndices.length;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(null);
+      }
+      for (let j = 0; j < el.funcIndices.length; j++) {
+        const fnIdx = el.funcIndices[j] as number;
+        if (fnIdx >= allFuncTypes.length) {
+          return {
+            ...base,
+            code: "wasm-unknown-func",
+            message: `element ${String(i)} item ${String(j)}: unknown function index ${String(fnIdx)}`,
+            violatedInvariant: "type-safety",
+            oracle: oracleInfo,
+          };
+        }
+        declaredFuncs.add(fnIdx);
+      }
+    }
+    if (el.initExprs !== null) {
+      for (let j = 0; j < el.initExprs.length; j++) {
+        const expr = el.initExprs[j]!;
+        workBudget.remaining -= 1 + expr.length;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(null);
+        }
+        const itemErr = validateLeafConstExpr(
+          expr,
+          elType,
+          importedGlobals,
+          allFuncTypes.length,
+          profile.simd,
+          `element ${String(i)} item ${String(j)}`,
+        );
+        if (itemErr !== null) {
+          return {
+            ...base,
+            code: itemErr.code,
+            message: itemErr.message,
+            offset: itemErr.offset,
+            bytesHex: itemErr.bytesHex,
+            violatedInvariant: itemErr.invariant,
+            oracle: oracleInfo,
+          };
+        }
+        for (let k = 0; k < expr.length; k++) {
+          const insn = expr[k]!;
+          if (insn.opcode === 0xd2 && insn.imm.kind === "u32") {
+            declaredFuncs.add(insn.imm.value);
+          }
+        }
+      }
+    }
+  }
+  if (mod.start !== null) {
+    const startFt = allFuncTypes[mod.start];
+    if (startFt === undefined) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `start function ${String(mod.start)} out of range`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    if (startFt.params.length !== 0 || startFt.results.length !== 0) {
+      return {
+        ...base,
+        code: "wasm-invalid-start",
+        message: "start function must have type () -> ()",
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
+  // Single budgeted pass over all function bodies to detect table mutations, collect direct
+  // call edges and deduplicated indirect call sites, and classify function purity.
+  const mutatedTables = new Set<number>();
+  const referencedIndirectTables = new Set<number>();
+  const grownTables = new Set<number>();
+  let allTablesGrow = false;
+  const directCallsByCode: number[][] = [];
+  const seenCallsByCode: Set<number>[] = [];
+  const indirectSitesByCode: { tableIdx: number; typeIdx: number; offset: number }[][] = [];
+  const pureByCode: boolean[] = [];
+
+  for (let i = 0; i < mod.codes.length; i++) {
+    const body = mod.codes[i]!;
+    workBudget.remaining -= body.insns.length + 1;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(body.bodyOffset);
+    }
+    const calls: number[] = [];
+    const seenCalls = new Set<number>();
+    const indirectSites: { tableIdx: number; typeIdx: number; offset: number }[] = [];
+    const seenIndirect = new Set<string>();
+    let pure = true;
+    for (let k = 0; k < body.insns.length; k++) {
+      const insn = body.insns[k]!;
+      if (insn.opcode === 0x26) {
+        if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+        else mutatedTables.add(-1);
+      } else if (insn.opcode === 0xfc) {
+        const sub = insn.subOpcode;
+        if (sub === 12 || sub === 14 || sub === 15 || sub === 17) {
+          if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+          else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
+          else mutatedTables.add(-1);
+        }
+      } else if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
+        const target = insn.imm.value;
+        if (!seenCalls.has(target)) {
+          seenCalls.add(target);
+          calls.push(target);
+        }
+      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
+        referencedIndirectTables.add(insn.imm.tableIndex);
+        const siteKey = String(insn.imm.tableIndex) + ":" + String(insn.imm.typeIndex);
+        if (!seenIndirect.has(siteKey)) {
+          seenIndirect.add(siteKey);
+          indirectSites.push({
+            tableIdx: insn.imm.tableIndex,
+            typeIdx: insn.imm.typeIndex,
+            offset: insn.offset,
+          });
+        }
+      }
+      if (insn.opcode === 0xfc && insn.subOpcode === 15) {
+        if (insn.imm.kind === "u32") {
+          grownTables.add(insn.imm.value);
+        } else {
+          allTablesGrow = true;
+        }
+      }
+      if (
+        (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
+        insn.opcode === 0x24 ||
+        insn.opcode === 0x26 ||
+        insn.opcode === 0x40 ||
+        (insn.opcode === 0xfc && (insn.subOpcode === 10 || insn.subOpcode === 11)) ||
+        (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)))
+      ) {
+        pure = false;
+      }
+    }
+    directCallsByCode.push(calls);
+    seenCallsByCode.push(seenCalls);
+    indirectSitesByCode.push(indirectSites);
+    pureByCode.push(pure);
+  }
+
+  // Only build immutable-table metadata and intern type signatures when the module actually
+  // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
+  // and active element segments are processed in a single pass.
+  const immutableTables = new Map<number, WasmImmutableTable>();
+  let moduleTypeSigIds: number[] | null = null;
+  const MAX_IMMUTABLE_TABLES = 64;
+  const MAX_IMMUTABLE_TABLE_SIZE = 1024;
+  const MAX_TOTAL_IMMUTABLE_SLOTS = 8192;
+
+  if (referencedIndirectTables.size > 0 && !mutatedTables.has(-1)) {
+    const typeSigIds: number[] = [];
+    const sigKeyToId = new Map<string, number>();
+    let nextSigId = 0;
+    for (let i = 0; i < mod.types.length; i++) {
+      const ft = mod.types[i]!;
+      workBudget.remaining -= 1 + ft.params.length + ft.results.length;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(0);
+      }
+      let key = "";
+      for (let p = 0; p < ft.params.length; p++) {
+        key += String(valTypeCode(ft.params[p]!)) + ",";
+      }
+      key += "|";
+      for (let r = 0; r < ft.results.length; r++) {
+        key += String(valTypeCode(ft.results[r]!)) + ",";
+      }
+      let id = sigKeyToId.get(key);
+      if (id === undefined) {
+        id = nextSigId;
+        nextSigId += 1;
+        sigKeyToId.set(key, id);
+      }
+      typeSigIds.push(id);
+    }
+    moduleTypeSigIds = typeSigIds;
+
+    workBudget.remaining -= mod.imports.length + mod.exports.length + mod.tables.length + 1;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(0);
+    }
+
+    let importedTables = 0;
+    for (let i = 0; i < mod.imports.length; i++) {
+      if (mod.imports[i]!.desc.kind === "table") importedTables += 1;
+    }
+
+    const candidateSlots = new Map<number, { size: number; slots: (number | null)[] }>();
+    let totalSlots = 0;
+    for (let i = 0; i < mod.tables.length; i++) {
+      const ti = importedTables + i;
+      if (!referencedIndirectTables.has(ti)) continue;
+      const tbl = mod.tables[i]!;
+      if (
+        tbl.elemType !== "funcref" ||
+        exportedTables.has(ti) ||
+        mutatedTables.has(ti) ||
+        tbl.limits.max === null ||
+        tbl.limits.min !== tbl.limits.max ||
+        tbl.limits.min <= 0 ||
+        tbl.limits.min > MAX_IMMUTABLE_TABLE_SIZE
+      ) {
+        continue;
+      }
+      const size = tbl.limits.min;
+      if (candidateSlots.size + 1 > MAX_IMMUTABLE_TABLES || totalSlots + size > MAX_TOTAL_IMMUTABLE_SLOTS) {
+        return budgetExceeded(0);
+      }
+      workBudget.remaining -= size;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(0);
+      }
+      totalSlots += size;
+      const slots: (number | null)[] = [];
+      for (let s = 0; s < size; s++) slots.push(null);
+      candidateSlots.set(ti, { size, slots });
+    }
+
+    if (candidateSlots.size > 0) {
+      // Single pass over active element segments, routed directly to candidate tables.
+      for (let ei = 0; ei < mod.elements.length; ei++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
+        const elem = mod.elements[ei]!;
+        if (elem.mode !== "active") continue;
+        const targetTbl = elem.tableIndex ?? 0;
+        const cand = candidateSlots.get(targetTbl);
+        if (cand === undefined) continue;
+        if (elem.refType !== "funcref" || elem.offsetExpr === null) {
+          candidateSlots.delete(targetTbl);
+          continue;
+        }
+        let offsetConst: number | null = null;
+        if (
+          elem.offsetExpr.length >= 1 &&
+          elem.offsetExpr[0]!.opcode === 0x41 &&
+          elem.offsetExpr[0]!.imm.kind === "i32" &&
+          (elem.offsetExpr.length === 1 ||
+            (elem.offsetExpr.length === 2 && elem.offsetExpr[1]!.opcode === WASM_END_BYTE))
+        ) {
+          offsetConst = elem.offsetExpr[0]!.imm.value >>> 0;
+        }
+        if (offsetConst === null) {
+          candidateSlots.delete(targetTbl);
+          continue;
+        }
+        if (elem.funcIndices !== null) {
+          workBudget.remaining -= elem.funcIndices.length;
+          if (workBudget.remaining < 0) {
+            return budgetExceeded(0);
+          }
+          if (offsetConst + elem.funcIndices.length > cand.size) {
+            candidateSlots.delete(targetTbl);
+            continue;
+          }
+          let okSeg = true;
+          for (let j = 0; j < elem.funcIndices.length; j++) {
+            const fn = elem.funcIndices[j] as number;
+            if (fn < 0 || fn >= allFuncTypes.length) {
+              okSeg = false;
+              break;
+            }
+            cand.slots[offsetConst + j] = fn;
+          }
+          if (!okSeg) candidateSlots.delete(targetTbl);
+        } else if (elem.initExprs !== null) {
+          workBudget.remaining -= elem.initExprs.length;
+          if (workBudget.remaining < 0) {
+            return budgetExceeded(0);
+          }
+          if (offsetConst + elem.initExprs.length > cand.size) {
+            candidateSlots.delete(targetTbl);
+            continue;
+          }
+          let okSeg = true;
+          for (let j = 0; j < elem.initExprs.length; j++) {
+            const expr = elem.initExprs[j]!;
+            if (
+              expr.length >= 1 &&
+              expr[0]!.opcode === 0xd2 &&
+              expr[0]!.imm.kind === "u32" &&
+              (expr.length === 1 || (expr.length === 2 && expr[1]!.opcode === WASM_END_BYTE))
+            ) {
+              const fn = expr[0]!.imm.value;
+              if (fn < 0 || fn >= allFuncTypes.length) {
+                okSeg = false;
+                break;
+              }
+              cand.slots[offsetConst + j] = fn;
+            } else {
+              okSeg = false;
+              break;
+            }
+          }
+          if (!okSeg) candidateSlots.delete(targetTbl);
+        } else {
+          candidateSlots.delete(targetTbl);
+        }
+      }
+
+      // Build per-slot canonical signature IDs and deduplicated target lists per signature.
+      for (const [ti, cand] of candidateSlots.entries()) {
+        workBudget.remaining -= cand.size + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
+        const slotSigIds: (number | null)[] = [];
+        const targetsBySigId = new Map<number, number[]>();
+        const seenBySig = new Map<number, Set<number>>();
+        for (let s = 0; s < cand.slots.length; s++) {
+          const fn = cand.slots[s];
+          if (fn === null || fn === undefined) {
+            slotSigIds.push(null);
+            continue;
+          }
+          const fnTypeIdx = allFuncTypeIndices[fn];
+          const sigId = fnTypeIdx !== undefined ? typeSigIds[fnTypeIdx] : undefined;
+          if (sigId === undefined) {
+            slotSigIds.push(null);
+            continue;
+          }
+          slotSigIds.push(sigId);
+          let seen = seenBySig.get(sigId);
+          let list = targetsBySigId.get(sigId);
+          if (seen === undefined || list === undefined) {
+            seen = new Set<number>();
+            list = [];
+            seenBySig.set(sigId, seen);
+            targetsBySigId.set(sigId, list);
+          }
+          if (!seen.has(fn)) {
+            seen.add(fn);
+            list.push(fn);
+          }
+        }
+        immutableTables.set(ti, {
+          tableIndex: ti,
+          size: cand.size,
+          slots: cand.slots,
+          slotSigIds,
+          targetsBySigId,
+        });
+      }
+    }
+  }
+
+  const calleesByIndex = new Map<number, WasmCalleeSpec>();
+  const callAdj = new Map<number, number[]>();
+  const internallyCalled = new Set<number>();
+
+  for (let i = 0; i < importedFuncs; i++) {
+    const ft = allFuncTypes[i]!;
+    const wasiName = importedWasiNames[i];
+    calleesByIndex.set(i, {
+      index: i,
+      params: ft.params,
+      results: ft.results,
+      calls: [],
+      pure: false,
+      isImport: true,
+      wasiImport: wasiName,
+    });
+    callAdj.set(i, []);
+  }
+  for (let i = 0; i < mod.codes.length; i++) {
+    const fnIdx = importedFuncs + i;
+    const ft = allFuncTypes[fnIdx]!;
+    const calls = directCallsByCode[i]!;
+    const seenCalls = seenCallsByCode[i]!;
+    for (let j = 0; j < calls.length; j++) {
+      internallyCalled.add(calls[j] as number);
+    }
+    const indirectSites = indirectSitesByCode[i]!;
+    if (indirectSites.length > 0 && moduleTypeSigIds !== null) {
+      const seenTableSig = new Set<string>();
+      for (let j = 0; j < indirectSites.length; j++) {
+        const site = indirectSites[j]!;
+        const immTable = immutableTables.get(site.tableIdx);
+        const sigId = moduleTypeSigIds[site.typeIdx];
+        if (immTable === undefined || sigId === undefined) continue;
+        const tsKey = String(site.tableIdx) + ":" + String(sigId);
+        if (seenTableSig.has(tsKey)) continue;
+        seenTableSig.add(tsKey);
+        const targets = immTable.targetsBySigId.get(sigId);
+        if (targets === undefined) continue;
+        workBudget.remaining -= targets.length + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(site.offset);
+        }
+        for (let t = 0; t < targets.length; t++) {
+          const target = targets[t] as number;
+          if (!seenCalls.has(target)) {
+            seenCalls.add(target);
+            calls.push(target);
+            internallyCalled.add(target);
+          }
+        }
+      }
+    }
+    calleesByIndex.set(fnIdx, { index: fnIdx, params: ft.params, results: ft.results, calls, pure: pureByCode[i] as boolean });
+    callAdj.set(fnIdx, calls);
+  }
+
+  for (let ti = 0; ti < allTables.length; ti++) {
+    const tbl = allTables[ti]!;
+    const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+    tbl.canGrow = !fixedByLimits && (allTablesGrow || grownTables.has(ti) || exportedTables.has(ti));
+  }
+
+  const rootCodeIndices: number[] = [];
+  let selectedFuncIndex: number | null = null;
+  if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
+    const sel = options.funcSelector;
+    let resolved = -1;
+    if (typeof sel === "number") {
+      resolved = sel;
+    } else if (/^[0-9]+$/.test(sel)) {
+      resolved = parseInt(sel, 10);
+    } else {
+      for (let i = 0; i < mod.exports.length; i++) {
+        const exp = mod.exports[i]!;
+        if (exp.kind === "func" && exp.name === sel) {
+          resolved = exp.index;
+          break;
+        }
+      }
+    }
+    if (resolved < importedFuncs || resolved >= importedFuncs + mod.codes.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `function "${String(sel)}" is not a defined function in this module`,
+        violatedInvariant: "decoding",
+        oracle: oracleInfo,
+      };
+    }
+    selectedFuncIndex = resolved;
+    if (mod.start !== null && mod.start >= importedFuncs && mod.start < importedFuncs + mod.codes.length) {
+      const startCi = mod.start - importedFuncs;
+      if (startCi !== resolved - importedFuncs) {
+        rootCodeIndices.push(startCi);
+      }
+    }
+    rootCodeIndices.push(resolved - importedFuncs);
+  } else {
+    for (let i = 0; i < mod.codes.length; i++) {
+      rootCodeIndices.push(i);
+    }
+  }
+
+  if (rootCodeIndices.length === 0) {
+    return {
+      ...base,
+      code: "empty-leaf",
+      message: "module contains no defined functions to verify",
+      violatedInvariant: "decoding",
+      oracle: oracleInfo,
+    };
+  }
+
+  // Run cheap body-capacity checks on all roots BEFORE any call-graph traversal so an
+  // oversized function fails fast without scanning shared helpers.
+  for (let ri = 0; ri < rootCodeIndices.length; ri++) {
+    const ci = rootCodeIndices[ri] as number;
+    const body = mod.codes[ci]!;
+    if (body.bodySize > profile.maxSlotBytes) {
+      const fnIdx = importedFuncs + ci;
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: fnIdx },
+        code: "capacity-overflow",
+        message: `function ${String(fnIdx)} body is ${String(body.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+        offset: body.bodyOffset,
+        violatedInvariant: "capacity",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
+  // Single memoized O(V + E) iterative DFS across all roots: verifies body-size capacity on
+  // reachable helpers, checks acyclicity and maxCallDepth once per node via shared `depthMemo`,
+  // charges every node and edge to `workBudget`, and produces callee-first post-order.
+  const orderedCodeIndices: number[] = [];
+  const visitState = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
+  const depthMemo = new Map<number, number>();
+  for (let ri = 0; ri < rootCodeIndices.length; ri++) {
+    const startFn = importedFuncs + (rootCodeIndices[ri] as number);
+    const startState = visitState.get(startFn) ?? 0;
+    if (startState === 2) continue;
+    const dfs: { fn: number; edgeIdx: number; maxChild: number }[] = [
+      { fn: startFn, edgeIdx: 0, maxChild: 0 },
+    ];
+    visitState.set(startFn, 1);
+    while (dfs.length > 0) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
+          violatedInvariant: "capacity",
+          oracle: oracleInfo,
+        };
+      }
+      const top = dfs[dfs.length - 1]!;
+      const currentDepth = dfs.length - 1;
+      if (currentDepth > profile.maxCallDepth) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "call-depth-exceeded",
+          message: `static call depth (${String(currentDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+          violatedInvariant: "acyclic-calls",
+          oracle: oracleInfo,
+        };
+      }
+      const edges = callAdj.get(top.fn);
+      if (edges === undefined || top.edgeIdx >= edges.length) {
+        visitState.set(top.fn, 2);
+        depthMemo.set(top.fn, top.maxChild);
+        const finishedDepth = top.maxChild;
+        if (top.fn >= importedFuncs && top.fn < importedFuncs + mod.codes.length) {
+          orderedCodeIndices.push(top.fn - importedFuncs);
+        }
+        dfs.pop();
+        if (dfs.length > 0) {
+          const parent = dfs[dfs.length - 1]!;
+          const cand = 1 + finishedDepth;
+          if (cand > parent.maxChild) parent.maxChild = cand;
+          if (parent.maxChild > profile.maxCallDepth) {
+            return {
+              ...base,
+              leaf: { ...base.leaf, funcIndex: startFn },
+              code: "call-depth-exceeded",
+              message: `static call depth (${String(parent.maxChild)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+              violatedInvariant: "acyclic-calls",
+              oracle: oracleInfo,
+            };
+          }
+        }
+        continue;
+      }
+      const nextFn = edges[top.edgeIdx] as number;
+      top.edgeIdx += 1;
+      const st = visitState.get(nextFn) ?? 0;
+      if (st === 1) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "call-cycle",
+          message: `call graph contains a cycle involving function ${String(nextFn)}`,
+          violatedInvariant: "acyclic-calls",
+          oracle: oracleInfo,
+        };
+      }
+      if (st === 2) {
+        const childDepth = depthMemo.get(nextFn) ?? 0;
+        const totalDepth = currentDepth + 1 + childDepth;
+        if (totalDepth > profile.maxCallDepth) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: startFn },
+            code: "call-depth-exceeded",
+            message: `static call depth (${String(totalDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        const cand = 1 + childDepth;
+        if (cand > top.maxChild) top.maxChild = cand;
+        continue;
+      }
+      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length) {
+        const nextBody = mod.codes[nextFn - importedFuncs]!;
+        if (nextBody.bodySize > profile.maxSlotBytes) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: nextFn },
+            code: "capacity-overflow",
+            message: `function ${String(nextFn)} body is ${String(nextBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+            offset: nextBody.bodyOffset,
+            violatedInvariant: "capacity",
+            oracle: oracleInfo,
+          };
+        }
+      }
+      visitState.set(nextFn, 1);
+      dfs.push({ fn: nextFn, edgeIdx: 0, maxChild: 0 });
+    }
+  }
+
+  // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
+  // after their own body verifies cleanly (callee-first post-order).
+  const verifiedCalleeMap = new Map<number, WasmCalleeSpec>();
+  for (let i = 0; i < importedFuncs; i++) {
+    verifiedCalleeMap.set(i, calleesByIndex.get(i)!);
+  }
+
+  const combined: WasmLeafFacts = {
+    bytes: 0,
+    instructions: 0,
+    locals: 0,
+    loops: 0,
+    boundedLoops: 0,
+    calls: 0,
+    indirectCalls: 0,
+    memoryOps: 0,
+    maxStackDepth: 0,
+    usesSimd: false,
+    writesMemory: false,
+    memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+  };
+
+  for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
+    const ci = orderedCodeIndices[ti] as number;
+    const body = mod.codes[ci]!;
+    const fnIdx = importedFuncs + ci;
+    if (body.bodySize > profile.maxSlotBytes) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: fnIdx },
+        code: "capacity-overflow",
+        message: `function ${String(fnIdx)} body is ${String(body.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+        offset: body.bodyOffset,
+        violatedInvariant: "capacity",
+        oracle: oracleInfo,
+      };
+    }
+    const ft = allFuncTypes[fnIdx]!;
+    const res = verifyFunctionBody(
+      body.insns,
+      body.bodySize,
+      body.locals,
+      ft,
+      profile,
+      memories,
+      { selfIndex: fnIdx, callees: [] },
+      mod.types,
+      allGlobals,
+      false,
+      !internallyCalled.has(fnIdx),
+      verifiedCalleeMap,
+      workBudget,
+      subRegionCheck.regions,
+      immutableTables,
+      moduleTypeSigIds,
+      allTables,
+      allFuncTypes.length,
+      declaredFuncs,
+      waiverChecker,
+      waivedSites,
+    );
+    if (res.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: fnIdx },
+        code: res.failure.code,
+        message: res.failure.message,
+        offset: res.failure.offset,
+        bytesHex: res.failure.bytesHex,
+        violatedInvariant: res.failure.invariant,
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
+    // Helper verified cleanly: its summary can now be trusted by callers.
+    verifiedCalleeMap.set(fnIdx, calleesByIndex.get(fnIdx)!);
+    combined.bytes += res.facts.bytes;
+    combined.instructions += res.facts.instructions;
+    if (res.facts.locals > combined.locals) combined.locals = res.facts.locals;
+    combined.loops += res.facts.loops;
+    combined.boundedLoops += res.facts.boundedLoops;
+    combined.calls += res.facts.calls;
+    combined.indirectCalls = (combined.indirectCalls ?? 0) + (res.facts.indirectCalls ?? 0);
+    combined.memoryOps += res.facts.memoryOps;
+    if (res.facts.maxStackDepth > combined.maxStackDepth) combined.maxStackDepth = res.facts.maxStackDepth;
+    if (res.facts.usesSimd) combined.usesSimd = true;
+    if (res.facts.writesMemory) combined.writesMemory = true;
+  }
+
+  return {
+    ...base,
+    ok: true,
+    code: "verified",
+    message: `verified ${String(orderedCodeIndices.length)} wasm32 function(s) under profile ${profile.id}`,
+    leaf: {
+      ...base.leaf,
+      funcIndex: selectedFuncIndex !== null ? selectedFuncIndex : (rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null),
+    },
+    facts: combined,
+    oracle: oracleInfo,
+    waived: waivedSites.length > 0 ? waivedSites : undefined,
+  };
+}

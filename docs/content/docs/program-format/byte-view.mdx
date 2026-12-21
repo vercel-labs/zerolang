@@ -10,7 +10,7 @@ related:
 
 Hex is the default human and agent view of a zerolang program. It is instruction-framed: one
 instruction per line, prefixed with its hex byte offset, with optional read-only annotations after
-`;`.
+`;` or `#`.
 
 ```text title="10-byte leaf returning the first input byte or 0"
 0000: 31 c0          ; xor eax, eax
@@ -22,15 +22,38 @@ instruction per line, prefixed with its hex byte offset, with optional read-only
 
 ## Strict parse rule
 
-`parseHexInput` (`src/verify/parse-hex.ts`) strips everything from `;` to the end of each line
-first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 hex digits before
-`:`), and parses only the remaining hex byte pairs.
+`parseHexInput` (`src/verify/parse-hex.ts`) strips everything from the first `;` or `#` to the end
+of each line first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 hex
+digits before `:`), and parses only the remaining hex byte pairs. Both comment characters start a
+comment at any column, and the first one on a line decides where its hex ends.
 
 - A comment never changes emitted bytes, never encodes an instruction, and never introduces a macro,
   directive, or fixup.
 - Spaced hex pairs (`31 c0 c3`) and contiguous even-length hex strings (`31c0c3`) produce identical
   byte arrays. Odd-length tokens or non-hex characters fail with `bad-hex` and the 1-based `line`
   number.
+
+## Word order
+
+A source may write 32-bit words instead of bytes. A comment whose text starts with `word-order:`
+declares how its digits map onto memory, and the declaration applies to the whole source:
+
+| Declaration | A token of 8 hex digits | A token of 2 hex digits |
+| --- | --- | --- |
+| none, or `word-order: bytes` | four bytes, in the order written | one byte |
+| `word-order: le32` | one 32-bit word, stored little-endian | one byte |
+
+With `# word-order: le32`, the token `1e620002` is the word `0x1e620002`, and memory holds
+`02 00 62 1e`. Without a declaration the same token is the four bytes `1e 62 00 02`. Only `bytes`
+and `le32` are accepted. An unknown value, or two different declarations, is `bad-word-order` with
+the line. A token in a `le32` source that is neither 2 nor 8 digits is `bad-word` with the line and
+the two accepted widths.
+
+An AArch64 source whose bytes do not decode as written, but do decode with every 4-byte word
+reversed, is refused as `word-order`. The refusal names the line, the word as written, the bytes in
+memory order, and the declaration to add. Finding that shape is a read-only decode of the reversed
+candidate, and no byte changes. Bytes that decode both ways cannot be told apart, so a source that
+means words has to declare the order.
 
 ## Line-framed `ByteSourceMap`
 
@@ -42,8 +65,10 @@ data or headers.
 
 ### Read-only annotations
 
-Three comment forms have meaning to diagnostic lenses (and remain strictly ignored by the verifier
-and write path):
+Three comment forms have meaning to diagnostic lenses. They supply no byte and no instruction, and
+the write path never reads them. The verifier decodes a branch's own bytes and compares the target
+with the name the comment gives, so a jump or call that lands one byte short of its label is refused
+as `branch-target-mismatch`:
 
 | Annotation | Effect on `ByteSourceMap` |
 | --- | --- |
@@ -56,16 +81,15 @@ and write path):
 ### Checking rulers and branch comments
 
 A diagnostic lens may read the ruler and the comment without decoding anything, and
-`zero lint-offsets --file <path>` does. It reports `ruler-mismatch` when a written ruler
-differs from the line's byte offset (the origin is `--base`, or the offset of the first
-ruler's own line),
-and `branch-target-mismatch` when a line starts a direct branch or call — `eb`, `e9`, `e8`,
-`70`–`7f`, `0f 80`–`0f 8f` — and its comment names a target the bytes do not reach. The
-branch's own bytes decide the next offset, including bytes on the following line. The
-comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0e`), or a
-`; name:` label (`; jz restore`), and may restate it in parentheses as `(-> 0035)`. A label
-the file never defines is `label-unknown`, and a label defined at two offsets is
-`label-duplicate`. None of these checks changes a byte.
+`zero lint-offsets --file <path> [--target <id>]` does. It reports `ruler-mismatch` when a written
+ruler differs from the line's byte offset (the origin is `--base`, or the offset of the first
+ruler's own line), and `branch-target-mismatch` when a line starts a direct branch or call (x86-64
+`eb`, `e9`, `e8`, `70`–`7f`, `0f 80`–`0f 8f`, or AArch64 `b`, `bl`, `b.cond`, `cbz`, `cbnz`, `tbz`,
+`tbnz`) and its comment names a target the bytes do not reach. The branch's own bytes decide the
+next offset, including bytes on the following line. The comment names a target as a hex offset
+(`; jz 0009`), a displacement (`; jb +0x0e`), or a `; name:` label (`; jz restore`), and may restate
+it in parentheses as `(-> 0035)`. A label the file never defines is `label-unknown`, and a label
+defined at two offsets is `label-duplicate`. None of these checks changes a byte.
 
 ## Diagnostic `source` JSON shape
 

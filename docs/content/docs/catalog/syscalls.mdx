@@ -1,7 +1,7 @@
 ---
 title: Syscall primitives
-description: Complete ABI, byte size, side-effect class, and clobber reference for all 13 catalog/sys/*@0.0.0 audited syscall bundles
-summary: Audited Linux x86-64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, and process exit.
+description: Complete ABI, byte size, side-effect class, and clobber reference for all 19 catalog/sys and 11 catalog/sys-arm64 audited syscall bundles
+summary: Audited Linux x86-64 and Linux AArch64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, seccomp installation, and process exit.
 related:
   - /docs/catalog
   - /docs/catalog/contracts
@@ -9,40 +9,75 @@ related:
   - /docs/cli
 ---
 
-All 13 bundles under `catalog/sys/` wrap Linux `x86_64` system calls with `verification_mode: "audited_syscall_primitive"`,
-`termination.kind: "os_blocking"`, and `0` bytes of stack allocation. Because `zerolang-leaf-v1`
-forbids `syscall` (`0f 05`) and allows only `pure` side effects, every `sys/*` bundle is rejected by
-standalone `verifyLeaf` with `opcode-not-allowed` and by `verify-leaf --calls` with
-`capability-denied`.
+The catalog ships 30 audited syscall primitives: 19 bundles under `catalog/sys/` for `linux-x86_64`
+and 11 bundles under `catalog/sys-arm64/` for `linux-aarch64`. Every bundle uses
+`verification_mode: "audited_syscall_primitive"` and `termination.kind: "os_blocking"`. Because leaf
+profiles forbid raw syscall instructions (`syscall` on x86-64, `svc` on AArch64) and allow only
+`pure` side effects, every syscall bundle is rejected by standalone `verifyLeaf` with
+`opcode-not-allowed` and by `verify-leaf --calls` with `capability-denied`.
 
-## Shipped `catalog/sys/*@0.0.0` bundles
+## Linux x86-64 (`catalog/sys/*@0.0.0`)
 
-Every routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at least
-`rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four-argument
-and six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI and also clobber
-`r10`.
+Every x86-64 routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at
+least `rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four- and
+six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI and also clobber `r10`.
 
-| Routine | Bytes | Cases | Side-effect class | Parameters & returns | Extra clobbers |
-| --- | --- | --- | --- | --- | --- |
-| `sys/read` | <Num>5</Num> | <Num>5</Num> | `syscall:read` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_read` | — |
-| `sys/write` | <Num>8</Num> | <Num>4</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | — |
-| `sys/close` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | `rdi:fd -> rax:status` | — |
-| `sys/fstat` | <Num>8</Num> | <Num>2</Num> | `syscall:read` | `rdi:fd, rsi:statbuf(struct_ptr) -> rax:status` | — |
-| `sys/getcwd` | <Num>8</Num> | <Num>3</Num> | `syscall:read` | `rdi:buf, rsi:size -> rax:len_with_nul` | — |
-| `sys/getdents64` | <Num>8</Num> | <Num>4</Num> | `syscall:read` | `rdi:fd, rsi:dirp, rdx:count -> rax:bytes_read` | — |
-| `sys/munmap` | <Num>8</Num> | <Num>3</Num> | `syscall:mmap_rw` | `rdi:addr, rsi:length -> rax:status` | — |
-| `sys/open` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | `rdi:pathname, rsi:flags, rdx:mode -> rax:fd` | — |
-| `sys/exit` | <Num>9</Num> | <Num>3</Num> | `syscall:exit` | `rdi:status -> (does not return)` | — |
-| `sys/mmap` | <Num>11</Num> | <Num>3</Num> | `syscall:mmap_rw` | `rdi:addr, rsi:length, rdx:prot, rcx:flags, r8:fd, r9:offset -> rax:mapped_addr` | `r10` |
-| `sys/newfstatat` | <Num>11</Num> | <Num>3</Num> | `syscall:read` | `rdi:dirfd, rsi:pathname, rdx:statbuf, rcx:flags -> rax:status` | `r10` |
-| `sys/openat` | <Num>11</Num> | <Num>3</Num> | `syscall:write` | `rdi:dirfd, rsi:pathname, rdx:flags, rcx:mode -> rax:fd` | `r10` |
-| `sys/write_all` | <Num>52</Num> | <Num>5</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | `rdx`, `rsi`, `r8` |
+| Routine | Bytes | Cases | Side-effect class | Extra clobbers |
+| --- | ---: | ---: | --- | --- |
+| `sys/read` | <Num>5</Num> | <Num>5</Num> | `syscall:read` | none |
+| `sys/write` | <Num>8</Num> | <Num>4</Num> | `syscall:write` | none |
+| `sys/close` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | none |
+| `sys/fstat` | <Num>8</Num> | <Num>2</Num> | `syscall:read` | none |
+| `sys/getcwd` | <Num>8</Num> | <Num>3</Num> | `syscall:read` | none |
+| `sys/getdents64` | <Num>8</Num> | <Num>4</Num> | `syscall:read` | none |
+| `sys/munmap` | <Num>8</Num> | <Num>3</Num> | `syscall:mmap_rw` | none |
+| `sys/open` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | none |
+| `sys/exit` | <Num>9</Num> | <Num>3</Num> | `syscall:exit` | none |
+| `sys/mmap` | <Num>11</Num> | <Num>3</Num> | `syscall:mmap_rw` | `r10` |
+| `sys/mmap_guarded` | <Num>29</Num> | <Num>0</Num> | `syscall:mmap_rw` | `r10` |
+| `sys/mprotect_guarded` | <Num>47</Num> | <Num>0</Num> | `syscall:mprotect` | none |
+| `sys/newfstatat` | <Num>11</Num> | <Num>3</Num> | `syscall:read` | `r10` |
+| `sys/openat` | <Num>11</Num> | <Num>3</Num> | `syscall:write` | `r10` |
+| `sys/seccomp_install` | <Num>64</Num> | <Num>0</Num> | `syscall:seccomp` | `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
+| `sys/write_all` | <Num>52</Num> | <Num>5</Num> | `syscall:write` | `rdx`, `rsi`, `r8` |
+| `sys/futex_wait` | <Num>18</Num> | <Num>5</Num> | `syscall:futex` | `rdx`, `rsi`, `r8`, `r10` |
+| `sys/futex_wake` | <Num>28</Num> | <Num>5</Num> | `syscall:futex` | `rdx`, `rsi`, `r8`, `r10` |
+| `sys/spawn_worker` | <Num>247</Num> | <Num>5</Num> | `syscall:clone` | `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
+
+## Linux AArch64 (`catalog/sys-arm64/*@0.0.0`)
+
+All 11 AArch64 syscall wrappers are 12 bytes (three A64 instructions: load the Linux `aarch64`
+syscall number into `x8`, execute `svc #0`, and `ret`), allocate 0 stack bytes, preserve all
+callee-saved registers (`x19`–`x29`), and clobber `x0`, `x8`, and `flags`:
+
+| Routine | Bytes | Cases | Side-effect class |
+| --- | ---: | ---: | --- |
+| `sys-arm64/close` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
+| `sys-arm64/exit` | <Num>12</Num> | <Num>3</Num> | `syscall:exit` |
+| `sys-arm64/fstat` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/getcwd` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/getdents64` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/mmap` | <Num>12</Num> | <Num>1</Num> | `syscall:mmap_rw` |
+| `sys-arm64/munmap` | <Num>12</Num> | <Num>1</Num> | `syscall:mmap_rw` |
+| `sys-arm64/newfstatat` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/openat` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
+| `sys-arm64/read` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/write` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
 
 ## Error convention and auditing
 
-- Each single-instruction wrapper returns the raw Linux kernel `rax` value: non-negative on success,
-  or `-errno` in `[-4095, -1]` on failure.
+- Each single-instruction wrapper returns the raw Linux kernel result (`rax` on x86-64, `x0` on
+  AArch64): non-negative on success, or `-errno` in `[-4095, -1]` on failure.
+- `sys/mmap_guarded` and `sys/mprotect_guarded` enforce `W^X` protection masks before issuing
+  `mmap` or `mprotect`.
+- `sys/seccomp_install` sets `PR_SET_NO_NEW_PRIVS` and installs a caller-supplied `seccomp-bpf`
+  filter.
 - `sys/write_all` loops over short `write` returns until all `count` bytes are written or a negative
   error code is returned.
-- Every `sys/*` bundle is validated by `zero catalog validate` and exercised inside `guest-exec` by
-  `test/catalog-group-c.test.ts`.
+- `sys/futex_wait` and `sys/futex_wake` pass the word address and the expected value or wake count
+  directly to `futex`, returning `0`, `-11` (`EAGAIN`), `-4` (`EINTR`), or `-22` (`EINVAL`).
+- `sys/spawn_worker` maps a stack with a guard page at each end, calls `clone` with the worker's
+  address, and returns the thread id. A worker that returns faults instead of exiting through
+  `sys/exit`.
+- Every `sys/*` and `sys-arm64/*` bundle is validated by `zero catalog validate` and verified by
+  `zero catalog verify`.

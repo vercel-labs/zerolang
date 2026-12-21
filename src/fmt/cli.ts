@@ -12,7 +12,11 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { formatArm64Source } from "../arm64/hex-tools.ts";
+import { shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
+import { formatWasmSource } from "../wasm/hex-tools.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
@@ -75,6 +79,25 @@ function usageError(message: string): number {
 }
 
 /**
+ * Builds the `not-formatted` message for `zero fmt --check`. Emits a copy-pasteable
+ * command only when both `--target` and `--file` can be quoted safely for `platform`;
+ * otherwise omits the runnable command so crafted filenames cannot inject shell commands.
+ */
+export function formatRepairSuggestion(
+  file: string,
+  target: string | null,
+  platform: string = process.platform,
+): string {
+  const quotedTarget = target === null ? "" : shellQuoteArgOrNull(target, platform);
+  const quotedFile = shellQuoteArgOrNull(file, platform);
+  if (quotedTarget === null || quotedFile === null) {
+    return "the source is not in canonical form; re-run zero fmt without --check";
+  }
+  const targetPart = target !== null ? " --target " + quotedTarget : "";
+  return "the source is not in canonical form; run zero fmt" + targetPart + " --file " + quotedFile;
+}
+
+/**
  * The command itself. `argv` is the argument list after the command name, so
  * `zero fmt --file leaf.hex --check` passes `--file leaf.hex --check`.
  */
@@ -85,6 +108,16 @@ export function runFmt(argv: readonly string[]): number {
     return usageError("fmt needs --file <path>");
   }
   const check = has(flags, "check");
+  const target = flagValue(flags, "target");
+  if (
+    target !== null &&
+    target !== "linux-x86_64" &&
+    target !== "linux-aarch64" &&
+    target !== "wasm32" &&
+    !isWasmTarget(target)
+  ) {
+    return usageError(`unknown target "${target}"`);
+  }
 
   let text: string;
   try {
@@ -105,7 +138,12 @@ export function runFmt(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const formatted = formatSource(parsed.map, text);
+  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const formatted = isWasm
+    ? formatWasmSource(parsed.map, text)
+    : target === "linux-aarch64"
+      ? formatArm64Source(parsed.map, text)
+      : formatSource(parsed.map, text);
   if (formatted.ok === false) {
     emit(JSON.stringify({
       ok: false,
@@ -134,7 +172,7 @@ export function runFmt(argv: readonly string[]): number {
     emit(JSON.stringify({
       ok: false,
       code: "not-formatted",
-      message: "the source is not in canonical form; run zero fmt --file " + file,
+      message: formatRepairSuggestion(file, target),
       changed: true,
       check: true,
       ...report,

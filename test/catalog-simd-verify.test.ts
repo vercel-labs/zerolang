@@ -118,18 +118,19 @@ function writeTempBundle(
 ): string {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr2-bundle-"));
   mkdirSync(join(dir, "tests"), { recursive: true });
+  mkdirSync(join(dir, "x86_64"), { recursive: true });
   const binBuf = hexToBuf(codeHex);
   const files: { path: string; data: Buffer }[] = [
     { path: "intent.md", data: Buffer.from("# test routine\n", "utf8") },
-    { path: "convention.md", data: Buffer.from("# test convention\n", "utf8") },
-    { path: "proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
     { path: "tests/public.json", data: Buffer.from('{"cases":[]}\n', "utf8") },
     { path: "contract.json", data: Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8") },
-    { path: "x86_64.bin", data: binBuf },
-    { path: "x86_64.hex", data: Buffer.from(codeHex + "\n", "utf8") },
+    { path: "x86_64/convention.md", data: Buffer.from("# test convention\n", "utf8") },
+    { path: "x86_64/proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
+    { path: "x86_64/code.hex", data: Buffer.from(codeHex + "\n", "utf8") },
   ];
   if (opts.rodata !== undefined && opts.rodata !== null) {
-    files.push({ path: "rodata.bin", data: opts.rodata });
+    const rdHex = "0000: " + Array.from(opts.rodata, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    files.push({ path: "x86_64/rodata.hex", data: Buffer.from(rdHex, "utf8") });
   }
   const manifestFiles: Record<string, string> = {};
   const entries: { path: string; sha256: string }[] = [];
@@ -150,7 +151,8 @@ function writeTempBundle(
   if (opts.tamperBin) {
     const tampered = Buffer.from(binBuf);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64.bin"), tampered);
+    const tamperedHex = Array.from(tampered, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    writeFileSync(join(dir, "x86_64", "code.hex"), tamperedHex, "utf8");
   }
   return dir;
 }
@@ -200,20 +202,41 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
   assert.equal(parseContractObj(retInPreserves).ok, false);
 });
 
-test("zero catalog verify --dir verifies all 33 existing bundles in catalog/", () => {
+/**
+ * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
+ * Without an exception, the catalog verifier fails closed on each of them.
+ */
+const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
+  ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
+  ["img/denoise_atrous@0.0.0", "non-monotone-back-edge"],
+  ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
+]);
+
+test("zero catalog verify --dir verifies 86/88 catalog bundles and fails closed on the 2 audited exceptions", () => {
   const root = join(ROOT, "catalog");
-  let checked = 0;
+  let verified = 0;
+  let refused = 0;
   for (const dom of readdirSync(root).sort()) {
     const dp = join(root, dom);
     if (!statSync(dp).isDirectory()) continue;
     for (const dir of readdirSync(dp).sort()) {
+      const key = `${dom}/${dir}`;
       const full = join(dp, dir);
       const report = verifyCatalogBundle(full);
-      assert.equal(report.ok, true, `${dom}/${dir}: ${report.code}: ${report.message}`);
-      checked += 1;
+      const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
+      if (expectedRefusal !== undefined) {
+        assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
+        assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
+        refused += 1;
+      } else {
+        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+        verified += 1;
+      }
     }
   }
-  assert.ok(checked >= 37, `expected at least 37 verified catalog bundles, got ${checked}`);
+  assert.ok(verified >= 86, `expected at least 86 verified catalog bundles, got ${verified}`);
+  assert.equal(refused, CATALOG_VERIFY_REFUSALS.size);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
   const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);
@@ -285,7 +308,7 @@ test("zero catalog verify fails closed on every negative violation", () => {
     expectedCode: string;
   }[] = [
     {
-      name: "tampered x86_64.bin",
+      name: "tampered x86_64/code.bin",
       hex: "0f 59 c1 c3",
       tamperBin: true,
       expectedCode: "catalog-digest-mismatch",
@@ -377,6 +400,106 @@ test("zero catalog verify fails closed on every negative violation", () => {
       opts: { params: [], returns: [], clobbers: ["rcx", "flags"], terminationKind: "straight_line" },
       expectedCode: "termination-mismatch",
     },
+    {
+      name: "non-monotone loop with only dominating xor write",
+      hex: "31 c0 48 85 ff 75 f9 c3",
+      opts: {
+        params: [{ reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+        returns: [],
+        clobbers: ["rax", "flags"],
+        terminationKind: "bounded_loop",
+        maxIterations: { op: "const", value: 10 },
+      },
+      expectedCode: "non-monotone-back-edge",
+    },
+    {
+      name: "pop through active local frame invents saved pointer provenance",
+      hex: "57 48 83 ec 08 48 89 04 24 5f 8b 07 48 83 c4 08 c3",
+      opts: {
+        stackBytes: 16,
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 8, nullable: false },
+        ],
+        returns: [],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "stack-imbalance",
+    },
+    {
+      name: "unbounded indexed access into fixed-span catalog param",
+      hex: "8b 04 0f c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 4, nullable: false },
+          { reg: "rcx", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: 100 },
+        ],
+        returns: [],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "unknown-offset access into fixed-span catalog param",
+      hex: "48 01 cf 8b 07 c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 4, nullable: false },
+          { reg: "rcx", name: "delta", kind: "int", width: 64, signed: false, min: 0, max: 100 },
+        ],
+        returns: [],
+        clobbers: ["rax", "rdi", "flags"],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "flag modification when contract preserves flags",
+      hex: "31 c0 c3",
+      opts: {
+        params: [],
+        returns: [],
+        clobbers: ["rax"], // flags is in preserves!
+      },
+      expectedCode: "clobber-violation",
+    },
+    {
+      name: "integer return outside declared postcondition range",
+      hex: "b8 63 00 00 00 c3",
+      opts: {
+        params: [],
+        returns: [{ reg: "rax", name: "flag", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "return-range-violation",
+    },
+    {
+      name: "unguarded loop index overflows fixed-span catalog buffer",
+      // xor eax, eax; mov ecx, 100; loop: mov byte [rdi+rax], 0; inc eax; dec ecx; jnz loop; ret
+      hex: "31 c0 b9 64 00 00 00 c6 04 07 00 ff c0 ff c9 75 f6 c3",
+      opts: {
+        sideEffect: "mem_write",
+        params: [
+          { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "flags"],
+        terminationKind: "bounded_loop",
+        maxIterations: { op: "const", value: 100 },
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "ptr_alias return violated by returning zero",
+      hex: "31 c0 c3",
+      opts: {
+        sideEffect: "mem_write",
+        params: [
+          { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+        ],
+        returns: [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "return-value",
+    },
   ];
 
   for (const c of cases) {
@@ -414,5 +537,99 @@ test("verify-leaf --calls refuses calling a zerolang-simd-v1 target from a v1 le
     assert.equal(report.code, "capability-denied");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalog verification refuses every stack-pointer write it cannot track", () => {
+  // The constant frame form through the 64-bit register is the one shape it tracks.
+  const frameHex = "48 83 ec 08 48 83 c4 08 c3";
+  const frameDir = writeTempBundle(frameHex, makeSimdContract(hexToBuf(frameHex), { stackBytes: 8 }));
+  try {
+    const report = verifyCatalogBundle(frameDir);
+    assert.equal(report.ok, true, report.message);
+  } finally {
+    rmSync(frameDir, { recursive: true, force: true });
+  }
+
+  // A narrow write pivots rsp without moving it a multiple of eight, and an exchange can
+  // name rsp in either operand.
+  const pivots: { hex: string; name: string; clobbers?: string[] }[] = [
+    { hex: "89 c4 c3", name: "a 32-bit move into esp" },
+    { hex: "66 89 c4 c3", name: "a 16-bit move into sp" },
+    { hex: "40 88 c4 c3", name: "an 8-bit move into spl" },
+    { hex: "48 87 e0 c3", name: "an exchange whose second operand is rsp", clobbers: ["rax", "xmm0", "xmm1", "flags"] },
+    { hex: "48 87 c4 c3", name: "an exchange whose first operand is rsp", clobbers: ["rax", "xmm0", "xmm1", "flags"] },
+    { hex: "66 83 c4 08 c3", name: "a 16-bit add to sp" },
+  ];
+  for (const pivot of pivots) {
+    const contract = makeSimdContract(hexToBuf(pivot.hex), { stackBytes: 8, clobbers: pivot.clobbers });
+    const dir = writeTempBundle(pivot.hex, contract);
+    try {
+      const report = verifyCatalogBundle(dir);
+      assert.equal(report.ok, false, `${pivot.name} was accepted`);
+      assert.equal(report.code, "stack-imbalance", `${pivot.name}: ${report.message}`);
+      assert.match(report.message, /rsp/, `${pivot.name}: ${report.message}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("catalog verification proves 16-byte strided SIMD loops inside a 64-byte span and refuses real overreads", () => {
+  const mat64Params = [
+    { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 16, nullable: false },
+    { reg: "rsi", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 64 }, align: 16, nullable: false },
+  ];
+  const makeLoop = (stepHex: string, limitHex: string): string => [
+    "31 c9",                // 0000: xor ecx, ecx
+    "0f 28 04 0e",          // 0002: movaps xmm0, [rsi+rcx]
+    "0f 29 04 0f",          // 0006: movaps [rdi+rcx], xmm0
+    `48 83 c1 ${stepHex}`,  // 000a: add rcx, step
+    `48 83 f9 ${limitHex}`, // 000e: cmp rcx, limit
+    "72 ee",                // 0012: jb 0x02
+    "c3",                   // 0014: ret
+  ].join(" ");
+
+  const loopOpts = {
+    id: "math/copy64",
+    params: mat64Params,
+    returns: [],
+    clobbers: ["rcx", "xmm0", "flags"],
+    sideEffect: "mem_write",
+    terminationKind: "bounded_loop",
+    maxIterations: { op: "const", value: 8 },
+  };
+
+  // Positive: step 16, limit 64 -> rcx in {0, 16, 32, 48}, every 16-byte access stays in [0, 64).
+  const okHex = makeLoop("10", "40");
+  const okDir = writeTempBundle(okHex, makeSimdContract(hexToBuf(okHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(okDir);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+    assert.equal(rep.code, "verified");
+  } finally {
+    rmSync(okDir, { recursive: true, force: true });
+  }
+
+  // Negative A: step 8, limit 64 -> rcx reaches 56 and reads [56, 72) past the 64-byte span.
+  const badStepHex = makeLoop("08", "40");
+  const badStepDir = writeTempBundle(badStepHex, makeSimdContract(hexToBuf(badStepHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(badStepDir);
+    assert.equal(rep.ok, false, "step-8 movaps loop past 64 bytes must be refused");
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(badStepDir, { recursive: true, force: true });
+  }
+
+  // Negative B: step 16, limit 65 -> rcx reaches 64 and reads [64, 80) past the 64-byte span.
+  const badLimitHex = makeLoop("10", "41");
+  const badLimitDir = writeTempBundle(badLimitHex, makeSimdContract(hexToBuf(badLimitHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(badLimitDir);
+    assert.equal(rep.ok, false, "step-16 movaps loop with limit 65 must be refused");
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(badLimitDir, { recursive: true, force: true });
   }
 });

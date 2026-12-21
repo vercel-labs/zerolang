@@ -6,22 +6,30 @@
  * which stays far below 2^53, so Node and the scriptc-compiled binary compute the same
  * answers with no precision loss and no BigInt.
  */
-import { REG64 } from "./isa-profile.ts";
+import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
+/** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
+export const MAX_TRACKED_SPILL_SLOTS = 32;
 export const WIDEN_CAP = 8192;
-export const MAX_WALKS = 4;
-export const WALK_CAP = 4096;
+export const MAX_WALKS = 6;
+export const WALK_CAP = 16777216;
+/** Maximum absolute affine walk coefficient or linear span scale (keeps products < 2^48). */
+export const MAX_WALK_COEFF = 65536;
 
 /**
- * A pointer's joint relation with a counter it moves against: the pointer's offset
- * and the counter's value change by equal and opposite steps, so `off + v(reg)`
- * stays at the immutable input length plus `sum`. The relation is exact, not an
- * interval: it is kept only while both sides can be tracked exactly, and dropped the
- * moment a step cannot be accounted for.
+ * A pointer's exact affine relation with a counter it moves against:
+ * `off + coeff * v(reg) == lenScale * L + sum`.
+ *
+ * The classic byte-walk relation (`off + v(reg) == L + sum`) is `coeff = 1, lenScale = 1`.
+ * Constant-bounded strided loops use `lenScale = 0` (e.g., `off + 16 * w6 == 4096`), and
+ * count-up strided loops use negative `coeff` (e.g., `off - 32 * w10 == 0`).
+ *
+ * The relation is exact, not an interval: it is kept only while both sides can be tracked
+ * exactly, and dropped the moment a step cannot be accounted for.
  */
-export type Walk = { reg: string; sum: number };
+export type Walk = { reg: number; coeff: number; lenScale: number; sum: number };
 
 /**
  * The regions a routine may only read: the immutable input the leaf ABI hands it, and the
@@ -33,6 +41,11 @@ export const READ_ONLY_REGIONS: readonly string[] = ["buf", "rodata"];
 export type PtrVal = {
   tag: "ptr";
   base: string;
+  /**
+   * Sorted unique candidate region bases when a pointer may originate from more than one
+   * allocation. Absent when `base` is the sole guaranteed source.
+   */
+  bases?: readonly string[];
   offLo: number;
   offHi: number;
   maxOffMinusLen: number | null;
@@ -42,7 +55,66 @@ export type PtrVal = {
    * non-null case only, so a dereference has to first prove the flag clear.
    */
   nullable: boolean;
+  /**
+   * Explicit upper cap on proven alignment (in bytes), used when a multi-source pointer
+   * return may point into a larger allocation at an unaligned interior offset.
+   */
+  align?: number;
 };
+
+/** Every candidate region base a pointer value may originate from. */
+export function ptrBases(value: PtrVal): readonly string[] {
+  return value.bases !== undefined && value.bases.length > 0 ? value.bases : [value.base];
+}
+
+/** True when a pointer value may originate from more than one distinct region base. */
+export function ptrIsAmbiguous(value: PtrVal): boolean {
+  return value.bases !== undefined && value.bases.length > 1;
+}
+
+/** True when two pointers carry the exact same set of candidate region bases. */
+export function equalPtrBases(a: PtrVal, b: PtrVal): boolean {
+  const left = ptrBases(a);
+  const right = ptrBases(b);
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function subsetPtrBases(a: PtrVal, b: PtrVal): boolean {
+  const left = ptrBases(a);
+  const right = ptrBases(b);
+  for (let i = 0; i < left.length; i++) {
+    if (right.indexOf(left[i] as string) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function canonicalBases(base: string, bases?: readonly string[]): { base: string; bases?: readonly string[] } {
+  if (bases === undefined || bases.length === 0) {
+    return { base };
+  }
+  const unique: string[] = [];
+  for (let i = 0; i < bases.length; i++) {
+    const entry = bases[i] as string;
+    if (unique.indexOf(entry) < 0) {
+      unique.push(entry);
+    }
+  }
+  if (unique.length === 1) {
+    return { base: unique[0] as string };
+  }
+  unique.sort();
+  return { base: unique[0] as string, bases: unique };
+}
 
 export type IntVal = {
   tag: "int";
@@ -62,10 +134,36 @@ export type IntVal = {
 export type RegVal =
   | PtrVal
   | IntVal
-  | { tag: "saved"; origReg: string }
+  | { tag: "saved"; origReg: number }
   | { tag: "top" };
 
-export type StackSlot = { kind: "savedReg"; origReg: string } | { kind: "other" };
+/**
+ * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
+ * the register it belongs to, so a `pop` restores that register's entry value. A slot a
+ * store wrote holds the value that was stored, which keeps the bounds of a pointer or a
+ * counter across a spill and reload. `local` is scratch: allocated, with contents no
+ * proof survives.
+ */
+export type FrameSlot =
+  | { kind: "savedReg"; origReg: number }
+  | { kind: "spill"; value: RegVal }
+  | { kind: "local" };
+
+/**
+ * The frame below the entry `rsp`, addressed by depth: depth 0 is the return address
+ * at the entry `rsp`, and a larger depth is further down the stack. `rspOffset` is how
+ * far the current `rsp` sits below the entry `rsp`, and `frameAlloc` is the deepest
+ * `rspOffset` any path to this state reached, which is the extent of the frame the
+ * routine allocated. `pushes` counts the registers pushed and not yet popped.
+ */
+export type FrameState = {
+  rspOffset: number;
+  frameAlloc: number;
+  pushes: number;
+  /** Depths (from entry rsp) allocated by live `push` instructions, in LIFO order. */
+  pushedDepths: number[];
+  slots: Map<number, FrameSlot>;
+};
 
 /**
  * A memory region a pointer may point into, with the length bounds a contract declared
@@ -86,18 +184,26 @@ export type RegionState = {
    * against a length it was not declared over.
    */
   drivers: string[];
+  /** Proven base address alignment in bytes (power of two, >= 1). */
+  baseAlign: number;
+  /**
+   * When `related` is true, the region's byte span is `spanScale * L + spanBias`
+   * (defaults to `spanScale = 1, spanBias = 0`).
+   */
+  spanScale?: number;
+  spanBias?: number;
 };
 
 export type CmpOperand =
-  | { kind: "reg"; reg: string; sub: string }
+  | { kind: "reg"; reg: number; sub: string }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
 
 export type FlagFact =
   | { kind: "cmp"; width: FlagWidth; lhs: CmpOperand; rhs: CmpOperand }
-  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: string }
-  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: string };
+  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: number }
+  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: number };
 
 export type FlowState = {
   regs: RegVal[];
@@ -107,9 +213,167 @@ export type FlowState = {
   lengthRegion: string;
   /** Every other region a pointer may name, with its static length bounds. */
   regions: RegionState[];
-  stack: StackSlot[];
+  frame: FrameState;
   flags: FlagFact | null;
+  /**
+   * The registers the routine has written since entry, by register index. A declared span
+   * measures a region at the driver's *entry* value, which no instruction changes, so a
+   * region whose driver is not the length variable relates to the length pair only while
+   * the driver still holds that entry value. A write of any kind clears the flag, and a
+   * `pop` of the register's saved slot restores it, because the value that comes back is
+   * the one the routine was handed.
+   */
+  written: boolean[];
 };
+
+/** The written set at entry: no register has been written yet. */
+export function noWritten(count: number): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(false);
+  }
+  return out;
+}
+
+/** Records that the routine wrote `index`, which ends its entry-value provenance. */
+export function markWritten(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = true;
+  }
+}
+
+/** Records that `index` holds its entry value again, which a restored save slot proves. */
+export function restoreEntry(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = false;
+  }
+}
+
+/** The union of two paths' written sets: a register written on either path is written. */
+export function joinWritten(a: readonly boolean[], b: readonly boolean[]): boolean[] {
+  const out: boolean[] = [];
+  const count = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < count; i++) {
+    out.push(a[i] === true || b[i] === true);
+  }
+  return out;
+}
+
+/** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
+export function emptyFrame(): FrameState {
+  return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
+}
+
+/**
+ * Records a tracked spill slot in `frame.slots` up to `MAX_TRACKED_SPILL_SLOTS`, dropping
+ * excess spill tracking soundly back to untyped `local` (absent) so large frames cannot
+ * inflate verifier state. Callee-saved `savedReg` slots are never evicted.
+ */
+export function setFrameSpillSlot(frame: FrameState, depth: number, value: RegVal): void {
+  const existing = frame.slots.get(depth);
+  if (existing !== undefined && existing.kind === "spill") {
+    frame.slots.set(depth, { kind: "spill", value });
+    return;
+  }
+  let spillCount = 0;
+  for (const [, slot] of frame.slots.entries()) {
+    if (slot.kind === "spill") {
+      spillCount += 1;
+    }
+  }
+  if (spillCount < MAX_TRACKED_SPILL_SLOTS) {
+    frame.slots.set(depth, { kind: "spill", value });
+  } else {
+    frame.slots.delete(depth);
+  }
+}
+
+export function copyFrame(frame: FrameState): FrameState {
+  const slots = new Map<number, FrameSlot>();
+  if (frame.slots.size > 0) {
+    for (const [depth, slot] of frame.slots.entries()) {
+      slots.set(depth, slot);
+    }
+  }
+  return {
+    rspOffset: frame.rspOffset,
+    frameAlloc: frame.frameAlloc,
+    pushes: frame.pushes,
+    pushedDepths: frame.pushedDepths.slice(),
+    slots: slots,
+  };
+}
+
+/**
+ * The depths an access covers, counting from the entry `rsp` down. The access at
+ * `[rsp + disp]` starts `disp` bytes above the current `rsp`, so it covers depths
+ * `rspOffset - disp` down to `rspOffset - disp - width + 1`. A depth of zero or less is
+ * the return address or the caller's frame, which the routine does not own.
+ */
+export function frameAccessRange(
+  frame: FrameState,
+  disp: number,
+  width: number,
+): { lo: number; hi: number } {
+  const hi = frame.rspOffset - disp;
+  return { lo: hi - width + 1, hi: hi };
+}
+
+/** The slot a depth falls in: the shallowest eight-byte slot covering it. */
+export function frameSlotDepth(depth: number): number {
+  return Math.ceil(depth / 8) * 8;
+}
+
+/**
+ * Drops every slot deeper than the current `rsp`. A `call` writes the return address at
+ * `[rsp-8]` and hands the callee the red zone below it, so nothing a store left below
+ * the stack pointer the call was made at survives the call. A slot keyed at `depth`
+ * covers the bytes from `depth - 7` to `depth`, so every key above `rspOffset` is below
+ * the live frame.
+ */
+export function clobberBelowRsp(frame: FrameState): void {
+  if (frame.slots.size === 0) return;
+  const toDelete: number[] = [];
+  for (const depth of frame.slots.keys()) {
+    if (depth > frame.rspOffset) {
+      toDelete.push(depth);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) {
+    frame.slots.delete(toDelete[i] as number);
+  }
+}
+
+function equalDepths(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** Two frames agree when every slot holds the same thing at the same depth. */
+export function equalFrame(a: FrameState, b: FrameState): boolean {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
+    return false;
+  }
+  for (const [depth, x] of a.slots.entries()) {
+    const y = b.slots.get(depth) ?? LOCAL_SLOT;
+    if (x.kind !== y.kind) return false;
+    if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
+    if (x.kind === "spill" && y.kind === "spill" && !equalVal(x.value, y.value)) return false;
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (a.slots.has(depth)) continue;
+    if (y.kind !== "local") return false;
+  }
+  return true;
+}
 
 /**
  * The length bounds of the region `id`. The region the length variable counts is the one
@@ -120,24 +384,55 @@ export type FlowState = {
 export function regionLength(
   state: FlowState,
   id: string,
-): { lenLo: number; lenHi: number; related: boolean } | null {
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): { lenLo: number; lenHi: number; related: boolean; scale: number; bias: number } | null {
   for (const region of state.regions) {
     if (region.id !== id) {
       continue;
     }
-    if (!region.related) {
-      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false };
+    const scale = region.spanScale ?? 1;
+    const bias = region.spanBias ?? 0;
+    let related = region.related;
+    if (!related && region.drivers.length === 1) {
+      const driver = region.drivers[0] as string;
+      const idx = archGprIndex(arch, driver);
+      const drvVal = idx < 0 ? null : (state.regs[idx] as RegVal);
+      // The span measured the region at the driver's entry value. Relating the region to
+      // the length pair needs that value: the driver still holding it, and the value being
+      // the length variable itself. A copy into the driver moves the register away from
+      // its entry value, so it proves nothing about the region's length.
+      const held = idx >= 0 && idx < state.written.length && !state.written[idx];
+      if (held && drvVal !== null && isLength(drvVal)) {
+        related = true;
+      }
+    }
+    if (!related) {
+      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false, scale, bias };
     }
     // The region's own pair is the tightest span any parameter declared for it, so a
     // length pair that has moved past it still cannot widen the region.
-    const lenLo = region.lenLo > state.lenLo ? region.lenLo : state.lenLo;
-    const lenHi = region.lenHi < state.lenHi ? region.lenHi : state.lenHi;
-    return { lenLo: lenLo, lenHi: lenHi, related: true };
+    const scaledLo = state.lenLo * scale;
+    const scaledHi = state.lenHi * scale;
+    const dynLo = scaledLo + bias;
+    const dynHi = scaledHi + bias;
+    if (
+      !Number.isSafeInteger(scaledLo) ||
+      !Number.isSafeInteger(scaledHi) ||
+      !Number.isSafeInteger(dynLo) ||
+      !Number.isSafeInteger(dynHi) ||
+      dynLo > MAX_TRACKED
+    ) {
+      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false, scale, bias };
+    }
+    const clampedDynHi = dynHi > MAX_TRACKED ? MAX_TRACKED : dynHi;
+    const lenLo = region.lenLo > dynLo ? region.lenLo : dynLo;
+    const lenHi = region.lenHi < clampedDynHi ? region.lenHi : clampedDynHi;
+    return { lenLo: lenLo, lenHi: lenHi, related: true, scale, bias };
   }
   // A state without a region table is the working leaf: its only region is the input the
   // length variable measures, which is the state's own length pair.
   if (id === state.lengthRegion) {
-    return { lenLo: state.lenLo, lenHi: state.lenHi, related: true };
+    return { lenLo: state.lenLo, lenHi: state.lenHi, related: true, scale: 1, bias: 0 };
   }
   return null;
 }
@@ -162,6 +457,22 @@ export function regionWritable(state: FlowState, id: string): boolean {
   return false;
 }
 
+/** Proven base alignment (in bytes) of region `id`, or 1 when undeclared. */
+export function regionBaseAlign(state: FlowState, id: string): number {
+  for (const region of state.regions) {
+    if (region.id === id) {
+      return region.baseAlign;
+    }
+  }
+  return 1;
+}
+
+/** Strips any per-parameter disambiguation suffix (`<region>#<reg>`) to recover the contract region name. */
+export function regionLogicalId(id: string): string {
+  const hash = id.indexOf("#");
+  return hash < 0 ? id : id.slice(0, hash);
+}
+
 function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -173,14 +484,18 @@ function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
 export function copyRegions(regions: readonly RegionState[]): RegionState[] {
   const out: RegionState[] = [];
   for (const region of regions) {
-    out.push({
+    const entry: RegionState = {
       id: region.id,
       lenLo: region.lenLo,
       lenHi: region.lenHi,
       writable: region.writable,
       related: region.related,
       drivers: region.drivers.slice(),
-    });
+      baseAlign: region.baseAlign,
+    };
+    if (region.spanScale !== undefined) entry.spanScale = region.spanScale;
+    if (region.spanBias !== undefined) entry.spanBias = region.spanBias;
+    out.push(entry);
   }
   return out;
 }
@@ -189,18 +504,34 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
 export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]): RegionState[] {
   const out: RegionState[] = [];
   for (const left of a) {
+    let seen = false;
+    for (const existing of out) {
+      if (existing.id === left.id) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
     for (const right of b) {
       if (left.id !== right.id) {
         continue;
       }
-      out.push({
+      const sameScale = (left.spanScale ?? 1) === (right.spanScale ?? 1) && (left.spanBias ?? 0) === (right.spanBias ?? 0);
+      const entry: RegionState = {
         id: left.id,
         lenLo: Math.max(left.lenLo, right.lenLo),
         lenHi: Math.min(left.lenHi, right.lenHi),
         writable: left.writable && right.writable,
-        related: left.related && right.related,
+        related: left.related && right.related && sameScale,
         drivers: left.drivers.slice(),
-      });
+        baseAlign: left.baseAlign < right.baseAlign ? left.baseAlign : right.baseAlign,
+      };
+      if (sameScale && left.spanScale !== undefined) entry.spanScale = left.spanScale;
+      if (sameScale && left.spanBias !== undefined) entry.spanBias = left.spanBias;
+      out.push(entry);
+      break;
     }
   }
   return out;
@@ -217,6 +548,9 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
         left.lenHi === right.lenHi &&
         left.writable === right.writable &&
         left.related === right.related &&
+        left.baseAlign === right.baseAlign &&
+        (left.spanScale ?? 1) === (right.spanScale ?? 1) &&
+        (left.spanBias ?? 0) === (right.spanBias ?? 0) &&
         equalDrivers(left.drivers, right.drivers)
       ) {
         found = true;
@@ -227,8 +561,8 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
   return true;
 }
 
-export function regIndex(name: string): number {
-  return REG64.indexOf(name);
+export function regIndex(name: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
+  return archGprIndex(arch, name);
 }
 
 export function minNull(a: number | null, b: number | null): number | null {
@@ -276,14 +610,30 @@ export function topVal(): RegVal {
   return { tag: "top" };
 }
 
+function joinPtrAlign(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return a < b ? a : b;
+}
+
 export function ptrVal(
   offLo: number,
   offHi: number,
   maxOffMinusLen: number | null,
   base: string = "buf",
   nullable: boolean = false,
+  bases?: readonly string[],
+  align?: number,
 ): RegVal {
-  return { tag: "ptr", base, offLo, offHi, maxOffMinusLen, walks: [], nullable: nullable };
+  const norm = canonicalBases(base, bases);
+  const out: PtrVal =
+    norm.bases !== undefined
+      ? { tag: "ptr", base: norm.base, bases: norm.bases, offLo, offHi, maxOffMinusLen, walks: [], nullable }
+      : { tag: "ptr", base: norm.base, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+  if (align !== undefined) {
+    out.align = align;
+  }
+  return out;
 }
 
 /** A pointer that also carries its joint relation with the counters it moves against. */
@@ -294,22 +644,41 @@ export function ptrWalking(
   walks: readonly Walk[],
   base: string = "buf",
   nullable: boolean = false,
+  bases?: readonly string[],
+  align?: number,
 ): RegVal {
-  return {
-    tag: "ptr",
-    base: base,
-    offLo: offLo,
-    offHi: offHi,
-    maxOffMinusLen: maxOffMinusLen,
-    walks: copyWalks(walks),
-    nullable: nullable,
-  };
+  const norm = canonicalBases(base, bases);
+  const out: PtrVal =
+    norm.bases !== undefined
+      ? {
+          tag: "ptr",
+          base: norm.base,
+          bases: norm.bases,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: copyWalks(walks),
+          nullable,
+        }
+      : {
+          tag: "ptr",
+          base: norm.base,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: copyWalks(walks),
+          nullable,
+        };
+  if (align !== undefined) {
+    out.align = align;
+  }
+  return out;
 }
 
 export function copyWalks(walks: readonly Walk[]): Walk[] {
   const out: Walk[] = [];
   for (const walk of walks) {
-    out.push({ reg: walk.reg, sum: walk.sum });
+    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
   }
   return out;
 }
@@ -322,15 +691,85 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
     if (sum < -WALK_CAP || sum > WALK_CAP) {
       continue;
     }
-    out.push({ reg: walk.reg, sum });
+    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum });
   }
   return out;
 }
 
-/** Adds a relation the state proves now, unless that counter is already related. */
-export function addWalk(walks: readonly Walk[], reg: string, sum: number): Walk[] {
+/**
+ * Evaluates a pointer's affine walk `off + coeff * v(reg) == lenScale * L + sum` against
+ * `counter` and `[lenLo, lenHi]`. Returns `{ lo, hi }` only when every intermediate product
+ * and sum is an exact safe JavaScript integer; returns null on any overflow.
+ */
+export function evalWalkInterval(
+  walk: Walk,
+  counter: IntVal,
+  lenLo: number,
+  lenHi: number,
+): { lo: number; hi: number } | null {
+  if (
+    walk.coeff === 0 ||
+    Math.abs(walk.coeff) > MAX_WALK_COEFF ||
+    walk.lenScale < 0 ||
+    walk.lenScale > MAX_WALK_COEFF
+  ) {
+    return null;
+  }
+  const lsLo = walk.lenScale * lenLo;
+  const lsHi = walk.lenScale * lenHi;
+  if (!Number.isSafeInteger(lsLo) || !Number.isSafeInteger(lsHi)) {
+    return null;
+  }
+  const baseLo = lsLo + walk.sum;
+  const baseHi = lsHi + walk.sum;
+  if (!Number.isSafeInteger(baseLo) || !Number.isSafeInteger(baseHi)) {
+    return null;
+  }
+  let lo: number;
+  let hi: number;
+  if (walk.coeff > 0) {
+    const pHi = walk.coeff * counter.hi;
+    const pLo = walk.coeff * counter.lo;
+    if (!Number.isSafeInteger(pHi) || !Number.isSafeInteger(pLo)) {
+      return null;
+    }
+    lo = baseLo - pHi;
+    hi = baseHi - pLo;
+  } else {
+    const m = -walk.coeff;
+    const pLo = m * counter.lo;
+    const pHi = m * counter.hi;
+    if (!Number.isSafeInteger(pLo) || !Number.isSafeInteger(pHi)) {
+      return null;
+    }
+    lo = baseLo + pLo;
+    hi = baseHi + pHi;
+  }
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) {
+    return null;
+  }
+  return { lo, hi };
+}
+
+/** Adds a relation the state proves now, unless that (counter, coeff, lenScale) is already related. */
+export function addWalk(
+  walks: readonly Walk[],
+  reg: number,
+  sum: number,
+  coeff: number = 1,
+  lenScale: number = 1,
+): Walk[] {
+  if (
+    coeff === 0 ||
+    Math.abs(coeff) > MAX_WALK_COEFF ||
+    lenScale < 0 ||
+    lenScale > MAX_WALK_COEFF ||
+    !Number.isSafeInteger(sum)
+  ) {
+    return copyWalks(walks);
+  }
   for (const walk of walks) {
-    if (walk.reg === reg) {
+    if (walk.reg === reg && walk.coeff === coeff && walk.lenScale === lenScale) {
       return copyWalks(walks);
     }
   }
@@ -338,7 +777,7 @@ export function addWalk(walks: readonly Walk[], reg: string, sum: number): Walk[
     return copyWalks(walks);
   }
   const out = copyWalks(walks);
-  out.push({ reg, sum });
+  out.push({ reg, coeff, lenScale, sum });
   return out;
 }
 
@@ -347,8 +786,13 @@ export function commonWalks(a: readonly Walk[], b: readonly Walk[]): Walk[] {
   const out: Walk[] = [];
   for (const left of a) {
     for (const right of b) {
-      if (left.reg === right.reg && left.sum === right.sum) {
-        out.push({ reg: left.reg, sum: left.sum });
+      if (
+        left.reg === right.reg &&
+        left.coeff === right.coeff &&
+        left.lenScale === right.lenScale &&
+        left.sum === right.sum
+      ) {
+        out.push({ reg: left.reg, coeff: left.coeff, lenScale: left.lenScale, sum: left.sum });
       }
     }
   }
@@ -360,7 +804,12 @@ export function equalWalks(a: readonly Walk[], b: readonly Walk[]): boolean {
   for (const left of a) {
     let found = false;
     for (const right of b) {
-      if (left.reg === right.reg && left.sum === right.sum) {
+      if (
+        left.reg === right.reg &&
+        left.coeff === right.coeff &&
+        left.lenScale === right.lenScale &&
+        left.sum === right.sum
+      ) {
         found = true;
       }
     }
@@ -406,9 +855,9 @@ export function equalFlags(a: FlagFact | null, b: FlagFact | null): boolean {
   return false;
 }
 
-/** True when a flag fact names `reg` as one of its operands. */
-export function flagsMention(flags: FlagFact | null, reg: string): boolean {
-  if (flags === null) return false;
+/** True when a flag fact names `reg` (an integer GPR index 0..15) as one of its operands. */
+export function flagsMention(flags: FlagFact | null, reg: number): boolean {
+  if (flags === null || reg < 0) return false;
   if (flags.kind === "cmp") {
     return (flags.lhs.kind === "reg" && flags.lhs.reg === reg) || (flags.rhs.kind === "reg" && flags.rhs.reg === reg);
   }
@@ -420,8 +869,18 @@ export function flagsMention(flags: FlagFact | null, reg: string): boolean {
  * length-relative bounds a value carries. A value provably no larger than lenLo - 1
  * is recorded as at most L - 1, which is what lets a scan stay inside the input.
  */
-/** The widest divisor the domain tracks. */
-export const MAX_ALIGN = 8;
+/** The widest divisor the domain tracks (up to 64 bytes for SIMD strides). */
+export const MAX_ALIGN = 64;
+
+/** Largest power-of-two divisor (up to `align`) that divides `delta`. */
+export function gcdAlign(align: number, delta: number): number {
+  let a = align;
+  const step = delta < 0 ? -delta : delta;
+  while (a > 1 && step % a !== 0) {
+    a = a / 2;
+  }
+  return a;
+}
 
 /** The largest tracked power of two that divides an exact value; zero divides by all. */
 function exactAlign(value: number): number {
@@ -442,7 +901,7 @@ export function normalizeState(state: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < next.regs.length; i++) {
     const value = next.regs[i] as RegVal;
     if (value.tag !== "int") {
       continue;
@@ -461,7 +920,7 @@ export function normalizeState(state: FlowState): FlowState {
     // recorded is kept when it is the stronger of the two, so a state that learns a
     // tighter length bound also sharpens what its registers are known to be relative to
     // it.
-    if (hi < next.lenLo) {
+    if (hi <= next.lenLo) {
       const rel = hi - next.lenLo;
       if (maxMinusLen === null || rel < maxMinusLen) {
         maxMinusLen = rel;
@@ -494,48 +953,170 @@ export function normalizeState(state: FlowState): FlowState {
     }
     next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, align);
   }
+  // Tighten every pointer's offset interval from its proven affine walks. When a loop
+  // exits and its counter reaches an exact constant (such as 0), this snaps the pointer
+  // offset back to its exact post-loop value so subsequent accesses or sequential loops
+  // inherit the exact offset instead of the widened loop range.
+  for (let i = 0; i < next.regs.length; i++) {
+    const value = next.regs[i] as RegVal;
+    if (value.tag !== "ptr" || value.walks.length === 0) {
+      continue;
+    }
+    let offLo = value.offLo;
+    let offHi = value.offHi;
+    for (const walk of value.walks) {
+      if (walk.reg < 0 || walk.reg >= next.regs.length) {
+        continue;
+      }
+      const counter = next.regs[walk.reg] as RegVal;
+      if (counter.tag !== "int") {
+        continue;
+      }
+      const interval = evalWalkInterval(walk, counter, next.lenLo, next.lenHi);
+      if (interval === null) {
+        continue;
+      }
+      if (interval.lo > offLo && interval.lo <= offHi) {
+        offLo = interval.lo;
+      }
+      if (interval.hi < offHi && interval.hi >= offLo) {
+        offHi = interval.hi;
+      }
+    }
+    if (offLo !== value.offLo || offHi !== value.offHi) {
+      next.regs[i] = ptrWalking(
+        offLo,
+        offHi,
+        value.maxOffMinusLen,
+        value.walks,
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+      );
+    }
+  }
   return next;
 }
 
 export function copyState(state: FlowState): FlowState {
-  const regs: RegVal[] = [];
-  for (const value of state.regs) {
-    regs.push(value);
+  const count = state.regs.length;
+  const regs: RegVal[] = new Array<RegVal>(count);
+  for (let i = 0; i < count; i++) {
+    regs[i] = state.regs[i] as RegVal;
   }
-  const stack: StackSlot[] = [];
-  for (const slot of state.stack) {
-    stack.push(slot);
-  }
+  const frame = copyFrame(state.frame);
   return {
     regs,
     lenLo: state.lenLo,
     lenHi: state.lenHi,
     lengthRegion: state.lengthRegion,
-    regions: copyRegions(state.regions),
-    stack,
+    regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
+    frame,
     flags: state.flags,
+    written: state.written.slice(),
   };
 }
 
-export function equalStack(a: readonly StackSlot[], b: readonly StackSlot[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i] as StackSlot;
-    const y = b[i] as StackSlot;
-    if (x.kind !== y.kind) return false;
-    if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
+/**
+ * Joins the frames two paths deliver. A path's frame disagrees with the other's when
+ * the two sit at a different depth, allocated a different extent, pushed a different
+ * number of registers, or hold different things in one slot; a spill slot keeps the
+ * join of the two stored values.
+ */
+export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
+    return null;
+  }
+  const slots = new Map<number, FrameSlot>();
+  for (const [depth, x] of a.slots.entries()) {
+    const y = b.slots.get(depth);
+    const joined = joinSlot(x, y === undefined ? null : y);
+    if (joined === "mismatch") {
+      return null;
+    }
+    if (joined.kind !== "local") {
+      slots.set(depth, joined);
+    }
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (a.slots.has(depth)) continue;
+    if (y.kind === "savedReg") {
+      return null;
+    }
+  }
+  return {
+    rspOffset: a.rspOffset,
+    frameAlloc: a.frameAlloc,
+    pushes: a.pushes,
+    pushedDepths: a.pushedDepths.slice(),
+    slots: slots,
+  };
+}
+
+/**
+ * What one slot holds on both paths: `local` when the two paths disagree about a value
+ * no proof reads, and `mismatch` when one path still holds a saved register there and
+ * the other has written over it.
+ */
+function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismatch" {
+  const left = a === null ? LOCAL_SLOT : a;
+  const right = b === null ? LOCAL_SLOT : b;
+  if (left.kind === "savedReg" || right.kind === "savedReg") {
+    if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
+      return { kind: "savedReg", origReg: left.origReg };
+    }
+    return "mismatch";
+  }
+  if (left.kind === "spill" && right.kind === "spill") {
+    return { kind: "spill", value: joinVal(left.value, right.value) };
+  }
+  return LOCAL_SLOT;
+}
+
+const LOCAL_SLOT: FrameSlot = { kind: "local" };
+
+/** Two values carry the same facts when every tracked component agrees. */
+export function equalVal(x: RegVal, y: RegVal): boolean {
+  if (x.tag !== y.tag) return false;
+  if (x.tag === "int" && y.tag === "int") {
+    return (
+      x.lo === y.lo &&
+      x.hi === y.hi &&
+      x.minMinusLen === y.minMinusLen &&
+      x.maxMinusLen === y.maxMinusLen &&
+      x.align === y.align
+    );
+  }
+  if (x.tag === "ptr" && y.tag === "ptr") {
+    return (
+      equalPtrBases(x, y) &&
+      x.nullable === y.nullable &&
+      x.align === y.align &&
+      x.offLo === y.offLo &&
+      x.offHi === y.offHi &&
+      x.maxOffMinusLen === y.maxOffMinusLen &&
+      equalWalks(x.walks, y.walks)
+    );
+  }
+  if (x.tag === "saved" && y.tag === "saved") {
+    return x.origReg === y.origReg;
   }
   return true;
 }
-
 export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
-    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true);
+    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases, b.align);
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
-    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true);
+    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align);
   }
   if (a.tag !== b.tag) return topVal();
   if (a.tag === "top") return topVal();
@@ -543,9 +1124,9 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     return a.origReg === b.origReg ? a : topVal();
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
-    // A pointer that one path places in a different region than the other has no region
-    // the analysis can name, so it stops being a pointer at all.
-    if (a.base !== b.base) {
+    // A pointer that one path places in a different region set than the other has no
+    // region set the analysis can keep here, so it stops being a pointer at all.
+    if (!equalPtrBases(a, b)) {
       return topVal();
     }
     return ptrWalking(
@@ -555,6 +1136,8 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       commonWalks(a.walks, b.walks),
       a.base,
       a.nullable || b.nullable,
+      a.bases,
+      joinPtrAlign(a.align, b.align),
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -563,7 +1146,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       Math.max(a.hi, b.hi),
       minNull(a.minMinusLen, b.minMinusLen),
       maxNull(a.maxMinusLen, b.maxMinusLen),
-      a.align === b.align ? a.align : 1,
+      a.align < b.align ? a.align : b.align,
     );
   }
   return topVal();
@@ -571,11 +1154,15 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
 
 /** Joins two paths. Null means the stacks disagree, which is a rejection. */
 export function joinState(a: FlowState, b: FlowState): FlowState | null {
-  if (!equalStack(a.stack, b.stack) || a.lengthRegion !== b.lengthRegion) {
+  if (a.lengthRegion !== b.lengthRegion) {
+    return null;
+  }
+  const frame = joinFrame(a.frame, b.frame);
+  if (frame === null) {
     return null;
   }
   const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.regs.length; i++) {
     regs.push(joinVal(a.regs[i] as RegVal, b.regs[i] as RegVal));
   }
   return normalizeState({
@@ -584,8 +1171,9 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     lenHi: Math.max(a.lenHi, b.lenHi),
     lengthRegion: a.lengthRegion,
     regions: joinRegions(a.regions, b.regions),
-    stack: a.stack.slice(),
+    frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
+    written: joinWritten(a.written, b.written),
   });
 }
 
@@ -602,22 +1190,34 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
  */
 const LOWER_WIDEN_BOUNDS: readonly number[] = [1, 0];
 
+/** Sorted ascending widening thresholds for one register at a loop header. */
+export type WidenThresholds = { lo: readonly number[]; hi: readonly number[] };
+
 /** The lower bound a widening may jump to, which is the largest one no higher than `lo`. */
-function widenLower(lo: number): number {
+function widenLower(lo: number, extra: readonly number[] | null = null): number {
+  let best = 0;
   for (const bound of LOWER_WIDEN_BOUNDS) {
-    if (bound <= lo) {
-      return bound;
+    if (bound <= lo && bound > best) {
+      best = bound;
     }
   }
-  return 0;
+  if (extra !== null) {
+    for (const bound of extra) {
+      if (bound >= 0 && bound <= lo && bound > best) {
+        best = bound;
+      }
+    }
+  }
+  return best;
 }
 
 function widenInt(
   oldV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
   limit: number,
+  thresholds: WidenThresholds | null = null,
 ): RegVal {
-  const lo = newV.lo < oldV.lo ? widenLower(newV.lo) : oldV.lo;
+  const lo = newV.lo < oldV.lo ? widenLower(newV.lo, thresholds === null ? null : thresholds.lo) : oldV.lo;
   // `val >= L + k` weakens downward: a value whose k falls keeps the smaller k once,
   // and loses the bound when it falls again. Without that second step a counter that
   // loses one more unit of the length on every pass would change its facts forever.
@@ -652,6 +1252,14 @@ function widenInt(
     hi = oldV.hi;
   } else if (newV.hi <= limit) {
     hi = limit;
+    if (thresholds !== null) {
+      for (const t of thresholds.hi) {
+        if (t >= newV.hi && t <= limit) {
+          hi = t;
+          break;
+        }
+      }
+    }
   } else {
     return topVal();
   }
@@ -669,7 +1277,7 @@ function widenInt(
  * Clamping a widened header state to it is what keeps a counter that is never compared
  * with a length from widening to the whole tracked range.
  */
-export type RegCap = { reg: string; lo: number; hi: number };
+export type RegCap = { reg: number; lo: number; hi: number };
 
 function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   if (value.tag === "ptr") {
@@ -678,7 +1286,7 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
     if (lo > hi) {
       return null;
     }
-    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable);
+    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable, value.bases, value.align);
   }
   if (value.tag === "int") {
     const lo = value.lo < cap.lo ? cap.lo : value.lo;
@@ -691,49 +1299,197 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   return value;
 }
 
+/** Upper bound on a pointer's offset proven by its surviving walks under `regs` and `lenHi`. */
+function walksUpperBound(
+  walks: readonly Walk[],
+  regs: readonly RegVal[],
+  lenHi: number,
+): number | null {
+  let best: number | null = null;
+  for (const walk of walks) {
+    if (walk.reg < 0 || walk.reg >= regs.length) continue;
+    const counter = regs[walk.reg] as RegVal;
+    if (counter.tag !== "int") continue;
+    const interval = evalWalkInterval(walk, counter, 0, lenHi);
+    if (interval !== null && interval.hi >= 0 && interval.hi <= MAX_TRACKED && (best === null || interval.hi < best)) {
+      best = interval.hi;
+    }
+  }
+  return best;
+}
+
+function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
+  const newV = joinVal(oldV, incomingV);
+  if (oldV.tag === "int" && newV.tag === "int") {
+    return widenInt(oldV, newV, limit);
+  }
+  if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+    // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
+    if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
+      return topVal();
+    }
+    const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
+    let offHi: number;
+    if (newV.offHi <= oldV.offHi) {
+      offHi = oldV.offHi;
+    } else if (newV.offHi <= limit) {
+      offHi = limit;
+    } else {
+      // A pointer whose offset grows past the widening ceiling with no surviving bound
+      // cannot be proven to stay inside any region; never clamp it down to `limit`.
+      return topVal();
+    }
+    if (offHi < offLo || offHi > MAX_TRACKED) {
+      return topVal();
+    }
+    // `offset <= L + k` weakens upward, like every upper relation. A joint relation
+    // with a counter survives only when the back edge delivers the same one, so a
+    // pointer that outruns its counter loses the relation instead of growing it.
+    const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+    return ptrWalking(
+      offLo,
+      offHi,
+      rel,
+      commonWalks(oldV.walks, newV.walks),
+      oldV.base,
+      oldV.nullable || newV.nullable,
+      oldV.bases,
+      joinPtrAlign(oldV.align, newV.align),
+    );
+  }
+  if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
+    return topVal();
+  }
+  return newV;
+}
+
+/**
+ * Widens two frames at a loop header. Depth, allocated extent, push count, and every
+ * saved-register slot must match; spill slots widen with the register widening operator,
+ * and a slot written as local scratch on either path stays local.
+ */
+export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limit: number): FrameState | null {
+  if (
+    oldFrame.rspOffset !== incomingFrame.rspOffset ||
+    oldFrame.frameAlloc !== incomingFrame.frameAlloc ||
+    oldFrame.pushes !== incomingFrame.pushes ||
+    !equalDepths(oldFrame.pushedDepths, incomingFrame.pushedDepths)
+  ) {
+    return null;
+  }
+  const slots = new Map<number, FrameSlot>();
+  for (const [depth, left] of oldFrame.slots.entries()) {
+    const right = incomingFrame.slots.get(depth) ?? LOCAL_SLOT;
+    if (left.kind === "savedReg" || right.kind === "savedReg") {
+      if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
+        slots.set(depth, { kind: "savedReg", origReg: left.origReg });
+        continue;
+      }
+      return null;
+    }
+    if (left.kind === "spill" && right.kind === "spill") {
+      const widened = widenRegVal(left.value, right.value, limit);
+      if (widened.tag !== "top") {
+        slots.set(depth, { kind: "spill", value: widened });
+      }
+    }
+  }
+  for (const [depth, right] of incomingFrame.slots.entries()) {
+    if (oldFrame.slots.has(depth)) continue;
+    if (right.kind === "savedReg") {
+      return null;
+    }
+  }
+  return {
+    rspOffset: oldFrame.rspOffset,
+    frameAlloc: oldFrame.frameAlloc,
+    pushes: oldFrame.pushes,
+    pushedDepths: oldFrame.pushedDepths.slice(),
+    slots,
+  };
+}
+
 /** Widens the state a loop header already holds with the one a back edge delivers. */
 export function widenState(
   oldState: FlowState,
   incoming: FlowState,
   caps: readonly RegCap[] | null = null,
   limit: number = WIDEN_CAP,
+  thresholdsByReg: ReadonlyMap<number, WidenThresholds> | null = null,
+  maxLenHi: number = profileLengthCap(),
 ): FlowState | null {
-  if (!equalStack(oldState.stack, incoming.stack) || oldState.lengthRegion !== incoming.lengthRegion) {
+  if (oldState.lengthRegion !== incoming.lengthRegion) {
     return null;
   }
-  const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  const frame = widenFrame(oldState.frame, incoming.frame, limit);
+  if (frame === null) {
+    return null;
+  }
+  const lenCap = maxLenHi >= profileLengthCap() ? maxLenHi : profileLengthCap();
+  const nextLenHi =
+    incoming.lenHi > oldState.lenHi
+      ? (incoming.lenHi <= lenCap ? lenCap : MAX_TRACKED)
+      : oldState.lenHi;
+  // Widen integer registers first so pointer walks can read the widened counter bounds.
+  const regs: RegVal[] = new Array<RegVal>(oldState.regs.length);
+  for (let i = 0; i < oldState.regs.length; i++) {
     const oldV = oldState.regs[i] as RegVal;
     const newV = joinVal(oldV, incoming.regs[i] as RegVal);
     if (oldV.tag === "int" && newV.tag === "int") {
-      regs.push(widenInt(oldV, newV, limit));
-    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
-      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
-      let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
-      if (offHi < offLo) {
-        offHi = newV.offHi <= limit ? limit : newV.offHi;
-      }
-      // `offset <= L + k` weakens upward, like every upper relation. A joint relation
-      // with a counter survives only when the back edge delivers the same one, so a
-      // pointer that outruns its counter loses the relation instead of growing it.
-      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(
-        ptrWalking(
-          offLo,
-          offHi,
-          rel,
-          commonWalks(oldV.walks, newV.walks),
-          oldV.base,
-          oldV.nullable && newV.nullable,
-        ),
-      );
+      const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
+      regs[i] = widenInt(oldV, newV, limit, regThresholds);
+    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+      regs[i] = newV;
+    } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
+      regs[i] = topVal();
     } else {
-      regs.push(newV);
+      regs[i] = newV;
+    }
+  }
+  for (let i = 0; i < oldState.regs.length; i++) {
+    const oldV = oldState.regs[i] as RegVal;
+    const newV = regs[i] as RegVal;
+    if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+      // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
+      if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
+        regs[i] = topVal();
+        continue;
+      }
+      const walks = commonWalks(oldV.walks, newV.walks);
+      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
+      const walkHi = walks.length > 0 ? walksUpperBound(walks, regs, nextLenHi) : null;
+      let offHi: number;
+      if (newV.offHi <= oldV.offHi) {
+        offHi = oldV.offHi;
+      } else if (walkHi !== null && newV.offHi <= walkHi) {
+        offHi = walkHi;
+      } else if (newV.offHi <= limit) {
+        offHi = limit;
+      } else {
+        // Never clamp an unbounded pointer offset back down to `limit`.
+        regs[i] = topVal();
+        continue;
+      }
+      if (offHi < offLo || offHi > MAX_TRACKED) {
+        regs[i] = topVal();
+        continue;
+      }
+      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+      regs[i] = ptrWalking(
+        offLo,
+        offHi,
+        rel,
+        walks,
+        oldV.base,
+        oldV.nullable || newV.nullable,
+        oldV.bases,
+        joinPtrAlign(oldV.align, newV.align),
+      );
     }
   }
   if (caps !== null) {
     for (const cap of caps) {
-      const index = regIndex(cap.reg);
+      const index = cap.reg;
       if (index < 0) {
         continue;
       }
@@ -747,11 +1503,12 @@ export function widenState(
   return normalizeState({
     regs,
     lenLo: incoming.lenLo < oldState.lenLo ? 0 : oldState.lenLo,
-    lenHi: incoming.lenHi > oldState.lenHi ? profileLengthCap() : oldState.lenHi,
+    lenHi: nextLenHi,
     lengthRegion: oldState.lengthRegion,
     regions: joinRegions(oldState.regions, incoming.regions),
-    stack: oldState.stack.slice(),
+    frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
+    written: joinWritten(oldState.written, incoming.written),
   });
 }
 
@@ -759,26 +1516,97 @@ function profileLengthCap(): number {
   return 4096;
 }
 
+/** True when every concrete value represented by `a` is also represented by `b` (`a <= b`). */
+export function valLeq(a: RegVal, b: RegVal): boolean {
+  if (b.tag === "top") return true;
+  if (a.tag === "top") return false;
+  if (a.tag === "int" && b.tag === "ptr") {
+    return a.lo === 0 && a.hi === 0 && b.nullable;
+  }
+  if (a.tag !== b.tag) return false;
+  if (a.tag === "saved" && b.tag === "saved") {
+    return a.origReg === b.origReg;
+  }
+  if (a.tag === "int" && b.tag === "int") {
+    if (a.lo < b.lo || a.hi > b.hi) return false;
+    if (b.minMinusLen !== null && (a.minMinusLen === null || a.minMinusLen < b.minMinusLen)) return false;
+    if (b.maxMinusLen !== null && (a.maxMinusLen === null || a.maxMinusLen > b.maxMinusLen)) return false;
+    if (a.align < b.align) return false;
+    return true;
+  }
+  if (a.tag === "ptr" && b.tag === "ptr") {
+    if (!subsetPtrBases(a, b)) return false;
+    if (a.nullable && !b.nullable) return false;
+    if (a.offLo < b.offLo || a.offHi > b.offHi) return false;
+    if (b.maxOffMinusLen !== null && (a.maxOffMinusLen === null || a.maxOffMinusLen > b.maxOffMinusLen)) return false;
+    for (const bw of b.walks) {
+      let matched = false;
+      for (const aw of a.walks) {
+        if (
+          aw.reg === bw.reg &&
+          aw.coeff === bw.coeff &&
+          aw.lenScale === bw.lenScale &&
+          aw.sum === bw.sum
+        ) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** True when frame `a` is contained in frame `b` (`a <= b`). */
+export function frameLeq(a: FrameState, b: FrameState): boolean {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+    return false;
+  }
+  for (const [depth, x] of a.slots.entries()) {
+    const y = b.slots.get(depth) ?? LOCAL_SLOT;
+    if (y.kind === "local" && x.kind === "savedReg") {
+      return false;
+    }
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (y.kind === "local") continue;
+    const x = a.slots.get(depth) ?? LOCAL_SLOT;
+    if (y.kind === "savedReg") {
+      if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
+      continue;
+    }
+    if (x.kind !== "spill" || !valLeq(x.value, y.value)) return false;
+  }
+  return true;
+}
+
+/** True when every concrete state described by `a` is also described by `b` (`a <= b`). */
+export function stateLeq(a: FlowState, b: FlowState): boolean {
+  if (a.lengthRegion !== b.lengthRegion) return false;
+  if (a.lenLo < b.lenLo || a.lenHi > b.lenHi) return false;
+  if (!equalRegions(a.regions, b.regions)) return false;
+  if (!frameLeq(a.frame, b.frame)) return false;
+  if (b.flags !== null && !equalFlags(a.flags, b.flags)) return false;
+  if (a.regs.length !== b.regs.length) return false;
+  for (let i = 0; i < a.regs.length; i++) {
+    if (!valLeq(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
+  }
+  return true;
+}
+
 export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lenLo !== b.lenLo || a.lenHi !== b.lenHi) return false;
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
-  if (!equalFlags(a.flags, b.flags) || !equalStack(a.stack, b.stack)) return false;
-  for (let i = 0; i < 16; i++) {
-    const x = a.regs[i] as RegVal;
-    const y = b.regs[i] as RegVal;
-    if (x.tag !== y.tag) return false;
-    if (x.tag === "int" && y.tag === "int") {
-      if (x.lo !== y.lo || x.hi !== y.hi || x.minMinusLen !== y.minMinusLen || x.maxMinusLen !== y.maxMinusLen) {
-        return false;
-      }
-      if (x.align !== y.align) return false;
-    } else if (x.tag === "ptr" && y.tag === "ptr") {
-      if (x.base !== y.base || x.nullable !== y.nullable) return false;
-      if (x.offLo !== y.offLo || x.offHi !== y.offHi || x.maxOffMinusLen !== y.maxOffMinusLen) return false;
-      if (!equalWalks(x.walks, y.walks)) return false;
-    } else if (x.tag === "saved" && y.tag === "saved") {
-      if (x.origReg !== y.origReg) return false;
-    }
+  if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
+  if (a.regs.length !== b.regs.length) return false;
+  if (a.written.length !== b.written.length) return false;
+  for (let i = 0; i < a.written.length; i++) {
+    if ((a.written[i] === true) !== (b.written[i] === true)) return false;
+  }
+  for (let i = 0; i < a.regs.length; i++) {
+    if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
   return true;
 }

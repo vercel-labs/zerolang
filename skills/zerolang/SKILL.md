@@ -1,0 +1,45 @@
+---
+name: zerolang
+description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI across linux-x86_64, linux-aarch64, and wasm32. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
+---
+
+# zerolang
+
+Author machine code directly as hex bytes with no compiler, assembler, or code-generating script.
+All commands print JSON. Exit codes: `0` pass, `1` refusal or failure, `2` usage error on `stderr`.
+Never hand-edit `app`, `project.json`, or `receipt.json`.
+
+## Core loop
+
+```sh
+zero --version --json
+zero --help
+zero new demo [--template elf64-pie|elf64-pie-cet|elf64-pie-arm64]
+zero verify-leaf [--target <id>] --file leaf.hex
+zero fmt [--target <id>] --file leaf.hex --check
+zero lint [--target <id>] --file leaf.hex
+zero write --project demo --range leaf_main \
+  --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json
+zero verify --project demo
+zero test --project demo
+zero run-leaf [--target <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
+zero run-elf --elf demo/app --stdin-hex "616263"
+zero fuzz --project demo --iterations 200 --seed 1
+zero receipt --project demo
+```
+
+- Default target is `linux-x86_64` (native `guest-exec` on Linux x86-64).
+- `linux-aarch64` runs on the built-in AArch64 emulator on every host without `guest-exec`.
+- `wasm32-*` runs on the built-in WebAssembly interpreter on every host.
+
+## Reference files
+
+Locate this skill directory with `zero skills path zerolang`, then read only the topic needed:
+
+- [references/targets.md](references/targets.md): x86-64, AArch64, and wasm32 ABIs, profiles, word order, and verified starter examples.
+- [references/errors.md](references/errors.md): reading refusal JSON (`code`, `offset`, `violatedInvariant`, `source`), fixes, and common mistakes.
+- [references/projects.md](references/projects.md): project layout, templates, `write` vs `edit` vs `offset propose`, `observe --flow`, `verify`, `audit`, `exceptions.json`, `rollback`.
+- [references/catalog.md](references/catalog.md): `code.hex` bundles, `validate`, `verify`, `place`, `call rel32`, `--calls`, `infer-contract`.
+- [references/testing-and-fuzz.md](references/testing-and-fuzz.md): `tests/public.json`, `test --scripts`, `run-leaf`, `trace-leaf --predict`, `run-elf`, `fuzz`, `profile`, and opt-in `--experimental` flags.
+
+Docs: https://zerolang.ai/docs

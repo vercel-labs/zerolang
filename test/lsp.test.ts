@@ -9,18 +9,23 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import {
   analyze,
   applyChange,
+  archForDocument,
+  byteSpanOf,
+  codeActionsAt,
   definitionAt,
   diagnosticsFor,
   hoverAt,
   offsetAt,
+  offsetPreviewAt,
   referencesAt,
   type Position,
 } from "../src/lsp/handlers.ts";
 import { encodeFrame, readFrame } from "../src/lsp/protocol.ts";
-import { cli, packageJson, ROOT } from "./harness.ts";
+import { cli, packageJson, ROOT, runCli } from "./harness.ts";
 
 /** A leaf that verifies: a countdown loop that counts newlines. */
 const COUNTED = [
@@ -205,6 +210,188 @@ test("a branch comment defines a label and names it for the whole source", () =>
   ]);
 });
 
+test("hover shows the verifier's state at the instruction", () => {
+  const value = hoverAt(COUNTED, URI, { line: 2, character: 9 })?.contents.value ?? "";
+
+  assert.match(value, /verifier state before this instruction:/);
+  assert.match(value, /\nlen buf 0\.\.4096\n/);
+  assert.match(value, /\nrdi ptr buf\[0\.\.0\]\n/);
+  assert.match(value, /\ncallee-saved rbx rbp r12 r13 r14 r15 unchanged\n/);
+  assert.match(value, /\nrsp entry-0, frame 0 bytes\n/);
+
+  /* The comparison before `jb check` is what the flags hold at that instruction. */
+  const later = hoverAt(COUNTED, URI, { line: 9, character: 9 })?.contents.value ?? "";
+  assert.match(later, /\nflags cmp rdx,rsi\n/);
+  assert.match(later, /\nrdx 1\.\.4096\n/);
+});
+
+test("hover of a span the verifier refuses shows the instruction and no state", () => {
+  const text = "0000: 31 c0\n0002: 0f 05\n0004: c3\n";
+  const value = hoverAt(text, URI, { line: 0, character: 6 })?.contents.value ?? "";
+
+  assert.match(value, /`xor eax,eax`/);
+  assert.doesNotMatch(value, /verifier state/);
+});
+
+test("hover previews the displacement bytes a length change of the instruction needs", () => {
+  const value = hoverAt(COUNTED, URI, { line: 5, character: 6 })?.contents.value ?? "";
+
+  assert.match(value, /length change preview, proposals only:/);
+  assert.match(value, /1 byte shorter, `jcc` at 0x5 becomes 0x5 with displacement `12` \(was `13`\), reaching 0x19/);
+  assert.match(value, /1 byte longer, `jcc` at 0x18 becomes 0x19 with displacement `ee` \(was `ef`\), reaching 0x9/);
+  assert.doesNotMatch(value, /2 bytes longer/);
+});
+
+test("hover shows no preview when every transfer moves with the instruction", () => {
+  /* The `je done` at offset 5 is the only transfer whose ends straddle its own span. */
+  const value = hoverAt(COUNTED, URI, { line: 2, character: 9 })?.contents.value ?? "";
+
+  assert.match(value, /verifier state/);
+  assert.doesNotMatch(value, /length change preview/);
+});
+
+test("a selection maps to the bytes it covers", () => {
+  const map = analyze(COUNTED, URI).map;
+  assert.notEqual(map, null);
+  if (map === null) {
+    return;
+  }
+
+  /* `75 03` on the `jne skip` line starts at character 6 and ends just past `03`. */
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 11 } }), {
+    from: 13,
+    to: 15,
+  });
+  /* A selection that stops on the second digit of `75` covers `75`. */
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 7 } }), {
+    from: 13,
+    to: 14,
+  });
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 6 } }), {
+    from: 13,
+    to: 13,
+  });
+});
+
+test("a selected span offers one preview action per length change, and no edit", () => {
+  const actions = codeActionsAt(COUNTED, URI, {
+    start: { line: 5, character: 6 },
+    end: { line: 5, character: 11 },
+  });
+
+  assert.deepEqual(actions.map((action) => action.title), [
+    "Preview displacements if these 2 bytes become 0",
+    "Preview displacements if these 2 bytes become 1",
+    "Preview displacements if these 2 bytes become 3",
+    "Preview displacements if these 2 bytes become 4",
+    "Preview displacements if these 2 bytes become 6",
+  ]);
+  for (const action of actions) {
+    assert.equal(action.kind, "refactor");
+    assert.equal(action.command.command, "zero.offsetPreview");
+    assert.equal("edit" in action, false);
+    const argument = action.command.arguments[0];
+    assert.equal(argument?.uri, URI);
+    assert.equal(argument?.at, 13);
+    assert.equal(argument?.old_length, 2);
+  }
+  assert.equal(actions[0]?.command.arguments[0]?.delta, -2);
+  assert.equal(actions[4]?.command.arguments[0]?.delta, 4);
+});
+
+test("an empty selection and a data span offer no preview", () => {
+  assert.deepEqual(codeActionsAt(COUNTED, URI, {
+    start: { line: 5, character: 6 },
+    end: { line: 5, character: 6 },
+  }), []);
+
+  const withData = "0000: 31 c0\n0002: c3\n0003: ; data:\n0003: ff ff\n";
+  assert.deepEqual(codeActionsAt(withData, URI, {
+    start: { line: 3, character: 6 },
+    end: { line: 3, character: 9 },
+  }), []);
+});
+
+test("a preview request for a length change answers in document offsets", () => {
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, delta: 1 });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.reads_only, true);
+  assert.equal(answer.report.at, 13);
+  assert.equal(answer.report.old_length, 2);
+  assert.equal(answer.report.new_length, 3);
+  assert.equal(answer.report.delta, 1);
+  assert.equal(answer.report.proposed_hex, null);
+  assert.equal(answer.report.relocated.length, 2);
+  const first = answer.report.relocated[0];
+  assert.equal(first?.insn_offset, 5);
+  assert.equal(first?.insn_offset_after, 5);
+  assert.equal(first?.offset, 6);
+  assert.equal(first?.target, 26);
+  assert.equal(first?.target_after, 27);
+  assert.equal(first?.old_hex, "13");
+  assert.equal(first?.new_hex, "14");
+  assert.deepEqual(answer.text, [
+    "offset preview: bytes 0xd to 0xf, 2 bytes become 3",
+    "2 displacements move",
+    "- `jcc` at 0x5 becomes 0x5 with displacement `14` (was `13`), reaching 0x1b",
+    "- `jcc` at 0x18 becomes 0x19 with displacement `ee` (was `ef`), reaching 0x9",
+  ]);
+});
+
+test("a preview request with no bytes previews a deletion", () => {
+  // An empty `new_hex` removes the span, which `zero offset propose` also accepts. It is not
+  // a hex parse failure, and the offsets after the span move back by two.
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "" });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.delta, -2);
+  assert.equal(answer.report.new_length, 0);
+  assert.equal(answer.report.replacement_hex, "");
+  const reprised = answer.report.relocated[0];
+  assert.equal(reprised?.target, 26);
+  assert.equal(reprised?.target_after, 24);
+  assert.equal(answer.text[0], "offset preview: bytes 0xd to 0xf, 2 bytes become 0");
+});
+
+test("a preview request for supplied bytes reports the proposed window", () => {
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "48 ff c0 90" });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.delta, 2);
+  assert.equal(answer.report.new_length, 4);
+  assert.equal(answer.report.replacement_hex, "48 ff c0 90");
+  assert.equal(
+    answer.report.proposed_hex,
+    "31 c0 48 85 f6 74 15 31 d2 80 3c 17 0a 48 ff c0 90 48 ff c0 48 ff c2 48 39 f2 72 ed c3",
+  );
+  assert.equal(answer.report.relocated.length, 2);
+  assert.equal(answer.text[answer.text.length - 1], "proposed window: " + String(answer.report.proposed_hex));
+});
+
+test("a preview request refuses what the verifier would refuse", () => {
+  const inside = offsetPreviewAt(COUNTED, { uri: URI, at: 9, old_length: 4, delta: 1 });
+  assert.equal(inside.report.ok, false);
+  assert.equal(inside.report.code, "target-inside-replaced-span");
+  assert.equal(inside.report.offset, 24);
+  assert.match(inside.text[0] ?? "", /^offset preview refused, target-inside-replaced-span: /);
+
+  const unaligned = offsetPreviewAt(COUNTED, { uri: URI, at: 3, old_length: 2, delta: 1 });
+  assert.equal(unaligned.report.code, "unaligned-offset");
+
+  const pastEnd = offsetPreviewAt(COUNTED, { uri: URI, at: 26, old_length: 4, delta: 1 });
+  assert.equal(pastEnd.report.code, "offset-out-of-range");
+
+  const noChange = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2 });
+  assert.equal(noChange.report.code, "bad-params");
+
+  const badHex = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "zz" });
+  assert.equal(badHex.report.code, "bad-hex");
+
+  const unopened = offsetPreviewAt(null, { uri: "file:///nope.hex", at: 0, old_length: 1, delta: 1 });
+  assert.equal(unopened.report.code, "document-not-open");
+});
+
 test("a change with a range edits that range and leaves the rest alone", () => {
   const text = "0000: 31 c0\n0005: c3\n";
   const edited = applyChange(text, {
@@ -220,7 +407,7 @@ type Message = Record<string, unknown>;
 
 type Session = {
   send: (message: unknown) => void;
-  write: (text: string) => void;
+  write: (text: string | Uint8Array) => void;
   receive: () => Promise<Message>;
   end: () => void;
   closed: Promise<number>;
@@ -229,21 +416,20 @@ type Session = {
 };
 
 /** One `zero lsp` process, with the framing handled on the test's side. */
-function startServer(): Session {
+function startServer(extraArgs: readonly string[] = []): Session {
   const { file, prefix } = cli();
-  const child = spawn(file, [...prefix, "lsp"], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(file, [...prefix, "lsp", ...extraArgs], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
   const queue: Message[] = [];
   const waiters: ((message: Message) => void)[] = [];
-  let buffer = "";
+  let buffer: Buffer = Buffer.alloc(0);
   let stderr = "";
 
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
     stderr += chunk;
   });
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    buffer += chunk;
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
     for (;;) {
       const frame = readFrame(buffer);
       if (frame.kind !== "message") {
@@ -268,7 +454,7 @@ function startServer(): Session {
     send: (message: unknown) => {
       child.stdin.write(encodeFrame(JSON.stringify(message)));
     },
-    write: (text: string) => {
+    write: (text: string | Uint8Array) => {
       child.stdin.write(text);
     },
     receive: () => {
@@ -307,6 +493,9 @@ test("the server initializes, shuts down, and exits with status 0", async () => 
     assert.equal(capabilities["definitionProvider"], true);
     assert.equal(capabilities["referencesProvider"], true);
     assert.equal(capabilities["textDocumentSync"], 2);
+    assert.equal(capabilities["codeActionProvider"], true);
+    const commands = (capabilities["executeCommandProvider"] as Message)["commands"] as string[];
+    assert.deepEqual(commands, ["zero.offsetPreview"]);
     const serverInfo = result["serverInfo"] as Message;
     assert.equal(serverInfo["name"], "zero-lsp");
     assert.equal(serverInfo["version"], packageJson().version);
@@ -448,6 +637,86 @@ test("hover, definition, and references answer a request", async () => {
   }
 });
 
+test("a code action and its command answer with a preview and no edit", async () => {
+  const server = startServer();
+  try {
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: URI, languageId: "zerolang", version: 1, text: COUNTED } },
+    });
+    await server.receive();
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "textDocument/codeAction",
+      params: {
+        textDocument: { uri: URI },
+        range: { start: { line: 5, character: 6 }, end: { line: 5, character: 11 } },
+        context: { diagnostics: [] },
+      },
+    });
+    const actions = await server.receive();
+    const list = actions["result"] as Message[];
+    assert.equal(list.length, 5);
+    const first = list[0];
+    assert.equal(first?.["title"], "Preview displacements if these 2 bytes become 0");
+    assert.equal(first?.["kind"], "refactor");
+    assert.equal(first?.["edit"], undefined);
+    const command = first?.["command"] as Message;
+    assert.equal(command["command"], "zero.offsetPreview");
+    const argument = (command["arguments"] as Message[])[0];
+    assert.deepEqual(argument, { uri: URI, at: 13, old_length: 2, delta: -2 });
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "workspace/executeCommand",
+      params: {
+        command: "zero.offsetPreview",
+        arguments: [{ uri: URI, at: 13, old_length: 2, delta: 1 }],
+      },
+    });
+    const answer = await server.receive();
+    const report = answer["result"] as Message;
+    assert.equal(report["ok"], true);
+    assert.equal(report["reads_only"], true);
+    assert.equal(report["at"], 13);
+    assert.equal(report["new_length"], 3);
+    const relocated = report["relocated"] as Message[];
+    assert.equal(relocated.length, 2);
+    assert.equal(relocated[0]?.["new_hex"], "14");
+
+    const shown = await server.receive();
+    assert.equal(shown["method"], "window/showMessage");
+    const shownParams = shown["params"] as Message;
+    assert.equal(shownParams["type"], 3);
+    assert.match(String(shownParams["message"]), /offset preview: bytes 0xd to 0xf, 2 bytes become 3/);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 13,
+      method: "workspace/executeCommand",
+      params: { command: "zero.rename", arguments: [] },
+    });
+    const unknown = await server.receive();
+    assert.equal(unknown["id"], 13);
+    assert.equal((unknown["error"] as Message)["code"], -32602);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 14,
+      method: "textDocument/codeAction",
+      params: { textDocument: { uri: URI } },
+    });
+    const badParams = await server.receive();
+    assert.equal((badParams["error"] as Message)["code"], -32602);
+  } finally {
+    server.stop();
+  }
+});
+
 test("a malformed message is answered with an error and the stream keeps working", async () => {
   const server = startServer();
   try {
@@ -479,5 +748,290 @@ test("a malformed message is answered with an error and the stream keeps working
     assert.equal(typeof answered["result"], "object");
   } finally {
     server.stop();
+  }
+});
+
+test("readFrame measures Content-Length in UTF-8 bytes and preserves following frames", () => {
+  const firstPayload = JSON.stringify({ text: "café — 日本語 🚀" });
+  const secondPayload = JSON.stringify({ ok: true });
+  const combined = Buffer.concat([encodeFrame(firstPayload), encodeFrame(secondPayload)]);
+
+  // Truncated inside the first payload's multi-byte tail reports incomplete.
+  const partial = readFrame(combined.subarray(0, encodeFrame(firstPayload).length - 1));
+  assert.deepEqual(partial, { kind: "incomplete" });
+
+  // Full buffer yields exact first body and leaves second frame intact in rest.
+  const first = readFrame(combined);
+  assert.equal(first.kind, "message");
+  if (first.kind !== "message") {
+    return;
+  }
+  assert.equal(first.body, firstPayload);
+
+  const second = readFrame(first.rest);
+  assert.equal(second.kind, "message");
+  if (second.kind !== "message") {
+    return;
+  }
+  assert.equal(second.body, secondPayload);
+  assert.equal(second.rest.length, 0);
+
+  // Invalid header followed by a valid frame drops only the bad header block.
+  const invalidThenValid = Buffer.concat([
+    Buffer.from("X-Note: café\n\n", "utf8"),
+    encodeFrame(secondPayload),
+  ]);
+  const bad = readFrame(invalidThenValid);
+  assert.equal(bad.kind, "invalid");
+  if (bad.kind !== "invalid") {
+    return;
+  }
+  const recovered = readFrame(bad.rest);
+  assert.equal(recovered.kind, "message");
+  if (recovered.kind === "message") {
+    assert.equal(recovered.body, secondPayload);
+  }
+});
+
+test("non-ASCII UTF-8 payloads frame by byte length without desyncing the stream", async () => {
+  const server = startServer();
+  try {
+    const unicodeUri = "file:///café-日本語.hex";
+    const unicodeDoc = [
+      "0000: 31 c0                ; café — 日本語 🚀",
+      "0002: c3                   ; ret",
+      "",
+    ].join("\n");
+    const openFrame = encodeFrame(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: unicodeUri, languageId: "zerolang", version: 1, text: unicodeDoc } },
+    }));
+    const hoverFrame = encodeFrame(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "textDocument/hover",
+      params: { textDocument: { uri: unicodeUri }, position: { line: 0, character: 6 } },
+    }));
+
+    // Write both frames back-to-back, split in the middle of a multi-byte UTF-8 sequence.
+    const combined = Buffer.concat([openFrame, hoverFrame]);
+    const splitAt = combined.indexOf(0xf0) + 2; // inside the 4-byte UTF-8 sequence for 🚀
+    assert.ok(splitAt > 2, "expected 4-byte UTF-8 sequence in frame");
+    server.write(combined.subarray(0, splitAt));
+    server.write(combined.subarray(splitAt));
+
+    const published = await server.receive();
+    assert.equal(published["method"], "textDocument/publishDiagnostics");
+    const pubParams = published["params"] as Message;
+    assert.equal(pubParams["uri"], unicodeUri);
+    assert.deepEqual(pubParams["diagnostics"], []);
+
+    const hover = await server.receive();
+    assert.equal(hover["id"], 7);
+    const hovered = hover["result"] as Message;
+    const contents = hovered["contents"] as Message;
+    assert.match(String(contents["value"]), /`xor eax,eax`/);
+
+    server.send({ jsonrpc: "2.0", id: 8, method: "shutdown", params: null });
+    const shutdown = await server.receive();
+    assert.equal(shutdown["id"], 8);
+    assert.equal(shutdown["result"], null);
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
+  }
+});
+
+test("responses larger than the stdout pipe buffer drain cleanly before the next request", async () => {
+  const server = startServer();
+  try {
+    const bigUri = "file:///large-diagnostics.hex";
+    const lines: string[] = [];
+    for (let i = 0; i < 1500; i++) {
+      lines.push("00ff: 90");
+    }
+    const bigDoc = lines.join("\n") + "\n";
+
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: bigUri, languageId: "zerolang", version: 1, text: bigDoc } },
+    });
+
+    const published = await server.receive();
+    assert.equal(published["method"], "textDocument/publishDiagnostics");
+    const serialized = JSON.stringify(published);
+    assert.ok(Buffer.byteLength(serialized, "utf8") > 200000, "response must exceed the stdout pipe buffer");
+
+    server.send({ jsonrpc: "2.0", id: 9, method: "shutdown", params: null });
+    const shutdown = await server.receive();
+    assert.equal(shutdown["id"], 9);
+    assert.equal(shutdown["result"], null);
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
+  }
+});
+
+const ARM64_COUNTED = [
+  "0000: 02 00 80 d2 ; movz x2, #0",
+  "0004: e1 00 00 b4 ; cbz x1, done",
+  "0008: 03 14 40 38 ; loop: ldrb w3, [x0], #1",
+  "000c: 7f 28 00 71 ; cmp w3, #0x0a",
+  "0010: 41 00 00 54 ; b.ne skip",
+  "0014: 42 04 00 91 ; add x2, x2, #1",
+  "0018: 21 04 00 f1 ; skip: subs x1, x1, #1",
+  "001c: 61 ff ff 54 ; b.ne loop",
+  "0020: e0 03 02 aa ; done: mov x0, x2",
+  "0024: c0 03 5f d6 ; ret",
+  "",
+].join("\n");
+
+test("linux-aarch64 LSP handlers produce diagnostics, hover with flow state, rebased targets, labels, and 4-byte code actions", () => {
+  const armUri = "file:///arm64-counted.hex";
+  // Clean arm64 leaf: 0 diagnostics.
+  assert.deepEqual(diagnosticsFor(ARM64_COUNTED, armUri, AARCH64_ARCH), []);
+
+  // Disallowed svc #0 produces verifier diagnostic at the refused byte.
+  const badSvc = "0000: 01 00 00 d4 ; svc #0\n0004: c0 03 5f d6 ; ret\n";
+  const svcDiags = diagnosticsFor(badSvc, armUri, AARCH64_ARCH);
+  assert.equal(svcDiags.length, 1);
+  assert.equal(svcDiags[0]?.code, "opcode-not-allowed");
+  assert.equal(svcDiags[0]?.range.start.line, 0);
+
+  // Branch target mismatch on arm64 cbz is caught by branch-bytes + lint-offsets.
+  const badBranch = [
+    "0000: e1 00 00 b4 ; cbz x1, done",
+    "0004: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const branchDiags = diagnosticsFor(badBranch, armUri, AARCH64_ARCH);
+  assert.ok(branchDiags.some((d) => d.code === "branch-target-mismatch"), JSON.stringify(branchDiags));
+
+  // Hover on cbz decodes arm64 mnemonic + operands + verifier state before the instruction.
+  const h = hoverAt(ARM64_COUNTED, armUri, { line: 1, character: 8 }, AARCH64_ARCH);
+  assert.notEqual(h, null);
+  assert.match(h?.contents.value ?? "", /`cbz x1, 0x20`/);
+  assert.match(h?.contents.value ?? "", /bytes e1 00 00 b4 at offset 4 \(4 bytes\), line 2/);
+  assert.match(h?.contents.value ?? "", /verifier state before this instruction:/);
+
+  // Hover on a branch inside a second code span (after data) rebases the target operand.
+  const twoSpans = [
+    "0000: ; data:",
+    "0000: 00 00 00 00 00 00 00 00",
+    "0008: ; code:",
+    "0008: 41 00 00 b4 ; cbz x1, done",
+    "000c: 1f 20 03 d5 ; nop",
+    "0010: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const h2 = hoverAt(twoSpans, armUri, { line: 3, character: 8 }, AARCH64_ARCH);
+  assert.notEqual(h2, null);
+  assert.match(h2?.contents.value ?? "", /`cbz x1, 0x10`/);
+
+  // Definition and references on arm64 labels.
+  const def = definitionAt(ARM64_COUNTED, armUri, { line: 1, character: 29 }, AARCH64_ARCH);
+  assert.notEqual(def, null);
+  assert.equal(def?.range.start.line, 8);
+  const refs = referencesAt(ARM64_COUNTED, armUri, { line: 7, character: 26 }, true, AARCH64_ARCH);
+  assert.equal(refs.length, 2);
+
+  // Code actions use 4-byte AArch64 deltas only.
+  const actions = codeActionsAt(
+    ARM64_COUNTED,
+    armUri,
+    { start: { line: 3, character: 6 }, end: { line: 3, character: 17 } },
+    AARCH64_ARCH,
+  );
+  const deltas = actions.map((a) => a.command.arguments[0]?.delta);
+  assert.deepEqual(deltas, [-4, 4, 8]);
+
+  // Document header `; target: linux-aarch64` selects arm64 explicitly.
+  assert.equal(archForDocument("; target: linux-aarch64\n" + ARM64_COUNTED).id, "linux-aarch64");
+  assert.equal(archForDocument(COUNTED).id, "linux-x86_64");
+});
+
+test("zero lsp --target linux-aarch64 and initializationOptions.target work over stdio", async () => {
+  // Negative CLI check: unknown --target exits 2.
+  const badTarget = runCli(["lsp", "--target", "mips64"]);
+  assert.equal(badTarget.status, 2);
+
+  // 1. CLI --target linux-aarch64
+  const server = startServer(["--target", "linux-aarch64"]);
+  try {
+    const uri = "file:///arm64-cli.hex";
+    server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    const init = await server.receive();
+    assert.equal(init["id"], 1);
+    assert.ok(init["result"] !== undefined);
+
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri, languageId: "zerolang", version: 1, text: ARM64_COUNTED } },
+    });
+    const pub = await server.receive();
+    assert.equal(pub["method"], "textDocument/publishDiagnostics");
+    assert.deepEqual((pub["params"] as Message)["diagnostics"], []);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "textDocument/hover",
+      params: { textDocument: { uri }, position: { line: 1, character: 8 } },
+    });
+    const hover = await server.receive();
+    assert.equal(hover["id"], 2);
+    const val = String(((hover["result"] as Message)["contents"] as Message)["value"]);
+    assert.match(val, /`cbz x1, 0x20`/);
+
+    server.send({ jsonrpc: "2.0", id: 3, method: "shutdown", params: null });
+    await server.receive();
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
+  }
+
+  // 2. initializationOptions.target (and negative unknown target -> -32602)
+  const server2 = startServer();
+  try {
+    server2.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { initializationOptions: { target: "no-such-arch" } },
+    });
+    const badInit = await server2.receive();
+    assert.equal((badInit["error"] as Message)["code"], -32602);
+
+    server2.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: { initializationOptions: { target: "linux-aarch64" } },
+    });
+    const okInit = await server2.receive();
+    assert.equal(okInit["id"], 2);
+    assert.ok(okInit["result"] !== undefined);
+
+    const uri2 = "file:///arm64-init.hex";
+    server2.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: uri2, languageId: "zerolang", version: 1, text: ARM64_COUNTED } },
+    });
+    const pub2 = await server2.receive();
+    assert.deepEqual((pub2["params"] as Message)["diagnostics"], []);
+
+    server2.send({ jsonrpc: "2.0", id: 3, method: "shutdown", params: null });
+    await server2.receive();
+    server2.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server2.closed, 0);
+  } finally {
+    server2.stop();
   }
 });

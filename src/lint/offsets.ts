@@ -23,6 +23,8 @@
  * way whether it runs over a leaf or over a whole program. Lines marked `; data:` are
  * not read for branches, because a byte that starts `0f 84` in a constant table is data.
  */
+import { archBranchCommentKind, archReadDirectBranch } from "../arch/branch-bytes.ts";
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
 
 /** One line whose ruler or branch comment disagrees with the bytes. */
@@ -73,11 +75,6 @@ export type OffsetCheck = {
   targets_checked: number;
 };
 
-type Displacement =
-  | { kind: "branch"; disp: number; length: number }
-  | { kind: "truncated" }
-  | { kind: "none" };
-
 /** A written target: a displacement, a hex offset, or a label. */
 type Target =
   | { kind: "disp"; disp: number }
@@ -93,87 +90,6 @@ function at(offset: number): string {
 
 function signed(value: number): string {
   return (value < 0 ? "-" : "+") + "0x" + Math.abs(value).toString(16).padStart(2, "0");
-}
-
-/** `jmp`, `call`, `cond`, or the empty string when the comment's first word names no transfer. */
-function commentKind(word: string): string {
-  const mnemonic = word.toLowerCase();
-  if (mnemonic === "jmp" || mnemonic === "jmpq") {
-    return "jmp";
-  }
-  if (mnemonic === "call" || mnemonic === "callq") {
-    return "call";
-  }
-  if (/^j[a-z]{1,4}$/.test(mnemonic)) {
-    return "cond";
-  }
-  return "";
-}
-
-/** The transfer the line's bytes start, on the same scale as `commentKind`. */
-function byteKind(opcode: number, second: number | null): string {
-  if (opcode === 0xeb || opcode === 0xe9) {
-    return "jmp";
-  }
-  if (opcode === 0xe8) {
-    return "call";
-  }
-  if (opcode >= 0x70 && opcode <= 0x7f) {
-    return "cond";
-  }
-  if (opcode === 0x0f && second !== null && second >= 0x80 && second <= 0x8f) {
-    return "cond";
-  }
-  return "";
-}
-
-/** The mnemonic family the line's first bytes belong to, for messages. */
-function opcodeName(opcode: number, second: number | null): string {
-  const kind = byteKind(opcode, second);
-  return kind === "cond" ? "jcc" : kind;
-}
-
-/**
- * Reads the displacement of a direct branch that starts at `at`, with the length of the
- * branch itself. Bytes after that length are other bytes and do not move the next
- * offset, and a branch whose displacement continues past the end of its line is read
- * from the source where it continues. A branch cut off by the end of the source, and an
- * offset that does not start a direct branch, have no displacement.
- */
-function readDisplacement(source: readonly number[], at: number, end: number): Displacement {
-  if (end <= at) {
-    return { kind: "none" };
-  }
-  const opcode = source[at] as number;
-  const second = at + 1 < end ? (source[at + 1] as number) : null;
-  let start = 1;
-  let width = 1;
-  const kind = byteKind(opcode, second);
-  if (kind === "") {
-    return { kind: "none" };
-  }
-  if (opcode === 0xe9 || opcode === 0xe8) {
-    width = 4;
-  } else if (opcode === 0x0f) {
-    start = 2;
-    width = 4;
-  }
-
-  if (at + start + width > end) {
-    return { kind: "truncated" };
-  }
-  const length = start + width;
-  if (width === 1) {
-    const raw = source[at + start] as number;
-    return { kind: "branch", disp: raw < 0x80 ? raw : raw - 0x100, length };
-  }
-  const raw =
-    ((source[at + start] as number) |
-      ((source[at + start + 1] as number) << 8) |
-      ((source[at + start + 2] as number) << 16) |
-      ((source[at + start + 3] as number) << 24)) >>>
-    0;
-  return { kind: "branch", disp: raw < 0x80000000 ? raw : raw - 0x100000000, length };
 }
 
 /** A label name: a letter, `.` or `_` first, then the same plus digits. */
@@ -241,14 +157,36 @@ function readTarget(token: string): Target | null {
  * Every target the comment names after its mnemonic: the first word there, and a
  * written `(-> 0014)`. Anything else in the comment is the author's own text.
  */
-function targetsOf(comment: string): { written: string; target: Target }[] {
+function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
   const words = tokensOf(comment);
-  if (words.length > 1) {
-    const written = chop(words[1] as string);
-    const target = readTarget(written);
+  let primaryWritten = "";
+  if (arch.id === "linux-aarch64" && words.length > 0) {
+    const m = (words[0] as string).toLowerCase();
+    if (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") {
+      const wantIdx = m === "tbz" || m === "tbnz" ? 2 : 1;
+      const opStart = comment.indexOf(words[0] as string) + (words[0] as string).length;
+      const semi = comment.indexOf(";", opStart);
+      const opText = (semi >= 0 ? comment.slice(opStart, semi) : comment.slice(opStart)).trim();
+      const parts = opText.split(",");
+      if (parts.length > wantIdx) {
+        const subTokens = tokensOf((parts[wantIdx] as string).trim());
+        if (subTokens.length > 0) {
+          primaryWritten = chop(subTokens[0] as string);
+        }
+      } else if (words.length > wantIdx + 1) {
+        primaryWritten = chop(words[wantIdx + 1] as string);
+      }
+    } else if (words.length > 1) {
+      primaryWritten = chop(words[1] as string);
+    }
+  } else if (words.length > 1) {
+    primaryWritten = chop(words[1] as string);
+  }
+  if (primaryWritten !== "") {
+    const target = readTarget(primaryWritten);
     if (target !== null) {
-      out.push({ written, target });
+      out.push({ written: primaryWritten, target });
     }
   }
   const open = comment.indexOf("(");
@@ -259,7 +197,7 @@ function targetsOf(comment: string): { written: string; target: Target }[] {
       written = written.slice(2).trim();
     }
     const target = readTarget(written);
-    if (target !== null && written !== (words[1] ?? "")) {
+    if (target !== null && written !== primaryWritten) {
       out.push({ written, target });
     }
   }
@@ -315,6 +253,8 @@ type Claim = {
   line: SourceLine;
   /** The transfer the comment names. */
   kind: string;
+  /** The transfer the bytes start, on the same scale as `kind`. */
+  actualKind: string;
   /** The mnemonic family the bytes start, such as `jcc` or `call`. */
   opcode: string;
   /** The comment's first word, as written. */
@@ -354,7 +294,11 @@ function resolveOrigin(map: ByteSourceMap, base: number | null): number {
  * A label defined at two offsets, a branch to a label the source never defines, and a
  * branch whose bytes reach another target than its comment names are problems.
  */
-export function checkOffsets(map: ByteSourceMap, base: number | null = null): OffsetCheck {
+export function checkOffsets(
+  map: ByteSourceMap,
+  base: number | null = null,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): OffsetCheck {
   const problems: OffsetProblem[] = [];
   const origin = resolveOrigin(map, base);
   let rulers = 0;
@@ -416,29 +360,31 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     if (record.endByte <= record.startByte) {
       continue;
     }
-    const first = map.bytes[record.startByte] as number;
-    const second = record.startByte + 1 < map.bytes.length ? (map.bytes[record.startByte + 1] as number) : null;
-    if (byteKind(first, second) === "") {
+    const read = archReadDirectBranch(arch, map.bytes, record.startByte, map.bytes.length);
+    if (read.kind === "none") {
       continue;
     }
     branches += 1;
-    const read = readDisplacement(map.bytes, record.startByte, map.bytes.length);
     if (read.kind !== "branch") {
       continue;
     }
 
     const words = tokensOf(record.comment);
-    if (words.length < 2 || commentKind(words[0] as string) === "") {
+    const kind = words.length < 2 ? "" : archBranchCommentKind(arch, words[0] as string);
+    if (kind === "") {
       continue;
     }
-    const next = origin + record.startByte + read.length;
+    const next = arch.id === "linux-aarch64"
+      ? origin + record.startByte
+      : origin + record.startByte + read.length;
     const actual = next + read.disp;
-    for (const { written, target } of targetsOf(record.comment)) {
+    for (const { written, target } of targetsOf(record.comment, arch)) {
       targetsChecked += 1;
       claims.push({
         line: record,
-        kind: commentKind(words[0] as string),
-        opcode: opcodeName(first, second),
+        kind,
+        actualKind: read.branchKind,
+        opcode: read.opcodeName,
         mnemonic: words[0] as string,
         written,
         target,
@@ -453,7 +399,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     const record = claim.line;
     const intended = targetOffset(claim, labels, origin);
 
-    if (claim.kind !== byteKindOf(claim.opcode)) {
+    if (claim.kind !== claim.actualKind) {
       problems.push(
         problemOf(
           "branch-target-mismatch",
@@ -554,12 +500,4 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     branches,
     targets_checked: targetsChecked,
   };
-}
-
-/** The transfer class of an opcode family name, for comparing with a comment. */
-function byteKindOf(opcode: string): string {
-  if (opcode === "jmp" || opcode === "call") {
-    return opcode;
-  }
-  return opcode === "jcc" ? "cond" : "";
 }

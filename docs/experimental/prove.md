@@ -1,0 +1,67 @@
+# Experimental `prove`
+
+`--experimental=prove` adds read-only checking, infix rendering, bounded concrete
+evaluation, and x86-64, aarch64, and wasm32 SMT functional-correctness proofs for portable
+`zerolang-spec-v1` routine specifications (`spec.json`) and per-arch
+`zerolang-proof-hints-v1` files.
+
+Without `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`), the stable CLI surface
+and exit codes are unchanged.
+
+## Commands
+
+```sh
+zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32] [--max-iters <n>]
+zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+```
+
+- `prove` (`linux-x86_64`, `linux-aarch64`, or `wasm32`): for `linux-x86_64`, verifies the
+  routine with `verifyLeaf` under `--profile` (default `zerolang-func-v2`, refusing with
+  `VERIFY_FAILED` / `prove-verify-failed` before emitting VCs or calling a solver if
+  verification fails) and decodes with `decodeLeaf`. For `linux-aarch64`, verifies with
+  `verifyLeaf` under `--profile` (default `zerolang-leaf-arm64-v1` or the contract's AArch64
+  profile such as `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models
+  exact AArch64 32-bit `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and
+  integer NEON lanes. For `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk +
+  SIMD128) and emits exact 64-bit unsigned linear-memory trap-freedom VCs. Every target lifts
+  instructions to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or
+  missing loop invariants/ranking measures, checks non-vacuity (`sat`) plus all proof VCs
+  (`unsat`) via `z3` or `bitwuzla` (or emits `.smt2` deterministically with `--solver none`),
+  and binds `target`, `profile`, `code_sha256`, `spec_sha256`, `hints_sha256`,
+  `vc_set_sha256`, `solver`, and `solver_version` into the JSON receipt.
+
+- `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
+  unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and
+  optionally imports parameter/result sorts and bounds from `contract.json`.
+- `spec-fmt`: prints a deterministic read-only infix rendering of `spec.json` for human
+  review and downward intent audit.
+- `spec-eval`: evaluates `requires`, `lets`, guarded `folds`, `ensures`, bounded
+  `forall_u64`/`exists_u64`, pre/post `load_u8`/`load_u64`, and frame predicates against
+  a JSON file of concrete known-answer cases.
+
+## `zerolang-spec-v1` rules
+
+- **Sorts:** `u8`, `u32`, `u64`, `u65`, `bool`. Every AST node has one static sort and
+  mismatches fail closed with `spec-type-error`.
+- **Portable acceptance criteria only:** register expressions (`reg`) are refused in
+  `spec.json` (reserved for per-arch `<arch>/proof.json` hints).
+- **Contract import:** when `--contract` is supplied, `params` and `returns` come from
+  `contract.json` (duplicating them in `spec.json` is refused), `syscall:*` contracts
+  are refused (`spec-unsupported-syscall`), and `spec.requires` must be `[]` so every
+  precondition stays in `contract.json` until call-site `requires` enforcement lands.
+- **Stack-aware frame rule:** `mem_unchanged_all` and `frame_outside` cover all memory
+  outside declared writable parameter spans and outside the routine's private stack
+  window `[rsp0 - abi.stack_bytes - red_zone_bytes, rsp0)`.
+- **Disjoint pairs:** `memory.disjoint_pairs` assumes only that two non-empty spans do not
+  overlap. A span of length 0 covers no byte, so it may sit anywhere, including inside the
+  other span, and a pair says nothing about an empty pointer.
+- **Fail-closed concrete evaluation:** out-of-span reads (including reads past declared
+  `span_bytes` on oversized fixture buffers and `fold_at` indices past the fold's
+  declared `count`) fail with `out-of-span-load`, `memory.disjoint_pairs` overlaps fail
+  with `contract-precondition-failed`, total quantifier and fold steps across the entire
+  evaluation share one budget (`--max-iters`, default `65536`, failing with
+  `concrete-eval-bound`), and division or remainder by zero fails with `eval-div-zero`.

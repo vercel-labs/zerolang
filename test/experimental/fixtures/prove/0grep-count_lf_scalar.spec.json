@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "p",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "count",
+      "sort": "u64"
+    }
+  ],
+  "folds": [
+    {
+      "name": "lf_count",
+      "elem": "u8",
+      "ptr": "p",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "elem"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 10
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "lf_count",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    }
+  ]
+}

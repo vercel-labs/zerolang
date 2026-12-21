@@ -1,0 +1,384 @@
+/**
+ * CI-only WebAssembly corpus decode cross-check against pinned `wasm-tools 1.264.0` (Linux only).
+ *
+ * Checks every `.wasm` artifact in the repository (`catalog/`, `test/`, `docs/`, `examples/`),
+ * every materialized module template from `src/wasm/templates.ts` when present, and the
+ * built-in Core + Fixed-Width SIMD + padded-slot corpus through:
+ *   1. both in-process pure-TypeScript decoders (`decode.ts` and `oracle.ts`),
+ *   2. `wasm-tools 1.264.0 dump` (comparing sections, function counts, instruction offsets,
+ *      lengths, canonical mnemonics, and immediate operands), and
+ *   3. `wasm-tools 1.264.0 validate` for full valid modules.
+ *
+ *   node scripts/wasm-third-decoder/corpus.ts [--verbose]
+ *
+ * Exit status: 0 when every corpus item agreed, 1 on a disagreement or validation failure,
+ * 2 when `wasm-tools 1.264.0` is unavailable or the host is not Linux.
+ */
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { crossCheckWasmInstructions, crossCheckWasmModule } from "../../src/wasm/cross-check.ts";
+import { decodeWasmInstructions, decodeWasmModule } from "../../src/wasm/decode.ts";
+import { encodePaddedU32Leb } from "../../src/wasm/slot.ts";
+import { WASM_END_BYTE, WASM_MAGIC, WASM_TRAP_BYTE, WASM_VERSION } from "../../src/wasm/types.ts";
+import {
+  compareInsnsAgainstWasmTools,
+  compareModuleAgainstWasmTools,
+  type WasmThirdDisagreement,
+} from "./compare.ts";
+import {
+  ROOT,
+  dumpWasmInstructions,
+  dumpWasmModule,
+  validateWasmModule,
+  wasmToolsBinary,
+} from "./oracle.ts";
+
+export type WasmCorpusItem = {
+  source: string;
+  kind: "module" | "instructions";
+  bytes: number[];
+  validate: boolean;
+};
+
+const RESERVED_FD = new Set<number>([
+  0x9a, 0xa2, 0xa5, 0xa6, 0xaf, 0xb0, 0xb2, 0xb3, 0xb4, 0xbb,
+  0xc2, 0xc5, 0xc6, 0xcf, 0xd0, 0xd2, 0xd3, 0xd4, 0xe2, 0xee,
+]);
+
+function uleb(v: number): number[] {
+  const out: number[] = [];
+  let n = v >>> 0;
+  do {
+    let b = n & 0x7f;
+    n = n >>> 7;
+    if (n !== 0) b |= 0x80;
+    out.push(b);
+  } while (n !== 0);
+  return out;
+}
+
+function padded(v: number): number[] {
+  const enc = encodePaddedU32Leb(v);
+  if (enc.ok === false) throw new Error(enc.message);
+  return enc.bytes;
+}
+
+function sec(id: number, payload: readonly number[]): number[] {
+  return [id, ...padded(payload.length), ...payload];
+}
+
+function utf8(s: string): number[] {
+  const b = Buffer.from(s, "utf8");
+  const out: number[] = [b.length];
+  for (let i = 0; i < b.length; i++) out.push(b[i] as number);
+  return out;
+}
+
+function walkWasmFiles(dir: string, out: WasmCorpusItem[]): void {
+  if (existsSync(dir) === false) return;
+  for (const entry of readdirSync(dir)) {
+    if (entry === "node_modules" || entry === ".next" || entry === "dist") continue;
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) {
+      walkWasmFiles(path, out);
+      continue;
+    }
+    if (path.endsWith(".wasm")) {
+      const bytes: number[] = [];
+      for (const byte of readFileSync(path)) bytes.push(byte);
+      out.push({ source: relative(ROOT, path), kind: "module", bytes, validate: true });
+    }
+  }
+}
+
+/** Builds the complete Core + 0xfc instruction corpus stream. */
+export function buildCoreOpcodeCorpus(): number[] {
+  const bytes: number[] = [
+    0x00, 0x01,
+    0x02, 0x40, 0x03, 0x7f, 0x04, 0x00, 0x0c, 0x01, 0x05, 0x0d, 0x00,
+    0x0e, 0x02, 0x00, 0x01, 0x02,
+    0x0b, 0x0b, 0x0b,
+    0x0f,
+    0x10, 0x03,
+    0x11, 0x02, 0x01,
+    0x1a, 0x1b, 0x1c, 0x01, 0x7e, 0x1c, 0x02, 0x7f, 0x7d,
+    0x20, 0x00, 0x21, 0x01, 0x22, 0x02, 0x23, 0x00, 0x24, 0x01, 0x25, 0x00, 0x26, 0x01,
+    0x3f, 0x00, 0x40, 0x00,
+    0x41, 0x00, 0x41, 0x7f, 0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0x41, 0x80, 0x80, 0x80, 0x80, 0x78,
+    0x42, 0x00, 0x42, 0x7f,
+    0x42, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+    0x42, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f,
+    0x43, 0x00, 0x00, 0x00, 0x80, 0x43, 0x01, 0x00, 0xc0, 0x7f,
+    0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+    0x44, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0xf8, 0x7f,
+    0xd0, 0x70, 0xd0, 0x6f, 0xd1, 0xd2, 0x04,
+  ];
+  for (let op = 0x28; op <= 0x3e; op++) bytes.push(op, 0x02, 0x04);
+  for (let op = 0x45; op <= 0xc4; op++) bytes.push(op);
+  for (let sub = 0; sub <= 7; sub++) bytes.push(0xfc, sub);
+  bytes.push(0xfc, 8, 0x01, 0x00);
+  bytes.push(0xfc, 9, 0x01);
+  bytes.push(0xfc, 10, 0x00, 0x00);
+  bytes.push(0xfc, 11, 0x00);
+  bytes.push(0xfc, 12, 0x02, 0x00);
+  bytes.push(0xfc, 13, 0x02);
+  bytes.push(0xfc, 14, 0x01, 0x00);
+  bytes.push(0xfc, 15, 0x00);
+  bytes.push(0xfc, 16, 0x00);
+  bytes.push(0xfc, 17, 0x00);
+  return bytes;
+}
+
+/** Builds a stream exercising all 236 valid Fixed-Width SIMD (`0xfd`) opcodes. */
+export function buildSimdOpcodeCorpus(): number[] {
+  const bytes: number[] = [];
+  for (let op = 0; op <= 255; op++) {
+    if (RESERVED_FD.has(op)) continue;
+    bytes.push(0xfd, ...uleb(op));
+    if ((op >= 0x00 && op <= 0x0b) || op === 0x5c || op === 0x5d) {
+      bytes.push(0x00, 0x10);
+    } else if (op === 0x0c) {
+      for (let k = 0; k < 16; k++) bytes.push(k);
+    } else if (op === 0x0d) {
+      for (let k = 0; k < 16; k++) bytes.push((k * 2) % 32);
+    } else if (op >= 0x15 && op <= 0x22) {
+      bytes.push(0x01);
+    } else if (op >= 0x54 && op <= 0x5b) {
+      bytes.push(0x00, 0x08, 0x01);
+    }
+  }
+  return bytes;
+}
+
+/** Builds a valid padded-LEB128 module with fixed 256-byte and 8192-byte slots and 0x00 slack. */
+export function buildPaddedSlotCorpusModule(): number[] {
+  const cap0 = 256;
+  const used0 = [0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0f];
+  const body0 = new Array<number>(cap0).fill(WASM_TRAP_BYTE);
+  for (let i = 0; i < used0.length; i++) body0[i] = used0[i] as number;
+  body0[cap0 - 1] = WASM_END_BYTE;
+
+  const cap1 = 8192;
+  const body1 = new Array<number>(cap1).fill(WASM_TRAP_BYTE);
+  body1[cap1 - 1] = WASM_END_BYTE;
+
+  const typeP = [0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f];
+  const funcP = [0x02, 0x00, 0x00];
+  const memP = [0x01, 0x01, 0x01, 0x01];
+  const expP = [0x02, ...utf8("memory"), 0x02, 0x00, ...utf8("add"), 0x00, 0x00];
+  const codeP = [0x02, ...padded(cap0), ...body0, ...padded(cap1), ...body1];
+  return [
+    ...WASM_MAGIC,
+    ...WASM_VERSION,
+    ...sec(1, typeP),
+    ...sec(3, funcP),
+    ...sec(5, memP),
+    ...sec(7, expP),
+    ...sec(10, codeP),
+  ];
+}
+
+/** Collects `.wasm` files from the tree, templates if present, and built-in Core+SIMD corpus items. */
+export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
+  const items: WasmCorpusItem[] = [];
+  for (const sub of ["catalog", "test", "docs", "examples"]) {
+    walkWasmFiles(join(ROOT, sub), items);
+  }
+  items.sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
+
+  // Automatically pick up module templates from src/wasm/templates.ts when present.
+  const templatesPath = join(ROOT, "src", "wasm", "templates.ts");
+  if (existsSync(templatesPath)) {
+    const mod = (await import(pathToFileURL(templatesPath).href)) as {
+      WASM_TEMPLATES?: readonly { name: string }[];
+      materializeWasmTemplate?: (tpl: { name: string }) => { ok: true; bytes: number[] } | { ok: false; message: string };
+    };
+    if (Array.isArray(mod.WASM_TEMPLATES) && typeof mod.materializeWasmTemplate === "function") {
+      for (const tpl of mod.WASM_TEMPLATES) {
+        const mat = mod.materializeWasmTemplate(tpl);
+        if (mat.ok) {
+          items.push({
+            source: `template:${tpl.name}`,
+            kind: "module",
+            bytes: mat.bytes,
+            validate: true,
+          });
+        }
+      }
+    }
+  }
+
+  items.push(
+    { source: "builtin:core-opcodes", kind: "instructions", bytes: buildCoreOpcodeCorpus(), validate: false },
+    { source: "builtin:simd-opcodes", kind: "instructions", bytes: buildSimdOpcodeCorpus(), validate: false },
+    { source: "builtin:padded-slots-module", kind: "module", bytes: buildPaddedSlotCorpusModule(), validate: true },
+  );
+  return items;
+}
+
+export type WasmCorpusRunResult = {
+  items: number;
+  instructionsChecked: number;
+  validatedModules: number;
+  disagreements: WasmThirdDisagreement[];
+  version: string;
+};
+
+export async function runWasmCorpusCheck(
+  items: readonly WasmCorpusItem[],
+  verbose: boolean = false,
+): Promise<{ ok: true; summary: WasmCorpusRunResult } | { ok: false; message: string }> {
+  const bin = wasmToolsBinary();
+  if (bin.ok === false) {
+    return { ok: false, message: bin.message };
+  }
+
+  const disagreements: WasmThirdDisagreement[] = [];
+  let instructionsChecked = 0;
+  let validatedModules = 0;
+
+  for (const item of items) {
+    if (item.kind === "module") {
+      const primary = decodeWasmModule(item.bytes);
+      if (primary.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: primary.offset,
+          field: "outside-rejects",
+          ours: `refused(${primary.code})`,
+          outside: "not-run",
+          message: `${item.source}: primary decoder refused corpus module: ${primary.message}`,
+        });
+        continue;
+      }
+      const inProc = crossCheckWasmModule(item.bytes, primary.module);
+      if (inProc.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: 0,
+          field: "outside-rejects",
+          ours: "in-process-disagreement",
+          outside: inProc.message,
+          message: `${item.source}: in-process decoders disagreed: ${inProc.message}`,
+        });
+        continue;
+      }
+      const dumped = dumpWasmModule(item.bytes);
+      if (dumped.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: 0,
+          field: "outside-rejects",
+          ours: "accepted",
+          outside: dumped.message,
+          message: `${item.source}: wasm-tools dump rejected module our decoders accepted: ${dumped.message}`,
+        });
+        continue;
+      }
+      const diffs = compareModuleAgainstWasmTools(item.source, primary.module, dumped);
+      for (const d of diffs) disagreements.push(d);
+      instructionsChecked += inProc.checkedInstructions;
+
+      if (item.validate) {
+        const val = validateWasmModule(item.bytes);
+        if (val.ok === false) {
+          disagreements.push({
+            source: item.source,
+            offset: 0,
+            field: "outside-rejects",
+            ours: "valid-corpus-module",
+            outside: val.message,
+            message: `${item.source}: ${val.message}`,
+          });
+        } else {
+          validatedModules += 1;
+        }
+      }
+      if (verbose && diffs.length === 0) {
+        process.stdout.write(`ok ${item.source} (${String(inProc.checkedInstructions)} insns)\n`);
+      }
+    } else {
+      const primary = decodeWasmInstructions(item.bytes);
+      if (primary.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: primary.offset,
+          field: "outside-rejects",
+          ours: `refused(${primary.code})`,
+          outside: "not-run",
+          message: `${item.source}: primary decoder refused corpus stream: ${primary.message}`,
+        });
+        continue;
+      }
+      const inProc = crossCheckWasmInstructions(item.bytes, primary.insns);
+      if (inProc.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: 0,
+          field: "outside-rejects",
+          ours: "in-process-disagreement",
+          outside: inProc.message,
+          message: `${item.source}: in-process decoders disagreed: ${inProc.message}`,
+        });
+        continue;
+      }
+      const dumped = dumpWasmInstructions(item.bytes);
+      if (dumped.ok === false) {
+        disagreements.push({
+          source: item.source,
+          offset: 0,
+          field: "outside-rejects",
+          ours: `accepted(${String(primary.insns.length)} insns)`,
+          outside: dumped.message,
+          message: `${item.source}: wasm-tools dump rejected stream our decoders accepted: ${dumped.message}`,
+        });
+        continue;
+      }
+      const diffs = compareInsnsAgainstWasmTools(item.source, primary.insns, dumped.insns);
+      for (const d of diffs) disagreements.push(d);
+      instructionsChecked += primary.insns.length;
+      if (verbose && diffs.length === 0) {
+        process.stdout.write(`ok ${item.source} (${String(primary.insns.length)} insns)\n`);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    summary: {
+      items: items.length,
+      instructionsChecked,
+      validatedModules,
+      disagreements,
+      version: bin.version,
+    },
+  };
+}
+
+export async function main(): Promise<void> {
+  const verbose = process.argv.indexOf("--verbose") >= 0;
+  const items = await collectWasmCorpus();
+  const result = await runWasmCorpusCheck(items, verbose);
+  if (result.ok === false) {
+    process.stderr.write(`wasm-third-decoder corpus: ${result.message}\n`);
+    process.exit(2);
+  }
+  const { summary } = result;
+  for (const d of summary.disagreements) {
+    process.stdout.write(`DISAGREEMENT ${d.message}\n`);
+  }
+  process.stdout.write(
+    `wasm-third-decoder corpus: ${String(summary.items)} corpus items, ` +
+      `${String(summary.instructionsChecked)} instructions checked, ` +
+      `${String(summary.validatedModules)} modules validated, ` +
+      `${String(summary.disagreements.length)} disagreements, ` +
+      `wasm-tools ${summary.version}\n`,
+  );
+  process.exit(summary.disagreements.length === 0 ? 0 : 1);
+}
+
+if (import.meta.main) {
+  await main();
+}

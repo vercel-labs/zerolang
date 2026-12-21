@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "b": "al"
+  },
+  "ret_bindings": {
+    "is_word": "cf"
+  },
+  "invariants": []
+}

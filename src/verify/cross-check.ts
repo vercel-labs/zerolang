@@ -9,12 +9,12 @@
  *
  * Both decoders run in process: checking a leaf starts no program and writes no file.
  */
+import { X86_64_ARCH, archNormalizeReg } from "../arch/descriptor.ts";
+import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
-import { REG8, REG8_NO_REX, REG16, REG32, REG64, REG_K, REG_XMM, REG_YMM, REG_ZMM, normalizeReg } from "./isa-profile.ts";
-import { ORACLE_NAME, decodeWithOracle, type OracleInsn } from "./oracle-x64.ts";
+import { ORACLE_NAME, decodeWithOracle } from "./oracle-x64.ts";
 
-export type { OracleInsn } from "./oracle-x64.ts";
+export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
@@ -33,6 +33,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "movsx", prefixes: ["movsx", "movsxd"] },
   { opClass: "lea", prefixes: ["lea"] },
   { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
+  { opClass: "sbb", prefixes: ["sbb"] },
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },
   { opClass: "imul", prefixes: ["imul"] },
@@ -74,7 +75,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: ["andps", "andnps", "orps", "xorps", "pand", "por", "pxor"],
   },
   { opClass: "sse_cmp", prefixes: ["comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpgtb"] },
-  { opClass: "sse_shuffle", prefixes: ["shufps", "unpcklps", "unpckhps", "pshufd", "pshufb"] },
+  { opClass: "sse_shuffle", prefixes: ["shufps", "unpcklps", "unpckhps", "punpcklqdq", "pshufd", "pshufb"] },
   { opClass: "sse_shift", prefixes: ["psrlw", "psrldq"] },
   { opClass: "sse_bitmask", prefixes: ["pmovmskb"] },
   {
@@ -83,33 +84,47 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   },
   { opClass: "sse_pack", prefixes: ["packssdw", "packuswb"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
-  { opClass: "bitscan", prefixes: ["bsf", "bsr"] },
+  { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
+  { opClass: "popcnt", prefixes: ["popcnt"] },
   { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
   { opClass: "bswap", prefixes: ["bswap"] },
-  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std"] },
+  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std", "cmc", "pushf", "popf"] },
   { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
   { opClass: "pause", prefixes: ["pause"] },
+  { opClass: "cet_endbr", prefixes: ["endbr64"] },
   { opClass: "cpuid", prefixes: ["cpuid"] },
   { opClass: "xgetbv", prefixes: ["xgetbv"] },
   { opClass: "xadd", prefixes: ["xadd"] },
   { opClass: "cmpxchg", prefixes: ["cmpxchg"] },
-  { opClass: "avx_bitwise", prefixes: ["vpand", "vpor", "vpxor"] },
+  { opClass: "avx_bitwise", prefixes: ["vpandn", "vpand", "vpor", "vpxor"] },
   { opClass: "avx_cmp", prefixes: ["vpcmpeqb", "vpcmpgtb"] },
   { opClass: "avx_shuffle", prefixes: ["vpshufb"] },
-  { opClass: "avx_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpsadbw"] },
+  { opClass: "avx_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw"] },
   { opClass: "avx_shift", prefixes: ["vpsrlw", "vpsrldq"] },
   { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
-  { opClass: "avx_mov", prefixes: ["vmovd", "vmovq", "vmovdqu"] },
-  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vbroadcasti128"] },
+  { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["bzhi", "bextr"] },
-  { opClass: "kmask", prefixes: ["kmov", "kortest"] },
-  { opClass: "evex_bitwise", prefixes: ["vpandd", "vpord", "vpxord"] },
-  { opClass: "evex_broadcast", prefixes: ["vbroadcasti32x4"] },
-  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu64"] },
-  { opClass: "evex_cmp", prefixes: ["vpcmpb", "vpcmpub", "vpcmpneqb"] },
+  { opClass: "bmi", prefixes: ["bzhi", "bextr", "blsr", "shlx"] },
+  { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
+  { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld"] },
+  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsllvd"] },
+  { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
+  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
+  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
+  {
+    opClass: "evex_cmp",
+    prefixes: [
+      "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
+      "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
+      "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
+      "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+    ],
+  },
   { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
+  { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
@@ -121,6 +136,12 @@ export function classOfMnemonic(mnemonic: string, opClass: string): string {
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
     if (entry.opClass === "jcc" && opClass === "jmp") {
+      continue;
+    }
+    if (entry.opClass.startsWith("avx_") && opClass.startsWith("evex_")) {
+      continue;
+    }
+    if (entry.opClass.startsWith("evex_") && opClass.startsWith("avx_")) {
       continue;
     }
     for (const prefix of entry.prefixes) {
@@ -142,18 +163,19 @@ function registerSpellings(): Map<string, RegSpelling> {
   const out = new Map<string, RegSpelling>();
   const addAll = (names: readonly string[], byte: boolean): void => {
     for (const name of names) {
-      out.set(name, { name, canonical: normalizeReg(name), byte });
+      out.set(name, { name, canonical: archNormalizeReg(X86_64_ARCH, name), byte });
     }
   };
-  addAll(REG64, false);
-  addAll(REG32, false);
-  addAll(REG16, false);
-  addAll(REG8_NO_REX, true);
-  addAll(REG8, true);
-  addAll(REG_XMM, false);
-  addAll(REG_YMM, false);
-  addAll(REG_ZMM, false);
-  addAll(REG_K, false);
+  addAll(X86_64_ARCH.gpr64, false);
+  addAll(X86_64_ARCH.gpr32, false);
+  addAll(X86_64_ARCH.gpr16, false);
+  addAll(X86_64_ARCH.gpr8NoRex, true);
+  addAll(X86_64_ARCH.gpr8, true);
+  addAll(X86_64_ARCH.vectorRegs, false);
+  addAll(X86_64_ARCH.vectorRegsExt, false);
+  addAll(X86_64_ARCH.vectorRegs256, false);
+  addAll(X86_64_ARCH.vectorRegs512, false);
+  addAll(X86_64_ARCH.maskRegs, false);
   return out;
 }
 
@@ -195,7 +217,7 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   if (insn.srcReg2 !== null) {
     names.push(insn.srcReg2);
   }
-  if (insn.opName !== "push" && insn.opName !== "pop") {
+  if (insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "pushfq" && insn.opName !== "popfq") {
     for (const access of insn.memAccess) {
       if (access.base !== null) {
         names.push(access.base);
@@ -204,12 +226,16 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
         names.push(access.index);
       }
     }
+  } else if ((insn.opName === "push" || insn.opName === "pop") && insn.memAccess.length > 1) {
+    const explicit = insn.memAccess[0]!;
+    if (explicit.base !== null) names.push(explicit.base);
+    if (explicit.index !== null) names.push(explicit.index);
   }
   // push names its register through the read set, because it has no destination
   // operand. Every other instruction names its operands through dstReg and srcReg; the
   // registers a syscall, a cdq, or a one-operand multiply clobbers are implicit and are
   // not operands the oracle lists.
-  if (insn.opName === "push") {
+  if (insn.opName === "push" && insn.memAccess.length <= 1) {
     for (const reg of insn.readsRegs) {
       names.push(reg);
     }
@@ -328,8 +354,9 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
       out.push({ offset: mine.offset, field: "length", ours: mine.length, oracle: theirs.length });
       continue;
     }
-    const theirClass = classOfMnemonic(theirs.mnemonic, mine.opClass);
-    if (theirClass !== mine.opClass) {
+    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    if (theirClass !== expectedClass) {
       out.push({
         offset: mine.offset,
         field: "class",

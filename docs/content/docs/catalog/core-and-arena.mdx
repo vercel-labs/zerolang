@@ -1,6 +1,6 @@
 ---
 title: Core & arena routines
-description: Complete ABI, byte size, test case count, and verification status for all 17 core and 3 arena catalog bundles at version 0.0.0
+description: Complete ABI, byte size, test case count, and verification status for all 22 core and 3 arena catalog bundles at version 0.0.0
 summary: Register conventions, clobbers, side-effect classes, and measured sizes for every core/* and arena/* routine.
 related:
   - /docs/catalog
@@ -8,32 +8,41 @@ related:
   - /docs/catalog/syscalls
 ---
 
-All 20 routines below are declared `self_verified` with `0` bytes of stack allocation and preserve
-every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes `convention.md`,
-`intent.md`, `proof-card.md`, `x86_64.bin`, `x86_64.hex`, `contract.json`, `manifest.json`, and
-`tests/public.json`.
+All 25 routines below are declared `self_verified` with `0` bytes of stack allocation and preserve
+every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes `intent.md`,
+`contract.json`, `manifest.json`, and `tests/public.json` at the item level, and
+`x86_64/convention.md`, `x86_64/proof-card.md`, and `x86_64/code.hex` under its architecture
+subfolder.
 
 ## Core routines (`catalog/core/*@0.0.0`)
 
-| Routine | Bytes | Cases | Side effects | `leaf-v1` status |
-| --- | --- | --- | --- | --- |
-| `core/find_byte` | <Num>21</Num> | <Num>10</Num> | `pure` | `verified` |
-| `core/strlen` | <Num>22</Num> | <Num>10</Num> | `pure` | `verified` |
-| `core/memchr` | <Num>28</Num> | <Num>10</Num> | `pure` | `verified` |
-| `core/fnv1a_64` | <Num>41</Num> | <Num>10</Num> | `pure` | `verified` |
-| `core/parse_u64_dec` | <Num>87</Num> | <Num>15</Num> | `pure` | `verified` |
-| `core/parse_u64_hex` | <Num>95</Num> | <Num>14</Num> | `pure` | `verified` |
-| `core/hash64_fast` | <Num>125</Num> | <Num>10</Num> | `pure` | `verified` |
-| `core/parse_i64_dec` | <Num>127</Num> | <Num>16</Num> | `pure` | `verified` |
-| `core/memcpy` | <Num>54</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/memcmp` | <Num>60</Num> | <Num>12</Num> | `pure` | `non-monotone-back-edge` |
-| `core/memset` | <Num>63</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/span_eq` | <Num>68</Num> | <Num>11</Num> | `pure` | `non-monotone-back-edge` |
-| `core/fmt_u64_hex` | <Num>71</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/sort_u64` | <Num>111</Num> | <Num>8</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/memmove` | <Num>116</Num> | <Num>13</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/fmt_u64_dec` | <Num>123</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
-| `core/fmt_i64_dec` | <Num>143</Num> | <Num>9</Num> | `mem_write` | `capacity-overflow` |
+| Routine | Bytes | Cases | Profile | Side effects |
+| --- | ---: | ---: | --- | --- |
+| `core/find_byte` | <Num>21</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/strlen` | <Num>22</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/memchr` | <Num>28</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/memchr_sse2` | <Num>80</Num> | <Num>0</Num> | `zerolang-simd-v1` | `pure` |
+| `core/fnv1a_64` | <Num>41</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/parse_u64_dec` | <Num>87</Num> | <Num>15</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/parse_u64_hex` | <Num>95</Num> | <Num>14</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/adler32` | <Num>100</Num> | <Num>8</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/hash64_fast` | <Num>125</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/parse_i64_dec` | <Num>127</Num> | <Num>16</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/memcpy` | <Num>54</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/memcmp` | <Num>60</Num> | <Num>12</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/memcmp_sse2` | <Num>79</Num> | <Num>0</Num> | `zerolang-simd-v1` | `pure` |
+| `core/crc32` | <Num>62</Num> | <Num>8</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/memset` | <Num>63</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/strnlen_sse2` | <Num>66</Num> | <Num>0</Num> | `zerolang-simd-v1` | `pure` |
+| `core/span_eq` | <Num>68</Num> | <Num>11</Num> | `zerolang-leaf-v1` | `pure` |
+| `core/fmt_u64_hex` | <Num>71</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/sort_u64` | <Num>111</Num> | <Num>8</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/memmove` | <Num>116</Num> | <Num>13</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/fmt_u64_dec` | <Num>123</Num> | <Num>10</Num> | `zerolang-leaf-v1` | `mem_write` |
+| `core/fmt_i64_dec` | <Num>143</Num> | <Num>9</Num> | `zerolang-leaf-v1` | `mem_write` |
+
+All 22 `core/*` routines except `core/fmt_u64_hex` (pinned in `catalog/exceptions.json`) verify
+statically against their `contract.json` under `zero catalog verify`.
 
 ### Register ABI and clobbers
 
@@ -49,6 +58,8 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/memcpy`, `memmove` | `rdi:dst, rsi:src, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
 | `core/memset` | `rdi:dst, rsi:byte, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
 | `core/memcmp` | `rdi:a, rsi:b, rdx:len -> rax:diff` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/crc32` | `rdi:buf, rsi:len, rdx:seed -> rax:crc` | `rax`, `rcx`, `r8`, `r9`, `r10`, `flags` |
+| `core/adler32` | `rdi:buf, rsi:len, rdx:seed -> rax:adler` | `rax`, `rcx`, `r8`, `r9`, `r10`, `flags` |
 | `core/span_eq` | `rdi:a_ptr, rsi:a_len, rdx:b_ptr, rcx:b_len -> rax:equal` | `rax`, `r8`, `r9`, `r10`, `flags` |
 | `core/fmt_u64_hex` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `flags` |
 | `core/fmt_u64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r10`, `flags` |

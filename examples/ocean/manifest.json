@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/ocean",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:95aa62036cef8ae65011e2f6eda31993436f7754dbf0e05f37b60b02d6720bb7",
+    "src/x86_64/ocean.hex": "sha256:a2b9fd4e6dba7240eae9c60a68da1b3f97e0689f3d7a2943ee0b998eba94f2cd",
+    "tests/ocean.test.ts": "sha256:94a003e2bccb8e685cb061b1b50dbf511949661d03aa8331c1505f621580dedf"
+  },
+  "bundle_digest": "sha256:1c77a9f46ed0c1106ca88176f8200b3b57a10bd26899dffbc3a35a48226b876c"
+}

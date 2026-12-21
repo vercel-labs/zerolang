@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "close_bad_fd",
+      "op": "close",
+      "fd": 9999,
+      "expect_errno": -9
+    }
+  ]
+}

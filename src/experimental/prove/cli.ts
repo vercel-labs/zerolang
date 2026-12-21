@@ -1,0 +1,984 @@
+/**
+ * Experimental feature registration and CLI command handlers for `prove` (Steps L1 & L2):
+ *   - `zero --experimental=prove spec-check --spec <path> [--contract <path>]`
+ *   - `zero --experimental=prove spec-fmt --spec <path> [--contract <path>]`
+ *   - `zero --experimental=prove spec-eval --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]`
+ *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
+ *
+ * Commands return `ExperimentalResult` and write nothing directly. The experimental
+ * registry appends `"experimental": "prove"` to every JSON report.
+ */
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
+import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { parseHexInput } from "../../verify/parse-hex.ts";
+import { parseHexWithGaps } from "../../verify/source-map.ts";
+import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
+import { discoverAnatomyProofTarget } from "./anatomy.ts";
+import { evaluateCasesJson } from "./eval.ts";
+import { formatSpecInfix } from "./format.ts";
+import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
+import { parseAndValidateSpec } from "./schema.ts";
+import {
+  verifySideChannelX64,
+  type CtModelId,
+  type SecretErasureStatus,
+  type SideChannelReceipt,
+  type SideChannelSuccess,
+} from "./side-channel/index.ts";
+import { emitArm64ProofVcs } from "./smt-arm64.ts";
+import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+import { emitX64ProofVcs } from "./smt-x64.ts";
+import {
+  clampSolverTimeout,
+  computeQuerySetDigest,
+  resolveSolver,
+  solveVcBatchWithEvidence,
+  type ReductionStatus,
+  type SolvedQueryRecord,
+  type SolverChoice,
+} from "./solver.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
+
+const EXIT_OK = 0;
+const EXIT_REFUSED = 1;
+const EXIT_USAGE = 2;
+
+type Flag = { name: string; value: string | null };
+
+function parseFlags(argv: readonly string[]): Flag[] {
+  const flags: Flag[] = [];
+  let i = 0;
+  while (i < argv.length) {
+    const arg = argv[i] as string;
+    i += 1;
+    if (!arg.startsWith("--")) {
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    if (eq > 0) {
+      flags.push({ name: arg.slice(2, eq), value: arg.slice(eq + 1) });
+      continue;
+    }
+    const name = arg.slice(2);
+    const next = i < argv.length ? (argv[i] as string) : null;
+    if (next !== null && !next.startsWith("--")) {
+      flags.push({ name, value: next });
+      i += 1;
+      continue;
+    }
+    flags.push({ name, value: null });
+  }
+  return flags;
+}
+
+function flagValue(flags: readonly Flag[], name: string): string | null {
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i] as Flag;
+    if (f.name === name) return f.value;
+  }
+  return null;
+}
+
+function usageError(message: string): ExperimentalResult {
+  return {
+    status: EXIT_USAGE,
+    report: null,
+    json: null,
+    text: null,
+    error: JSON.stringify({ ok: false, code: "usage", message }),
+  };
+}
+
+function jsonOut(status: number, json: string): ExperimentalResult {
+  return { status, report: null, json, text: null, error: "" };
+}
+
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+function readBoundedUtf8(path: string, label: string): { ok: true; text: string } | { ok: false; result: ExperimentalResult } {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} path refuses symbolic links: ${path}` })),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    let isSym = msg.indexOf("ELOOP") >= 0 || msg.toLowerCase().indexOf("symbolic link") >= 0;
+    if (!isSym) {
+      try {
+        isSym = lstatSync(path).isSymbolicLink();
+      } catch {
+        isSym = false;
+      }
+    }
+    const code = isSym ? "file-symlink-refused" : msg.indexOf("ENOENT") >= 0 ? "file-not-found" : "file-unreadable";
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code, message: `${label} file unreadable: ${path}` })),
+    };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })),
+      };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })),
+      };
+    }
+    const limit = MAX_JSON_CHARS + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })),
+      };
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} file unreadable: ${path}` })),
+    };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+}
+
+function parseMaxIters(raw: string | null): { ok: true; value: number } | { ok: false; result: ExperimentalResult } {
+  if (raw === null) return { ok: true, value: DEFAULT_QUANTIFIER_CAP };
+  if (!/^[0-9]+$/.test(raw)) {
+    return { ok: false, result: usageError(`--max-iters must be a positive integer, got '${raw}'`) };
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_QUANTIFIER_CAP) {
+    return { ok: false, result: usageError(`--max-iters must be in [1, ${String(MAX_QUANTIFIER_CAP)}]`) };
+  }
+  return { ok: true, value: n };
+}
+
+function parseOptionalTargetFlag(
+  flags: readonly Flag[],
+): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
+  const raw = flagValue(flags, "target");
+  if (raw === null) return { ok: true, target: null };
+  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32") {
+    return { ok: true, target: raw };
+  }
+  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'") };
+}
+
+function loadSpecFromFlags(
+  flags: readonly Flag[],
+):
+  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; target: ProofTarget | null }
+  | { ok: false; result: ExperimentalResult } {
+  const targetRes = parseOptionalTargetFlag(flags);
+  if (!targetRes.ok) return targetRes;
+
+  const specPath = flagValue(flags, "spec");
+  if (specPath === null || specPath.length === 0) {
+    return { ok: false, result: usageError("missing required --spec <path>") };
+  }
+  const specFile = readBoundedUtf8(specPath, "spec");
+  if (!specFile.ok) return specFile;
+
+  const contractPath = flagValue(flags, "contract");
+  let contractText: string | null = null;
+  if (contractPath !== null && contractPath.length > 0) {
+    const cFile = readBoundedUtf8(contractPath, "contract");
+    if (!cFile.ok) return cFile;
+    contractText = cFile.text;
+  }
+
+  const parsed = parseAndValidateSpec(specFile.text, contractText);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsed.code, message: parsed.message })),
+    };
+  }
+  if (contractText !== null && targetRes.target !== null) {
+    const cJson = parseJson(contractText);
+    if (cJson.ok) {
+      const cValid = validateContract(cJson.value);
+      if (cValid.ok && cValid.value.target !== targetRes.target) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "spec-target-mismatch",
+              message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
+            }),
+          ),
+        };
+      }
+    }
+  }
+  return { ok: true, spec: parsed, target: targetRes.target };
+}
+
+function runSpecCheck(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const loaded = loadSpecFromFlags(flags);
+  if (!loaded.ok) return loaded.result;
+  const sp = loaded.spec.spec;
+  const spSecrets = sp.secrets ?? null;
+  let declassifiedCount = 0;
+  if (spSecrets !== null) {
+    for (let i = 0; i < spSecrets.returns.length; i++) {
+      if ((spSecrets.returns[i] as (typeof spSecrets.returns)[number]).classification === "declassified") {
+        declassifiedCount += 1;
+      }
+    }
+    for (let i = 0; i < spSecrets.outputs.length; i++) {
+      if ((spSecrets.outputs[i] as (typeof spSecrets.outputs)[number]).classification === "declassified") {
+        declassifiedCount += 1;
+      }
+    }
+  }
+  const payload: Record<string, string | number | boolean | null> = {
+    ok: true,
+    code: "ok",
+    schema: sp.schema,
+    contractId: sp.contractId,
+    params: sp.params.length,
+    returns: sp.returns.length,
+    lets: sp.lets.length,
+    folds: sp.folds.length,
+    requires: sp.requires.length,
+    ensures: sp.ensures.length,
+    stackBytes: sp.stackBytes,
+    redZoneBytes: sp.redZoneBytes,
+    has_secrets: spSecrets !== null,
+    secret_params: spSecrets !== null ? spSecrets.params.length : 0,
+    declassified_count: declassifiedCount,
+    erase_memory_spans: spSecrets !== null ? spSecrets.erase.memory.length : 0,
+  };
+  /* `target` appears only when the caller named one, so receipts for the default target keep the
+   * shape they had before the flag existed. */
+  if (loaded.target !== null) payload.target = loaded.target;
+  return jsonOut(EXIT_OK, JSON.stringify(payload));
+}
+
+function runSpecFmt(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const loaded = loadSpecFromFlags(flags);
+  if (!loaded.ok) return loaded.result;
+  return {
+    status: EXIT_OK,
+    report: null,
+    json: null,
+    text: formatSpecInfix(loaded.spec.spec),
+    error: "",
+  };
+}
+
+function runSpecEval(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const loaded = loadSpecFromFlags(flags);
+  if (!loaded.ok) return loaded.result;
+
+  const casesPath = flagValue(flags, "cases");
+  if (casesPath === null || casesPath.length === 0) {
+    return usageError("missing required --cases <path>");
+  }
+  const maxRes = parseMaxIters(flagValue(flags, "max-iters"));
+  if (!maxRes.ok) return maxRes.result;
+
+  const casesFile = readBoundedUtf8(casesPath, "cases");
+  if (!casesFile.ok) return casesFile.result;
+
+  const report = evaluateCasesJson(loaded.spec.spec, casesFile.text, maxRes.value);
+  const out = loaded.target !== null ? { ...report, target: loaded.target } : report;
+  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(out));
+}
+
+function sha256Utf8(text: string): string {
+  return "sha256:" + createHash("sha256").update(text).digest("hex");
+}
+
+function parseNonNegIntFlag(raw: string | null, flagName: string): { ok: true; value: number | null } | { ok: false; result: ExperimentalResult } {
+  if (raw === null) return { ok: true, value: null };
+  const s = raw.trim();
+  let n = NaN;
+  if (/^0x[0-9a-fA-F]+$/.test(s)) {
+    n = parseInt(s.slice(2), 16);
+  } else if (/^[0-9]+$/.test(s)) {
+    n = Number(s);
+  }
+  if (!Number.isSafeInteger(n) || n < 0 || n > 0x100_0000) {
+    return { ok: false, result: usageError(`--${flagName} must be a non-negative integer or 0x hex value`) };
+  }
+  return { ok: true, value: n };
+}
+
+function isSafeVcName(vcName: string): boolean {
+  if (vcName.length === 0) return false;
+  for (let i = 0; i < vcName.length; i++) {
+    const c = vcName.charCodeAt(i);
+    const ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boolean {
+  if (!isSafeVcName(vcName)) return false;
+  const fullPath = join(dirPath, vcName + ".smt2");
+  try {
+    const existing = lstatSync(fullPath);
+    if (existing.isSymbolicLink() || !existing.isFile()) return false;
+  } catch {
+    // target does not exist yet
+  }
+  const tmpPath = join(dirPath, "." + vcName + "." + String(process.pid) + ".tmp");
+  try {
+    writeFileSync(tmpPath, content, { flag: "wx", mode: 0o600 });
+    renameSync(tmpPath, fullPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readBoundedBytes(path: string, label: string): { ok: true; bytes: number[] } | { ok: false; result: ExperimentalResult } {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} path refuses symbolic links: ${path}` })),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const code = msg.indexOf("ELOOP") >= 0 ? "file-symlink-refused" : msg.indexOf("ENOENT") >= 0 ? "file-not-found" : "file-unreadable";
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code, message: `${label} file unreadable: ${path}` })),
+    };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })) };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const limit = MAX_JSON_CHARS + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const merged = Buffer.concat(chunks, total);
+    const out: number[] = [];
+    for (let i = 0; i < merged.length; i++) out.push(merged[i] as number);
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} file unreadable: ${path}` })) };
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function runProve(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
+    return usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'");
+  }
+  const target: ProofTarget = targetRaw;
+  const wasmPath = flagValue(flags, "wasm");
+  const funcSelector = flagValue(flags, "func");
+  if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
+    return usageError("wasm32 prove requires --func <export-name-or-index>");
+  }
+
+  let hexPath: string | null = null;
+  let specPath: string;
+  let contractPath: string | null = null;
+  let hintsPath: string | null = null;
+  if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+    const rawSpec = flagValue(flags, "spec");
+    if (rawSpec === null || rawSpec.length === 0) {
+      return usageError("missing required --spec <path>");
+    }
+    specPath = rawSpec;
+    contractPath = flagValue(flags, "contract");
+    hintsPath = flagValue(flags, "hints");
+  } else {
+    const discovered = discoverAnatomyProofTarget({
+      dir: flagValue(flags, "dir"),
+      hexPath: flagValue(flags, "hex"),
+      specPath: flagValue(flags, "spec"),
+      contractPath: flagValue(flags, "contract"),
+      hintsPath: flagValue(flags, "hints"),
+      arch:
+        flagValue(flags, "arch") ??
+        (target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
+      routine: flagValue(flags, "routine"),
+    });
+    if (!discovered.ok) {
+      return discovered.code === "usage"
+        ? usageError(discovered.message)
+        : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
+    }
+    hexPath = discovered.hexPath;
+    specPath = discovered.specPath;
+    contractPath = discovered.contractPath;
+    hintsPath = discovered.hintsPath;
+  }
+  const specFile = readBoundedUtf8(specPath, "spec");
+  if (!specFile.ok) return specFile.result;
+
+  let contractText: string | null = null;
+  let parsedContract: RoutineContract | null = null;
+  if (contractPath !== null && contractPath.length > 0) {
+    const cFile = readBoundedUtf8(contractPath, "contract");
+    if (!cFile.ok) return cFile.result;
+    contractText = cFile.text;
+  }
+  const parsedSpec = parseAndValidateSpec(specFile.text, contractText);
+  if (!parsedSpec.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message }));
+  }
+  if (contractText !== null) {
+    const cJson = parseJson(contractText);
+    if (!cJson.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cJson.message }));
+    }
+    const cValid = validateContract(cJson.value);
+    if (!cValid.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" }));
+    }
+    if (target === "wasm32" || cValid.value.target !== target) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unsupported-target",
+          message: `${target} prover does not support contract target "${cValid.value.target}"`,
+        }),
+      );
+    }
+    parsedContract = cValid.value;
+  }
+
+  const profileRaw = flagValue(flags, "profile");
+  let profile: LeafProfile | null;
+  if (target === "linux-aarch64") {
+    if (profileRaw !== null) {
+      profile = arm64ProfileById(profileRaw);
+    } else if (parsedContract !== null) {
+      profile = arm64ProfileById(parsedContract.isa_profile) ?? LEAF_ARM64_PROFILE;
+    } else {
+      profile = LEAF_ARM64_PROFILE;
+    }
+  } else {
+    profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+  }
+  if (profile === null) {
+    return usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`);
+  }
+
+  let hints: ProofHints | null = null;
+  let hintsSha256: string | null = null;
+  if (hintsPath !== null && hintsPath.length > 0) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const hRes = parseProofHints(hFile.text, parsedSpec.spec);
+    if (!hRes.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
+    }
+    if (hRes.hints.target !== targetRaw) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hints-target-mismatch", message: `hints target '${hRes.hints.target}' does not match --target '${targetRaw}'` }));
+    }
+    hints = hRes.hints;
+    hintsSha256 = sha256Utf8(hFile.text);
+  }
+
+  let routineBytes: number[] = [];
+  if (targetRaw === "wasm32") {
+    if (wasmPath !== null && wasmPath.length > 0) {
+      const wf = readBoundedBytes(wasmPath, "wasm");
+      if (!wf.ok) return wf.result;
+      routineBytes = wf.bytes;
+    } else {
+      const hf = readBoundedUtf8(hexPath as string, "hex");
+      if (!hf.ok) return hf.result;
+      const ph = parseHexInput(hf.text);
+      if (!ph.ok) return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error }));
+      routineBytes = ph.bytes;
+    }
+  } else {
+    const hexFile = readBoundedUtf8(hexPath as string, "hex");
+    if (!hexFile.ok) return hexFile.result;
+    const parsedHex = parseHexWithGaps(hexFile.text, hexPath as string);
+    if (!parsedHex.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
+    }
+    const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
+    if (!offRes.ok) return offRes.result;
+    const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
+    if (!lenRes.ok) return lenRes.result;
+
+    const hexBytes = parsedHex.map.bytes;
+    const start = offRes.value ?? 0;
+    const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
+    if (start > hexBytes.length || end > hexBytes.length || end <= start) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: "hex-range-invalid",
+          message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
+        }),
+      );
+    }
+    routineBytes = hexBytes.slice(start, end);
+  }
+
+  const solverRaw = flagValue(flags, "solver") ?? "auto";
+  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
+    return usageError("--solver must be one of none, z3, bitwuzla, auto");
+  }
+  const solverChoice: SolverChoice = solverRaw;
+
+  const timeoutRaw = flagValue(flags, "timeout-ms");
+  let timeoutMs = 15_000;
+  if (timeoutRaw !== null) {
+    const parsedT = Number(timeoutRaw);
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
+      return usageError("--timeout-ms must be in [100, 60000]");
+    }
+    timeoutMs = clampSolverTimeout(parsedT);
+  }
+
+  const emitDir = flagValue(flags, "emit-smt2");
+  if (emitDir !== null && emitDir.length > 0) {
+    try {
+      const dstStat = lstatSync(emitDir);
+      if (dstStat.isSymbolicLink() || !dstStat.isDirectory()) {
+        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 path must be a non-symlink directory: ${emitDir}` }));
+      }
+    } catch {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 directory does not exist: ${emitDir}` }));
+    }
+  }
+
+  const modeRaw = flagValue(flags, "mode") ?? "full";
+  if (modeRaw !== "full" && modeRaw !== "functional" && modeRaw !== "side-channel") {
+    return usageError("--mode must be one of full, functional, side-channel");
+  }
+  const proofMode: "full" | "functional" | "side-channel" = modeRaw;
+
+  const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
+  if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
+    return usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1");
+  }
+  const ctModel: CtModelId = ctModelRaw;
+
+  const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
+
+  const hasSecrets = (parsedSpec.spec.secrets ?? null) !== null;
+
+  if (proofMode === "side-channel" && !hasSecrets) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: "ERROR",
+        code: "prove-no-secrets-declared",
+        message: "--mode side-channel requires a 'secrets' block in spec.json",
+      }),
+    );
+  }
+  if (hasSecrets && proofMode !== "functional") {
+    if (targetRaw !== "linux-x86_64") {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unsupported-target",
+          message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
+        }),
+      );
+    }
+    if (parsedContract === null) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-contract-required",
+          message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+        }),
+      );
+    }
+  }
+
+  let sideChannelOk: SideChannelSuccess | null = null;
+  if (targetRaw !== "wasm32") {
+    const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
+    if (!leafCheck.ok) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "VERIFY_FAILED",
+          code: "prove-verify-failed",
+          verify_code: leafCheck.result.code,
+          profile: profile.id,
+          offset: leafCheck.result.offset,
+          bytes_hex: leafCheck.result.bytesHex,
+          violated_invariant: leafCheck.result.violatedInvariant,
+          message: leafCheck.result.message,
+        }),
+      );
+    }
+    if (hasSecrets && proofMode !== "functional") {
+      const scRes = verifySideChannelX64(
+        leafCheck.insns,
+        leafCheck.states,
+        parsedSpec.spec,
+        parsedContract as RoutineContract,
+        hints,
+        profile,
+        ctModel,
+      );
+      if (!scRes.ok) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "SIDE_CHANNEL_FAILED",
+            code: scRes.code,
+            proof_mode: proofMode,
+            profile: profile.id,
+            contract_sha256: contractSha256,
+            offset: scRes.offset,
+            bytes_hex: scRes.bytesHex,
+            op_name: scRes.opName,
+            violated_invariant: scRes.violatedInvariant,
+            detail: scRes.detail,
+            message: scRes.message,
+            side_channel: {
+              checked: true,
+              ok: false,
+              model: ctModel,
+              secret_erasure: "failed",
+            },
+          }),
+        );
+      }
+      sideChannelOk = scRes;
+    }
+  }
+
+  const spec = parsedSpec.spec;
+  const specSecrets = spec.secrets ?? null;
+  const specSha256 = sha256Utf8(specFile.text);
+
+  function buildSideChannelReceipt(erasureStatus: SecretErasureStatus): SideChannelReceipt {
+    if (specSecrets === null) {
+      return { checked: false };
+    }
+    if (proofMode === "functional") {
+      return { checked: false, skipped_by_mode: true };
+    }
+    if (sideChannelOk === null) {
+      return { checked: false };
+    }
+    return {
+      checked: true,
+      ok: erasureStatus === "proved",
+      model: sideChannelOk.model,
+      assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+      cpu_timing_mode_attested: false,
+      latency_table_sha256: sideChannelOk.latencyTableSha256,
+      transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+      constant_time: true,
+      secret_erasure: erasureStatus,
+      declassified: sideChannelOk.declassified,
+      erased_regs_checked: sideChannelOk.erasedRegsChecked,
+      erased_stack_bytes: sideChannelOk.erasedStackBytes,
+      erased_memory_spans: sideChannelOk.erasedMemorySpans,
+    };
+  }
+
+  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver.
+  if (proofMode === "side-channel" && sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length === 0) {
+    const codeHashBuf = Buffer.alloc(routineBytes.length);
+    for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
+    const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
+    return jsonOut(
+      EXIT_OK,
+      JSON.stringify({
+        ok: true,
+        verdict: "SIDE_CHANNEL_PROVED",
+        code: "ok",
+        proof_mode: proofMode,
+        profile: profile.id,
+        code_bytes: routineBytes.length,
+        code_sha256: codeSha,
+        contract_sha256: contractSha256,
+        spec_sha256: specSha256,
+        hints_sha256: hintsSha256,
+        vc_set_sha256: null,
+        solved_query_set_sha256: null,
+        solver: "none",
+        solver_version: null,
+        vcs: [],
+        solved_queries: [] as SolvedQueryRecord[],
+        side_channel: buildSideChannelReceipt("proved"),
+      }),
+    );
+  }
+
+  const emitted =
+    target === "wasm32"
+      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
+      : target === "linux-aarch64"
+        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
+        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel");
+  if (!emitted.ok) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: emitted.code === "prove-unmodeled-insn" ? "UNMODELED" : "ERROR",
+        code: emitted.code,
+        proof_mode: proofMode,
+        contract_sha256: contractSha256,
+        message: emitted.message,
+      }),
+    );
+  }
+
+  if (emitDir !== null && emitDir.length > 0) {
+    for (let i = 0; i < emitted.vcs.length; i++) {
+      const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
+      if (!writeSmtFileSafe(emitDir, vc.name, vc.smt2)) {
+        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${vc.name}.smt2` }));
+      }
+    }
+  }
+
+  if (solverChoice === "none") {
+    const vcSummary = emitted.vcs.map((v) => ({
+      name: v.name,
+      kind: v.kind,
+      status: "emitted",
+      ms: 0,
+      sha256: v.sha256,
+      reduction_checked: false,
+      reduction_status: "none" as ReductionStatus,
+      solved_query_digests: [] as string[],
+    }));
+    const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
+    return jsonOut(
+      EXIT_OK,
+      JSON.stringify({
+        ok: true,
+        verdict: "EMITTED",
+        code: "ok",
+        target,
+        proof_mode: proofMode,
+        profile: profile.id,
+        code_bytes: routineBytes.length,
+        insn_count: emitted.insnCount,
+        code_sha256: emitted.codeSha256,
+        contract_sha256: contractSha256,
+        spec_sha256: specSha256,
+        hints_sha256: hintsSha256,
+        vc_set_sha256: emitted.vcSetSha256,
+        solved_query_set_sha256: null,
+        solver: "none",
+        solver_version: null,
+        vcs: vcSummary,
+        solved_queries: [] as SolvedQueryRecord[],
+        side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
+      }),
+    );
+  }
+
+  const resolved = resolveSolver(solverChoice);
+  if (!resolved.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message }));
+  }
+
+  const solvedQueries: SolvedQueryRecord[] = [];
+  const batch = solveVcBatchWithEvidence({
+    solver: resolved.solver,
+    vcs: emitted.vcs,
+    timeoutMs,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+
+  const vcReports: {
+    name: string;
+    kind: string;
+    status: string;
+    ms: number;
+    sha256: string;
+    reduction_checked: boolean;
+    reduction_status: ReductionStatus;
+    solved_query_digests: string[];
+    detail?: string;
+  }[] = [];
+  for (let i = 0; i < batch.vcResults.length; i++) {
+    const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
+    const r = entry.result;
+    vcReports.push({
+      name: entry.name,
+      kind: entry.kind,
+      status: r.status,
+      ms: r.ms,
+      sha256: entry.sha256,
+      reduction_checked: r.reductionChecked,
+      reduction_status: r.reductionStatus,
+      solved_query_digests: r.solvedQueryDigests,
+      detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail,
+    });
+  }
+
+  const verdict = batch.ok
+    ? proofMode === "side-channel"
+      ? "SIDE_CHANNEL_PROVED"
+      : proofMode === "functional" && hasSecrets
+        ? "FUNCTIONAL_PROVED"
+        : "PROVED"
+    : batch.verdict;
+  const erasureStatus: SecretErasureStatus =
+    batch.ok
+      ? "proved"
+      : verdict === "REFUTED"
+        ? "failed"
+        : sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0
+          ? "pending"
+          : "proved";
+  const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
+  return jsonOut(
+    batch.ok ? EXIT_OK : EXIT_REFUSED,
+    JSON.stringify({
+      ok: batch.ok,
+      verdict,
+      target,
+      code: batch.code,
+      proof_mode: proofMode,
+      profile: profile.id,
+      code_bytes: routineBytes.length,
+      insn_count: emitted.insnCount,
+      code_sha256: emitted.codeSha256,
+      contract_sha256: contractSha256,
+      spec_sha256: specSha256,
+      hints_sha256: hintsSha256,
+      vc_set_sha256: emitted.vcSetSha256,
+      solved_query_set_sha256: solvedQuerySetSha256,
+      solver: resolved.solver,
+      solver_version: resolved.version,
+      vcs: vcReports,
+      solved_queries: solvedQueries,
+      side_channel: buildSideChannelReceipt(erasureStatus),
+    }),
+  );
+}
+
+export const PROVE_FEATURE: ExperimentalFeature = {
+  name: "prove",
+  summary: "Check, evaluate, and SMT-prove zerolang-spec-v1 routine specifications",
+  commands: [
+    {
+      name: "spec-check",
+      summary: "parse and typecheck a zerolang-spec-v1 spec.json",
+      run: runSpecCheck,
+    },
+    {
+      name: "spec-fmt",
+      summary: "render a zerolang-spec-v1 spec.json in read-only infix form",
+      run: runSpecFmt,
+    },
+    {
+      name: "spec-eval",
+      summary: "concretely evaluate a zerolang-spec-v1 spec against known-answer cases",
+      run: runSpecEval,
+    },
+    {
+      name: "prove",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
+      run: runProve,
+    },
+  ],
+};

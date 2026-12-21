@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 2,
+  "exceptions": [
+    {
+      "id": "first-byte",
+      "range_id": "r0",
+      "offset": 0,
+      "length": 3,
+      "bytes_sha256": "sha256:361a1be2a628418dae09960c71e6e91a42600da0bcef849102c442fd543fb2af",
+      "kind": "mem-bounds",
+      "invariant": "Caller guarantees byte 0 is readable",
+      "mitigation": "Covered by guard-page fuzzing",
+      "reviewed_by": "ctate"
+    },
+    {
+      "id": "second-byte",
+      "range_id": "r0",
+      "offset": 3,
+      "length": 4,
+      "bytes_sha256": "sha256:092966c45a6fdb67dcc491b55f38ee4cd15f36083cd3fd5acba242e58572cd35",
+      "kind": "mem-bounds",
+      "invariant": "Caller guarantees byte 1 is readable",
+      "mitigation": "Covered by guard-page fuzzing",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 1,
+  "exceptions": [
+    {
+      "id": "dangling-range",
+      "range_id": "no_such_range",
+      "offset": 0,
+      "length": 2,
+      "bytes_sha256": "sha256:8359c8f2ab7af5c7569d43a68ce42c771d8e5c6e1349821ed39c1c0234f3785d",
+      "kind": "mem-bounds",
+      "invariant": "Names a range not in project.json",
+      "mitigation": "Remove dangling entry",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/tee",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:8a0ea56b4faea0fac76aa7eed8c3ec492d24c3790f0c1a7daa827244f2ddd933",
+    "src/x86_64/tee.hex": "sha256:737ba2704f4e132d0dc7ebbe06bc8c7d92118d24aca97b09d997968c5e025aa6",
+    "tests/tee.test.ts": "sha256:a056ceef72043bede3c147caab980075767e23c6c77200d351fad7092f785045"
+  },
+  "bundle_digest": "sha256:b614fefab315342e3d769bbc2103859e2425d061f0e370a23276456dc0eac930"
+}

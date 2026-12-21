@@ -230,9 +230,12 @@ test("a spinning guest is killed by the wall-clock watchdog", () => {
   assert.equal(result.signalName, "SIGKILL");
 });
 
-/** The pids of guest processes stopped under a tracer, read from /proc. */
-function stoppedGuests(): Set<string> {
-  const pids: Set<string> = new Set();
+/** Every guest process whose command line names `ownPath`, by pid, with its state letter.
+ * Only a guest whose command line names `ownPath` is counted: another test file runs its
+ * own guests in this process's lifetime, so the scan has to stay inside the guests the
+ * caller is about. */
+function guestProcesses(ownPath: string): Map<string, string> {
+  const found: Map<string, string> = new Map();
   for (const name of readdirSync("/proc")) {
     if (!/^[0-9]+$/.test(name)) continue;
     let stat: string;
@@ -245,9 +248,31 @@ function stoppedGuests(): Set<string> {
     const open: number = stat.indexOf("(");
     const close: number = stat.lastIndexOf(")");
     if (open < 0 || close < 0) continue;
-    if (stat.slice(open + 1, close) === "guest-exec" && stat.slice(close + 2, close + 3) === "t") pids.add(name);
+    if (stat.slice(open + 1, close) !== "guest-exec") continue;
+    let cmdline: string;
+    try {
+      cmdline = readFileSync("/proc/" + name + "/cmdline", "utf8");
+    } catch {
+      continue;
+    }
+    if (!cmdline.includes(ownPath)) continue;
+    found.set(name, stat.slice(close + 2, close + 3));
+  }
+  return found;
+}
+
+/** The pids of guest processes stopped under a tracer, which is state `t`. */
+function stoppedGuests(ownPath: string): Set<string> {
+  const pids: Set<string> = new Set();
+  for (const [pid, state] of guestProcesses(ownPath)) {
+    if (state === "t") pids.add(pid);
   }
   return pids;
+}
+
+/** Sleep between polls, so a killed guest has time to be gone. */
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 test("a deadline that expires before the guest's first stop leaves no guest behind", () => {
@@ -255,10 +280,10 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
    * helper has to kill and reap it there too: a stopped guest used to outlive the helper.
    * The path needs the child to be slow to reach that stop, so this test loads the host and
    * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op. */
-  const before: Set<string> = stoppedGuests();
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-deadline-"));
   const codePath: string = join(dir, "leaf.bin");
   writeFileSync(codePath, bytes(RET_42));
+  const before: Set<string> = stoppedGuests(codePath);
   const busy: number[] = [];
   for (let i = 0; i < Math.max(2, cpus().length); i++) {
     const child = spawn("sh", ["-c", "while :; do :; done"], { stdio: "ignore" });
@@ -268,10 +293,56 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
     for (let i = 0; i < 40; i++) {
       spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], { encoding: "utf8", timeout: 30_000 });
     }
-    const left: string[] = [...stoppedGuests()].filter((pid: string): boolean => !before.has(pid));
+    const left: string[] = [...stoppedGuests(codePath)].filter((pid: string): boolean => !before.has(pid));
     assert.deepEqual(left, [], "no guest is left stopped under a tracer");
   } finally {
     for (const pid of busy) process.kill(pid, "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a guest that outlived its helper is killed with it", async () => {
+  /* PTRACE_O_EXITKILL is only set once the child reaches the stop its tracer waits for. A
+   * helper killed before that stop (a caller's timeout, a signal, a crash) left the child to
+   * carry on into raise(SIGSTOP) with no tracer, stopped forever and invisible to the run
+   * that asked for it. The child now asks the kernel to kill it when its parent goes away,
+   * so a helper that dies at any point after the fork takes the guest with it. */
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-orphan-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  try {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const helper = spawn(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "30000"], {
+        stdio: "ignore",
+      });
+      /* Wait for the guest to exist: the helper's own command line names the code file too,
+       * so a second process is the child. Kill the helper there, before the child reaches the
+       * stop its tracer waits for, which is the moment a caller's timeout or a signal can
+       * arrive at. Resuming is not needed: nothing may be left to resume. */
+      for (let spin = 0; spin < 2000; spin++) {
+        if (guestProcesses(codePath).size >= 2) break;
+        if (spin % 500 === 499) await pause(1);
+      }
+      helper.kill("SIGKILL");
+      await pause(20);
+    }
+    /* Death from the parent's death is not instant, so give the kernel a moment before the
+     * scan counts a guest that is on its way out. */
+    let left: Map<string, string> = guestProcesses(codePath);
+    for (let spin = 0; spin < 100 && left.size > 0; spin++) {
+      await pause(10);
+      left = guestProcesses(codePath);
+    }
+    assert.deepEqual([...left.keys()], [], "no guest outlives the helper that ran it");
+  } finally {
+    /* A leak is the failure this test reports, so it does not leak one itself. */
+    for (const pid of guestProcesses(codePath).keys()) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -281,6 +352,17 @@ test("a syscall outside the allowlist kills the guest", () => {
   assert.equal(result.ok, false);
   assert.equal(result.outcome, "seccomp");
   assert.equal(result.signalName, "SIGSYS");
+});
+
+test("a disallowed syscall stops under ptrace without triggering a core dump", () => {
+  const traced = run(SYSCALL_GETPID, new Uint8Array(0), { trace: true });
+  assert.equal(traced.ok, false);
+  assert.equal(traced.outcome, "seccomp");
+  assert.equal(traced.signalName, "SIGSYS");
+  const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
+  assert.equal(helper.includes("SECCOMP_RET_TRAP"), true, "the filter traps to ptrace with SIGSYS");
+  assert.equal(helper.includes("SECCOMP_RET_KILL_PROCESS"), false, "no direct seccomp kill that enters do_coredump");
+  assert.equal(helper.includes("SECCOMP_RET_KILL_THREAD"), false, "no direct seccomp kill that enters do_coredump");
 });
 
 test("every run reports its isolation", () => {

@@ -1,11 +1,23 @@
-# Linux CLI Examples
+# Linux CLI examples
 
-Hand-authored x86-64 Linux static PIE ELF64 executables written directly in instruction-framed hex (`<tool>.hex`). Every byte in each file — both the 176-byte static PIE `W^X` ELF64 header (`PT_LOAD` `PF_R|PF_X` + `PT_GNU_STACK` `PF_R|PF_W`) and all x86-64 instructions — is authored directly without any compiler, assembler, or code generator.
+Hand-authored x86-64 Linux static PIE ELF64 executables written directly in instruction-framed hex
+(`src/x86_64/<tool>.hex`), each laid out as a `zerolang-manifest-v2` program (`manifest.json`,
+`intent.md`, `src/<arch>/`, and `tests/`). Every byte in each `.hex` file, including the 176-byte
+static PIE `W^X` ELF64 header (`PT_LOAD` `PF_R|PF_X` plus `PT_GNU_STACK` `PF_R|PF_W`) and all x86-64
+instructions, is authored directly without any compiler, assembler, or code generator.
+
+## Quick start
+
+```sh
+zero catalog validate --dir examples/<tool>
+zero test --scripts --dir examples/<tool>
+node --test examples/*/*.test.ts examples/*/tests/*.test.ts
+```
 
 ## Byte counts
 
 | Tool | Total ELF64 bytes | Code bytes | Header bytes | Reference oracle |
-| ---- | ----------------: | ---------: | -----------: | ---------------- |
+| --- | ---: | ---: | ---: | --- |
 | `yes` | 352 | 176 | 176 | GNU coreutils `yes` |
 | `sleep` | 580 | 404 | 176 | GNU coreutils `sleep` |
 | `uname` | 732 | 556 | 176 | GNU coreutils `uname` |
@@ -18,7 +30,7 @@ Hand-authored x86-64 Linux static PIE ELF64 executables written directly in inst
 | `uniq` | 1062 | 886 | 176 | GNU coreutils `uniq` |
 | `nl` | 1453 | 1277 | 176 | GNU coreutils `nl` |
 | `rev` | 741 | 565 | 176 | util-linux `rev` |
-| `mkdir` | 940 | 764 | 176 | GNU coreutils `mkdir` |
+| `mkdir` | 952 | 776 | 176 | GNU coreutils `mkdir` |
 | `rm` | 878 | 702 | 176 | GNU coreutils `rm` |
 | `touch` | 699 | 523 | 176 | GNU coreutils `touch` |
 | `ln` | 944 | 768 | 176 | GNU coreutils `ln` |
@@ -31,19 +43,16 @@ Hand-authored x86-64 Linux static PIE ELF64 executables written directly in inst
 | `ls` | 1764 | 1588 | 176 | GNU coreutils `ls` |
 | `kv4` | 567 | 391 | 176 | TypeScript `Map` |
 
-## Verification and current gap
+## Harness checks
 
-The merged `zerolang-eval verify-leaf` verifier checks 128-byte v1 leaves (which exclude `syscall`, writable memory outside the red zone, and ELF images). Full-program static verification for syscall-bearing standalone ELF64 executables is not yet implemented in `zerolang-eval`.
+`examples/_harness.ts` checks the Linux CLI examples on every test run:
 
-Until a full-program verifier exists, `examples/_harness.ts` checks every example on each test run by:
-
-1. Parsing `<tool>.hex` verbatim with `src/verify/parse-hex.ts` (`parseHexInput`).
-2. Validating the 176-byte static PIE ELF64 header (`ET_DYN`, `EM_X86_64`, `PT_LOAD` `PF_R|PF_X` with no `PF_W`, `PT_GNU_STACK` `PF_R|PF_W`, exact `p_filesz`).
-3. Cross-checking 100% of the code bytes with two independent decoders — GNU `objdump` and LLVM `llvm-mc --disassemble` — requiring exact agreement on instruction count, offsets, lengths, bytes, and normalized mnemonics, and refusing disallowed instructions (`int`, `hlt`, `ud2`, `sysenter`, `rdtsc`, `lock`).
-4. Executing the raw parsed ELF64 image and comparing stdout, stderr, exit codes, and filesystem side effects against GNU coreutils (util-linux for `rev`). The custom `kv4` protocol uses literal cases and a TypeScript `Map` instead of a system utility.
-
-## Running the suite
-
-```sh
-node --test examples/*/*.test.ts
-```
+1. Parses `src/x86_64/<tool>.hex` verbatim with `parseHexInput`.
+2. Validates the 176-byte static PIE ELF64 header (`ET_DYN`, `EM_X86_64`, `PT_LOAD` `PF_R|PF_X`
+   with no `PF_W`, `PT_GNU_STACK` `PF_R|PF_W`, exact `p_filesz`).
+3. Cross-checks 100% of the code bytes with GNU `objdump` and LLVM `llvm-mc --disassemble`,
+   requiring exact agreement on instruction count, offsets, lengths, bytes, and normalized mnemonics,
+   and refusing disallowed instructions (`int`, `hlt`, `ud2`, `sysenter`, `rdtsc`, `lock`).
+4. Executes the raw parsed ELF64 image and compares stdout, stderr, exit codes, and filesystem side
+   effects against GNU coreutils (and util-linux for `rev`).
+   The custom `kv4` protocol uses literal cases and a TypeScript `Map` instead of a system utility.

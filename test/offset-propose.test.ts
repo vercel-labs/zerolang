@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { offsetCommand, type OffsetFlag } from "../src/offset/cli.ts";
 import { proposeOffsets, type OffsetProposal, type OffsetProposalFailure } from "../src/offset/propose.ts";
@@ -108,6 +109,8 @@ test("a jcc rel8 gets the displacement that reaches its target after a shrink", 
     old_disp: 5,
     new_disp: 2,
     target: 10,
+    // The target sits past the span, so the shrink moves it back by the same three bytes.
+    target_after: 7,
     old_hex: "05",
     new_hex: "02",
   }]);
@@ -314,9 +317,11 @@ test("offset propose on a project reports edits and leaves the app untouched", (
   assert.equal(report.range, "leaf");
   assert.equal(report.delta, -3);
   assert.equal(report.proposed_hex, "48 85 f6 74 02 31 c0 c3");
-  // This build has no command that sets a range's used length, so the arguments are
-  // reported and no command line is suggested that would exit 2 with unknown-command.
-  assert.deepEqual(report.suggested_commands, []);
+  // `zero write` is the command that sets a range's used length, so a length change names
+  // the call that would apply it, and nothing is applied here.
+  assert.deepEqual(report.suggested_commands, [
+    "zero write --project " + dir + " --range leaf --leaf-hex \"48 85 f6 74 02 31 c0 c3\"",
+  ]);
   assert.deepEqual(report.suggested_write, {
     project: dir,
     range: "leaf",
@@ -471,4 +476,309 @@ test("an insertion at the end of a hex file is inside its last code span", () =>
   ]);
   assert.equal(past.status, 1);
   assert.equal(json(past).code, "offset-out-of-range");
+});
+
+test("unsafe range IDs and control-character project paths are rejected, and suggested commands quote metacharacters and emit argv", () => {
+  const base = fresh();
+
+  // Unsafe range IDs containing shell metacharacters, whitespace, traversal, or leading dashes are refused.
+  for (const badRange of ["leaf;id", "leaf$(id)", "leaf name", "-leaf", "leaf/../sub", "leaf|id"]) {
+    const dir = join(base, "bad-" + String(Math.random()).slice(2));
+    const created = runCli(["create", dir, "--range", badRange + ":0:128", "--leaf", SMALL]);
+    assert.equal(created.status, 1, `create should reject unsafe range id "${badRange}"`);
+    assert.equal(json(created).code, "usage");
+  }
+
+  // Control characters (e.g. newline) in project path are rejected.
+  const nlCreated = runCli(["create", join(base, "bad\npath"), "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(nlCreated.status, 2);
+
+  // A project directory containing spaces, semicolons, quotes, and $(...) is quoted in
+  // suggested_commands and passed literally in suggested_argv without a shell.
+  const tricky = join(base, "proj; $(id) 'quoted'");
+  const created = runCli(["create", tricky, "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const proposed = runCli([
+    "offset", "propose",
+    "--project", tricky,
+    "--range", "leaf",
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--json",
+  ]);
+  assert.equal(proposed.status, 0, proposed.stdout + proposed.stderr);
+  const report = json(proposed);
+  const expectedQuoted = "'" + tricky.replace(/'/g, "'\\''") + "'";
+  assert.deepEqual(report.suggested_commands, [
+    "zero write --project " + expectedQuoted + " --range leaf --leaf-hex \"48 85 f6 74 02 31 c0 c3\"",
+  ]);
+  const argvList = report.suggested_argv as string[][];
+  assert.deepEqual(argvList, [
+    ["zero", "write", "--project", tricky, "--range", "leaf", "--leaf-hex", "48 85 f6 74 02 31 c0 c3"],
+  ]);
+
+  // Running suggested_argv directly without a shell applies the write cleanly.
+  const applied = runCli((argvList[0] as string[]).slice(1));
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  assert.equal(json(applied).ok, true);
+
+  // `zero new` also quotes tricky project directories in `next` and provides `next_argv`.
+  const trickyNew = join(base, "new; $(id)");
+  const createdNew = runCli(["new", trickyNew]);
+  assert.equal(createdNew.status, 0, createdNew.stdout + createdNew.stderr);
+  const newRep = json(createdNew);
+  assert.equal(
+    newRep.next,
+    "zero write --project '" + trickyNew + "' --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+  );
+  assert.deepEqual(newRep.next_argv, [
+    "zero", "write", "--project", trickyNew, "--range", "leaf_main", "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json",
+  ]);
+});
+
+test("linux-aarch64 offset propose relocates cbz, b.cond, b, bl, tbz, adr, and literal ldr", () => {
+  // count-newlines arm64 leaf: insert 1 nop at offset 0x0c (`cmp w3, #0x0a`).
+  // cbz at 0x04 (+0x1c -> +0x20: e1 00 00 b4 -> 01 01 00 b4) and back-edge b.ne at 0x1c (-0x14 -> -0x18: 61 ff ff 54 -> 41 ff ff 54) move;
+  // inner forward b.ne at 0x10 (+0x08 -> +0x08) keeps its displacement.
+  const countLeaf =
+    "02 00 80 d2 e1 00 00 b4 03 14 40 38 7f 28 00 71 41 00 00 54 42 04 00 91 21 04 00 f1 61 ff ff 54 e0 03 02 aa c0 03 5f d6";
+  const res = proposeOffsets(
+    {
+      bytes: hex(countLeaf),
+      at: 0x0c,
+      expected: hex("7f 28 00 71"),
+      replacement: hex("1f 20 03 d5 7f 28 00 71"),
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(res.ok, true, res.ok === false ? res.message : "");
+  const prop = (res as { ok: true; proposal: OffsetProposal }).proposal;
+  assert.equal(prop.delta, 4);
+  assert.equal(prop.relocated.length, 2);
+  assert.equal(prop.relocated[0]?.offset, 4);
+  assert.equal(prop.relocated[0]?.old_disp, 28);
+  assert.equal(prop.relocated[0]?.new_disp, 32);
+  assert.equal(prop.relocated[0]?.old_hex, "e1 00 00 b4");
+  assert.equal(prop.relocated[0]?.new_hex, "01 01 00 b4");
+  assert.equal(prop.relocated[1]?.insn_offset, 28);
+  assert.equal(prop.relocated[1]?.insn_offset_after, 32);
+  assert.equal(prop.relocated[1]?.old_disp, -20);
+  assert.equal(prop.relocated[1]?.new_disp, -24);
+  assert.equal(prop.relocated[1]?.old_hex, "61 ff ff 54");
+  assert.equal(prop.relocated[1]?.new_hex, "41 ff ff 54");
+
+  // Single-instruction checks for b, bl, tbz, adr, and literal ldr (grow by +4 at offset 4).
+  const cases: { name: string; insn: string; expectedNew: string }[] = [
+    { name: "b", insn: "02 00 00 14", expectedNew: "03 00 00 14" },
+    { name: "bl", insn: "02 00 00 94", expectedNew: "03 00 00 94" },
+    { name: "tbz", insn: "41 00 00 36", expectedNew: "61 00 00 36" },
+    { name: "adr", insn: "40 00 00 10", expectedNew: "60 00 00 10" },
+    { name: "ldr-lit", insn: "40 00 00 58", expectedNew: "60 00 00 58" },
+  ];
+  for (const c of cases) {
+    const r = proposeOffsets(
+      {
+        bytes: hex(c.insn + " 1f 20 03 d5 c0 03 5f d6"),
+        at: 4,
+        expected: hex("1f 20 03 d5"),
+        replacement: hex("1f 20 03 d5 1f 20 03 d5"),
+        outside_shifts: false,
+      },
+      AARCH64_ARCH,
+    );
+    assert.equal(r.ok, true, c.name + ": " + (r.ok === false ? r.message : ""));
+    const p = (r as { ok: true; proposal: OffsetProposal }).proposal;
+    assert.equal(p.relocated.length, 1, c.name);
+    assert.equal(p.relocated[0]?.new_hex, c.expectedNew, c.name);
+  }
+});
+
+test("linux-aarch64 offset propose works via CLI on --file and --project and refuses invalid edits", () => {
+  // 1. CLI --file --target linux-aarch64
+  const cliFile = runCli([
+    "offset", "propose",
+    "--target", "linux-aarch64",
+    "--file", "test/fixtures/arm64/count-newlines.hex",
+    "--at", "0x0c",
+    "--expected", "7f 28 00 71",
+    "--new", "1f 20 03 d5 7f 28 00 71",
+    "--json",
+  ]);
+  assert.equal(cliFile.status, 0, cliFile.stdout + cliFile.stderr);
+  const fj = json(cliFile);
+  assert.equal(fj.ok, true);
+  assert.equal((fj.relocated as unknown[]).length, 2);
+
+  // 2. CLI --project on a linux-aarch64 project (read-only: app untouched, suggested_argv applies cleanly).
+  const dir = fresh();
+  const countLeaf =
+    "02 00 80 d2 e1 00 00 b4 03 14 40 38 7f 28 00 71 41 00 00 54 42 04 00 91 21 04 00 f1 61 ff ff 54 e0 03 02 aa c0 03 5f d6";
+  const created = runCli([
+    "create", dir, "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", countLeaf,
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const beforeApp = readFileSync(join(dir, "app"));
+
+  const cliProj = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "leaf_main",
+    "--at", "12",
+    "--expected", "7f 28 00 71",
+    "--new", "1f 20 03 d5 7f 28 00 71",
+    "--json",
+  ]);
+  assert.equal(cliProj.status, 0, cliProj.stdout + cliProj.stderr);
+  assert.deepEqual(readFileSync(join(dir, "app")), beforeApp, "offset propose must never modify app");
+  const pj = json(cliProj);
+  assert.equal(pj.ok, true);
+  const argvList = pj.suggested_argv as string[][];
+  assert.equal(argvList.length, 1);
+  const applied = runCli((argvList[0] as string[]).slice(1));
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+
+  // 3. Negative: mismatched --target with --project exits 2.
+  const mismatch = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "leaf_main",
+    "--target", "linux-x86_64",
+    "--at", "0",
+    "--expected", "02 00 80 d2",
+    "--new", "02 00 80 d2",
+  ]);
+  assert.equal(mismatch.status, 2);
+
+  // 4. Negative: non-4-byte length change refused as unaligned-offset.
+  const badAlign = proposeOffsets(
+    {
+      bytes: hex("e1 00 00 b4 1f 20 03 d5 c0 03 5f d6"),
+      at: 4,
+      expected: hex("1f 20 03 d5"),
+      replacement: hex("1f 20"),
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(badAlign.ok, false);
+  assert.equal((badAlign as OffsetProposalFailure).code, "unaligned-offset");
+
+  // 5. Negative: target inside replaced span refused.
+  const inside = proposeOffsets(
+    {
+      bytes: hex(countLeaf),
+      at: 8,
+      expected: hex("03 14 40 38"),
+      replacement: hex("03 14 40 38 1f 20 03 d5"),
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(inside.ok, false);
+  assert.equal((inside as OffsetProposalFailure).code, "target-inside-replaced-span");
+
+  // 6. Negative: adrp is page-relative and refused as relocation-unsupported.
+  const adrpFail = proposeOffsets(
+    {
+      bytes: hex("00 00 00 90 1f 20 03 d5 c0 03 5f d6"),
+      at: 4,
+      expected: hex("1f 20 03 d5"),
+      replacement: hex("1f 20 03 d5 1f 20 03 d5"),
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(adrpFail.ok, false);
+  assert.equal((adrpFail as OffsetProposalFailure).code, "relocation-unsupported");
+
+  // 7. Negative: tbz imm14 overflow past +32764 bytes refused as disp32-overflow (never widened).
+  // tbz x1, #0, +32764 (`imm14 = 8191 = 0x1fff` -> `0x3603ffe1` -> `e1 ff 03 36`) followed by 8190 nops and ret.
+  const nops: number[] = [0xe1, 0xff, 0x03, 0x36];
+  for (let i = 0; i < 8190; i++) nops.push(0x1f, 0x20, 0x03, 0xd5);
+  nops.push(0xc0, 0x03, 0x5f, 0xd6);
+  const tbzOverflow = proposeOffsets(
+    {
+      bytes: nops,
+      at: 4,
+      expected: [0x1f, 0x20, 0x03, 0xd5],
+      replacement: [0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5],
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(tbzOverflow.ok, false);
+  assert.equal((tbzOverflow as OffsetProposalFailure).code, "disp32-overflow");
+});
+
+test("offset propose accepts matching --target wasm32-* on a wasm32 project and rejects mismatched targets", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "intent.md"), "# Intent\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  const app = Buffer.alloc(64, 0x00);
+  app[0] = 0x41;
+  app[1] = 0x01;
+  app[2] = 0x0f;
+  writeFileSync(join(dir, "app"), app);
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({
+      schema: "zerolang-project-v1",
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      ranges: [{ range_id: "fn0", file_offset: 0, capacity: 64, used_length: 3, allowed_edges: [] }],
+    }),
+  );
+
+  const matching = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "wasm32-core",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(matching.status, 0, matching.stdout + matching.stderr);
+  assert.equal(json(matching).ok, true);
+
+  const genericWasm = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "wasm32",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(genericWasm.status, 0, genericWasm.stdout + genericWasm.stderr);
+  assert.equal(json(genericWasm).ok, true);
+
+  const omitted = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(omitted.status, 0, omitted.stdout + omitted.stderr);
+  assert.equal(json(omitted).ok, true);
+
+  const mismatch = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "linux-x86_64",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+  ]);
+  assert.equal(mismatch.status, 2);
 });

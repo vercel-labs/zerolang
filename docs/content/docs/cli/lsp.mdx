@@ -1,0 +1,114 @@
+---
+title: Language server
+description: The zero lsp methods, the hover it answers, the offset previews it offers, and the command it runs
+summary: One JSON-RPC 2.0 server on stdio answers diagnostics, hover, label navigation, and displacement previews for a hex document. It never writes a byte.
+related:
+  - /docs/cli
+  - /docs/cli/verifier-and-catalog
+  - /docs/cli/project-commands
+  - /docs/reference/failure-codes
+---
+
+`zero lsp [--target <target>]` serves one hex document at a time over stdio, as a JSON-RPC 2.0
+server. `--target` defaults to `linux-x86_64` and also accepts `linux-aarch64`. It reads the bytes
+an open document holds and the annotations it writes, and it answers with the same analyses the
+command line runs. It writes no file, changes no byte, and keeps no state beyond the documents that
+are open.
+
+| Method | Kind | Answer |
+| --- | --- | --- |
+| `initialize` | request | The server capabilities and the version |
+| `shutdown` | request | Null, and the server stops accepting work |
+| `textDocument/hover` | request | The decoded instruction, the verifier's state, and the displacement previews for that instruction |
+| `textDocument/definition` | request | The line that defines the label a position names |
+| `textDocument/references` | request | Every line that defines or names that label |
+| `textDocument/codeAction` | request | One displacement preview per length change the selection can take, each running `zero.offsetPreview` |
+| `workspace/executeCommand` | request | The preview report, and a `window/showMessage` with the same lines |
+| `initialized` | notification | Ignored |
+| `textDocument/didOpen`, `didChange`, `didClose` | notification | Publishes the document's diagnostics |
+| `exit` | notification | Ends the process, status 0 after a `shutdown` and 1 without one |
+
+Request errors keep the protocol's codes: -32700 for a body that is not JSON, -32600 for a message
+that is not JSON-RPC 2.0, -32601 for an unknown method, and -32602 for parameters the server cannot
+read. The stream resynchronises at the next header block, and the server keeps working.
+
+## Diagnostics
+
+A document is framed and checked the way `zero lint-offsets` and `zero verify-leaf` check it. A
+parse error, a ruler that disagrees with the bytes, and a branch comment that names another target
+are reported at their line, and each `; code:` span the verifier refuses is reported at the byte it
+refuses. A `; data:` section is not code, so its bytes are never read as instructions, and bytes
+there cannot take a diagnostic away from the code above them.
+
+## Hover
+
+A hover names the decoded instruction, its bytes, its offset, its length, and its line. It then
+adds two sections when the document supports them.
+
+The first is the verifier's abstract state before the instruction, from `verifyStructure`: the
+length bound, the registers holding a proven value, the callee-saved registers still holding their
+entry values, the frame below the entry `rsp` with its slots, the last comparison the flags hold,
+and any other region a pointer may name. A span the verifier refuses has no state, and the hover
+then reports the instruction alone. Nothing is guessed for bytes that were not proved.
+
+The second is a length change preview. A replacement of the same span with a different number of
+bytes moves every instruction after it, and a transfer whose ends fall on different sides of the
+span then needs different displacement bytes. The hover lists those fields for a replacement one
+byte shorter and one byte longer, with the bytes each needs:
+
+```text
+length change preview, proposals only:
+
+- 1 byte shorter, `jcc` at 0x5 becomes 0x5 with displacement `12` (was `13`), reaching 0x1a
+- 1 byte longer, `jcc` at 0x18 becomes 0x19 with displacement `ee` (was `ef`), reaching 0x9
+```
+
+Neither section is an edit. The bytes belong to the author.
+
+## Offset previews
+
+Select a run of whole instructions and ask for code actions. The server offers one action per
+length change it previews (`-4`, `-2`, `-1`, `1`, `2`, and `4` bytes on x86-64, or 4-byte aligned
+multiples on `linux-aarch64`), titled with the span's length and its new length. A change that would
+make the span shorter than zero bytes is left out, so a two-byte x86-64 selection offers five
+actions. An action carries a command and no edit, so choosing one changes no document.
+
+The command is `zero.offsetPreview`. Its argument is the span, in document byte offsets, and the
+change:
+
+| Field | Meaning |
+| --- | --- |
+| `uri` | The open document |
+| `at` | The byte offset the replacement starts at |
+| `old_length` | The number of bytes the replacement replaces |
+| `delta` | The length change to preview, in bytes. Optional |
+| `new_hex` | The replacement bytes themselves. Optional |
+
+With `delta`, the answer lists the displacement fields that change and the bytes each needs, the
+same table `zero offset propose` reports for that length change. With `new_hex`, the answer runs
+the command's own checks and adds `proposed_hex`, the whole code span with the replacement and the
+relocated fields applied, and `replacement_hex`. Every offset in the answer counts from the start
+of the document.
+
+The answer is one report:
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | Whether the preview was made |
+| `command` | `offsetPreview` |
+| `reads_only` | Always true. No byte was written |
+| `uri`, `at`, `old_length` | The span, in document byte offsets |
+| `new_length`, `delta` | The span's length after the change, and the change |
+| `relocated` | One entry per displacement that moves, in instruction order: `insn_offset` and `insn_offset_after`, `kind`, `offset`, the displacement's own offset after the change, `length`, `target`, the offset it must still reach, `old_disp` and `new_disp`, and `old_hex` and `new_hex`, the bytes before and after |
+| `replacement_hex` | The supplied replacement, or null |
+| `proposed_hex` | The whole code span with the replacement and the relocated fields applied, or null |
+| `code`, `message`, `offset` | The refusal, and null on success |
+
+A preview is refused where the command would refuse it: an offset that is not an instruction
+boundary, a span that runs past the code span it sits in, a transfer into the span the replacement
+replaces, a displacement that no longer fits, or a span that cannot shrink to the length asked for.
+The report then carries `ok` false, the `code`, and the `message`, and the `window/showMessage`
+notification carries the same refusal as one line.
+
+The displacement bytes a preview reports are the author's to supply. The server assembles nothing,
+rewrites nothing, and never widens an encoding.

@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/bump_perturb",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d98968f2230b6b39e643334799c237e8e7c440a83889ad48630c5f00887fd530",
+    "intent.md": "sha256:6a375d38ab665c3d72cbdafdc8dc0c3205d83cd364208158f4982be47e5531b3",
+    "tests/public.json": "sha256:bbb28a8d2af5ba0d9582148dc3acc07221ea2f573e714ec30fe2f61606ecf444",
+    "x86_64/code.hex": "sha256:2ad36a9f9cfddadaf7b5d10f8fed462e6cf380be6cb20121904195bfc9fab57f",
+    "x86_64/convention.md": "sha256:56dbeefc9803146a4c0350c6529c8c10fa51e9be4ffe2ac9c35666fbf8eab220",
+    "x86_64/proof-card.md": "sha256:005071a2e574a7e2899ddf8379f2e539d972b315862411ba0e1a6b6cc427ca61"
+  },
+  "bundle_digest": "sha256:f54a0accfbf866bc1b5291c79700948fb9711d53756ff81505700bfe511bd3ba"
+}

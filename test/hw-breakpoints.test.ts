@@ -433,7 +433,9 @@ test("the host passes each slot to the helper in the order it was named", () => 
 test("the helper arms the slots from DR0-DR3 and reads DR6 at every stop", () => {
   /* The registers are the only way a slot exists: no byte of the guest is rewritten. */
   const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
-  assert.equal(helper.includes("u_debugreg[6]"), true, "the helper reads DR6");
-  assert.equal(helper.includes("u_debugreg[7]"), true, "the helper programs DR7");
+  const archX64: string = readFileSync(join(ROOT, "native", "guest-arch-x64.h"), "utf8");
+  assert.equal(archX64.includes("u_debugreg[6]"), true, "the helper reads DR6");
+  assert.equal(archX64.includes("u_debugreg[7]"), true, "the helper programs DR7");
   assert.equal(helper.includes("PTRACE_POKETEXT"), false, "the helper never writes a guest byte");
+  assert.equal(archX64.includes("PTRACE_POKETEXT"), false, "the x64 arch header never writes a guest byte");
 });

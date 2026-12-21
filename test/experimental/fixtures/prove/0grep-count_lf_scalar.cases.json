@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "p_hex": "",
+        "len": 0
+      },
+      "expected": {
+        "count": 0
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "single_lf",
+      "inputs": {
+        "p_hex": "0a",
+        "len": 1
+      },
+      "expected": {
+        "count": 1
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "no_lf_15b",
+      "inputs": {
+        "p_hex": "6162636465666768696a6b6c6d6e6f",
+        "len": 15
+      },
+      "expected": {
+        "count": 0
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "mixed_17b",
+      "inputs": {
+        "p_hex": "610a620a0a6364656667680a696a6b0a0a",
+        "len": 17
+      },
+      "expected": {
+        "count": 6
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "all_lf_64b",
+      "inputs": {
+        "p_hex": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "len": 64
+      },
+      "expected": {
+        "count": 64
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
+import { AVX2_PROFILE, AVX512_PROFILE } from "../src/verify/isa-profile.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -98,6 +99,15 @@ test("a callee-saved register that is saved and restored verifies", () => {
   assert.equal(status, 0);
   assert.deepEqual(report.facts?.calleeSavedUsed, ["rbx"]);
   assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a leaf spills into the red zone and reloads what it stored", () => {
+  // push rbx; mov [rsp-8],rdi; mov rax,[rsp-8]; pop rbx; ret
+  const { status, report } = verify("53 48 89 7c 24 f8 48 8b 44 24 f8 5b c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.facts?.stackBytes, 8);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["rbx"]);
 });
 
 test("a 64-bit immediate leaf verifies", () => {
@@ -229,6 +239,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a compared operand changed between the compare and the branch", hex: "48 39 f2 48 c7 c2 0f 27 00 00 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 12 },
   { name: "a comparison after the input length was overwritten", hex: "48 c7 c6 64 00 00 00 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
   { name: "a stack write overlapping the return slot", hex: "48 89 44 24 fc c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a local stack frame in the leaf profile", hex: "48 83 ec 08 48 83 c4 08 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a stack pointer moved by a register", hex: "48 29 cc c3", code: "stack-imbalance", offset: 0 },
+  { name: "a store over a saved register", hex: "53 48 89 1c 24 5b c3", code: "illegal-memory-access", offset: 1 },
   { name: "a push of the stack pointer", hex: "54 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "an unsaved callee-saved register", hex: "48 c7 c3 01 00 00 00 53 5b c3", code: "stack-imbalance", offset: 9 },
   { name: "a step of two with a jne exit", hex: "31 d2 48 83 c2 02 48 39 f2 75 f7 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -1224,7 +1237,16 @@ const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
   { name: "vpcmpb", hex: "62 f3 7d 48 3f c9 04 c3", opClass: "evex_cmp", opName: "vpcmpb", dstReg: "k1", srcReg: "zmm0", srcReg2: "zmm1", opWidth: 64, srcWidth: 512, imm: 4, memBytes: null, locked: false },
   { name: "vpmovb2m", hex: "62 f2 7e 48 29 c8 c3", opClass: "evex_movmask", opName: "vpmovb2m", dstReg: "k1", srcReg: "zmm0", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: null, locked: false },
   { name: "kmovq k,k", hex: "c4 e1 f8 90 ca c3", opClass: "kmask", opName: "kmovq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "korq k,k,k", hex: "c4 e1 f4 45 ea c3", opClass: "kmask", opName: "korq", dstReg: "k5", srcReg: "k1", srcReg2: "k2", opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
   { name: "kortestq", hex: "c4 e1 f8 98 ca c3", opClass: "kmask", opName: "kortestq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "popcnt 64", hex: "f3 48 0f b8 f6 c3", opClass: "popcnt", opName: "popcnt", dstReg: "rsi", srcReg: "rsi", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "punpcklqdq", hex: "66 0f 6c c0 c3", opClass: "sse_shuffle", opName: "punpcklqdq", dstReg: "xmm0", srcReg: "xmm0", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpcmpeqb k,zmm,m512", hex: "62 f1 05 48 74 3f c3", opClass: "evex_cmp", opName: "vpcmpeqb", dstReg: "k7", srcReg: "zmm15", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
+  { name: "EVEX vpcmpeqb k{k},zmm,m512", hex: "62 f1 75 49 74 0e c3", opClass: "evex_cmp", opName: "vpcmpeqb", dstReg: "k1", srcReg: "zmm1", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
+  { name: "EVEX vpminub zmm,zmm,zmm", hex: "62 f1 75 48 da ca c3", opClass: "evex_arith", opName: "vpminub", dstReg: "zmm1", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpsrlw zmm,zmm,imm8", hex: "62 f1 7d 48 71 d0 04 c3", opClass: "evex_shift", opName: "vpsrlw", dstReg: "zmm0", srcReg: "zmm0", srcReg2: null, opWidth: 512, srcWidth: 512, imm: 4, memBytes: null, locked: false },
+  { name: "EVEX vpbroadcastb zmm16,xmm7", hex: "62 e2 7d 48 78 c7 c3", opClass: "evex_broadcast", opName: "vpbroadcastb", dstReg: "zmm16", srcReg: "xmm7", srcReg2: null, opWidth: 512, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpshufb zmm3,zmm16,zmm1", hex: "62 f2 7d 40 00 d9 c3", opClass: "evex_shuffle", opName: "vpshufb", dstReg: "zmm3", srcReg: "zmm16", srcReg2: "zmm1", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
 ];
 
 test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay refused by zerolang-leaf-v1", () => {
@@ -1271,14 +1293,42 @@ test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay 
   }
 });
 
-test("the batch-two vector forms refuse what the outside decoder refuses", () => {
-  // EVEX spends the X bit as the fifth bit of a register-form r/m operand, so this
-  // encoding names zmm17, which this decoder does not read.
-  const above = decodeLeaf(hexBytesOf("62 31 75 48 db c1"));
-  assert.equal(above.ok, false);
-  if (above.ok === false) {
-    assert.equal(above.code, "opcode-not-allowed");
-    assert.match(above.message, /above 15/);
+test("the batch-two vector forms decode high EVEX registers and refuse invalid forms", () => {
+  // EVEX spends the X bit as the fifth bit of a register-form r/m operand (zmm17).
+  const aboveBytes = hexBytesOf("62 31 75 48 db c1 c3");
+  const above = decodeLeaf(aboveBytes);
+  assert.equal(above.ok, true);
+  if (above.ok) {
+    assert.equal(above.insns[0]?.opName, "vpandd");
+    assert.equal(above.insns[0]?.dstReg, "zmm8");
+    assert.equal(above.insns[0]?.srcReg, "zmm1");
+    assert.equal(above.insns[0]?.srcReg2, "zmm17");
+    const cc = crossCheck(aboveBytes, above.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+  }
+
+  // EVEX vpsrlw must be classified as evex_shift so zerolang-avx2-v1 refuses it while zerolang-avx512-v1 accepts it.
+  const evexVpsrlw = hexBytesOf("62 f1 7d 48 71 d0 04 c3");
+  const avx2Res = verifyLeaf(evexVpsrlw, AVX2_PROFILE);
+  assert.equal(avx2Res.ok, false);
+  assert.equal(avx2Res.code, "opcode-not-allowed");
+  const avx512Res = verifyLeaf(evexVpsrlw, AVX512_PROFILE);
+  assert.equal(avx512Res.ok, true);
+
+  // EVEX zeroing mask (z=1) remains refused.
+  const zeroMask = decodeLeaf(hexBytesOf("62 f1 75 c9 74 0e"));
+  assert.equal(zeroMask.ok, false);
+  if (zeroMask.ok === false) {
+    assert.equal(zeroMask.code, "opcode-not-allowed");
+    assert.match(zeroMask.message, /zeroing mask/);
+  }
+
+  // korq requires register mask operands.
+  const memKorq = decodeLeaf(hexBytesOf("c4 e1 f4 45 00"));
+  assert.equal(memKorq.ok, false);
+  if (memKorq.ok === false) {
+    assert.equal(memKorq.code, "opcode-not-allowed");
+    assert.match(memKorq.message, /register mask operands/);
   }
 
   // vpmovb2m has no memory form.
@@ -1428,4 +1478,71 @@ test("verify-leaf needs an input and rejects both flags together", () => {
 
   const both = runCli(["verify-leaf", "--hex", "c3", "--file", "x"]);
   assert.equal(both.status, 2);
+});
+
+test("rejects an oscillating multi-back-edge loop whose counter alternates +1 and -1", () => {
+  // mov eax, 2; H: cmp rax, 2; ja dec_b; inc rax; cmp rax, 5; jb H; ret;
+  // dec_b: cmp rax, 2; jb done; dec rax; cmp rax, 5; jb H; done: ret
+  // Oscillates rax 2 -> 3 -> 2 -> 3 forever across the two back edges.
+  const oscillating =
+    "b8 02 00 00 00 48 83 f8 02 77 0a 48 ff c0 48 83 f8 05 72 f1 c3 48 83 f8 02 72 09 48 ff c8 48 83 f8 05 72 e1 c3";
+  const parsed = parseHexInput(oscillating);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const res = verifyLeaf(parsed.bytes);
+    assert.equal(res.ok, false, "oscillating multi-back-edge loop must be rejected");
+    assert.equal(res.code, "non-monotone-back-edge");
+  }
+});
+
+test("rejects byte-sized sign comparison (cmp al, 0; jns) from bounding a wider register", () => {
+  // cmp rsi, 200; jb done; xor eax, eax; cmp rsi, 200; je skip; mov eax, 256;
+  // skip: cmp al, 0; jns read; ret; read: mov al, [rdi+rax]; done: ret
+  // At skip, rax is [0, 256]; when rsi=201, rax=256 (al=0), cmp al, 0 sets SF=0, reading OOB [rdi+256].
+  const narrowSignOob =
+    "48 81 fe c8 00 00 00 72 18 31 c0 48 81 fe c8 00 00 00 74 05 b8 00 01 00 00 3c 00 79 01 c3 8a 04 07 c3";
+  const parsed = parseHexInput(narrowSignOob);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const res = verifyLeaf(parsed.bytes);
+    assert.equal(res.ok, false, "byte-sized jns must not bound full register rax");
+    assert.equal(res.code, "illegal-memory-access");
+  }
+});
+
+test("clc and stc are allowed in zerolang-func-v2 and above, refused in leaf-v1; cld and std stay refused everywhere", () => {
+  const profilesAboveLeaf = [
+    "zerolang-func-v2",
+    "zerolang-simd-v1",
+    "zerolang-module-v1",
+    "zerolang-avx2-v1",
+    "zerolang-avx512-v1",
+  ];
+
+  // Frozen zerolang-leaf-v1 refuses clc, stc, cld, and std
+  for (const hex of ["f8 c3", "f9 c3", "fc c3", "fd c3"]) {
+    const res = runCli(["verify-leaf", "--profile", "zerolang-leaf-v1", "--hex", hex]);
+    assert.equal(res.status, 1, `zerolang-leaf-v1 must refuse ${hex}`);
+    const report = JSON.parse(res.stdout) as VerifyReport;
+    assert.equal(report.ok, false);
+    assert.equal(report.code, "opcode-not-allowed");
+  }
+
+  // zerolang-func-v2 and above accept clc and stc, while cld and std remain refused
+  for (const profile of profilesAboveLeaf) {
+    for (const hex of ["f8 c3", "f9 c3"]) {
+      const res = runCli(["verify-leaf", "--profile", profile, "--hex", hex]);
+      assert.equal(res.status, 0, `${profile} should accept ${hex}: ${res.stdout}${res.stderr}`);
+      const report = JSON.parse(res.stdout) as VerifyReport;
+      assert.equal(report.ok, true);
+      assert.equal(report.code, "verified");
+    }
+    for (const hex of ["fc c3", "fd c3"]) {
+      const res = runCli(["verify-leaf", "--profile", profile, "--hex", hex]);
+      assert.equal(res.status, 1, `${profile} must refuse ${hex}`);
+      const report = JSON.parse(res.stdout) as VerifyReport;
+      assert.equal(report.ok, false);
+      assert.equal(report.code, "opcode-not-allowed");
+    }
+  }
 });

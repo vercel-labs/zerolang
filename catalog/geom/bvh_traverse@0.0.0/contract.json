@@ -1,0 +1,238 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "geom/bvh_traverse",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:d8ab1a3c5cc1e7a2d1d3838037b50f8bbd9b96bd6adba5d4dc8047bf3334f01f",
+  "code_bytes": 837,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "bvh_nodes",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 64
+          }
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "ray",
+        "kind": "struct_ptr",
+        "struct_type": "ray3_v1",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 48
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "rdx",
+        "name": "hit_out",
+        "kind": "struct_ptr",
+        "struct_type": "hit3_v1",
+        "access": "write",
+        "regions": [
+          "buf",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 32
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "rcx",
+        "name": "tris",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 48
+          }
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "r8",
+        "name": "stack_buf",
+        "kind": "ptr",
+        "access": "readwrite",
+        "regions": [
+          "buf",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 256
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "r9",
+        "name": "n_tris",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 65535
+      },
+      {
+        "reg": "xmm0",
+        "name": "tmax",
+        "kind": "f32",
+        "finite_only": false
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "hit",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "r9",
+      "r10",
+      "r11",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "xmm14",
+      "xmm15",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rcx",
+      "rdx",
+      "rsi",
+      "rdi",
+      "rbp",
+      "rsp",
+      "r8",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 48,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "rdx",
+        "rdi"
+      ],
+      [
+        "rdx",
+        "rsi"
+      ],
+      [
+        "rdx",
+        "rcx"
+      ],
+      [
+        "rdx",
+        "r8"
+      ],
+      [
+        "r8",
+        "rdi"
+      ],
+      [
+        "r8",
+        "rsi"
+      ],
+      [
+        "r8",
+        "rcx"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "nested_bounded_loop",
+    "max_iterations": {
+      "op": "mul",
+      "a": {
+        "op": "param",
+        "reg": "r9"
+      },
+      "b": {
+        "op": "const",
+        "value": 4
+      }
+    }
+  }
+}

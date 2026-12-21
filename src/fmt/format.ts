@@ -20,7 +20,8 @@
  *   agrees on one, and otherwise one space past the widest byte field in the file, so a
  *   file written in one column keeps it and a file with mixed spacing ends up in one
  *   column. The comment text itself is the author's and is carried over exactly,
- *   including a `; name:` label and a `; data:` or `; code:` marker.
+ *   including a `; name:` label and a `; data:` or `; code:` marker. A comment written
+ *   after `#` is carried over after `;`, because `;` is the one canonical marker.
  *
  * A `; data:` span is left untouched: a constant table is not instructions, and nothing
  * here reads it.
@@ -30,9 +31,11 @@
  * pass must leave the output alone. A failure is a refusal carrying the decoder's or the
  * gate's own code and message, and the caller writes nothing.
  */
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
-import { crossCheck } from "../verify/cross-check.ts";
-import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
+import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** A maximal run of consecutive code lines, decoded as one stream. */
@@ -94,10 +97,9 @@ function rulerOrigin(map: ByteSourceMap): number {
   return 0;
 }
 
-/** The annotation a line writes, without its `;`, or the empty string. */
+/** The annotation a line writes, without its comment character, or the empty string. */
 function annotationOf(record: SourceLine): string {
-  const semicolon = record.rawText.indexOf(";");
-  return semicolon < 0 ? "" : record.rawText.slice(semicolon + 1).trim();
+  return splitComment(record.rawText).comment;
 }
 
 /** Every maximal run of consecutive code lines, in source order. */
@@ -136,11 +138,11 @@ function lineOfOffset(span: CodeSpan, offset: number): number | null {
 }
 
 /** Decodes every code span with both decoders, refusing the first one that fails. */
-export function decodeSpans(map: ByteSourceMap): SpanDecode {
+export function decodeSpans(map: ByteSourceMap, arch: ArchDescriptor = DEFAULT_ARCH): SpanDecode {
   const spans: SpanInsns[] = [];
   for (const span of codeSpans(map)) {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
-    const decoded = decodeLeaf(bytes);
+    const decoded = decodeForArch(arch, bytes);
     if (decoded.ok === false) {
       return {
         ok: false,
@@ -149,7 +151,7 @@ export function decodeSpans(map: ByteSourceMap): SpanDecode {
         line: lineOfOffset(span, decoded.offset),
       };
     }
-    const checked = crossCheck(bytes, decoded.insns);
+    const checked = crossCheckForArch(arch, bytes, decoded.insns);
     if (checked.ok === false) {
       const first = checked.disagreements.length > 0 ? (checked.disagreements[0] as { offset: number }) : null;
       return {
@@ -163,6 +165,9 @@ export function decodeSpans(map: ByteSourceMap): SpanDecode {
   }
   return { ok: true, spans };
 }
+
+/** Maximum comment alignment column so one wide line or huge indent cannot inflate every other line. */
+const MAX_COMMENT_COLUMN = 96;
 
 /**
  * The canonical text of a parsed source. Pure: it reads the map and the decoded spans
@@ -192,9 +197,9 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
         if (width > widest) {
           widest = width;
         }
-        // The column the source already writes its `;` in, which every annotated line
-        // agrees on or none does.
-        const here = record.rawText.indexOf(";");
+        // The column the source already writes its comment character in, which every
+        // annotated line agrees on or none does.
+        const here = commentIndex(record.rawText);
         if (agreed === -1) {
           agreed = here;
         } else if (agreed !== here) {
@@ -204,8 +209,9 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
     }
   }
   // Characters before `;` on an annotated line: one space past the widest byte field,
-  // unless the source already agrees on a wider column, which it keeps.
-  const column = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  // unless the source already agrees on a wider column, capped at `MAX_COMMENT_COLUMN`.
+  const rawColumn = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const column = rawColumn > MAX_COMMENT_COLUMN ? MAX_COMMENT_COLUMN : rawColumn;
 
   const framed = new Map<number, SourceLine>();
   for (const record of map.lines) {
@@ -237,7 +243,8 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
       rendered.push(ruler + field);
       continue;
     }
-    const pad = column - (ruler.length + field.length);
+    const prefixLen = ruler.length + field.length;
+    const pad = column > prefixLen ? column - prefixLen : 1;
     rendered.push(ruler + field + " ".repeat(pad) + "; " + annotation);
   }
 
@@ -286,8 +293,12 @@ function firstDifference(left: string, right: string): number {
  * output alone. A source that fails any gate is refused with a code and the line the
  * problem is on, and the caller writes nothing.
  */
-export function formatSource(map: ByteSourceMap, source: string): FormatResult {
-  const decoded = decodeSpans(map);
+export function formatSource(
+  map: ByteSourceMap,
+  source: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): FormatResult {
+  const decoded = decodeSpans(map, arch);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
@@ -315,7 +326,7 @@ export function formatSource(map: ByteSourceMap, source: string): FormatResult {
     };
   }
 
-  const redecoded = decodeSpans(reparsed.map);
+  const redecoded = decodeSpans(reparsed.map, arch);
   const second = redecoded.ok ? render(redecoded.spans, reparsed.map).text : "";
   if (second !== text) {
     return {

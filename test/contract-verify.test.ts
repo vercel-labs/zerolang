@@ -10,14 +10,28 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../src/catalog/json.ts";
+import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
+import { parseJson, type JsonObject } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { sha256Buffer } from "../src/catalog/validate.ts";
+import { verifyContractBytes } from "../src/catalog/verify.ts";
+import { parseCallContext } from "../src/verify/calls.ts";
+import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
-import { ROOT } from "./harness.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { ROOT, readHexFile } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
+];
+
+const ALL_ARM64_GPRS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
 ];
 
 function bytesOf(hex: string): number[] {
@@ -28,6 +42,9 @@ type ContractOptions = {
   clobbers?: string[];
   preserves?: string[];
   stackBytes?: number;
+  stackAlign?: number;
+  target?: string;
+  isaProfile?: string;
   sideEffect?: string;
   termination?: { kind: string; max_iterations: unknown };
   rodata?: { sha256: string; bytes: number; align: number } | null;
@@ -56,14 +73,14 @@ function contractOf(
     clobbers: clobbers,
     preserves: options.preserves ?? preservesFor(clobbers.concat(["flags"])),
     stack_bytes: options.stackBytes ?? 0,
-    stack_align: 8,
+    stack_align: options.stackAlign ?? 8,
   };
   const raw = {
     schema: "zerolang-contract-v1",
     id: "test/routine",
     version: "0.0.0",
-    target: "linux-x86_64",
-    isa_profile: "zerolang-leaf-v1",
+    target: options.target ?? "linux-x86_64",
+    isa_profile: options.isaProfile ?? "zerolang-leaf-v1",
     verification_mode: "self_verified",
     code_sha256: "sha256:" + "0".repeat(64),
     code_bytes: 64,
@@ -224,6 +241,32 @@ test("a second length variable that is not proven equal refuses the access", () 
   assert.match(result.message, /not proven equal to the length variable/);
 });
 
+// A second region is measured by its own span driver. Relating it to the length variable
+// takes the driver's entry value, which a guard on the length variable bounds only while
+// the driver still holds what the caller passed.
+const DISTINCT_SPAN_REGIONS: unknown[] = [
+  ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+  ptrParam("rdx", "write", ["scratch"], spanParam("rcx")),
+  intParam("rsi", "profile.max_input_bytes"),
+  intParam("rcx", "profile.max_input_bytes"),
+];
+
+test("a copy of the length variable into an independent span driver does not bound its region", () => {
+  const contract = contractOf(DISTINCT_SPAN_REGIONS, []);
+  // mov rcx,rsi; cmp rsi,0x40; jb ret; mov al,[rdx+0x28]; ret
+  const result = run("48 89 f1 48 83 fe 40 72 03 8a 42 28 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /scratch is measured by rcx/);
+});
+
+test("an independently measured region verifies once its entry span is proven equal", () => {
+  const contract = contractOf(DISTINCT_SPAN_REGIONS, []);
+  // cmp rsi,rcx; jne ret; cmp rsi,0x40; jb ret; mov al,[rdx+0x28]; ret
+  const result = run("48 39 ce 75 09 48 83 fe 40 72 03 8a 42 28 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
 // Return values.
 test("a return inside its declared range verifies", () => {
   const contract = contractOf([], [
@@ -282,16 +325,37 @@ const RODATA = { sha256: "sha256:" + "1".repeat(64), bytes: 4, align: 1 };
 
 test("a RIP-relative load inside the pinned constant segment verifies", () => {
   const contract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: RODATA, sideEffect: "pure" });
-  // mov al,[rip+0]; ret
-  const result = run("8a 05 00 00 00 00 c3", contract);
+  // 7-byte code: mov al,[rip+1]; ret -> next_rip=6, target=7 == rodataBase (7), [7, 8) in [7, 11)
+  const result = run("8a 05 01 00 00 00 c3", contract);
   assert.equal(result.ok, true, result.message);
+  // Last byte of rodata: target=10, [10, 11) in [7, 11)
+  const lastByte = run("8a 05 04 00 00 00 c3", contract);
+  assert.equal(lastByte.ok, true, lastByte.message);
 });
 
-test("a RIP-relative load past the constant segment is refused", () => {
+test("a RIP-relative load targeting code before rodata or past rodata is refused", () => {
   const contract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: RODATA, sideEffect: "pure" });
-  const result = run("8a 05 08 00 00 00 c3", contract);
-  assert.equal(result.ok, false);
-  assert.equal(result.code, "illegal-memory-access");
+  // mov al,[rip+0]; ret -> next_rip=6, target=6 reads the ret byte before rodataBase (7)
+  const hitsCode = run("8a 05 00 00 00 00 c3", contract);
+  assert.equal(hitsCode.ok, false, "RIP-relative read into code bytes must be refused");
+  assert.equal(hitsCode.code, "illegal-memory-access");
+  assert.match(hitsCode.message, /before the pinned constant segment/);
+
+  // mov al,[rip+5]; ret -> next_rip=6, target=11 == rodataEnd (11), [11, 12) leaves rodata
+  const pastEnd = run("8a 05 05 00 00 00 c3", contract);
+  assert.equal(pastEnd.ok, false);
+  assert.equal(pastEnd.code, "illegal-memory-access");
+
+  // Aligned rodata (align=16): 7-byte code -> rodataBase=16, rodataEnd=20.
+  const alignedRodata = { sha256: "sha256:" + "1".repeat(64), bytes: 4, align: 16 };
+  const alignedContract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: alignedRodata, sideEffect: "pure" });
+  // target = 6 + 1 = 7 lands in alignment gap before 16 -> refused
+  const inGap = run("8a 05 01 00 00 00 c3", alignedContract);
+  assert.equal(inGap.ok, false);
+  assert.equal(inGap.code, "illegal-memory-access");
+  // target = 6 + 10 = 16 -> inside [16, 20) -> accepted
+  const alignedOk = run("8a 05 0a 00 00 00 c3", alignedContract);
+  assert.equal(alignedOk.ok, true, alignedOk.message);
 });
 
 test("a RIP-relative store into the constant segment is refused", () => {
@@ -356,29 +420,103 @@ test("a span with no bound in the tracked domain is refused", () => {
  * The catalog routines the contract engine proves today, and the reason it refuses each
  * of the rest. `zero catalog verify` is the acceptance gate for the catalog; this table is
  * the boundary between the two engines, so a change to either shows up here.
+ *
+ * A bundle longer than the profile's leaf maximum is refused for its size before anything
+ * is decoded or checked against the allowlist, so those rows read `capacity-overflow` even
+ * though the bundle's own profile proves the routine.
  */
 const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
   { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
-  { id: "core/parse_i64_dec", code: "return-value" },
+  { id: "core/memchr_sse2", code: "opcode-not-allowed" },
+  { id: "core/memcmp_sse2", code: "opcode-not-allowed" },
   { id: "core/sort_u64", code: "contract-unsupported" },
+  { id: "core/strnlen_sse2", code: "opcode-not-allowed" },
+  /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "geom/bvh_build_sah", code: "capacity-overflow" },
+  { id: "geom/bvh_traverse", code: "capacity-overflow" },
+  { id: "geom/grid_traverse", code: "capacity-overflow" },
+  { id: "geom/ray_aabb", code: "capacity-overflow" },
+  { id: "geom/ray_tri", code: "capacity-overflow" },
+  { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
+  /* The SIMD img bundles declare zerolang-simd-v1, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "img/aa_resolve", code: "capacity-overflow" },
+  { id: "img/denoise_atrous", code: "capacity-overflow" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
+  { id: "img/linear_to_srgb", code: "capacity-overflow" },
+  { id: "img/tonemap_aces", code: "opcode-not-allowed" },
+  { id: "img/tonemap_agx", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  // The math routines declare zerolang-simd-v1. The v1 leaf profile refuses the ones over
+  // its leaf maximum for their size, and the rest by instruction class. The SIMD profile
+  // proves them in catalog-3d-math.test.ts.
+  { id: "math/mat4_lookat", code: "capacity-overflow" },
+  { id: "math/mat4_mul", code: "opcode-not-allowed" },
+  { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
+  { id: "math/mat4_perspective", code: "opcode-not-allowed" },
+  { id: "math/onb_frisvad", code: "capacity-overflow" },
+  { id: "math/pow_f32", code: "capacity-overflow" },
+  { id: "math/sincos_f32", code: "capacity-overflow" },
+  { id: "math/vec3_cross", code: "opcode-not-allowed" },
+  { id: "math/vec3_dot", code: "opcode-not-allowed" },
+  { id: "math/vec3_norm", code: "opcode-not-allowed" },
+  { id: "math/vec3_reflect", code: "opcode-not-allowed" },
+  /* The rast bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "rast/clip_tri_frustum", code: "capacity-overflow" },
+  { id: "rast/tri_raster_z", code: "capacity-overflow" },
+  { id: "rast/zbuf_clear", code: "opcode-not-allowed" },
+  /* The rng bundles declare the SIMD profile. The v1 leaf profile refuses the vector
+   * opcodes of the ones within its size limit and, for the larger ones, the size itself.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "rng/pcg32", code: "opcode-not-allowed" },
+  { id: "rng/sample_disk", code: "capacity-overflow" },
+  { id: "rng/sample_hemi_cos", code: "capacity-overflow" },
+  { id: "rng/sobol_2d", code: "opcode-not-allowed" },
+  /* The shade bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "shade/brdf_ggx_eval", code: "capacity-overflow" },
+  { id: "shade/brdf_ggx_sample", code: "capacity-overflow" },
+  { id: "shade/brdf_lambert", code: "opcode-not-allowed" },
+  { id: "shade/bump_perturb", code: "opcode-not-allowed" },
+  { id: "shade/fresnel_schlick", code: "opcode-not-allowed" },
+  { id: "shade/mis_power", code: "opcode-not-allowed" },
+  { id: "shade/noise_grad_3d", code: "capacity-overflow" },
+  { id: "shade/sky_nishita", code: "capacity-overflow" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },
+  { id: "sys/futex_wait", code: "opcode-not-allowed" },
+  { id: "sys/futex_wake", code: "opcode-not-allowed" },
   { id: "sys/getcwd", code: "opcode-not-allowed" },
   { id: "sys/getdents64", code: "opcode-not-allowed" },
   { id: "sys/mmap", code: "opcode-not-allowed" },
+  { id: "sys/mmap_guarded", code: "opcode-not-allowed" },
+  { id: "sys/mprotect_guarded", code: "opcode-not-allowed" },
   { id: "sys/munmap", code: "opcode-not-allowed" },
   { id: "sys/newfstatat", code: "opcode-not-allowed" },
   { id: "sys/open", code: "opcode-not-allowed" },
   { id: "sys/openat", code: "opcode-not-allowed" },
   { id: "sys/read", code: "opcode-not-allowed" },
+  { id: "sys/seccomp_install", code: "opcode-not-allowed" },
+  { id: "sys/spawn_worker", code: "capacity-overflow" },
   { id: "sys/write", code: "opcode-not-allowed" },
   { id: "sys/write_all", code: "opcode-not-allowed" },
+  { id: "sys-arm64/close", code: "opcode-not-allowed" },
+  { id: "sys-arm64/exit", code: "opcode-not-allowed" },
+  { id: "sys-arm64/fstat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/getcwd", code: "opcode-not-allowed" },
+  { id: "sys-arm64/getdents64", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/munmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/newfstatat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/openat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/read", code: "opcode-not-allowed" },
+  { id: "sys-arm64/write", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -416,12 +554,20 @@ test("the contract engine proves every catalog routine the boundary table accept
     if (validated.ok === false) {
       throw new Error(bundle.id + " contract rejected");
     }
-    const bin = readFileSync(join(bundle.dir, "x86_64.bin"));
+    const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
+    const bin = readHexFile(join(bundle.dir, arch.codeHexFile));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);
     }
-    const result = verifyLeaf(bytes, LEAF_PROFILE, null, validated.value);
+    const profile = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
+    const result = verifyLeaf(bytes, profile, null, validated.value);
+    if (bytes.length > profile.maxLeafBytes) {
+      // Stated once per oversized bundle: the size limit is refused before decoding, so no
+      // instruction is reported and the row below has to read `capacity-overflow`.
+      assert.equal(result.code, "capacity-overflow", bundle.id + ": " + result.message);
+      assert.equal(result.instructions.length, 0, bundle.id + " must be refused before decoding");
+    }
     let refusal: { id: string; code: string } | null = null;
     for (const entry of CATALOG_REFUSALS) {
       if (entry.id === bundle.id) {
@@ -435,4 +581,700 @@ test("the contract engine proves every catalog routine the boundary table accept
       assert.equal(result.code, refusal.code, bundle.id + ": " + result.message);
     }
   }
+});
+
+test("contract register checks catch registers and flags clobbered by resolved callees", () => {
+  const retSpec = [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 1 }];
+  const calleeContract = contractOf([], retSpec, { clobbers: ["rax", "r10", "flags"], sideEffect: "pure" });
+  const callerContract = contractOf([], retSpec, { clobbers: ["rax", "flags"], sideEffect: "pure" });
+  const rawCtx = parseJson(JSON.stringify({
+    caller_range_id: "caller",
+    caller_va: 0x1000,
+    targets: [{ range_id: "callee", entry_va: 0x1100, contract: calleeContract }],
+  }));
+  assert.equal(rawCtx.ok, true);
+  const callCtx = parseCallContext((rawCtx as { ok: true; value: JsonObject }).value, null);
+  assert.equal(callCtx.ok, true);
+  const bytes = parseHexInput("e8 fb 00 00 00 c3");
+  assert.equal(bytes.ok, true);
+  if (bytes.ok && callCtx.ok) {
+    const res = verifyLeaf(bytes.bytes, LEAF_PROFILE, callCtx.context, callerContract);
+    assert.equal(res.ok, false, "callee clobber of caller-preserved r10 must be refused");
+    assert.equal(res.code, "preserved-register");
+
+    // Positive pair: when caller declares r10 in clobbers, the call verifies.
+    const callerOk = contractOf([], retSpec, { clobbers: ["rax", "r10", "flags"], sideEffect: "pure" });
+    const okRes = verifyLeaf(bytes.bytes, LEAF_PROFILE, callCtx.context, callerOk);
+    assert.equal(okRes.ok, true, okRes.code + ": " + okRes.message);
+  }
+});
+
+test("nullable pointer params require a null check and reject pointer arithmetic before check", () => {
+  const nullableContract = contractOf(
+    [
+      {
+        reg: "rdi",
+        name: "p",
+        kind: "ptr",
+        access: "read",
+        regions: ["buf"],
+        span_bytes: { op: "const", value: 16 },
+        align: 1,
+        nullable: true,
+      },
+    ],
+    [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 255 }],
+    { clobbers: ["rax", "rdi", "flags"], sideEffect: "pure" },
+  );
+
+  // Unchecked dereference: xor eax, eax; mov al, [rdi]; ret -> MUST fail!
+  const unchecked = run("31 c0 8a 07 c3", nullableContract);
+  assert.equal(unchecked.ok, false, "unchecked dereference of nullable param must be refused");
+  assert.equal(unchecked.code, "illegal-memory-access");
+
+  // Pointer arithmetic on nullable param before null check:
+  // xor eax, eax; add rdi, 1; test rdi, rdi; jz +2; mov al, [rdi]; ret
+  const addThenCheck = run("31 c0 48 83 c7 01 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(addThenCheck.ok, false, "add rdi, 1 on nullable ptr must drop provenance");
+  assert.equal(addThenCheck.code, "illegal-memory-access");
+
+  // lea rdi, [rdi+1] on nullable param before null check:
+  const leaThenCheck = run("31 c0 48 8d 7f 01 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(leaThenCheck.ok, false, "lea [rdi+1] on nullable ptr must drop provenance");
+  assert.equal(leaThenCheck.code, "illegal-memory-access");
+
+  // Positive pair: null check first, then dereference -> passes!
+  const checked = run("31 c0 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(checked.ok, true, checked.code + ": " + checked.message);
+});
+
+test("widenState preserves pointer nullability when incoming back edge may be null", () => {
+  const mkState = (nullable: boolean): FlowState => {
+    const regs: RegVal[] = [];
+    for (let i = 0; i < 16; i++) regs.push(topVal());
+    regs[regIndex("rdi")] = ptrVal(0, 0, null, "buf", nullable);
+    return { regs, lenLo: 16, lenHi: 16, lengthRegion: "buf", regions: [], frame: emptyFrame(), flags: null, written: noWritten(16) };
+  };
+  const widened = widenState(mkState(false), mkState(true));
+  assert.notEqual(widened, null);
+  const val = (widened as FlowState).regs[regIndex("rdi")] as RegVal;
+  assert.equal(isPtr(val), true);
+  if (isPtr(val)) {
+    assert.equal(val.nullable, true, "widening non-null header with nullable back edge must stay nullable");
+  }
+});
+
+/**
+ * A pointer return names a region, and a region can hold two parameters with different
+ * permissions under one label. The summary must be resolved through the arguments the
+ * call actually passes: a pointer a helper returns must not become the writable
+ * parameter just because that parameter shares the label.
+ */
+test("a pointer return keeps the permission of the argument it may have come from", () => {
+  // The caller declares rdi writable and rsi read-only in one region, "scratch".
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "read", ["scratch"], spanConst(8)),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  // The callee takes both, in the same region, and returns a pointer into it.
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "read", ["scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "scratch", span_bytes: spanConst(1), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const table = {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+  };
+  const tableJson = parseJson(JSON.stringify(table));
+  if (tableJson.ok === false) {
+    assert.fail("call table is not JSON: " + tableJson.message);
+  }
+
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) {
+    assert.fail("call table rejected: " + parsed.message);
+  }
+
+  // call helper (5B, next 0x1005 -> 0x1100); mov byte [rax], 0 (3B); ret
+  const storeThroughReturn = bytesOf("e8 fb 00 00 00 c6 00 00 c3");
+  const bad = verifyLeaf(storeThroughReturn, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "a store through a possibly read-only return must be refused");
+  assert.equal(bad.code, "illegal-memory-access", bad.message);
+
+  // call helper; movzx eax, byte [rax] (3B); ret — a read stays admissible.
+  const readThroughReturn = bytesOf("e8 fb 00 00 00 0f b6 00 c3");
+  const ok = verifyLeaf(readThroughReturn, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(ok.ok, true, ok.code + ": " + ok.message);
+});
+
+test("a later guard on one candidate base cannot widen reads past another candidate base", () => {
+  // rdi points into read-only dynamic "buf" (0..4096, length rsi) and rdx points into
+  // fixed 8-byte "scratch". The helper admits both into "buf" and returns a pointer in "buf".
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", 4096),
+      ptrParam("rdx", "write", ["scratch"], spanConst(8)),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", 4096),
+      ptrParam("rdx", "read", ["buf", "scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "buf", span_bytes: spanConst(1), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const tableJson = parseJson(
+    JSON.stringify({
+      caller_range_id: "range_main",
+      caller_va: 0x1000,
+      targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+    }),
+  );
+  if (tableJson.ok === false) assert.fail(tableJson.message);
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) assert.fail(parsed.message);
+
+  // call helper; cmp rsi, 64; jb +4; movzx eax, byte [rax + 8]; ret
+  // Guarding rsi >= 64 grows buf's proven length, not scratch's 8-byte allocation.
+  const readPastSmall = bytesOf("e8 fb 00 00 00 48 83 fe 40 72 04 0f b6 40 08 c3");
+  const bad = verifyLeaf(readPastSmall, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "reading past the smaller candidate allocation must be refused");
+  assert.equal(bad.code, "illegal-memory-access", bad.message);
+
+  // call helper; cmp rsi, 8; jb +3; movzx eax, byte [rax]; ret — 1 byte inside both stays allowed.
+  const readWithinBoth = bytesOf("e8 fb 00 00 00 48 83 fe 08 72 03 0f b6 00 c3");
+  const good = verifyLeaf(readWithinBoth, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(good.ok, true, good.code + ": " + good.message);
+});
+
+test("an ambiguous multi-base pointer return cannot satisfy a ptr_alias postcondition", () => {
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "write", ["scratch"], spanConst(16)),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "write", ["scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "scratch", span_bytes: spanConst(8), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const tableJson = parseJson(
+    JSON.stringify({
+      caller_range_id: "range_main",
+      caller_va: 0x1000,
+      targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+    }),
+  );
+  if (tableJson.ok === false) assert.fail(tableJson.message);
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) assert.fail(parsed.message);
+
+  // call helper; ret — helper may return rsi rather than rdi, so ptr_alias(rdi) must be refused.
+  const bad = verifyLeaf(bytesOf("e8 fb 00 00 00 c3"), LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "ambiguous pointer return must not satisfy ptr_alias");
+  assert.equal(bad.code, "return-value", bad.message);
+});
+
+test("unknown 64-bit return value fails bounded integer return contracts", () => {
+  // mov rax, [rdi]; ret -> rax holds an unknown 64-bit value (top / other)
+  const load64 = bytesOf("48 8b 07 c3");
+  const digest = sha256Buffer(Buffer.from(load64));
+
+  const boundedTracked = contractOf(
+    [ptrParam("rdi", "read", ["buf"], spanConst(8))],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  boundedTracked.code_bytes = load64.length;
+  boundedTracked.code_sha256 = digest;
+
+  const leafRes = verifyLeaf(load64, LEAF_PROFILE, null, boundedTracked);
+  assert.equal(leafRes.ok, false, "verifyLeaf must reject unknown 64-bit value for profile.max_tracked return");
+  assert.equal(leafRes.code, "return-value", leafRes.message);
+
+  const catRes = verifyContractBytes(boundedTracked, load64);
+  assert.equal(catRes.ok, false, "verifyContractBytes must reject unknown 64-bit value for profile.max_tracked return");
+  assert.equal(catRes.code, "return-value", catRes.message);
+
+  // Full unsigned 64-bit return with no max_param still accepts an unknown 64-bit result.
+  const fullU64 = contractOf(
+    [ptrParam("rdi", "read", ["buf"], spanConst(8))],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  fullU64.code_bytes = load64.length;
+  fullU64.code_sha256 = digest;
+  assert.equal(verifyLeaf(load64, LEAF_PROFILE, null, fullU64).ok, true);
+  assert.equal(verifyContractBytes(fullU64, load64).ok, true);
+
+  // Narrowing via 32-bit load (mov eax, [rdi]; ret) proves 0..0xffffffff and satisfies profile.max_tracked.
+  const load32 = bytesOf("8b 07 c3");
+  boundedTracked.code_bytes = load32.length;
+  boundedTracked.code_sha256 = sha256Buffer(Buffer.from(load32));
+  assert.equal(verifyLeaf(load32, LEAF_PROFILE, null, boundedTracked).ok, true);
+  assert.equal(verifyContractBytes(boundedTracked, load32).ok, true);
+});
+
+test("contract entry keeps full-width 64-bit integer params unbounded instead of narrowing to 32-bit", () => {
+  const fullParamContract = contractOf(
+    [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+
+  // Returning rdi directly (mov rax, rdi; ret) must fail bounded 32-bit return check.
+  const passThrough = verifyLeaf(bytesOf("48 89 f8 c3"), LEAF_PROFILE, null, fullParamContract);
+  assert.equal(passThrough.ok, false, "full-width u64 param must not satisfy profile.max_tracked return");
+  assert.equal(passThrough.code, "return-value", passThrough.message);
+
+  // Explicit 32-bit truncation (mov eax, edi; ret) narrows the result and verifies.
+  const truncated = verifyLeaf(bytesOf("89 f8 c3"), LEAF_PROFILE, null, fullParamContract);
+  assert.equal(truncated.ok, true, truncated.code + ": " + truncated.message);
+
+  // Literal 64-bit max above MAX_TRACKED is also kept unbounded.
+  const literalWide = contractOf(
+    [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 5000000000 }],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const literalBad = verifyLeaf(bytesOf("48 89 f8 c3"), LEAF_PROFILE, null, literalWide);
+  assert.equal(literalBad.ok, false, "literal > MAX_TRACKED param must not be narrowed to 32-bit");
+  assert.equal(literalBad.code, "return-value", literalBad.message);
+});
+
+test("shared region labels do not transfer one pointer parameter's proven span to another", () => {
+  const contract = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanConst(16)),
+      ptrParam("rsi", "read", ["buf"], spanParam("rdx")),
+      intParam("rdx", "profile.max_input_bytes"),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+
+  // Reading [rsi+15] without checking rdx >= 16 must fail even though rdi has a 16-byte span in "buf".
+  const unguarded = verifyLeaf(bytesOf("8a 46 0f c3"), LEAF_PROFILE, null, contract);
+  assert.equal(unguarded.ok, false, "rsi must not inherit rdi's 16-byte span");
+  assert.equal(unguarded.code, "illegal-memory-access", unguarded.message);
+
+  // Reading [rdi+15] is still valid because rdi itself has a 16-byte span.
+  const ownSpan = verifyLeaf(bytesOf("8a 47 0f c3"), LEAF_PROFILE, null, contract);
+  assert.equal(ownSpan.ok, true, ownSpan.code + ": " + ownSpan.message);
+
+  // Guarding rdx >= 16 before reading [rsi+15] verifies.
+  // cmp rdx, 16; jb ret; mov al, [rsi+15]; ret
+  const guarded = verifyLeaf(bytesOf("48 83 fa 10 72 03 8a 46 0f c3"), LEAF_PROFILE, null, contract);
+  assert.equal(guarded.ok, true, guarded.code + ": " + guarded.message);
+
+  // A pinned rodata segment must not transfer its length to a pointer parameter in "rodata".
+  const rodataContract = contractOf(
+    [
+      ptrParam("rdi", "read", ["rodata"], spanParam("rsi")),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure", rodata: { sha256: "sha256:" + "1".repeat(64), bytes: 32, align: 1 } },
+  );
+  const rodataLeak = verifyLeaf(bytesOf("8a 47 0f c3"), LEAF_PROFILE, null, rodataContract);
+  assert.equal(rodataLeak.ok, false, "rodata pointer param must not inherit contract.rodata.bytes");
+  assert.equal(rodataLeak.code, "illegal-memory-access", rodataLeak.message);
+});
+
+test("pointer-return checks refuse readable spans that are not proven", () => {
+  const dynBytes = bytesOf("48 89 f8 c3"); // mov rax, rdi; ret
+  const unprovenConst = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanConst(16), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  unprovenConst.code_bytes = dynBytes.length;
+  unprovenConst.code_sha256 = sha256Buffer(Buffer.from(dynBytes));
+
+  assert.equal(verifyLeaf(dynBytes, LEAF_PROFILE, null, unprovenConst).code, "return-range-violation");
+  assert.equal(verifyContractBytes(unprovenConst, dynBytes).code, "return-range-violation");
+
+  // Guarding rsi >= 16 proves the 16-byte span (cmp rsi, 16; jb null; mov rax, rdi; ret; null: xor eax, eax; ret).
+  const guardedBytes = bytesOf("48 83 fe 10 72 04 48 89 f8 c3 31 c0 c3");
+  const guardedNullable = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanConst(16), nullable: true }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  guardedNullable.code_bytes = guardedBytes.length;
+  guardedNullable.code_sha256 = sha256Buffer(Buffer.from(guardedBytes));
+  assert.equal(verifyLeaf(guardedBytes, LEAF_PROFILE, null, guardedNullable).ok, true);
+  assert.equal(verifyContractBytes(guardedNullable, guardedBytes).ok, true);
+
+  // Returning rdi + 8 from a 16-byte fixed buffer cannot certify a 16-byte readable span.
+  const shiftedBytes = bytesOf("48 8d 47 08 c3"); // lea rax, [rdi+8]; ret
+  const fixedShort = contractOf(
+    [ptrParam("rdi", "read", ["buf"], spanConst(16))],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanConst(16), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  fixedShort.code_bytes = shiftedBytes.length;
+  fixedShort.code_sha256 = sha256Buffer(Buffer.from(shiftedBytes));
+  assert.equal(verifyLeaf(shiftedBytes, LEAF_PROFILE, null, fixedShort).code, "return-range-violation");
+  assert.equal(verifyContractBytes(fixedShort, shiftedBytes).code, "return-range-violation");
+
+  // Returning an 8-byte fixed buffer cannot certify a dynamic param-driven span.
+  const unprovenParam = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanConst(8)),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanParam("rsi"), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  unprovenParam.code_bytes = dynBytes.length;
+  unprovenParam.code_sha256 = sha256Buffer(Buffer.from(dynBytes));
+  assert.equal(verifyLeaf(dynBytes, LEAF_PROFILE, null, unprovenParam).code, "return-range-violation");
+  assert.equal(verifyContractBytes(unprovenParam, dynBytes).code, "return-range-violation");
+});
+
+test("a pointer return carries the upper bound its span driver has already passed", () => {
+  const contract = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanParam("rsi"), nullable: false }],
+    { clobbers: ["rax", "rsi", "flags"], sideEffect: "pure" },
+  );
+  // mov rax,rdi; cmp rsi,0x40; jbe ret; ret
+  // The taken path proves the span its return declares is at most 64 bytes long, which is
+  // also the path's bound on the region, so the two line up instead of the entry maximum
+  // being measured against the narrowed region.
+  const guarded = bytesOf("48 89 f8 48 83 fe 40 76 01 c3 c3");
+  const guardedResult = verifyLeaf(guarded, LEAF_PROFILE, null, contract);
+  assert.equal(guardedResult.ok, true, guardedResult.code + ": " + guardedResult.message);
+
+  // Without the guard the return would promise 4096 bytes inside a region that may hold none.
+  const unguarded = verifyLeaf(bytesOf("48 89 f8 48 83 fe 40 72 00 c3"), LEAF_PROFILE, null, contract);
+  assert.equal(unguarded.ok, true, "a span that fits the whole region stays provable: " + unguarded.message);
+
+  // mov rax,rdi; cmp rsi,0x40; ja ret; xor rsi,rsi; ret
+  // A driver the routine has written on that path no longer stands for the value the
+  // caller passed, so its declared range, not the narrowed one, measures the return span.
+  const clobbered = verifyLeaf(bytesOf("48 89 f8 48 83 fe 40 77 04 48 31 f6 c3 c3"), LEAF_PROFILE, null, contract);
+  assert.equal(clobbered.ok, false);
+  assert.equal(clobbered.code, "return-range-violation");
+});
+
+test("alias-return checks compare against parameter entry values rather than mutated exit values", () => {
+  const aliasContract = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanConst(16)),
+      ptrParam("rsi", "read", ["buf"], spanConst(16)),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+    { clobbers: ["rax", "rdi", "flags"], sideEffect: "pure" },
+  );
+
+  // add rdi, 8; mov rax, rdi; ret -> both rdi and rax hold rdi+8, must NOT satisfy ptr_alias(entry rdi).
+  const shifted = verifyLeaf(bytesOf("48 83 c7 08 48 89 f8 c3"), LEAF_PROFILE, null, aliasContract);
+  assert.equal(shifted.ok, false, "mutated rdi+8 must not satisfy ptr_alias");
+  assert.equal(shifted.code, "return-value", shifted.message);
+
+  // mov rdi, rsi; mov rax, rsi; ret -> rdi overwritten with rsi, must NOT satisfy ptr_alias(entry rdi).
+  const overwritten = verifyLeaf(bytesOf("48 89 f7 48 89 f0 c3"), LEAF_PROFILE, null, aliasContract);
+  assert.equal(overwritten.ok, false, "overwriting rdi with rsi must not satisfy ptr_alias");
+  assert.equal(overwritten.code, "return-value", overwritten.message);
+
+  // mov rax, rdi; add rdi, 8; ret -> rax still holds entry rdi at offset 0, so ptr_alias passes.
+  const preservedInRax = verifyLeaf(bytesOf("48 89 f8 48 83 c7 08 c3"), LEAF_PROFILE, null, aliasContract);
+  assert.equal(preservedInRax.ok, true, preservedInRax.code + ": " + preservedInRax.message);
+});
+
+test("integer-return verification enforces max_param postconditions", () => {
+  const mkMaxParamContract = (bytes: number[]): RoutineContract => {
+    const c = contractOf(
+      [
+        ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+        intParam("rsi", "profile.max_input_bytes"),
+      ],
+      [{ reg: "rax", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes", max_param: "rsi" }],
+      { clobbers: ["rax", "flags"], sideEffect: "pure" },
+    );
+    c.code_bytes = bytes.length;
+    c.code_sha256 = sha256Buffer(Buffer.from(bytes));
+    return c;
+  };
+
+  // mov eax, 100; ret -> violates max_param: rsi when rsi < 100.
+  const unguarded = bytesOf("b8 64 00 00 00 c3");
+  const badC = mkMaxParamContract(unguarded);
+  assert.equal(verifyLeaf(unguarded, LEAF_PROFILE, null, badC).code, "return-range-violation");
+  assert.equal(verifyContractBytes(badC, unguarded).code, "return-range-violation");
+
+  // mov rax, rsi; ret -> rax == rsi <= rsi, satisfies max_param.
+  const eqParam = bytesOf("48 89 f0 c3");
+  const eqC = mkMaxParamContract(eqParam);
+  assert.equal(verifyLeaf(eqParam, LEAF_PROFILE, null, eqC).ok, true);
+  assert.equal(verifyContractBytes(eqC, eqParam).ok, true);
+
+  // xor eax, eax; ret -> 0 <= rsi (min 0), satisfies max_param.
+  const zeroBytes = bytesOf("31 c0 c3");
+  const zeroC = mkMaxParamContract(zeroBytes);
+  assert.equal(verifyLeaf(zeroBytes, LEAF_PROFILE, null, zeroC).ok, true);
+  assert.equal(verifyContractBytes(zeroC, zeroBytes).ok, true);
+});
+
+test("multi-source pointer returns use the weakest guaranteed alignment instead of the smallest allocation", () => {
+  const ptrWithAlign = (reg: string, bytes: number, align: number): unknown => ({
+    reg,
+    name: "p_" + reg,
+    kind: "ptr",
+    access: "read",
+    regions: ["buf"],
+    span_bytes: spanConst(bytes),
+    align,
+    nullable: false,
+  });
+
+  // Caller passes an 8B 16-byte-aligned buffer and a 64B 16-byte-aligned buffer.
+  // Helper returns an 8B span into "buf": on the 64B allocation it can return rsi+1 (align 1).
+  const caller = contractOf(
+    [ptrWithAlign("rdi", 8, 16), ptrWithAlign("rsi", 64, 16)],
+    [],
+    { clobbers: ["rax", "rdi", "flags"], sideEffect: "pure" },
+  );
+  const helper = contractOf(
+    [ptrWithAlign("rdi", 8, 1), ptrWithAlign("rsi", 8, 1)],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanConst(8), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const alignedUse16 = contractOf(
+    [ptrWithAlign("rdi", 8, 16)],
+    [],
+    { clobbers: ["flags"], sideEffect: "pure" },
+  );
+  const alignedUse1 = contractOf(
+    [ptrWithAlign("rdi", 8, 1)],
+    [],
+    { clobbers: ["flags"], sideEffect: "pure" },
+  );
+
+  const mkCtx = (consumer: RoutineContract) => {
+    const raw = parseJson(
+      JSON.stringify({
+        caller_range_id: "range_main",
+        caller_va: 0x1000,
+        targets: [
+          { range_id: "cat_helper", entry_va: 0x1100, contract: helper },
+          { range_id: "cat_use", entry_va: 0x1200, contract: consumer },
+        ],
+      }),
+    );
+    if (raw.ok === false) assert.fail(raw.message);
+    const parsed = parseCallContext(raw.value, null);
+    if (parsed.ok === false) assert.fail(parsed.message);
+    return parsed.context;
+  };
+
+  // call helper; mov rdi, rax; call consumer; ret
+  const code = bytesOf("e8 fb 00 00 00 48 89 c7 e8 f3 01 00 00 c3");
+  const bad = verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse16), caller);
+  assert.equal(bad.ok, false, "multi-source pointer into 64B allocation must not claim 16-byte alignment");
+  assert.equal(bad.code, "contract-precondition-failed", bad.message);
+
+  // Passing the same returned pointer to an align=1 consumer still verifies.
+  const ok1 = verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse1), caller);
+  assert.equal(ok1.ok, true, ok1.code + ": " + ok1.message);
+
+  // When both allocations match span_bytes (8B) with align 16 and align 8, weakest alignment is 8.
+  const exactCaller = contractOf(
+    [ptrWithAlign("rdi", 8, 16), ptrWithAlign("rsi", 8, 8)],
+    [],
+    { clobbers: ["rax", "rdi", "flags"], sideEffect: "pure" },
+  );
+  const alignedUse8 = contractOf(
+    [ptrWithAlign("rdi", 8, 8)],
+    [],
+    { clobbers: ["flags"], sideEffect: "pure" },
+  );
+  assert.equal(verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse8), exactCaller).ok, true);
+  assert.equal(verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse16), exactCaller).code, "contract-precondition-failed");
+});
+
+/* ---- AArch64: the same two engines, judged by AArch64 rules ---- */
+
+function arm64PreservesExcept(clobbers: readonly string[]): string[] {
+  return ALL_ARM64_GPRS.concat(["flags"]).filter((reg) => clobbers.indexOf(reg) < 0);
+}
+
+/** An AArch64 contract whose `x0` is an 8-byte writable buffer. */
+function arm64Contract(code: readonly number[], clobbers: string[], nullable: boolean): RoutineContract {
+  const contract = contractOf(
+    [
+      ptrParam("x0", "write", ["scratch"], spanConst(8), nullable),
+      intParam("x1", "profile.max_tracked"),
+      intParam("x3", "profile.max_tracked"),
+    ],
+    [],
+    {
+      clobbers: clobbers,
+      preserves: arm64PreservesExcept(clobbers),
+      stackAlign: 16,
+      target: "linux-aarch64",
+      isaProfile: "zerolang-leaf-arm64-v1",
+    },
+  );
+  contract.code_bytes = code.length;
+  contract.code_sha256 = sha256Buffer(Buffer.from(code));
+  return contract;
+}
+
+test("AArch64 self-subtraction zeroes a register only when both sources name it", () => {
+  // sub x3, x3, x1; strb w4, [x0, x3]; ret - the store is indexed by x3 - x1, which is no
+  // bound at all. The catalog engine must not read the subtraction as the x86-64
+  // `sub eax, eax` zeroing idiom, and the leaf engine must agree with it.
+  const unresolved = bytesOf("63 00 01 cb 04 68 23 38 c0 03 5f d6");
+  const unresolvedContract = arm64Contract(unresolved, ["x3"], false);
+  const catalog = verifyContractBytes(unresolvedContract, unresolved);
+  assert.equal(catalog.ok, false, "an index the routine never proves must be refused");
+  assert.equal(catalog.code, "illegal-memory-access", catalog.message);
+  const leaf = verifyLeaf(unresolved, LEAF_ARM64_PROFILE, null, unresolvedContract);
+  assert.equal(leaf.ok, false, "the leaf engine must refuse the same access");
+  assert.equal(leaf.code, "illegal-memory-access", leaf.message);
+
+  // sub x3, x1, x1; strb w4, [x0, x3]; ret - both sources are the same register, so the
+  // index is proven zero and the access stays inside the 8-byte span.
+  const zeroed = bytesOf("23 00 01 cb 04 68 23 38 c0 03 5f d6");
+  const zeroedContract = arm64Contract(zeroed, ["x3"], false);
+  const catalogOk = verifyContractBytes(zeroedContract, zeroed);
+  assert.equal(catalogOk.ok, true, catalogOk.code + ": " + catalogOk.message);
+  const leafOk = verifyLeaf(zeroed, LEAF_ARM64_PROFILE, null, zeroedContract);
+  assert.equal(leafOk.ok, true, leafOk.code + ": " + leafOk.message);
+});
+
+test("AArch64 cbz refines only a 64-bit register, never a w spelling", () => {
+  // cbz x0, done; strb w4, [x0]; done: ret - the 64-bit test proves the parameter is not
+  // the null pointer on the path that stores.
+  const wide = bytesOf("40 00 00 b4 04 00 00 39 c0 03 5f d6");
+  const wideContract = arm64Contract(wide, ["flags"], true);
+  const wideLeaf = verifyLeaf(wide, LEAF_ARM64_PROFILE, null, wideContract);
+  assert.equal(wideLeaf.ok, true, wideLeaf.code + ": " + wideLeaf.message);
+  const wideCatalog = verifyContractBytes(wideContract, wide);
+  assert.equal(wideCatalog.ok, true, wideCatalog.code + ": " + wideCatalog.message);
+
+  // cbz w0, done; strb w4, [x0]; done: ret - a test of the low 32 bits says nothing about
+  // the 64-bit value, so the store may be a store through the null pointer.
+  const narrow = bytesOf("40 00 00 34 04 00 00 39 c0 03 5f d6");
+  const narrowContract = arm64Contract(narrow, ["flags"], true);
+  const narrowLeaf = verifyLeaf(narrow, LEAF_ARM64_PROFILE, null, narrowContract);
+  assert.equal(narrowLeaf.ok, false, "a w-register test must not prove the pointer non-null");
+  assert.equal(narrowLeaf.code, "illegal-memory-access", narrowLeaf.message);
+  const narrowCatalog = verifyContractBytes(narrowContract, narrow);
+  assert.equal(narrowCatalog.ok, false, "the catalog engine must refuse the same store");
+  assert.equal(narrowCatalog.code, "illegal-memory-access", narrowCatalog.message);
+});
+
+/** An AArch64 contract whose `x0` is a writable `span`-byte buffer and `x3` is a small index. */
+function arm64IndexContract(code: readonly number[], span: number, max: number): RoutineContract {
+  const contract = contractOf(
+    [
+      ptrParam("x0", "write", ["scratch"], spanConst(span)),
+      intParam("x3", max),
+    ],
+    [],
+    {
+      clobbers: ["x3"],
+      preserves: arm64PreservesExcept(["x3"]),
+      stackAlign: 16,
+      target: "linux-aarch64",
+      isaProfile: "zerolang-leaf-arm64-v1",
+    },
+  );
+  contract.code_bytes = code.length;
+  contract.code_sha256 = sha256Buffer(Buffer.from(code));
+  return contract;
+}
+
+test("AArch64 eon of a register with itself sets every bit instead of clearing it", () => {
+  // eon x3, x3, x3; strb w4, [x0, x3]; ret - EON is the exclusive-or with the complement of
+  // the second source, so both sources naming one register leaves x3 all ones and the store
+  // lands far outside the 8-byte span. Reading EON as the XOR zeroing idiom certifies it.
+  const eon = bytesOf("63 00 23 ca 04 68 23 38 c0 03 5f d6");
+  const eonContract = arm64Contract(eon, ["x3"], false);
+  const eonCatalog = verifyContractBytes(eonContract, eon);
+  assert.equal(eonCatalog.ok, false, "EON of a register with itself is not zero");
+  assert.equal(eonCatalog.code, "illegal-memory-access", eonCatalog.message);
+
+  // orn x3, x3, x3 is the same mistake one instruction over: x OR NOT(x) is all ones.
+  const orn = bytesOf("63 00 23 aa 04 68 23 38 c0 03 5f d6");
+  const ornCatalog = verifyContractBytes(arm64Contract(orn, ["x3"], false), orn);
+  assert.equal(ornCatalog.ok, false, "ORN of a register with itself is not zero");
+  assert.equal(ornCatalog.code, "illegal-memory-access", ornCatalog.message);
+
+  // The 32-bit spelling sets every bit of a 32-bit register, which is no better an index.
+  const eon32 = bytesOf("63 00 23 4a 04 68 23 38 c0 03 5f d6");
+  const eon32Catalog = verifyContractBytes(arm64Contract(eon32, ["x3"], false), eon32);
+  assert.equal(eon32Catalog.ok, false, "EON of a w register with itself is not zero");
+  assert.equal(eon32Catalog.code, "illegal-memory-access", eon32Catalog.message);
+
+  // eor x3, x3, x3 really does clear the register, so the same store stays inside the span.
+  const eor = bytesOf("63 00 03 ca 04 68 23 38 c0 03 5f d6");
+  const eorContract = arm64Contract(eor, ["x3"], false);
+  const eorCatalog = verifyContractBytes(eorContract, eor);
+  assert.equal(eorCatalog.ok, true, eorCatalog.code + ": " + eorCatalog.message);
+  const eorLeaf = verifyLeaf(eor, LEAF_ARM64_PROFILE, null, eorContract);
+  assert.equal(eorLeaf.ok, true, eorLeaf.code + ": " + eorLeaf.message);
+});
+
+test("AArch64 operand modifiers are applied to the bound of the second source", () => {
+  // add x3, x3, x3, lsl #1; strb w4, [x0, x3]; ret - the addend is x3 shifted left one,
+  // so the index reaches 6 for an x3 up to 2, and a 5-byte span cannot hold it. Ignoring
+  // the shift certifies 4 and accepts a store the hardware puts one past the span.
+  const shifted = bytesOf("63 04 03 8b 04 68 23 38 c0 03 5f d6");
+  const tight = verifyContractBytes(arm64IndexContract(shifted, 5, 2), shifted);
+  assert.equal(tight.ok, false, "the shifted addend must widen the index bound");
+  assert.equal(tight.code, "illegal-memory-access", tight.message);
+
+  // The same routine with a span that does hold index 6 stays accepted.
+  const roomy = verifyContractBytes(arm64IndexContract(shifted, 7, 2), shifted);
+  assert.equal(roomy.ok, true, roomy.code + ": " + roomy.message);
+
+  // sub x3, x3, x3, lsl #1 is x3 - 2*x3, not the zero the same-source shortcut proves, so
+  // the store has no proven index at all.
+  const negated = bytesOf("63 04 03 cb 04 68 23 38 c0 03 5f d6");
+  const negatedCatalog = verifyContractBytes(arm64Contract(negated, ["x3"], false), negated);
+  assert.equal(negatedCatalog.ok, false, "a shifted subtrahend breaks the same-source zero");
+  assert.equal(negatedCatalog.code, "illegal-memory-access", negatedCatalog.message);
+
+  // The unshifted forms keep their old verdicts: x3 + x3 fits a 5-byte span, and the
+  // 4-byte span next to it does not.
+  const doubled = bytesOf("63 00 03 8b 04 68 23 38 c0 03 5f d6");
+  const doubledOk = verifyContractBytes(arm64IndexContract(doubled, 5, 2), doubled);
+  assert.equal(doubledOk.ok, true, doubledOk.code + ": " + doubledOk.message);
+  const doubledTight = verifyContractBytes(arm64IndexContract(doubled, 4, 2), doubled);
+  assert.equal(doubledTight.ok, false, "index 4 needs five bytes of span");
+  assert.equal(doubledTight.code, "illegal-memory-access", doubledTight.message);
 });

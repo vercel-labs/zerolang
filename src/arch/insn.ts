@@ -1,0 +1,119 @@
+/**
+ * Shared decoded-instruction types used across decoders, the verifier, the formatter, the
+ * linter, the offset proposer, and the LSP.
+ *
+ * This module carries types only and has no runtime dependency on any architecture decoder.
+ */
+
+export type RegisterWidth = 8 | 16 | 32 | 64;
+export type VectorWidth = 128 | 256 | 512;
+export type OperandWidth = RegisterWidth | VectorWidth;
+
+export type MemAccess = {
+  kind: "read" | "write" | "readwrite";
+  base: string | null;
+  index: string | null;
+  scale: number;
+  disp: number;
+  width: number;
+  ripRelative: boolean;
+  /** True when a 32-bit index register is sign-extended (AArch64 SXTW). */
+  indexSigned32?: boolean;
+};
+
+export type WritebackMode = "none" | "pre" | "post";
+
+export type BranchKind = "jmp" | "jcc" | "ret" | "call";
+
+export type SubRegKind = "full64" | "low32" | "low16" | "low8" | "high8";
+
+export type FlagEffect = "none" | "cmp" | "test" | "zero_only" | "clobber";
+
+export type Arm64ShiftKind = "lsl" | "lsr" | "asr" | "ror";
+export type Arm64ExtendKind = "uxtb" | "uxth" | "uxtw" | "uxtx" | "sxtb" | "sxth" | "sxtw" | "sxtx";
+
+/**
+ * The modifier an AArch64 three-address instruction applies to its second source register
+ * (`Rm`): a shifted-register shift, or an extended-register extension and its left shift.
+ * It is decoded structurally, so an abstract evaluator can apply the same operation to a
+ * value bound instead of treating `Rm` as the register's raw contents.
+ */
+export type Arm64OperandModifier =
+  | { kind: "shift"; shift: Arm64ShiftKind; amount: number }
+  | { kind: "extend"; extend: Arm64ExtendKind; amount: number };
+
+export type DecodedInsn = {
+  offset: number;
+  length: number;
+  bytesHex: string;
+  opClass: string;
+  opName: string;
+  opWidth: OperandWidth;
+  srcWidth: OperandWidth;
+  dstSubReg: SubRegKind | null;
+  srcSubReg: SubRegKind | null;
+  flagEffect: FlagEffect;
+  immediateU32: number | null;
+  condition: string | null;
+  dstReg: string | null;
+  srcReg: string | null;
+  /** The second source of a three-operand vector form, or null. */
+  srcReg2: string | null;
+  /** The third source (accumulator) of a four-operand AArch64 form such as `madd`, when present. */
+  srcReg3?: string | null;
+  readsRegs: string[];
+  writesRegs: string[];
+  branchTarget: number | null;
+  branchKind: BranchKind | null;
+  memAccess: MemAccess[];
+  immediate: number | null;
+  stackDelta: number;
+  terminates: boolean;
+  conditional: boolean;
+  /** The instruction carries a lock prefix. */
+  lockPrefix: boolean;
+  /** True when a source register carries a non-identity shift or extend modifier. */
+  operandModifier: boolean;
+  /**
+   * The modifier on the second source register (`Rm`) when the instruction has one and
+   * the decoder can name it, else null. Absent for architectures with no such operand.
+   */
+  src2Modifier?: Arm64OperandModifier | null;
+  /** Addressing writeback mode for pre-index or post-index load/store instructions. */
+  writeback: WritebackMode;
+  /** Bitfield LSB position for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldLsb?: number;
+  /** Bitfield width in bits for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldWidth?: number;
+  /** True when an x86-64 instruction carries a 0x67 32-bit address-size override prefix. */
+  addr32?: boolean;
+};
+
+export type DecodeFailure = {
+  ok: false;
+  code: string;
+  offset: number;
+  bytesHex: string;
+  message: string;
+};
+
+export type DecodeSuccess = { ok: true; insns: DecodedInsn[] };
+
+export type DecodeResult = DecodeSuccess | DecodeFailure;
+
+export type OracleInsn = {
+  offset: number;
+  length: number;
+  bytesHex: string;
+  mnemonic: string;
+  operands: string;
+};
+
+export type OracleDecodeFailure = {
+  ok: false;
+  offset: number;
+  bytesHex: string;
+  message: string;
+};
+
+export type OracleDecodeResult = { ok: true; insns: OracleInsn[] } | OracleDecodeFailure;

@@ -45,6 +45,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      - name: Check experimental isolation
+        run: pnpm run check:experimental
+
       - name: Build zero with scriptc --strict
         run: pnpm run build
 
@@ -95,3 +98,122 @@ jobs:
 
       - name: Fuzz the decoder against Zydis
         run: pnpm run crosscheck:fuzz
+
+  wasm-crosscheck:
+    name: Verify (wasm-tools 1.264.0 decode check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned wasm-tools 1.264.0 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz" -o /tmp/wasm-tools.tar.gz
+          echo "cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1  /tmp/wasm-tools.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-tools.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/wasm-tools-1.264.0-x86_64-linux/wasm-tools /usr/local/bin/wasm-tools
+          wasm-tools --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Cross-check wasm32 decoders against wasm-tools 1.264.0
+        run: pnpm run test:wasm-crosscheck
+
+      - name: Cross-check the wasm32 corpus against wasm-tools 1.264.0
+        run: pnpm run crosscheck:wasm-corpus
+
+  wasm-lockstep:
+    name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version
+          ld.lld --version
+
+      - name: Install Wasmtime 51.0.1
+        run: |
+          curl -fsSL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz \
+            | sudo tar -xJ -C /usr/local/bin --strip-components=1 wasmtime-v51.0.1-x86_64-linux/wasmtime
+          wasmtime --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore scriptc helper permissions
+        run: node scripts/fix-scriptc-modes.mjs
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lockstep Wasm interpreter against Wasmtime 51.0.1 and V8
+        run: pnpm run lockstep:wasm
+
+  prove:
+    name: Verify (Z3 5.4.1 live proofs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld unzip
+          clang --version
+          ld.lld --version
+
+      - name: Install pinned Z3 5.4.1 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip" -o /tmp/z3.zip
+          echo "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85  /tmp/z3.zip" | sha256sum -c -
+          unzip -q /tmp/z3.zip -d /tmp/z3
+          sudo install -m 0755 /tmp/z3/z3-5.4.1-x64-glibc-2.39/bin/z3 /usr/local/bin/z3
+          z3 --version | grep -q "Z3 version 5.4.1"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore scriptc helper permissions
+        run: node scripts/fix-scriptc-modes.mjs
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build zero with scriptc --strict
+        run: pnpm run build
+
+      - name: Run live Z3 proofs on Node and scriptc --strict (fails if Z3 missing)
+        run: pnpm run test:prove

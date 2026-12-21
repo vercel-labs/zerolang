@@ -1,0 +1,895 @@
+/**
+ * Unified safe-by-default whole-project verification (`zero verify --project <dir>`).
+ *
+ * Composes five fail-closed checks into one verdict:
+ *   1. Whole-image ELF64 verification (`verifyElf`) when `app` is an ELF64 executable,
+ *      including W^X, NX stack, trap padding, guard gaps, CET notes, and derived syscalls.
+ *   2. Per-range static verification (`verifyLeaf` for native targets, `verifyWasmModuleLeaf`
+ *      for `wasm32`) with receipt-backed incremental skipping of unchanged ranges when the
+ *      evaluator's authenticated receipt covers them (unless `--full` is set).
+ *   3. Catalog placement static verification and pin check (`resolveBundle` + `placedRangeProblem`).
+ *   4. Exception ledger and inline `@unsafe` source audit (`auditProject`). A range failure
+ *      is waived only when an approved, non-stale exception matches `(range_id, offset, kind)`
+ *      and the failure code is overridable.
+ *   5. Optional read-only source lint (`lintSource`) when `--source <hex>` is supplied.
+ */
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import {
+  auditProject,
+  coveringExceptionForFailure,
+  readProjectExceptions,
+  verifyRangeWithWaivers,
+  waiverWindowsByRange,
+  type AuditReport,
+  type RangeFailureFact,
+  type WaivedViolation,
+} from "../audit/audit.ts";
+import {
+  parseExceptionsJson,
+  type ExceptionsLedger,
+} from "../audit/exceptions.ts";
+import {
+  envelopeEntryPlacementProblem,
+  placedRangeProblem,
+  resolveBundle,
+  type CatalogBundle,
+} from "../catalog/place.ts";
+import { lintSource, type LintFinding } from "../lint/lint.ts";
+import {
+  loadProject,
+  profileForAbi,
+  usedBytes,
+  type Project,
+} from "../project/project.ts";
+import { readEvaluatorKey } from "../receipt/key.ts";
+import { checkReceipt, digestBytes, type RangeRecord } from "../receipt/receipt.ts";
+import { currentDigest, loadRevision } from "../store/store.ts";
+import type { CallTarget } from "./calls.ts";
+import {
+  hasElfMagic,
+  inspectImageEnvelope,
+  verifyElf,
+  type AuthoredRange,
+  type CatalogRange,
+  type ElfCetPolicy,
+  type ElfLayout,
+  type ElfVerifyResult,
+} from "./elf.ts";
+import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
+import { parseHexWithMap } from "./source-map.ts";
+import { deriveAllowedSyscalls } from "./syscalls.ts";
+import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
+import {
+  type WasmLeafVerifyResult,
+  type WasmMemorySubRegion,
+  verifyWasmModuleLeaf,
+} from "../wasm/verify-leaf.ts";
+
+export type ProjectVerifyOptions = {
+  projectDir: string;
+  verifierVersion: string;
+  layout?: ElfLayout;
+  maxBssBytes?: number;
+  requireGuardGaps?: boolean;
+  cet?: ElfCetPolicy;
+  btiPac?: ElfCetPolicy;
+  indirectTargets?: readonly number[];
+  /** Optional wasm32 linear-memory sub-regions (must not conflict with project.json memory_subregions). */
+  memorySubRegions?: readonly WasmMemorySubRegion[];
+  /** Force full re-verification of every range even when an authenticated receipt matches. */
+  full?: boolean;
+  sourceText?: string | null;
+  sourceName?: string | null;
+  sourceRangeId?: string | null;
+};
+
+export type RangeVerifySummary = {
+  range_id: string;
+  kind: "authored" | "catalog";
+  ok: boolean;
+  code: string;
+  message: string;
+  cached: boolean;
+  waived_by: string | null;
+  /** Every exception that waived a violation in this range, in the order they were found. */
+  waivers?: string[];
+  bytes: number;
+  offset: number | null;
+};
+
+export type ProjectLintSummary = {
+  checked: boolean;
+  ok: boolean;
+  problems: LintFinding[];
+};
+
+export type ProjectVerifyReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  project: string;
+  target: string;
+  abi: string;
+  elf: ElfVerifyResult | null;
+  derived_syscalls: string[];
+  ranges: RangeVerifySummary[];
+  cached_ranges: number;
+  verified_ranges: number;
+  audit: AuditReport | null;
+  lint: ProjectLintSummary;
+};
+
+function sameEdges(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether the current revision's authenticated receipt allows skipping unchanged
+ * ranges whose live bytes, placement offsets, capacity, used length, and allowed edges
+ * match the recorded receipt verbatim, and whose catalog placements are unchanged.
+ */
+function authenticatedRangeRecords(
+  project: Project,
+  verifierVersion: string,
+  exceptionsText: string | null,
+  full: boolean,
+): Map<string, RangeRecord> {
+  const cached = new Map<string, RangeRecord>();
+  if (full) return cached;
+  const key = readEvaluatorKey();
+  if (key === null) return cached;
+  const current = currentDigest(project.dir);
+  if (current === null) return cached;
+  const rev = loadRevision(project.dir, current);
+  if (rev.ok === false) return cached;
+  const receipt = rev.sealed.receipt;
+  if (
+    receipt.verifier.version !== verifierVersion ||
+    receipt.target !== project.file.target ||
+    receipt.abi !== project.file.abi
+  ) {
+    return cached;
+  }
+  const checked = checkReceipt(
+    rev.sealed,
+    { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exceptionsText },
+    key,
+  );
+  if (checked.ok === false) return cached;
+
+  // Never trust any cached range if any placed catalog bundle changed, moved, or was added/removed.
+  const receiptCatalogById = new Map<string, RangeRecord>();
+  for (let i = 0; i < receipt.ranges.length; i++) {
+    const rr = receipt.ranges[i]!;
+    if (rr.bundle !== undefined) {
+      receiptCatalogById.set(rr.range_id, rr);
+    }
+  }
+  let projectCatalogCount = 0;
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    const range = project.file.ranges[i]!;
+    if (range.catalog !== undefined) {
+      projectCatalogCount += 1;
+      const rr = receiptCatalogById.get(range.range_id);
+      if (
+        rr === undefined ||
+        rr.bundle === undefined ||
+        rr.bundle.digest !== range.catalog.bundle_digest ||
+        rr.file_offset !== range.file_offset ||
+        rr.capacity !== range.capacity ||
+        rr.used_length !== range.used_length
+      ) {
+        return new Map<string, RangeRecord>();
+      }
+    }
+  }
+  if (projectCatalogCount !== receiptCatalogById.size) {
+    return new Map<string, RangeRecord>();
+  }
+
+  for (let i = 0; i < receipt.ranges.length; i++) {
+    const rr = receipt.ranges[i]!;
+    cached.set(rr.range_id, rr);
+  }
+  return cached;
+}
+
+export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyReport {
+  const loaded = loadProject(options.projectDir);
+  if (loaded.ok === false) {
+    return {
+      ok: false,
+      code: loaded.code,
+      message: loaded.message,
+      project: options.projectDir,
+      target: "",
+      abi: "",
+      elf: null,
+      derived_syscalls: [],
+      ranges: [],
+      cached_ranges: 0,
+      verified_ranges: 0,
+      audit: null,
+      lint: { checked: false, ok: true, problems: [] },
+    };
+  }
+  const project = loaded.project;
+
+  // Read and validate exceptions.json (if present) up front, failing closed immediately on
+  // symlink/oversized/malformed ledgers before any caching or verification runs.
+  const exFile = readProjectExceptions(project.dir);
+  if (exFile.kind === "error") {
+    return {
+      ok: false,
+      code: exFile.code,
+      message: exFile.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: null,
+      derived_syscalls: [],
+      ranges: [],
+      cached_ranges: 0,
+      verified_ranges: 0,
+      audit: null,
+      lint: { checked: false, ok: true, problems: [] },
+    };
+  }
+  let ledger: ExceptionsLedger | null = null;
+  let exceptionsText: string | null = null;
+  if (exFile.kind === "present") {
+    exceptionsText = exFile.text;
+    const parsed = parseExceptionsJson(exFile.text);
+    if (parsed.ok === false) {
+      return {
+        ok: false,
+        code: parsed.code,
+        message: parsed.message,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    ledger = parsed.ledger;
+  }
+
+  const rangesWithExceptions = new Set<string>();
+  if (ledger !== null) {
+    for (let i = 0; i < ledger.exceptions.length; i++) {
+      rangesWithExceptions.add(ledger.exceptions[i]!.range_id);
+    }
+  }
+
+  const cachedRecords = authenticatedRangeRecords(
+    project,
+    options.verifierVersion,
+    exceptionsText,
+    options.full === true,
+  );
+
+  // Resolve and statically verify every placed catalog bundle once up front, checking its
+  // pin and bytes against the live image so neither `verifyElf`, range verification, nor
+  // call-target resolution ever trusts an unverified or tampered placement.
+  type CatalogRangeOutcome =
+    | { ok: true; bundle: CatalogBundle }
+    | { ok: false; code: string; message: string; offset: number | null };
+  const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
+  const verifiedCatalogRanges: CatalogRange[] = [];
+  const verifiedTargets: CallTarget[] = [];
+  let firstCatalogError: { code: string; message: string } | null = null;
+  if (!isWasmTarget(project.file.target)) {
+    const layout = options.layout ?? "envelope";
+    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const projectProf = profileForAbi(project.file.abi, arch);
+    const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app) : null;
+    const envelopeFileOffset =
+      inspectedEnv !== null && inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const range = project.file.ranges[i]!;
+      if (range.catalog === undefined) {
+        continue;
+      }
+      const resolved = resolveBundle(range.catalog);
+      if (resolved.ok === false) {
+        const outcome: CatalogRangeOutcome = {
+          ok: false,
+          code: resolved.code,
+          message: resolved.message,
+          offset: resolved.offset ?? null,
+        };
+        catalogOutcomes.set(range.range_id, outcome);
+        if (firstCatalogError === null) {
+          firstCatalogError = { code: resolved.code, message: resolved.message };
+        }
+        continue;
+      }
+      const problem =
+        placedRangeProblem(project.app, range, resolved) ??
+        (projectProf !== null
+          ? envelopeEntryPlacementProblem(envelopeFileOffset, range, resolved, projectProf)
+          : null);
+      if (problem !== null) {
+        const outcome: CatalogRangeOutcome = {
+          ok: false,
+          code: problem.code,
+          message: problem.message,
+          offset: problem.offset ?? null,
+        };
+        catalogOutcomes.set(range.range_id, outcome);
+        if (firstCatalogError === null) {
+          firstCatalogError = { code: problem.code, message: problem.message };
+        }
+        continue;
+      }
+      catalogOutcomes.set(range.range_id, { ok: true, bundle: resolved });
+      verifiedCatalogRanges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+        verification_mode: resolved.contract.verification_mode,
+        side_effect_class: resolved.contract.memory.side_effect_class,
+      });
+      const allowedOffsets: number[] = [];
+      for (let j = 0; j < resolved.contract.allowed_entry_offsets.length; j++) {
+        allowedOffsets.push(resolved.contract.allowed_entry_offsets[j]!);
+      }
+      verifiedTargets.push({
+        rangeId: range.range_id,
+        entryVa: range.file_offset,
+        allowedOffsets,
+        contract: resolved.contract,
+        callees: [],
+      });
+    }
+  }
+
+  let elfResult: ElfVerifyResult | null = null;
+  let derivedSyscalls: string[] = [];
+  if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
+    const authored: AuthoredRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      authored.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        capacity: r.capacity,
+        used_length: r.used_length,
+        allowed_edges: r.allowed_edges,
+      });
+    }
+    if (firstCatalogError !== null) {
+      return {
+        ok: false,
+        code: firstCatalogError.code,
+        message: firstCatalogError.message,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    elfResult = verifyElf(project.app, {
+      ranges: authored,
+      catalog: verifiedCatalogRanges,
+      layout: options.layout ?? "envelope",
+      arch,
+      maxBssBytes: options.maxBssBytes,
+      requireGuardGaps: options.requireGuardGaps,
+      cet: options.cet ?? "optional",
+      btiPac: options.btiPac ?? "optional",
+      indirectTargets: options.indirectTargets,
+    });
+    if (elfResult.ok) {
+      derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
+    }
+  }
+
+  const rangeSummaries: RangeVerifySummary[] = [];
+  const failureFacts: RangeFailureFact[] = [];
+  /** Violations an exception waived, so audit judges each exception against what it covered. */
+  const waivedFacts: RangeFailureFact[] = [];
+  /** Waiver spans by range, built once so no range's verification walks the whole ledger. */
+  const waiverWindows = waiverWindowsByRange(ledger);
+  let cachedCount = 0;
+  let verifiedCount = 0;
+  /** The wasm module's own verdict, which is independent of how many ranges a project declares. */
+  let wasmFailure: WasmLeafVerifyResult | null = null;
+
+  if (isWasmTarget(project.file.target)) {
+    const checked = validateWasmTargetAndAbi(project.file.target, project.file.abi);
+    if (checked.ok === false) {
+      return {
+        ok: false,
+        code: checked.code,
+        message: checked.message,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    const projectSubs = project.file.memory_subregions;
+    const cliSubs = options.memorySubRegions;
+    if (
+      projectSubs !== undefined &&
+      projectSubs.length > 0 &&
+      cliSubs !== undefined &&
+      cliSubs.length > 0
+    ) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message:
+          "project.json already pins memory_subregions; refusing conflicting CLI --memory-subregions override",
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    const effectiveSubRegions =
+      projectSubs !== undefined && projectSubs.length > 0 ? projectSubs : cliSubs;
+    const wasmWaiversByRange = new Map<string, string[]>();
+    const wasmWaiverChecker =
+      ledger === null
+        ? null
+        : (site: {
+            funcIndex: number;
+            offset: number;
+            code: string;
+            message: string;
+            bytesHex: string | null;
+          }): string | null => {
+            for (let ri = 0; ri < project.file.ranges.length; ri++) {
+              const r = project.file.ranges[ri]!;
+              if (site.offset < r.file_offset || site.offset >= r.file_offset + r.used_length) {
+                continue;
+              }
+              const relOffset = site.offset - r.file_offset;
+              const fact: RangeFailureFact = {
+                range_id: r.range_id,
+                ok: false,
+                code: site.code,
+                offset: relOffset,
+                message: site.message,
+                bytesHex: site.bytesHex,
+              };
+              const waiver = coveringExceptionForFailure(ledger, fact);
+              if (waiver !== null) {
+                waivedFacts.push(fact);
+                const list = wasmWaiversByRange.get(r.range_id);
+                if (list === undefined) {
+                  wasmWaiversByRange.set(r.range_id, [waiver.id]);
+                } else if (list.indexOf(waiver.id) < 0) {
+                  list.push(waiver.id);
+                }
+                return waiver.id;
+              }
+            }
+            return null;
+          };
+    const wasmRes = verifyWasmModuleLeaf(project.app, {
+      profile: checked.profile,
+      waiverChecker: wasmWaiverChecker,
+      memorySubRegions: effectiveSubRegions,
+    });
+    if (wasmRes.ok === false) {
+      wasmFailure = wasmRes;
+    }
+    verifiedCount = project.file.ranges.length;
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      const rangeWaivers = wasmWaiversByRange.get(r.range_id) ?? [];
+      const failureInRange =
+        wasmRes.ok === false &&
+        wasmRes.offset !== null &&
+        wasmRes.offset >= r.file_offset &&
+        wasmRes.offset < r.file_offset + r.used_length;
+      const relFailOffset =
+        failureInRange && wasmRes.offset !== null ? wasmRes.offset - r.file_offset : wasmRes.offset;
+      const rangeOk = wasmRes.ok;
+      const fact: RangeFailureFact = {
+        range_id: r.range_id,
+        ok: rangeOk,
+        code: wasmRes.code,
+        offset: relFailOffset,
+        message: wasmRes.message,
+        bytesHex: wasmRes.bytesHex,
+      };
+      failureFacts.push(fact);
+      rangeSummaries.push({
+        range_id: r.range_id,
+        kind: "authored",
+        ok: rangeOk,
+        code: rangeOk ? (rangeWaivers.length === 0 ? "verified" : "waived") : wasmRes.code,
+        message: wasmRes.message,
+        cached: false,
+        waived_by: !rangeOk || rangeWaivers.length === 0 ? null : (rangeWaivers[0] as string),
+        waivers: rangeWaivers.length === 0 ? undefined : rangeWaivers,
+        bytes: r.used_length,
+        offset: relFailOffset,
+      });
+    }
+  } else {
+    if (options.memorySubRegions !== undefined && options.memorySubRegions.length > 0) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: "memory_subregions is only supported on wasm32 targets",
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: elfResult,
+        derived_syscalls: derivedSyscalls,
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const profile = profileForAbi(project.file.abi, arch);
+    if (profile === null) {
+      return {
+        ok: false,
+        code: "abi-unsupported",
+        message: "no verifier profile for abi " + project.file.abi,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: elfResult,
+        derived_syscalls: derivedSyscalls,
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+
+    let cachedRoRegions: RoDataRegion[] | null = null;
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const range = project.file.ranges[i]!;
+      if (range.catalog !== undefined) {
+        const outcome = catalogOutcomes.get(range.range_id);
+        if (outcome === undefined || outcome.ok === false) {
+          rangeSummaries.push({
+            range_id: range.range_id,
+            kind: "catalog",
+            ok: false,
+            code: outcome === undefined ? "bundle-unknown" : outcome.code,
+            message: outcome === undefined ? "catalog placement was not resolved" : outcome.message,
+            cached: false,
+            waived_by: null,
+            bytes: range.used_length,
+            offset: outcome === undefined ? null : outcome.offset,
+          });
+          verifiedCount += 1;
+          continue;
+        }
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "catalog",
+          ok: true,
+          code: "verified",
+          message: "catalog placement verified",
+          cached: false,
+          waived_by: null,
+          bytes: range.used_length,
+          offset: null,
+        });
+        verifiedCount += 1;
+        continue;
+      }
+
+      // `usedBytes` stops at the end of the image, so a range that declares more bytes than
+      // the image holds would verify a shorter leaf than the project declares. Refuse it
+      // before either the receipt cache or fresh verification sees a truncated leaf.
+      const declaredEnd = range.file_offset + range.used_length;
+      if (declaredEnd > project.app.length) {
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "authored",
+          ok: false,
+          code: "image-truncated",
+          message:
+            "declares " + String(range.used_length) + " bytes at offset " +
+            String(range.file_offset) + ", ending at " + String(declaredEnd) +
+            ", past the image's " + String(project.app.length) + " bytes",
+          cached: false,
+          waived_by: null,
+          bytes: project.app.length > range.file_offset ? project.app.length - range.file_offset : 0,
+          offset: null,
+        });
+        verifiedCount += 1;
+        continue;
+      }
+
+      const bytes = usedBytes(project.app, range);
+      const cachedRec = cachedRecords.get(range.range_id);
+      const canUseCache =
+        cachedRec !== undefined &&
+        !rangesWithExceptions.has(range.range_id) &&
+        cachedRec.file_offset === range.file_offset &&
+        cachedRec.capacity === range.capacity &&
+        cachedRec.used_length === range.used_length &&
+        sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
+        digestBytes(bytes) === cachedRec.digest;
+
+      if (canUseCache) {
+        cachedCount += 1;
+        failureFacts.push({
+          range_id: range.range_id,
+          ok: true,
+          code: "verified",
+          offset: null,
+          message: "verified via authenticated receipt",
+        });
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "authored",
+          ok: true,
+          code: "verified",
+          message: "verified via authenticated receipt",
+          cached: true,
+          waived_by: null,
+          bytes: bytes.length,
+          offset: null,
+        });
+        continue;
+      }
+
+      verifiedCount += 1;
+      const callCtx =
+        verifiedTargets.length > 0
+          ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: verifiedTargets }
+          : null;
+      let jumpTableCtx: JumpTableContext | null = null;
+      if (elfResult !== null && elfResult.elf.segments.length > 0) {
+        const rangeCodeVa = codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length);
+        if (rangeCodeVa !== null) {
+          if (cachedRoRegions === null) {
+            cachedRoRegions = extractElfRoRegions(project.app, elfResult.elf.segments);
+          }
+          if (cachedRoRegions.length > 0) {
+            jumpTableCtx = { codeVa: rangeCodeVa, roRegions: cachedRoRegions, isPie: elfResult.elf.type === 3 };
+          }
+        }
+      }
+      /* An exception waives the violation it covers, at the instruction it was reviewed
+       * at. Verification still runs every other instruction, so a later access the
+       * exception does not cover is reported and fails the range. */
+      const scan = verifyRangeWithWaivers(
+        range.range_id,
+        bytes,
+        profile,
+        callCtx,
+        waiverWindows.get(range.range_id) ?? null,
+        jumpTableCtx,
+      );
+      const waivers: string[] = [];
+      for (let w = 0; w < scan.waived.length; w++) {
+        const site = scan.waived[w] as WaivedViolation;
+        waivers.push(site.exceptionId);
+        waivedFacts.push(site.fact);
+      }
+      failureFacts.push(scan.verdict);
+      rangeSummaries.push({
+        range_id: range.range_id,
+        kind: "authored",
+        ok: scan.ok,
+        code: scan.ok ? (waivers.length === 0 ? "verified" : "waived") : scan.verdict.code,
+        message: scan.verdict.message,
+        cached: false,
+        waived_by: !scan.ok || waivers.length === 0 ? null : (waivers[0] as string),
+        waivers: waivers.length === 0 ? undefined : waivers,
+        bytes: bytes.length,
+        offset: scan.verdict.offset,
+      });
+    }
+  }
+
+  const audit = auditProject({
+    project,
+    sourceText: options.sourceText,
+    sourceName: options.sourceName,
+    sourceRangeId: options.sourceRangeId,
+    rangeVerdicts: failureFacts,
+    waivedSites: waivedFacts,
+  });
+
+  const lintSummary: ProjectLintSummary = { checked: false, ok: true, problems: [] };
+  if (
+    options.sourceText !== undefined &&
+    options.sourceText !== null &&
+    !isWasmTarget(project.file.target)
+  ) {
+    lintSummary.checked = true;
+    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const parsed = parseHexWithMap(options.sourceText, options.sourceName ?? "source.hex");
+    if (parsed.ok === false) {
+      lintSummary.ok = false;
+      lintSummary.problems.push({
+        severity: "problem",
+        code: parsed.error.code,
+        message: parsed.error.message,
+        line: parsed.error.line,
+        offset: 0,
+        authorComment: "",
+        decodedMnemonic: null,
+        instructionOffset: 0,
+      });
+    } else {
+      const linted = lintSource(parsed.map, null, arch);
+      if (linted.ok === false) {
+        lintSummary.ok = false;
+        lintSummary.problems.push({
+          severity: "problem",
+          code: linted.code,
+          message: linted.message,
+          line: linted.line ?? 0,
+          offset: 0,
+          authorComment: "",
+          decodedMnemonic: null,
+          instructionOffset: 0,
+        });
+      } else {
+        lintSummary.problems = linted.report.problems;
+        lintSummary.ok = linted.report.problems.length === 0;
+      }
+    }
+  }
+
+  // Decide final fail-closed verdict.
+  if (elfResult !== null && elfResult.ok === false) {
+    return {
+      ok: false,
+      code: elfResult.code,
+      message: elfResult.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+  // Every waivable wasm site was already checked in-place against its scoped exception; any
+  // remaining module failure is unwaived and fails the project closed.
+  if (wasmFailure !== null) {
+    return {
+      ok: false,
+      code: wasmFailure.code,
+      message: wasmFailure.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+  if (audit.ok === false) {
+    return {
+      ok: false,
+      code: audit.code,
+      message: audit.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+  let firstFailed: RangeVerifySummary | null = null;
+  for (let i = 0; i < rangeSummaries.length; i++) {
+    const rs = rangeSummaries[i]!;
+    if (rs.ok === false) {
+      if (rs.kind === "catalog") {
+        firstFailed = rs;
+        break;
+      }
+      if (firstFailed === null) {
+        firstFailed = rs;
+      }
+    }
+  }
+  if (firstFailed !== null) {
+    return {
+      ok: false,
+      code: firstFailed.code,
+      message: "range " + firstFailed.range_id + ": " + firstFailed.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+  if (lintSummary.ok === false) {
+    const first = lintSummary.problems[0];
+    return {
+      ok: false,
+      code: first === undefined ? "lint-failed" : first.code,
+      message: first === undefined ? "source lint failed" : first.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+
+  return {
+    ok: true,
+    code: "verified",
+    message:
+      "project verified (" + String(verifiedCount) + " verified, " +
+      String(cachedCount) + " cached, " + String(audit.total_exceptions) + " exception(s))",
+    project: project.dir,
+    target: project.file.target,
+    abi: project.file.abi,
+    elf: elfResult,
+    derived_syscalls: derivedSyscalls,
+    ranges: rangeSummaries,
+    cached_ranges: cachedCount,
+    verified_ranges: verifiedCount,
+    audit,
+    lint: lintSummary,
+  };
+}

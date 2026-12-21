@@ -15,10 +15,13 @@
  */
 import { readFileSync } from "node:fs";
 
-import { findRange, loadProject } from "../project/project.ts";
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
+import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -165,12 +168,22 @@ export function offsetCommand(args: OffsetArgs): number {
     return usageError("--at must be a non-negative integer, in decimal or 0x hex");
   }
 
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  let projectTarget: string | null = null;
   const window: ProposalWindow = { bytes: [], window_offset: 0, source: "file", name: "" };
   if (projectDir !== null && rangeId !== null) {
+    if (hasUnsafePathChars(projectDir)) {
+      return usageError("--project contains control characters");
+    }
+    if (!isSafeRangeId(rangeId)) {
+      return usageError("--range must start with an ASCII letter or digit and use only letters, digits, ., _, or -");
+    }
     const loaded = loadProject(projectDir);
     if (loaded.ok === false) {
       return refuse(loaded.code, loaded.message, null);
     }
+    projectTarget = loaded.project.file.target;
+    arch = archById(projectTarget) ?? DEFAULT_ARCH;
     const range = findRange(loaded.project, rangeId);
     if (range === null) {
       return refuse("range-unknown", "no range named " + rangeId, null);
@@ -215,13 +228,61 @@ export function offsetCommand(args: OffsetArgs): number {
     return refuse("bad-hex", "--new is not hex", null);
   }
 
+  const targetFlag = flagValue(args, "target");
+  if (
+    targetFlag !== null &&
+    archById(targetFlag) === null &&
+    targetFlag !== "wasm32" &&
+    !isWasmTarget(targetFlag)
+  ) {
+    return usageError(`unknown target "${targetFlag}"`);
+  }
+  if (targetFlag !== null && projectTarget !== null) {
+    const matchesProject =
+      targetFlag === projectTarget ||
+      (targetFlag === "wasm32" && isWasmTarget(projectTarget));
+    if (!matchesProject) {
+      return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
+    }
+  }
+  const effectiveTarget = targetFlag ?? projectTarget;
+  if (effectiveTarget === "wasm32" || (effectiveTarget !== null && isWasmTarget(effectiveTarget))) {
+    const wasmProp = proposeWasmOffsets(
+      window.bytes,
+      at - window.window_offset,
+      expected,
+      replacement,
+      effectiveTarget,
+    );
+    if (wasmProp.ok === false) {
+      return refuse(wasmProp.code, wasmProp.message, wasmProp.offset);
+    }
+    if (args.json) {
+      emit(JSON.stringify(wasmProp, null, 2));
+    } else {
+      emit(
+        wasmProp.diff +
+          "\n" +
+          plural(wasmProp.shifted_instructions.length, "shifted instruction", "shifted instructions") +
+          ", 0 byte-displacement relocations (wasm32 structured branches)",
+      );
+    }
+    return EXIT_OK;
+  }
+  if (targetFlag !== null) {
+    const flaggedArch = archById(targetFlag);
+    if (flaggedArch !== null) {
+      arch = flaggedArch;
+    }
+  }
+
   const result = proposeOffsets({
     bytes: window.bytes,
     at: at - window.window_offset,
     expected,
     replacement,
     outside_shifts: window.source === "file",
-  });
+  }, arch);
   if (result.ok === false) {
     return refuse(result.code, result.message, result.offset);
   }
@@ -251,17 +312,30 @@ export function offsetCommand(args: OffsetArgs): number {
     new_length: number;
   } | null = null;
   const suggested: string[] = [];
+  const suggestedArgv: string[][] = [];
   if (window.source === "project") {
     const dir = String(window.project);
     const id = String(window.range);
+    const qDir = shellQuoteArgOrNull(dir);
+    const qId = shellQuoteArgOrNull(id);
     if (proposal.delta === 0) {
       for (const edit of edits) {
-        suggested.push(
-          "zero edit --project " + dir + " --range " + id +
-            " --offset " + String(edit.offset) +
-            " --expected \"" + edit.expected_hex + "\"" +
-            " --new \"" + edit.new_hex + "\"",
-        );
+        suggestedArgv.push([
+          "zero", "edit",
+          "--project", dir,
+          "--range", id,
+          "--offset", String(edit.offset),
+          "--expected", edit.expected_hex,
+          "--new", edit.new_hex,
+        ]);
+        if (qDir !== null && qId !== null) {
+          suggested.push(
+            "zero edit --project " + qDir + " --range " + qId +
+              " --offset " + String(edit.offset) +
+              " --expected \"" + edit.expected_hex + "\"" +
+              " --new \"" + edit.new_hex + "\"",
+          );
+        }
       }
     } else {
       suggestedWrite = {
@@ -272,10 +346,18 @@ export function offsetCommand(args: OffsetArgs): number {
         new_length: proposal.new_length,
       };
       if (args.commands.indexOf("write") >= 0) {
-        suggested.push(
-          "zero write --project " + dir + " --range " + id +
-            " --leaf-hex \"" + proposal.proposed_hex + "\"",
-        );
+        suggestedArgv.push([
+          "zero", "write",
+          "--project", dir,
+          "--range", id,
+          "--leaf-hex", proposal.proposed_hex,
+        ]);
+        if (qDir !== null && qId !== null) {
+          suggested.push(
+            "zero write --project " + qDir + " --range " + qId +
+              " --leaf-hex \"" + proposal.proposed_hex + "\"",
+          );
+        }
       }
     }
   }
@@ -303,6 +385,7 @@ export function offsetCommand(args: OffsetArgs): number {
     diff: proposal.diff,
     suggested_edits: edits,
     suggested_commands: suggested,
+    suggested_argv: suggestedArgv,
     suggested_write: suggestedWrite,
   };
 

@@ -8,7 +8,14 @@
  * Operates strictly on closed `JsonValue` trees from `parseJson`, so every validator
  * compiles statically under `scriptc --strict` with zero dynamic-tier fallbacks.
  */
-import { CALLEE_SAVED, REG64, REG_XMM } from "../verify/isa-profile.ts";
+import {
+  DEFAULT_ARCH,
+  DEFAULT_ARCH_ID,
+  X86_64_ARCH,
+  archById,
+  type ArchDescriptor,
+  type ArchId,
+} from "../arch/descriptor.ts";
 import {
   asArr,
   asBool,
@@ -24,7 +31,16 @@ export const CONTRACT_SCHEMA = "zerolang-contract-v1";
 export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
 export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
-export const SUPPORTED_TARGET = "linux-x86_64";
+export const MANIFEST_SCHEMA_V2 = "zerolang-manifest-v2";
+export type ManifestSchema = "zerolang-manifest-v1" | "zerolang-manifest-v2";
+export type CatalogItemKind = "routine" | "set" | "data" | "program";
+export const CATALOG_ITEM_KINDS: readonly CatalogItemKind[] = [
+  "routine",
+  "set",
+  "data",
+  "program",
+];
+export const SUPPORTED_TARGET: ArchId = DEFAULT_ARCH_ID;
 export const MAX_CONTRACT_STACK_BYTES = 4096;
 export const MAX_SPAN_DEPTH = 8;
 
@@ -46,7 +62,11 @@ export type SideEffectClass =
   | "syscall:read"
   | "syscall:write"
   | "syscall:exit"
-  | "syscall:mmap_rw";
+  | "syscall:mmap_rw"
+  | "syscall:mprotect"
+  | "syscall:seccomp"
+  | "syscall:futex"
+  | "syscall:clone";
 
 export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "pure",
@@ -56,6 +76,10 @@ export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "syscall:write",
   "syscall:exit",
   "syscall:mmap_rw",
+  "syscall:mprotect",
+  "syscall:seccomp",
+  "syscall:futex",
+  "syscall:clone",
 ];
 
 export type VerificationMode = "self_verified" | "audited_syscall_primitive";
@@ -64,14 +88,25 @@ export type TerminationKind =
   | "straight_line"
   | "bounded_loop"
   | "nested_bounded_loop"
+  | "bounded_recursion"
   | "os_blocking";
 
 export const TERMINATION_KINDS: readonly TerminationKind[] = [
   "straight_line",
   "bounded_loop",
   "nested_bounded_loop",
+  "bounded_recursion",
   "os_blocking",
 ];
+
+export const MAX_RECURSION_DEPTH = 64;
+
+export type RecursionSpec = {
+  /** Strictly decreasing non-negative integer parameter register (e.g. "rdi"). */
+  measure_reg: string;
+  /** Static upper bound on recursion depth (nested calls), in [1, 64]. */
+  max_depth: number;
+};
 
 export type SpanExpr =
   | { op: "const"; value: number }
@@ -184,7 +219,7 @@ export type RoutineContract = {
   schema: ContractSchema;
   id: string;
   version: string;
-  target: "linux-x86_64";
+  target: ArchId;
   isa_profile: string;
   verification_mode: VerificationMode;
   code_sha256: string;
@@ -198,6 +233,7 @@ export type RoutineContract = {
     preserves: string[];
     stack_bytes: number;
     stack_align: 8 | 16;
+    recursion?: RecursionSpec;
   };
   memory: {
     side_effect_class: SideEffectClass;
@@ -216,7 +252,8 @@ export type ManifestFileEntry = {
 };
 
 export type BundleManifest = {
-  schema: "zerolang-manifest-v1";
+  schema: ManifestSchema;
+  kind: CatalogItemKind;
   id: string;
   version: string;
   files: ManifestFileEntry[];
@@ -239,16 +276,35 @@ const IDENT_RE = /^[a-z][a-z0-9_]*$/;
 const VALID_ALIGN: readonly number[] = [1, 2, 4, 8, 16, 32, 64];
 const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
 
-export const REQUIRED_BUNDLE_FILES: readonly string[] = [
-  "intent.md",
-  "contract.json",
-  "convention.md",
-  "x86_64.bin",
-  "tests/public.json",
-  "proof-card.md",
-];
+/**
+ * The bundle-relative names of a routine's per-architecture files. They come from the
+ * architecture descriptor, so a bundle and the verifier that reads it agree on one layout.
+ */
+export const ARCH_CODE_BIN: string = X86_64_ARCH.codeBinFile;
+export const ARCH_CODE_HEX: string = X86_64_ARCH.codeHexFile;
+export const ARCH_RODATA_BIN: string = X86_64_ARCH.rodataBin;
+export const ARCH_RODATA_HEX: string = X86_64_ARCH.rodataHex;
+export const ARCH_CONVENTION_MD: string = X86_64_ARCH.conventionMd;
+export const ARCH_PROOF_CARD_MD: string = X86_64_ARCH.proofCardMd;
 
-const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", "x86_64.hex"];
+export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
+  return [
+    "intent.md",
+    "contract.json",
+    "tests/public.json",
+    arch.conventionMd,
+    arch.codeHexFile,
+    arch.proofCardMd,
+  ];
+}
+
+export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
+  return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
+}
+
+export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);
+
+const OPTIONAL_BUNDLE_FILES: readonly string[] = optionalBundleFilesFor(X86_64_ARCH);
 
 function checkAllowedKeys(
   obj: JsonObject,
@@ -263,12 +319,12 @@ function checkAllowedKeys(
   }
 }
 
-function isReg64(value: string | null): value is string {
-  return value !== null && REG64.indexOf(value) >= 0;
+function isReg64(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
+  return value !== null && arch.gpr64.indexOf(value) >= 0;
 }
 
-function isRegXmm(value: string | null): value is string {
-  return value !== null && REG_XMM.indexOf(value) >= 0;
+function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
+  return value !== null && arch.vectorRegs.indexOf(value) >= 0;
 }
 
 function parseIntLimit(val: JsonValue | null): IntLimit | null {
@@ -408,9 +464,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   if (version === null || !SEMVER_RE.test(version)) {
     errors.push({ path: "version", message: "version must be strict semver X.Y.Z" });
   }
-  if (asString(objGet(root, "target")) !== SUPPORTED_TARGET) {
-    errors.push({ path: "target", message: `target must be "${SUPPORTED_TARGET}"` });
+  const targetStr = asString(objGet(root, "target"));
+  const resolvedArch = targetStr === null ? null : archById(targetStr);
+  if (resolvedArch === null) {
+    errors.push({ path: "target", message: `target must be one of "linux-x86_64", "linux-aarch64"` });
   }
+  const arch: ArchDescriptor = resolvedArch ?? DEFAULT_ARCH;
   const isaProfile = asString(objGet(root, "isa_profile"));
   if (isaProfile === null || isaProfile.length === 0) {
     errors.push({ path: "isa_profile", message: "isa_profile must be a non-empty string" });
@@ -496,6 +555,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   const preserves: string[] = [];
   let stackBytes = 0;
   let stackAlign: 8 | 16 = 8;
+  let recursion: RecursionSpec | undefined = undefined;
 
   const intParamRegs: string[] = [];
   const ptrParamRegs: string[] = [];
@@ -506,7 +566,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   } else {
     checkAllowedKeys(
       abiObj,
-      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align"],
+      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align", "recursion"],
       "abi",
       errors,
     );
@@ -522,7 +582,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         if (item === null) continue;
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        if (isReg64(reg) && reg !== "rsp") {
+        if (isReg64(reg, arch) && reg !== arch.stackReg) {
           if (kind === "int" && intParamRegs.indexOf(reg) < 0) {
             intParamRegs.push(reg);
           } else if ((kind === "ptr" || kind === "struct_ptr") && ptrParamRegs.indexOf(reg) < 0) {
@@ -532,6 +592,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       }
 
       const seenParamRegs: string[] = [];
+      const seenParamNames: string[] = [];
       for (let i = 0; i < rawParams.length; i++) {
         const pPath = "abi.params[" + String(i) + "]";
         const item = asObj(rawParams[i] as JsonValue);
@@ -547,16 +608,16 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1") {
-            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1"' });
+          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
+            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
-          if (!isRegXmm(reg)) {
-            errors.push({ path: pPath + ".reg", message: "float param reg must be an XMM register (xmm0..xmm15)" });
+          if (!isRegXmm(reg, arch)) {
+            errors.push({ path: pPath + ".reg", message: "float param reg must be a vector register for " + arch.id });
             continue;
           }
-        } else if (!isReg64(reg) || reg === "rsp") {
-          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than rsp" });
+        } else if (!isReg64(reg, arch) || reg === arch.stackReg) {
+          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than " + arch.stackReg });
           continue;
         }
         if (seenParamRegs.indexOf(reg as string) >= 0) {
@@ -570,6 +631,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: pPath + ".name", message: "param name must be a lowercase identifier" });
           continue;
         }
+        if (seenParamNames.indexOf(name) >= 0) {
+          errors.push({ path: pPath + ".name", message: "duplicate parameter name " + name });
+          continue;
+        }
+        seenParamNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
@@ -724,6 +790,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       errors.push({ path: "abi.returns", message: "abi.returns must be an array" });
     } else {
       const seenRetRegs: string[] = [];
+      const seenRetNames: string[] = [];
       for (let i = 0; i < rawReturns.length; i++) {
         const rPath = "abi.returns[" + String(i) + "]";
         const item = asObj(rawReturns[i] as JsonValue);
@@ -739,16 +806,16 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1") {
-            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1"' });
+          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
+            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
-          if (!isRegXmm(reg)) {
-            errors.push({ path: rPath + ".reg", message: "float return reg must be an XMM register (xmm0..xmm15)" });
+          if (!isRegXmm(reg, arch)) {
+            errors.push({ path: rPath + ".reg", message: "float return reg must be a vector register for " + arch.id });
             continue;
           }
-        } else if (!isReg64(reg) || reg === "rsp") {
-          errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than rsp" });
+        } else if (!isReg64(reg, arch) || reg === arch.stackReg) {
+          errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than " + arch.stackReg });
           continue;
         }
         if (seenRetRegs.indexOf(reg as string) >= 0) {
@@ -762,6 +829,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: rPath + ".name", message: "return name must be a lowercase identifier" });
           continue;
         }
+        if (seenRetNames.indexOf(name) >= 0) {
+          errors.push({ path: rPath + ".name", message: "duplicate return name " + name });
+          continue;
+        }
+        seenRetNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);
@@ -880,9 +952,9 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
-    const trackXmm = isV2 && isaProfile === "zerolang-simd-v1";
+    const trackXmm = isV2 && (isaProfile === "zerolang-simd-v1" || isaProfile === "zerolang-neon-arm64-v1");
     const isAllowedClobberReg = (item: string | null): item is string =>
-      item !== null && (item === "flags" || isReg64(item) || (trackXmm && isRegXmm(item)));
+      item !== null && (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)));
 
     if (rawClobbers === null) {
       errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });
@@ -925,10 +997,10 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     if (rawClobbers !== null && rawPreserves !== null) {
       const universe: string[] = [];
-      for (const r of REG64) universe.push(r);
+      for (const r of arch.gpr64) universe.push(r);
       universe.push("flags");
       if (trackXmm) {
-        for (const x of REG_XMM) universe.push(x);
+        for (const x of arch.vectorRegs) universe.push(x);
       }
       for (const entry of universe) {
         const inC = clobbers.indexOf(entry) >= 0;
@@ -939,10 +1011,10 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: "abi", message: entry + " must appear in either clobbers or preserves" });
         }
       }
-      if (preserves.indexOf("rsp") < 0) {
-        errors.push({ path: "abi.preserves", message: "rsp must be in abi.preserves" });
+      if (preserves.indexOf(arch.stackReg) < 0) {
+        errors.push({ path: "abi.preserves", message: arch.stackReg + " must be in abi.preserves" });
       }
-      for (const saved of CALLEE_SAVED) {
+      for (const saved of arch.calleeSaved) {
         if (preserves.indexOf(saved) < 0) {
           errors.push({ path: "abi.preserves", message: "callee-saved register " + saved + " must be in abi.preserves" });
         }
@@ -972,6 +1044,45 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       errors.push({ path: "abi.stack_align", message: "stack_align must be 8 or 16" });
     } else {
       stackAlign = rawAlign;
+    }
+
+    const rawRecursion = objGet(abiObj, "recursion");
+    if (rawRecursion !== null) {
+      const recObj = asObj(rawRecursion);
+      if (recObj === null) {
+        errors.push({ path: "abi.recursion", message: "abi.recursion must be an object" });
+      } else {
+        checkAllowedKeys(recObj, ["measure_reg", "max_depth"], "abi.recursion", errors);
+        const mReg = asString(objGet(recObj, "measure_reg"));
+        const mDepth = asSafeInt(objGet(recObj, "max_depth"));
+        if (mReg === null || mReg.length === 0) {
+          errors.push({ path: "abi.recursion.measure_reg", message: "measure_reg must be a non-empty register name" });
+        } else {
+          let foundParam = false;
+          for (let pi = 0; pi < params.length; pi++) {
+            const p = params[pi]!;
+            if (p.reg === mReg && p.kind === "int" && p.min >= 0) {
+              foundParam = true;
+              break;
+            }
+          }
+          if (!foundParam) {
+            errors.push({
+              path: "abi.recursion.measure_reg",
+              message: "measure_reg " + mReg + " must name a declared non-negative int parameter in abi.params",
+            });
+          }
+        }
+        if (mDepth === null || mDepth < 1 || mDepth > MAX_RECURSION_DEPTH) {
+          errors.push({
+            path: "abi.recursion.max_depth",
+            message: `max_depth must be an integer in [1, ${MAX_RECURSION_DEPTH}]`,
+          });
+        }
+        if (mReg !== null && mDepth !== null && mDepth >= 1 && mDepth <= MAX_RECURSION_DEPTH) {
+          recursion = { measure_reg: mReg, max_depth: mDepth };
+        }
+      }
     }
   }
 
@@ -1003,10 +1114,22 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         });
       }
       if (mode === "audited_syscall_primitive" && sideEffect !== "syscall:exit") {
-        if (clobbers.indexOf("rcx") < 0 || clobbers.indexOf("r11") < 0) {
+        let missing = false;
+        for (const reqReg of arch.syscallClobbers) {
+          if (clobbers.indexOf(reqReg) < 0) {
+            missing = true;
+            break;
+          }
+        }
+        if (missing) {
           errors.push({
             path: "abi.clobbers",
-            message: "Linux x86_64 syscall primitives must list rcx and r11 in abi.clobbers",
+            message:
+              "Linux " +
+              arch.archName +
+              " syscall primitives must list " +
+              arch.syscallClobbers.join(" and ") +
+              " in abi.clobbers",
           });
         }
       }
@@ -1093,7 +1216,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       schema,
       id: id as string,
       version: version as string,
-      target: SUPPORTED_TARGET,
+      target: arch.id,
       isa_profile: isaProfile as string,
       verification_mode: mode as VerificationMode,
       code_sha256: codeSha as string,
@@ -1107,6 +1230,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         preserves,
         stack_bytes: stackBytes,
         stack_align: stackAlign,
+        ...(recursion !== undefined ? { recursion } : {}),
       },
       memory: {
         side_effect_class: sideEffect,
@@ -1121,28 +1245,120 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   };
 }
 
-function isAllowedBundleRelPath(path: string): boolean {
+const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const ANATOMY_FILE_RE = /^[a-z0-9][a-z0-9._-]*$/;
+
+function isSafeAnatomySegment(seg: string): boolean {
+  return seg.length > 0 && seg.length <= 128 && seg !== "." && seg !== ".." && ANATOMY_FILE_RE.test(seg);
+}
+
+/**
+ * Approved relative paths for `zerolang-manifest-v2` catalog items and whole programs:
+ *   - `intent.md`, `spec.json`, `contract.json`
+ *   - `specs/<name>.spec.json`
+ *   - `contracts/<name>.json`
+ *   - `src/(x86_64|aarch64|wasm32)/<name>.(hex|bin|rodata.bin)`
+ *   - `proof/(x86_64|aarch64|wasm32)/<name>.proof.json` or `proof/<arch>/proof.json`
+ *   - `tests/public.json`, `tests/<name>.cases.json`
+ *   - `data/<name>` (for `kind: "data"`)
+ *   - plus legacy v1 `<arch>/*` paths for migrated bundles.
+ */
+export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): boolean {
   if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
     return false;
   }
-  return REQUIRED_BUNDLE_FILES.indexOf(path) >= 0 || OPTIONAL_BUNDLE_FILES.indexOf(path) >= 0;
+  if (isAllowedBundleRelPath(path, arch)) return true;
+  if (path === "intent.md" || path === "spec.json" || path === "contract.json" || path === "tests/public.json") {
+    return true;
+  }
+  const parts = path.split("/");
+  if (parts.length === 2) {
+    const dir = parts[0] as string;
+    const file = parts[1] as string;
+    if (!isSafeAnatomySegment(file)) return false;
+    if (dir === "contracts" && file.endsWith(".json")) return true;
+    if (dir === "specs" && file.endsWith(".spec.json")) return true;
+    if (
+      dir === "tests" &&
+      (file === "public.json" ||
+        file.endsWith(".cases.json") ||
+        (file.endsWith(".test.ts") && file.length > ".test.ts".length) ||
+        (file.endsWith(".test.mjs") && file.length > ".test.mjs".length) ||
+        (file.startsWith("test_") && file.endsWith(".py") && file.length > "test_.py".length) ||
+        (file.endsWith("_test.py") && file.length > "_test.py".length))
+    ) {
+      return true;
+    }
+    if (dir === "data") return true;
+    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && file === "proof.json") return true;
+    return false;
+  }
+  if (parts.length === 3) {
+    const dir = parts[0] as string;
+    const sub = parts[1] as string;
+    const file = parts[2] as string;
+    if (ANATOMY_ARCH_DIRS.indexOf(sub) < 0 || !isSafeAnatomySegment(file)) return false;
+    if (dir === "src" && (file.endsWith(".hex") || file.endsWith(".bin") || file.endsWith(".wasm") || file.endsWith(".spec.json"))) {
+      return true;
+    }
+    if (dir === "proof" && (file === "proof.json" || (file.endsWith(".proof.json") && file.length > ".proof.json".length))) {
+      return true;
+    }
+    return false;
+  }
+  return false;
 }
 
-export function validateManifest(raw: JsonValue): ValidationResult<BundleManifest> {
+function isAllowedBundleRelPath(path: string, arch: ArchDescriptor): boolean {
+  if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
+    return false;
+  }
+  const required = requiredBundleFilesFor(arch);
+  const optional = optionalBundleFilesFor(arch);
+  return required.indexOf(path) >= 0 || optional.indexOf(path) >= 0;
+}
+
+export function validateManifest(
+  raw: JsonValue,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): ValidationResult<BundleManifest> {
   const errors: SchemaIssue[] = [];
   const root = asObj(raw);
   if (root === null) {
     return { ok: false, errors: [{ path: "", message: "manifest must be a JSON object" }] };
   }
 
-  checkAllowedKeys(root, ["schema", "id", "version", "files", "bundle_digest"], "", errors);
-
-  if (asString(objGet(root, "schema")) !== MANIFEST_SCHEMA) {
-    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA}"` });
+  const schemaRaw = asString(objGet(root, "schema"));
+  const isV2 = schemaRaw === MANIFEST_SCHEMA_V2;
+  if (schemaRaw !== MANIFEST_SCHEMA && schemaRaw !== MANIFEST_SCHEMA_V2) {
+    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA}" or "${MANIFEST_SCHEMA_V2}"` });
   }
+  checkAllowedKeys(
+    root,
+    isV2 ? ["schema", "kind", "id", "version", "files", "bundle_digest"] : ["schema", "id", "version", "files", "bundle_digest"],
+    "",
+    errors,
+  );
+
+  let kind: CatalogItemKind = "routine";
+  if (isV2) {
+    const kindRaw = asString(objGet(root, "kind"));
+    if (kindRaw === null || CATALOG_ITEM_KINDS.indexOf(kindRaw as CatalogItemKind) < 0) {
+      errors.push({ path: "kind", message: 'kind must be one of "routine", "set", "data", or "program"' });
+    } else {
+      kind = kindRaw as CatalogItemKind;
+    }
+  }
+
   const id = asString(objGet(root, "id"));
-  if (id === null || !ROUTINE_ID_RE.test(id)) {
-    errors.push({ path: "id", message: "id must match <domain>/<name> (lowercase ASCII)" });
+  const validId = id !== null && (isV2 && kind === "program" ? /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)?$/.test(id) : ROUTINE_ID_RE.test(id));
+  if (!validId) {
+    errors.push({
+      path: "id",
+      message: isV2 && kind === "program"
+        ? "id must be a lowercase ASCII program name or <domain>/<name>"
+        : "id must match <domain>/<name> (lowercase ASCII)",
+    });
   }
   const version = asString(objGet(root, "version"));
   if (version === null || !SEMVER_RE.test(version)) {
@@ -1153,6 +1369,7 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
     errors.push({ path: "bundle_digest", message: "bundle_digest must be sha256:<64 lowercase hex>" });
   }
 
+  const requiredFiles = requiredBundleFilesFor(arch);
   const entries: ManifestFileEntry[] = [];
   const filesObj = asObj(objGet(root, "files"));
   if (filesObj === null) {
@@ -1160,7 +1377,8 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
   } else {
     const paths = filesObj.keys.slice().sort();
     for (const relPath of paths) {
-      if (!isAllowedBundleRelPath(relPath)) {
+      const okPath = isV2 ? isAllowedV2AnatomyRelPath(relPath, arch) : isAllowedBundleRelPath(relPath, arch);
+      if (!okPath) {
         errors.push({ path: "files." + relPath, message: "unexpected or unsafe bundle file path" });
         continue;
       }
@@ -1171,9 +1389,35 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
       }
       entries.push({ path: relPath, sha256: digest });
     }
-    for (const req of REQUIRED_BUNDLE_FILES) {
-      if (paths.indexOf(req) < 0) {
-        errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
+    if (!isV2) {
+      for (const req of requiredFiles) {
+        if (paths.indexOf(req) < 0) {
+          errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
+        }
+      }
+    } else {
+      if (paths.indexOf("intent.md") < 0) {
+        errors.push({ path: "files.intent.md", message: "required anatomy file intent.md missing from manifest" });
+      }
+      if (kind === "routine") {
+        const hasContract = paths.indexOf("contract.json") >= 0 || paths.some((p) => p.startsWith("contracts/"));
+        const hasCode = paths.some((p) => p.startsWith("src/") && (p.endsWith(".hex") || p.endsWith(".bin"))) || paths.indexOf(arch.codeBinFile) >= 0;
+        if (!hasContract) {
+          errors.push({ path: "files.contracts", message: "routine manifest requires contract.json or contracts/<name>.json" });
+        }
+        if (!hasCode) {
+          errors.push({ path: "files.src", message: "routine manifest requires at least one source file under src/<arch>/ or <arch>/code.bin" });
+        }
+      } else if (kind === "program" || kind === "set") {
+        const hasSrc = paths.some((p) => p.startsWith("src/") && p.endsWith(".hex"));
+        if (!hasSrc) {
+          errors.push({ path: "files.src", message: `${kind} manifest requires at least one .hex file under src/<arch>/` });
+        }
+      } else if (kind === "data") {
+        const hasData = paths.some((p) => p.startsWith("data/") || p.startsWith("src/"));
+        if (!hasData) {
+          errors.push({ path: "files.data", message: "data manifest requires at least one file under data/ or src/" });
+        }
       }
     }
   }
@@ -1185,7 +1429,8 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
   return {
     ok: true,
     value: {
-      schema: MANIFEST_SCHEMA,
+      schema: isV2 ? MANIFEST_SCHEMA_V2 : MANIFEST_SCHEMA,
+      kind,
       id: id as string,
       version: version as string,
       files: entries,

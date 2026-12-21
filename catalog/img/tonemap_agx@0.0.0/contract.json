@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "img/tonemap_agx",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:f4b03a58f41fafd933224c35ca7b842ed2868dce3cab5288d7877f06e58a0a67",
+  "code_bytes": 468,
+  "rodata": {
+    "sha256": "sha256:76a44e622c9765638ba1ec6659f30b24bf8742bdd8fc08499ae1d95debfdcdba",
+    "bytes": 160,
+    "align": 16
+  },
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "consts",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "rodata"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 160
+        },
+        "align": 16,
+        "nullable": false,
+        "exact_rodata_digest": "sha256:76a44e622c9765638ba1ec6659f30b24bf8742bdd8fc08499ae1d95debfdcdba"
+      },
+      {
+        "reg": "xmm0",
+        "name": "linear_rgb",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "returns": [
+      {
+        "reg": "xmm0",
+        "name": "mapped_rgb",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rdx",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "xmm14",
+      "xmm15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

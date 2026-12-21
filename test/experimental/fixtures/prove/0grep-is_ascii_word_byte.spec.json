@@ -1,0 +1,130 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "b",
+      "kind": "int",
+      "sort": "u8"
+    }
+  ],
+  "returns": [
+    {
+      "name": "is_word",
+      "sort": "bool"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "is_word"
+      },
+      "b": {
+        "op": "or",
+        "args": [
+          {
+            "op": "and",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 48
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 57
+                }
+              }
+            ]
+          },
+          {
+            "op": "and",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 65
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 90
+                }
+              }
+            ]
+          },
+          {
+            "op": "and",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 97
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "b"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 122
+                }
+              }
+            ]
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "b"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 95
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

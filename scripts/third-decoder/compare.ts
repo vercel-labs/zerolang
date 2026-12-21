@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_K, REG_XMM, REG_XMM_EXT, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -81,7 +81,12 @@ function memoryOperand(access: MemAccess): OurOperand {
  * does not fit a double reports no value.
  */
 export function ourOperands(insn: DecodedInsn): OurOperand[] {
-  if (insn.opClass === "nop" || insn.opClass === "ret") {
+  if (
+    insn.opClass === "nop" ||
+    insn.opClass === "ret" ||
+    insn.opClass === "flags" ||
+    insn.opClass === "string"
+  ) {
     return [];
   }
   // Direct branches are compared by target, and their only operand is that target.
@@ -89,15 +94,41 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     return [];
   }
   if (insn.opClass === "push") {
+    if (insn.memAccess.length > 1) {
+      return [memoryOperand(insn.memAccess[0] as MemAccess)];
+    }
+    if (insn.immediate !== null) {
+      return [{ kind: "immediate", value: insn.immediate }];
+    }
     return insn.readsRegs.length > 0 ? [registerOperand(insn.readsRegs[0] as string, 64)] : [];
   }
   if (insn.opClass === "pop") {
+    if (insn.memAccess.length > 1) {
+      return [memoryOperand(insn.memAccess[0] as MemAccess)];
+    }
     return insn.writesRegs.length > 0 ? [registerOperand(insn.writesRegs[0] as string, 64)] : [];
   }
 
   const out: OurOperand[] = [];
   if (insn.dstReg !== null) {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
+    // Masked EVEX forms (`vpcmpeqb k1{k2}, ...`, `vpcmpub k1{k2}, ...`, `vpshufb zmm{k2}, ...`,
+    // `vpgatherdd zmm{k5}, ...`) carry the selected opmask in readsRegs; Zydis lists it
+    // directly after the destination operand.
+    const maskedEvex =
+      (insn.opName === "vpcmpeqb" || insn.opName === "vpcmpub" || insn.opName === "vpcmpb") &&
+      REG_K.indexOf(insn.dstReg) >= 0;
+    const maskedVecEvex =
+      (insn.opName === "vpshufb" || insn.opName === "vpgatherdd") && insn.opClass.startsWith("evex_");
+    if (maskedEvex || maskedVecEvex) {
+      for (let i = 0; i < insn.readsRegs.length; i++) {
+        const rr = insn.readsRegs[i] as string;
+        if (REG_K.indexOf(rr) >= 0) {
+          out.push(registerOperand(rr, 64));
+          break;
+        }
+      }
+    }
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
       if (insn.srcReg2 !== null) {
@@ -188,9 +219,9 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // while Zydis reports the accessed lane width (32, 64, or 128 bits) for scalar and
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
-        REG_XMM.indexOf(ours.canonical) >= 0 &&
-        ours.bits === 128 &&
-        (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
+        (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
+        ((ours.bits === 128 && (outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
+          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 32 || ours.bits === 64)));
       if (!xmmLaneMatch) {
         return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
       }
@@ -283,7 +314,8 @@ function alignOperands(
       aligned.pop();
     }
   }
-  const isAccumulatorForm = mine.opClass === "alu" || mine.opClass === "cmp" || mine.opClass === "test";
+  const isAccumulatorForm =
+    mine.opClass === "alu" || mine.opClass === "sbb" || mine.opClass === "cmp" || mine.opClass === "test";
   if (isAccumulatorForm && aligned.length === theirList.length + 1) {
     const first = aligned[0] as OurOperand;
     const firstOutside = theirList[0];
@@ -293,27 +325,29 @@ function alignOperands(
       aligned.shift();
     }
   }
-  // 90+rd with REX.B is `xchg` with the accumulator, and the outside decoder hides the
-  // accumulator there. The same opcode without REX.B is `nop`, which no list reaches.
+  // 90+rd is `xchg` with the accumulator, and the outside decoder may hide the
+  // accumulator there. The same opcode 90 without REX.B is `nop`, which no list reaches.
   if (mine.opClass === "xchg" && aligned.length === theirList.length + 1) {
-    const first = aligned[0] as OurOperand;
-    if (
-      bytes[opcodeOffset(bytes, mine.offset)] === 0x90 &&
-      first.kind === "register" &&
-      first.canonical === "rax"
-    ) {
-      aligned.shift();
+    const opByte = bytes[opcodeOffset(bytes, mine.offset)];
+    if (opByte !== undefined && opByte >= 0x90 && opByte <= 0x97) {
+      const first = aligned[0] as OurOperand;
+      const last = aligned[aligned.length - 1] as OurOperand;
+      if (first.kind === "register" && first.canonical === "rax") {
+        aligned.shift();
+      } else if (last.kind === "register" && last.canonical === "rax") {
+        aligned.pop();
+      }
     }
   }
   return aligned;
 }
 
-/** The opcode byte after any 66, f3, and REX prefixes. */
+/** The opcode byte after any legacy and REX prefixes. */
 function opcodeOffset(bytes: readonly number[], offset: number): number {
   let pos = offset;
   while (pos < bytes.length) {
     const byte = bytes[pos] as number;
-    if (byte === 0x66 || byte === 0xf3 || (byte >= 0x40 && byte <= 0x4f)) {
+    if (byte === 0x66 || byte === 0x67 || byte === 0x2e || byte === 0xf3 || byte === 0xf2 || byte === 0xf0 || (byte >= 0x40 && byte <= 0x4f)) {
       pos += 1;
       continue;
     }
@@ -426,8 +460,9 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const theirClass = classOfMnemonic(theirs.mnemonic, mine.opClass);
-    if (theirClass !== mine.opClass) {
+    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    if (theirClass !== expectedClass) {
       out.push({
         hex,
         offset: mine.offset,
@@ -437,6 +472,10 @@ export function compareAgainstOutside(
         message: `at offset ${mine.offset} (${hexAt(bytes, mine.offset, mine.length)}) we read a ${mine.opName}, ` +
           `the outside decoder reads ${theirClass} (${theirs.mnemonic})`,
       });
+      continue;
+    }
+
+    if (mine.opClass === "nop") {
       continue;
     }
 

@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "write_zero_bytes",
+      "op": "write",
+      "count": 0,
+      "expect_ret": 0
+    }
+  ]
+}

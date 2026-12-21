@@ -16,6 +16,8 @@
  * trace is compared exactly, so they never travel as JSON numbers.
  */
 
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+
 export type GuestOutcome =
   | "returned"
   | "exited"
@@ -43,16 +45,26 @@ export type GuestFault = {
 
 export type TraceStep = {
   offset: number;
-  rax: string;
-  rdi: string;
-  rsi: string;
-  rcx: string;
-  rdx: string;
-  r8: string;
-  r9: string;
-  r10: string;
-  r11: string;
-  rflags: string;
+  rax?: string;
+  rdi?: string;
+  rsi?: string;
+  rcx?: string;
+  rdx?: string;
+  r8?: string;
+  r9?: string;
+  r10?: string;
+  r11?: string;
+  rflags?: string;
+  x0?: string;
+  x1?: string;
+  x2?: string;
+  x3?: string;
+  x4?: string;
+  x5?: string;
+  x6?: string;
+  x7?: string;
+  sp?: string;
+  nzcv?: string;
 };
 
 /** The limits the helper enforced, as it reported them back. */
@@ -174,6 +186,7 @@ export type GuestRun = {
   /** The declared syscall set, by the names the caller wrote. */
   syscalls: { declared: string[] };
   fixture: GuestFixture | null;
+  output: GuestFixture | null;
   regions: GuestRegion[];
   /** How many hardware breakpoint slots were armed; 0 for every run that names none. */
   hwBreakpoints: number;
@@ -217,17 +230,11 @@ export const OUTCOMES: readonly GuestOutcome[] = [
 ];
 
 /** Register names a trace step carries, in the order they are printed. */
-export const TRACE_REGISTERS: readonly string[] = [
-  "rax",
-  "rdi",
-  "rsi",
-  "rcx",
-  "rdx",
-  "r8",
-  "r9",
-  "r10",
-  "r11",
-  "rflags",
+export const TRACE_REGISTERS: readonly string[] = DEFAULT_ARCH.traceRegisters;
+
+/** Register names an AArch64 trace step carries, matching `native/guest-arch-arm64.h`. */
+export const ARM64_TRACE_REGISTERS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "sp", "nzcv",
 ];
 
 /** A run that never happened, for reply types that always carry a run. */
@@ -250,6 +257,7 @@ export function emptyRun(): GuestRun {
     argv: [],
     syscalls: { declared: [] },
     fixture: null,
+    output: null,
     regions: [],
     hwBreakpoints: 0,
     hwSlots: [],
@@ -284,6 +292,7 @@ export function parseGuestRun(text: string): GuestRun | null {
   if (typeof raw.outcome !== "string" || !isOutcome(raw.outcome)) return null;
   if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
   if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
+  if (raw.output === undefined) raw.output = null;
   return raw;
 }
 

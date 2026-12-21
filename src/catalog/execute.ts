@@ -1,0 +1,391 @@
+/**
+ * Running a catalog bundle's public cases in the isolated guest.
+ *
+ * A case is a literal: bytes in, a value out. The guest leaf ABI hands the routine one
+ * read-only buffer in `rdi` and its length in `rsi`, and leaves `rax`, `rcx`, `rdx`, and
+ * `r8` to `r11` at zero. So a case runs only when the routine's shape is that one: a
+ * read-only buffer, a length the case supplies, and expectations in registers the run
+ * reports. A case that needs a writable buffer, a second pointer, a file descriptor, or a
+ * nonzero value in another register is not executable under this ABI, and the report names
+ * the case and the reason instead of counting it as a pass.
+ *
+ * The mapping from a case's fields to those registers is per bundle and explicit: a bundle
+ * with no adapter runs nothing, and a case that omits a field its adapter names is a
+ * failure, never a skip that reads as success.
+ */
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./json.ts";
+import type { RoutineContract } from "./schema.ts";
+import { DEFAULT_LIMITS, runGuest, type RunReply } from "../host/guest-exec.ts";
+import type { TraceStep } from "../host/protocol.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
+
+/** One expected register value a case names. */
+type Expectation = {
+  /** The case field that holds the expected value. */
+  field: string;
+  /** The register the run reports it in. */
+  register: "rax" | "rcx" | "rdx" | "x0" | "x1" | "x2";
+  /** True when the field is a hex string, false when it is a decimal integer. */
+  hex: boolean;
+};
+
+/**
+ * How one bundle's cases map onto the leaf ABI. `buffer` and, when present, `offset` and
+ * `length` decide the bytes and the length register; every other register the guest leaves
+ * at zero, so a bundle whose contract takes one must not be described here.
+ */
+export type CaseAdapter = {
+  id: string;
+  buffer: string;
+  offset: string | null;
+  length: string | null;
+  expects: readonly Expectation[];
+};
+
+/**
+ * The bundles whose public cases the leaf ABI can decide: one read-only buffer, a length,
+ * and values returned in registers. Each entry names the fields its cases actually use.
+ */
+export const CASE_ADAPTERS: readonly CaseAdapter[] = [
+  {
+    id: "core/strlen",
+    buffer: "buf_hex",
+    offset: "buf_offset",
+    length: "max_len",
+    expects: [{ field: "expected_rax", register: "rax", hex: false }],
+  },
+  {
+    id: "core/parse_u64_dec",
+    buffer: "input_hex",
+    offset: null,
+    length: null,
+    expects: [
+      { field: "expected_rax_hex", register: "rax", hex: true },
+      { field: "expected_rcx", register: "rcx", hex: false },
+      { field: "expected_rdx", register: "rdx", hex: false },
+    ],
+  },
+  {
+    id: "core/parse_i64_dec",
+    buffer: "input_hex",
+    offset: null,
+    length: null,
+    expects: [
+      { field: "expected_rax_hex", register: "rax", hex: true },
+      { field: "expected_rcx", register: "rcx", hex: false },
+      { field: "expected_rdx", register: "rdx", hex: false },
+    ],
+  },
+  {
+    id: "core/parse_u64_hex",
+    buffer: "input_hex",
+    offset: null,
+    length: null,
+    expects: [
+      { field: "expected_rax_hex", register: "rax", hex: true },
+      { field: "expected_rcx", register: "rcx", hex: false },
+      { field: "expected_rdx", register: "rdx", hex: false },
+    ],
+  },
+];
+
+export type CaseOutcome = {
+  name: string;
+  /** False when the case was not run, and `detail` says why. */
+  executed: boolean;
+  ok: boolean;
+  detail: string;
+};
+
+export type CaseReport = {
+  /** How many cases ran in the guest. */
+  executed: number;
+  /** How many cases the leaf ABI cannot decide. */
+  skipped: number;
+  /** How many cases ran and disagreed with their expectation. */
+  failed: number;
+  /**
+   * Why the suite did not run at all, when the host could not run a guest: the helper is
+   * missing, or the host gives it no namespace to isolate with. Empty when it ran.
+   */
+  host: string;
+  cases: CaseOutcome[];
+};/** The trace is capped so one long input cannot make a reply unbounded. */
+const MAX_TRACE_STEPS = 65536;
+
+function emptyReport(): CaseReport {
+  return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
+}
+
+function adapterFor(id: string): CaseAdapter | null {
+  for (const adapter of CASE_ADAPTERS) {
+    if (adapter.id === id) {
+      return adapter;
+    }
+  }
+  return null;
+}
+
+/** A hex string as bytes, or null when it is not hexadecimal. An empty string is no bytes. */
+function hexBytes(text: string): number[] | null {
+  if (text.trim().length === 0) {
+    return [];
+  }
+  const parsed = parseHexInput(text);
+  return parsed.ok === false ? null : parsed.bytes;
+}
+
+/**
+ * A 64-bit value as 16 lowercase hex digits. Whether the text is hex or decimal comes from
+ * the caller, never from the digits: `19` is nineteen in a decimal field and the byte the
+ * hex field says, and guessing between them would compare the wrong number.
+ */
+function hex64(text: string, isHex: boolean): string | null {
+  const trimmed = text.trim();
+  if (isHex) {
+    const digits = trimmed.startsWith("0x") || trimmed.startsWith("0X") ? trimmed.slice(2) : trimmed;
+    if (/^[0-9a-fA-F]{1,16}$/.test(digits) === false) {
+      return null;
+    }
+    return digits.toLowerCase().padStart(16, "0");
+  }
+  if (/^[0-9]+$/.test(trimmed) === false) {
+    return null;
+  }
+  const value = Number(trimmed);
+  if (Number.isSafeInteger(value) === false || value < 0) {
+    return null;
+  }
+  return value.toString(16).padStart(16, "0");
+}
+
+function sameText(left: string, right: string): boolean {
+  return left === right;
+}
+
+type PlannedCase =
+  | { ok: true; name: string; input: Uint8Array; expects: { register: string; want: string }[]; trace: boolean }
+  | { ok: false; name: string; detail: string };
+
+/** Reads one case against its bundle's adapter, or names the field that does not fit. */
+function planCase(adapter: CaseAdapter, item: JsonValue, index: number): PlannedCase {
+  const obj = asObj(item);
+  if (obj === null) {
+    return { ok: false, name: `case ${String(index)}`, detail: "the case is not an object" };
+  }
+  const named = asString(objGet(obj, "name"));
+  const name = named === null || named.length === 0 ? `case ${String(index)}` : named;
+  const bufferHex = asString(objGet(obj, adapter.buffer));
+  if (bufferHex === null) {
+    return { ok: false, name, detail: `the case names no ${adapter.buffer}` };
+  }
+  const buffer = hexBytes(bufferHex);
+  if (buffer === null) {
+    return { ok: false, name, detail: `${adapter.buffer} is not hex bytes` };
+  }
+  let body = buffer;
+  if (adapter.offset !== null) {
+    const offset = asSafeInt(objGet(obj, adapter.offset));
+    if (offset === null || offset < 0 || offset > buffer.length) {
+      return { ok: false, name, detail: `${adapter.offset} is not an offset inside ${adapter.buffer}` };
+    }
+    body = buffer.slice(offset);
+  }
+  if (adapter.length !== null) {
+    const length = asSafeInt(objGet(obj, adapter.length));
+    if (length === null || length < 0 || length > body.length) {
+      return { ok: false, name, detail: `${adapter.length} is not a length inside ${adapter.buffer}` };
+    }
+    body = body.slice(0, length);
+  }
+  const expects: { register: string; want: string }[] = [];
+  for (const expectation of adapter.expects) {
+    const raw = objGet(obj, expectation.field);
+    if (raw === null) {
+      return { ok: false, name, detail: `the case names no ${expectation.field}` };
+    }
+    const want = expectation.hex ? asString(raw) : asSafeInt(raw);
+    if (want === null) {
+      return { ok: false, name, detail: `${expectation.field} is not ${expectation.hex ? "a hex value" : "an integer"}` };
+    }
+    const text = typeof want === "number" ? String(want) : want;
+    const canonical = hex64(text, expectation.hex);
+    if (canonical === null) {
+      return { ok: false, name, detail: `${expectation.field} is not a 64-bit value` };
+    }
+    expects.push({ register: expectation.register, want: canonical });
+  }
+  let trace = false;
+  for (const expectation of adapter.expects) {
+    if (expectation.register !== "rax") {
+      trace = true;
+    }
+  }
+  return { ok: true, name, input: Uint8Array.from(body), expects, trace };
+}
+
+/** Host conditions that mean the guest never started, as opposed to a case that failed. */
+function hostProblem(error: string): boolean {
+  return (
+    error === "guest-exec-missing" ||
+    error === "guest-build" ||
+    error === "arch-mismatch" ||
+    error === "namespaces-unavailable" ||
+    error === "isolation-unavailable" ||
+    error === "guest-spawn" ||
+    error === "guest-nonsense"
+  );
+}
+
+/** The registers a run left, as 16 hex digits: primary result from the verdict, secondary from the last trace step. */
+function returnedRegisters(
+  reply: RunReply,
+): { rax: string; rcx: string | null; rdx: string | null; x0: string; x1: string | null; x2: string | null } {
+  const primary = hex64(reply.run.result, true);
+  let rcx: string | null = null;
+  let rdx: string | null = null;
+  let x1: string | null = null;
+  let x2: string | null = null;
+  const steps = reply.run.trace;
+  if (steps.length > 0) {
+    const last = steps[steps.length - 1] as TraceStep;
+    if (last.rcx !== undefined) rcx = hex64(last.rcx, true);
+    if (last.rdx !== undefined) rdx = hex64(last.rdx, true);
+    if (last.x1 !== undefined) x1 = hex64(last.x1, true);
+    if (last.x2 !== undefined) x2 = hex64(last.x2, true);
+  }
+  const p = primary === null ? "" : primary;
+  return { rax: p, rcx, rdx, x0: p, x1, x2 };
+}
+
+/** Compares every expected register, and reports the first disagreement. */
+function compareCase(expects: readonly { register: string; want: string }[], reply: RunReply): string {
+  if (reply.run.outcome !== "returned") {
+    const signal = reply.run.signalName === null ? "" : " (" + reply.run.signalName + ")";
+    return "the run ended in " + reply.run.outcome + signal + ", not a return";
+  }
+  const got = returnedRegisters(reply);
+  for (const expectation of expects) {
+    let have: string | null = null;
+    if (expectation.register === "rax") have = got.rax;
+    else if (expectation.register === "rcx") have = got.rcx;
+    else if (expectation.register === "rdx") have = got.rdx;
+    else if (expectation.register === "x0") have = got.x0;
+    else if (expectation.register === "x1") have = got.x1;
+    else if (expectation.register === "x2") have = got.x2;
+    if (have === null || have === "") {
+      return "the run did not report " + expectation.register;
+    }
+    if (sameText(have, expectation.want) === false) {
+      return expectation.register + " is 0x" + have + ", the case expects 0x" + expectation.want;
+    }
+  }
+  return "";
+}
+
+function caseName(item: JsonValue, index: number): string {
+  const obj = asObj(item);
+  const named = obj === null ? null : asString(objGet(obj, "name"));
+  return named === null || named.length === 0 ? `case ${String(index)}` : named;
+}
+
+function registersNamed(expects: readonly { register: string; want: string }[]): string {
+  const names: string[] = [];
+  for (const expectation of expects) {
+    names.push(expectation.register);
+  }
+  return names.join(", ");
+}
+
+/**
+ * Runs every case in a bundle's `tests/public.json`. `raw` is the parsed file the caller
+ * already digested and validated, and `bytes` is the same bundle code the static verifier
+ * read, so the cases run exactly the bytes that were verified.
+ */
+export function runPublicCases(
+  id: string,
+  bytes: readonly number[],
+  raw: JsonValue,
+  targetArch: string = DEFAULT_ARCH.id,
+): CaseReport {
+  const report = emptyReport();
+  const adapter = adapterFor(id);
+  const root = asObj(raw);
+  const items = root === null ? null : asArr(objGet(root, "cases"));
+  if (items === null) {
+    report.failed += 1;
+    report.cases.push({
+      name: "tests/public.json",
+      executed: false,
+      ok: false,
+      detail: "the cases file has no cases list",
+    });
+    return report;
+  }
+  const code = Uint8Array.from(bytes);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] as JsonValue;
+    if (adapter === null) {
+      report.skipped += 1;
+      report.cases.push({
+        name: caseName(item, i),
+        executed: false,
+        ok: true,
+        detail: "no case adapter for " + id + ": the leaf ABI cannot decide this bundle's cases",
+      });
+      continue;
+    }
+    const planned = planCase(adapter, item, i);
+    if (planned.ok === false) {
+      /* A case the adapter cannot read is a failure of the bundle's own cases file: it
+       * names a field that is missing, out of its buffer, or not a 64-bit value. */
+      report.failed += 1;
+      report.cases.push({ name: planned.name, executed: false, ok: false, detail: planned.detail });
+      continue;
+    }
+    const reply = runGuest({
+      code,
+      stdin: planned.input,
+      limits: DEFAULT_LIMITS,
+      trace: planned.trace,
+      maxSteps: planned.trace ? MAX_TRACE_STEPS : 0,
+      unverified: false,
+      requireNamespaces: true,
+      targetArch,
+    });
+    if (reply.error !== "") {
+      if (hostProblem(reply.error)) {
+        /* The host, not the bundle: no case ran, and the report says so rather than
+         * counting the case either way. */
+        report.host = reply.error;
+        report.skipped += 1;
+        report.cases.push({
+          name: planned.name,
+          executed: false,
+          ok: true,
+          detail: "the host ran no guest: " + reply.error + ": " + reply.detail,
+        });
+        continue;
+      }
+      report.executed += 1;
+      report.failed += 1;
+      report.cases.push({ name: planned.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+      continue;
+    }
+    report.executed += 1;
+    const disagreement = compareCase(planned.expects, reply);
+    if (disagreement === "") {
+      report.cases.push({
+        name: planned.name,
+        executed: true,
+        ok: true,
+        detail: "matched " + registersNamed(planned.expects),
+      });
+    } else {
+      report.failed += 1;
+      report.cases.push({ name: planned.name, executed: true, ok: false, detail: disagreement });
+    }
+  }
+  return report;
+}

@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "buf_hex": "",
+        "len": 0,
+        "byte": 65
+      },
+      "expected": {
+        "found": 0
+      }
+    },
+    {
+      "name": "first_of_duplicates",
+      "inputs": {
+        "buf_hex": "1020302030",
+        "len": 5,
+        "byte": 32
+      },
+      "expected": {
+        "found": {
+          "ptr": "buf",
+          "offset": 1
+        }
+      }
+    },
+    {
+      "name": "miss",
+      "inputs": {
+        "buf_hex": "010203",
+        "len": 3,
+        "byte": 66
+      },
+      "expected": {
+        "found": 0
+      }
+    }
+  ]
+}

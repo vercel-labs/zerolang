@@ -25,11 +25,27 @@ project/
     <sha256>/receipt.json   evaluator-authenticated HMAC receipt
 ```
 
+Standalone programs and catalog items using `zerolang-manifest-v2` (as in `examples/`) keep their
+manifest and sources in the unified layout:
+
+```text
+program/
+  manifest.json             zerolang-manifest-v2 (kind: "program", per-file SHA-256 digests)
+  intent.md                 freeform prose intent
+  spec.json                 optional portable functional spec (or specs/<name>.spec.json)
+  contracts/                optional routine contracts
+  src/<arch>/<name>.hex     instruction-framed hex source (x86_64, aarch64, wasm32)
+  proof/<arch>/             optional per-architecture proof hints
+  tests/                    public.json cases and/or *.test.ts, test_*.py scripts
+```
+
 `project.json` declares schema `zerolang-project-v1`, and each `receipt.json` declares
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
-`capacity`, `used_length`, `allowed_edges`). `zero edit` and `zero test` compare `project.json`'s ranges against the active
-authenticated receipt's `ranges` array and fail with `receipt-untrusted` if `project.json` was
-edited by hand.
+`capacity`, `used_length`, `allowed_edges`). `zero edit`, `zero write`, `zero test`, and
+`zero receipt` compare `project.json`'s ranges against the active authenticated receipt's
+`ranges` array and fail with `receipt-untrusted` if `project.json` was edited by hand.
+`zero test` and `zero receipt` also require the working image `app` to hash to the receipt's
+`app_digest`, and fail with `stale-base` when `app` is not the image that revision published.
 
 ## `intent.md`
 
@@ -41,8 +57,8 @@ edited by hand.
 4. Ambiguity rulings made wherever the specification had more than one reading.
 
 Acceptance criteria are frozen before bytes change. Because every receipt binds `intent_digest`,
-modifying `intent.md` after a revision is sealed invalidates the receipt and causes the next `edit`
-or `receipt` check to refuse until a fresh baseline is created.
+modifying `intent.md` after a revision is sealed invalidates the receipt, and `observe`, `test`,
+`receipt`, `edit`, `write`, and `rollback` refuse until a fresh baseline is created.
 
 ## Authenticated `receipt.json` and external key
 
@@ -59,8 +75,9 @@ Any key file inside a project directory is ignored.
 | `intent_digest`, `tests_digest` | SHA-256 digests of `intent.md` and `tests/public.json` |
 | `parent_digest` | Digest of the prior accepted revision, or `null` for revision 1 |
 | `verifier` | `{ name, version, profile }` applied at acceptance |
-| `target`, `abi` | `"linux-x86_64"` and `"zerolang-leaf-v1"` |
-| `envelope_digest` | Pinned envelope digest (`"none:unpinned"` in current raw-range projects) |
+| `target`, `abi` | `"linux-x86_64"` / `"zerolang-leaf-v1"` or `"linux-aarch64"` / `"zerolang-leaf-arm64-v1"` |
+| `envelope_digest` | SHA-256 of the pinned startup envelope for template ELF64 projects, or `"none:unpinned"` for raw-range projects |
+| `exceptions_digest` | Optional SHA-256 of `exceptions.json` when the project carries reviewed exceptions (omitted when absent) |
 | `results` | `{ public: CaseResult[], hidden: CaseResult[] }` |
 | `ranges` | Exact `RangeRecord` list (`range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, `digest`, `allowed_edges`) |
 

@@ -14,9 +14,11 @@ bytes through verification, isolated execution, instruction tracing, project cre
 editing, receipt authentication, rollback, and catalog validation.
 
 <Callout title="Platform requirements">
-  `verify-leaf`, `profile`, and `catalog validate` run on every supported platform. Steps that
-  execute bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and project commands with public cases)
-  require Linux `x86_64` with `guest-exec` placed next to `zero`.
+  Static verification, `profile`, `catalog`, hex tools, WebAssembly execution (`trace`, `fuzz --wasm`,
+  `profile --wasm`), and Linux AArch64 execution (via the built-in emulator) run on every supported
+  platform. Steps that execute x86-64 bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and x86-64
+  project commands with public cases) require Linux `x86_64` with `guest-exec` placed next to `zero`,
+  or Windows `x64` with WSL2 and a Linux `guest-exec` next to `zero.exe`.
 </Callout>
 
 <SpecCard title="CLI exit code contract" badge="JSON stdout" badgeVariant="gray">
@@ -38,13 +40,13 @@ pnpm run build
 ```
 
 ```json
-{"name":"zero","version":"0.11.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.14.1","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ## Verify a leaf and inspect a refusal
 
 Save the 25-byte leaf as `leaf_sum.hex`. Each line starts with its hex byte offset, followed by the
-instruction bytes and an optional read-only comment after `;`.
+instruction bytes and an optional read-only comment after `;` or `#`.
 
 ```text title="leaf_sum.hex"
 0000: 31 c0          ; xor eax, eax
@@ -278,7 +280,7 @@ history chain, and refuses any project directory or working image reached throug
 
 ## Validate a catalog bundle
 
-Validate any of the 33 routine bundles shipped under `catalog/`:
+Validate any of the 94 routine bundles shipped under `catalog/`:
 
 ```sh
 ./dist/zero catalog validate --dir catalog/core/find_byte@0.0.0 --json
@@ -291,10 +293,11 @@ Validate any of the 33 routine bundles shipped under `catalog/`:
   "message": "catalog bundle valid",
   "id": "core/find_byte",
   "version": "0.0.0",
-  "bundleDigest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f",
+  "kind": "routine",
+  "bundleDigest": "sha256:d540e9602a450f7fac1abeee218bc6a41189a745cfbf96b4950cbb075a63bd4d",
   "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
   "codeBytes": 21,
-  "checkedFiles": 7,
+  "checkedFiles": 6,
   "errors": []
 }
 ```
@@ -305,8 +308,9 @@ Validate any of the 33 routine bundles shipped under `catalog/`:
 | --- | ---: | ---: | --- | --- |
 | `leaf_sum.hex` | <Num>25</Num> | <Num>10</Num> | instructions | `zero verify-leaf` |
 | `sum-bytes/app` | <Num>4,160</Num> | <Num>1</Num> | range (64 B capacity) | `zero create` / `zero edit` |
-| `catalog/core/find_byte@0.0.0` | <Num>21</Num> | <Num>7</Num> | manifest files | `zero catalog validate` |
+| `catalog/core/find_byte@0.0.0` | <Num>21</Num> | <Num>6</Num> | manifest files | `zero catalog validate` |
 
-Commands not exercised in this walkthrough (`run-elf`, `profile`, and `verify-leaf --calls`) are
-specified in the [CLI reference](/docs/cli). Project commands do not attach a call table or embed
-catalog bundles into `app`.
+Commands not exercised in this walkthrough (`verify`, `audit`, `verify-elf`, `infer-contract`,
+`catalog place`, `run-elf`, `fuzz`, `profile`, and `verify-leaf --calls`) are specified in the
+[CLI reference](/docs/cli). To embed a catalog bundle into a project range and call it with
+`call rel32`, use `zero catalog place`.

@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { normalizeReg } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -129,7 +129,7 @@ test("PR 3: all 4 bundles pass `catalog validate --dir` and `--contract`", () =>
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 7);
+    assert.equal(report.checkedFiles, 6);
     assert.deepEqual(report.errors, []);
 
     const contractRes = runCli(["catalog", "validate", "--contract", join(dirPath, "contract.json"), "--json"]);
@@ -139,15 +139,13 @@ test("PR 3: all 4 bundles pass `catalog validate --dir` and `--contract`", () =>
   }
 });
 
-test("PR 3: tampering x86_64.bin fails closed with catalog-digest-mismatch", () => {
+test("PR 3: tampering x86_64/code.bin fails closed with catalog-digest-mismatch", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr3-tamper-"));
   try {
     const copy = join(dir, "write_png_stored@0.0.0");
     cpSync(bundleAbs("catalog/img/write_png_stored@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64.bin");
-    const bytes = readFileSync(binPath);
-    bytes[0] = (bytes[0] as number) ^ 0x01;
-    writeFileSync(binPath, bytes);
+    const hexPath = join(copy, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const res = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(res.status, 1);
     const report = JSON.parse(res.stdout) as CatalogReport;
@@ -158,14 +156,14 @@ test("PR 3: tampering x86_64.bin fails closed with catalog-digest-mismatch", () 
   }
 });
 
-test("PR 3: all 4 routines match x86_64.hex, decode cleanly, pass CFG, dual-decoder crossCheck, and clobber audit", () => {
+test("PR 3: all 4 routines match x86_64/code.hex, decode cleanly, pass CFG, dual-decoder crossCheck, and clobber audit", () => {
   for (const spec of PR3_ROUTINES) {
     const dirPath = bundleAbs(spec.dir);
-    const bin = readFileSync(join(dirPath, "x86_64.bin"));
-    const hexText = readFileSync(join(dirPath, "x86_64.hex"), "utf8");
+    const bin = readHexFile(join(dirPath, "x86_64", "code.hex"));
+    const hexText = readFileSync(join(dirPath, "x86_64", "code.hex"), "utf8");
     const parsed = parseHexInput(hexText);
     if (parsed.ok === false) {
-      assert.fail(`${spec.id}: x86_64.hex parse failed: ${parsed.error.message}`);
+      assert.fail(`${spec.id}: x86_64/code.hex parse failed: ${parsed.error.message}`);
     }
     assert.equal(bin.length, spec.expectedBytes, spec.id);
     assert.deepEqual(Array.from(bin), parsed.bytes, `${spec.id}: bin/hex mismatch`);
@@ -216,7 +214,7 @@ test("PR 3: all 4 routines match x86_64.hex, decode cleanly, pass CFG, dual-deco
 test("PR 3: pure routines pass standalone verify-leaf and direct call contracts, and mem_write routines are capability-gated", () => {
   for (const spec of PR3_ROUTINES) {
     if (!spec.standaloneLeafVerifiable) continue;
-    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "x86_64.hex"), "--json"]);
+    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "x86_64", "code.hex"), "--json"]);
     assert.equal(res.status, 0, `${spec.id}: ${res.stdout}${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyReport;
     assert.equal(report.ok, true, spec.id);
@@ -261,7 +259,7 @@ GUARD = 16
 CANARY = 0xFE
 
 def load_routine(rel_dir, restype, argtypes):
-    path = os.path.join(root, "catalog", rel_dir, "x86_64.bin")
+    path = os.path.join(root, "catalog", rel_dir, "x86_64", "code.bin")
     with open(path, "rb") as f:
         code = f.read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
@@ -401,7 +399,9 @@ for w, h in [(1, 1), (5, 7), (17, 13), (64, 33), (129, 65), (257, 129)]:
 print("ALL_OK")
 `;
 
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8", timeout: 30_000 });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8", timeout: 30_000 }),
+  );
   assert.equal(res.status, 0, `python oracle harness failed: ${res.stdout}${res.stderr}`);
   assert.match(res.stdout, /ALL_OK/);
 });

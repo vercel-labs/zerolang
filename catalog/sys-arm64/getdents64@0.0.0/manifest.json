@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/getdents64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:a9e8cd6e4bfb404bf76426aa1586cab0e594beb4fd654d4c1b6f061084b7cead",
+    "aarch64/convention.md": "sha256:3dce6f913f990b7f746a1206c7ce10ddf8c1acd243303389ec777f92b5a907ba",
+    "aarch64/proof-card.md": "sha256:47015009d48cb71526ce736e3e7121861918f85b1f99782fd7cbe91499399e86",
+    "contract.json": "sha256:998ff717eadb67dcceb35cfa1cd73aa7befac2f028b45c7c8507406a52c97ec6",
+    "intent.md": "sha256:32680957b9bc942873bf7413a5c794f61f00c3c23cff03e731722f483e97930b",
+    "tests/public.json": "sha256:ec3756e0802c6b0899fb892545a0611b4f6b34a13e08d24dc0446aa15cb8c196"
+  },
+  "bundle_digest": "sha256:335caa9d454231209b685c5db17c2638618b22ff17bf0d9f41ceef2c4ee8d81d"
+}

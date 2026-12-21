@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/mmap",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:44fdcb91daa03b69f2c74d279e0d9818414e44ab1211857a84879c0b2ed96f63",
+    "aarch64/convention.md": "sha256:cd8210c97665ec4b3c62e260437b55c028616da5c95841b2049f18a6a8066d0e",
+    "aarch64/proof-card.md": "sha256:9af2141933632452fb6d1924020c5880a94802510b21c40cedc0d40e87ce9c8e",
+    "contract.json": "sha256:9b99faa1d60812c9ffbbe366776355dc563f026a67b34121cee27c28b7eea501",
+    "intent.md": "sha256:8650c909c50945baaa35e19940ea0a175f233761acb30134086137c75427d24e",
+    "tests/public.json": "sha256:1baec8dab5757376e76005e1b9bfa41c73a1b7f2c78495b208965e0d23c55ceb"
+  },
+  "bundle_digest": "sha256:904a030f9fa7862dff5c9e67f80aed839fc29e4856ca30baec14e12eca510b52"
+}

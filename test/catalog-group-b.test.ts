@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { normalizeReg } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type RoutineMeta = {
   id: string;
@@ -93,7 +93,7 @@ test("all 9 Group B catalog bundles pass `catalog validate --dir` and `--contrac
     assert.equal(dirReport.id, routine.id);
     assert.equal(dirReport.version, "0.0.0");
     assert.equal(dirReport.codeBytes, routine.expectedBytes);
-    assert.equal(dirReport.checkedFiles, 7);
+    assert.equal(dirReport.checkedFiles, 6);
 
     const contractRes = runCli([
       "catalog",
@@ -111,16 +111,10 @@ test("all 9 Group B catalog bundles pass `catalog validate --dir` and `--contrac
 test("all 9 Group B routines decode cleanly, pass objdump cross-check, have reducible CFGs, and respect clobbers/preserves", () => {
   for (const routine of GROUP_B_ROUTINES) {
     const dirPath = bundleAbs(routine.dir);
-    const bin = readFileSync(join(dirPath, "x86_64.bin"));
-    const hexText = readFileSync(join(dirPath, "x86_64.hex"), "utf8");
+    const hexText = readFileSync(join(dirPath, "x86_64", "code.hex"), "utf8");
     const parsedHex = parseHexInput(hexText);
     if (parsedHex.ok === false) {
-      assert.fail(`${routine.id}: x86_64.hex parse failed: ${parsedHex.error.message}`);
-    }
-
-    assert.equal(parsedHex.bytes.length, bin.length, `${routine.id}: hex/bin length mismatch`);
-    for (let i = 0; i < bin.length; i++) {
-      assert.equal(parsedHex.bytes[i], bin[i], `${routine.id}: hex/bin byte mismatch at ${String(i)}`);
+      assert.fail(`${routine.id}: x86_64/code.hex parse failed: ${parsedHex.error.message}`);
     }
 
     const decoded = decodeLeaf(parsedHex.bytes);
@@ -164,7 +158,7 @@ test("all 9 Group B routines decode cleanly, pass objdump cross-check, have redu
 test("all 5 pure Group B routines pass standalone `verify-leaf` with dual-decoder oracle", () => {
   for (const routine of GROUP_B_ROUTINES) {
     if (!routine.pure) continue;
-    const hexPath = join(bundleAbs(routine.dir), "x86_64.hex");
+    const hexPath = join(bundleAbs(routine.dir), "x86_64", "code.hex");
     const res = runCli(["verify-leaf", "--file", hexPath]);
     assert.equal(res.status, 0, `${routine.id}: ${res.stdout} ${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyLeafReport;
@@ -325,7 +319,7 @@ def load_routine(name):
     if name in loaded:
         return loaded[name]
     bdir = os.path.join(ROOT, "catalog", "core", f"{name}@0.0.0")
-    with open(os.path.join(bdir, "x86_64.bin"), "rb") as f:
+    with open(os.path.join(bdir, "x86_64", "code.bin"), "rb") as f:
         code = f.read()
     with open(os.path.join(bdir, "contract.json"), "r", encoding="utf-8") as f:
         contract = json.load(f)
@@ -788,10 +782,12 @@ counts["core/sort_u64"] = c
 print(json.dumps(counts))
 `;
 
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], {
-    encoding: "utf8",
-    timeout: 60_000,
-  });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], {
+      encoding: "utf8",
+      timeout: 60_000,
+    }),
+  );
   assert.equal(res.status, 0, `native execution failed:\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
   const counts = JSON.parse(res.stdout.trim()) as Record<string, number>;
   for (const routine of GROUP_B_ROUTINES) {

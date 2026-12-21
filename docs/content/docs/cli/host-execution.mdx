@@ -10,14 +10,21 @@ related:
 ---
 
 The host commands run machine code inside `guest-exec` (`native/guest-exec.c`), which the binary
-looks for next to itself. The leaf commands verify the bytes first, so a leaf the verifier rejects
-never reaches the helper. Each command prints one JSON verdict on `stdout` and exits 0 when the
-guest `returned` or `exited` with the prediction, if any, matching, 1 when the verifier refused the
-bytes, the run ended any other way, or a prediction diverged, and 2 when the command itself could
-not run.
+looks for next to itself, or on the built-in AArch64 emulator for `linux-aarch64` leaves and
+`EM_AARCH64` static ELF64 images when running on a non-arm64/non-Linux host or when `guest-exec` is
+absent. The leaf commands verify the bytes first, so a leaf the verifier rejects never runs. Each
+command prints one JSON verdict on `stdout` and exits 0 when the guest `returned` or `exited` with
+the prediction, if any, matching, 1 when the verifier refused the bytes, the run ended any other
+way, or a prediction diverged, and 2 when the command itself could not run.
 
 The helper needs unprivileged user namespaces. `--allow-no-namespaces` is the opt-out for a host
 that cannot provide them, and `isolation.required` in the report records which way the run went.
+
+`guest-exec` is a Linux program. On Windows, `zero` runs it inside WSL2: it starts the helper
+through `wsl.exe -e`, passes each path in the guest's form (`C:\work` is `/mnt/c/work`), and sets
+the run's directory with `--cd`. A host with WSL2 not installed is refused with `wsl-missing`, a
+host with no distribution with `wsl-no-distribution`, and a default distribution running WSL1 with
+`wsl-not-wsl2`. Each exits 2, and the detail names the command that fixes it.
 
 ## `zero run-leaf` and `zero trace-leaf`
 
@@ -30,7 +37,8 @@ the registers before each instruction.
 | --- | --- | --- | --- |
 | `--code <path>` | both | required | The leaf as a file of raw bytes |
 | `--code-hex <hex>` | both | required | The leaf as hex pairs with no spaces |
-| `--stdin <path>` | both | empty | Input bytes for `rdi` and `rsi` |
+| `--target <id>` | both | `linux-x86_64` | Target architecture: `linux-x86_64` or `linux-aarch64` |
+| `--stdin <path>` | both | empty | Input bytes for `rdi`/`rsi` (x86-64) or `x0`/`x1` (AArch64) |
 | `--stdin-hex <hex>` | both | empty | Input bytes as a hex string |
 | `--timeout-ms <n>` | both | <Num>2000</Num> | Wall-clock limit |
 | `--cpu-ms <n>` | both | <Num>1000</Num> | CPU-time limit (`RLIMIT_CPU`) |
@@ -122,7 +130,8 @@ so a breakpoint inside a loop reports every pass.
 
 Takes the flags of `run-leaf`, and adds one entry to `trace` for each executed instruction. Each
 entry holds `offset` and the registers before the instruction runs: `rax`, `rdi`, `rsi`, `rcx`,
-`rdx`, `r8`, `r9`, `r10`, `r11`, and `rflags`, all as 64-bit hex strings.
+`rdx`, `r8`, `r9`, `r10`, `r11`, and `rflags` on `linux-x86_64`, or `x0` through `x7`, `sp`, and
+`nzcv` on `linux-aarch64`, all as 64-bit hex strings.
 
 `--max-steps` caps the trace. A run that reaches the cap ends with `"outcome": "step-limit"`.
 
@@ -137,6 +146,11 @@ a step leaves out is not compared.
 ]
 ```
 
+Every step is checked before the run. A step that is not an object, a step with no `offset`, a
+field whose value is not a finite number or a non-empty string, and a field the format does not
+define are each refused with `predict-invalid` and exit 2. A refused file never reaches the guest,
+so a mistyped register name cannot pass on its `offset` alone.
+
 `diff` then says whether the prediction held. When it did not, `diff` names the first step that
 diverged: its `index`, its `offset`, the `reason` (`offset`, `register`, `missing`, or `extra`),
 the `field`, and the `predicted` and `actual` values. A divergent prediction exits 1 even when the
@@ -144,21 +158,24 @@ leaf itself returned.
 
 ## `zero run-elf`
 
-Runs one whole static ELF64 program. Every `PT_LOAD` segment is mapped at the address its own
-program header names. No byte is translated, copied, or relocated. An image that would need any of
-that is refused before the first guest instruction, with status 1: `elf-dynamic-base` for `ET_DYN`,
-`elf-interpreter` for a `PT_INTERP` request, `elf-dynamic` for a `PT_DYNAMIC` section,
-`elf-segment-unaligned`, `elf-segment-overlap`, or `elf-entry` when the entry point is not inside
-an executable segment. An unreadable file is refused as `elf-unreadable` with status 2.
+Runs one whole static ELF64 program (`EM_X86_64` or `EM_AARCH64`). On Linux `x86_64`, `guest-exec`
+maps every `PT_LOAD` segment of an `ET_EXEC` image at the address its own program header names and
+refuses images needing relocation (`elf-dynamic-base` for `ET_DYN`, `elf-interpreter` for
+`PT_INTERP`, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned`, `elf-segment-overlap`, or
+`elf-entry`). On AArch64, `EM_AARCH64` images run natively in a source-built `guest-exec` on Linux
+`aarch64`, or on the built-in AArch64 emulator on any other platform (or when `guest-exec` is
+absent), supporting both `ET_EXEC` and static PIE `ET_DYN` images. An unreadable file is refused as
+`elf-unreadable` with status 2.
 
 ### `run-elf` flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--elf <path>` | required | The image, a static `ET_EXEC` ELF64 file |
+| `--elf <path>` | required | The image, a static ELF64 file (`EM_X86_64` `ET_EXEC`, or `EM_AARCH64` `ET_EXEC` / static PIE `ET_DYN` in the emulator) |
 | `--argv <value>` | none | One guest argument. Repeat the flag for each one, `argv[0]` is always `image` |
 | `--stdin <path>`, `--stdin-hex <hex>` | empty | The input, on descriptor zero |
 | `--fixture-dir <dir>` | none | The one directory the guest may read, read-only. `fixture.path` in the report names the path to open |
+| `--output-dir <dir>` | none | Optional directory mounted read-write at `/output` for guest output files |
 | `--allow-syscalls <list>` | `elf-static` | A profile or a list of names the guest may issue |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--max-input <n>` | <Num>1048576</Num> | The largest input the helper reads |
@@ -188,8 +205,9 @@ the image issues only those calls.
 The report is the leaf report with the whole-program fields filled in. `mode` is `elf`. `entry` is
 the address the guest was entered at. `argv` is the vector it was given. `syscalls.declared` is the
 set it could issue. `fixture` names the directory and whether it was mounted, and `regions` lists
-the segments, with the file offset each one came from. There is no whole-program verifier, so
-`verified` is `false`: the report says what ran, not that something proved it.
+the segments, with the file offset each one came from. Because `run-elf` executes without calling
+`verify-elf` first, `verified` is `false`: use `zero verify-elf` or `zero verify` to verify an image
+statically.
 
 A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
 `rsp` while the guest was stopped.
@@ -340,4 +358,6 @@ The report keeps the hottest lines and ranges. The hot-line list is cut to two e
 | `limits` | How many hot lines and hot ranges the report kept |
 
 The recording must come from a host that permits `perf_event_paranoid` at 2 or lower. Profiling a
-guest run from inside `zero` is not available.
+native guest run from inside `zero` is not available. For WebAssembly modules, `zero profile --wasm`
+profiles execution directly on the built-in interpreter without `perf` (see
+[WebAssembly commands](/docs/wasm/commands)).

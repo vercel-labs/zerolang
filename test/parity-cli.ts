@@ -14,12 +14,29 @@ import { ROOT } from "./harness.ts";
 
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
 
+/**
+ * A caller that reads one byte of its input through `core/memchr`: `mov edx, 10`, a
+ * `call rel32` to the placement at 4224, and `ret`. The call ends at 4106, so its
+ * displacement is 4224 - 4106 = 118 = 0x76.
+ */
+const CALLER: string = "ba 0a 00 00 00 e8 76 00 00 00 c3";
+
+/**
+ * A caller that tail-calls `core/memchr` at 4224 from 4096: `mov edx, 10`, then
+ * `jmp rel32`. The jump ends at 4106, so its displacement is 4224 - 4106 = 118 = 0x76.
+ */
+const TAIL_CALLER: string = "ba 0a 00 00 00 e9 76 00 00 00";
+
+/** More bytes than the 64-byte range `b` in the second project holds. */
+const OVER_CAPACITY: string = "90".repeat(80);
+
 type Step = { args: (dir: string) => string[] };
 
 const STEPS: Step[] = [
   { args: (dir) => ["create", dir, "--range", "leaf_sum:4096:64", "--leaf", LEAF] },
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["observe", "--project", dir, "--range", "leaf_sum"] },
+  { args: (dir) => ["observe", "--project", dir, "--range", "leaf_sum", "--flow"] },
   { args: (dir) => ["observe", "--project", dir, "--range", "leaf_missing"] },
   { args: (dir) => ["receipt", "--project", dir] },
   { args: (dir) => ["test", "--project", dir] },
@@ -69,10 +86,73 @@ const STEPS: Step[] = [
     ],
   },
   { args: (dir) => ["test", "--project", join(dir, "two")] },
+  // A range that starts empty takes its bytes and its used length from a write, and the
+  // range table the project published with it is what `observe`, `test`, and `receipt`
+  // read afterwards.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF] },
+  { args: (dir) => ["observe", "--project", join(dir, "two"), "--range", "b"] },
+  { args: (dir) => ["test", "--project", join(dir, "two")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "two")] },
+  // A shorter leaf over the same range moves the used length down and refills the slack.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", "31 c0 c3"] },
+  { args: (dir) => ["observe", "--project", join(dir, "two"), "--range", "b"] },
+  // Refusals: bytes past the capacity, two sources for the bytes, and no source at all.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", OVER_CAPACITY] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF, "--leaf-file", "test/fixtures/perf/drop.hex"] },
+  // A framed leaf file, with rulers and comments, is read and applied.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex"] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
+  // A starting image: static PIE ELF64 with pinned envelope at 0x1000 and leaf_main at 0x1100.
+  { args: (dir) => ["create", join(dir, "image"), "--template", "elf64-pie"] },
+  { args: (dir) => ["observe", "--project", join(dir, "image")] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
+  { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "image")] },
+  // Linux AArch64 static PIE template: create, verify-elf, write, verify-elf, receipt.
+  { args: (dir) => ["create", join(dir, "image-arm64"), "--template", "elf64-pie-arm64"] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image-arm64", "app"), "--project", join(dir, "image-arm64")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "image-arm64")] },
+  // A catalog placement: the bundle's bytes go into a range, the project and the receipt
+  // record the bundle, and a caller in another range may then call it.
+  { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["observe", "--project", join(dir, "placed"), "--range", "memchr"] },
+  { args: (dir) => ["receipt", "--project", join(dir, "placed")] },
+  { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", CALLER] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", TAIL_CALLER] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0"] },
+  { args: (dir) => ["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0"] },
+  { args: () => ["catalog", "verify", "--dir", "catalog/core/nope@0.0.0"] },
+  { args: (dir) => ["create", join(dir, "unknown"), "--template", "no-such-image"] },
+  { args: (dir) => ["create", join(dir, "mod"), "--abi", "zerolang-module-v1", "--range", "ocean:4096:8192", "--leaf", "0f 28 c0 c3"] },
+  { args: (dir) => ["test", "--project", join(dir, "mod")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "mod")] },
+  { args: (dir) => ["create", join(dir, "badabi"), "--abi", "no-such-abi", "--range", "r:0:64", "--leaf", "31 c0 c3"] },
   { args: () => ["--version", "--json"] },
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },
   { args: (dir) => ["observe", "--project", join(dir, "missing")] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex", "--out", join(dir, "fnv1a.bin")] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex", "--out", join(dir, "fnv1a-x.bin"), "--executable"] },
+  { args: () => ["pack"] },
+  { args: (dir) => ["create", join(dir, "wasm-over"), "--target", "wasm32-core", "--range", "fn0:0:257", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-core"), "--target", "wasm32-core", "--range", "fn0:0:256", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-core"), "--template", "wasm32-core"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-wasi"), "--template", "wasm32-wasi"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-browser"), "--template", "wasm32-browser"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-mismatch"), "--template", "wasm32-wasi", "--target", "wasm32-browser"] },
+  { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
+  // Linux AArch64 project flow: create, observe --flow, write, and receipt.
+  { args: (dir) => ["create", join(dir, "arm64"), "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", "e0 03 01 aa c0 03 5f d6"] },
+  { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
+  { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
+  { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

@@ -21,6 +21,7 @@
  * `unmapped` covers an address that is not in the table, including one inside a writable
  * region, where no class in this vocabulary applies.
  */
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import type { GuestRegion, GuestRun } from "./protocol.ts";
 
 export type { GuestRegion };
@@ -30,6 +31,7 @@ export type FaultClass =
   | "input-oob-past-end"
   | "input-write-readonly"
   | "stack-guard-overflow"
+  | "segment-guard-oob"
   | "code-write-wx"
   | "unmapped";
 
@@ -43,7 +45,7 @@ export type FaultInput = {
 };
 
 /** The first page a null access reaches. */
-const NULL_PAGE: number = 4096;
+const NULL_PAGE: number = DEFAULT_ARCH.pageBytes;
 const SIGILL: number = 4;
 const SIGFPE: number = 8;
 
@@ -81,6 +83,7 @@ export function classifyFault(input: FaultInput): FaultClass | null {
   if (region === null) return "unmapped";
   if (region.name === "input-guard") return "input-oob-past-end";
   if (region.name === "stack-guard") return "stack-guard-overflow";
+  if (region.name === "segment-guard") return "segment-guard-oob";
   if (region.perms === "rx") return "code-write-wx";
   if (region.name === "input") return "input-write-readonly";
   return "unmapped";

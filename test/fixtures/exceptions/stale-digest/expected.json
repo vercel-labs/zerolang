@@ -1,0 +1,18 @@
+{
+  "with_source": false,
+  "verify": {
+    "status": 1,
+    "ok": false,
+    "code": "exception-stale",
+    "waived_by": "stale-site",
+    "waivers": [
+      "stale-site"
+    ]
+  },
+  "audit": {
+    "status": 1,
+    "ok": false,
+    "code": "exception-stale",
+    "total_exceptions": 1
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/fresnel_schlick",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:488d35d656ceba99d32ecf6a051fd189f0ae96782b0156644b79628d033abfae",
+    "intent.md": "sha256:75eacbbe5ce9715e4ed3b618a937e877f81445d636a49a26a678794cfd0fa398",
+    "tests/public.json": "sha256:1a87fc531733f33cecc3307207df18aa5c9e6797d4341550cec36d7d4c1d4b0a",
+    "x86_64/code.hex": "sha256:958715ee2c77e249cbc514ef19dd65524272164d41b8f1b64585f4e64af7d8b9",
+    "x86_64/convention.md": "sha256:b7cb084711174cfbb716f30f6bda07b24707c311597a262c76ed159bf3dbf59e",
+    "x86_64/proof-card.md": "sha256:0410996d9f8fb2bcdd4e0bc795def3a4e96dabd352fafb8cfad1fe254a255a7f"
+  },
+  "bundle_digest": "sha256:3d655a7680af947b8def3f42720bb92fc1955b346eaadfbdd0261da93882f1d8"
+}

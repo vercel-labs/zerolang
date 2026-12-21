@@ -19,16 +19,25 @@
  * that is not a JSON-RPC 2.0 object is -32600, an unknown method is -32601, and a
  * request whose params this server cannot read is -32602.
  */
+import { readSync, writeSync } from "node:fs";
+import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
+  archForDocument,
+  codeActionsAt,
   diagnosticsFor,
   applyChange,
   definitionAt,
   hoverAt,
+  offsetPreviewAt,
+  PREVIEW_COMMAND,
   referencesAt,
   type Diagnostic,
   type Document,
   type Hover,
+  type CodeAction,
   type Location,
+  type OffsetPreviewAnswer,
+  type OffsetPreviewRequest,
   type Position,
   type Range,
 } from "./handlers.ts";
@@ -50,7 +59,12 @@ import {
 export type ServerState = {
   documents: Map<string, Document>;
   shutdownRequested: boolean;
+  arch?: ArchDescriptor;
 };
+
+function serverArch(state: ServerState): ArchDescriptor {
+  return state.arch ?? DEFAULT_ARCH;
+}
 
 export type Writer = (payload: string) => void;
 
@@ -88,6 +102,87 @@ function hoverJson(hover: Hover): JsonValue {
     contents: { kind: hover.contents.kind, value: hover.contents.value },
     range: rangeJson(hover.range),
   };
+}
+
+/** A code action on the wire. It carries a command and never an edit. */
+function codeActionJson(action: CodeAction): JsonValue {
+  const argumentsJson: JsonValue[] = [];
+  for (const argument of action.command.arguments) {
+    argumentsJson.push({
+      uri: argument.uri,
+      at: argument.at,
+      old_length: argument.old_length,
+      delta: argument.delta === undefined ? null : argument.delta,
+    });
+  }
+  return {
+    title: action.title,
+    kind: action.kind,
+    command: {
+      title: action.command.title,
+      command: action.command.command,
+      arguments: argumentsJson,
+    },
+  };
+}
+
+/** A preview answer on the wire, with every offset in the document's notation. */
+function previewJson(answer: OffsetPreviewAnswer): JsonValue {
+  const report = answer.report;
+  const relocated: JsonValue[] = [];
+  for (const field of report.relocated) {
+    relocated.push({
+      insn_offset: field.insn_offset,
+      insn_offset_after: field.insn_offset_after,
+      kind: field.kind,
+      offset: field.offset,
+      length: field.length,
+      old_disp: field.old_disp,
+      new_disp: field.new_disp,
+      target: field.target,
+      old_hex: field.old_hex,
+      new_hex: field.new_hex,
+    });
+  }
+  return {
+    ok: report.ok,
+    command: report.command,
+    reads_only: report.reads_only,
+    uri: report.uri,
+    at: report.at,
+    old_length: report.old_length,
+    new_length: report.new_length,
+    delta: report.delta,
+    relocated: relocated,
+    replacement_hex: report.replacement_hex,
+    proposed_hex: report.proposed_hex,
+    code: report.code,
+    message: report.message,
+    offset: report.offset,
+  };
+}
+
+/** A preview request from a `workspace/executeCommand` argument, or null. */
+function readPreviewRequest(value: JsonValue | undefined): OffsetPreviewRequest | null {
+  const uri = stringField(value, "uri");
+  const at = integerField(value, "at");
+  const oldLength = integerField(value, "old_length");
+  if (uri === null || at === null || oldLength === null || at < 0 || oldLength < 0) {
+    return null;
+  }
+  const delta = integerField(value, "delta");
+  const newHex = stringField(value, "new_hex");
+  if (delta === null && newHex === null) {
+    return null;
+  }
+  const request: OffsetPreviewRequest = { uri, at, old_length: oldLength };
+  if (delta !== null) {
+    request.delta = delta;
+  }
+  if (newHex !== null) {
+    request.new_hex = newHex;
+  }
+  return request;
 }
 
 /** An object and not an array or null. */
@@ -147,7 +242,8 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
     })));
     return;
   }
-  const diagnostics = diagnosticsFor(document.text, uri).map(diagnosticJson);
+  const docArch = archForDocument(document.text, serverArch(state));
+  const diagnostics = diagnosticsFor(document.text, uri, docArch).map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -162,6 +258,8 @@ function initializeResult(version: string): JsonObject {
       hoverProvider: true,
       definitionProvider: true,
       referencesProvider: true,
+      codeActionProvider: true,
+      executeCommandProvider: { commands: [PREVIEW_COMMAND] },
     },
     serverInfo: { name: SERVER_NAME, version },
   };
@@ -196,6 +294,15 @@ export function handleMessage(
 
   if (hasId) {
     if (method === "initialize") {
+      const initOpts = field(params, "initializationOptions");
+      const targetName = stringField(initOpts, "target");
+      if (targetName !== null) {
+        const resolved = archById(targetName);
+        if (resolved === null) {
+          return fail(INVALID_PARAMS, "unknown target: " + targetName);
+        }
+        state.arch = resolved;
+      }
       write(JSON.stringify(resultResponse(id, initializeResult(version))));
       return null;
     }
@@ -211,7 +318,9 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "hover needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const hover = document === undefined ? null : hoverAt(document.text, uri, position);
+      const hover = document === undefined
+        ? null
+        : hoverAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -222,7 +331,9 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "definition needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const location = document === undefined ? null : definitionAt(document.text, uri, position);
+      const location = document === undefined
+        ? null
+        : definitionAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
       write(JSON.stringify(resultResponse(id, location === null ? null : locationJson(location))));
       return null;
     }
@@ -238,8 +349,52 @@ export function handleMessage(
       const includeDeclaration = typeof declared === "boolean" ? declared : true;
       const locations = document === undefined
         ? []
-        : referencesAt(document.text, uri, position, includeDeclaration).map(locationJson);
+        : referencesAt(
+            document.text,
+            uri,
+            position,
+            includeDeclaration,
+            archForDocument(document.text, serverArch(state)),
+          ).map(locationJson);
       write(JSON.stringify(resultResponse(id, locations)));
+      return null;
+    }
+    if (method === "textDocument/codeAction") {
+      const uri = readUri(params);
+      const range = readRange(field(params, "range"));
+      if (uri === null || range === null) {
+        return fail(INVALID_PARAMS, "codeAction needs a textDocument uri and a range");
+      }
+      const document = state.documents.get(uri);
+      const actions: JsonValue[] = [];
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const action of codeActionsAt(document.text, uri, range, docArch)) {
+          actions.push(codeActionJson(action));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, actions)));
+      return null;
+    }
+    if (method === "workspace/executeCommand") {
+      const command = stringField(params, "command");
+      if (command !== PREVIEW_COMMAND) {
+        return fail(INVALID_PARAMS, "unknown command: " + (command === null ? "(none)" : command));
+      }
+      const list = field(params, "arguments");
+      const first = Array.isArray(list) && list.length > 0 ? (list[0] as JsonValue) : undefined;
+      const request = readPreviewRequest(first);
+      if (request === null) {
+        return fail(INVALID_PARAMS, "offsetPreview takes {uri, at, old_length} and a delta or new_hex");
+      }
+      const document = state.documents.get(request.uri);
+      const docArch = document === undefined ? serverArch(state) : archForDocument(document.text, serverArch(state));
+      const answer = offsetPreviewAt(document === undefined ? null : document.text, request, docArch);
+      write(JSON.stringify(resultResponse(id, previewJson(answer))));
+      write(JSON.stringify(notification("window/showMessage", {
+        type: 3,
+        message: answer.text.join("\n"),
+      })));
       return null;
     }
     if (method === "textDocument/didOpen" || method === "textDocument/didChange" ||
@@ -323,34 +478,37 @@ function parseBody(body: string): JsonObject | null {
  * Serves the process's stdin and stdout until an `exit` notification or the end of input.
  * One process-wide server, started once by the `lsp` command.
  */
-export function runLspServer(version: string): void {
-  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
-  let buffer = "";
-  let done = false;
+export function runLspServer(version: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
+  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false, arch };
+  let buffer: Buffer = Buffer.alloc(0);
 
   const write: Writer = (payload: string) => {
-    process.stdout.write(encodeFrame(payload));
+    const encoded: Buffer = encodeFrame(payload);
+    let written = 0;
+    while (written < encoded.length) {
+      written += writeSync(1, encoded, written, encoded.length - written);
+    }
   };
 
-  const finish = (code: number) => {
-    if (done) {
-      return;
+  /* Read descriptor 0 directly instead of attaching process.stdin event listeners, which
+   * pull scr_events.o into scriptc Windows builds where scr_warning_new is missing. */
+  const chunk: Buffer = Buffer.allocUnsafe(65536);
+  for (;;) {
+    let n = 0;
+    try {
+      n = readSync(0, chunk, 0, chunk.length, null);
+    } catch {
+      return state.shutdownRequested ? 0 : 1;
     }
-    done = true;
-    process.exitCode = code;
-    process.stdin.destroy();
-  };
-
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk: string) => {
-    if (done) {
-      return;
+    if (n <= 0) {
+      return state.shutdownRequested ? 0 : 1;
     }
-    buffer += chunk;
+    const piece: Buffer = Buffer.from(chunk.subarray(0, n));
+    buffer = buffer.length === 0 ? piece : Buffer.concat([buffer, piece]);
     for (;;) {
       const frame = readFrame(buffer);
       if (frame.kind === "incomplete") {
-        return;
+        break;
       }
       buffer = frame.rest;
       if (frame.kind === "invalid") {
@@ -364,12 +522,8 @@ export function runLspServer(version: string): void {
       }
       const code = handleMessage(state, message, version, write);
       if (code !== null) {
-        finish(code);
-        return;
+        return code;
       }
     }
-  });
-  process.stdin.on("end", () => {
-    finish(state.shutdownRequested ? 0 : 1);
-  });
+  }
 }

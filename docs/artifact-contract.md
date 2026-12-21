@@ -13,6 +13,7 @@ otherwise.
 project/
   app                # the program: the only source of truth
   intent.md          # behavior, non-goals, resource limits, ambiguity rulings
+  project.json       # the range table, the ABI, and any catalog placement
   tests/
     public.json      # literal test cases, visible to the author
   receipt.json       # detached, evaluator-authenticated record of what was verified
@@ -29,15 +30,42 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
   and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
-  - `RX` code segment: the envelope and every model-authored range.
+  - `RX` code segment(s): one or more page-aligned executable `PT_LOAD` segments with no
+    zero-filled tail (`p_filesz === p_memsz`), covering the envelope (when present) and
+    every model-authored or catalog range, with all uncovered executable bytes filled with
+    `0xCC` trap padding.
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
-- The envelope is pinned: its bytes and digest are fixed for a profile, and the
-  verifier checks the envelope digest separately from the ranges it contains.
+- The v1 envelope is pinned and required by default (`verify-elf --layout envelope`). For
+  `ET_EXEC` images, the 141-byte fixed-base envelope and its SHA-256 digest are pinned at
+  `0x401000` with `e_entry === 0x401000`. For static PIE `ET_DYN` images, the 147-byte
+  RIP-relative envelope and its SHA-256 digest are pinned at image-relative `0x1000` with
+  `e_entry === 0x1000`, and a writable scratch segment covers `[0x2000, 0x4000)`. In both
+  forms, the verifier hashes the image's envelope bytes and checks both the bytes and the
+  SHA-256 digest against the pin, and additional executable `PT_LOAD` segments or multi-page
+  executable segments may carry ranges past the envelope page. Opt-in
+  `verify-elf --layout standalone` verifies whole programs that carry no v1 envelope:
+  `e_entry` must land at offset 0 of a declared non-empty authored or catalog range, and
+  every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
+  across all executable segments.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A range's `used_length` names the bytes it holds. A range that declares bytes past the
+  end of `app` is refused as `image-truncated`: the verifier never reads and certifies a
+  shorter leaf in its place.
+- A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
+  same name, are refused: a write through one range may not change a byte another
+  range's receipt covers.
+- A range's capacity is bounded by the profile the project's `abi` names: the leaf
+  profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the v2 function profile
+  (`zerolang-func-v2`) reserves 4096 bytes, the SIMD profile
+  (`zerolang-simd-v1`) reserves 4096 bytes, and the module profile
+  (`zerolang-module-v1`) reserves 65536 bytes. `zero create --abi <id>` selects the
+  project's ABI (defaulting to `zerolang-leaf-v1`), and every project command verifies
+  ranges against `profileForAbi(project.abi)`. A capacity past the profile's bound is
+  `capacity-overflow` for a `create` token and `project-invalid` for a project file.
 - A project image is at most 1048576 bytes. A range whose offset plus capacity ends
   past that bound is refused: `capacity-overflow` for a `create` token, and
   `project-invalid` for a project file read from disk.
@@ -45,6 +73,30 @@ There is no parallel source tree, no per-module hex directory, and no build step
 The v1 envelope reads up to 4096 bytes from `stdin`, calls one leaf, prints the
 returned integer in decimal on `stdout`, and exits. It owns the process boundary; the
 leaf owns the computation.
+
+A project may start from a template, which carries a hand-authored container in front of its
+range and a starter leaf. This build ships `elf64-pie` (static PIE ELF64 with the 147-byte
+pinned PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`, RW scratch at `0x2000`,
+and non-executable `PT_GNU_STACK`), `elf64-pie-cet` (CET-hardened static PIE ELF64 with
+a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note declaring
+`IBT | SHSTK`, 4 KiB unmapped virtual guard gaps at `[0x1000, 0x2000)` and `[0x3000, 0x4000)`,
+the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
+`0x2100`, and RW scratch at `0x4000`), and `elf64-pie-arm64` (Linux AArch64 static PIE ELF64
+with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
+RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
+`tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
+`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
+With `--cet required`, every executable byte offset is scanned for the
+four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
+displacement and offsets that straddle two adjacent ranges, and a match is refused unless it
+is `e_entry`, the start of a declared range, an allowed edge, or a declared indirect target.
+The container and envelope are fixed bytes, so a write to the range never rewrites
+them. Receipts for an ELF64 project carry the SHA-256 digest of the pinned envelope, and
+receipt verification re-hashes the envelope bytes from `app` and refuses any mismatch as
+`envelope-mismatch`. Raw-range projects without an ELF64 header record `"none:unpinned"`.
 
 ### Leaf ABI
 
@@ -61,17 +113,36 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 ## 3. `intent.md`
 
-Plain prose. It records:
+Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes
+(`intent_digest`), never parses it into solver constraints, and never links it directly
+to test cases.
 
-- the behavior the program must exhibit, in terms specific enough to decide edge
-  cases;
-- explicit non-goals;
-- resource budgets (input size, time, memory);
-- the ruling made wherever the intent was ambiguous.
+For a routine or catalog item, `intent.md` records:
 
-Acceptance criteria are frozen **before** bytes change. Editing intent and editing
-bytes are two separate steps, and the intent is the one that decides whether the edit
-was correct.
+- the behavior the routine must exhibit, in terms specific enough to decide edge cases
+- explicit non-goals
+- resource budgets (input size, time, memory, stack depth)
+- the ruling made wherever the intent was ambiguous
+
+For a project or whole program, `intent.md` adds five product-level topics at the top:
+
+- purpose
+- users
+- ordered priorities
+- out of scope
+- trade-offs
+
+Acceptance criteria are frozen **before** bytes change. Editing intent and editing bytes
+are two separate steps, and the intent is the one that decides whether the edit was
+correct. An edit to `intent.md` lands in its own commit touching no `.hex`,
+`contract.json`, `spec.json`, or test files, with human approval.
+
+Author agents read `intent.md` first, derive `contract.json`, `spec.json`, and tests from
+it, and stop to ask when a request conflicts with `intent.md` or leaves a corner case
+ambiguous. Audit agents check in both directions: downward (`intent.md` against
+`spec.json`, `contract.json`, and concrete cases, catching specs that prove the wrong
+behavior) and upward (conflicts and uncovered edge cases escalated to the human as
+questions).
 
 ## 4. `tests/*.json`
 
@@ -123,7 +194,8 @@ It binds, at minimum:
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |
 | `ranges` | one record per named range (below) |
-| `envelope_digest` | digest of the pinned envelope for the profile |
+| `envelope_digest` | SHA-256 digest of the pinned startup envelope re-derived from `app`, or `"none:unpinned"` for raw-range projects |
+| `exceptions_digest` | optional SHA-256 digest of `exceptions.json` when the project carries reviewed exceptions (omitted when absent) |
 
 Each range record:
 
@@ -140,7 +212,25 @@ Each range record:
 ```
 
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
-the range that something outside the range may branch to.
+the range that something outside the range may branch to. It is a JSON array of
+integers, strictly increasing and shorter than the range has offsets, and a value of
+any other shape is refused before a comparison reads it. The ranges of one image hold
+at most as many edge entries, counted together, as the image has bytes, and a longer
+list is refused as `elf-region` before an instruction is decoded. Range records name
+disjoint slots inside the image, and a receipt whose ranges overlap or run past the
+image is refused. `digest` covers the range's used bytes and is re-derived from the
+image on every check.
+
+A range that holds a catalog placement carries one more field, and no other range has it:
+
+```json
+{
+  "bundle": { "id": "core/memchr", "version": "0.0.0", "digest": "sha256:…" }
+}
+```
+
+`digest` is the bundle digest, the same value the project pins. A receipt written before
+placements existed has no such field on any range, and its canonical form is unchanged.
 
 Symbol and reference indices are **recomputed** from the checked profile and the
 actual bytes on every verification. A receipt never carries editable semantic
@@ -150,7 +240,9 @@ metadata that the verifier would trust instead of reading the bytes.
 
 - Every accepted image is stored as an immutable snapshot under `revisions/`.
 - Publication is a single atomic pointer swap after durable writes. A reader sees
-  either the prior revision or the new one, never a mixture.
+  either the prior revision or the new one, never a mixture. The pointer is written to a
+  fresh temporary name created exclusively and renamed over `current.json`, so a
+  symbolic link planted at a temporary name is neither followed nor replaced.
 - A transaction whose `base_digest` no longer matches the current revision fails
   cleanly and changes nothing.
 - Rollback selects a prior verified revision pointer. It never rewrites history.
@@ -158,6 +250,18 @@ metadata that the verifier would trust instead of reading the bytes.
   receipt of the target and the receipt of the current pointer were both signed by this
   evaluator, and one revision lies on the other's parent chain. A snapshot that matches
   only its own digest is not a rollback target.
+- Rollback restores the range table with the image: `project.json` takes the ranges the
+  target receipt recorded, so the lengths on disk are the lengths that receipt verified.
+- Rollback restores `intent.md` and `tests/public.json` with the image, because they are the
+  criteria that revision's receipt names. The target's receipt is checked against the criteria
+  stored with it, so a rollback across a write that replaced the criteria restores both. A
+  snapshot stored before the criteria were kept beside the image has neither file, and it is a
+  rollback target only while the project's working criteria still hash to the digests its
+  receipt names; otherwise the rollback is refused as `receipt-untrusted` and nothing moves.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set stay as
+  they were. `catalog_ranges` is rebuilt from the restored table: it carries one record,
+  re-derived from the bundle that range pins, for each range the restored table places, and no
+  record for a range the target revision does not place.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -246,8 +350,46 @@ as `call` on a line that begins `eb`, is also a `branch-target-mismatch`. A labe
 source never defines is `label-unknown`, and a label defined at two offsets is
 `label-duplicate`. A line inside a `; data:` span is not read for branches.
 
+A comment that names a target is also checked against the decode, and that check is the
+verifier's own: the lens above reads the displacement out of the bytes, while the
+verifier decodes the line and compares the target the instruction reaches with the name.
+The same forms name a target, and the same labels define one.
+
+```text
+0000: 53               ; push rbx
+0001: 48 85 f6         ; test rsi, rsi
+0004: 74 03            ; jz restore
+0006: 48 ff c3         ; inc rbx
+0009: 5b               ; restore: pop rbx
+000a: c3               ; ret
+```
+
+The decoded target is what the claim is compared with, not the ruler. A target that
+differs from the name is refused as `branch-target-mismatch`, including when it is a
+valid instruction start: a displacement one byte short of its label lands on the
+instruction before it, which the graph accepts and this check refuses. A name the source
+never defines is `label-unknown`, a label defined at two offsets is `label-duplicate`,
+and a comment that names a call where the line decodes to a jump is
+`branch-kind-mismatch`. The refusal reports the source line, the name as written, the
+offset it resolves to, and the target the bytes reach. A source with no branch or call
+annotation makes no claim and is checked by the decode, the graph, and the cross-check
+alone.
+
+A call into another range leaves the leaf, so its source names the address the callee is
+pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
+
+`zero pack --file <path.hex> --out <path> [--executable]` writes the literal authored hex
+bytes of a regular `.hex` file (up to 16 MiB of source text) to `--out`, stripping `;`
+comments and zero-filling skipped ruler gaps (up to the 64 MiB gap bound). It never
+assembles, relocates, or synthesizes any byte, refuses backward or oversized rulers and
+symlink targets (`O_NOFOLLOW`), and sets mode `0755` on the open descriptor when
+`--executable` is passed.
 
 ### 7.1 Profiling a recorded sample stream
 
@@ -283,20 +425,58 @@ not an address, or `perf-empty` when it holds no samples.
 
 ## 8. `observe`
 
-Read-only. Never mutates a project. Returns JSON with:
+Read-only. Never mutates a project. It reads the current revision, authenticates its receipt,
+and reports one range. Without `--range` it reports the first range the receipt records.
 
-- the requested range's bytes, bounded by a caller-supplied maximum;
-- `range_id`, `capacity`, `used_length`, and the range digest;
-- decoded instruction boundaries with a byte-offset ruler;
-- incoming and outgoing register facts for the range;
-- the allowed branch and call targets, inside and outside the range;
-- the authenticated `receipt.json` for the current revision;
-- if the last attempt failed, the first failing witness and its expected-versus-actual
-  output.
+The report holds:
 
-## 9. `edit`
+- `revision`: the digest of the current revision;
+- `range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, and `digest`,
+  the digest of the range's used bytes;
+- `bytes_hex`: the used bytes of the range;
+- `allowed_edges`: the offsets inside the range a caller may enter;
+- `receipt_digest`: the digest of the sealed receipt of the current revision;
+- `instructions`: the decoded instruction boundaries of the used bytes, each with `offset`,
+  `length`, `bytes_hex`, `op`, and `target`, the offset a direct transfer reaches (null for
+  every other instruction). An empty list means the bytes did not decode;
+- `flow`, with `--flow` only, because a large range carries one state per instruction: the
+  verifier's abstract state before every instruction, solved the way `test` and `edit` verify
+  the range, with the project's ABI profile and the call targets the receipt's catalog
+  placements resolve. It is either
+  `{"ok": true, "steps": [{"offset": <n>, "state": <state>}, ...]}`, one step per instruction
+  in the same order as `instructions`, or `{"ok": false, "code": <code>, "message": <text>,
+  "offset": <n|null>}` when the verifier proves nothing for the range. A range that holds a
+  catalog placement reports `catalog-range`, because its bundle contract verifies it and no
+  leaf proof exists for it.
 
-The only write primitive. Exactly one shape:
+One `state` reports what the verifier proved before an instruction:
+
+- `length`: `region`, the region the length variable measures, with `lo` and `hi`, the bounds
+  proven at this point;
+- `registers`: the registers holding a proven value, in register order, each with a `name`
+  and a `value` of kind `int` (`lo`, `hi`, `max_minus_len`) or `ptr` (`region`, `off_lo`,
+  `off_hi`, `nullable`, `max_off_minus_len`);
+- `saved`: the callee-saved registers that still hold the value they arrived with;
+- `frame`: `rsp_offset`, how far the current `rsp` sits below the entry `rsp`, `frame_bytes`,
+  the deepest frame any path reached, `pushes`, and `slots`, each slot at its `depth` below
+  the entry `rsp` with a `value` (`saved <reg>`, `spill <value>`, or `local`);
+- `flags`: the last comparison the flags hold, as `cmp rdx,rsi`, `test rsi,rsi`, or
+  `zf(rax) = 0`, or null;
+- `regions`: every other region a pointer may name, with `id`, `len_lo`, `len_hi`,
+  `writable`, and `related`.
+
+A project with no published revision reports `ranges` 0. An unknown range name is refused as
+`range-unknown`, and a receipt that does not authenticate is refused as `receipt-untrusted`
+before anything from it is reported.
+
+## 9. `edit` and `write`
+
+Two write primitives, each with exactly one shape. `edit` replaces bytes inside the length a
+range already declares. `write` is the command that declares the length: it replaces a range's
+bytes, sets `used_length` to the new leaf's size, and refills the rest of the capacity with
+`0xCC`.
+
+### `edit`
 
 ```json
 {
@@ -308,25 +488,45 @@ The only write primitive. Exactly one shape:
 }
 ```
 
-Rules, all mandatory:
+### `write`
+
+```json
+{
+  "base_digest": "sha256:…",
+  "range_id": "leaf_main",
+  "leaf_hex": "31 c0 48 89 f0 c3",
+  "intent_sha256": "sha256:…",
+  "tests_sha256": "sha256:…"
+}
+```
+
+`intent_sha256` and `tests_sha256` are present only on the first authored write over a skeleton,
+where they name the criteria the leaf is accepted against. A later write that names them is
+refused as `criteria-frozen`.
+
+A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
+the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
+they are fixed for the profile and never move.
+
+Rules, all mandatory, for both primitives:
 
 1. **Bound to a base.** `base_digest` must equal the current revision digest. A stale
    base fails without side effects.
-2. **Equal length into a fixed slot.** `new_hex` is written at `(range_id, offset)`
-   after `expected_hex` is checked byte for byte at that position. An edit replaces
-   bytes the range already uses: `offset + length` may not exceed `used_length`. Growing
-   a range's `used_length` happens through the command that sets it, which refills the
-   slack with `0xCC` and verifies the new bytes.
+2. **Equal length into a fixed slot, or a declared length.** An edit writes `new_hex` at
+   `(range_id, offset)` after `expected_hex` is checked byte for byte at that position, and
+   `offset + length` may not exceed `used_length`. A write replaces the range's bytes and sets
+   `used_length` to the leaf's length, which may not exceed the range's `capacity`.
 3. **Slack is trap padding.** Remaining bytes up to `capacity` are filled with `0xCC`.
    Every command that checks an image (`test`, `receipt`) requires every byte in
    `[file_offset + used_length, file_offset + capacity)` to be `0xCC` and refuses any
    other byte as `outside-span-changed`. A range with `used_length` 0 is checked across
    its whole capacity; it is never skipped.
 4. **Byte identity outside the span.** Every byte outside the declared
-   `(range_id, offset, length)` span must be identical to the prior image. The
-   evaluator proves this with digests over the prefix and suffix regions.
+   `(range_id, offset, length)` span, or outside the written range, must be identical to
+   the prior image. The evaluator proves this with digests over the prefix and suffix
+   regions.
 5. **Entry addresses do not move.** A range's entry address is fixed for the profile,
-   so callers and all later addresses are unaffected by an edit.
+   so callers and all later addresses are unaffected by an edit or a write.
 6. **References are re-derived, not relaxed.** Every direct branch and call target is
    recomputed from the decoded bytes. Moving an instruction requires the author to
    supply corrected relative displacements; the evaluator never relaxes a branch,
@@ -334,9 +534,36 @@ Rules, all mandatory:
 7. **No entry into range interior.** Nothing outside a range may branch to an offset
    that is not listed in `allowed_edges`; nothing may fall through into `0xCC` padding.
 8. **Nothing runs until everything verifies.** The static verifier and the isolated
-   guest must both pass before publication, and publication is atomic.
+   guest must both pass before publication, and publication is atomic. When `edit` or
+   `write` modifies an authored range whose contract, placement, verifier version,
+   profile, target, and ABI are unchanged from the authenticated base revision, the
+   verifier checks only the edited range (while still validating catalog placement pins
+   that the edited range may call) and reports the checked range IDs in `verified_ranges`.
+   Any contract or placement change, including `catalog place`, or any verifier or
+   profile change re-verifies every range.
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
-   no multi-step patch script. One edit is one conditional equal-length replacement.
+   no multi-step patch script. One edit is one conditional equal-length replacement, and
+   one write is one replacement of a range's bytes and its declared length.
+10. **The range table and the revision move together.** A write replaces `project.json` by a
+    rename and puts it back when publication refuses, so the table never describes a revision
+    the store did not publish. The write sets the schema, the target, the ABI, and the ranges,
+    and leaves every other field of the file as it was. The one field it re-derives is a
+    `catalog_ranges` record for a range that holds a catalog placement, because that record
+    describes the bundle the range pins.
+11. **The criteria are frozen, except on the first authored write.** A range that starts from a
+    skeleton holds a starter leaf, and the skeleton's `intent.md` and `tests/public.json`
+    describe that starter. The first write over the skeleton may replace both, because the
+    bytes and the criteria they are accepted against are published in one revision: the
+    request names `intent_sha256` and `tests_sha256` beside `leaf_hex`. Every revision records
+    the criteria it was accepted against, and a later write that names new criteria is refused
+    as `criteria-frozen`; from then on the criteria change with no command, and later
+    authoring is `edit`. A working `intent.md` or `tests/public.json` that is not the text the
+    accepted revision recorded is refused as `receipt-untrusted`.
+12. **The criteria files are written by rename, inside the project.** `intent.md`,
+    `tests/`, and `tests/public.json` are written to a fresh file and swapped in by rename, and
+    a symbolic link at either name, or a path that resolves outside the project directory, is
+    refused as `project-symlink`. A project is untrusted input, so an author's link never sends
+    the tool's text to a file the project does not own.
 
 ### 9.1 `offset propose`
 
@@ -366,12 +593,12 @@ The command decodes the window twice, with `decodeLeaf` and `crossCheck`, and re
   its old and new displacement, the target it keeps, and its old and new bytes;
 - `proposed_hex`, the window after the edit with every relocated field applied;
 - `diff`, a unified diff of the window in 16-byte rows;
-- `suggested_edits`, the equal-length edits that apply an equal-length replacement, and
-  `suggested_commands`, those edits as `zero edit` calls;
+- `suggested_edits`, the equal-length edits that apply an equal-length replacement,
+  `suggested_commands`, those edits as shell-quoted `zero edit` calls, and `suggested_argv`,
+  those same calls as argv arrays that run without a shell;
 - `suggested_write`, the arguments a range write takes for a replacement that changes the
-  length. A build whose command list has `write` also reports the `zero write` call in
-  `suggested_commands`. A build without it reports the arguments and the proposed bytes,
-  and no command line that would fail.
+  length, the shell-quoted `zero write` call in `suggested_commands`, and its argv array in
+  `suggested_argv`. A proposal never applies anything: it reads the range and reports.
 
 The proposed window is decoded and cross-checked again before the command reports it, so a
 proposal that does not decode is a refusal. Every refusal exits 1:
@@ -406,7 +633,14 @@ only names them.
   the receipt must authenticate, and `project.json` must list the same ranges the
   receipt recorded (id, file offset, capacity, used length, and allowed edges, in the
   same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
-  project file, decides which bytes were verified.
+  project file, decides which bytes were verified. `receipt`, `edit`, and `write` refuse
+  the same difference, and `checkReceipt` re-derives every range digest from the image, so
+  a receipt whose digests do not match the bytes it names is refused. The receipt
+  authenticates before its ranges are read: a bad seal or MAC is refused on its own, and
+  the range passes only run for a receipt this evaluator signed.
+- `test` and `receipt` also hash the working image `app` and compare it with the
+  receipt's `app_digest`. An image the revision did not publish is `stale-base`, so a
+  receipt is never reported for bytes it never covered.
 
 **Decoding**
 
@@ -434,6 +668,7 @@ only names them.
   instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
+- When the source is supplied, every branch and call annotation that names a target is compared with the decoded target of the instruction on its line, and the annotation's transfer class is compared with the decoded one. A decoded target that differs from the named one is refused, so a displacement one byte short of its label no longer passes by landing on an earlier instruction. This check runs after the decode, the graph, and the decoder cross-check.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - A pointer also carries a joint relation with each counter it moves against: `offset + counter == len + k`, recorded as `k`. The relation is opened where a pointer at one exact offset and a register that still holds the input length are both known, and `k` is moved by every exact constant step either side takes: `inc rdi` moves it by one and `dec rsi` moves it back, so a pointer that walks forward by the same step its counter walks back keeps `k` unchanged. A write that is not a constant step on one of the two, a join whose two paths disagree on `k`, and a widening whose back edge disagrees with the header all drop the relation. Dropping it costs the proof that depended on it; it never stands in for a step that did not happen.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
@@ -445,7 +680,11 @@ only names them.
   5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length, against a constant, or against zero through the zero flag the update itself sets can establish.
 - A loop that counts down from a known positive start and repeats on `jnz` or `jne` is bounded by that same guard: the header joins the entry value with the guarded value the back edge delivers, the range it keeps never reaches zero on a pass that repeats the loop, and the counter therefore cannot underflow at its update. The bound reaches only as far as the widening cap the domain holds, so a start past that cap is refused rather than assumed to terminate.
 - Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or a relation that covers the width places the read there. Two relations can: an index carries `counter <= len - k`, or the pointer itself carries a joint relation with a counter, `offset + counter == len + k`, whose counter still holds at least the width being read. A scan bounded by a constant instead of the input length is rejected.
-- Stack access is the System V red zone only: `[rsp + disp]` with no index, `disp >= -128` and `disp + width <= 0`. Nothing may touch `[rsp]` or above, which is where the saved registers and the return address live. `push` and `pop` are 8 bytes, may name only callee-saved registers, and may not name `rsp`; a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. Saved-register balance is per path: a join must see the same saved-register stack, `pop` must restore the register its `push` saved, and every `ret` requires an empty stack and every callee-saved register back at its entry value.
+- Stack access is the frame the routine allocated plus the System V red zone. A `[rsp + disp]` operand names, with no index register, a byte at depth `rspOffset - disp` below the entry `rsp`, where `rspOffset` is how far the current `rsp` sits below it: depth 0 is the return address, and the frame reaches to the deepest allocation the routine has made. An access may touch depths `1` through the frame extent, or the red zone `[rsp - 128, rsp)` below the current `rsp`; anything above the frame reaches the return address or the caller's frame and is refused. A slot that holds a saved register is refused to both read and write until its `pop`. `push` and `pop` are 8 bytes, may not name `rsp`, and a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. `push` saves a callee-saved register in `zerolang-leaf-v1`, and any general register in a profile that allows a frame. A whole-eight-byte `mov` stores the value it writes in the slot it covers, so a reload of that slot gives the value back with the bounds it had; a narrower or wider store leaves scratch the result of which is unknown. Saved-register balance is per path: a join must see the same `rsp` depth, the same frame extent, and the same live saved registers, `pop` must restore the register its `push` saved, and every `ret` requires a released frame and every callee-saved register back at its entry value.
+- A profile with a local frame, `zerolang-func-v2`, `zerolang-simd-v1`, and `zerolang-module-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
+- A direct `call` to a pinned contract whose `abi.stack_align` is 16 needs the frame and the pushed registers to leave `rsp` on a 16-byte boundary at the call, which is an odd number of eight-byte slots below the return address, and needs the caller's frame plus the return address plus the callee's `abi.stack_bytes` to stay within `maxStackBytes`.
+- A direct relative `jmp` whose target falls outside the current range is a cross-range tail call when a call-target table is supplied. It resolves against the same pinned target ranges, entry offsets, and acyclic call graph as `call`. At the tail call site, the stack frame must be balanced (`rsp` back at entry depth, zero live pushes), every callee-saved register must hold its entry value before and after the callee contract, the callee's `abi.stack_bytes` must stay within `maxStackBytes`, all callee parameter preconditions and disjointness pairs must hold, and when the caller has a contract, the callee's side-effect class, clobbers, and return postconditions must satisfy the caller's contract. Conditional branches (`jcc`) never leave the range.
+- Under `zerolang-simd-v1` and `zerolang-module-v1`, SIMD loads and stores are checked by the same memory-bounds equation at their decoded access width (4, 8, or 16 bytes) against declared contract regions, pinned `rodata`, or the live stack frame. Alignment tracking extends to 64 bytes for strided SIMD loops, and post-fixpoint narrowing retains proven constant loop bounds only after checking that the narrowed states remain a post-fixpoint on every CFG edge.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
 - Any fact the verifier cannot prove is a rejection, not a warning.
@@ -490,16 +729,20 @@ Statically accepted bytes are still treated as hostile.
 A leaf is what the verifier accepts; a whole program is a static ELF64 executable, and the
 two are different runs with different reports.
 
-- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names.
-  Nothing is translated, copied to another address, or relocated. An image that would need
-  that is refused before anything runs: `elf-dynamic-base` for `ET_DYN`, `elf-interpreter`
-  for a `PT_INTERP` request, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned` when
-  an address would need its bytes slid inside a page, `elf-segment-overlap`, `elf-entry`
-  when the entry point is outside an executable segment, and `elf-layout` when a segment
-  address is already taken. Each is exit status 2 and no guest instruction executes.
+- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names
+  for `ET_EXEC`, or at fixed base `0x60000000` for zero-relocation static PIE `ET_DYN`
+  images whose lowest `PT_LOAD` segment starts at image-relative `0`. Nothing is
+  translated or relocated. An image that would need relocation or a loader is refused
+  before anything runs: `elf-dynamic-base` for non-zero-based `ET_DYN`, `elf-relocation`
+  for `SHT_REL`/`SHT_RELA`, `elf-interpreter` for `PT_INTERP`, `elf-dynamic` for
+  `PT_DYNAMIC`, `elf-segment-unaligned` when an address would need its bytes slid inside a
+  page, `elf-segment-overlap`, `elf-entry` when the entry point is outside an executable
+  segment, and `elf-layout` when a segment address is already taken. Each is exit status 2
+  and no guest instruction executes.
 - A code segment is mapped `PROT_READ|PROT_EXEC` and never written after its bytes are
-  copied in. A writable segment is never executable, and the stack has a guard page below
-  it.
+  copied in. A writable segment is never executable, the stack has a guard page below it,
+  and every unmapped page immediately before or after a `PT_LOAD` segment is reserved as a
+  `PROT_NONE` `segment-guard` page (faults there classify as `segment-guard-oob`).
 - The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
   block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
   program headers, the page size, and the entry point. `argv[0]` is always `image`.
@@ -573,12 +816,17 @@ change, and nothing is assembled, rewritten, or relocated.
   computation `run-elf` uses for `--source`. The offset becomes a line of `--source` through the
   byte map. A fault outside the image has a null `offset`, and one outside the source has a null
   `source`.
+- `--fuzz-file NAME` writes each case's input to a fresh file the run may read, and substitutes
+  its path for `@FILE@` in `--argv`, or appends the path when no argument holds the placeholder.
+  The path is the one the guest must use: `/fixture/NAME` when the run entered a root and mounted
+  the directory, and the directory's own path when the host gave the run no root. The run reports
+  which boundary it used in `fixture`, and one empty run reads that path before the first case.
 - `--source` is read with its rulers as byte offsets. A ruler that skips ahead marks bytes the
   source does not write, and those bytes are zeros. The bytes the source describes are compared
   with the image's own before the first case runs, and the first difference is refused as
   `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
   image is refused as `source-length-mismatch`, a ruler that moves backwards as
-  `ruler-backwards`, and a gap above 64 MiB as `ruler-gap`.
+  `ruler-backwards`, and cumulative gaps or total size above 64 MiB as `ruler-gap`.
 - The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
   `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
   `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
@@ -594,8 +842,16 @@ change, and nothing is assembled, rewritten, or relocated.
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+`--target <id>` selects the Linux target architecture (`linux-x86_64` by default, or
+`linux-aarch64`). On non-arm64 or non-Linux hosts, `linux-aarch64` leaves and static `EM_AARCH64`
+ELF64 images execute in the built-in pure-TypeScript AArch64 emulator with the same JSON contract.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
-whole-program fields below.
+whole-program fields below. `--output-dir DIR` mounts `DIR` read-write at `/output` (or
+permits read-write access under `DIR` via Landlock when chroot is unavailable), raises
+`RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports `output: { path, readOnly: false,
+mounted }`. `--stdout-cap N` is configurable up to 64 MiB (default 64 KiB). When an ELF
+image's `PT_LOAD` segments plus stack exceed `--rss-bytes`, `run-elf` refuses before
+execution with `rss-limit-exceeded` naming the required byte count and `--rss-bytes`.
 
 - Both resolve the guest helper from the evaluator's own installation and fail closed when it is
   missing. Neither looks in the working directory.
@@ -636,7 +892,7 @@ whole-program fields below.
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
-| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags` on `linux-x86_64`, or `offset`, `x0` to `x7`, `sp`, and `nzcv` on `linux-aarch64`; `0` and `[]` when the run was not traced |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
 | `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |
@@ -652,22 +908,31 @@ The JSON is printed in every case.
 A catalog entry is an immutable, versioned bundle:
 
 ```text
-catalog/<name>@<version>/
+catalog/<group>/<name>@<version>/
   intent.md
   tests/public.json
-  x86_64.bin
-  convention.md          # registers, clobbers, stack bytes, bounds, side-effect class
-  proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
   contract.json          # the verifier's view: digests, ABI, memory and termination summary
   manifest.json          # a SHA-256 digest for every other file, and the bundle digest
+  x86_64/
+    code.hex             # instruction-framed hex source of x86-64 machine-code bytes
+    rodata.hex           # optional instruction-framed hex source of read-only constant bytes
+    convention.md        # registers, clobbers, stack bytes, bounds, side-effect class
+    proof-card.md        # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
 - Three places carry the version, and they hold the same string: the directory name, `version` in
   `contract.json`, and `version` in `manifest.json`.
 - `manifest.json` lists a SHA-256 digest for each file in the bundle and seals the list in
-  `bundle_digest`, the SHA-256 of the `<path> <sha256>\n` lines sorted by path. A new version is a
-  new bundle with new digests.
+  `bundle_digest`. Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"`
+  and hash the `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
+  `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
+  the sorted `<path> <sha256>\n` lines in `bundle_digest`, and accepts the unified anatomy layout:
+  `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
+  `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
+  and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
+  `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch;
+  author test scripts never grade evaluator receipts). A new version is a new bundle with new digests.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
@@ -687,10 +952,52 @@ catalog/<name>@<version>/
 - A placed bundle is never rewritten in place. A replacement that changes a range's length
   is the author's bytes to supply, and `offset propose` reports the displacements that have
   to move with it.
+- A bundle enters a program only through `zero catalog place --project <dir> --bundle <dir>
+  --range <id>`. The command validates and statically verifies the bundle, decodes
+  `x86_64/code.hex` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
+  range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
+  table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
+  then carries one `catalog_ranges` record for that range, which is the list `verify-elf`
+  reads. The range is in both the range table, which records the pin, and `catalog_ranges`,
+  which carries the contract facts. `verify-elf` verifies it once, as a catalog range, and
+  refuses the image as `elf-region` when the two records describe different offsets,
+  capacities, or lengths.
+- A range that holds a placement is the bundle's, byte for byte. `edit` and `write` cannot
+  replace its bytes: the range's digest would no longer match the contract the project pins.
+  `catalog-digest-mismatch` reports that, and it reports a length or digest disagreement the
+  same way.
+- The contract a caller is held to comes from the catalog entry the pin names, never from
+  `project.json`. A project file that adds, drops, or repins a placement is
+  `receipt-untrusted`, because the authenticated receipt decided which bundles the revision
+  carried. A project with no published revision that names a placement is
+  `placement-untrusted`: bytes that match the catalog show the bundle was copied, never that
+  this project's revision carried it.
+- A range the leaf ABI enters stands under that ABI: one read-only input buffer in the
+  pointer register, its length in the length register, and the result in the result register.
+  `test` refuses a placed range as the entry when the bundle's contract asks for more than
+  that, with `contract-precondition-failed`, because matching the bundle's bytes does not
+  establish a precondition the entry never provides.
+- A range whose placement is recorded resolves `call rel32` for every other range of the
+  same project: the callee's entry is the placement's `file_offset`, its allowed entries are
+  the contract's `allowed_entry_offsets`, and the call-site obligations are the contract's.
+  A placement the catalog no longer holds is `bundle-unknown`.
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
-### 12.1 Contract-driven verification
+### 12.1 `catalog verify`
+
+`zero catalog verify --dir <bundle-dir>` runs the bundle verifier and then the bundle's
+public cases. The verifier reads the bytes itself and checks the contract; the cases run in
+the isolated guest, which gives a routine one read-only buffer in `rdi`, its length in
+`rsi`, and zero in `rax`, `rcx`, `rdx`, and `r8` to `r11`.
+
+- A case runs only when the bundle's contract declares that shape and the case's fields map
+  onto it. The mapping is per bundle and explicit, so a bundle with no mapping runs nothing.
+- A case that runs and disagrees with its expectation is `case-failed`, and the run exits 1.
+- A case the ABI cannot decide is reported as skipped with its reason, never as a pass.
+- A host without the isolation helper runs no case and says so; the static verdict stands.
+
+### 12.2 Contract-driven verification
 
 A routine is verified twice from the same engine: `verifyLeaf` takes an optional
 `RoutineContract`, and `zero catalog verify` binds a bundle's own `contract.json`
@@ -712,9 +1019,10 @@ through it. The contract decides the entry state and what every `ret` must leave
   multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
   so `counter < r9` is `counter + 8 <= r9 <= R`.
 - A RIP-relative operand may only read a pinned constant segment: `rodata` must be
-  declared, the access must be a read, and `disp` and `disp + width` must land inside
-  `rodata.bytes`. A RIP-relative store, a load with no segment declared, or a
-  displacement outside the segment is refused.
+  declared, the access must be a read, and `target = next_rip + disp` plus `width` must
+  land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
+  length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
+  declared, or a target outside the segment is refused.
 - At every `ret`, each declared return must hold: an integer return inside its range, a
   pointer return in its declared region and span, an alias return still pointing where
   the parameter it aliases points. A nullable pointer return may hold the null pointer.
@@ -737,16 +1045,35 @@ apply:
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
+`unproven-indirect-jump`, `jump-table-unbounded`, `jump-table-not-ro`,
+`recursion-unbounded`, `recursion-depth-exceeded`,
+`contract-inference-failed`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
-`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
-`label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
+`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `branch-kind-mismatch`,
+`label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
-`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`.
+`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
+`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
+`exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
+`exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
 
-The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
-`intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in
-the ruler's notation.
+An approved exception waives only the violation at the instruction it covers. `zero verify`
+keeps checking the rest of the range, so a violation the exception does not cover is
+reported and fails the range, and a range whose every violation is covered reports
+`waived` with the exceptions that waived them.
+
+A range is analyzed once. The spans its exceptions cover are indexed before that pass and
+looked up as the pass reaches each instruction, so the number of exceptions does not
+multiply the number of analyses. A span waives a violation only when it covers the whole
+violating instruction, and a ledger whose spans would take more lookups than the pass
+budgets is refused as `exception-budget-exceeded`.
+
+The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
+`intendedOffset` (the offset it resolves to, null when it resolves to none), and
+`actualTarget` (the target the decoded instruction reaches). Offsets are in the ruler's
+notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

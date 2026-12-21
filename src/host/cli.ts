@@ -15,8 +15,9 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -32,20 +33,38 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
-import { lineAtOffset, parseHexWithGaps, type ByteSourceMap } from "../verify/source-map.ts";
+import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
+import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_WASM_FUZZ_ITERATIONS,
+  DEFAULT_WASM_FUZZ_MAX_INPUT,
+  DEFAULT_WASM_FUZZ_SEED,
+  DEFAULT_WASM_FUZZ_SHOW,
+  runWasmFuzz,
+} from "../wasm/fuzz.ts";
+import {
+  lineAtOffset,
+  MAX_GAP_FILL,
+  measureHexWithGaps,
+  parseHexWithGaps,
+  type ByteSourceMap,
+} from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
-import type {
-  Failure,
-  GuestAddresses,
-  GuestFault,
-  GuestFixture,
-  GuestHwHit,
-  GuestHwSlot,
-  GuestIsolation,
-  GuestLimitsEcho,
-  GuestRun,
-  TraceStep,
+import {
+  ARM64_TRACE_REGISTERS,
+  TRACE_REGISTERS,
+  type Failure,
+  type GuestAddresses,
+  type GuestFault,
+  type GuestFixture,
+  type GuestHwHit,
+  type GuestHwSlot,
+  type GuestIsolation,
+  type GuestLimitsEcho,
+  type GuestRun,
+  type TraceStep,
 } from "./protocol.ts";
 import { sourceForOffset, type SourceContext } from "./source-json.ts";
 import { diffTrace, parsePrediction, type PredictedStep, type TraceDiff } from "./trace-diff.ts";
@@ -56,7 +75,7 @@ const EXIT_FAIL: number = 1;
 const EXIT_USAGE: number = 2;
 
 const USAGE: readonly string[] = [
-  "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
+  "  run-leaf   --code FILE | --code-hex HEX  [--target linux-x86_64|linux-aarch64] [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
@@ -146,6 +165,8 @@ export type Options = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
+  /** Target Linux architecture (`linux-x86_64` or `linux-aarch64`), or empty when unspecified. */
+  targetArch: string;
 };
 
 export type OptionsReply = {
@@ -223,6 +244,58 @@ function printError(code: string, detail: string, status: number): number {
   return status;
 }
 
+type BoundedSeedRead =
+  | { ok: true; bytes: number[] }
+  | { ok: false; kind: "unreadable" | "non-regular" }
+  | { ok: false; kind: "too-large"; size: number };
+
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const SEED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+/**
+ * Opens a seed file without following symlinks or blocking on special files, refuses any
+ * non-regular file, and reads at most `maxBytes + 1` bytes.
+ */
+function readRegularFileBounded(path: string, maxBytes: number): BoundedSeedRead {
+  let fd = -1;
+  try {
+    fd = openSync(path, SEED_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "non-regular" };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit: number = maxBytes + 1;
+    const chunkCap: number = limit < 65536 ? limit : 65536;
+    const chunk = Buffer.alloc(chunkCap);
+    const out: number[] = [];
+    while (out.length < limit) {
+      const remaining: number = limit - out.length;
+      const want: number = remaining < chunkCap ? remaining : chunkCap;
+      const n: number = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      for (let i = 0; i < n; i++) {
+        out.push(chunk[i] as number);
+      }
+    }
+    if (out.length > maxBytes) {
+      return { ok: false, kind: "too-large", size: out.length };
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readBytes(path: string): Uint8Array | null {
   try {
     return readFileSync(path);
@@ -266,6 +339,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     requireNamespaces: true,
     breakOffsets: [],
     watchpoints: [],
+    targetArch: "",
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -318,6 +392,11 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const steps: PredictedStep[] | null = text === null ? null : parsePrediction(text);
       if (steps === null) return { options: null, error: "predict-invalid", detail: value };
       options.predict = steps;
+    } else if (flag === "--target") {
+      if (archById(value) === null) {
+        return { options: null, error: "usage", detail: "unknown --target " + value };
+      }
+      options.targetArch = value;
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
       const refused: Failure | null = debugFlag(flag, value, options);
       if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
@@ -395,6 +474,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     requireNamespaces: options.requireNamespaces,
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
+    targetArch: options.targetArch === "" ? undefined : options.targetArch,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
@@ -411,7 +491,10 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
-  if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
+  if (options.predict !== null) {
+    const traceRegs = options.targetArch === AARCH64_ARCH.id ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
+    diff = diffTrace(options.predict, run.trace, traceRegs);
+  }
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
   emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
@@ -451,6 +534,7 @@ type ElfOutput = {
   argv: string[];
   syscalls: { declared: string[] };
   fixture: GuestFixture | null;
+  output: GuestFixture | null;
   regions: GuestRegion[];
   isolation: GuestIsolation;
   addresses: GuestAddresses;
@@ -466,17 +550,17 @@ type ElfOutput = {
 
 const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
-  "          [--fixture-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-code N] [--max-input N] [--stack-bytes N]",
-  "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
+  "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
-  "  at /fixture and is the only path the guest can read. A break offset and a hit are",
-  "  named in the image, the same coordinate as --source.",
+  "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
+  "  a hit are named in the image, the same coordinate as --source.",
 ];
 
 export type ElfOptions = {
@@ -484,6 +568,7 @@ export type ElfOptions = {
   argv: string[];
   stdin: Uint8Array;
   fixtureDir: string | null;
+  outputDir: string | null;
   allowSyscalls: string;
   limits: GuestLimits;
   maxCode: number;
@@ -511,6 +596,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
+    outputDir: null,
     allowSyscalls: DEFAULT_SYSCALLS,
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
@@ -557,6 +643,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.stdin = bytes;
     } else if (flag === "--fixture-dir") {
       options.fixtureDir = value;
+    } else if (flag === "--output-dir") {
+      options.outputDir = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
     } else if (flag === "--source") {
@@ -600,6 +688,7 @@ function runElfCommand(args: readonly string[]): number {
     argv: options.argv,
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
+    outputDir: options.outputDir,
     allowSyscalls: options.allowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
@@ -615,6 +704,8 @@ function runElfCommand(args: readonly string[]): number {
     const image: boolean =
       reply.error.indexOf("elf-") === 0 ||
       reply.error === "fixture-unavailable" ||
+      reply.error === "output-unavailable" ||
+      reply.error === "rss-limit-exceeded" ||
       reply.error === "unknown-syscall";
     process.stderr.write(JSON.stringify({ ok: false, error: reply.error, detail: reply.detail, usage: ELF_USAGE }) + "\n");
     return image ? EXIT_FAIL : EXIT_USAGE;
@@ -644,6 +735,7 @@ function runElfCommand(args: readonly string[]): number {
     argv: run.argv,
     syscalls: run.syscalls,
     fixture: run.fixture,
+    output: run.output,
     regions: run.regions,
     isolation: run.isolation,
     addresses: run.addresses,
@@ -692,7 +784,303 @@ function sourceAt(path: string, offset: number | null): SourceContext {
  * that will not parse, a source that does not describe the image) is a JSON line on
  * stdout with the exit status 1, the way the other commands refuse an input.
  */
+function hasWasmFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--wasm" || a.startsWith("--wasm=")) return true;
+  }
+  return false;
+}
+
+function wasmFuzzCommand(args: readonly string[]): number {
+  let wasmPath = "";
+  let exportName: string | null = null;
+  let sourcePath: string | null = null;
+  let seed = DEFAULT_WASM_FUZZ_SEED;
+  let iterations = DEFAULT_WASM_FUZZ_ITERATIONS;
+  let maxInput = DEFAULT_WASM_FUZZ_MAX_INPUT;
+  let show = DEFAULT_WASM_FUZZ_SHOW;
+  let shrink = true;
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
+  const seedPaths: string[] = [];
+
+  const failUsage = (detail: string): number => {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  };
+
+  for (let i = 1; i < args.length; i++) {
+    const raw = args[i] as string;
+    const eq = raw.indexOf("=");
+    const flag = eq > 0 && raw.startsWith("--") ? raw.slice(0, eq) : raw;
+    const takeVal = (): string | null => {
+      if (eq > 0 && raw.startsWith("--")) return raw.slice(eq + 1);
+      if (i + 1 >= args.length) return null;
+      i += 1;
+      return args[i] as string;
+    };
+    if (flag === "--json") continue;
+    if (flag === "--no-shrink") {
+      shrink = false;
+    } else if (flag === "--wasm") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--wasm requires a path");
+      wasmPath = v;
+    } else if (flag === "--invoke") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--invoke requires an export name");
+      exportName = v;
+    } else if (flag === "--source") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--source requires a path");
+      sourcePath = v;
+    } else if (flag === "--stdin-seed") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--stdin-seed requires a path");
+      seedPaths.push(v);
+    } else if (flag === "--iterations") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 1) return failUsage("--iterations must be >= 1");
+      iterations = n;
+    } else if (flag === "--seed") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--seed must be a non-negative integer");
+      seed = n;
+    } else if (flag === "--max-input") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0) return failUsage("--max-input must be a non-negative integer");
+      maxInput = n;
+    } else if (flag === "--show") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0) return failUsage("--show must be a non-negative integer");
+      show = n;
+    } else if (flag === "--fuel") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--fuel must be a non-negative integer");
+      fuel = n;
+    } else if (flag === "--timeout-ms") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--timeout-ms must be a non-negative integer");
+      timeoutMs = n;
+    } else if (flag === "--max-memory") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--max-memory must be a non-negative integer");
+      maxMemoryBytes = n;
+    } else if (flag === "--max-depth") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 1) return failUsage("--max-depth must be >= 1");
+      maxCallDepth = n;
+    } else {
+      return failUsage("unknown flag " + flag);
+    }
+  }
+
+  if (wasmPath === "") {
+    return failUsage("fuzz --wasm needs a .wasm file path");
+  }
+
+  const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      process.stdout.write(JSON.stringify({ ok: false, code: "decode-error", message: "module exceeds decode byte limit" }) + "\n");
+      return EXIT_FAIL;
+    }
+    return failUsage(read.detail);
+  }
+
+  const seeds: number[][] = [];
+  for (let i = 0; i < seedPaths.length; i++) {
+    const sp = seedPaths[i] as string;
+    const sRead = readWasmFileBounded(sp, maxInput > 0 ? maxInput : 65536);
+    if (sRead.ok === false) {
+      return failUsage(sRead.kind === "too-large" ? sp + " exceeds --max-input" : sRead.detail);
+    }
+    const arr: number[] = [];
+    for (let j = 0; j < sRead.bytes.length; j++) arr.push(sRead.bytes[j] as number);
+    seeds.push(arr);
+  }
+
+  let sourceMap: ByteSourceMap | null = null;
+  if (sourcePath !== null) {
+    const srcRead = readWasmTextFileBounded(sourcePath, MAX_WASM_SOURCE_BYTES);
+    if (srcRead.ok === false) {
+      if (srcRead.kind === "too-large") {
+        return failUsage(
+          sourcePath + " is " + String(srcRead.size) + " bytes, past the " + String(MAX_WASM_SOURCE_BYTES) + "-byte source limit",
+        );
+      }
+      return failUsage(srcRead.detail);
+    }
+    const parsed = parseHexWithMap(srcRead.text, sourcePath);
+    if (parsed.ok === false) {
+      process.stdout.write(JSON.stringify({ ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line }) + "\n");
+      return EXIT_FAIL;
+    }
+    sourceMap = parsed.map;
+  }
+
+  const result = runWasmFuzz({
+    wasmBytes: read.bytes,
+    filePath: wasmPath,
+    exportName,
+    sourcePath,
+    sourceMap,
+    seed,
+    iterations,
+    seeds,
+    maxInput,
+    show,
+    shrink,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+  });
+  if (result.kind === "refusal") {
+    const refusal: { ok: boolean; code: string; message: string; line?: number } = {
+      ok: false,
+      code: result.code,
+      message: result.detail,
+    };
+    if (result.line !== undefined) refusal.line = result.line;
+    process.stdout.write(JSON.stringify(refusal) + "\n");
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+function hasProjectFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === "--project") return true;
+  }
+  return false;
+}
+
+function projectFuzzCommand(args: readonly string[]): number {
+  let projectDir: string | null = null;
+  let iterations: number | null = null;
+  let seed: number | null = null;
+  let maxInput: number | null = null;
+  let allowSyscalls: string | null = null;
+  let requireNamespaces = true;
+  let timeoutMs: number | null = null;
+  let cpuMs: number | null = null;
+  let rssBytes: number | null = null;
+  let exportName: string | null = null;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--allow-no-namespaces") {
+      requireNamespaces = false;
+      continue;
+    }
+    const value = args[i + 1];
+    if (value === undefined) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag + " needs a value", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    if (flag === "--project") {
+      projectDir = value;
+    } else if (flag === "--iterations") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--iterations must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      iterations = n;
+    } else if (flag === "--seed") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--seed must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seed = n;
+    } else if (flag === "--max-input") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--max-input must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxInput = n;
+    } else if (flag === "--allow-syscalls") {
+      allowSyscalls = value;
+    } else if (flag === "--invoke") {
+      exportName = value;
+    } else if (flag === "--timeout-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--timeout-ms must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      timeoutMs = n;
+    } else if (flag === "--cpu-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--cpu-ms must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      cpuMs = n;
+    } else if (flag === "--rss-bytes") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--rss-bytes must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      rssBytes = n;
+    } else {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    i++;
+  }
+  if (projectDir === null) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--project DIR is required", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+  const result = runProjectFuzz({
+    projectDir,
+    iterations,
+    seed,
+    maxInput,
+    allowSyscalls,
+    requireNamespaces,
+    timeoutMs,
+    cpuMs,
+    rssBytes,
+    exportName,
+  });
+  if (result.kind === "refusal") {
+    if (result.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: result.code, detail: result.detail, usage: FUZZ_USAGE }) + "\n");
+      return result.status;
+    }
+    process.stdout.write(JSON.stringify({ ok: false, code: result.code, message: result.detail }) + "\n");
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
 function fuzzCommand(args: readonly string[]): number {
+  if (hasProjectFuzzFlag(args)) {
+    return projectFuzzCommand(args);
+  }
+  if (hasWasmFuzzFlag(args)) {
+    return wasmFuzzCommand(args);
+  }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {
     if (parsed.status === EXIT_USAGE) {
@@ -715,6 +1103,7 @@ function fuzzCommand(args: readonly string[]): number {
 
 const FUZZ_USAGE: readonly string[] = [
   "  fuzz --elf FILE [--source FILE] [--stdin-seed FILE] [--argv VALUE]...",
+  "       [--fuzz-argv] [--fuzz-file NAME]",
   "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
   "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
   "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
@@ -723,6 +1112,8 @@ const FUZZ_USAGE: readonly string[] = [
   "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
   "  instruction is mapped to the image offset and then to the line of --source, and the",
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
+  "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
+  "  own path when the host gives the run no root, and argv carries that path.",
   "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
   "  the host could not run.",
 ];
@@ -795,6 +1186,8 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     seeds: [],
     show: FUZZ_SHOW,
     shrink: true,
+    fuzzArgv: false,
+    fuzzFile: null,
   };
   let elf: Uint8Array | null = null;
   let seedPath: string | null = null;
@@ -804,6 +1197,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     if (flag === "--json") continue;
     if (flag === "--no-shrink") {
       options.shrink = false;
+      continue;
+    }
+    if (flag === "--fuzz-argv") {
+      options.fuzzArgv = true;
       continue;
     }
     if (flag === "--allow-no-namespaces") {
@@ -827,14 +1224,24 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       }
       options.sourcePath = value;
     } else if (flag === "--stdin-seed") {
-      if (readBytes(value) === null) {
-        return fuzzUnreadable("stdin-unreadable", value);
-      }
       seedPath = value;
     } else if (flag === "--argv") {
       options.argv.push(value);
     } else if (flag === "--fixture-dir") {
       options.fixtureDir = value;
+    } else if (flag === "--fuzz-file") {
+      if (
+        value.length === 0 ||
+        value.length > 64 ||
+        value === "." ||
+        value === ".." ||
+        value.indexOf("/") >= 0 ||
+        value.indexOf("\\") >= 0 ||
+        value.indexOf("\0") >= 0
+      ) {
+        return fuzzUsage("--fuzz-file must be a plain filename without path separators");
+      }
+      options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
     } else if (flag === "--iterations") {
@@ -898,38 +1305,43 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   }
 
   if (seedPath !== null) {
-    const seedBytes: Uint8Array | null = readBytes(seedPath);
-    if (seedBytes === null) {
+    const seedRead = readRegularFileBounded(seedPath, options.maxInput);
+    if (seedRead.ok === false) {
+      if (seedRead.kind === "too-large") {
+        return fuzzUsage(
+          seedPath + " is " + String(seedRead.size) + " bytes, above --max-input " + String(options.maxInput),
+        );
+      }
+      if (seedRead.kind === "non-regular") {
+        return fuzzUnreadable("stdin-unreadable", seedPath + " is not a regular file");
+      }
       return fuzzUnreadable("stdin-unreadable", seedPath);
     }
-    if (seedBytes.length > options.maxInput) {
-      return fuzzUsage(
-        seedPath + " is " + String(seedBytes.length) + " bytes, above --max-input " + String(options.maxInput),
-      );
-    }
-    const seed: number[] = [];
-    for (const byte of seedBytes) seed.push(byte);
-    options.seeds = [seed];
+    options.seeds = [seedRead.bytes];
   }
 
   if (options.sourcePath !== null) {
     const text: string | null = readText(options.sourcePath);
-    const parsed = text === null ? null : parseHexWithGaps(text, options.sourcePath);
-    if (parsed === null || parsed.ok === false) {
-      const code: string = parsed === null ? "source-unreadable" : parsed.error.code;
-      const message: string = parsed === null ? options.sourcePath : parsed.error.message;
-      const line: number = parsed === null ? 0 : parsed.error.line;
-      return fuzzRefusal(code, message, line);
+    if (text === null) {
+      return fuzzRefusal("source-unreadable", options.sourcePath, 0);
+    }
+    const measured = measureHexWithGaps(text, MAX_GAP_FILL);
+    if (measured.ok === false) {
+      return fuzzRefusal(measured.error.code, measured.error.message, measured.error.line);
     }
     /* A source may stop before the end of the image, as a hand-authored one does when a
        data pack is appended to the program after it. It may not run past the image: a line
        there would name bytes the image does not have. */
-    if (parsed.map.bytes.length > options.elf.length) {
+    if (measured.totalBytes > options.elf.length) {
       return fuzzRefusal(
         "source-length-mismatch",
-        "the source holds " + String(parsed.map.bytes.length) + " bytes, and the image holds " + String(options.elf.length),
+        "the source holds " + String(measured.totalBytes) + " bytes, and the image holds " + String(options.elf.length),
         0,
       );
+    }
+    const parsed = parseHexWithGaps(text, options.sourcePath, options.elf.length);
+    if (parsed.ok === false) {
+      return fuzzRefusal(parsed.error.code, parsed.error.message, parsed.error.line);
     }
     /* A crash names a line only when the line and the image hold the same byte, so the
        bytes the source describes are compared with the image's own. The first difference

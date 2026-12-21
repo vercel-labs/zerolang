@@ -1,0 +1,230 @@
+---
+title: WebAssembly commands
+description: Flags, limits, statuses, and JSON reports for validate-wasm, trace, and verify-wasm-leaf
+summary: Decode and validate a module, run it on the built-in interpreter, and prove what its functions may do before either runs.
+related:
+  - /docs/wasm
+  - /docs/wasm/hex-tools
+  - /docs/reference/failure-codes
+---
+
+Five commands work on a WebAssembly module. `validate-wasm` decodes and type-checks it.
+`verify-wasm-leaf` proves static properties of its functions. `trace`, `fuzz --wasm`, and
+`profile --wasm` execute, fuzz, and profile it on the interpreter built into `zero`.
+
+All three print one JSON report on `stdout`. They exit 0 when the module is valid, verified, or ran
+to the end, 1 when it is refused or a run stops, and 2 when the command line or a file is wrong.
+A usage error is a JSON line on `stderr`.
+
+## `zero validate-wasm`
+
+```sh
+zero validate-wasm (--wasm <path> | --hex "<bytes>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd]
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--wasm <path>` | none | The module as a `.wasm` file |
+| `--hex <bytes>` | none | The whole module as hex bytes |
+| `--file <path>` | none | A framed hex source holding the module |
+| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, or `wasm32-browser`, with its default profile |
+| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` |
+| `--require-padded` | off | Every section length and function `body_size` must be a 5-byte padded LEB128 |
+| `--no-simd` | off | Refuse `v128` instructions |
+
+Exactly one of `--wasm`, `--hex`, or `--file` is required. Without `--target` or `--profile` the
+module is checked against the WebAssembly Core and SIMD rules alone, with a <Num>1048576</Num>-byte
+module cap and SIMD allowed. A module larger than the cap is refused as `module-too-large` before
+it is decoded.
+
+The report says where the first refusal landed and what the decoder saw:
+
+```json
+{
+  "ok": true,
+  "code": "valid",
+  "message": "valid WebAssembly module",
+  "facts": {
+    "bytes": 47,
+    "sha256": "sha256:ccf7bea4…",
+    "profile": "zerolang-wasm32-leaf-v1",
+    "types": 1,
+    "imports": 0,
+    "definedFuncs": 1,
+    "tables": 0,
+    "memories": 1,
+    "globals": 0,
+    "exports": 1,
+    "elements": 0,
+    "dataSegments": 0,
+    "instructions": 4,
+    "maxStackDepth": 2,
+    "usesSimd": false,
+    "usesMemoryGrow": false,
+    "allPaddedSizes": false
+  },
+  "oracle": { "used": true, "name": "builtin-wasm32", "checked": 4 },
+  "disagreements": []
+}
+```
+
+A refusal carries `section`, `funcIndex`, `offset`, and `bytesHex` naming the bytes it stopped on.
+Every module is decoded twice, once by the module decoder and once by an independent decoder, and a
+disagreement between them is a refusal with `oracle.used: true` and the disagreeing instruction in
+`disagreements`, whatever either of them would have accepted.
+
+## `zero trace`
+
+```sh
+zero trace (--wasm <path> | --hex "<bytes>") [--invoke <export>] [--arg <type:value>]… [--stdin <path> | --stdin-hex <bytes>] [--mem-write <offset:hex>]… [--source <path>] [--max-steps <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--stack-top <n>] [--break-offset <n>]… [--break-pc <func:pc>]… [--watch <addr:len:r|w|rw>]… [--mem-dump <offset:len>] [--no-memory-events] [--json]
+```
+
+`trace` decodes, validates, instantiates, and runs the module in one process on the interpreter. The
+module is one of `--wasm` (a file) or `--hex` (the whole module as hex bytes). Without `--invoke` it
+calls the module's only function export, or the first of `_start`, `leaf_main`, `simd_main`, `run`,
+and `main` it exports, and refuses with `no-export` when neither applies. With `--invoke` it calls
+that export with the `--arg` values in order.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--invoke <export>` | the only or standard function export | The export to call |
+| `--arg <type:value>` | none | One argument: `i32:`, `i64:`, `f32:`, `f64:`, `f32bits:`, `f64bits:`, `v128hex:` |
+| `--stdin <path>` | empty | Input bytes, for a module that reads them |
+| `--stdin-hex <bytes>` | empty | The same input as hex |
+| `--mem-write <offset:hex>` | none | Bytes written to linear memory before the call |
+| `--source <path>` | none | A framed hex source for the module, so a step or a trap names its line |
+| `--max-steps <n>` | <Num>1024</Num> | Recorded steps before `traceTruncated`, up to <Num>65536</Num> |
+| `--fuel <n>` | <Num>10000000</Num> | Instructions the run may execute before it stops |
+| `--timeout-ms <n>` | <Num>5000</Num> | Wall-clock limit |
+| `--max-memory <n>` | <Num>67108864</Num> | Linear memory ceiling in bytes |
+| `--max-depth <n>` | <Num>1024</Num> | Call depth before `call-depth-exceeded` |
+| `--stack-top <n>` | <Num>16</Num> | Operand-stack entries reported per frame in `state` |
+| `--break-offset <n>` | none | Stop before the instruction at that module byte offset |
+| `--break-pc <func:pc>` | none | Stop before function `func`, instruction `pc` |
+| `--watch <addr:len:mode>` | none | Stop on a read, write, or both at that linear-memory range |
+| `--mem-dump <offset:len>` | none | Add those linear-memory bytes to the report as `memDumpHex` |
+| `--no-memory-events` | off | Leave `memoryAccesses` empty |
+
+`--max-steps` bounds the recorded trace, not the run: a longer run keeps executing and reports
+`traceTruncated: true` with `steps` past `traceCount`. `--fuel`, `--timeout-ms`, and `--max-depth`
+bound the run itself and end it.
+
+`status` says how the run ended:
+
+| `status` | `ok` | Meaning |
+| --- | --- | --- |
+| `returned` | true | The export returned, with its values in `values` |
+| `trapped` | false | A trap: `trap`, `detail`, `funcIndex`, `pc`, and `byteOffset` name it |
+| `stopped` | false | A limit or a stop point was reached: `code` and `reason` are `out-of-fuel`, `timeout`, `breakpoint`, or `watchpoint` |
+| `decode-error` | false | The module did not decode, and `detail` says why |
+
+Every step carries `stepIndex`, `funcIndex`, `pc`, `byteOffset` (its offset in the whole module),
+`opcode`, `subOpcode`, `mnemonic`, `bytesHex`, `callDepth`, `stackDepth`, `fuelConsumed`, and
+`source`. `calls`, `returns`, and `memoryAccesses` record the call graph and the memory events in
+order. `breakpointHit` and `watchpointHit` name the stop that ended the run with id, function, pc,
+byte offset, and step index. `state` is the machine at the end: `running`, `funcIndex`, `pc`,
+`byteOffset`, `callDepth`, `stackDepth`, `fuelConsumed`, `fuelRemaining`, `steps`, `memoryBytes`
+per memory, and with `--stack-top` the top operands, locals, and frames.
+
+With `--source`, a step, a trap, or a report's `source` field names the file, line, label, and the
+author comment of the source line its bytes came from. A line is only reported when the source and
+the module hold the same byte at the offset. A source whose bytes differ from the module's is
+refused with `source-image-mismatch`, the offset, both bytes, and the line that carries the
+source's byte. A source longer than the module is refused with `source-length-mismatch`. A source
+may stop before the end of the module, and an offset past it has no line. `zero fuzz --wasm` and
+`zero profile --wasm` read `--source` the same way and refuse the same two ways.
+
+## `zero verify-wasm-leaf`
+
+```sh
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--calls <path>]
+```
+
+The command proves what a function may do before anything runs it: the instruction allowlist of the
+profile, bounded loops, direct and indirect calls against a call table, reference types, memory
+sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
+fails closed on a fact it cannot prove.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
+| `--file <path>` | none | One function body as a framed hex source, and no module around it |
+| `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
+| `--target <id>` | `wasm32-core` | The target whose default profile applies |
+| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name |
+| `--func <selector>` | every function | The function to verify in a module, by index or by export name |
+| `--params <types>` | `i32,i32` | Body mode only: parameter types, comma-separated or `none` |
+| `--results <types>` | `i32` | Body mode only: result types |
+| `--memory-pages <n>` | profile ceiling | Body mode only: the memory the proof may assume |
+| `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
+
+`--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
+and have no header, sections, or exports, which is how a leaf written before any module around it is
+checked. A whole module goes in with `--wasm`, and `zero verify-wasm-leaf --file module.hex` on a
+whole module refuses it with `wasm-unknown-opcode`, because a section id read as an opcode is not one
+the allowlist has. The report names the function, its profile, and the facts the proof established:
+
+```json
+{
+  "ok": true,
+  "code": "verified",
+  "message": "verified 1 wasm32 function(s) under profile zerolang-wasm32-leaf-v1",
+  "profile": "zerolang-wasm32-leaf-v1",
+  "target": "wasm32-core",
+  "leaf": { "bytes": 47, "sha256": "sha256:ccf7bea4…", "funcIndex": 0 },
+  "facts": {
+    "bytes": 7,
+    "instructions": 4,
+    "locals": 2,
+    "loops": 0,
+    "boundedLoops": 0,
+    "calls": 0,
+    "memoryOps": 0,
+    "maxStackDepth": 2,
+    "usesSimd": false,
+    "writesMemory": false,
+    "memoryBytes": 65536
+  },
+  "oracle": { "used": true, "name": "builtin-wasm32", "checked": 4 },
+  "disagreements": []
+}
+```
+
+A refusal adds `offset`, `bytesHex`, and the invariant it could not prove in `violatedInvariant`.
+
+The call table `--calls` takes is one JSON object:
+
+```json
+{
+  "self": 3,
+  "callees": [
+    { "index": 4, "params": ["i32", "i32"], "results": ["i32"], "calls": [], "pure": true }
+  ]
+}
+```
+
+`self` is the index of the function being verified, and each callee names its index, its parameter
+and result types, the indices it may call, and whether it is pure. A call to an index the table does
+not list is refused rather than assumed.
+
+## `zero fuzz --wasm`
+
+```sh
+zero fuzz --wasm <path> [--invoke <export>] [--source <path>] [--stdin-seed <path>] [--iterations <n>] [--seed <n>] [--max-input <n>] [--show <n>] [--no-shrink] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
+```
+
+Runs a `.wasm` module repeatedly on generated inputs inside the built-in interpreter, deduplicates
+traps, shrinks each trapping input, and maps trapping byte offsets to `--source` lines. Exits `0`
+(`code: "fuzz-clean"`) when no case traps, `1` on a trap or source mismatch, and `2` on usage
+errors.
+
+## `zero profile --wasm`
+
+```sh
+zero profile --wasm <path> [--invoke <export>] [--arg <type:value>]... [--stdin <path> | --stdin-hex <bytes>] [--source <path>] [--top <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
+```
+
+Runs one export on the built-in interpreter and counts steps per function (`functions`), per opcode
+(`opcodes`), and per module byte offset (`hotOffsets`, mapped to `--source` lines when provided),
+along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Exits `0` (`code: "profiled"`) when
+the export returns cleanly, `1` on a trap or source mismatch, and `2` on usage errors.

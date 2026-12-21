@@ -1,0 +1,27 @@
+0000: 48 8b 07                         ; mov rax,QWORD PTR [rdi]
+0003: 49 b8 2d 7f 95 4c 2d f4 51 58    ; movabs r8,0x5851f42d4c957f2d
+000d: 4c 8b 4f 08                      ; mov r9,QWORD PTR [rdi+0x8]
+0011: 49 83 c9 01                      ; or r9,0x1
+0015: 4c 0f af c0                      ; imul r8,rax
+0019: 4d 01 c8                         ; add r8,r9
+001c: 4c 89 07                         ; mov QWORD PTR [rdi],r8
+001f: 48 89 c2                         ; mov rdx,rax
+0022: 48 c1 ea 12                      ; shr rdx,0x12
+0026: 48 31 c2                         ; xor rdx,rax
+0029: 48 c1 ea 1b                      ; shr rdx,0x1b
+002d: 48 89 c1                         ; mov rcx,rax
+0030: 48 c1 e9 3b                      ; shr rcx,0x3b
+0034: 89 d0                            ; mov eax,edx
+0036: d3 e8                            ; shr eax,cl
+0038: f7 d9                            ; neg ecx
+003a: 83 e1 1f                         ; and ecx,0x1f
+003d: d3 e2                            ; shl edx,cl
+003f: 09 d0                            ; or eax,edx
+0041: 89 c2                            ; mov edx,eax
+0043: c1 ea 09                         ; shr edx,0x9
+0046: 81 ca 00 00 80 3f                ; or edx,0x3f800000
+004c: 66 0f 6e c2                      ; movd xmm0,edx
+0050: b9 00 00 80 3f                   ; mov ecx,0x3f800000
+0055: 66 0f 6e c9                      ; movd xmm1,ecx
+0059: f3 0f 5c c1                      ; subss xmm0,xmm1
+005d: c3                               ; ret

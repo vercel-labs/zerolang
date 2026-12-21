@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../src/verify/source-map.ts";
 import { checkOffsets, type OffsetCheck, type OffsetProblem } from "../src/lint/offsets.ts";
@@ -366,10 +367,19 @@ test("the offsets module imports no decoder", () => {
   const source = readFileSync(join(ROOT, "src/lint/offsets.ts"), "utf8");
   const imports = source.split("\n").filter((line) => line.startsWith("import "));
 
-  assert.equal(imports.length, 1, imports.join("\n"));
-  assert.match(imports[0] ?? "", /source-map\.ts/);
+  assert.equal(imports.length, 3, imports.join("\n"));
+  for (const line of imports) {
+    assert.match(line, /(source-map\.ts|arch\/descriptor\.ts|arch\/branch-bytes\.ts)/);
+  }
   assert.equal(source.includes("decode-x64"), false);
   assert.equal(source.includes("oracle-x64"), false);
+  assert.equal(source.includes("arch/dispatch"), false);
+  for (const archFile of ["src/arch/descriptor.ts", "src/arch/branch-bytes.ts"]) {
+    const text = readFileSync(join(ROOT, archFile), "utf8");
+    assert.equal(text.includes("decode-x64"), false, archFile + " imports a decoder");
+    assert.equal(text.includes("oracle-x64"), false, archFile + " imports an oracle");
+    assert.equal(text.includes("arch/dispatch"), false, archFile + " imports arch/dispatch");
+  }
 });
 
 test("lint-offsets reports a clean source with exit 0", () => {
@@ -452,4 +462,31 @@ test("--help lists lint-offsets", () => {
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout) as { commands: string[] };
   assert.equal(report.commands.includes("lint-offsets"), true);
+});
+
+test("checkOffsets validates AArch64 cbz/tbz targets with and without spaces after commas", () => {
+  const good = [
+    "0000: 41 00 00 b4  ; cbz x1,done",
+    "0004: 21 00 00 36  ; tbz x1,#0,done",
+    "; done:",
+    "0008: c0 03 5f d6  ; ret",
+    "",
+  ].join("\n");
+  const ok = checkOffsets(mapOf(good), null, AARCH64_ARCH);
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.targets_checked, 2);
+
+  const bad = [
+    "0000: 41 00 00 b4  ; cbz x1,000c",
+    "0004: 21 00 00 36  ; tbz x1,#0,000c",
+    "; done:",
+    "0008: c0 03 5f d6  ; ret",
+    "",
+  ].join("\n");
+  const fail = checkOffsets(mapOf(bad), null, AARCH64_ARCH);
+  assert.equal(fail.targets_checked, 2);
+  assert.deepEqual(
+    fail.problems.map((p) => p.code),
+    ["branch-target-mismatch", "branch-target-mismatch"],
+  );
 });

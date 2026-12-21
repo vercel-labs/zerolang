@@ -1,8 +1,8 @@
 ---
 title: Overview
-description: Architecture, program format, static verifier, isolated guest runtime, and current scope of zerolang
+description: Architecture, program format, static verifier, isolated guest runtime, AArch64 emulator, and current scope of zerolang
 type: overview
-summary: Toolchain for agent-written x86-64 machine code with dual-decoder static verification and isolated Linux execution.
+summary: Toolchain for agent-written x86-64, AArch64, and WebAssembly machine code with dual-decoder static verification, isolated Linux execution, and built-in AArch64 and WebAssembly runtimes.
 related:
   - /docs/install
   - /docs/getting-started
@@ -10,10 +10,13 @@ related:
   - /docs/program-format
 ---
 
-zerolang (`zero 0.11.0`) is a toolchain for x86-64 machine code authored directly as hex bytes.
-There is no source language, compiler, assembler, or linker. A fail-closed static verifier checks
-each routine before acceptance, and `guest-exec` executes candidate bytes and public test cases in
-an isolated Linux guest.
+zerolang (`zero 0.14.1`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
+directly as hex bytes. There is no source language, compiler, assembler, or linker. A fail-closed
+static verifier checks routines and whole ELF64 images before acceptance. On Linux `x86_64`,
+`guest-exec` executes candidate bytes and public test cases in an isolated Linux guest. Linux
+`aarch64` leaves and static ELF64 images run on the built-in AArch64 emulator on every platform (or
+natively in a source-built `guest-exec` on Linux `aarch64`), and WebAssembly modules run on the
+interpreter built into `zero`.
 
 ## Premise
 
@@ -30,13 +33,14 @@ compiled, assembled, or linked:
 ## System architecture
 
 `zero` is a single binary (developed under Node 24 and compiled with `scriptc --strict`) that runs
-the static verifier, sample profiler, catalog validator, isolated host commands, and project
-revision store. On Linux `x86_64`, `zero` invokes the compiled C helper `guest-exec`
-(`native/guest-exec.c`) for isolated execution and instruction tracing.
+the static verifier, sample profiler, catalog validator, isolated host commands, built-in AArch64
+emulator, built-in WebAssembly interpreter, and project revision store. On Linux `x86_64` (and
+Linux `aarch64` when compiled from source), `zero` invokes the compiled C helper `guest-exec`
+(`native/guest-exec.c`) for isolated native execution and instruction tracing.
 
 <Figure
   id="fig-system-architecture"
-  caption="Figure 1: Data flow across zerolang. Authors submit hex bytes to zero. The static verifier decodes with two in-process decoders and checks structural bounds. guest-exec runs accepted bytes in an isolated Linux guest. Accepted revisions are sealed with an external HMAC key."
+  caption="Figure 1: Data flow across zerolang. Authors submit hex bytes to zero. The static verifier decodes with two in-process decoders and checks structural bounds. guest-exec or a built-in runtime executes accepted bytes. Accepted revisions are sealed with an external HMAC key."
 >
   <svg
     viewBox="0 0 860 210"
@@ -44,7 +48,7 @@ revision store. On Linux `x86_64`, `zero` invokes the compiled C helper `guest-e
     height="210"
     xmlns="http://www.w3.org/2000/svg"
     role="img"
-    aria-label="zerolang pipeline from hex submission through dual-decoder static verification to isolated guest execution and atomic revision storage"
+    aria-label="zerolang pipeline from hex submission through dual-decoder static verification to isolated execution and atomic revision storage"
   >
     <defs>
       <marker id="zl-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -57,27 +61,27 @@ revision store. On Linux `x86_64`, `zero` invokes the compiled C helper `guest-e
     <text x="24" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Instruction-framed hex</text>
     <text x="24" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">intent.md + public.json</text>
     <text x="24" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Fixed-slot byte edit</text>
-    <text x="24" y="142" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">; comments ignored</text>
+    <text x="24" y="142" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">; or # comments ignored</text>
     <text x="24" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">by verifier &amp; store</text>
 
     <line x1="190" y1="105" x2="226" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
 
     <rect x="228" y="20" width="212" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
     <text x="242" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">2. Static Verifier</text>
-    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Decoder + 20-op allowlist</text>
+    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">x86-64, AArch64, wasm32</text>
     <text x="242" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">CFG, loops &amp; memory proof</text>
-    <text x="242" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Call contract DAG check</text>
+    <text x="242" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">ELF64 &amp; call contract check</text>
     <text x="242" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">2nd decoder cross-check</text>
     <text x="242" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-blue-900)">Fails closed (exit 1)</text>
 
     <line x1="440" y1="105" x2="476" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
 
     <rect x="478" y="20" width="182" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
-    <text x="492" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">3. guest-exec</text>
-    <text x="492" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Linux namespaces</text>
-    <text x="492" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Landlock + seccomp-bpf</text>
-    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">W^X + guard pages</text>
-    <text x="492" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">ptrace host verdicts</text>
+    <text x="492" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">3. Guest &amp; Emulators</text>
+    <text x="492" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">guest-exec (Linux native)</text>
+    <text x="492" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in AArch64 emu</text>
+    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in wasm32 interp</text>
+    <text x="492" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">W^X, guards, limits</text>
     <text x="492" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">Fault class + trace</text>
 
     <line x1="660" y1="105" x2="696" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
@@ -92,35 +96,35 @@ revision store. On Linux `x86_64`, `zero` invokes the compiled C helper `guest-e
   </svg>
 </Figure>
 
-## Program layout and leaf ABI
+## Program layout and leaf ABIs
 
 A zerolang project directory holds the working image `app`, its range table `project.json`, its
-specification files, and an immutable store of accepted revisions:
+specification files, optional `exceptions.json`, and an immutable store of accepted revisions:
 
 ```text
 project/
-  app                     working image (named byte ranges, 0xCC trap slack)
+  app                     working image (named byte ranges, trap slack)
   project.json            schema, target, ABI, and fixed range specifications
   intent.md               behavior, non-goals, resource limits, ambiguity rulings
   tests/public.json       literal input and output cases
+  exceptions.json         optional reviewed, byte-pinned verifier exceptions
   revisions/
     current               pointer to the active accepted revision digest
     <sha256>/app          immutable image snapshot
     <sha256>/receipt.json evaluator-authenticated HMAC receipt
 ```
 
-<SpecCard title="zerolang-leaf-v1 profile" badge="frozen" badgeVariant="blue">
-  <Kv label="Target"><code>linux-x86_64</code>, statically linked PIE ELF64</Kv>
-  <Kv label="Entry ABI"><code>rdi</code> = read-only input buffer pointer, <code>rsi</code> = byte length (<code>0 &lt;= rsi &lt;= 4,096</code>)</Kv>
-  <Kv label="Return register"><code>rax</code> (<code>int64_t</code>)</Kv>
-  <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack, <code>0xCC</code> trap padding</Kv>
-  <Kv label="Opcode policy"><code>20</code> allowed scalar classes (<code>ALLOWED_OPS</code>), named refusals for all others, dual in-process decoding</Kv>
-  <Kv label="Side effects"><code>pure</code> (balanced <code>rsp</code>, callee-saved <code>rbx</code>, <code>rbp</code>, <code>r12</code>-<code>r15</code> preserved)</Kv>
+<SpecCard title="Native leaf profiles" badge="v0.14.1" badgeVariant="blue">
+  <Kv label="x86-64 target"><code>linux-x86_64</code>, <code>zerolang-leaf-v1</code>: <code>rdi</code> = input ptr, <code>rsi</code> = len (<code>0..4,096</code>), <code>rax</code> = return, <code>0xCC</code> trap slack</Kv>
+  <Kv label="AArch64 target"><code>linux-aarch64</code>, <code>zerolang-leaf-arm64-v1</code>: <code>x0</code> = input ptr, <code>x1</code> = len (<code>0..4,096</code>), <code>x0</code> = return, <code>00 00 20 d4</code> (<code>brk #0</code>) trap slack, <code>x18</code> forbidden</Kv>
+  <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack</Kv>
+  <Kv label="Dual decoding">Every instruction is decoded by two in-process decoders (<code>builtin-x64</code>, <code>builtin-arm64</code>, <code>builtin-wasm32</code>)</Kv>
+  <Kv label="Extended profiles">x86-64: <code>zerolang-func-v2</code>, <code>zerolang-simd-v1</code>, <code>zerolang-module-v1</code>, <code>zerolang-avx2-v1</code>, <code>zerolang-avx512-v1</code>. AArch64: <code>zerolang-neon-arm64-v1</code>.</Kv>
 </SpecCard>
 
-The 25-byte leaf below sums the unsigned bytes of its input across 10 instructions, 1 loop, 2
-branches, and 0 stack bytes. Everything after `;` is a read-only annotation that the verifier
-discards.
+The 25-byte x86-64 leaf below sums the unsigned bytes of its input across 10 instructions, 1 loop,
+2 branches, and 0 stack bytes. Everything after `;` or `#` is a read-only annotation that the
+verifier discards.
 
 ```text title="leaf_sum, 25 bytes"
 0000: 31 c0          ; xor eax, eax
@@ -137,42 +141,54 @@ discards.
 
 ## Current scope and measured baseline
 
-Every row below matches the current `vercel-labs/zerolang` tree.
+Every row below matches the `v0.14.1` release.
 
 | Subsystem | State | Current scope |
 | --- | --- | --- |
-| `verify-leaf` | Runs | Decodes bytes with two in-process decoders, applies the frozen 20-class allowlist with named opcode refusals, proves CFG, bounds, and loop termination (count-up, pointer-walk, and count-down-to-zero loops), resolves `call rel32` against `--calls` contracts, and maps hex source lines with `--file`. |
-| `run-leaf`, `trace-leaf` | Runs (Linux `x86_64`) | Executes verified leaves in `guest-exec` with namespaces, Landlock, `seccomp-bpf`, external limits, up to four hardware breakpoint and watchpoint slots (`--break-offset`, `--watch-addr`), per-instruction register traces, `--predict` divergence diffing, and crash triage. |
-| `profile` | Runs | Maps recorded `perf script` samples to hex lines, labels, and author comments, with `--load-va` for recordings taken at another load address and `--top` for the hot-line count. Reports `perf-bad-ip` or `perf-empty` when a recording cannot be parsed. |
-| `run-elf` | Runs (Linux `x86_64`) | Maps static ELF64 `PT_LOAD` segments at exact header VAs with `--argv`, read-only `--fixture-dir`, `--allow-syscalls`, hardware breakpoint and watchpoint slots, and fault triage. Always reports `verified: false`. |
-| `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot ranges, enforces `0xCC` trap padding (including empty ranges), runs public cases before publication, seals HMAC receipts with an external key, and refuses symlinked images. |
-| Routine catalog (`catalog validate`) | 33 bundles (`@0.0.0`) | Validates SHA-256 manifests and contract schemas across all 33 bundles. |
-| Third-decoder CI oracle | Runs (`pnpm run test:crosscheck`) | External Zydis C oracle (`native/xoracle/xoracle.c`) cross-checking the repository corpus and up to 10,000,000 fuzzed encodings. |
+| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, whole static ELF64 images (including x86-64 CET and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Infers and verifies `zerolang-contract-v1` signatures. |
+| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, verifies (reference types, memory sub-regions, WASI memory effects, indirect calls, `memory.grow`), executes, fuzzes, and profiles WebAssembly Core and SIMD modules on the built-in interpreter. |
+| `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` | Runs (Linux `x86_64` via `guest-exec`, Windows `x64` via WSL2 `guest-exec`, AArch64 on all hosts via built-in emulator) | Runs verified leaves and static ELF64 images with limits, hardware debug slots, `--predict` trace diffs, crash triage, and deterministic fuzzing (`--elf`, `--project`, `--wasm`). |
+| `profile` | Runs (all platforms) | Maps `perf script` samples to native hex lines, labels, and author comments, or profiles `.wasm` modules directly with `--wasm`. |
+| `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-cet`, `elf64-pie-arm64`), HMAC receipts, public cases, and `--scripts` test suites. |
+| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `pack`, `skills` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements, serves LSP diagnostics and hover across x86-64, AArch64, and wasm32, packs raw `.hex` sources, and prints shipped skills. |
+| Routine catalog (`catalog validate`, `verify`, `place`) | 94 bundles (`@0.0.0`) | 83 x86-64 and 11 AArch64 bundles across 10 domains using `code.hex` as source. 90 verify statically without exception and 4 are pinned in `catalog/exceptions.json`. |
+| Experimental (`--experimental=hex-index`, `--experimental=prove`) | Opt-in experimental | `hex-index` provides `index`, `search`, `slice`, and `--scope` checks across x86-64, AArch64, and wasm32. `prove` provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT `prove` for x86-64 and wasm32 routines. |
 | Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
 
-Measured baseline across the 33 shipped catalog bundles:
+Measured baseline across the 94 shipped catalog bundles:
 
-| Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
-| --- | ---: | ---: | ---: | --- | ---: |
-| `catalog/core/` | <Num>17</Num> | <Num>1,355</Num> | <Num>188</Num> | `self_verified` | <Num>8 / 17</Num> |
-| `catalog/arena/` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` | <Num>0 / 3</Num> |
-| `catalog/sys/` | <Num>13</Num> | <Num>155</Num> | <Num>44</Num> | `audited_syscall_primitive` | <Num>0 / 13</Num> |
-| Total | <Num>33</Num> | <Num>1,633</Num> | <Num>245</Num> | 20 self-verified, 13 audited | <Num>8 / 33</Num> |
+| Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
+| --- | --- | ---: | ---: | ---: | --- |
+| [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
+| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>204</Num> | `self_verified` |
+| `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
+| `catalog/img/` | `linux-x86_64` | <Num>7</Num> | <Num>2,386</Num> | <Num>19</Num> | `self_verified` |
+| `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
+| `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
+| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
+| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
+| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
+| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>11</Num> | <Num>132</Num> | <Num>13</Num> | `audited_syscall_primitive` |
+| Total | 83 x86-64, 11 AArch64 | <Num>94</Num> | <Num>16,188</Num> | <Num>375</Num> | 64 self-verified, 30 audited |
 
 ## Limits and unimplemented features
 
-<Callout title="Not implemented in this tree">
-  Project `app` files hold raw range bytes with `envelope_digest: "none:unpinned"` instead of a
-  pinned ELF64 startup envelope. Whole-program static verification is not implemented, so `run-elf`
-  always reports `verified: false`. Project commands (`create`, `edit`, `test`) do not embed catalog
-  bundles or attach a `--calls` table. The benchmark runner harness is not implemented.
+<Callout title="Not implemented in v0.14.1">
+  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
+  refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
+  (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux
+  `aarch64`). Experimental `prove` supports `linux-x86_64` and `wasm32`, not `linux-aarch64`. The
+  automated benchmark runner harness is not in this tree.
 </Callout>
 
 ## Documentation map
 
-- [Install](/docs/install) — install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
-- [Getting started](/docs/getting-started) — verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
-- [Program format](/docs/program-format) — project layout, ELF64 requirements, leaf ABI, and edit invariants.
-- [Catalog](/docs/catalog) — routine bundle layout, versioning rules, and contracts.
-- [CLI reference](/docs/cli) — every `zero` command, flag, exit code, and JSON report.
-- [Examples](/docs/examples) — verified leaves with test cases.
+- [Install](/docs/install): install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
+- [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
+- [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
+- [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG/loop/memory proofs, and call contracts.
+- [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
+- [Catalog](/docs/catalog): routine bundle layout, versioning rules, contracts, and shipped domains.
+- [WebAssembly](/docs/wasm): wasm32 targets, validation, verification, tracing, fuzzing, and profiling.
+- [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
+- [Examples](/docs/examples): verified leaves and executable examples with test cases.

@@ -6,6 +6,7 @@
     "index",
     "install",
     "getting-started",
+    "writing-a-program",
     "---Specification---",
     "program-format",
     "verifier",
@@ -13,6 +14,7 @@
     "catalog",
     "---Reference & Examples---",
     "cli",
+    "wasm",
     "reference",
     "examples",
     "benchmarks"

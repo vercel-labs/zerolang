@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "img/tonemap_agx",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8cbbe419b7827b7172851aee90e10e8cd9d87cc0d9cd066dc4aa3cb1490fcd11",
+    "intent.md": "sha256:be31757a0420a50f272de08b911a74698b02f30601a32c5543e04db971be2bf1",
+    "tests/public.json": "sha256:b21abbba501a3409f1703597dc2256b5ad88c5cf4dae23fb13cbee3fca804ada",
+    "x86_64/code.hex": "sha256:8d71060a172af25ec31d40e36cf6c3487518808b62df6b9d9d58019dc5970847",
+    "x86_64/convention.md": "sha256:2a81a100e361a80d8713a10b017ed12584cdf429b9c01b756798b61adc410269",
+    "x86_64/proof-card.md": "sha256:910cadec81ce4b35c7c071c9f7291021962a33a6655c1256e92b08ebb4dfb28b",
+    "x86_64/rodata.hex": "sha256:e2ea314f9032aab7cbe2f3228f4594a72e155c4551c246ac5a34ceffce822d21"
+  },
+  "bundle_digest": "sha256:906351d6e980f52fbc38a22bfab717b4b557842262baf8edce60eeffc0d3dc52"
+}

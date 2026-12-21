@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rng/sample_hemi_cos",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ecaa8f1b577a3a090a94580545fd53943be6ba5c3204d1aba12f1d2c7b9a6e1a",
+    "intent.md": "sha256:c52170eab6de354527b8dd9faf2516787ea197b9c2a9e13b66c6c46b061a36a9",
+    "tests/public.json": "sha256:501069c79fd1035bd566f618705d935861a1007cdf854864db4a9c08de612fd8",
+    "x86_64/code.hex": "sha256:d78f90c3ae5dbbc7bdaf4383a348675659a08c6e60a2a30b5349dc5230cd6dbf",
+    "x86_64/convention.md": "sha256:16ae1ac4b3b6d8fce6f6da40b517a8fb893b1ab9a7c283213a5803ea8359f69e",
+    "x86_64/proof-card.md": "sha256:8b80ddab6086fd295a74ab2196ff1e64a17356c28f5d44ab6fbd7bcfb49f8a10",
+    "x86_64/rodata.hex": "sha256:76178d65e33d1d04e212d911dfdaabcb59e8b8ea4b677c54adb92e79d58b0139"
+  },
+  "bundle_digest": "sha256:28a35054c51ca0ecdbe44e693e92fcdc1721b42c8993cd20b3a506bd37c147a2"
+}

@@ -10,19 +10,32 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runCli } from "./harness.ts";
+import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
+import { KEY_FILE, runCli } from "./harness.ts";
 import {
+  ARM64_PIE_ENVELOPE_SHA256,
   ENVELOPE_HEX,
+  ENVELOPE_SHA256,
   LEAF_VA,
+  NONE_ENVELOPE_DIGEST,
+  PIE_ENVELOPE_BYTES,
+  PIE_ENVELOPE_HEX,
+  PIE_ENVELOPE_SHA256,
+  PIE_ENVELOPE_VA,
+  PIE_LEAF_VA,
+  inspectImageEnvelope,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
   type ElfVerifyResult,
+  type SyscallSpan,
 } from "../src/verify/elf.ts";
+import { syscallPolicy } from "../src/verify/syscalls.ts";
 
 /*
  * The v1 envelope, written out independently of the verifier's own constant so a wrong
@@ -80,6 +93,11 @@ const LEAF: string = "31c0c3";
 
 /** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
 const CATALOG_EXIT: string = "b8e70000000f05ebf7";
+
+/** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
+const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
+  readFileSync(new URL("../catalog/sys/exit@0.0.0/manifest.json", import.meta.url), "utf8"),
+) as { bundle_digest: string }).bundle_digest;
 
 const HEADER_BYTES: number = 0x120;
 const CODE_OFFSET: number = 0x1000;
@@ -408,11 +426,11 @@ test("a wrong machine is refused", () => {
   assert.equal(result.offset, 18);
 });
 
-test("a dynamic executable is refused", () => {
+test("an ET_DYN image carrying the fixed-address ET_EXEC envelope is refused", () => {
   const result = verify(bytesOf(image({ type: 3 })));
 
   assert.equal(result.ok, false);
-  assert.equal(result.code, "elf-dynamic-base");
+  assert.equal(result.code, "elf-envelope");
 });
 
 test("an unknown object type is refused", () => {
@@ -647,6 +665,47 @@ test("a range declared twice is refused", () => {
   assert.equal(result.code, "elf-region");
 });
 
+test("a placed range the range table and the catalog list both name verifies once", () => {
+  // The shape `zero catalog place` publishes: the receipt records the pin on the range, and
+  // the catalog list carries the contract facts for the same slot.
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.code, "verified");
+  const regions = result.elf.regions.filter((region) => region.range_id === placed.range_id);
+  assert.equal(regions.length, 1, "the placement is one region, not one per list");
+  assert.equal(regions[0]?.kind, "catalog");
+});
+
+test("a placed range whose two records disagree is refused", () => {
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED - 1,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a catalog list that names one range twice is refused", () => {
+  const twice: CatalogRange[] = [...CATALOG, { ...(CATALOG[0] as CatalogRange), file_offset: 0x1190 }];
+  const result = verify(bytesOf(image()), { catalog: twice });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
 test("a range with no capacity is refused", () => {
   const empty: AuthoredRange[] = [
     { range_id: "leaf_main", file_offset: LEAF_RANGE_OFFSET, capacity: 0, used_length: 0, allowed_edges: [] },
@@ -727,6 +786,23 @@ test("verify-elf verifies a project image", () => {
   assert.equal(report.elf.regions.length >= 3, true);
 });
 
+test("a project with no catalog placements fails the image as elf-coverage", () => {
+  const dir = projectDir();
+  // The same image with its placements in place verifies; taking them out of the project
+  // file leaves the catalog bytes uncovered, which is what a lost `catalog_ranges` list
+  // costs. A write and a rollback keep that list, so this is the shape of the refusal they
+  // must not cause.
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  delete spec.catalog_ranges;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2) + "\n");
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-coverage");
+});
+
 test("verify-elf names the ELF refusal and exits 1", () => {
   const dir = projectDir();
   writeFileSync(join(dir, "app"), patch(image(), 0x1090, 0x90));
@@ -766,6 +842,91 @@ test("verify-elf refuses a missing project", () => {
   assert.equal(report.code, "project-missing");
 });
 
+/**
+ * The project file `zero catalog place` leaves behind: the range holds the bundle's bytes
+ * and its pin, and `catalog_ranges` carries the contract facts `verify-elf` reads. The
+ * placed range is in both lists, which is the shape the command publishes.
+ */
+function placedProjectDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  mkdirSync(join(dir, "tests"));
+  const ranges = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: LEAF_USED,
+      allowed_edges: [],
+    },
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      allowed_edges: [],
+      catalog: {
+        id: "sys/exit",
+        version: "0.0.0",
+        bundle_digest: EXIT_BUNDLE_DIGEST,
+      },
+    },
+  ];
+  const catalog_ranges = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges,
+    catalog_ranges,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nPrint zero.\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{ "cases": [] }\n');
+  writeFileSync(join(dir, "app"), image());
+  return dir;
+}
+
+test("verify-elf verifies a placed range that the range table and the catalog list both name", () => {
+  const dir = placedProjectDir();
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  const placed = report.elf.regions.filter((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  assert.equal(placed.length, 1, "the placement is one region, verified once as a catalog range");
+  assert.equal(placed[0]?.kind, "catalog");
+  assert.equal(placed[0]?.audited, true);
+});
+
+test("verify-elf refuses a placed range whose two records disagree", () => {
+  const dir = placedProjectDir();
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { range_id: string; used_length: number }[];
+  };
+  // The range table claims fewer bytes than the catalog list: one of the two records is
+  // describing an image the other does not have.
+  const placed = spec.ranges[1] as { range_id: string; used_length: number };
+  placed.used_length = CATALOG_USED - 1;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-region");
+});
+
 test("verify-elf refuses a malformed catalog placement list", () => {
   const dir = projectDir();
   const spec = {
@@ -782,4 +943,548 @@ test("verify-elf refuses a malformed catalog placement list", () => {
   const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
   assert.equal(report.ok, false);
   assert.equal(report.code, "project-invalid");
+});
+
+test("syscall and sysenter opcodes split across adjacent executable ranges are refused", () => {
+  /* Range A ends with 0x0f (`mov al, 0x0f` = b0 0f); Range B starts with 0x05 (`add eax, 0` = 05 00 00 00 00). */
+  const splitSyscallBytes = "b00f" + "0500000000";
+  const splitSyscallImage = image({ codeHex: codeHex({ leafHex: splitSyscallBytes }) });
+  const splitRanges: AuthoredRange[] = [
+    { range_id: "part_a", file_offset: LEAF_RANGE_OFFSET, capacity: 2, used_length: 2, allowed_edges: [] },
+    { range_id: "part_b", file_offset: LEAF_RANGE_OFFSET + 2, capacity: 5, used_length: 5, allowed_edges: [] },
+  ];
+  const resSyscall = verify(bytesOf(splitSyscallImage), { ranges: splitRanges });
+  assert.equal(resSyscall.ok, false);
+  assert.equal(resSyscall.code, "elf-syscall");
+  assert.equal(resSyscall.offset, LEAF_RANGE_OFFSET + 1);
+
+  /* Range A ends with 0x0f (`mov al, 0x0f` = b0 0f); Range B starts with 0x34 (`xor al, 0` = 34 00). */
+  const splitSysenterBytes = "b00f" + "3400";
+  const splitSysenterImage = image({ codeHex: codeHex({ leafHex: splitSysenterBytes }) });
+  const splitSysenterRanges: AuthoredRange[] = [
+    { range_id: "part_a", file_offset: LEAF_RANGE_OFFSET, capacity: 2, used_length: 2, allowed_edges: [] },
+    { range_id: "part_b", file_offset: LEAF_RANGE_OFFSET + 2, capacity: 2, used_length: 2, allowed_edges: [] },
+  ];
+  const resSysenter = verify(bytesOf(splitSysenterImage), { ranges: splitSysenterRanges });
+  assert.equal(resSysenter.ok, false);
+  assert.equal(resSysenter.code, "elf-syscall");
+  assert.equal(resSysenter.offset, LEAF_RANGE_OFFSET + 1);
+
+  /* Direct syscallPolicy check: non-adjacent spans separated by a gap do not trigger a false positive. */
+  const separated = syscallPolicy([
+    { span_id: "a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "b", kind: "authored", file_offset: 0x104, vaddr: 0x401104, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+  ]);
+  assert.equal(separated.ok, true);
+
+  /* Ranges adjacent in the file but in different load segments are not adjacent in memory,
+   * so a pair split across the boundary is not an encoding. */
+  const otherSegment = syscallPolicy([
+    { span_id: "seg_a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "seg_b", kind: "authored", file_offset: 0x102, vaddr: 0x500000, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+  ]);
+  assert.equal(otherSegment.ok, true, JSON.stringify(otherSegment));
+});
+
+test("catalog syscall exceptions require verified catalog bundle digests", () => {
+  /* Arbitrary bytes with raw syscall (`mov eax, 59; syscall; ret`) labeled as audited_syscall_primitive. */
+  const forged = "b83b0000000f05c3";
+  const forgedImage = image({ codeHex: codeHex({ leafHex: forged }) });
+  const forgedCatalog: CatalogRange[] = [
+    ...CATALOG,
+    {
+      range_id: "forged_execve",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: forged.length / 2,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const resForged = verifyElf(bytesOf(forgedImage), { ranges: [], catalog: forgedCatalog });
+  assert.equal(resForged.ok, false);
+  assert.equal(resForged.code, "elf-syscall");
+
+  /* Real sys/exit bytes claimed with a mismatched side_effect_class. */
+  const wrongClass: CatalogRange[] = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:write",
+    },
+  ];
+  const resWrongClass = verify(bytesOf(image()), { catalog: wrongClass });
+  assert.equal(resWrongClass.ok, false);
+  assert.equal(resWrongClass.code, "elf-syscall");
+
+  /* Through verify-elf CLI: editing project.json cannot grant a syscall exception to forged bytes. */
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), forgedImage);
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges: [],
+    catalog_ranges: forgedCatalog,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  const cliForged = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliForged.status, 1);
+  const cliReport = JSON.parse(cliForged.stdout) as ElfVerifyResult;
+  assert.equal(cliReport.ok, false);
+  assert.equal(cliReport.code, "elf-syscall");
+
+  /* Through verify-elf CLI: a placed range with a tampered bundle_digest is refused. */
+  const badPinDir = placedProjectDir();
+  const badSpec = JSON.parse(readFileSync(join(badPinDir, "project.json"), "utf8")) as {
+    ranges: { catalog?: { bundle_digest: string } }[];
+  };
+  (badSpec.ranges[1] as { catalog: { bundle_digest: string } }).catalog.bundle_digest = "sha256:" + "f".repeat(64);
+  writeFileSync(join(badPinDir, "project.json"), JSON.stringify(badSpec, null, 2));
+  const cliBadPin = runCli(["verify-elf", "--elf", join(badPinDir, "app"), "--project", badPinDir]);
+  assert.equal(cliBadPin.status, 1);
+  const badPinReport = JSON.parse(cliBadPin.stdout) as { ok: boolean; code: string };
+  assert.equal(badPinReport.ok, false);
+  assert.equal(badPinReport.code, "catalog-digest-mismatch");
+});
+
+test("verify-elf caps oversized and non-regular ELF inputs before reading", () => {
+  const dir = projectDir();
+  const huge = join(dir, "huge.elf");
+  writeFileSync(huge, "");
+  truncateSync(huge, 128 * 1024 * 1024);
+
+  const oversized = runCli(["verify-elf", "--elf", huge, "--project", dir]);
+  assert.equal(oversized.status, 1);
+  const report = JSON.parse(oversized.stdout) as { ok: boolean; code: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-layout");
+
+  if (process.platform !== "win32") {
+    const fifo = join(dir, "app.fifo");
+    const mk = spawnSync("mkfifo", [fifo]);
+    if (mk.status === 0) {
+      const fifoRes = runCli(["verify-elf", "--elf", fifo, "--project", dir]);
+      assert.equal(fifoRes.status, 2);
+      assert.match(fifoRes.stderr, /cannot read/);
+    }
+  }
+});
+
+test("padding reports cover every gap between many ranges in file order", () => {
+  /* One executable page holds the envelope plus 64 small authored ranges separated by trap
+     padding, and confirm every padding run is reported with exact bounds. The writable scratch
+     segment stays where the envelope pin puts it, beside the page, so the executable segment
+     cannot grow into it. */
+  const segSize = 0x1000;
+  const firstRange = 0x90;
+  const stride = 0x30;
+  const envelopeLen = parseHex(ENVELOPE).length;
+  const buf = image();
+  // Grow the image to hold the whole code page and leave the data segment in place.
+  const big = new Uint8Array(0x13000);
+  big.set(buf.subarray(0, 0x1000), 0);
+  // Patch RX PT_LOAD (program header index 1) fileSize and memSize to segSize.
+  write64(big, 64 + 56 + 32, segSize);
+  write64(big, 64 + 56 + 40, segSize);
+  big.fill(0xcc, CODE_OFFSET, CODE_OFFSET + segSize);
+  const envBytes = parseHex(ENVELOPE);
+  for (let i = 0; i < envBytes.length; i++) {
+    big[CODE_OFFSET + i] = envBytes[i] as number;
+  }
+  const manyRanges: AuthoredRange[] = [];
+  const leafBytes = parseHex(LEAF);
+  for (let k = 0; k < 64; k++) {
+    const off = CODE_OFFSET + firstRange + k * stride;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    manyRanges.push({
+      range_id: "r_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const res = verifyElf(bytesOf(big), { ranges: manyRanges, catalog: [] });
+  assert.equal(res.ok, true, res.message);
+  const paddings = res.elf.regions.filter((r) => r.kind === "padding");
+  assert.equal(paddings.length, 65, "one gap before the first range, 63 between ranges, one trailing");
+  assert.equal(paddings[0]?.file_offset, CODE_OFFSET + envelopeLen);
+  assert.equal(paddings[0]?.capacity, firstRange - envelopeLen);
+  assert.equal(paddings[64]?.file_offset, CODE_OFFSET + firstRange + 63 * stride + 0x10);
+});
+
+test("syscallPolicy ignores an empty span before a nonempty span when computing offsets", () => {
+  const policy = syscallPolicy([
+    {
+      span_id: "unused-before",
+      kind: "authored",
+      file_offset: 120,
+      vaddr: 120,
+      bytes: [],
+      audited: false,
+      side_effect_class: null,
+    },
+    {
+      span_id: "nonempty-after",
+      kind: "authored",
+      file_offset: 160,
+      vaddr: 160,
+      bytes: [0x0f, 0x05, 0xc3],
+      audited: false,
+      side_effect_class: null,
+    },
+  ]);
+  assert.equal(policy.ok, false);
+  assert.equal(policy.code, "elf-syscall");
+  assert.equal(policy.offset, 160);
+  assert.equal(policy.sites.length, 1);
+  assert.equal(policy.sites[0]?.file_offset, 160);
+  assert.equal(policy.sites[0]?.span_id, "nonempty-after");
+});
+
+/* ---- static PIE ELF64 + pinned envelope digest + receipts -------------- */
+
+function pieImage(options: {
+  leafHex?: string;
+  catalogHex?: string;
+  entry?: number;
+  dataMemsz?: number;
+  dropData?: boolean;
+  relaSection?: boolean;
+} = {}): Uint8Array {
+  const leaf = parseHex(options.leafHex ?? "4889f0c3"); // mov rax, rsi; ret
+  const cat = parseHex(options.catalogHex ?? CATALOG_EXIT);
+  const out = new Uint8Array(0x2000);
+  out.fill(0xcc, 0x1000, 0x1400);
+  out[0] = 0x7f;
+  out[1] = 0x45;
+  out[2] = 0x4c;
+  out[3] = 0x46;
+  out[4] = 2;
+  out[5] = 1;
+  out[6] = 1;
+  out[7] = 0;
+  write16(out, 16, 3); // ET_DYN (static PIE)
+  write16(out, 18, 62); // EM_X86_64
+  write32(out, 20, 1);
+  write64(out, 24, options.entry ?? PIE_ENVELOPE_VA);
+  write64(out, 32, 64); // e_phoff
+  write64(out, 40, options.relaSection === true ? 0x200 : 0);
+  write16(out, 52, 64);
+  write16(out, 54, 56);
+  write16(out, 56, options.dropData === true ? 3 : 4);
+  write16(out, 58, 64);
+  write16(out, 60, options.relaSection === true ? 1 : 0);
+
+  writeProgramHeader(out, 0, 1, 4, 0x0, 0x0, 0x120, 0x120);
+  writeProgramHeader(out, 1, 1, 5, 0x1000, PIE_ENVELOPE_VA, 0x400, 0x400);
+  if (options.dropData === true) {
+    writeProgramHeader(out, 2, 0x6474e551, 6, 0, 0, 0, 0);
+  } else {
+    writeProgramHeader(out, 2, 1, 6, 0x2000, 0x2000, 0, options.dataMemsz ?? 0x2000);
+    writeProgramHeader(out, 3, 0x6474e551, 6, 0, 0, 0, 0);
+  }
+
+  for (let i = 0; i < PIE_ENVELOPE_BYTES.length; i++) {
+    out[0x1000 + i] = PIE_ENVELOPE_BYTES[i] as number;
+  }
+  for (let i = 0; i < leaf.length; i++) {
+    out[0x1100 + i] = leaf[i] as number;
+  }
+  for (let i = 0; i < cat.length; i++) {
+    out[0x1180 + i] = cat[i] as number;
+  }
+  if (options.relaSection === true) {
+    write32(out, 0x200 + 4, 4); // SHT_RELA
+    write64(out, 0x200 + 24, 0);
+    write64(out, 0x200 + 32, 0);
+  }
+  return out;
+}
+
+const PIE_RANGES: AuthoredRange[] = [
+  {
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 0x80,
+    used_length: 4,
+    allowed_edges: [],
+  },
+];
+
+test("a static PIE ELF64 verifies with full PF_X coverage and a real pinned envelope digest", () => {
+  const bytes = pieImage();
+  const result = verifyElf(bytesOf(bytes), { ranges: PIE_RANGES, catalog: CATALOG });
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.code, "verified");
+  assert.equal(result.elf.type, 3);
+  assert.equal(result.elf.entry, PIE_ENVELOPE_VA);
+  assert.equal(PIE_LEAF_VA, PIE_ENVELOPE_VA + 0x100);
+  assert.equal(result.elf.envelope.vaddr, PIE_ENVELOPE_VA);
+  assert.equal(result.elf.envelope.file_offset, 0x1000);
+  assert.equal(result.elf.envelope.bytes, PIE_ENVELOPE_BYTES.length);
+  assert.equal(result.elf.envelope.sha256, PIE_ENVELOPE_SHA256);
+  assert.equal(result.elf.envelope.sha256, result.elf.regions[0]?.sha256);
+  assert.equal(result.syscalls.length, 4);
+  for (const site of result.syscalls) {
+    assert.equal(site.allowed, true, site.span_id);
+  }
+
+  let covered = 0;
+  for (const region of result.elf.regions) {
+    covered += region.capacity;
+  }
+  assert.equal(covered, 0x400, "all PF_X bytes are accounted for");
+  assert.equal(PIE_ENVELOPE_HEX.length / 2, PIE_ENVELOPE_BYTES.length);
+});
+
+test("a verified static PIE ELF64 executes directly on Linux x86_64", (context) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    context.skip("direct ELF64 execution requires Linux x86_64");
+    return;
+  }
+  const bytes = pieImage();
+  const verified = verifyElf(bytesOf(bytes), { ranges: PIE_RANGES, catalog: CATALOG });
+  assert.equal(verified.ok, true, verified.message);
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-pie-run-"));
+  const bin = join(dir, "app");
+  writeFileSync(bin, bytes);
+  chmodSync(bin, 0o755);
+
+  const ran = spawnSync(bin, [], { input: "hello world", encoding: "utf8", timeout: 5000 });
+  assert.equal(ran.error, undefined);
+  assert.equal(ran.status, 0);
+  assert.equal(ran.stdout, "11\n");
+});
+
+test("altered envelope bytes in a static PIE ELF64 are refused with the real digest mismatch", () => {
+  for (const delta of [0, 16, PIE_ENVELOPE_BYTES.length - 1]) {
+    const altered = pieImage();
+    altered[0x1000 + delta] = ((altered[0x1000 + delta] as number) ^ 0x01) & 0xff;
+    const result = verifyElf(bytesOf(altered), { ranges: PIE_RANGES, catalog: CATALOG });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "elf-envelope");
+    assert.equal(result.offset, 0x1000 + delta);
+    assert.match(result.elf.envelope.sha256, /^sha256:[0-9a-f]{64}$/);
+    assert.notEqual(result.elf.envelope.sha256, PIE_ENVELOPE_SHA256);
+  }
+});
+
+test("static PIE ELF64 refuses uncovered PF_X bytes, missing scratch segment, and dynamic headers", () => {
+  const uncovered = patch(pieImage(), 0x109a, 0x90);
+  assert.equal(verifyElf(bytesOf(uncovered), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-coverage");
+
+  const noScratch = pieImage({ dropData: true });
+  assert.equal(verifyElf(bytesOf(noScratch), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-layout");
+
+  const shortScratch = pieImage({ dataMemsz: 0x1000 });
+  assert.equal(verifyElf(bytesOf(shortScratch), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-layout");
+
+  const withInterp = patch32(pieImage(), 64 + 3 * 56, 3);
+  assert.equal(verifyElf(bytesOf(withInterp), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-interpreter");
+
+  const withDynamic = patch32(pieImage(), 64 + 3 * 56, 2);
+  assert.equal(verifyElf(bytesOf(withDynamic), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-dynamic");
+
+  const withRela = pieImage({ relaSection: true });
+  assert.equal(verifyElf(bytesOf(withRela), { ranges: PIE_RANGES, catalog: CATALOG }).code, "elf-relocation");
+});
+
+test("verifyElf exposes a syscallPolicy hook that receives verified executable spans", () => {
+  const seen: SyscallSpan[] = [];
+  const refused = verifyElf(bytesOf(pieImage()), {
+    ranges: PIE_RANGES,
+    catalog: CATALOG,
+    syscallPolicy: (spans) => {
+      for (const span of spans) {
+        seen.push(span);
+      }
+      return {
+        ok: false,
+        code: "elf-syscall",
+        message: "custom policy refused image",
+        offset: 0x1010,
+        bytesHex: "0f 05",
+        violatedInvariant: "custom syscall policy",
+        sites: [],
+      };
+    },
+  });
+
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "elf-syscall");
+  assert.equal(refused.message, "custom policy refused image");
+  assert.deepEqual(
+    seen.map((s) => s.span_id),
+    ["envelope", "leaf_main", "catalog/sys/exit@0.0.0"],
+  );
+});
+
+test("static PIE project receipts carry the pinned envelope digest and refuse altered envelope bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-pie-proj-"));
+  const created = runCli(["create", dir, "--template", "elf64-pie"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const verifiedElf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(verifiedElf.status, 0, verifiedElf.stdout + verifiedElf.stderr);
+  const elfReport = JSON.parse(verifiedElf.stdout) as ElfVerifyResult;
+  assert.equal(elfReport.ok, true);
+  assert.equal(elfReport.elf.envelope.sha256, PIE_ENVELOPE_SHA256);
+
+  const receiptCmd = runCli(["receipt", "--project", dir]);
+  assert.equal(receiptCmd.status, 0, receiptCmd.stdout + receiptCmd.stderr);
+  const receiptOut = JSON.parse(receiptCmd.stdout) as { ok: boolean; envelope_digest: string; revision: string };
+  assert.equal(receiptOut.ok, true);
+  assert.equal(receiptOut.envelope_digest, PIE_ENVELOPE_SHA256);
+
+  const revHex = receiptOut.revision.slice("sha256:".length);
+  const stored = JSON.parse(readFileSync(join(dir, "revisions", revHex, "receipt.json"), "utf8")) as SealedReceipt;
+  assert.equal(stored.receipt.envelope_digest, PIE_ENVELOPE_SHA256);
+
+  const key = readFileSync(KEY_FILE, "utf8").trim();
+  const app = bytesOf(readFileSync(join(dir, "app")));
+  const intent = readFileSync(join(dir, "intent.md"), "utf8");
+  const tests = readFileSync(join(dir, "tests", "public.json"), "utf8");
+
+  // Baseline checkReceipt passes.
+  assert.equal(checkReceipt(stored, { app, intent, tests }, key).ok, true);
+
+  // Altering an envelope byte fails checkReceipt even when re-sealed with matching app_digest.
+  const alteredApp = app.slice();
+  alteredApp[0x1005] = ((alteredApp[0x1005] as number) ^ 0xff) & 0xff;
+  const reSealedAltered: SealedReceipt = sealReceipt(
+    { ...stored.receipt, app_digest: digestBytes(alteredApp) },
+    key,
+  );
+  const badEnvelope = checkReceipt(reSealedAltered, { app: alteredApp, intent, tests }, key);
+  assert.equal(badEnvelope.ok, false);
+  if (badEnvelope.ok === false) {
+    assert.equal(badEnvelope.code, "envelope-mismatch");
+    assert.equal(badEnvelope.field, "envelope_digest");
+  }
+
+  // Downgrading an ELF64 receipt to none:unpinned is refused.
+  const unpinned: SealedReceipt = sealReceipt(
+    { ...stored.receipt, envelope_digest: NONE_ENVELOPE_DIGEST },
+    key,
+  );
+  const badUnpinned = checkReceipt(unpinned, { app, intent, tests }, key);
+  assert.equal(badUnpinned.ok, false);
+  if (badUnpinned.ok === false) {
+    assert.equal(badUnpinned.code, "envelope-mismatch");
+    assert.equal(badUnpinned.field, "envelope_digest");
+  }
+
+  // Swapping the ET_EXEC envelope digest onto a static PIE image is refused.
+  const wrongPin: SealedReceipt = sealReceipt(
+    { ...stored.receipt, envelope_digest: ENVELOPE_SHA256 },
+    key,
+  );
+  const badWrongPin = checkReceipt(wrongPin, { app, intent, tests }, key);
+  assert.equal(badWrongPin.ok, false);
+  if (badWrongPin.ok === false) {
+    assert.equal(badWrongPin.code, "envelope-mismatch");
+    assert.equal(badWrongPin.field, "envelope_digest");
+  }
+
+  // An unknown envelope digest string is refused.
+  const unknownPin: SealedReceipt = sealReceipt(
+    { ...stored.receipt, envelope_digest: "sha256:" + "0".repeat(64) },
+    key,
+  );
+  const badUnknown = checkReceipt(unknownPin, { app, intent, tests }, key);
+  assert.equal(badUnknown.ok, false);
+  if (badUnknown.ok === false) {
+    assert.equal(badUnknown.code, "envelope-mismatch");
+    assert.equal(badUnknown.field, "envelope_digest");
+  }
+
+  // Altering an envelope byte on disk breaks verify-elf and receipt.
+  writeFileSync(join(dir, "app"), Uint8Array.from(alteredApp));
+  const brokenElf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(brokenElf.status, 1);
+  assert.equal((JSON.parse(brokenElf.stdout) as ElfVerifyResult).code, "elf-envelope");
+
+  const brokenReceipt = runCli(["receipt", "--project", dir]);
+  assert.equal(brokenReceipt.status, 1);
+  assert.equal((JSON.parse(brokenReceipt.stdout) as { code: string }).code, "stale-base");
+  void digestText;
+  void (stored.receipt as Receipt);
+});
+
+test("linux-aarch64 static PIE projects pin ARM64_PIE_ENVELOPE_SHA256 and refuse tampered envelope or padding bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-arm64-pie-"));
+  const created = runCli(["create", dir, "--template", "elf64-pie-arm64"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const app = bytesOf(readFileSync(join(dir, "app")));
+  const inspected = inspectImageEnvelope(app);
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.kind, "pinned");
+  if (inspected.kind === "pinned") {
+    assert.equal(inspected.digest, ARM64_PIE_ENVELOPE_SHA256);
+    assert.equal(inspected.vaddr, 0x1000);
+    assert.equal(inspected.bytes, 160);
+  }
+
+  const verifiedElf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(verifiedElf.status, 0, verifiedElf.stdout + verifiedElf.stderr);
+  const elfReport = JSON.parse(verifiedElf.stdout) as ElfVerifyResult;
+  assert.equal(elfReport.ok, true);
+  assert.equal(elfReport.elf.envelope.sha256, ARM64_PIE_ENVELOPE_SHA256);
+  assert.equal(elfReport.syscalls.length, 3);
+
+  const receiptCmd = runCli(["receipt", "--project", dir]);
+  assert.equal(receiptCmd.status, 0, receiptCmd.stdout + receiptCmd.stderr);
+  const receiptOut = JSON.parse(receiptCmd.stdout) as { ok: boolean; envelope_digest: string };
+  assert.equal(receiptOut.ok, true);
+  assert.equal(receiptOut.envelope_digest, ARM64_PIE_ENVELOPE_SHA256);
+
+  // Negative 1: altering a single byte of the pinned envelope is refused as elf-envelope.
+  const badEnv = app.slice();
+  badEnv[0x1004] = ((badEnv[0x1004] as number) ^ 0x01) & 0xff;
+  const badEnvFile = join(dir, "bad-env.elf");
+  writeFileSync(badEnvFile, Uint8Array.from(badEnv));
+  const rBadEnv = runCli(["verify-elf", "--elf", badEnvFile, "--project", dir]);
+  assert.equal(rBadEnv.status, 1);
+  assert.equal((JSON.parse(rBadEnv.stdout) as ElfVerifyResult).code, "elf-envelope");
+
+  // Negative 2: altering uncovered executable gap padding (brk #0) past the envelope is refused as elf-coverage.
+  const badGap = app.slice();
+  badGap[0x10a0] = 0x1f; // start of nop instead of brk #0
+  const badGapFile = join(dir, "bad-gap.elf");
+  writeFileSync(badGapFile, Uint8Array.from(badGap));
+  const rBadGap = runCli(["verify-elf", "--elf", badGapFile, "--project", dir]);
+  assert.equal(rBadGap.status, 1);
+  assert.equal((JSON.parse(rBadGap.stdout) as ElfVerifyResult).code, "elf-coverage");
+
+  // Negative 2b: altering slack padding inside leaf_main past used_length is refused as elf-padding.
+  const badSlack = app.slice();
+  badSlack[0x1108] = 0x1f;
+  const badSlackFile = join(dir, "bad-slack.elf");
+  writeFileSync(badSlackFile, Uint8Array.from(badSlack));
+  const rBadSlack = runCli(["verify-elf", "--elf", badSlackFile, "--project", dir]);
+  assert.equal(rBadSlack.status, 1);
+  assert.equal((JSON.parse(rBadSlack.stdout) as ElfVerifyResult).code, "elf-padding");
+
+  // Negative 3: unauthorized svc #0 inside leaf_main is refused by syscall policy.
+  const badSvc = app.slice();
+  badSvc[0x1100] = 0x01;
+  badSvc[0x1101] = 0x00;
+  badSvc[0x1102] = 0x00;
+  badSvc[0x1103] = 0xd4;
+  const badSvcFile = join(dir, "bad-svc.elf");
+  writeFileSync(badSvcFile, Uint8Array.from(badSvc));
+  const rBadSvc = runCli(["verify-elf", "--elf", badSvcFile, "--project", dir]);
+  assert.equal(rBadSvc.status, 1);
+  assert.equal((JSON.parse(rBadSvc.stdout) as ElfVerifyResult).code, "elf-syscall");
 });
