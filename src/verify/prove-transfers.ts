@@ -586,5 +586,72 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
         ],
       ),
     },
+    {
+      id: "effective_mem_align_sound",
+      category: "transfer",
+      description: "when `base`, `off`, `idx * scale`, and `disp` are all 16-byte aligned, the effective address `base + off + idx * scale + disp` is 16-byte aligned",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const base (_ BitVec 64))",
+          "(declare-const off (_ BitVec 64))",
+          "(declare-const idx (_ BitVec 64))",
+          "(declare-const disp (_ BitVec 64))",
+          "(define-fun ea () (_ BitVec 64) (bvadd (bvadd (bvadd base off) idx) disp))",
+        ],
+        [
+          "(assert (= (bvand base #x000000000000000f) #x0000000000000000))",
+          "(assert (= (bvand off #x000000000000000f) #x0000000000000000))",
+          "(assert (= (bvand idx #x000000000000000f) #x0000000000000000))",
+          "(assert (= (bvand disp #x000000000000000f) #x0000000000000000))",
+          "(assert (not (= (bvand ea #x000000000000000f) #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "stack_access_align_mod16_8",
+      category: "transfer",
+      description: "under System V `mod16_8` entry (`entry_rsp % 16 == 8`), subtracting `rspOffset = 40` (or `8`) makes `[rsp + 0]` 16-byte aligned",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const entryRsp (_ BitVec 64))",
+          "(define-fun rsp () (_ BitVec 64) (bvsub entryRsp #x0000000000000028))",
+        ],
+        [
+          "(assert (= (bvand entryRsp #x000000000000000f) #x0000000000000008))",
+          "(assert (not (= (bvand rsp #x000000000000000f) #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "neg_vmovdqa64_32b_not_64b",
+      category: "negative-control",
+      description: "negative control: 32-byte alignment does NOT imply 64-byte alignment required by `vmovdqa64 zmm` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        ["(declare-const addr (_ BitVec 64))"],
+        [
+          "(assert (= (bvand addr #x000000000000001f) #x0000000000000000))",
+          "(assert (not (= (bvand addr #x000000000000003f) #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "neg_stack_mod8_any_aligned16",
+      category: "negative-control",
+      description: "negative control: `stack_align: 8` (`entry_rsp % 8 == 0`, arbitrary mod 16) does NOT guarantee `(entry_rsp - 8) % 16 == 0` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const entryRsp (_ BitVec 64))",
+          "(define-fun rsp () (_ BitVec 64) (bvsub entryRsp #x0000000000000008))",
+        ],
+        [
+          "(assert (= (bvand entryRsp #x0000000000000007) #x0000000000000000))",
+          "(assert (not (= (bvand rsp #x000000000000000f) #x0000000000000000)))",
+        ],
+      ),
+    },
   ];
 }
