@@ -2351,7 +2351,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
     }
     for (const insn of decoded.insns) {
-      if (activeProfile !== null && !(span.audited && insn.opClass === "syscall")) {
+      if (activeProfile !== null && insn.opClass !== "syscall") {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
           return refuse(

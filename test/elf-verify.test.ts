@@ -794,6 +794,40 @@ test("verify-elf verifies a project image", () => {
   assert.equal(report.elf.regions.length >= 3, true);
 });
 
+test("verify-elf accepts the pingpong example's authored syscalls under its own project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-pingpong-"));
+  const elf = join(dir, "pingpong");
+  const packed = runCli([
+    "pack",
+    "--file",
+    "examples/pingpong/src/x86_64/pingpong.hex",
+    "--out",
+    elf,
+    "--executable",
+  ]);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+
+  const result = runCli([
+    "verify-elf",
+    "--elf",
+    elf,
+    "--project",
+    "examples/pingpong",
+    "--layout",
+    "standalone",
+    "--require-guard-gaps",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.code, "verified");
+  assert.equal(
+    report.syscalls.some((site) => site.span_kind === "authored" && site.allowed === true),
+    true,
+  );
+});
+
 test("a project with no catalog placements fails the image as elf-coverage", () => {
   const dir = projectDir();
   // The same image with its placements in place verifies; taking them out of the project

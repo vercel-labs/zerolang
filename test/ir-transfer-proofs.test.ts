@@ -53,7 +53,7 @@ test("all 34 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well
   assert.ok(categories.has("negative-control"));
 });
 
-test("live Z3 proves all 24 soundness VCs unsat and 9 negative controls sat", (t) => {
+test("live Z3 proves all 24 soundness VCs unsat and 10 negative controls sat", (t) => {
   const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
   const z3Bin = findZ3();
   if (z3Bin === null) {
@@ -87,5 +87,5 @@ test("live Z3 proves all 24 soundness VCs unsat and 9 negative controls sat", (t
     else if (vc.expected === "sat") satCount += 1;
   }
   assert.equal(unsatCount, 24);
-  assert.equal(satCount, 9);
+  assert.equal(satCount, 10);
 });
