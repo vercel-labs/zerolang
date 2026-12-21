@@ -56,6 +56,17 @@ const CASES: readonly Case[] = [
     ],
     env: {},
   },
+  {
+    args: [
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--hex", "test/experimental/fixtures/prove/ct_memeq8-wasm32.hex",
+      "--func", "ct_memeq8",
+      "--spec", "test/experimental/fixtures/prove/ct_memeq8-wasm32.spec.json",
+      "--mode", "side-channel",
+    ],
+    env: {},
+  },
 ];
 
 type Outcome = { status: number; stdout: string; stderr: string };

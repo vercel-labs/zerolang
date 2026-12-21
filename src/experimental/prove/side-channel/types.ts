@@ -3,7 +3,11 @@
  */
 import type { SpecByteSpanRef } from "../types.ts";
 
-export type CtModelId = "x86_64-doitm-v1" | "x86_64-no-mul-v1";
+export type CtModelId =
+  | "x86_64-doitm-v1"
+  | "x86_64-no-mul-v1"
+  | "wasm32-ct-v1"
+  | "wasm32-ct-strict-v1";
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 
@@ -91,6 +95,7 @@ export type SideChannelSuccess = {
   model: CtModelId;
   assumedCpuFeature: string;
   cpuTimingModeAttested: false;
+  hostJitErasureUnverified?: boolean;
   latencyTableSha256: string;
   transferTablesSha256: string;
   declassified: DeclassifiedEntry[];
@@ -111,6 +116,7 @@ export type SideChannelReceipt = {
   model?: CtModelId;
   assumed_cpu_feature?: string;
   cpu_timing_mode_attested?: false;
+  host_jit_erasure_unverified?: boolean;
   latency_table_sha256?: string;
   transfer_tables_sha256?: string;
   constant_time?: boolean;

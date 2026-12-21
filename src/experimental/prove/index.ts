@@ -68,14 +68,20 @@ export {
   type VcSolveResult,
 } from "./solver.ts";
 export {
+  WASM32_LATENCY_TABLE,
   X64_LATENCY_TABLE,
   assumedCpuFeatureForModel,
+  assumedCpuFeatureForWasm32Model,
   conditionFlagsMask,
   latencyTableSha256,
+  latencyTableWasm32Sha256,
+  lookupWasm32Latency,
   lookupX64FlagSpec,
   lookupX64ImplicitSpec,
   lookupX64Latency,
   transferTablesSha256,
+  transferTablesWasm32Sha256,
+  verifySideChannelWasm32,
   verifySideChannelX64,
   type CtModelId,
   type DeclassifiedEntry,
@@ -89,6 +95,8 @@ export {
   type SideChannelSuccess,
   type SideChannelViolation,
   type Tier2EraseObligation,
+  type Wasm32CtModelId,
+  type Wasm32LatencyRow,
 } from "./side-channel/index.ts";
 export {
   DEFAULT_QUANTIFIER_CAP,

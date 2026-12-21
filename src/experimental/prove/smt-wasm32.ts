@@ -20,7 +20,7 @@ import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
-import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
 const MAX_PATH_STATES = 64;
@@ -700,6 +700,11 @@ function stepWasmInsn(
   if (m === "i32.eqz") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.eqz underflow" };
     s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " " + bv32(0) + ") #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i64.eqz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.eqz underflow" };
+    s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " #x0000000000000000) #x00000001 #x00000000)" });
     return { ok: true, next: [s] };
   }
   if (m === "i32.ctz") {
@@ -1832,11 +1837,28 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
   return { name, kind, smt2, sha256: sha256Text(smt2) };
 }
 
+function wasmByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
+  if (ref.kind === "const") {
+    const lo = ref.value >>> 0;
+    const hi = Math.floor(ref.value / 4_294_967_296) >>> 0;
+    return { op: "lit", sort: "u64", raw: String(ref.value), value: { lo, hi, bit64: 0 }, boolValue: false };
+  }
+  const pRef: SpecExpr = { op: "param", name: ref.name };
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i] as SpecParam;
+    if (p.name === ref.name && p.kind === "int" && p.sort !== "u64") {
+      return { op: "zext", target: "u64", x: pRef };
+    }
+  }
+  return pRef;
+}
+
 export function emitWasm32ProofVcs(
   moduleBytes: readonly number[],
   funcSelector: string,
   spec: RoutineSpec,
   hints: ProofHints | null,
+  eraseOnly: boolean = false,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -2140,10 +2162,37 @@ export function emitWasm32ProofVcs(
     };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
-    for (let i = 0; i < spec.ensures.length; i++) {
-      const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
-      if (c === null) return null;
-      clauses.push(c);
+    if (!eraseOnly) {
+      for (let i = 0; i < spec.ensures.length; i++) {
+        const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
+        if (c === null) return null;
+        clauses.push(c);
+      }
+    }
+    if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
+      for (let i = 0; i < spec.secrets.erase.memory.length; i++) {
+        const em = spec.secrets.erase.memory[i] as (typeof spec.secrets.erase.memory)[number];
+        const varName = "erase_i_" + String(i);
+        const loExpr = wasmByteSpanRefToU64Expr(em.offBytes, spec.params);
+        const lenExpr = wasmByteSpanRefToU64Expr(em.lenBytes, spec.params);
+        const hiExpr: SpecExpr = { op: "bin", binOp: "add", a: loExpr, b: lenExpr };
+        const eraseQuant: SpecExpr = {
+          op: "quant",
+          quant: "forall",
+          varName,
+          lo: loExpr,
+          hi: hiExpr,
+          body: {
+            op: "cmp",
+            cmpOp: "eq",
+            a: { op: "load", width: 1, mem: "post", ptr: em.ptr, off: { op: "var", name: varName } },
+            b: { op: "lit", sort: "u8", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+          },
+        };
+        const c = lowerWasmExpr(eraseQuant, ctx);
+        if (c === null) return null;
+        clauses.push(c);
+      }
     }
     for (let i = 0; i < divObls.length; i++) clauses.push(divObls[i] as string);
     if (clauses.length === 0) return "true";
