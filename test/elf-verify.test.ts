@@ -1683,6 +1683,86 @@ test("verify-elf accepts authored x86-64 syscalls whose constant numbers match p
   assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
 });
 
+test("a direct branch into a catalog span must land on an instruction boundary", () => {
+  // main at 0x1000: xor eax, eax (read); syscall; jmp into catalog+1, inside the catalog's first
+  // instruction. Main accepted the branch because it only checked authored destinations.
+  const jmpRel = 0x2001 - 0x1009;
+  const relBytes = [jmpRel & 0xff, (jmpRel >> 8) & 0xff, (jmpRel >> 16) & 0xff, (jmpRel >> 24) & 0xff];
+  const main = [...parseHex("31c00f05e9"), ...relBytes];
+  const policy = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: main,
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "catalog/opaque@0.0.0",
+        kind: "catalog",
+        file_offset: 0x2000,
+        vaddr: 0x2000,
+        bytes: parseHex("4889c0"),
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    X86_64_ARCH,
+    ["read"],
+    0x1000,
+  );
+  assert.equal(policy.ok, false);
+  if (!policy.ok) {
+    assert.equal(policy.code, "elf-syscall");
+    assert.match(policy.message, /targets interior offset \+1 of catalog/);
+  }
+});
+
+test("an authored rt_sigreturn is refused", () => {
+  const leafHex = "b80f000000" + "0f05" + "ebfe";
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: leafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigreturn"],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /rt_sigreturn restores a signal context/);
+});
+
+test("verify-elf refuses a signal handler proved under a changed frame base", () => {
+  // The handler store and the act pointer must name one address. Moving rbp between them makes
+  // the proved SIG_IGN store land in a different frame slot than the act pointer names.
+  const leafHex =
+    "488d75f0" + "48c745f001000000" + "4883ed10" + "b80d000000" + "31ff" + "31d2" + "0f05" +
+    "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: leafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigaction", "exit_group"],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /changes rbp/);
+});
+
 test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {
   // rt_sigaction(0, &{sa_handler=leaf+30}, NULL, 8), then an approved exit_group at +30.
   // The handler address is the exit_group `syscall`, so a signal would run it with rax from
