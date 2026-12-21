@@ -58,6 +58,7 @@ import {
   writeWorkingImage,
 } from "../store/store.ts";
 import { readProjectExceptions } from "../audit/exceptions.ts";
+import { collectHostFeatures } from "../host/cpu-features.ts";
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
@@ -187,6 +188,8 @@ export const ALL_COMMANDS: readonly string[] = [
   "offset",
   "pack",
   "skills",
+  "host-features",
+  "project-abi",
   "validate-wasm",
   "trace",
   "verify-wasm-leaf",
@@ -3239,6 +3242,94 @@ function packCommand(args: Args): number {
   return EXIT_OK;
 }
 
+function hostFeaturesCommand(wantsJson: boolean): number {
+  const report = collectHostFeatures();
+  if (wantsJson) {
+    emit(JSON.stringify(report, null, 2));
+    return EXIT_OK;
+  }
+  const lines: string[] = [
+    `host: ${report.platform}/${report.arch} (probe: ${report.probe_source}, levels: ${report.supported_isa_levels.join(", ") || "none"})`,
+  ];
+  for (let i = 0; i < report.profiles.length; i++) {
+    const p = report.profiles[i]!;
+    const missing = p.missing_features.length > 0 ? " missing=" + p.missing_features.join(",") : "";
+    lines.push(`  ${p.profile} (${p.target}, ${p.scope}): verify=${String(p.can_verify)} run=${String(p.can_run)} runtime=${p.runtime}${missing}`);
+  }
+  emit(lines.join("\n"));
+  return EXIT_OK;
+}
+
+function projectAbiCommand(parsed: Args): number {
+  const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
+  const nextAbi = flagValue(parsed, "abi");
+  if (dir === null || nextAbi === null) {
+    return usageError("project-abi requires --project <dir> and --abi <profile>");
+  }
+  const loaded = loadProject(dir);
+  if (loaded.ok === false) {
+    return refuse(loaded.code, loaded.message);
+  }
+  const project = loaded.project;
+  const isElf =
+    project.app.length >= 4 &&
+    project.app[0] === 0x7f &&
+    project.app[1] === 0x45 &&
+    project.app[2] === 0x4c &&
+    project.app[3] === 0x46;
+  if (isElf) {
+    return refuse(
+      "project-abi-elf-unsupported",
+      "project-abi applies only to raw-range projects; use zero new --template <name> to create a templated ELF project under another ISA profile",
+    );
+  }
+  const bounds = rangeBoundsFor(project.file.target, nextAbi);
+  if (bounds.ok === false) {
+    if (bounds.code === "profile-verify-only") {
+      return refuse(bounds.code, bounds.message);
+    }
+    return refuse("usage", bounds.message);
+  }
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    const r = project.file.ranges[i]!;
+    if (r.capacity > bounds.maxBytes) {
+      return refuse(
+        "capacity-overflow",
+        `range ${r.range_id} has capacity ${String(r.capacity)}, which exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit`,
+      );
+    }
+  }
+  const previousAbi = project.file.abi;
+  const updated: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: nextAbi,
+    ranges: project.file.ranges,
+  };
+  if (project.file.catalog_ranges !== undefined) {
+    updated.catalog_ranges = project.file.catalog_ranges;
+  }
+  if (project.file.memory_subregions !== undefined) {
+    updated.memory_subregions = project.file.memory_subregions;
+  }
+  writeFileSync(projectPath(dir), JSON.stringify(updated, null, 2) + "\n", "utf8");
+  emit(
+    JSON.stringify(
+      {
+        ok: true,
+        code: "project-abi-updated",
+        project: dir,
+        target: project.file.target,
+        previous_abi: previousAbi,
+        abi: nextAbi,
+      },
+      null,
+      2,
+    ),
+  );
+  return EXIT_OK;
+}
+
 export function runCli(argv: readonly string[]): number {
   const args = argv.slice(2);
   const command = args.length > 0 ? (args[0] as string) : "";
@@ -3303,6 +3394,12 @@ export function runCli(argv: readonly string[]): number {
   if (command === "pack") return packCommand(parsed);
   if (command === "skills") {
     return skillsCommand({ positionals: parsed.positionals, flags: parsed.flags, json: wantsJson });
+  }
+  if (command === "host-features") {
+    return hostFeaturesCommand(wantsJson);
+  }
+  if (command === "project-abi") {
+    return projectAbiCommand(parsed);
   }
   if (command === "offset") {
     return offsetCommand({

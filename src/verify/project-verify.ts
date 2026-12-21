@@ -387,11 +387,13 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       };
     }
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const elfProfile = profileForAbi(project.file.abi, arch);
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
       layout: options.layout ?? "envelope",
       arch,
+      profile: elfProfile ?? undefined,
       maxBssBytes: options.maxBssBytes,
       requireGuardGaps: options.requireGuardGaps,
       cet: options.cet ?? "optional",

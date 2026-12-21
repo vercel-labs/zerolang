@@ -17,9 +17,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
-import { defaultProfileForArch } from "../arch/dispatch.ts";
+import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
-import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
+import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
+import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 import {
   guestCompiler,
@@ -214,6 +215,10 @@ export type GuestRequest = {
    * `DEFAULT_ARCH.id` whenever `unverified` is false.
    */
   targetArch?: string;
+  /** Optional ISA profile ID used to verify the leaf (defaults to the target's leaf profile). */
+  profileId?: string;
+  /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
+  requireIsa?: CpuLevel;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -428,6 +433,13 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--arch");
     args.push(arch);
   }
+  if (req.requireIsa !== undefined) {
+    args.push("--require-isa");
+    args.push(req.requireIsa);
+  }
+  if (req.unverified) {
+    args.push("--unverified");
+  }
   if (req.trace) {
     args.push("--trace");
     args.push("--max-steps");
@@ -460,6 +472,7 @@ export function runGuest(req: GuestRequest): RunReply {
    * the command line, the literal suite runner, and anything built on either. */
   const archId: string = effectiveLeafArch(req);
   let verification: VerifyResult | null = null;
+  let computedRequireIsa: CpuLevel | undefined = req.requireIsa;
   if (!req.unverified) {
     const arch = archById(archId);
     if (arch === null) {
@@ -471,7 +484,19 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    const profile = defaultProfileForArch(arch);
+    const profile =
+      req.profileId !== undefined && req.profileId !== ""
+        ? profileByIdForArch(arch, req.profileId)
+        : defaultProfileForArch(arch);
+    if (profile === null) {
+      return {
+        run: emptyRun(),
+        error: "unknown-profile",
+        detail: "unknown ISA profile " + String(req.profileId) + " for target " + archId,
+        verified: false,
+        verification: null,
+      };
+    }
     if (req.code.length > profile.maxLeafBytes) {
       const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
       const message = "leaf is " + String(req.code.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes);
@@ -506,8 +531,9 @@ export function runGuest(req: GuestRequest): RunReply {
         },
       };
     }
-    verification = verifyLeaf(Array.from(req.code), profile);
-    if (!verification.ok) {
+    const verifiedRun = verifyLeafWithStates(Array.from(req.code), profile);
+    verification = verifiedRun.result;
+    if (!verifiedRun.ok) {
       return {
         run: emptyRun(),
         error: "unverified",
@@ -516,6 +542,7 @@ export function runGuest(req: GuestRequest): RunReply {
         verification,
       };
     }
+    computedRequireIsa = maxRequiredCpuLevel(verifiedRun.insns, archId);
   } else if (req.code.length > MAX_GUEST_LEAF_CODE_BYTES) {
     return {
       run: emptyRun(),
@@ -547,7 +574,9 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
 
-  const args: string[] = guestArguments(req, codePath, stdinPath);
+  const launchReq: GuestRequest =
+    computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
+  const args: string[] = guestArguments(launchReq, codePath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;
@@ -692,6 +721,10 @@ export type ElfRequest = {
   breakOffsets?: readonly number[];
   /** Addresses to watch for an access, in the same four slots as `breakOffsets`. */
   watchpoints?: readonly Watchpoint[];
+  /** Optional required host CPU level passed through `--require-isa`. */
+  requireIsa?: CpuLevel;
+  /** True for unverified standalone ELF runs. */
+  unverified?: boolean;
 };
 
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
@@ -731,6 +764,12 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
     req.allowSyscalls,
     req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
   ];
+  if (req.requireIsa !== undefined) {
+    args.push("--require-isa", req.requireIsa);
+  }
+  if (req.unverified === true) {
+    args.push("--unverified");
+  }
   /* One argument per flag, in the order the caller gave them. */
   for (const value of req.argv) args.push("--argv", value);
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);

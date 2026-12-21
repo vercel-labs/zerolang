@@ -93,6 +93,9 @@
 #include <sys/syscall.h>
 #include <sys/user.h>
 #include <sys/wait.h>
+#if defined(__aarch64__)
+#include <sys/auxv.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -1993,20 +1996,514 @@ static int resolve_slots(const elf_image *image, int program, uint64_t code_len,
   return 0;
 }
 
+/* -------------------------------------------------------------------------
+ * Host CPU feature probing (CPUID + OSXSAVE-guarded XGETBV on x86-64,
+ * AT_HWCAP on AArch64) and instruction-boundary ISA level scanner.
+ * ------------------------------------------------------------------------- */
+
+enum {
+  ISA_LEVEL_V1 = 1,
+  ISA_LEVEL_V2 = 2,
+  ISA_LEVEL_V3 = 3,
+  ISA_LEVEL_V4 = 4
+};
+
+static const char *isa_level_name(int level) {
+#if defined(__aarch64__)
+  (void)level;
+  return "armv8-a";
+#else
+  if (level >= ISA_LEVEL_V4) return "x86-64-v4";
+  if (level == ISA_LEVEL_V3) return "x86-64-v3";
+  if (level == ISA_LEVEL_V2) return "x86-64-v2";
+  return "x86-64-v1";
+#endif
+}
+
+static int parse_isa_level(const char *s, int *out) {
+  if (strcmp(s, "x86-64-v1") == 0) { *out = ISA_LEVEL_V1; return 0; }
+  if (strcmp(s, "x86-64-v2") == 0) { *out = ISA_LEVEL_V2; return 0; }
+  if (strcmp(s, "x86-64-v3") == 0) { *out = ISA_LEVEL_V3; return 0; }
+  if (strcmp(s, "x86-64-v4") == 0) { *out = ISA_LEVEL_V4; return 0; }
+  if (strcmp(s, "armv8-a") == 0 || strcmp(s, "armv8-a-neon") == 0) { *out = ISA_LEVEL_V1; return 0; }
+  return -1;
+}
+
+#if defined(__x86_64__)
+static void host_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx) {
+  __asm__ volatile("cpuid"
+                   : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
+                   : "a"(leaf), "c"(subleaf));
+}
+
+static uint64_t host_xgetbv0(void) {
+  uint32_t lo = 0, hi = 0;
+  /* xgetbv (0f 01 d0), guarded by CPUID(1).ECX[27] (OSXSAVE). */
+  __asm__ volatile(".byte 0x0f, 0x01, 0xd0" : "=a"(lo), "=d"(hi) : "c"(0u));
+  return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+
+typedef struct {
+  int cmov, cx16, lahf_lm, popcnt, sse3, ssse3, sse4_1, sse4_2;
+  int avx, avx2, bmi1, bmi2, f16c, fma, lzcnt, movbe, osxsave, xcr0_ymm;
+  int avx512f, avx512bw, avx512cd, avx512dq, avx512vl, xcr0_zmm;
+} x64_cpu_caps;
+
+static void probe_x64_caps(x64_cpu_caps *c) {
+  memset(c, 0, sizeof *c);
+  uint32_t max_basic = 0, max_ext = 0, eax = 0, ebx = 0, ecx = 0, edx = 0;
+  host_cpuid(0, 0, &max_basic, &ebx, &ecx, &edx);
+  if (max_basic >= 1) {
+    host_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
+    c->cmov = (edx & (1u << 15)) != 0;
+    c->sse3 = (ecx & (1u << 0)) != 0;
+    c->ssse3 = (ecx & (1u << 9)) != 0;
+    c->fma = (ecx & (1u << 12)) != 0;
+    c->cx16 = (ecx & (1u << 13)) != 0;
+    c->sse4_1 = (ecx & (1u << 19)) != 0;
+    c->sse4_2 = (ecx & (1u << 20)) != 0;
+    c->movbe = (ecx & (1u << 22)) != 0;
+    c->popcnt = (ecx & (1u << 23)) != 0;
+    c->osxsave = (ecx & (1u << 27)) != 0;
+    c->avx = (ecx & (1u << 28)) != 0;
+    c->f16c = (ecx & (1u << 29)) != 0;
+  }
+  /* Guard XGETBV strictly by OSXSAVE (CPUID(1).ECX[27]). */
+  if (c->osxsave) {
+    uint64_t xcr0 = host_xgetbv0();
+    c->xcr0_ymm = (xcr0 & 0x6ULL) == 0x6ULL;
+    c->xcr0_zmm = (xcr0 & 0xe6ULL) == 0xe6ULL;
+  }
+  if (max_basic >= 7) {
+    host_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+    c->bmi1 = (ebx & (1u << 3)) != 0;
+    c->avx2 = (ebx & (1u << 5)) != 0;
+    c->bmi2 = (ebx & (1u << 8)) != 0;
+    c->avx512f = (ebx & (1u << 16)) != 0;
+    c->avx512dq = (ebx & (1u << 17)) != 0;
+    c->avx512cd = (ebx & (1u << 28)) != 0;
+    c->avx512bw = (ebx & (1u << 30)) != 0;
+    c->avx512vl = (ebx & (1u << 31)) != 0;
+  }
+  host_cpuid(0x80000000u, 0, &max_ext, &ebx, &ecx, &edx);
+  if (max_ext >= 0x80000001u) {
+    host_cpuid(0x80000001u, 0, &eax, &ebx, &ecx, &edx);
+    c->lahf_lm = (ecx & (1u << 0)) != 0;
+    c->lzcnt = (ecx & (1u << 5)) != 0;
+  }
+}
+
+static void append_missing(char *buf, size_t cap, int *count, const char *name) {
+  size_t len = strlen(buf);
+  if (*count > 0 && len + 2 < cap) {
+    buf[len++] = ',';
+    buf[len++] = ' ';
+    buf[len] = 0;
+  }
+  size_t nlen = strlen(name);
+  if (len + nlen < cap) {
+    memcpy(buf + len, name, nlen + 1);
+  }
+  (*count)++;
+}
+
+static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
+  if (required_level <= ISA_LEVEL_V1) return 0;
+  x64_cpu_caps c;
+  probe_x64_caps(&c);
+  char missing[256];
+  missing[0] = 0;
+  int n = 0;
+  if (required_level >= ISA_LEVEL_V2) {
+    if (!c.cmov) append_missing(missing, sizeof missing, &n, "cmov");
+    if (!c.cx16) append_missing(missing, sizeof missing, &n, "cx16");
+    if (!c.lahf_lm) append_missing(missing, sizeof missing, &n, "lahf_lm");
+    if (!c.popcnt) append_missing(missing, sizeof missing, &n, "popcnt");
+    if (!c.sse3) append_missing(missing, sizeof missing, &n, "sse3");
+    if (!c.ssse3) append_missing(missing, sizeof missing, &n, "ssse3");
+    if (!c.sse4_1) append_missing(missing, sizeof missing, &n, "sse4_1");
+    if (!c.sse4_2) append_missing(missing, sizeof missing, &n, "sse4_2");
+  }
+  if (required_level >= ISA_LEVEL_V3) {
+    if (!c.avx) append_missing(missing, sizeof missing, &n, "avx");
+    if (!c.avx2) append_missing(missing, sizeof missing, &n, "avx2");
+    if (!c.bmi1) append_missing(missing, sizeof missing, &n, "bmi1");
+    if (!c.bmi2) append_missing(missing, sizeof missing, &n, "bmi2");
+    if (!c.f16c) append_missing(missing, sizeof missing, &n, "f16c");
+    if (!c.fma) append_missing(missing, sizeof missing, &n, "fma");
+    if (!c.lzcnt) append_missing(missing, sizeof missing, &n, "lzcnt");
+    if (!c.movbe) append_missing(missing, sizeof missing, &n, "movbe");
+    if (!c.osxsave) append_missing(missing, sizeof missing, &n, "osxsave");
+    else if (!c.xcr0_ymm) append_missing(missing, sizeof missing, &n, "xcr0_ymm");
+  }
+  if (required_level >= ISA_LEVEL_V4) {
+    if (!c.avx512f) append_missing(missing, sizeof missing, &n, "avx512f");
+    if (!c.avx512bw) append_missing(missing, sizeof missing, &n, "avx512bw");
+    if (!c.avx512cd) append_missing(missing, sizeof missing, &n, "avx512cd");
+    if (!c.avx512dq) append_missing(missing, sizeof missing, &n, "avx512dq");
+    if (!c.avx512vl) append_missing(missing, sizeof missing, &n, "avx512vl");
+    if (c.osxsave && !c.xcr0_zmm) append_missing(missing, sizeof missing, &n, "xcr0_zmm");
+  }
+  if (n == 0) return 0;
+  snprintf(detail, detail_cap, "required %s, missing: %s", isa_level_name(required_level), missing);
+  return -1;
+}
+
+static int x64_modrm_extra_bytes(const uint8_t *bytes, uint64_t len, uint64_t pos) {
+  if (pos >= len) return -1;
+  uint8_t modrm = bytes[pos];
+  uint8_t mod = (uint8_t)((modrm >> 6) & 3u);
+  uint8_t rm = (uint8_t)(modrm & 7u);
+  uint64_t extra = 1;
+  if (mod == 3) return (int)extra;
+  uint8_t sib_base = rm;
+  if (rm == 4) {
+    if (pos + extra >= len) return -1;
+    sib_base = (uint8_t)(bytes[pos + extra] & 7u);
+    extra += 1;
+  }
+  if (mod == 0) {
+    if (rm == 5 || (rm == 4 && sib_base == 5)) extra += 4;
+  } else if (mod == 1) {
+    extra += 1;
+  } else if (mod == 2) {
+    extra += 4;
+  }
+  return pos + extra <= len ? (int)extra : -1;
+}
+
+static int is_vex_kmask_opcode(uint8_t map, uint8_t op) {
+  if (map != 1) return 0;
+  return (op >= 0x90 && op <= 0x99) || (op >= 0x41 && op <= 0x4b) || (op >= 0x30 && op <= 0x33);
+}
+
+static int scan_x64_required_isa(
+    const uint8_t *bytes,
+    uint64_t len,
+    int strict,
+    int *out_level,
+    char *err,
+    size_t err_cap) {
+  uint64_t pos = 0;
+  int level = ISA_LEVEL_V1;
+  while (pos < len) {
+    uint64_t start = pos;
+    int has66 = 0, hasF3 = 0, rexW = 0, pfx_count = 0;
+    while (pos < len && pfx_count < 15) {
+      uint8_t b = bytes[pos];
+      if (b == 0x66) { has66 = 1; pos++; pfx_count++; continue; }
+      if (b == 0xf3) { hasF3 = 1; pos++; pfx_count++; continue; }
+      if (b == 0xf2 || b == 0x2e || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 || b == 0xf0 || b == 0x67) {
+        pos++; pfx_count++; continue;
+      }
+      break;
+    }
+    if (pos >= len) {
+      if (strict) { snprintf(err, err_cap, "truncated prefix at 0x%llx", (unsigned long long)start); return -1; }
+      break;
+    }
+    uint8_t lead = bytes[pos];
+    if (lead == 0x62) {
+      if (pos + 5 > len) {
+        if (strict) { snprintf(err, err_cap, "truncated EVEX at 0x%llx", (unsigned long long)start); return -1; }
+        level = ISA_LEVEL_V4;
+        break;
+      }
+      uint8_t map = (uint8_t)(bytes[pos + 1] & 7u);
+      uint8_t op = bytes[pos + 4];
+      level = ISA_LEVEL_V4;
+      pos += 5;
+      int extra = x64_modrm_extra_bytes(bytes, len, pos);
+      if (extra < 0) {
+        if (strict) { snprintf(err, err_cap, "truncated EVEX ModRM at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      pos += (uint64_t)extra;
+      if (map == 3 || (map == 1 && (op == 0x70 || op == 0x71 || op == 0x72 || op == 0x73 || op == 0xc2))) pos += 1;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated EVEX imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (lead == 0xc5 || lead == 0xc4) {
+      uint8_t map = 1, op = 0;
+      if (lead == 0xc5) {
+        if (pos + 3 > len) {
+          if (strict) { snprintf(err, err_cap, "truncated VEX2 at 0x%llx", (unsigned long long)start); return -1; }
+          if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
+          break;
+        }
+        op = bytes[pos + 2];
+        pos += 3;
+      } else {
+        if (pos + 4 > len) {
+          if (strict) { snprintf(err, err_cap, "truncated VEX3 at 0x%llx", (unsigned long long)start); return -1; }
+          if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
+          break;
+        }
+        map = (uint8_t)(bytes[pos + 1] & 0x1fu);
+        op = bytes[pos + 3];
+        pos += 4;
+      }
+      int req = is_vex_kmask_opcode(map, op) ? ISA_LEVEL_V4 : ISA_LEVEL_V3;
+      if (req > level) level = req;
+      if (map == 1 && op == 0x77) continue;
+      int extra = x64_modrm_extra_bytes(bytes, len, pos);
+      if (extra < 0) {
+        if (strict) { snprintf(err, err_cap, "truncated VEX ModRM at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      pos += (uint64_t)extra;
+      if (map == 3 || (map == 1 && (op == 0x70 || op == 0x71 || op == 0x72 || op == 0x73 || op == 0xc2 || op == 0xc6))) pos += 1;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated VEX imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (lead >= 0x40 && lead <= 0x4f) {
+      rexW = (lead & 0x08u) != 0;
+      pos++;
+      if (pos >= len) {
+        if (strict) { snprintf(err, err_cap, "truncated REX at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+    }
+    uint8_t op = bytes[pos++];
+    if (op == 0x0f) {
+      if (pos >= len) {
+        if (strict) { snprintf(err, err_cap, "truncated 0F at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      uint8_t op2 = bytes[pos++];
+      if (op2 == 0x38 || op2 == 0x3a) {
+        if (pos >= len) {
+          if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A at 0x%llx", (unsigned long long)start); return -1; }
+          break;
+        }
+        pos++;
+        if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+        int extra = x64_modrm_extra_bytes(bytes, len, pos);
+        if (extra < 0) {
+          if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A ModRM at 0x%llx", (unsigned long long)start); return -1; }
+          break;
+        }
+        pos += (uint64_t)extra + (op2 == 0x3a ? 1u : 0u);
+        if (pos > len) {
+          if (strict) { snprintf(err, err_cap, "truncated 0F 3A imm at 0x%llx", (unsigned long long)start); return -1; }
+          break;
+        }
+        continue;
+      }
+      if (hasF3 && (op2 == 0xbc || op2 == 0xbd)) {
+        if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
+      } else if (hasF3 && op2 == 0xb8) {
+        if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+      }
+      if (op2 >= 0x80 && op2 <= 0x8f) {
+        pos += 4;
+        if (pos > len) {
+          if (strict) { snprintf(err, err_cap, "truncated jcc at 0x%llx", (unsigned long long)start); return -1; }
+          break;
+        }
+        continue;
+      }
+      if (op2 == 0x05 || op2 == 0xa2 || op2 == 0x0b || op2 == 0x31 || (op2 >= 0xc8 && op2 <= 0xcf)) continue;
+      int extra = x64_modrm_extra_bytes(bytes, len, pos);
+      if (extra < 0) {
+        if (strict) { snprintf(err, err_cap, "truncated 0F ModRM at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      pos += (uint64_t)extra;
+      if (op2 == 0x70 || op2 == 0x71 || op2 == 0x72 || op2 == 0x73 || op2 == 0xa4 || op2 == 0xac ||
+          op2 == 0xba || op2 == 0xc2 || op2 == 0xc4 || op2 == 0xc5 || op2 == 0xc6) {
+        pos += 1;
+      }
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated 0F imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    uint64_t imm_w = (has66 && !rexW) ? 2u : 4u;
+    if ((op >= 0x50 && op <= 0x5f) || op == 0x90 || op == 0x98 || op == 0x99 || op == 0x9c || op == 0x9d ||
+        op == 0xc3 || op == 0xcc || op == 0xf4 || op == 0xf5 || op == 0xf8 || op == 0xf9 ||
+        op == 0xfc || op == 0xfd || op == 0xa4 || op == 0xa5 || op == 0xa6 || op == 0xaa ||
+        op == 0xab || op == 0xac || op == 0xae) {
+      continue;
+    }
+    if ((op >= 0x70 && op <= 0x7f) || op == 0xeb || op == 0x6a || op == 0xcd ||
+        op == 0x04 || op == 0x0c || op == 0x14 || op == 0x1c || op == 0x24 || op == 0x2c ||
+        op == 0x34 || op == 0x3c || op == 0xa8 || (op >= 0xb0 && op <= 0xb7)) {
+      pos += 1;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated imm8 at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (op == 0x05 || op == 0x0d || op == 0x15 || op == 0x1d || op == 0x25 || op == 0x2d ||
+        op == 0x35 || op == 0x3d || op == 0xa9 || op == 0x68) {
+      pos += imm_w;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (op == 0xe8 || op == 0xe9) {
+      pos += 4;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated rel32 at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (op >= 0xb8 && op <= 0xbf) {
+      pos += rexW ? 8u : imm_w;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated mov imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if ((op <= 0x3b && (op & 7u) <= 3u) || op == 0x63 || op == 0x69 || op == 0x6b ||
+        (op >= 0x80 && op <= 0x8f && op != 0x82) || op == 0xc0 || op == 0xc1 ||
+        op == 0xc6 || op == 0xc7 || op == 0xd0 || op == 0xd1 || op == 0xd2 || op == 0xd3 ||
+        op == 0xf6 || op == 0xf7 || op == 0xfe || op == 0xff) {
+      if (pos >= len) {
+        if (strict) { snprintf(err, err_cap, "truncated ModRM at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      uint8_t reg_f = (uint8_t)((bytes[pos] >> 3) & 7u);
+      int extra = x64_modrm_extra_bytes(bytes, len, pos);
+      if (extra < 0) {
+        if (strict) { snprintf(err, err_cap, "truncated ModRM at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      pos += (uint64_t)extra;
+      if (op == 0x80 || op == 0x83 || op == 0x6b || op == 0xc0 || op == 0xc1 || op == 0xc6) pos += 1;
+      else if (op == 0x81 || op == 0x69 || op == 0xc7) pos += imm_w;
+      else if (op == 0xf6 && (reg_f == 0 || reg_f == 1)) pos += 1;
+      else if (op == 0xf7 && (reg_f == 0 || reg_f == 1)) pos += imm_w;
+      if (pos > len) {
+        if (strict) { snprintf(err, err_cap, "truncated ModRM imm at 0x%llx", (unsigned long long)start); return -1; }
+        break;
+      }
+      continue;
+    }
+    if (strict) {
+      snprintf(err, err_cap, "undecodable opcode 0x%02x at 0x%llx", (unsigned)op, (unsigned long long)start);
+      return -1;
+    }
+    break;
+  }
+  *out_level = level;
+  return 0;
+}
+
+static int print_probe_features(void) {
+  x64_cpu_caps c;
+  probe_x64_caps(&c);
+  char d[128];
+  int has_v2 = check_host_isa(ISA_LEVEL_V2, d, sizeof d) == 0;
+  int has_v3 = check_host_isa(ISA_LEVEL_V3, d, sizeof d) == 0;
+  int has_v4 = check_host_isa(ISA_LEVEL_V4, d, sizeof d) == 0;
+  printf("{\"ok\":true,\"arch\":\"linux-x86_64\",\"levels\":[\"x86-64-v1\"");
+  if (has_v2) printf(",\"x86-64-v2\"");
+  if (has_v3) printf(",\"x86-64-v3\"");
+  if (has_v4) printf(",\"x86-64-v4\"");
+  printf("],\"features\":[");
+  const struct { const char *name; int on; } list[] = {
+    {"abm", c.lzcnt}, {"avx", c.avx}, {"avx2", c.avx2},
+    {"avx512bw", c.avx512bw}, {"avx512cd", c.avx512cd}, {"avx512dq", c.avx512dq},
+    {"avx512f", c.avx512f}, {"avx512vl", c.avx512vl},
+    {"bmi1", c.bmi1}, {"bmi2", c.bmi2}, {"cmov", c.cmov}, {"cx16", c.cx16},
+    {"f16c", c.f16c}, {"fma", c.fma}, {"lahf_lm", c.lahf_lm}, {"lzcnt", c.lzcnt},
+    {"movbe", c.movbe}, {"osxsave", c.osxsave}, {"popcnt", c.popcnt},
+    {"sse3", c.sse3}, {"sse4_1", c.sse4_1}, {"sse4_2", c.sse4_2}, {"ssse3", c.ssse3},
+    {"xcr0_ymm", c.xcr0_ymm}, {"xcr0_zmm", c.xcr0_zmm}
+  };
+  int first = 1;
+  for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+    if (!list[i].on) continue;
+    printf("%s\"%s\"", first ? "" : ",", list[i].name);
+    first = 0;
+  }
+  printf("]}\n");
+  return 0;
+}
+#else
+static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
+  (void)required_level;
+#if defined(__aarch64__)
+  unsigned long hwcap = getauxval(AT_HWCAP);
+  if ((hwcap & (1UL << 1)) == 0) {
+    snprintf(detail, detail_cap, "required armv8-a-neon, missing: asimd");
+    return -1;
+  }
+#else
+  (void)detail;
+  (void)detail_cap;
+#endif
+  return 0;
+}
+
+static int scan_x64_required_isa(
+    const uint8_t *bytes,
+    uint64_t len,
+    int strict,
+    int *out_level,
+    char *err,
+    size_t err_cap) {
+  (void)bytes;
+  (void)len;
+  (void)strict;
+  (void)err;
+  (void)err_cap;
+  *out_level = ISA_LEVEL_V1;
+  return 0;
+}
+
+static int print_probe_features(void) {
+  int asimd = 1;
+#if defined(__aarch64__)
+  asimd = (getauxval(AT_HWCAP) & (1UL << 1)) != 0;
+#endif
+  printf("{\"ok\":true,\"arch\":\"%s\",\"levels\":[\"armv8-a\"],\"features\":[%s]}\n",
+         GUEST_ARCH_NAME, asimd ? "\"asimd\"" : "");
+  return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
+  const char *require_isa_arg = NULL;
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
-  int trace = 0, require_namespaces = 1;
+  int trace = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
+    if (strcmp(a, "--probe-features") == 0) {
+      probe_features = 1;
+      continue;
+    }
+    if (strcmp(a, "--scan-isa-only") == 0) {
+      scan_isa_only = 1;
+      continue;
+    }
+    if (strcmp(a, "--unverified") == 0) {
+      unverified = 1;
+      continue;
+    }
     if (strcmp(a, "--trace") == 0) {
       trace = 1;
       continue;
@@ -2021,6 +2518,7 @@ int main(int argc, char **argv) {
     }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
@@ -2064,6 +2562,13 @@ int main(int argc, char **argv) {
     } else return fail(2, "usage", a);
 
     i++;
+  }
+  if (probe_features) {
+    return print_probe_features();
+  }
+  int flag_isa_level = ISA_LEVEL_V1;
+  if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
+    return fail(2, "usage", require_isa_arg);
   }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
   if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
@@ -2132,6 +2637,40 @@ int main(int argc, char **argv) {
                (unsigned long long)needed, (unsigned long long)rss_bytes, (unsigned long long)needed);
       return fail(2, "rss-limit-exceeded", detail);
     }
+  }
+  /* Enforce host CPU ISA capability gate: max(flag_isa_level, scanned_level). */
+  int scanned_level = ISA_LEVEL_V1;
+  char scan_err[160] = {0};
+  if (elf_path == NULL) {
+    if (scan_x64_required_isa(code, code_len, !unverified, &scanned_level, scan_err, sizeof scan_err) != 0) {
+      return fail(2, "cpu-scan-undecodable", scan_err);
+    }
+  } else {
+    for (int i = 0; i < image.count; i++) {
+      const elf_segment *seg = &image.segment[i];
+      if ((seg->flags & PF_X) == 0 || seg->file_size == 0) continue;
+      uint64_t start_off = seg->file_off;
+      if (image.entry >= seg->base && image.entry < seg->base + seg->file_size) {
+        start_off = seg->file_off + (image.entry - seg->base);
+      } else if (seg->file_off == 0) {
+        continue;
+      }
+      uint64_t seg_end = seg->file_off + seg->file_size;
+      if (start_off < seg_end && seg_end <= code_len) {
+        int seg_level = ISA_LEVEL_V1;
+        scan_x64_required_isa(code + start_off, seg_end - start_off, 0, &seg_level, scan_err, sizeof scan_err);
+        if (seg_level > scanned_level) scanned_level = seg_level;
+      }
+    }
+  }
+  int required_level = flag_isa_level > scanned_level ? flag_isa_level : scanned_level;
+  if (scan_isa_only) {
+    printf("{\"ok\":true,\"isa\":\"%s\"}\n", isa_level_name(required_level));
+    return 0;
+  }
+  char cpu_detail[320] = {0};
+  if (check_host_isa(required_level, cpu_detail, sizeof cpu_detail) != 0) {
+    return fail(2, "cpu-feature-missing", cpu_detail);
   }
   /* A breakpoint the caller named has to land on a byte the guest can execute, and that is
    * decided here, before anything runs. */
