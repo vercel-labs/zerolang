@@ -3698,6 +3698,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "test", opName: "test", countForm: "any" },
   { opClass: "cdq", opName: "cdq", countForm: "any" },
   { opClass: "cdq", opName: "cqo", countForm: "any" },
+  { opClass: "cdq", opName: "cwd", countForm: "any" },
   { opClass: "flags", opName: "cmc", countForm: "any" },
   { opClass: "flags", opName: "clc", countForm: "any" },
   { opClass: "flags", opName: "stc", countForm: "any" },
@@ -3781,6 +3782,8 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_mov", opName: "movss", countForm: "any" },
   { opClass: "sse_mov", opName: "movlps", countForm: "any" },
   { opClass: "sse_mov", opName: "movhps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movhlps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movlhps", countForm: "any" },
   { opClass: "sse_mov", opName: "movmskps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "pand", countForm: "any" },
   { opClass: "sse_bitwise", opName: "por", countForm: "any" },
@@ -3856,6 +3859,13 @@ export function x64DecodedForms(): readonly X64DecodedForm[] {
     if (!seen.has(key)) {
       seen.add(key);
       out.push({ opClass: vf.opClass, opName: vf.mnemonic, countForm: "any" });
+    }
+    if (vf.layout === "shiftimm_d") {
+      const lldKey = vf.opClass + ":vpslld:any";
+      if (!seen.has(lldKey)) {
+        seen.add(lldKey);
+        out.push({ opClass: vf.opClass, opName: "vpslld", countForm: "any" });
+      }
     }
   }
   return out;

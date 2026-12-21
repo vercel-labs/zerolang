@@ -132,6 +132,10 @@ test("x64DecodedForms exports unique tuples covering scalar, rotate, xchg, SSE, 
     [0xc4, 0xe2, 0x68, 0xf5, 0xc1],                   // bzhi eax, ecx, edx
     [0xc5, 0xf8, 0x92, 0xc8],                         // kmovw k1, eax
     [0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0],             // vpxord zmm0, zmm0, zmm0
+    [0x66, 0x99],                                     // cwd
+    [0x0f, 0x12, 0xc1],                               // movhlps xmm0, xmm1
+    [0x0f, 0x16, 0xc1],                               // movlhps xmm0, xmm1
+    [0x62, 0xf1, 0x7d, 0x48, 0x72, 0xf0, 0x04],       // vpslld zmm0, zmm0, 4
   ];
 
   for (const bytes of samples) {
