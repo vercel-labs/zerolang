@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -588,6 +588,27 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
     assert.equal(overwriteReply.error, "", overwriteReply.detail);
     assert.equal(overwriteReply.run.ok, true);
     assert.equal(statSync(exportedPath).mode & 0o777, 0o600, "overwriting an existing 0600 file must not widen it to 0644");
+
+    // 6. A pre-placed FIFO in --output-dir must be refused non-blocking instead of hanging direct helper runs.
+    const fifoOut = join(dir, "fifo-out");
+    mkdirSync(fifoOut);
+    const fifoPath = join(fifoOut, "faaa");
+    const mk = spawnSync("mkfifo", [fifoPath], { encoding: "utf8", timeout: 5_000 });
+    assert.equal(mk.status, 0, "mkfifo failed: " + (mk.stderr ?? ""));
+    const t0 = Date.now();
+    const fifoRes = spawnSync(
+      guestBinaryPath(),
+      ["--elf", elfPath, "--output-dir", fifoOut],
+      { encoding: "utf8", timeout: 3_000 },
+    );
+    const elapsedMs = Date.now() - t0;
+    assert.equal(fifoRes.signal, null, "direct helper must not hang on a pre-placed FIFO in --output-dir");
+    assert.equal(fifoRes.status, 2, fifoRes.stdout + fifoRes.stderr);
+    const fifoErr = JSON.parse((fifoRes.stdout ?? "").trim()) as { ok: boolean; error: string };
+    assert.equal(fifoErr.ok, false);
+    assert.equal(fifoErr.error, "output-unavailable");
+    assert.ok(elapsedMs < 2_000, `FIFO refusal should be immediate, took ${String(elapsedMs)}ms`);
+    assert.equal(lstatSync(fifoPath).isFIFO(), true, "pre-placed FIFO must remain untouched");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

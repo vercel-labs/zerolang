@@ -117,6 +117,7 @@
 #define OUTPUT_QUOTA_BYTES ((uint64_t)64 * 1024 * 1024)
 #define OUTPUT_QUOTA_INODES ((uint64_t)256)
 #define OUTPUT_COPY_MAX_DEPTH 16
+#define OUTPUT_EXPORT_DEADLINE_US ((uint64_t)10 * 1000000u)
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
 #define MAX_SEGMENTS 16
 #define MAX_ARGV 256
@@ -1115,7 +1116,7 @@ static int write_id_map(uid_t uid, gid_t gid) {
 }
 
 static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth,
-                              char *err_detail, size_t err_size) {
+                              uint64_t export_deadline, char *err_detail, size_t err_size) {
   int dup_fd = dup(src_fd);
   if (dup_fd < 0) {
     snprintf(err_detail, err_size, "failed to duplicate staged output directory descriptor");
@@ -1129,6 +1130,11 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
   }
   int rc = 0;
   for (;;) {
+    if (now_us() > export_deadline) {
+      snprintf(err_detail, err_size, "exporting staged output exceeded deadline");
+      rc = -1;
+      break;
+    }
     errno = 0;
     struct dirent *ent = readdir(dir);
     if (ent == NULL) {
@@ -1164,20 +1170,21 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
         rc = -1;
         break;
       }
-      int sub_src = openat(src_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      int sub_src = openat(src_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
       if (sub_src < 0) {
         snprintf(err_detail, err_size, "failed to open staged output subdirectory");
         rc = -1;
         break;
       }
-      int sub_dst = openat(dst_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      int sub_dst = openat(dst_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
       if (sub_dst < 0) {
         close(sub_src);
         snprintf(err_detail, err_size, "failed to open destination subdirectory in --output-dir");
         rc = -1;
         break;
       }
-      int sub_rc = copy_output_dir_fd(sub_src, sub_dst, bytes_left, inodes_left, depth + 1, err_detail, err_size);
+      int sub_rc = copy_output_dir_fd(sub_src, sub_dst, bytes_left, inodes_left, depth + 1, export_deadline,
+                                      err_detail, err_size);
       close(sub_dst);
       close(sub_src);
       if (sub_rc != 0) {
@@ -1197,7 +1204,7 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       break;
     }
     (*inodes_left)--;
-    int sfd = openat(src_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int sfd = openat(src_fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (sfd < 0) {
       snprintf(err_detail, err_size, "failed to open staged output file");
       rc = -1;
@@ -1210,10 +1217,19 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       rc = -1;
       break;
     }
+    /* Reject pre-existing non-regular destination entries (FIFOs, devices, symlinks, dirs)
+     * before opening, and open non-blocking without O_TRUNC until fstat confirms S_ISREG. */
+    struct stat pre_st;
+    if (fstatat(dst_fd, name, &pre_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(pre_st.st_mode)) {
+      close(sfd);
+      snprintf(err_detail, err_size, "destination output entry is not a regular file");
+      rc = -1;
+      break;
+    }
     /* Preserve the more restrictive rw permission bits between the staged file and any
      * existing destination file, never widening an existing 0600 file or setting exec/special bits. */
     mode_t file_mode = (mode_t)(fst.st_mode & 0666);
-    int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, file_mode);
+    int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, file_mode);
     if (dfd < 0) {
       close(sfd);
       snprintf(err_detail, err_size, "failed to create destination file in --output-dir");
@@ -1237,9 +1253,22 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       rc = -1;
       break;
     }
+    if (ftruncate(dfd, 0) != 0) {
+      close(dfd);
+      close(sfd);
+      snprintf(err_detail, err_size, "failed to truncate destination file in --output-dir");
+      rc = -1;
+      break;
+    }
     uint8_t buf[65536];
     int failed = 0;
+    int timed_out = 0;
     for (;;) {
+      if (now_us() > export_deadline) {
+        timed_out = 1;
+        failed = 1;
+        break;
+      }
       ssize_t n = read(sfd, buf, sizeof buf);
       if (n < 0) {
         if (errno == EINTR) continue;
@@ -1253,6 +1282,11 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       }
       size_t off = 0;
       while (off < (size_t)n) {
+        if (now_us() > export_deadline) {
+          timed_out = 1;
+          failed = 1;
+          break;
+        }
         ssize_t w = write(dfd, buf + off, (size_t)n - off);
         if (w < 0) {
           if (errno == EINTR) continue;
@@ -1268,7 +1302,9 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
     close(sfd);
     if (failed || close_rc != 0) {
       unlinkat(dst_fd, name, 0);
-      snprintf(err_detail, err_size, "failed to write destination file in --output-dir");
+      snprintf(err_detail, err_size,
+               timed_out ? "exporting staged output exceeded deadline"
+                         : "failed to write destination file in --output-dir");
       rc = -1;
       break;
     }
@@ -1278,12 +1314,12 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
 }
 
 static int copy_output_stage(const char *stage_dir, const char *dest_dir, char *err_detail, size_t err_size) {
-  int src_fd = open(stage_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  int src_fd = open(stage_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (src_fd < 0) {
     snprintf(err_detail, err_size, "failed to open staged output directory");
     return -1;
   }
-  int dst_fd = open(dest_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int dst_fd = open(dest_dir, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC);
   if (dst_fd < 0) {
     close(src_fd);
     snprintf(err_detail, err_size, "failed to open destination --output-dir");
@@ -1291,7 +1327,8 @@ static int copy_output_stage(const char *stage_dir, const char *dest_dir, char *
   }
   uint64_t bytes_left = OUTPUT_QUOTA_BYTES;
   uint64_t inodes_left = OUTPUT_QUOTA_INODES;
-  int rc = copy_output_dir_fd(src_fd, dst_fd, &bytes_left, &inodes_left, 0, err_detail, err_size);
+  uint64_t export_deadline = now_us() + OUTPUT_EXPORT_DEADLINE_US;
+  int rc = copy_output_dir_fd(src_fd, dst_fd, &bytes_left, &inodes_left, 0, export_deadline, err_detail, err_size);
   close(dst_fd);
   close(src_fd);
   return rc;
