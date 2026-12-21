@@ -436,6 +436,18 @@ function evalX64IrExpr(
       const fv = evalX64IrExpr(state, tmps, tmpSrc, expr.ifFalse, profile, arch);
       return joinVal(tv, fv);
     }
+    case "vecToGpr":
+      return topVal();
+    case "vecMovemask":
+      return intVal(0, expr.width === 256 ? 0xffffffff : 65535, null, null);
+    case "bitscan": {
+      const sv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
+      const nz = effectiveNonZeroWidth(sv);
+      if (nz !== undefined && nz <= expr.width) {
+        return intVal(0, expr.width - 1, null, null);
+      }
+      return topVal();
+    }
   }
 }
 
@@ -487,6 +499,13 @@ function flagFactFromX64Spec(
   if (spec.kind === "alu" && (spec.op === "and" || spec.op === "or" || spec.op === "xor")) {
     const lhs = cmpOperandFromIrExpr(spec.lhs, tmpSrc, arch);
     if (lhs !== null && lhs.kind === "reg") return { kind: "zeroFlag", reg: lhs.reg, width: spec.width, sub: lhs.sub };
+    return null;
+  }
+  if (spec.kind === "bitscan") {
+    const op = cmpOperandFromIrExpr(spec.src, tmpSrc, arch);
+    if (op !== null && op.kind === "reg") {
+      return { kind: "zeroFlag", width: spec.width, sub: op.sub, reg: op.reg };
+    }
     return null;
   }
   if (spec.kind === "alu" && spec.op === "sub") {
@@ -673,8 +692,36 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             if (!isSub) clobberBelowRsp(next.frame);
             break;
           }
+          if (stmt.value.kind === "bitscan") {
+            const idx = archGprIndex(arch, reg);
+            const srcIdx = insn.srcReg !== null ? archGprIndex(arch, insn.srcReg) : -1;
+            const srcVal = srcIdx >= 0 ? (next.regs[srcIdx] as RegVal) : topVal();
+            const srcNz = effectiveNonZeroWidth(srcVal);
+            if (insn.memAccess.length === 0 && srcIdx >= 0 && srcNz !== undefined && srcNz <= stmt.value.width) {
+              writeReg(next, reg, stmt.place.sub, intVal(0, stmt.value.width - 1, null, null), arch);
+            } else if (idx >= 0) {
+              next.regs[idx] = topVal();
+              markWritten(next, idx);
+            }
+            break;
+          }
           const v = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
           writeReg(next, reg, stmt.place.sub, v, arch);
+          break;
+        }
+        case "writeVec":
+          break;
+        case "storeVec": {
+          if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.bytes);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            }
+          } else {
+            clobberAllSpills(next.frame);
+          }
           break;
         }
         case "store": {
@@ -745,6 +792,19 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "setFlags": {
           flagsUpdated = true;
+          if (stmt.spec.kind === "bitscan") {
+            if (
+              insn.memAccess.length === 0 &&
+              insn.srcReg !== null &&
+              insn.dstReg !== null &&
+              archGprIndex(arch, insn.srcReg) !== archGprIndex(arch, insn.dstReg)
+            ) {
+              newFlags = flagFactFromX64Spec(stmt.spec, tmpSrc, arch);
+            } else {
+              newFlags = null;
+            }
+            break;
+          }
           newFlags = flagFactFromX64Spec(stmt.spec, tmpSrc, arch);
           break;
         }

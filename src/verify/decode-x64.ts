@@ -703,6 +703,7 @@ function decodeSseTwoByte(
     if (op2 === 0x5e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "divss", 4, false, true, true, false, "none");
     if (op2 === 0x5f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "maxss", 4, false, true, true, false, "none");
     if (op2 === 0x6f) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movdqu", 16, false, false, true, false, "none");
+    if (op2 === 0x70) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufhw", 16, false, false, true, true, "none");
     if (op2 === 0x7e) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movq", 8, false, false, true, false, "none");
     if (op2 === 0x7f) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movdqu", 16, true, false, true, false, "none");
     if (op2 === 0xb8) return decodePopcnt(cur, offset, pfx);
@@ -718,30 +719,71 @@ function decodeSseTwoByte(
   // 66 0F: SSE2 integer XMM operations, movd/movq, cvtps2dq
   if (pfx.op16) {
     if (op2 === 0x5b) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtps2dq", 16, false, false, true, false, "none");
+    if (op2 === 0x60) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklbw", 16, false, true, true, false, "none");
+    if (op2 === 0x61) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklwd", 16, false, true, true, false, "none");
+    if (op2 === 0x62) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpckldq", 16, false, true, true, false, "none");
+    if (op2 === 0x63) return decodeSseXmmRm(cur, offset, pfx, "sse_pack", "packsswb", 16, false, true, true, false, "none");
+    if (op2 === 0x64) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpgtb", 16, false, true, true, false, "none");
+    if (op2 === 0x65) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpgtw", 16, false, true, true, false, "none");
+    if (op2 === 0x66) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpgtd", 16, false, true, true, false, "none");
     if (op2 === 0x67) return decodeSseXmmRm(cur, offset, pfx, "sse_pack", "packuswb", 16, false, true, true, false, "none");
+    if (op2 === 0x68) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpckhbw", 16, false, true, true, false, "none");
+    if (op2 === 0x69) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpckhwd", 16, false, true, true, false, "none");
+    if (op2 === 0x6a) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpckhdq", 16, false, true, true, false, "none");
     if (op2 === 0x6b) return decodeSseXmmRm(cur, offset, pfx, "sse_pack", "packssdw", 16, false, true, true, false, "none");
     if (op2 === 0x6c) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklqdq", 16, false, true, true, false, "none");
+    if (op2 === 0x6d) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpckhqdq", 16, false, true, true, false, "none");
     if (op2 === 0x6e) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
       return decodeSseXmmGpr(cur, offset, pfx, "sse_mov", pfx.rexW ? "movq" : "movd", gw, false, widthBytes(gw), false, false);
     }
     if (op2 === 0x6f) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movdqa", 16, false, false, true, false, "none");
     if (op2 === 0x70) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufd", 16, false, false, true, true, "none");
+    if (op2 === 0x71 || op2 === 0x72 || op2 === 0x73) return decodeSseShiftImm(cur, offset, pfx, op2);
+    if (op2 === 0x74) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqb", 16, false, true, true, false, "none");
+    if (op2 === 0x75) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqw", 16, false, true, true, false, "none");
+    if (op2 === 0x76) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqd", 16, false, true, true, false, "none");
     if (op2 === 0x7e) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
       return decodeSseXmmGpr(cur, offset, pfx, "sse_mov", pfx.rexW ? "movq" : "movd", gw, true, widthBytes(gw), false, false);
     }
     if (op2 === 0x7f) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movdqa", 16, true, false, true, false, "none");
-    if (op2 === 0xd6) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movq", 8, true, false, true, false, "none");
-    if (op2 === 0x74) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqb", 16, false, false, true, false, "none");
-    if (op2 === 0x71 || op2 === 0x73) return decodeSseShiftImm(cur, offset, pfx, op2);
-    if (op2 === 0xd7) return decodeSseXmmGpr(cur, offset, pfx, "sse_bitmask", "pmovmskb", 32, true, 16, false, true);
+    if (op2 === 0xd1) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psrlw", 16, false, true, true, false, "none");
+    if (op2 === 0xd2) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psrld", 16, false, true, true, false, "none");
+    if (op2 === 0xd3) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psrlq", 16, false, true, true, false, "none");
     if (op2 === 0xd4) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddq", 16, false, true, true, false, "none");
-    if (op2 === 0xf6) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psadbw", 16, false, true, true, false, "none");
+    if (op2 === 0xd5) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmullw", 16, false, true, true, false, "none");
+    if (op2 === 0xd6) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movq", 8, true, false, true, false, "none");
+    if (op2 === 0xd7) return decodeSseXmmGpr(cur, offset, pfx, "sse_bitmask", "pmovmskb", 32, true, 16, false, true);
+    if (op2 === 0xd8) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubusb", 16, false, true, true, false, "none");
+    if (op2 === 0xd9) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubusw", 16, false, true, true, false, "none");
+    if (op2 === 0xda) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminub", 16, false, true, true, false, "none");
     if (op2 === 0xdb) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "pand", 16, false, true, true, false, "none");
+    if (op2 === 0xdc) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddusb", 16, false, true, true, false, "none");
+    if (op2 === 0xdd) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddusw", 16, false, true, true, false, "none");
+    if (op2 === 0xde) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxub", 16, false, true, true, false, "none");
+    if (op2 === 0xdf) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "pandn", 16, false, true, true, false, "none");
+    if (op2 === 0xe1) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psraw", 16, false, true, true, false, "none");
+    if (op2 === 0xe2) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psrad", 16, false, true, true, false, "none");
+    if (op2 === 0xe8) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubsb", 16, false, true, true, false, "none");
+    if (op2 === 0xe9) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubsw", 16, false, true, true, false, "none");
+    if (op2 === 0xea) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminsw", 16, false, true, true, false, "none");
     if (op2 === 0xeb) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "por", 16, false, true, true, false, "none");
+    if (op2 === 0xec) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddsb", 16, false, true, true, false, "none");
+    if (op2 === 0xed) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddsw", 16, false, true, true, false, "none");
+    if (op2 === 0xee) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxsw", 16, false, true, true, false, "none");
     if (op2 === 0xef) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "pxor", 16, false, true, true, false, "none");
+    if (op2 === 0xf1) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psllw", 16, false, true, true, false, "none");
+    if (op2 === 0xf2) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "pslld", 16, false, true, true, false, "none");
+    if (op2 === 0xf3) return decodeSseXmmRm(cur, offset, pfx, "sse_shift", "psllq", 16, false, true, true, false, "none");
+    if (op2 === 0xf4) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmuludq", 16, false, true, true, false, "none");
+    if (op2 === 0xf6) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psadbw", 16, false, true, true, false, "none");
+    if (op2 === 0xf8) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubb", 16, false, true, true, false, "none");
+    if (op2 === 0xf9) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubw", 16, false, true, true, false, "none");
     if (op2 === 0xfa) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubd", 16, false, true, true, false, "none");
+    if (op2 === 0xfb) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psubq", 16, false, true, true, false, "none");
+    if (op2 === 0xfc) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddb", 16, false, true, true, false, "none");
+    if (op2 === 0xfd) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddw", 16, false, true, true, false, "none");
     if (op2 === 0xfe) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "paddd", 16, false, true, true, false, "none");
     return null;
   }
@@ -2065,7 +2107,7 @@ function decodeEvex(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
   return decodeVectorForm(cur, offset, st);
 }
 
-/** The 66 0F 71 and 66 0F 73 shift-by-immediate forms, whose r/m field is the destination. */
+/** The 66 0F 71/72/73 shift-by-immediate forms, whose r/m field is the destination. */
 function decodeSseShiftImm(
   cur: Cursor,
   offset: number,
@@ -2075,19 +2117,33 @@ function decodeSseShiftImm(
   const op0r = readModRM(cur, pfx, 16, "readwrite");
   if (op0r.ok === false) return op0r;
   const op0 = op0r.op;
-  const byWord = op2 === 0x71;
-  const digit = byWord ? 2 : 3;
-  if ((op0.reg & 7) !== digit) {
-    return failure("opcode-not-allowed", offset, cur.bytes, `group-12 /${op0.reg & 7} is not a form this decoder knows`);
+  const digit = op0.reg & 7;
+  let opName: string | null = null;
+  if (op2 === 0x71) {
+    if (digit === 2) opName = "psrlw";
+    else if (digit === 4) opName = "psraw";
+    else if (digit === 6) opName = "psllw";
+  } else if (op2 === 0x72) {
+    if (digit === 2) opName = "psrld";
+    else if (digit === 4) opName = "psrad";
+    else if (digit === 6) opName = "pslld";
+  } else if (op2 === 0x73) {
+    if (digit === 2) opName = "psrlq";
+    else if (digit === 3) opName = "psrldq";
+    else if (digit === 6) opName = "psllq";
+    else if (digit === 7) opName = "pslldq";
+  }
+  if (opName === null) {
+    return failure("opcode-not-allowed", offset, cur.bytes, `group-${op2 === 0x71 ? 12 : op2 === 0x72 ? 13 : 14} /${digit} is not a form this decoder knows`);
   }
   if (op0.mod !== 3) {
-    return failure("opcode-not-allowed", offset, cur.bytes, `${byWord ? "psrlw" : "psrldq"} requires a register operand`);
+    return failure("opcode-not-allowed", offset, cur.bytes, `${opName} requires a register operand`);
   }
   const imm = readImm(cur, 1, false);
   if (typeof imm !== "number") return imm;
   const dst = xmmName(op0.rm);
   return readableInsn(offset, cur, "sse_shift", {
-    opName: byWord ? "psrlw" : "psrldq",
+    opName,
     dstReg: dst,
     opWidth: 128,
     srcWidth: 128,
@@ -2133,6 +2189,9 @@ function decodeTwoByte(
   cur.pos += 1;
 
   if (pfx.f2) {
+    if (op2 === 0x70) {
+      return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshuflw", 16, false, false, true, true, "none");
+    }
     return failure(
       "undecodable",
       offset,
@@ -3825,15 +3884,35 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_mov", opName: "movlhps", countForm: "any" },
   { opClass: "sse_mov", opName: "movmskps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "pand", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "pandn", countForm: "any" },
   { opClass: "sse_bitwise", opName: "por", countForm: "any" },
   { opClass: "sse_bitwise", opName: "pxor", countForm: "any" },
   { opClass: "sse_bitwise", opName: "andps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "andnps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "orps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "xorps", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddb", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddw", countForm: "any" },
   { opClass: "sse_arith", opName: "paddd", countForm: "any" },
   { opClass: "sse_arith", opName: "paddq", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubb", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubw", countForm: "any" },
   { opClass: "sse_arith", opName: "psubd", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubq", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddusb", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddusw", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubusb", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubusw", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminub", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxub", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmullw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmuludq", countForm: "any" },
   { opClass: "sse_arith", opName: "psadbw", countForm: "any" },
   { opClass: "sse_arith", opName: "addss", countForm: "any" },
   { opClass: "sse_arith", opName: "subss", countForm: "any" },
@@ -3860,18 +3939,57 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_cvt", opName: "cvttps2dq", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtdq2ps", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpeqb", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpeqw", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpeqd", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpgtb", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpgtw", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpgtd", countForm: "any" },
   { opClass: "sse_cmp", opName: "ucomiss", countForm: "any" },
   { opClass: "sse_cmp", opName: "comiss", countForm: "any" },
   { opClass: "sse_cmp", opName: "cmpss", countForm: "any" },
   { opClass: "sse_cmp", opName: "cmpps", countForm: "any" },
-  { opClass: "sse_shift", opName: "psrlw", countForm: "any" },
-  { opClass: "sse_shift", opName: "psrldq", countForm: "any" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "mem" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "imm" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "reg" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "mem" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "reg" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "mem" },
+  { opClass: "sse_shift", opName: "pslldq", countForm: "imm" },
+  { opClass: "sse_shift", opName: "psrldq", countForm: "imm" },
   { opClass: "sse_shuffle", opName: "pshufd", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pshuflw", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pshufhw", countForm: "any" },
   { opClass: "sse_shuffle", opName: "pshufb", countForm: "any" },
   { opClass: "sse_shuffle", opName: "shufps", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpcklbw", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpckhbw", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpcklwd", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpckhwd", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpckldq", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpckhdq", countForm: "any" },
   { opClass: "sse_shuffle", opName: "punpcklqdq", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any" },
+  { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
   { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any" },

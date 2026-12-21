@@ -1086,7 +1086,23 @@ apply:
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
-`exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
+`exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
+`profile-verify-only`, `decoder-missing-align`, `unaligned-memory-access`,
+`elf-isa-profile-violation`, `elf-isa-note-missing`, `elf-missing-cpu-gate`,
+`cpu-feature-missing`, `cpu-scan-undecodable`.
+
+## 14. Proof receipt layout bindings (`zerolang-proof-receipt-v2`)
+
+Every `zerolang-proof-receipt-v2` JSON payload emitted by `zero --experimental=prove prove`
+records six layout and constant-data binding fields alongside `code_sha256`, `contract_sha256`,
+`spec_sha256`, `hints_sha256`, and `vc_set_sha256`:
+
+- `code_va`: virtual address of the proven code range when bound to an ELF placement, or `null` for standalone hex proofs.
+- `rodata_va`: virtual address of the pinned constant segment when bound to an ELF placement, or `null`.
+- `rodata_offset`: aligned byte offset of the constant segment relative to code offset 0 when a contract declares `rodata`, or `null`.
+- `rodata_bytes`: declared byte length of `rodata`, or `null`.
+- `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
+- `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is

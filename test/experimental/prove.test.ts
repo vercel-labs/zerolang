@@ -2180,7 +2180,7 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
   //    - AVX2 `vpxor ymm0, ymm0, ymm0; mov rax, rdi; ret`
   //    - `syscall; ret`
   const havocCases: { name: string; bytes: number[] }[] = [
-    { name: "sse2 pxor", bytes: [0x66, 0x0f, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "sse fp addps", bytes: [0x0f, 0x58, 0xc1, 0x48, 0x89, 0xf8, 0xc3] },
     { name: "avx2 vpxor", bytes: [0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
     { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
   ];
@@ -2563,14 +2563,14 @@ test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only ref
     assert.equal(sysRes.status, 1, `syscall under --smt-only must be refused: ${sysRes.stdout}`);
     assert.equal((JSON.parse(sysRes.stdout) as { code: string }).code, "prove-verify-failed");
 
-    const simdHex = join(tmpDir, "pxor.hex");
-    writeFileSync(simdHex, "66 0f ef c0 48 89 f8 c3\n", "utf8"); // pxor xmm0, xmm0; mov rax, rdi; ret
+    const simdHex = join(tmpDir, "addps.hex");
+    writeFileSync(simdHex, "0f 58 c1 48 89 f8 c3\n", "utf8"); // addps xmm0, xmm1; mov rax, rdi; ret
     const simdRes = runZero([
       "--experimental=prove", "prove",
       "--hex", simdHex, "--spec", simpleSpecPath,
       "--smt-only", "--solver", "none",
     ]);
-    assert.equal(simdRes.status, 1, `havoc-tier SSE2 pxor under --smt-only must be refused: ${simdRes.stdout}`);
+    assert.equal(simdRes.status, 1, `havoc-tier SSE FP addps under --smt-only must be refused: ${simdRes.stdout}`);
     assert.equal((JSON.parse(simdRes.stdout) as { code: string }).code, "prove-unmodeled-insn");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

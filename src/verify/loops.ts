@@ -8,7 +8,7 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
@@ -18,7 +18,7 @@ import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
 
-type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean };
+type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean; bitmaskDrain?: boolean };
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
 
@@ -229,6 +229,34 @@ function stepOf(
       return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
     }
   }
+  // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any integer `reg >= 1`,
+  // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot underflow.
+  if (
+    insn.opName === "and" &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    isInt(value) &&
+    value.lo >= 1 &&
+    updateIdx > 0 &&
+    unionBody.indexOf(updateIdx - 1) >= 0 &&
+    (cfg.pred[updateIdx]?.length ?? 0) === 1 &&
+    cfg.pred[updateIdx]?.[0] === updateIdx - 1
+  ) {
+    const prev = insns[updateIdx - 1] as DecodedInsn;
+    const tmpReg = archNormalizeReg(arch, insn.srcReg);
+    if (
+      tmpReg !== reg &&
+      prev.opName === "lea" &&
+      prev.dstReg !== null &&
+      archNormalizeReg(arch, prev.dstReg) === tmpReg &&
+      prev.memAccess.length > 0
+    ) {
+      const access = prev.memAccess[0]!;
+      if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
+        return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
+      }
+    }
+  }
   return null;
 }
 
@@ -260,6 +288,7 @@ function certifyHeaderWith(
   arch: ArchDescriptor,
 ): Refusal | null {
   let commonSign = 0;
+  let allBitmaskDrain = true;
   const regIdx = archGprIndex(arch, reg);
 
   // Every write to `reg` anywhere in the union body must be a constant step in the same
@@ -291,6 +320,9 @@ function certifyHeaderWith(
     );
     if (step === null) {
       return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
+    }
+    if (step.bitmaskDrain !== true) {
+      allBitmaskDrain = false;
     }
     const sign = step.sign;
     if (commonSign === 0) {
@@ -362,7 +394,8 @@ function certifyHeaderWith(
     if (commonSign > 0 && backValue.hi > profile.widenCap) {
       return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
     }
-    if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > profile.widenCap)) {
+    const maxDecreasing = allBitmaskDrain ? 0xffffffff : profile.widenCap;
+    if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > maxDecreasing)) {
       return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
     }
   }

@@ -482,6 +482,10 @@ type PreparedProve =
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
+      rodataOffset: number | null;
+      rodataBytes: number | null;
+      rodataSha256: string | null;
+      elfSegmentAlign: number | null;
       contractSha256: string | null;
       specSha256: string;
       hintsSha256: string | null;
@@ -596,7 +600,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
       profile = LEAF_ARM64_PROFILE;
     }
   } else {
-    profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+    if (profileRaw !== null) {
+      profile = profileById(profileRaw);
+    } else if (parsedContract !== null) {
+      profile = profileById(parsedContract.isa_profile) ?? FUNC_V2_PROFILE;
+    } else {
+      profile = FUNC_V2_PROFILE;
+    }
   }
   if (profile === null) {
     return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
@@ -1040,6 +1050,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   }
 
+  const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
+  const rodataOffset: number | null = rodataObj !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObj.align)) * Math.max(1, rodataObj.align) : null;
+  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : null;
+  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : null;
+  const elfSegmentAlign: number | null = rodataObj !== null ? Math.max(16, rodataObj.align) : null;
+
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const lowering =
@@ -1083,6 +1099,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
+          code_va: null,
+          rodata_va: null,
+          rodata_offset: rodataOffset,
+          rodata_bytes: rodataBytes,
+          rodata_sha256: rodataSha256,
+          elf_segment_align: elfSegmentAlign,
           contract_sha256: contractSha256,
           spec_sha256: specSha256,
           hints_sha256: hintsSha256,
@@ -1119,6 +1141,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
+    rodataOffset,
+    rodataBytes,
+    rodataSha256,
+    elfSegmentAlign,
     contractSha256,
     specSha256,
     hintsSha256,
@@ -1194,6 +1220,12 @@ function formatProveBatch(
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,
+      code_va: null,
+      rodata_va: null,
+      rodata_offset: prep.rodataOffset,
+      rodata_bytes: prep.rodataBytes,
+      rodata_sha256: prep.rodataSha256,
+      elf_segment_align: prep.elfSegmentAlign,
       contract_sha256: prep.contractSha256,
       spec_sha256: prep.specSha256,
       hints_sha256: prep.hintsSha256,

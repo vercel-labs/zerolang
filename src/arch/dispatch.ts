@@ -202,7 +202,7 @@ export function insnTransferNameForArch(arch: ArchDescriptor, insn: DecodedInsn)
 const X64_LINT_MNEMONICS: readonly string[] = [
   // Scalar integer and system.
   "add", "and", "bswap", "bsf", "bsr", "bt", "bts", "btr", "call", "cdq", "cqo", "cwd",
-  "clc", "cld", "cmc", "cpuid", "cmp", "dec", "div", "endbr64", "idiv", "imul", "inc", "lea",
+  "clc", "cld", "cmc", "cpuid", "cmp", "dec", "div", "endbr64", "idiv", "imul", "inc", "jmp", "lea",
   "lock", "mov", "movabs", "movsx", "movsxd", "movzx", "mul", "neg", "nop", "not",
   "or", "pop", "popcnt", "push", "rep", "repe", "repne", "ret", "rol", "ror",
   "sal", "sar", "shl", "shr", "std", "stc", "sub", "syscall", "test", "tzcnt",
@@ -212,9 +212,15 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "cvtps2dq", "cvtsi2ss", "cvtss2si", "cvttps2dq", "cvttss2si", "divps", "divss",
   "maxps", "maxss", "minps", "minss", "movaps", "movd", "movdqa", "movdqu",
   "movhlps", "movhps", "movlhps", "movlps", "movmskps", "movq", "movss", "movups",
-  "mulps", "mulss", "orps", "packssdw", "packuswb", "paddb", "paddd", "paddq",
-  "pand", "pcmpeqb", "pmovmskb", "por", "pshufb", "pshufd", "psrld", "psrlq",
-  "psrldq", "psubb", "psubd", "pxor", "rcpps", "rcpss", "rsqrtps", "rsqrtss",
+  "mulps", "mulss", "orps", "packsswb", "packssdw", "packuswb",
+  "paddb", "paddw", "paddd", "paddq", "paddusb", "paddusw", "paddsb", "paddsw",
+  "pand", "pandn", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+  "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "pmovmskb", "por", "psadbw",
+  "pshufb", "pshufd", "pshuflw", "pshufhw",
+  "psllw", "pslld", "psllq", "pslldq", "psrlw", "psrld", "psrlq", "psrldq", "psraw", "psrad",
+  "psubb", "psubw", "psubd", "psubq", "psubusb", "psubusw", "psubsb", "psubsw",
+  "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+  "pxor", "rcpps", "rcpss", "rsqrtps", "rsqrtss",
   "shufps", "sqrtps", "sqrtss", "subps", "subss", "ucomiss", "unpckhps", "unpcklps",
   "xorps",
   // AVX2 and AVX-512 forms.
@@ -244,6 +250,12 @@ const X64_CONDITION_ALIASES: readonly (readonly string[])[] = [
   ["ge", "nl"],
   ["g", "nle"],
   ["le", "ng"],
+  ["s"],
+  ["ns"],
+  ["o"],
+  ["no"],
+  ["p", "pe"],
+  ["np", "po"],
 ];
 
 const X64_CONDITION_FAMILIES: readonly string[] = ["jcc", "setcc", "cmovcc"];

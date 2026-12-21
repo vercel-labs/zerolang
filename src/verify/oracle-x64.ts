@@ -493,6 +493,7 @@ function buildSseF3(): Map<number, SseEntry> {
   m.set(0x5e, sseEntry("divss", "xmm,xm", 4));
   m.set(0x5f, sseEntry("maxss", "xmm,xm", 4));
   m.set(0x6f, sseEntry("movdqu", "xmm,xm", 16));
+  m.set(0x70, sseEntry("pshufhw", "xmm,xm,i", 16));
   m.set(0x7e, sseEntry("movq", "xmm,xm", 8));
   m.set(0x7f, sseEntry("movdqu", "xm,xmm", 16));
   m.set(0xc2, sseEntry("cmpss", "xmm,xm,i", 4));
@@ -502,25 +503,67 @@ function buildSseF3(): Map<number, SseEntry> {
 function buildSse66(): Map<number, SseEntry> {
   const m = new Map<number, SseEntry>();
   m.set(0x5b, sseEntry("cvtps2dq", "xmm,xm", 16));
+  m.set(0x60, sseEntry("punpcklbw", "xmm,xm", 16));
+  m.set(0x61, sseEntry("punpcklwd", "xmm,xm", 16));
+  m.set(0x62, sseEntry("punpckldq", "xmm,xm", 16));
+  m.set(0x63, sseEntry("packsswb", "xmm,xm", 16));
+  m.set(0x64, sseEntry("pcmpgtb", "xmm,xm", 16));
+  m.set(0x65, sseEntry("pcmpgtw", "xmm,xm", 16));
+  m.set(0x66, sseEntry("pcmpgtd", "xmm,xm", 16));
   m.set(0x67, sseEntry("packuswb", "xmm,xm", 16));
+  m.set(0x68, sseEntry("punpckhbw", "xmm,xm", 16));
+  m.set(0x69, sseEntry("punpckhwd", "xmm,xm", 16));
+  m.set(0x6a, sseEntry("punpckhdq", "xmm,xm", 16));
   m.set(0x6b, sseEntry("packssdw", "xmm,xm", 16));
   m.set(0x6c, sseEntry("punpcklqdq", "xmm,xm", 16));
+  m.set(0x6d, sseEntry("punpckhqdq", "xmm,xm", 16));
   m.set(0x6e, sseEntry("movd", "xmm,gp", 4));
   m.set(0x6f, sseEntry("movdqa", "xmm,xm", 16));
   m.set(0x70, sseEntry("pshufd", "xmm,xm,i", 16));
   m.set(0x71, sseEntry("psrlw", "xm,i", 16));
+  m.set(0x72, sseEntry("psrld", "xm,i", 16));
   m.set(0x73, sseEntry("psrldq", "xm,i", 16));
   m.set(0x74, sseEntry("pcmpeqb", "xmm,xm", 16));
+  m.set(0x75, sseEntry("pcmpeqw", "xmm,xm", 16));
+  m.set(0x76, sseEntry("pcmpeqd", "xmm,xm", 16));
   m.set(0x7e, sseEntry("movd", "gp,xmm", 4));
   m.set(0x7f, sseEntry("movdqa", "xm,xmm", 16));
+  m.set(0xd1, sseEntry("psrlw", "xmm,xm", 16));
+  m.set(0xd2, sseEntry("psrld", "xmm,xm", 16));
+  m.set(0xd3, sseEntry("psrlq", "xmm,xm", 16));
   m.set(0xd4, sseEntry("paddq", "xmm,xm", 16));
+  m.set(0xd5, sseEntry("pmullw", "xmm,xm", 16));
   m.set(0xd6, sseEntry("movq", "xm,xmm", 8));
   m.set(0xd7, sseEntry("pmovmskb", "g32,x", 16));
+  m.set(0xd8, sseEntry("psubusb", "xmm,xm", 16));
+  m.set(0xd9, sseEntry("psubusw", "xmm,xm", 16));
+  m.set(0xda, sseEntry("pminub", "xmm,xm", 16));
   m.set(0xdb, sseEntry("pand", "xmm,xm", 16));
+  m.set(0xdc, sseEntry("paddusb", "xmm,xm", 16));
+  m.set(0xdd, sseEntry("paddusw", "xmm,xm", 16));
+  m.set(0xde, sseEntry("pmaxub", "xmm,xm", 16));
+  m.set(0xdf, sseEntry("pandn", "xmm,xm", 16));
+  m.set(0xe1, sseEntry("psraw", "xmm,xm", 16));
+  m.set(0xe2, sseEntry("psrad", "xmm,xm", 16));
+  m.set(0xe8, sseEntry("psubsb", "xmm,xm", 16));
+  m.set(0xe9, sseEntry("psubsw", "xmm,xm", 16));
+  m.set(0xea, sseEntry("pminsw", "xmm,xm", 16));
   m.set(0xeb, sseEntry("por", "xmm,xm", 16));
+  m.set(0xec, sseEntry("paddsb", "xmm,xm", 16));
+  m.set(0xed, sseEntry("paddsw", "xmm,xm", 16));
+  m.set(0xee, sseEntry("pmaxsw", "xmm,xm", 16));
   m.set(0xef, sseEntry("pxor", "xmm,xm", 16));
+  m.set(0xf1, sseEntry("psllw", "xmm,xm", 16));
+  m.set(0xf2, sseEntry("pslld", "xmm,xm", 16));
+  m.set(0xf3, sseEntry("psllq", "xmm,xm", 16));
+  m.set(0xf4, sseEntry("pmuludq", "xmm,xm", 16));
   m.set(0xf6, sseEntry("psadbw", "xmm,xm", 16));
+  m.set(0xf8, sseEntry("psubb", "xmm,xm", 16));
+  m.set(0xf9, sseEntry("psubw", "xmm,xm", 16));
   m.set(0xfa, sseEntry("psubd", "xmm,xm", 16));
+  m.set(0xfb, sseEntry("psubq", "xmm,xm", 16));
+  m.set(0xfc, sseEntry("paddb", "xmm,xm", 16));
+  m.set(0xfd, sseEntry("paddw", "xmm,xm", 16));
   m.set(0xfe, sseEntry("paddd", "xmm,xm", 16));
   return m;
 }
@@ -606,18 +649,32 @@ function decodeSseOracle(
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     const modrm = cur.bytes[cur.pos] as number;
     const group = (modrm >> 3) & 7;
-    const digit = entry.mnemonic === "psrlw" ? 2 : 3;
-    if (group !== digit) {
-      return fail(cur, offset, "group-12 /" + String(group) + " is not a form this decoder knows");
+    let mn: string | null = null;
+    if (op2 === 0x71) {
+      if (group === 2) mn = "psrlw";
+      else if (group === 4) mn = "psraw";
+      else if (group === 6) mn = "psllw";
+    } else if (op2 === 0x72) {
+      if (group === 2) mn = "psrld";
+      else if (group === 4) mn = "psrad";
+      else if (group === 6) mn = "pslld";
+    } else if (op2 === 0x73) {
+      if (group === 2) mn = "psrlq";
+      else if (group === 3) mn = "psrldq";
+      else if (group === 6) mn = "psllq";
+      else if (group === 7) mn = "pslldq";
+    }
+    if (mn === null) {
+      return fail(cur, offset, "group-" + String(op2 === 0x71 ? 12 : op2 === 0x72 ? 13 : 14) + " /" + String(group) + " is not a form this decoder knows");
     }
     if ((modrm >> 6) !== 3) {
-      return fail(cur, offset, entry.mnemonic + " requires a register operand");
+      return fail(cur, offset, mn + " requires a register operand");
     }
     const eff = effective(cur, rex, 16, true);
     if (eff.ok === false) return eff;
     const imm = readImm(cur, 1, false);
     if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-    return finish(cur, offset, entry.mnemonic, eff.value.text + "," + hexNum(imm));
+    return finish(cur, offset, mn, eff.value.text + "," + hexNum(imm));
   }
   return fail(cur, offset, "unsupported SSE layout " + layout);
 }
@@ -1222,6 +1279,12 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   const op2 = cur.bytes[cur.pos] as number;
   cur.pos += 1;
 
+  if (rex.f2) {
+    if (op2 === 0x70) {
+      return decodeSseOracle(cur, offset, rex, at, op2, sseEntry("pshuflw", "xmm,xm,i", 16));
+    }
+    return fail(cur, offset, "two-byte opcode f2 0f " + op2.toString(16) + " is not a form this decoder knows");
+  }
   if (rex.f3) {
     if (op2 === 0x1e) {
       if (rex.op16 || rex.present || rex.lock) {

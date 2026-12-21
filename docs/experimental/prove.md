@@ -29,9 +29,13 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   erasure on every `ret` (all non-return GPR lanes, vector lanes, mask registers, status flags,
   private stack and red-zone bytes, and non-output writable memory). Any `secrets.erase.memory`
   spans are additionally discharged as SMT postcondition VCs asserting zeroed post-execution
-  bytes. On x86-64 it then decodes with `decodeLeaf` and lowers through the two-tier IR
-  (`zerolang-ir-x64-v1`) with decoder semantic-field cross-checking, refusing `havoc`-tier
-  instructions fail-closed. For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
+  bytes. On x86-64 it defaults `--profile` from `contract.isa_profile` when `--contract` is
+  supplied (otherwise `zerolang-func-v2`), decodes with `decodeLeaf`, and lowers scalar integer,
+  16/32/64-bit `bsf`/`bsr`, and SSE2 integer vector instructions (`zerolang-simd-v1`) through
+  the two-tier IR (`zerolang-ir-x64-v1`) with decoder semantic-field cross-checking, refusing
+  `havoc`-tier instructions fail-closed. Per-architecture `proof.json` hints support vector
+  predicates (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`) and opt-in fixed-point
+  loop auto-framing (`"auto_frame": true`, default `false`). For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
   (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
   `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models exact AArch64 32-bit
   `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and integer NEON lanes.
@@ -41,8 +45,9 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3` or
   `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and emits a versioned
   `zerolang-proof-receipt-v2` JSON receipt binding `schema`, `lowering`, `ir_schema`, `target`,
-  `proof_mode`, `profile`, `code_sha256`, `spec_sha256`, `hints_sha256`, `vc_set_sha256`,
-  `solver`, `solver_version`, and `side_channel`.
+  `proof_mode`, `profile`, `code_sha256`, `code_va`, `rodata_va`, `rodata_offset`,
+  `rodata_bytes`, `rodata_sha256`, `elf_segment_align`, `spec_sha256`, `hints_sha256`,
+  `vc_set_sha256`, `solver`, `solver_version`, and `side_channel`.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and

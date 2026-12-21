@@ -1,0 +1,15 @@
+0000: 0f b6 c6                ; movzx eax, sil
+0003: 69 c0 01 01 01 01       ; imul eax, eax, 0x01010101
+0009: 66 0f 6e c0             ; movd xmm0, eax
+000d: 66 0f 70 c0 00          ; pshufd xmm0, xmm0, 0
+0012: f3 0f 6f 0f             ; movdqu xmm1, [rdi]
+0016: 66 0f 74 c8             ; pcmpeqb xmm1, xmm0
+001a: 66 0f d7 c9             ; pmovmskb ecx, xmm1
+001e: b8 10 00 00 00          ; mov eax, 16
+0023: 85 c9                   ; test ecx, ecx
+0025: 74 0c                   ; je 0x33
+0027: 0f bc c1                ; bsf eax, ecx
+002a: 44 8d 41 ff             ; lea r8d, [rcx - 1]
+002e: 44 21 c1                ; and ecx, r8d
+0031: 75 f4                   ; jne 0x27
+0033: c3                      ; ret

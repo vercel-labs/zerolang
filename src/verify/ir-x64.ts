@@ -107,6 +107,53 @@ export type IrBinOp =
   | "ror"
   | "imul";
 
+export type IrVecWidth = 128 | 256;
+
+export type IrVecLaneBits = 8 | 16 | 32 | 64;
+
+export type IrVecOp =
+  | "and"
+  | "andn"
+  | "or"
+  | "xor"
+  | "add"
+  | "sub"
+  | "addus"
+  | "subus"
+  | "adds"
+  | "subs"
+  | "minu"
+  | "maxu"
+  | "mins"
+  | "maxs"
+  | "mullw"
+  | "muludq"
+  | "sadbw"
+  | "cmpeq"
+  | "cmpgt"
+  | "shl_imm"
+  | "shr_imm"
+  | "sar_imm"
+  | "shl_low64"
+  | "shr_low64"
+  | "sar_low64"
+  | "shl_bytes"
+  | "shr_bytes"
+  | "pshufd"
+  | "pshuflw"
+  | "pshufhw"
+  | "punpckl"
+  | "punpckh"
+  | "packss"
+  | "packus";
+
+export type IrVecExpr =
+  | { kind: "vecReg"; reg: string; width: IrVecWidth }
+  | { kind: "vecLoad"; addr: IrAddr; bytes: 4 | 8 | 16 | 32 }
+  | { kind: "vecFromGpr"; expr: IrExpr; bits: 32 | 64 }
+  | { kind: "vecBinOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; b: IrVecExpr }
+  | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number };
+
 export type IrExpr =
   | { kind: "const"; width: RegisterWidth; value: U64Word }
   | { kind: "reg"; place: IrRegPlace }
@@ -118,6 +165,9 @@ export type IrExpr =
   | { kind: "sext"; fromWidth: RegisterWidth; toWidth: RegisterWidth; x: IrExpr }
   | { kind: "cond"; cc: string }
   | { kind: "select"; width: RegisterWidth; cc: string; ifTrue: IrExpr; ifFalse: IrExpr }
+  | { kind: "vecToGpr"; vec: IrVecExpr; bits: 32 | 64 }
+  | { kind: "vecMovemask"; vec: IrVecExpr; width: IrVecWidth }
+  | { kind: "bitscan"; dir: "bsf" | "bsr"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
   | { kind: "tmp"; id: number; width: RegisterWidth };
 
 export type IrFlagSpec =
@@ -128,12 +178,15 @@ export type IrFlagSpec =
   | { kind: "incdec"; op: "inc" | "dec"; width: RegisterWidth; before: IrExpr; result: IrExpr }
   | { kind: "shift"; op: "shl" | "shr" | "sar" | "rol" | "ror"; width: RegisterWidth; before: IrExpr; count: IrExpr; result: IrExpr }
   | { kind: "imul"; width: RegisterWidth; lhs: IrExpr; rhs: IrExpr; result: IrExpr }
+  | { kind: "bitscan"; width: 16 | 32 | 64; src: IrExpr }
   | { kind: "setFlag"; flag: "cf" | "df"; value: boolean };
 
 export type IrStmt =
   | { kind: "let"; id: number; width: RegisterWidth; expr: IrExpr }
   | { kind: "writeReg"; place: IrRegPlace; value: IrExpr }
+  | { kind: "writeVec"; reg: string; width: IrVecWidth; preserveUpper128: boolean; value: IrVecExpr }
   | { kind: "store"; addr: IrAddr; width: number; value: IrExpr }
+  | { kind: "storeVec"; addr: IrAddr; bytes: 4 | 8 | 16 | 32; value: IrVecExpr }
   | { kind: "setFlags"; spec: IrFlagSpec }
   | { kind: "push"; value: IrExpr; width: 8 }
   | { kind: "pop"; dst: IrRegPlace; width: 8 }

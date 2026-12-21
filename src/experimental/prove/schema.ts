@@ -505,6 +505,79 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     return { ok: true, expr: { op: "reg", name, sort }, sort };
   }
 
+  if (op === "vec_broadcast_eq") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'vec_broadcast_eq' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "reg", "value"], "vec_broadcast_eq");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const reg = asString(objGet(obj, "reg"));
+    if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_broadcast_eq.reg must be a vector register string" };
+    const rawVal = objGet(obj, "value");
+    if (rawVal === null) return { ok: false, code: "hints-invalid", message: "vec_broadcast_eq missing 'value'" };
+    const valRes = parseAndCheckExpr(rawVal, env, depth + 1);
+    if (!valRes.ok) return valRes;
+    if (valRes.sort !== "u8" && valRes.sort !== "u32" && valRes.sort !== "u64") {
+      return { ok: false, code: "hints-invalid", message: "vec_broadcast_eq.value must have bitvector sort u8, u32, or u64" };
+    }
+    return { ok: true, expr: { op: "vec_broadcast_eq", reg, value: valRes.expr }, sort: "bool" };
+  }
+
+  if (op === "vec_eq") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'vec_eq' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "reg", "hex"], "vec_eq");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const reg = asString(objGet(obj, "reg"));
+    const hex = asString(objGet(obj, "hex"));
+    if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_eq.reg must be a vector register string" };
+    if (hex === null || (hex.length !== 32 && hex.length !== 64) || !/^[0-9a-fA-F]+$/.test(hex)) {
+      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit) or 64 (256-bit) hex characters" };
+    }
+    return { ok: true, expr: { op: "vec_eq", reg, hex: hex.toLowerCase() }, sort: "bool" };
+  }
+
+  if (op === "vec_lane") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'vec_lane' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "reg", "lane_bits", "index"], "vec_lane");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const reg = asString(objGet(obj, "reg"));
+    const lbVal = objGet(obj, "lane_bits");
+    const idxVal = objGet(obj, "index");
+    const lb = lbVal !== null && lbVal.kind === "num" ? lbVal.value : -1;
+    const idx = idxVal !== null && idxVal.kind === "num" ? idxVal.value : -1;
+    if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_lane.reg must be a vector register string" };
+    if (lb !== 8 && lb !== 16 && lb !== 32 && lb !== 64) {
+      return { ok: false, code: "hints-invalid", message: "vec_lane.lane_bits must be 8, 16, 32, or 64" };
+    }
+    const totalBits = reg.startsWith("ymm") ? 256 : 128;
+    const maxLanes = totalBits / lb;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= maxLanes) {
+      return { ok: false, code: "hints-invalid", message: `vec_lane.index must be in [0, ${String(maxLanes - 1)}]` };
+    }
+    const sort: "u8" | "u32" | "u64" = lb === 8 ? "u8" : lb === 64 ? "u64" : "u32";
+    return { ok: true, expr: { op: "vec_lane", reg, laneBits: lb, index: idx, sort }, sort };
+  }
+
+  if (op === "vec_lane_sum") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'vec_lane_sum' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "reg", "lane_bits"], "vec_lane_sum");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const reg = asString(objGet(obj, "reg"));
+    const lbVal = objGet(obj, "lane_bits");
+    const lb = lbVal !== null && lbVal.kind === "num" ? lbVal.value : -1;
+    if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_lane_sum.reg must be a vector register string" };
+    if (lb !== 8 && lb !== 16 && lb !== 32 && lb !== 64) {
+      return { ok: false, code: "hints-invalid", message: "vec_lane_sum.lane_bits must be 8, 16, 32, or 64" };
+    }
+    return { ok: true, expr: { op: "vec_lane_sum", reg, laneBits: lb }, sort: "u64" };
+  }
+
   if (op === "flag") {
     if (env.allowMachineRefs !== true) {
       return { ok: false, code: "spec-invalid", message: "op 'flag' is allowed only in per-arch proof.json, never in portable spec.json" };

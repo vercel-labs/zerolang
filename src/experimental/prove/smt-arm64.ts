@@ -2242,6 +2242,13 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "frame_outside":
     case "flag":
       return "bool";
+    case "vec_broadcast_eq":
+    case "vec_eq":
+      return "bool";
+    case "vec_lane":
+      return expr.sort;
+    case "vec_lane_sum":
+      return "u64";
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -2567,6 +2574,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const t = readRegForSort(ctx.curState, expr.name, expr.sort);
       return t === null ? null : { term: t, safe: "true" };
     }
+    case "vec_broadcast_eq":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return null;
     case "flag": {
       const ft = readFlagByName(ctx.curState, expr.name);
       return ft === null ? null : { term: ft, safe: "true" };

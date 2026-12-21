@@ -1056,7 +1056,7 @@ function stepTaintInsn(
     return { ok: true, next };
   }
 
-  // Check fixed_public_ctrl (cl shift/rotate, bmi bextr/bzhi)
+  // Check fixed_public_ctrl (cl shift/rotate, bmi bextr/bzhi, sse_shift reg/mem count)
   if (enforceCt && latency === "fixed_public_ctrl") {
     if (insn.opClass === "shift" || insn.opClass === "rotate") {
       if (readGprTaint(pre, "cl") !== 0) {
@@ -1080,6 +1080,34 @@ function stepTaintInsn(
           `BMI instruction '${insn.opName}' uses secret control operand at 0x${insn.offset.toString(16)}`,
         );
       }
+    } else if (insn.opClass === "sse_shift") {
+      let countTaint = 0;
+      if (insn.srcReg !== null) {
+        countTaint |= readAnyRegTaint(pre, insn.srcReg);
+      }
+      if (insn.srcReg2 !== null) {
+        countTaint |= readAnyRegTaint(pre, insn.srcReg2);
+      }
+      if (insn.memAccess.length > 0) {
+        countTaint |= readMemTaint(pre, flowState, insn.memAccess[0] as MemAccess, regionsMeta, aliasMatrix);
+      }
+      if (countTaint !== 0) {
+        return fail(
+          "ct-secret-var-latency",
+          insn,
+          "constant-time",
+          insn.opName + ":count",
+          `vector shift '${insn.opName}' uses secret shift count at 0x${insn.offset.toString(16)}`,
+        );
+      }
+    } else {
+      return fail(
+        "ct-unmodeled-insn",
+        insn,
+        "constant-time",
+        insn.opName + ":public_ctrl",
+        `fixed_public_ctrl instruction '${insn.opName}' (${insn.opClass}) has no count-operand taint check at 0x${insn.offset.toString(16)}`,
+      );
     }
   }
 
