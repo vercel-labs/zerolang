@@ -205,6 +205,38 @@ test("width-scoped nonZeroWidth enforces exact slice widths for x86-64 bsf and A
   assert.equal(armBadShadow.oldResult.code, "illegal-memory-access");
 });
 
+test("bsf/bsr ZF refines only the distinct source operand and never marks dst strictly positive", () => {
+  // Security regression: when edx = 1, `bsf eax, edx` writes eax = 0 with ZF = 0.
+  // The ZF-clear edge (`jz done` fallthrough) must NOT refine eax to >= 1, so `sub eax, 1`
+  // can wrap to 0xffffffff and the subsequent indexed load `[rdi + rax]` MUST be refused.
+  // cmp rsi, 32; jb done; test edx, edx; jz done; bsf eax, edx; jz done; sub eax, 1; movzx eax, byte [rdi+rax]; ret; done: xor eax, eax; ret
+  const bsfSubWrap = hexBytes(
+    "48 83 fe 20 72 11 85 d2 74 0d 0f bc c2 74 08 83 e8 01 0f b6 04 07 c3 31 c0 c3",
+  );
+  const wrapShadow = verifyLeafShadow("bsf-zf-dst-zero-sub-wrap", bsfSubWrap, AVX2_PROFILE);
+  assert.equal(wrapShadow.diff, null, JSON.stringify(wrapShadow.diff));
+  assert.equal(wrapShadow.oldResult.ok, false, "bsf dst=0 followed by sub 1 and indexed load must be refused");
+  assert.equal(wrapShadow.oldResult.code, "illegal-memory-access");
+
+  // Aliasing regression (`bsf eax, eax`): dst overwrites src, so ZF must refine neither register.
+  const bsfAliasWrap = hexBytes(
+    "48 83 fe 20 72 11 85 c0 74 0d 0f bc c0 74 08 83 e8 01 0f b6 04 07 c3 31 c0 c3",
+  );
+  const aliasShadow = verifyLeafShadow("bsf-zf-alias-sub-wrap", bsfAliasWrap, AVX2_PROFILE);
+  assert.equal(aliasShadow.diff, null, JSON.stringify(aliasShadow.diff));
+  assert.equal(aliasShadow.oldResult.ok, false, "aliased bsf eax, eax followed by sub 1 and indexed load must be refused");
+  assert.equal(aliasShadow.oldResult.code, "illegal-memory-access");
+
+  // Positive ZF-from-source test: `bsf eax, edx; jz done` refines `edx` as non-zero (32-bit),
+  // enabling a subsequent `bsf ecx, edx` to prove `[0, 31]` cleanly.
+  const bsfZfRefinesSrc = hexBytes(
+    "48 83 fe 20 72 0d 0f bc c2 74 08 0f bc ca 0f b6 04 0f c3 31 c0 c3",
+  );
+  const srcShadow = verifyLeafShadow("bsf-zf-refines-src", bsfZfRefinesSrc, AVX2_PROFILE);
+  assert.equal(srcShadow.diff, null, JSON.stringify(srcShadow.diff));
+  assert.equal(srcShadow.oldResult.ok, true, `${srcShadow.oldResult.code}: ${srcShadow.oldResult.message}`);
+});
+
 test("core/memchr_sse2, core/memcmp_sse2, and core/strnlen_sse2 verify with contracts and 0 shadow diffs", () => {
   for (const name of ["memchr_sse2", "memcmp_sse2", "strnlen_sse2"]) {
     const dir = join(ROOT, "catalog", "core", `${name}@0.0.0`);

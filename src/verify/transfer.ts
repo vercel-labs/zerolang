@@ -238,6 +238,20 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
     }
     return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
   }
+  if (insn.opName === "bsf" || insn.opName === "bsr") {
+    // `bsf` and `bsr` set ZF = 1 iff the source operand is zero, never from the destination
+    // bit index (which can be 0 when bit 0 is set and ZF is clear). Track the source
+    // register only when it is distinct from the overwritten destination.
+    if (insn.memAccess.length > 0 || insn.srcReg === null || insn.dstReg === null) {
+      return null;
+    }
+    const srcIdx = archGprIndex(arch, insn.srcReg);
+    const dstIdx = archGprIndex(arch, insn.dstReg);
+    if (srcIdx < 0 || srcIdx === dstIdx) {
+      return null;
+    }
+    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.srcSubReg), reg: srcIdx };
+  }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
     if (insn.dstSubReg === "high8") {
       return null;
@@ -2454,14 +2468,16 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     // A non-zero branch at width `w` proves the low `w` bits are non-zero even when the
     // register is `top` or exceeds `widthMax(w)`.
     if (normCc === "ne") {
+      // `high8` tests bits 15..8 (not bits 7..0), so the narrowest low slice proven non-zero is 16.
+      const nzWidth: NonZeroWidth = flags.sub === "high8" && flags.width === 8 ? 16 : flags.width;
       if (isInt(value) && value.hi <= widthMax(flags.width)) {
         const ok = tightenRegister(next, flags.reg, 1, MAX_TRACKED);
         if (pruneDead && !ok) {
           return null;
         }
-        setRegIdx(next, flags.reg, withNonZeroWidth(getRegIdx(next, flags.reg), flags.width));
+        setRegIdx(next, flags.reg, withNonZeroWidth(getRegIdx(next, flags.reg), nzWidth));
       } else if (value.tag === "int" || value.tag === "top") {
-        setRegIdx(next, flags.reg, withNonZeroWidth(value, flags.width));
+        setRegIdx(next, flags.reg, withNonZeroWidth(value, nzWidth));
       }
       return next.lenLo > next.lenHi ? null : next;
     }

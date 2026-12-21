@@ -548,5 +548,43 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
         ],
       ),
     },
+    {
+      id: "bsf32_zf_from_src_sound",
+      category: "assume",
+      description: "32-bit `bsf dst, src` sets `ZF = (src32 == 0)`; on the `ZF == 0` edge, `src32 != 0` and bit index `dst32` stays in `[0, 31]` (including 0)",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const src32 (_ BitVec 32))",
+          "(declare-const dst32 (_ BitVec 32))",
+          "(define-fun zf () Bool (= src32 #x00000000))",
+        ],
+        [
+          "(assert (not zf))",
+          "(assert (bvule dst32 #x0000001f))",
+          "(assert (not (and (not (= src32 #x00000000)) (bvule dst32 #x0000001f))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_bsf32_zf_clear_dst_zero",
+      category: "negative-control",
+      description: "negative control: on `bsf eax, edx; jnz` (`ZF == 0` from `edx != 0`), `eax` can be 0 (e.g. `edx = 1`), so `sub eax, 1` wraps to `0xffffffff` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const src32 (_ BitVec 32))",
+          "(declare-const dst32 (_ BitVec 32))",
+          "(define-fun zf () Bool (= src32 #x00000000))",
+          "(define-fun decremented () (_ BitVec 32) (bvsub dst32 #x00000001))",
+        ],
+        [
+          "(assert (= src32 #x00000001))",
+          "(assert (not zf))",
+          "(assert (= dst32 #x00000000))",
+          "(assert (bvugt decremented #x0000001f))",
+        ],
+      ),
+    },
   ];
 }

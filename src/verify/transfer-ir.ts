@@ -733,6 +733,24 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "havocFlags": {
           flagsUpdated = true;
+          if (
+            (insn.opName === "bsf" || insn.opName === "bsr") &&
+            insn.memAccess.length === 0 &&
+            insn.srcReg !== null &&
+            insn.dstReg !== null
+          ) {
+            const srcIdx = archGprIndex(arch, insn.srcReg);
+            const dstIdx = archGprIndex(arch, insn.dstReg);
+            if (srcIdx >= 0 && srcIdx !== dstIdx) {
+              newFlags = {
+                kind: "zeroFlag",
+                width: insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64,
+                sub: insn.srcSubReg ?? "full64",
+                reg: srcIdx,
+              };
+              break;
+            }
+          }
           newFlags = null;
           break;
         }
