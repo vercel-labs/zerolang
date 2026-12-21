@@ -141,6 +141,67 @@ test("constant-time rotate by cl: public cl passes and secret cl fails with ct-s
   }
 });
 
+test("implicit-one rol/ror (D0/D1) ignores secret cl and does not taint dst from cl", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-rol1-"));
+  try {
+    // mov eax, edi (89 f8); rol eax, 1 (d1 c0); ror eax, 1 (d1 c8); sub ecx, ecx (29 c9, clears all 6 flags incl AF); ret (c3)
+    // rcx (cl) is secret, rdi and rax are public: implicit-one rol/ror must not read cl
+    // or taint eax from cl, and erasing ecx wipes the secret before ret.
+    const hex = "89 f8 d1 c0 d1 c8 29 c9 c3";
+    const ph = parseHexInput(hex);
+    assert.equal(ph.ok, true);
+    if (!ph.ok) return;
+    const hexPath = join(dir, "rol1.hex");
+    const cPath = join(dir, "rol1.contract.json");
+    const specPath = join(dir, "rol1.spec.json");
+    writeFileSync(hexPath, hex);
+    writeFileSync(cPath, JSON.stringify({
+      schema: "zerolang-contract-v1",
+      id: "test/rol1_demo",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      isa_profile: "zerolang-func-v2",
+      verification_mode: "self_verified",
+      code_sha256: sha256OfBytes(ph.bytes),
+      code_bytes: ph.bytes.length,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          { reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+          { reg: "rcx", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+        ],
+        returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 4294967295 }],
+        clobbers: ["rax", "rcx", "flags"],
+        preserves: ["rbx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+        stack_bytes: 0,
+        stack_align: 8,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line" },
+    }));
+    writeFileSync(specPath, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "out", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }));
+
+    const r = runZero([
+      "--experimental=prove", "prove",
+      "--hex", hexPath,
+      "--contract", cPath,
+      "--spec", specPath,
+      "--profile", "zerolang-func-v2",
+      "--mode", "side-channel",
+    ]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(JSON.parse(r.stdout).verdict, "SIDE_CHANNEL_PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("chacha20_qr spec evaluates RFC 8439 Section 2.1.1 vector and passes --mode side-channel", () => {
   const contractText = readFileSync(join(FIXTURES, "chacha20_qr.contract.json"), "utf8");
   const specText = readFileSync(join(FIXTURES, "chacha20_qr.spec.json"), "utf8");

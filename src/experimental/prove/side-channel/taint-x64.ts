@@ -1146,7 +1146,7 @@ function stepTaintInsn(
         // - vvvv on bmi
         // - opmask (k1..k7) and read-before-write vector/mask inputs on EVEX / kmask forms
         //   (e.g. compare-to-mask `vpcmpeqb k1{k2}, ...`, masked `vpshufb zmm1{k2}, ...`, `kortest* k1, k2`)
-        if ((insn.opClass === "shift" || insn.opClass === "rotate") && insn.immediate === null) {
+        if ((insn.opClass === "shift" || insn.opClass === "rotate") && insn.shiftCountKind === "reg") {
           tIn |= readGprTaint(pre, "cl");
         } else if (insn.opClass === "bmi") {
           for (let i = 0; i < insn.readsRegs.length; i++) {
