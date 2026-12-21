@@ -11,12 +11,15 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
+import { andMaskRounding } from "./align.ts";
+import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
   MAX_ALIGN,
   MAX_STACK_SLOTS,
   MAX_WALK_COEFF,
   WALK_CAP,
   clobberBelowRsp,
+  effectiveNonZeroWidth,
   normalizeState,
   MAX_TRACKED,
   WIDEN_CAP,
@@ -38,6 +41,8 @@ import {
   joinVal,
   markWritten,
   noWritten,
+  withNonZeroWidth,
+  type NonZeroWidth,
   ptrVal,
   ptrWalking,
   regIndex,
@@ -131,6 +136,8 @@ export function writeReg(
   if (subReg === "low32") {
     if (isInt(value) && value.hi <= 0xffffffff) {
       setReg(state, name, value, arch);
+    } else if (value.tag === "top" && value.nonZeroWidth !== undefined && value.nonZeroWidth <= 32) {
+      setReg(state, name, intVal(0, 0xffffffff, null, null, 1, value.nonZeroWidth), arch);
     } else {
       setReg(state, name, intVal(0, 0xffffffff, null, null), arch);
     }
@@ -230,6 +237,20 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
       return null;
     }
     return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
+  }
+  if (insn.opName === "bsf" || insn.opName === "bsr") {
+    // `bsf` and `bsr` set ZF = 1 iff the source operand is zero, never from the destination
+    // bit index (which can be 0 when bit 0 is set and ZF is clear). Track the source
+    // register only when it is distinct from the overwritten destination.
+    if (insn.memAccess.length > 0 || insn.srcReg === null || insn.dstReg === null) {
+      return null;
+    }
+    const srcIdx = archGprIndex(arch, insn.srcReg);
+    const dstIdx = archGprIndex(arch, insn.dstReg);
+    if (srcIdx < 0 || srcIdx === dstIdx) {
+      return null;
+    }
+    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.srcSubReg), reg: srcIdx };
   }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
     if (insn.dstSubReg === "high8") {
@@ -557,38 +578,14 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
     }
   } else if (insn.opName === "and") {
     if (isInt(dst)) {
-      // A constant mask whose low bits are all clear keeps only multiples of the cleared
-      // width, and the masked value is never larger than the value it masked. Both facts
-      // are what a copy loop needs: a stride of eight stays a multiple of eight, and a
-      // length rounded down to a multiple of eight stays no larger than the length.
-      let align = 1;
-      let maxMinusLen: number | null = null;
-      let hi = Math.min(dst.hi, MAX_TRACKED);
       const imm = insn.srcReg === null ? insn.immediate : null;
-      if (imm !== null && imm < 0) {
-        // `x & -2^k` clears the low k bits. The immediate is negative, which the value
-        // domain cannot hold, so the mask is read from the instruction instead.
-        let rest = -(imm + 1);
-        let cleared = 0;
-        let powerOfTwo = rest >= 0;
-        while (rest > 0) {
-          if ((rest & 1) === 0) {
-            powerOfTwo = false;
-            break;
-          }
-          rest = rest >>> 1;
-          cleared += 1;
-        }
-        if (powerOfTwo && cleared >= 1 && cleared <= 6) {
-          align = 1 << cleared;
-          maxMinusLen = dst.maxMinusLen;
-        }
-      } else if (imm !== null) {
-        hi = Math.min(hi, imm);
-      } else if (isInt(src)) {
-        hi = Math.min(hi, src.hi);
+      if (imm !== null) {
+        const rounded = andMaskRounding(dst, imm, MAX_TRACKED);
+        result = intVal(rounded.lo, rounded.hi, rounded.minMinusLen, rounded.maxMinusLen, rounded.align);
+      } else {
+        const hi = isInt(src) ? Math.min(dst.hi, src.hi, MAX_TRACKED) : Math.min(dst.hi, MAX_TRACKED);
+        result = intVal(0, hi, null, null, 1);
       }
-      result = intVal(0, hi, null, maxMinusLen, align);
     }
   } else if (insn.opName === "or" || insn.opName === "xor") {
     if (isInt(dst) && isInt(src) && dst.lo === dst.hi && src.lo === src.hi) {
@@ -826,31 +823,13 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
     if (sameSrc) {
       result = lhs;
     } else if (isInt(lhs)) {
-      let align = 1;
-      let maxMinusLen: number | null = null;
-      let hi = Math.min(lhs.hi, MAX_TRACKED);
-      if (rawImm !== null && rawImm < 0) {
-        let rest = -(rawImm + 1);
-        let cleared = 0;
-        let powerOfTwo = rest >= 0;
-        while (rest > 0) {
-          if ((rest & 1) === 0) {
-            powerOfTwo = false;
-            break;
-          }
-          rest = rest >>> 1;
-          cleared += 1;
-        }
-        if (powerOfTwo && cleared >= 1 && cleared <= 6) {
-          align = 1 << cleared;
-          maxMinusLen = lhs.maxMinusLen;
-        }
-      } else if (rawImm !== null) {
-        hi = Math.min(hi, rawImm);
-      } else if (isInt(rhs)) {
-        hi = Math.min(hi, rhs.hi);
+      if (rawImm !== null) {
+        const rounded = andMaskRounding(lhs, rawImm, MAX_TRACKED);
+        result = intVal(rounded.lo, rounded.hi, rounded.minMinusLen, rounded.maxMinusLen, rounded.align);
+      } else {
+        const hi = isInt(rhs) ? Math.min(lhs.hi, rhs.hi, MAX_TRACKED) : Math.min(lhs.hi, MAX_TRACKED);
+        result = intVal(0, hi, null, null, 1);
       }
-      result = intVal(0, hi, null, maxMinusLen, align);
     } else if (rawImm !== null && rawImm >= 0 && rawImm <= MAX_TRACKED) {
       result = intVal(0, rawImm, null, null);
     } else if (hasRegRhs && isInt(rhs) && rhs.hi <= MAX_TRACKED) {
@@ -1244,9 +1223,25 @@ function transferInsnArm64(
     return null;
   }
 
-  // Count leading zeros (`clz`).
+  // Count leading zeros (`clz`): tightens to `[0, w - 1]` only when `src` is proven non-zero
+  // within width `w` (`nonZeroWidth <= w`).
   if (op === "clz" && insn.dstReg !== null) {
-    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.opWidth, null, null), arch);
+    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const srcVal = insn.srcReg !== null ? getReg(state, insn.srcReg, arch) : topVal();
+    const srcNz = effectiveNonZeroWidth(srcVal);
+    const hi = srcNz !== undefined && srcNz <= w ? w - 1 : w;
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, hi, null, null), arch);
+    return null;
+  }
+
+  // Reverse bits (`rbit`): preserves `nonZeroWidth = w` only when `src` is proven non-zero
+  // within width `w`.
+  if (op === "rbit" && insn.dstReg !== null) {
+    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const srcVal = insn.srcReg !== null ? getReg(state, insn.srcReg, arch) : topVal();
+    const srcNz = effectiveNonZeroWidth(srcVal);
+    const out = srcNz !== undefined && srcNz <= w ? topVal(w) : topVal();
+    writeReg(state, insn.dstReg, insn.dstSubReg, out, arch);
     return null;
   }
 
@@ -1341,10 +1336,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
             const hi = base.hi + access.disp;
-            const minRel =
-              state.regions.length > 0 && base.minMinusLen !== null ? base.minMinusLen + access.disp : null;
-            const maxRel =
-              state.regions.length > 0 && base.maxMinusLen !== null ? base.maxMinusLen + access.disp : null;
+            const minRel = base.minMinusLen !== null ? base.minMinusLen + access.disp : null;
+            const maxRel = base.maxMinusLen !== null ? base.maxMinusLen + access.disp : null;
             value = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, minRel, maxRel) : topVal();
           }
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
@@ -1460,6 +1453,19 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
+    return null;
+  }
+
+  if ((op === "bsf" || op === "bsr") && insn.dstReg !== null) {
+    let value: RegVal = topVal();
+    if (insn.memAccess.length === 0 && insn.srcReg !== null) {
+      const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+      const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
+      if (srcNz !== undefined && srcNz <= w) {
+        value = intVal(0, w - 1, null, null);
+      }
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, value);
     return null;
   }
 
@@ -2382,41 +2388,7 @@ function operandBounds(
   return { lo: value.lo, hi: value.hi };
 }
 
-export function negateCondition(cc: string): string {
-  if (cc === "e" || cc === "eq") return "ne";
-  if (cc === "ne") return "e";
-  if (cc === "b" || cc === "c" || cc === "nae" || cc === "lo" || cc === "cc") return "ae";
-  if (cc === "ae" || cc === "nb" || cc === "nc" || cc === "hs" || cc === "cs") return "b";
-  if (cc === "be" || cc === "na" || cc === "ls") return "a";
-  if (cc === "a" || cc === "nbe" || cc === "hi") return "be";
-  if (cc === "l" || cc === "nge" || cc === "lt") return "ge";
-  if (cc === "ge" || cc === "nl") return "l";
-  if (cc === "le" || cc === "ng") return "g";
-  if (cc === "g" || cc === "nle" || cc === "gt") return "le";
-  if (cc === "s" || cc === "mi") return "ns";
-  if (cc === "ns" || cc === "pl") return "s";
-  if (cc === "vs") return "vc";
-  if (cc === "vc") return "vs";
-  return cc;
-}
-
-function unsignedCc(cc: string): string | null {
-  if (cc === "b" || cc === "c" || cc === "nae" || cc === "lo" || cc === "cc") return "b";
-  if (cc === "ae" || cc === "nb" || cc === "nc" || cc === "hs" || cc === "cs") return "ae";
-  if (cc === "be" || cc === "na" || cc === "ls") return "be";
-  if (cc === "a" || cc === "nbe" || cc === "hi") return "a";
-  if (cc === "e" || cc === "eq") return "e";
-  if (cc === "ne") return "ne";
-  return null;
-}
-
-function signedCc(cc: string): string | null {
-  if (cc === "l" || cc === "nge" || cc === "lt") return "b";
-  if (cc === "ge" || cc === "nl") return "ae";
-  if (cc === "le" || cc === "ng") return "be";
-  if (cc === "g" || cc === "nle" || cc === "gt") return "a";
-  return null;
-}
+export { negateCondition };
 
 /**
  * Intersects `reg`'s proven integer interval with `[lo, hi]` (respecting alignment).
@@ -2467,7 +2439,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   if (flags === null) {
     return state;
   }
-  const normCc = cc === "eq" ? "e" : cc === "mi" ? "s" : cc === "pl" ? "ns" : cc;
+  const normCc = normalizeCond(cc);
   const next = copyState(state);
 
   if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
@@ -2493,11 +2465,27 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       return next.lenLo > next.lenHi ? null : next;
     }
     const value = getRegIdx(next, flags.reg);
-    // A narrow test only proves anything about the bits it actually tests.
+    // A non-zero branch at width `w` proves the low `w` bits are non-zero even when the
+    // register is `top` or exceeds `widthMax(w)`.
+    if (normCc === "ne") {
+      // `high8` tests bits 15..8 (not bits 7..0), so the narrowest low slice proven non-zero is 16.
+      const nzWidth: NonZeroWidth = flags.sub === "high8" && flags.width === 8 ? 16 : flags.width;
+      if (isInt(value) && value.hi <= widthMax(flags.width)) {
+        const ok = tightenRegister(next, flags.reg, 1, MAX_TRACKED);
+        if (pruneDead && !ok) {
+          return null;
+        }
+        setRegIdx(next, flags.reg, withNonZeroWidth(getRegIdx(next, flags.reg), nzWidth));
+      } else if (value.tag === "int" || value.tag === "top") {
+        setRegIdx(next, flags.reg, withNonZeroWidth(value, nzWidth));
+      }
+      return next.lenLo > next.lenHi ? null : next;
+    }
+    // A zero branch proves the whole register is 0 only when the tested width covers its range.
     if (!isInt(value) || value.hi > widthMax(flags.width)) {
       return next;
     }
-    const ok = normCc === "e" ? tightenRegister(next, flags.reg, 0, 0) : tightenRegister(next, flags.reg, 1, MAX_TRACKED);
+    const ok = tightenRegister(next, flags.reg, 0, 0);
     if (pruneDead && !ok) {
       return null;
     }
@@ -2521,7 +2509,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
 
   let condition = normCc;
   if (condition !== "e" && condition !== "ne") {
-    const signed = signedCc(condition);
+    const signed = signedCondAsUnsigned(condition);
     if (signed !== null) {
       const left = operandBounds(next, flags.lhs, flags.width);
       const right = operandBounds(next, flags.rhs, flags.width);
@@ -2531,7 +2519,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       }
       condition = signed;
     } else {
-      const unsigned = unsignedCc(condition);
+      const unsigned = unsignedCond(condition);
       if (unsigned === null) {
         return next;
       }
@@ -2710,7 +2698,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi)) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo), rhs.hi) && pruneDead) return null;
-    if (next.regions.length > 0 && lhsReg >= 0 && rhsReg >= 0) {
+    if (lhsReg >= 0 && rhsReg >= 0) {
       const lhsValue = getRegIdx(next, lhsReg);
       const rhsValue = getRegIdx(next, rhsReg);
       if (isInt(lhsValue) && isInt(rhsValue)) {
@@ -2724,6 +2712,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
               lhsValue.minMinusLen,
               tightenUpperRel(lhsValue.maxMinusLen, rhsValue.maxMinusLen),
               lhsValue.align,
+              lhsValue.nonZeroWidth,
             ),
           );
         }
@@ -2737,6 +2726,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
               tightenLowerRel(rhsValue.minMinusLen, lhsValue.minMinusLen),
               rhsValue.maxMinusLen,
               rhsValue.align,
+              rhsValue.nonZeroWidth,
             ),
           );
         }
@@ -2813,11 +2803,10 @@ export function refineOnInsnBranch(
       if (idx < 0) {
         return state;
       }
-      // A `w` register tests only the low 32 bits. It never proves anything about a 64-bit
-      // pointer (whose upper 32 bits may be nonzero), nor about a 64-bit value above 2^32-1.
-      // When the register is already proven to be an integer within `[0, 0xffffffff]` (its
-      // upper 32 bits are zero), testing `wN` tests the whole register cleanly.
-      if (insn.opWidth !== 64) {
+      // A `w` register tests only the low 32 bits. On the zero branch it never proves
+      // anything about a 64-bit value above 2^32-1, while on the non-zero branch it proves
+      // `nonZeroWidth = 32` for the low 32-bit slice.
+      if (insn.opWidth !== 64 && isZero) {
         const held = getRegIdx(state, idx);
         if (!isInt(held) || held.hi > 0xffffffff) {
           return copyState(state);

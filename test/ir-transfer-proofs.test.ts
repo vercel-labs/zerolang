@@ -30,9 +30,9 @@ function findZ3(): string | null {
   return null;
 }
 
-test("all 19 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well-formed", () => {
+test("all 29 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well-formed", () => {
   const vcs = buildTransferSoundnessVcs();
-  assert.equal(vcs.length, 19);
+  assert.equal(vcs.length, 29);
   const ids = new Set<string>();
   const categories = new Set<string>();
   for (const vc of vcs) {

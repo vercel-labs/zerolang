@@ -7,6 +7,9 @@
  * answers with no precision loss and no BigInt.
  */
 import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { MAX_ALIGN, gcdAlign, pow2AlignOfConst } from "./align.ts";
+
+export { MAX_ALIGN, gcdAlign };
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
@@ -116,6 +119,8 @@ function canonicalBases(base: string, bases?: readonly string[]): { base: string
   return { base: unique[0] as string, bases: unique };
 }
 
+export type NonZeroWidth = 8 | 16 | 32 | 64;
+
 export type IntVal = {
   tag: "int";
   lo: number;
@@ -129,13 +134,18 @@ export type IntVal = {
    * both multiples of `a` and differ by less than `a` are equal.
    */
   align: number;
+  /**
+   * Narrowest low bit-slice width (`8 | 16 | 32 | 64`) proven non-zero: if `val[w-1:0] != 0`,
+   * every wider slice `w2 >= w` is also non-zero, while any narrower slice `w2 < w` is not.
+   */
+  nonZeroWidth?: NonZeroWidth;
 };
 
 export type RegVal =
   | PtrVal
   | IntVal
   | { tag: "saved"; origReg: number }
-  | { tag: "top" };
+  | { tag: "top"; nonZeroWidth?: NonZeroWidth };
 
 /**
  * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
@@ -602,12 +612,65 @@ export function intVal(
   minMinusLen: number | null,
   maxMinusLen: number | null,
   align: number = 1,
+  nonZeroWidth?: NonZeroWidth,
 ): RegVal {
+  if (nonZeroWidth !== undefined) {
+    return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, nonZeroWidth };
+  }
   return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align };
 }
 
-export function topVal(): RegVal {
+export function topVal(nonZeroWidth?: NonZeroWidth): RegVal {
+  if (nonZeroWidth !== undefined) {
+    return { tag: "top", nonZeroWidth };
+  }
   return { tag: "top" };
+}
+
+/** Narrowest low slice width proven non-zero for `v`, or `undefined` when zero is possible. */
+export function effectiveNonZeroWidth(v: RegVal): NonZeroWidth | undefined {
+  if (v.tag === "int") {
+    let best: NonZeroWidth | undefined = v.nonZeroWidth;
+    if (v.lo >= 1) {
+      const fromRange: NonZeroWidth =
+        v.hi <= 0xff ? 8 : v.hi <= 0xffff ? 16 : v.hi <= 0xffffffff ? 32 : 64;
+      if (best === undefined || fromRange < best) {
+        best = fromRange;
+      }
+    }
+    return best;
+  }
+  if (v.tag === "top") {
+    return v.nonZeroWidth;
+  }
+  if (v.tag === "ptr" && !v.nullable) {
+    return 64;
+  }
+  return undefined;
+}
+
+/** Joins two optional `nonZeroWidth` facts: keeps the wider (weaker) width only when both paths prove non-zero. */
+export function joinNonZeroWidth(
+  a: NonZeroWidth | undefined,
+  b: NonZeroWidth | undefined,
+): NonZeroWidth | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  return a >= b ? a : b;
+}
+
+/** Refines `v` with a proven non-zero slice of width `width` (`min(old, width)`). */
+export function withNonZeroWidth(v: RegVal, width: NonZeroWidth): RegVal {
+  if (v.tag === "int") {
+    const nextNz: NonZeroWidth =
+      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+    return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz);
+  }
+  if (v.tag === "top") {
+    const nextNz: NonZeroWidth =
+      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+    return topVal(nextNz);
+  }
+  return v;
 }
 
 function joinPtrAlign(a: number | undefined, b: number | undefined): number | undefined {
@@ -869,33 +932,6 @@ export function flagsMention(flags: FlagFact | null, reg: number): boolean {
  * length-relative bounds a value carries. A value provably no larger than lenLo - 1
  * is recorded as at most L - 1, which is what lets a scan stay inside the input.
  */
-/** The widest divisor the domain tracks (up to 64 bytes for SIMD strides). */
-export const MAX_ALIGN = 64;
-
-/** Largest power-of-two divisor (up to `align`) that divides `delta`. */
-export function gcdAlign(align: number, delta: number): number {
-  let a = align;
-  const step = delta < 0 ? -delta : delta;
-  while (a > 1 && step % a !== 0) {
-    a = a / 2;
-  }
-  return a;
-}
-
-/** The largest tracked power of two that divides an exact value; zero divides by all. */
-function exactAlign(value: number): number {
-  if (value === 0) {
-    return MAX_ALIGN;
-  }
-  let rest = value;
-  let align = 1;
-  while (align < MAX_ALIGN && rest % 2 === 0) {
-    rest = rest / 2;
-    align = align * 2;
-  }
-  return align;
-}
-
 export function normalizeState(state: FlowState): FlowState {
   const next = copyState(state);
   if (next.lenLo > next.lenHi) {
@@ -914,7 +950,7 @@ export function normalizeState(state: FlowState): FlowState {
     // which is how a counter that starts at zero and steps by eight stays aligned.
     let align = value.align;
     if (align === 1 && lo === hi) {
-      align = exactAlign(lo);
+      align = pow2AlignOfConst(lo);
     }
     // A value provably below the length lower bound is at most L - 1. A relation already
     // recorded is kept when it is the stronger of the two, so a state that learns a
@@ -951,7 +987,7 @@ export function normalizeState(state: FlowState): FlowState {
         continue;
       }
     }
-    next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, align);
+    next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, align, value.nonZeroWidth);
   }
   // Tighten every pointer's offset interval from its proven affine walks. When a loop
   // exits and its counter reaches an exact constant (such as 0), this snaps the pointer
@@ -1090,8 +1126,12 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
       x.hi === y.hi &&
       x.minMinusLen === y.minMinusLen &&
       x.maxMinusLen === y.maxMinusLen &&
-      x.align === y.align
+      x.align === y.align &&
+      x.nonZeroWidth === y.nonZeroWidth
     );
+  }
+  if (x.tag === "top" && y.tag === "top") {
+    return x.nonZeroWidth === y.nonZeroWidth;
   }
   if (x.tag === "ptr" && y.tag === "ptr") {
     return (
@@ -1118,8 +1158,12 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
     return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align);
   }
-  if (a.tag !== b.tag) return topVal();
-  if (a.tag === "top") return topVal();
+  if (a.tag !== b.tag) {
+    return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
+  }
+  if (a.tag === "top" && b.tag === "top") {
+    return topVal(joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth));
+  }
   if (a.tag === "saved" && b.tag === "saved") {
     return a.origReg === b.origReg ? a : topVal();
   }
@@ -1147,6 +1191,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       minNull(a.minMinusLen, b.minMinusLen),
       maxNull(a.maxMinusLen, b.maxMinusLen),
       a.align < b.align ? a.align : b.align,
+      joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth),
     );
   }
   return topVal();
@@ -1212,8 +1257,22 @@ function widenLower(lo: number, extra: readonly number[] | null = null): number 
 }
 
 function widenInt(
-  oldV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
-  newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
+  oldV: {
+    lo: number;
+    hi: number;
+    minMinusLen: number | null;
+    maxMinusLen: number | null;
+    align: number;
+    nonZeroWidth?: NonZeroWidth;
+  },
+  newV: {
+    lo: number;
+    hi: number;
+    minMinusLen: number | null;
+    maxMinusLen: number | null;
+    align: number;
+    nonZeroWidth?: NonZeroWidth;
+  },
   limit: number,
   thresholds: WidenThresholds | null = null,
 ): RegVal {
@@ -1269,7 +1328,7 @@ function widenInt(
   // The widened range holds values from both paths, so it keeps only the divisor both
   // paths prove.
   const align = oldV.align < newV.align ? oldV.align : newV.align;
-  return intVal(lo, hi, minMinusLen, maxMinusLen, align);
+  return intVal(lo, hi, minMinusLen, maxMinusLen, align, joinNonZeroWidth(oldV.nonZeroWidth, newV.nonZeroWidth));
 }
 
 /**
@@ -1294,7 +1353,7 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
     if (lo > hi) {
       return null;
     }
-    return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align);
+    return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align, value.nonZeroWidth);
   }
   return value;
 }
@@ -1518,7 +1577,11 @@ function profileLengthCap(): number {
 
 /** True when every concrete value represented by `a` is also represented by `b` (`a <= b`). */
 export function valLeq(a: RegVal, b: RegVal): boolean {
-  if (b.tag === "top") return true;
+  if (b.tag === "top") {
+    if (b.nonZeroWidth === undefined) return true;
+    const aNz = effectiveNonZeroWidth(a);
+    return aNz !== undefined && aNz <= b.nonZeroWidth;
+  }
   if (a.tag === "top") return false;
   if (a.tag === "int" && b.tag === "ptr") {
     return a.lo === 0 && a.hi === 0 && b.nullable;
@@ -1532,6 +1595,10 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
     if (b.minMinusLen !== null && (a.minMinusLen === null || a.minMinusLen < b.minMinusLen)) return false;
     if (b.maxMinusLen !== null && (a.maxMinusLen === null || a.maxMinusLen > b.maxMinusLen)) return false;
     if (a.align < b.align) return false;
+    if (b.nonZeroWidth !== undefined) {
+      const aNz = effectiveNonZeroWidth(a);
+      if (aNz === undefined || aNz > b.nonZeroWidth) return false;
+    }
     return true;
   }
   if (a.tag === "ptr" && b.tag === "ptr") {

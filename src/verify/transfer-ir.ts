@@ -18,12 +18,14 @@ import type { DecodedInsn, MemAccess, SubRegKind } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
+import { andMaskRounding, pow2AlignOfConst } from "./align.ts";
 import {
   MAX_ALIGN,
   MAX_STACK_SLOTS,
   MAX_TRACKED,
   clobberBelowRsp,
   copyState,
+  effectiveNonZeroWidth,
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
@@ -42,6 +44,7 @@ import {
   topVal,
   type CmpOperand,
   type FlagFact,
+  type NonZeroWidth,
   type FlowState,
   type RegVal,
 } from "./domain.ts";
@@ -100,14 +103,6 @@ function bitCeilMask(n: number): number {
   return m <= MAX_TRACKED ? m : MAX_TRACKED;
 }
 
-function pow2AlignOfConst(n: number): number | null {
-  if (n === 0) return MAX_ALIGN;
-  if (n < 0 || !Number.isInteger(n)) return null;
-  let a = 1;
-  while (a < MAX_ALIGN && (n % (a * 2)) === 0) a *= 2;
-  return a;
-}
-
 function shiftRegVal(value: RegVal, delta: number): RegVal {
   if (value.tag === "ptr") {
     if (value.nullable && delta !== 0) return topVal();
@@ -133,7 +128,7 @@ function shiftRegVal(value: RegVal, delta: number): RegVal {
   const maxMinusLen = value.maxMinusLen === null ? null : value.maxMinusLen + delta;
   const align =
     value.align !== undefined && delta !== 0
-      ? gcdAlign(value.align, pow2AlignOfConst(Math.abs(delta)) ?? 1)
+      ? gcdAlign(value.align, pow2AlignOfConst(Math.abs(delta)))
       : value.align;
   return intVal(lo, hi, minMinusLen, maxMinusLen, align);
 }
@@ -295,15 +290,11 @@ function evalX64IrExpr(
           }
           return addIntVals(av, bv, true);
         case "and": {
-          // Negative power-of-two mask (e.g. `and r9, -8`): masks down a non-negative integer
-          // without increasing it, preserving `maxMinusLen` and establishing alignment `-mask`!
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
-          if (rawB !== null && rawB < 0 && isInt(av)) {
-            const step = -rawB;
-            const isPow2 = step > 0 && (step & (step - 1)) === 0;
-            const al = isPow2 ? Math.min(MAX_ALIGN, step) : undefined;
-            return intVal(0, av.hi, null, av.maxMinusLen, al);
+          if (rawB !== null && isInt(av)) {
+            const rounded = andMaskRounding(av, rawB, MAX_TRACKED);
+            return intVal(rounded.lo, rounded.hi, rounded.minMinusLen, rounded.maxMinusLen, rounded.align);
           }
           const bConst = isInt(bv) && bv.lo === bv.hi ? bv.lo : null;
           if (bConst !== null && bConst >= 0) {
@@ -726,13 +717,40 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             }
           }
           if (idx >= 0) {
-            next.regs[idx] = topVal();
-            markWritten(next, idx);
+            if ((insn.opName === "bsf" || insn.opName === "bsr") && insn.memAccess.length === 0 && insn.srcReg !== null) {
+              const srcIdx = archGprIndex(arch, insn.srcReg);
+              const srcVal = srcIdx >= 0 ? (state.regs[srcIdx] as RegVal) : topVal();
+              const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+              const srcNz = effectiveNonZeroWidth(srcVal);
+              const out = srcNz !== undefined && srcNz <= w ? intVal(0, w - 1, null, null) : topVal();
+              writeReg(next, reg, insn.dstSubReg, out, arch);
+            } else {
+              next.regs[idx] = topVal();
+              markWritten(next, idx);
+            }
           }
           break;
         }
         case "havocFlags": {
           flagsUpdated = true;
+          if (
+            (insn.opName === "bsf" || insn.opName === "bsr") &&
+            insn.memAccess.length === 0 &&
+            insn.srcReg !== null &&
+            insn.dstReg !== null
+          ) {
+            const srcIdx = archGprIndex(arch, insn.srcReg);
+            const dstIdx = archGprIndex(arch, insn.dstReg);
+            if (srcIdx >= 0 && srcIdx !== dstIdx) {
+              newFlags = {
+                kind: "zeroFlag",
+                width: insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64,
+                sub: insn.srcSubReg ?? "full64",
+                reg: srcIdx,
+              };
+              break;
+            }
+          }
           newFlags = null;
           break;
         }
@@ -810,7 +828,12 @@ function evalArm64IrExpr(
       const idx = archGprIndex(arch, norm);
       if (idx < 0) return topVal();
       const held = state.regs[idx] as RegVal;
-      if (expr.place.width === 32 && isInt(held) && held.hi > 0xffffffff) return topVal();
+      if (expr.place.width === 32) {
+        const nz = effectiveNonZeroWidth(held);
+        const nz32: NonZeroWidth | undefined = nz !== undefined && nz <= 32 ? nz : undefined;
+        if (isInt(held) && held.hi > 0xffffffff) return topVal(nz32);
+        if (held.tag === "top") return topVal(nz32);
+      }
       return held;
     }
     case "tmp":
@@ -835,9 +858,22 @@ function evalArm64IrExpr(
     }
     case "pcAddr":
       return topVal();
-    case "unop":
-      if (expr.op === "clz" || expr.op === "cls") return intVal(0, expr.width, null, null);
+    case "unop": {
+      if (expr.op === "clz") {
+        const w: 32 | 64 = expr.width === 32 ? 32 : 64;
+        const sv = evalArm64IrExpr(state, tmps, tmpSrc, expr.x, insn, profile, arch);
+        const srcNz = effectiveNonZeroWidth(sv);
+        return intVal(0, srcNz !== undefined && srcNz <= w ? w - 1 : w, null, null);
+      }
+      if (expr.op === "cls") return intVal(0, expr.width, null, null);
+      if (expr.op === "rbit") {
+        const w: 32 | 64 = expr.width === 32 ? 32 : 64;
+        const sv = evalArm64IrExpr(state, tmps, tmpSrc, expr.x, insn, profile, arch);
+        const srcNz = effectiveNonZeroWidth(sv);
+        return srcNz !== undefined && srcNz <= w ? topVal(w) : topVal();
+      }
       return topVal();
+    }
     case "binop": {
       const av = evalArm64IrExpr(state, tmps, tmpSrc, expr.a, insn, profile, arch);
       const bv = evalArm64IrExpr(state, tmps, tmpSrc, expr.b, insn, profile, arch);
@@ -854,11 +890,9 @@ function evalArm64IrExpr(
         case "and": {
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
-          if (rawB !== null && rawB < 0 && isInt(av)) {
-            const step = -rawB;
-            const isPow2 = step > 0 && (step & (step - 1)) === 0;
-            const al = isPow2 ? Math.min(MAX_ALIGN, step) : undefined;
-            return intVal(0, av.hi, null, av.maxMinusLen, al);
+          if (rawB !== null && isInt(av)) {
+            const rounded = andMaskRounding(av, rawB, MAX_TRACKED);
+            return intVal(rounded.lo, rounded.hi, rounded.minMinusLen, rounded.maxMinusLen, rounded.align);
           }
           if (isInt(bv) && bv.lo === bv.hi && bv.lo >= 0) {
             const hi = isInt(av) && av.hi < bv.lo ? av.hi : bv.lo;

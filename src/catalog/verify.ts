@@ -34,7 +34,7 @@ import { limitValue } from "../verify/contract-check.ts";
 import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
-import { negateCondition } from "../verify/transfer.ts";
+import { negateCondition } from "../verify/cond.ts";
 import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
