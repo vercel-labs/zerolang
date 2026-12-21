@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "name": "zero_1b", "inputs": { "p_hex": "0000000000", "p_base": "0x10000" }, "expected": { "value": 0, "end_ptr": "0x10001" } },
+    { "name": "624485_3b", "inputs": { "p_hex": "e58e260000", "p_base": "0x10000" }, "expected": { "value": 624485, "end_ptr": "0x10003" } },
+    { "name": "u32_max_5b", "inputs": { "p_hex": "ffffffff0f", "p_base": "0x10000" }, "expected": { "value": 4294967295, "end_ptr": "0x10005" } }
+  ]
+}

@@ -106,9 +106,112 @@ export function resolveNodeExecutable(execPath: string = process.execPath): stri
   return "node";
 }
 
-function detectPytest(): boolean {
-  const res = spawnSync("pytest", ["--version"], { encoding: "utf8", timeout: 5_000 });
-  return res.status === 0;
+function detectPytest(
+  sandbox: { kind: OsSandboxKind; bwrapPrefix: string[]; seatbeltProfile: string },
+  childEnv: Record<string, string>,
+  neutralCwd: string,
+): boolean {
+  // Security Review Finding 1 (HIGH): never run an unsandboxed pytest probe in the project
+  // directory or with the evaluator's unsanitized environment (pytest loads conftest.py /
+  // plugins on startup). Always run in the neutral empty scratch dir with the sanitized env,
+  // `--noconftest -p no:cacheprovider -o addopts=`, and the active OS sandbox.
+  const pytestArgs: readonly string[] = [
+    "-p",
+    "no:cacheprovider",
+    "--noconftest",
+    "-o",
+    "addopts=",
+    "--version",
+  ];
+  let probeCmd = "pytest";
+  let probeArgs: string[] = [...pytestArgs];
+  if (sandbox.kind === "bwrap") {
+    probeCmd = "bwrap";
+    probeArgs = [...sandbox.bwrapPrefix, "--", "pytest", ...pytestArgs];
+  } else if (sandbox.kind === "seatbelt") {
+    probeCmd = "/usr/bin/sandbox-exec";
+    probeArgs = ["-p", sandbox.seatbeltProfile, "pytest", ...pytestArgs];
+  }
+  const res = spawnSync(probeCmd, probeArgs, {
+    cwd: neutralCwd,
+    env: childEnv,
+    encoding: "utf8",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
+  });
+  return res.status === 0 && res.error === undefined;
+}
+
+const MAX_SUITE_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+const PG_SUPERVISOR_SCRIPT =
+  "const { spawn } = require('node:child_process');" +
+  "const limitMs = Number(process.argv[1]);" +
+  "const maxBytes = Number(process.argv[2]);" +
+  "const cmd = process.argv[3];" +
+  "const args = process.argv.slice(4);" +
+  "const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });" +
+  "let timedOut = false, capped = false, totalBytes = 0;" +
+  "const killGroup = (sig) => { if (child.pid) { try { process.kill(-child.pid, sig); } catch {} try { process.kill(child.pid, sig); } catch {} } };" +
+  "const onSig = () => { killGroup('SIGKILL'); process.exit(128); };" +
+  "process.on('SIGTERM', onSig); process.on('SIGINT', onSig);" +
+  "const onChunk = (dst) => (chunk) => {" +
+  "  if (capped) return;" +
+  "  const rem = maxBytes - totalBytes;" +
+  "  if (chunk.length > rem) {" +
+  "    if (rem > 0) dst.write(chunk.subarray(0, rem));" +
+  "    capped = true;" +
+  "    child.stdout.destroy(); child.stderr.destroy();" +
+  "    killGroup('SIGKILL');" +
+  "    process.stderr.write('\\noutput cap exceeded (' + String(maxBytes) + ' bytes)\\n');" +
+  "    setTimeout(() => { killGroup('SIGKILL'); process.exit(125); }, 500).unref();" +
+  "    return;" +
+  "  }" +
+  "  totalBytes += chunk.length;" +
+  "  dst.write(chunk);" +
+  "};" +
+  "child.stdout.on('data', onChunk(process.stdout));" +
+  "child.stderr.on('data', onChunk(process.stderr));" +
+  "const t = setTimeout(() => { timedOut = true; killGroup('SIGTERM'); setTimeout(() => { killGroup('SIGKILL'); setTimeout(() => { killGroup('SIGKILL'); process.exit(124); }, 500).unref(); }, 250).unref(); }, limitMs);" +
+  "t.unref();" +
+  "child.on('error', (err) => { clearTimeout(t); killGroup('SIGKILL'); process.stderr.write(String(err.message || err) + '\\n'); process.exit(127); });" +
+  "child.on('exit', (code, sig) => { clearTimeout(t); if (timedOut || capped) { killGroup('SIGKILL'); process.exit(capped ? 125 : 124); } process.exit(code !== null ? code : (sig ? 128 : 1)); });";
+
+function spawnSuiteWithHardTimeout(
+  nodeExec: string,
+  spawnCmd: string,
+  spawnArgs: readonly string[],
+  cwd: string,
+  childEnv: Record<string, string>,
+  limitMs: number,
+) {
+  // Security Review Findings (at cabecc0c + e5eb5095):
+  // - Never let a SIGTERM-ignoring suite or forked grandchild hang the runner.
+  // - Never let parent `spawnSync.maxBuffer` kill the supervisor before it kills the
+  //   detached child process group: enforce `MAX_SUITE_OUTPUT_BYTES` inside the supervisor
+  //   itself (killing `-pgid` with SIGKILL before exiting) and keep outer `maxBuffer` higher.
+  if (process.platform !== "win32") {
+    return spawnSync(
+      nodeExec,
+      ["-e", PG_SUPERVISOR_SCRIPT, "--", String(limitMs), String(MAX_SUITE_OUTPUT_BYTES), spawnCmd, ...spawnArgs],
+      {
+        cwd,
+        env: childEnv,
+        encoding: "utf8",
+        timeout: limitMs + 2_000,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_SUITE_OUTPUT_BYTES + 256 * 1024,
+      },
+    );
+  }
+  return spawnSync(spawnCmd, [...spawnArgs], {
+    cwd,
+    env: childEnv,
+    encoding: "utf8",
+    timeout: limitMs,
+    killSignal: "SIGKILL",
+    maxBuffer: MAX_SUITE_OUTPUT_BYTES,
+  });
 }
 
 /**
@@ -651,8 +754,6 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
     };
   }
 
-  const usePytest = hasPy && detectPytest();
-
   const childEnv: Record<string, string> = {};
   for (let i = 0; i < CLEAN_ENV_ALLOWLIST.length; i++) {
     const k = CLEAN_ENV_ALLOWLIST[i] as string;
@@ -666,6 +767,8 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   childEnv.ZEROLANG_TEST_TS = join(harnessDir, "index.ts");
   childEnv.ZEROLANG_CLI = join(zRoot, "src", "cli.ts");
   childEnv.ZEROLANG_ROOT = zRoot;
+
+  const usePytest = hasPy && detectPytest(sandbox, childEnv, isolatedHome);
 
   const suites: ScriptSuiteOutcome[] = [];
   let passed = 0;
@@ -700,13 +803,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
         spawnCmd = "/usr/bin/sandbox-exec";
         spawnArgs = ["-p", sandbox.seatbeltProfile, cmd, ...cmdArgs];
       }
-      const res = spawnSync(spawnCmd, spawnArgs, {
-        cwd: rootReal,
-        env: childEnv,
-        encoding: "utf8",
-        timeout: limitMs,
-        maxBuffer: 4 * 1024 * 1024,
-      });
+      const res = spawnSuiteWithHardTimeout(nodeExec, spawnCmd, spawnArgs, rootReal, childEnv, limitMs);
       const exitCode = res.status !== null ? res.status : 1;
       const ok = exitCode === 0 && res.error === undefined;
       if (ok) passed += 1;
