@@ -1761,6 +1761,25 @@ test("verify-elf refuses a signal handler proved under a changed frame base", ()
   assert.equal(result.ok, false);
   assert.equal(result.code, "elf-syscall");
   assert.match(result.message, /changes rbp/);
+
+  // Reading the frame base is not changing it, so a compare or test does not block the proof.
+  const cmpLeafHex =
+    "488d75f0" + "48c745f001000000" + "4883fd10" + "4885ed" + "b80d000000" + "31ff" + "31d2" +
+    "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const compared = verify(bytesOf(image({ codeHex: codeHex({ leafHex: cmpLeafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: cmpLeafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigaction", "exit_group"],
+  });
+  assert.equal(compared.ok, true, compared.message);
+  assert.equal(compared.code, "verified");
 });
 
 test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {

@@ -772,6 +772,19 @@ function writesRegister(arch: ArchDescriptor, canonicalReg: string, insn: Decode
 }
 
 /**
+ * True when `insn` can change the value of `reg`. Compare, test and bit-test name their operand
+ * as a destination but write only flags, so reading the register is not changing it and must not
+ * count as the register being written.
+ */
+function writesRegisterValue(arch: ArchDescriptor, canonicalReg: string, insn: DecodedInsn): boolean {
+  if (writesRegister(arch, canonicalReg, insn) === false) {
+    return false;
+  }
+  return insn.opName !== "cmp" && insn.opName !== "test" && insn.opName !== "bt" &&
+    insn.opName !== "cmn" && insn.opName !== "tst";
+}
+
+/**
  * Returns true only when every instruction in `insns` provably preserves the hardware return
  * address established by a direct `call` (x86-64 `[rsp]`) or `bl` (AArch64 `x30`) entry:
  * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
@@ -985,7 +998,7 @@ function sigactionHandlerProblem(
    * name different memory. */
   if (arch.id === "linux-x86_64") {
     for (let i = blockStart; i < syscallIndex; i++) {
-      if (writesRegister(arch, "rbp", insns[i] as DecodedInsn)) {
+      if (writesRegisterValue(arch, "rbp", insns[i] as DecodedInsn)) {
         return "rt_sigaction call changes rbp in its basic block, so the handler displacement names another address";
       }
     }
@@ -994,7 +1007,7 @@ function sigactionHandlerProblem(
   let actFound = false;
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
     const insn = insns[i] as DecodedInsn;
-    if (writesRegister(arch, actReg, insn) === false) continue;
+    if (writesRegisterValue(arch, actReg, insn) === false) continue;
     actFound = true;
     if (insn.opName === "lea" && insn.memAccess.length === 1) {
       const mem = insn.memAccess[0] as MemAccess;
