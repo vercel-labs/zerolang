@@ -43,7 +43,10 @@ import {
   type CertifiedJumpTable,
   type JumpTableContext,
 } from "./jump-tables.ts";
-import { isReturnInsn, solveFlow } from "./transfer.ts";
+import { applyInsn, isReturnInsn, solveFlow, type StepInsnFn } from "./transfer.ts";
+import { liftAndCheckArm64 } from "./lift-arm64.ts";
+import { liftAndCheckX64 } from "./lift-x64.ts";
+import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "./transfer-ir.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
@@ -530,6 +533,7 @@ export function structureStates(
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -632,7 +636,7 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -799,8 +803,66 @@ export function verifyStructure(
   waiverWindows: readonly WaiverWindow[] | null = null,
   waivedSites: WaivedSite[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx);
+  const res = verifyStructureCore(
+    insns,
+    byteLength,
+    profile,
+    callCtx,
+    contract,
+    waiverWindows,
+    waivedSites,
+    jumpTableCtx,
+    stepInsn,
+  );
+  if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
+    const archS = archById(profile.target) ?? DEFAULT_ARCH;
+    let irStep: StepInsnFn;
+    if (archS.id === "linux-aarch64") {
+      const l = liftAndCheckArm64(insns);
+      if (l.ok === false) throw new Error(`IR_LIFT_FAIL arm64@${l.offset} ${l.opName}: ${l.mismatches.join("; ")}`);
+      irStep = makeIrStepInsnArm64(l.lifted);
+    } else {
+      const l = liftAndCheckX64(insns);
+      if (l.ok === false) throw new Error(`IR_LIFT_FAIL x64@${l.offset} ${l.opName}: ${l.mismatches.join("; ")}`);
+      irStep = makeIrStepInsnX64(l.lifted);
+    }
+    const irRes = verifyStructureCore(
+      insns,
+      byteLength,
+      profile,
+      callCtx,
+      contract,
+      waiverWindows,
+      null,
+      jumpTableCtx,
+      irStep,
+    );
+    const oldCode = res.ok ? "verified" : res.code;
+    const irCode = irRes.ok ? "verified" : irRes.code;
+    if (res.ok !== irRes.ok || oldCode !== irCode) {
+      throw new Error(
+        `IR_SHADOW_DIFF old=(${String(res.ok)}:${oldCode} ${res.ok ? "" : res.message}) vs ir=(${String(irRes.ok)}:${irCode} ${irRes.ok ? "" : irRes.message})`,
+      );
+    }
+  }
+  return res;
+}
+
+function verifyStructureCore(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
+  /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
+  waivedSites: WaivedSite[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
+): StructureResult {
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn);
   if (solved.ok === false) {
     return solved;
   }
