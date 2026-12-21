@@ -120,6 +120,34 @@ test("step10 translator: classifies and deterministically translates all 15 proo
   assert.equal(emitLeanBvDecideModule("empty_vc", "(declare-const x (_ BitVec 8)) (check-sat)").ok, false);
   assert.equal(emitLeanBvDecideModule("malformed_vc", "(assert (= x").ok, false);
   assert.equal(emitLeanBvDecideModule("bad_cmd", "(define-sort Foo () Bool) (assert false)").ok, false);
+
+  // 5. Capture-avoiding quantifier translation inside `let` expressions (PR #681 review fix):
+  //    (a) Shadowing: `(let ((x #x01)) (exists ((x (_ BitVec 8))) (= x #x02)))` is SATISFIABLE;
+  //        the inner `x` must bind the quantifier variable, never substitute outer `#x01`.
+  const shadowRes = emitLeanBvDecideModule(
+    "shadow_test",
+    "(assert (let ((x #x01)) (exists ((x (_ BitVec 8))) (= x #x02))))\n(check-sat)\n",
+    "bare",
+  );
+  assert.equal(shadowRes.ok, true, shadowRes.ok ? "" : shadowRes.message);
+  if (shadowRes.ok) {
+    assert.ok(shadowRes.leanSource.includes("(∃ (x_q0 : BitVec 8), (x_q0 = (0x02#8)))"), shadowRes.leanSource);
+    assert.equal(shadowRes.leanSource.includes("(0x01#8) = (0x02#8)"), false, "outer let must not leak into shadowed quantifier");
+  }
+
+  //    (b) Capture avoidance: `(let ((x y)) (forall ((y (_ BitVec 8))) (= x y)))` with free `y`:
+  //        the inner binder `y` must alpha-rename so outer free `y` is never captured into `∀ y, y = y`.
+  const captureRes = emitLeanBvDecideModule(
+    "capture_test",
+    "(declare-const y (_ BitVec 8))\n(assert (let ((x y)) (forall ((y (_ BitVec 8))) (= x y))))\n(check-sat)\n",
+    "bare",
+  );
+  assert.equal(captureRes.ok, true, captureRes.ok ? "" : captureRes.message);
+  if (captureRes.ok) {
+    assert.ok(captureRes.leanSource.includes("(y : BitVec 8)"), captureRes.leanSource);
+    assert.ok(captureRes.leanSource.includes("(∀ (y_q0 : BitVec 8), (y = y_q0))"), captureRes.leanSource);
+    assert.equal(captureRes.leanSource.includes("(y = y)"), false, "free variable y must not be captured by inner quantifier");
+  }
 });
 
 test("step10 auditors: Alethe proof auditor and Lean axiom auditor fail closed on holes, trust steps, and sorryAx", () => {

@@ -586,6 +586,20 @@ export function emitLeanBvDecideModule(
   }
 
   let translateError: string | null = null;
+  let quantBinderCounter = 0;
+  const reservedNames = new Set<string>();
+  for (const k of env.keys()) reservedNames.add(k);
+  for (const k of funEnv.keys()) reservedNames.add(k);
+
+  function substMentionsIdent(subst: ReadonlyMap<string, string>, ident: string): boolean {
+    for (const val of subst.values()) {
+      const tokens = val.match(/[A-Za-z_][A-Za-z0-9_]*/g);
+      if (tokens !== null && tokens.indexOf(ident) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function toLean(
     e: SExpr,
@@ -610,7 +624,7 @@ export function emitLeanBvDecideModule(
       if (mapped !== undefined) {
         return asProp ? `(${mapped} = true)` : mapped;
       }
-      if (env.has(e.text)) usedConsts.add(e.text);
+      if (!locals.has(e.text) && env.has(e.text)) usedConsts.add(e.text);
       return asProp ? `(${e.text} = true)` : e.text;
     }
 
@@ -666,6 +680,7 @@ export function emitLeanBvDecideModule(
     if ((op === "forall" || op === "exists") && e.items.length === 3 && e.items[1]!.kind === "list") {
       hasQuant = true;
       const nextLocals = new Map(locals);
+      const nextSubst = new Map(subst);
       const binders: string[] = [];
       for (let j = 0; j < e.items[1]!.items.length; j++) {
         const b = e.items[1]!.items[j]!;
@@ -673,16 +688,27 @@ export function emitLeanBvDecideModule(
           translateError = `malformed ${op} binder`;
           return "False";
         }
+        const bName = b.items[0]!.text;
+        if (!isSafeLeanIdent(bName)) {
+          translateError = `unsupported ${op} binder name '${bName}'`;
+          return "False";
+        }
         const bs = parseSmtSort(b.items[1]!);
         if (bs === null) {
           translateError = `unsupported binder sort in ${op}`;
           return "False";
         }
-        nextLocals.set(b.items[0]!.text, bs);
-        binders.push(`(${b.items[0]!.text} : ${leanTypeOfSort(bs)})`);
+        let fresh = bName;
+        while (reservedNames.has(fresh) || subst.has(fresh) || nextSubst.has(fresh) || substMentionsIdent(subst, fresh)) {
+          fresh = `${bName}_q${String(quantBinderCounter++)}`;
+        }
+        reservedNames.add(fresh);
+        nextLocals.set(bName, bs);
+        nextSubst.set(bName, fresh);
+        binders.push(`(${fresh} : ${leanTypeOfSort(bs)})`);
       }
       const q = op === "forall" ? "∀" : "∃";
-      return `(${q} ${binders.join(" ")}, ${toLean(e.items[2]!, nextLocals, true, subst, quantDepth + 1)})`;
+      return `(${q} ${binders.join(" ")}, ${toLean(e.items[2]!, nextLocals, true, nextSubst, quantDepth + 1)})`;
     }
 
     if (op === "not" && e.items.length === 2) {
