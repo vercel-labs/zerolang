@@ -2327,7 +2327,7 @@ static int scan_x64_required_isa(
       continue;
     }
     uint64_t imm_w = (has66 && !rexW) ? 2u : 4u;
-    if ((op >= 0x50 && op <= 0x5f) || op == 0x90 || op == 0x98 || op == 0x99 || op == 0x9c || op == 0x9d ||
+    if ((op >= 0x50 && op <= 0x5f) || (op >= 0x90 && op <= 0x97) || op == 0x98 || op == 0x99 || op == 0x9c || op == 0x9d ||
         op == 0xc3 || op == 0xcc || op == 0xf4 || op == 0xf5 || op == 0xf8 || op == 0xf9 ||
         op == 0xfc || op == 0xfd || op == 0xa4 || op == 0xa5 || op == 0xa6 || op == 0xaa ||
         op == 0xab || op == 0xac || op == 0xae) {

@@ -2334,7 +2334,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "inline data",
       );
     }
-    let spanMaxReqAlign = 1;
     for (const insn of decoded.insns) {
       if (activeProfile !== null && !(span.audited && insn.opClass === "syscall")) {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
@@ -2373,26 +2372,28 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         }
       }
       if (insn.opClass !== "lea" && insn.opClass !== "push" && insn.opClass !== "pop") {
+        const seg = span.seg;
         for (let mi = 0; mi < insn.memAccess.length; mi++) {
-          const req = insn.memAccess[mi]!.requiredAlign ?? 1;
-          if (req > spanMaxReqAlign) spanMaxReqAlign = req;
+          const access = insn.memAccess[mi]!;
+          const req = access.requiredAlign ?? 1;
+          if (req > 1 && access.ripRelative) {
+            const targetVa = span.vaddr + insn.offset + insn.length + access.disp;
+            if (
+              (targetVa % req) !== 0 ||
+              seg.align < req ||
+              (seg.vaddr % seg.align) !== (seg.fileOffset % seg.align)
+            ) {
+              return refuse(
+                "unaligned-memory-access",
+                "range " + span.id + " at offset +" + String(insn.offset) + " requires " + String(req) +
+                  "-byte alignment for RIP-relative access at vaddr 0x" + targetVa.toString(16) +
+                  " (segment p_align " + String(seg.align) + ")",
+                span.offset + insn.offset,
+                "segment alignment",
+              );
+            }
+          }
         }
-      }
-    }
-    if (spanMaxReqAlign > 1) {
-      const seg = span.seg;
-      if (
-        (span.vaddr % spanMaxReqAlign) !== 0 ||
-        seg.align < spanMaxReqAlign ||
-        (seg.vaddr % seg.align) !== (seg.fileOffset % seg.align)
-      ) {
-        return refuse(
-          "unaligned-memory-access",
-          "range " + span.id + " requires " + String(spanMaxReqAlign) + "-byte alignment, but vaddr 0x" +
-            span.vaddr.toString(16) + " or segment p_align " + String(seg.align) + " does not preserve it",
-          span.offset,
-          "segment alignment",
-        );
       }
     }
   }

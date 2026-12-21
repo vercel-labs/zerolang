@@ -72,6 +72,8 @@ test("instruction-boundary x86-64 ISA scanner agrees with decode-x64.ts on all 9
     { name: "EVEX masked vpshufb zmm0{k1}, zmm0, [rdi]", hex: "62 f2 7d 49 00 07 c3", expected: "x86-64-v4" },
     { name: "SSSE3 pshufb xmm0, xmm1", hex: "66 0f 38 00 c1 c3", expected: "x86-64-v2" },
     { name: "popcnt rax, rdi", hex: "f3 48 0f b8 c7 c3", expected: "x86-64-v2" },
+    { name: "xchg eax, ecx (1-byte accumulator form)", hex: "91 c3", expected: "x86-64-v1" },
+    { name: "xchg rax, rcx (REX.W accumulator form)", hex: "48 91 c3", expected: "x86-64-v1" },
   ];
 
   const helperBin = guestBinaryPath();
@@ -222,14 +224,23 @@ test("verifyElf enforces ISA policy sweep, refuses pshufb in v1 ELF, refuses v4/
   assert.equal(v4ProfRep.ok, false);
   assert.equal(v4ProfRep.code, "profile-verify-only");
 
-  // 6. ELF with misaligned VA for 16-byte movaps (`0f 28 07 c3` placed at offset 0x1104 -> vaddr 0x1104 % 16 === 4) MUST refuse unaligned-memory-access!
-  const misImg = buildTemplateImage("elf64-pie-simd", "cc cc cc cc 0f 28 07 c3");
-  const misRep = verifyElf(misImg.image, {
-    ranges: [{ range_id: "leaf_main", file_offset: misImg.offset + 4, capacity: 16, used_length: 4, allowed_edges: [] }],
+  // 6. Non-RIP-relative movaps (`0f 28 07 c3`) at an unaligned code address (0x1104) MUST be accepted,
+  // while a misaligned RIP-relative movaps (`0f 28 05 00 00 00 00 c3` -> target VA 0x1104 + 7 = 0x110b)
+  // MUST be refused with unaligned-memory-access!
+  const codeAddrOkImg = buildTemplateImage("elf64-pie-simd", "cc cc cc cc 0f 28 07 c3");
+  const codeAddrOkRep = verifyElf(codeAddrOkImg.image, {
+    ranges: [{ range_id: "leaf_main", file_offset: codeAddrOkImg.offset + 4, capacity: 16, used_length: 4, allowed_edges: [] }],
     profile: SIMD_PROFILE,
   });
-  assert.equal(misRep.ok, false);
-  assert.equal(misRep.code, "unaligned-memory-access");
+  assert.equal(codeAddrOkRep.ok, true, `${codeAddrOkRep.code}: ${codeAddrOkRep.message}`);
+
+  const misRipImg = buildTemplateImage("elf64-pie-simd", "cc cc cc cc 0f 28 05 00 00 00 00 c3");
+  const misRipRep = verifyElf(misRipImg.image, {
+    ranges: [{ range_id: "leaf_main", file_offset: misRipImg.offset + 4, capacity: 16, used_length: 8, allowed_edges: [] }],
+    profile: SIMD_PROFILE,
+  });
+  assert.equal(misRipRep.ok, false);
+  assert.equal(misRipRep.code, "unaligned-memory-access");
 });
 
 test("CLI: zero host-features --json, zero project-abi, zero new --template elf64-pie-simd, and run-leaf --profile work end to end", () => {
