@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 
+import { tryCheckedLowerQfBvToQfAuflia } from "./lia-translate.ts";
 import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
 
 export type SolverChoice = "none" | "z3" | "bitwuzla" | "portfolio" | "auto";
@@ -77,12 +78,14 @@ export type SolvedQueryRole =
   | "non_vacuity"
   | "original"
   | "reduced_part"
+  | "lia_fastpath"
   | "refute_confirmation"
   | "fallback_original"
   | "crosscheck"
   | "callee_non_vacuity"
   | "callee_original"
   | "callee_reduced_part"
+  | "callee_lia_fastpath"
   | "callee_refute_confirmation"
   | "callee_fallback_original"
   | "callee_crosscheck"
@@ -153,6 +156,7 @@ export type SolveVcOptions = {
   timeoutMs: number;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
+  disableLiaFastpath?: boolean;
   evidenceSink?: SolvedQueryRecord[];
   runQuery?: QueryRunner;
   nowMs?: () => number;
@@ -165,6 +169,7 @@ export type SolveVcAsyncOptions = {
   crosscheckSolver?: boolean;
   /** Available CPU cores; side-by-side racing runs only when `parallelism >= 2` (defaults to `os.availableParallelism()`). */
   parallelism?: number;
+  disableLiaFastpath?: boolean;
   vc: VcSolveInput;
   timeoutMs: number;
   roleScope?: "main" | "callee" | "callee_entailment";
@@ -1027,14 +1032,24 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
 
 function roleFor(
   scope: "main" | "callee" | "callee_entailment",
-  kind: "non_vacuity" | "original" | "reduced_part" | "refute_confirmation" | "fallback_original" | "crosscheck",
+  kind:
+    | "non_vacuity"
+    | "original"
+    | "reduced_part"
+    | "lia_fastpath"
+    | "refute_confirmation"
+    | "fallback_original"
+    | "crosscheck",
 ): SolvedQueryRole {
   if (scope === "callee_entailment") {
-    return kind === "crosscheck" ? "callee_crosscheck" : "callee_entailment";
+    if (kind === "crosscheck") return "callee_crosscheck";
+    if (kind === "lia_fastpath") return "callee_lia_fastpath";
+    return "callee_entailment";
   }
   if (scope === "callee") {
     if (kind === "non_vacuity") return "callee_non_vacuity";
     if (kind === "reduced_part") return "callee_reduced_part";
+    if (kind === "lia_fastpath") return "callee_lia_fastpath";
     if (kind === "refute_confirmation") return "callee_refute_confirmation";
     if (kind === "fallback_original") return "callee_fallback_original";
     if (kind === "crosscheck") return "callee_crosscheck";
@@ -1086,6 +1101,9 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     return rec;
   }
 
+  const LIA_FASTPATH_CAP_MS = 1_500;
+  const allowLiaFastpath = opts.disableLiaFastpath !== true && vc.kind === "proof" && opts.solver === "z3";
+
   function runWithCumulativeBudget(
     role: SolvedQueryRole,
     partIndex: number | null,
@@ -1093,6 +1111,20 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     reductionChecked: boolean,
     capMs?: number,
   ): SmtCheckResult {
+    if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
+      const remLia = remainingBudgetMs(deadline, nowFn());
+      if (remLia > 0) {
+        const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
+        if (liaSmt2 !== null) {
+          const lr = runner("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS));
+          record(roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
+          if (lr.status === "unsat") {
+            return lr;
+          }
+          totalMs += lr.ms;
+        }
+      }
+    }
     const rem = remainingBudgetMs(deadline, nowFn());
     if (rem <= 0) {
       const toRes: SmtCheckResult = {
@@ -1132,21 +1164,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       let allUnsat = true;
       for (let p = 0; p < candidateParts.length; p++) {
         const partSmt = candidateParts[p] as string;
-        let pr: SmtCheckResult | null = null;
-        if (opts.solver === "z3" && opts.runQuery === undefined) {
-          const lia = tryConvertQfBvToQfAuflia(partSmt);
-          if (lia !== null) {
-            const lr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, lia, true, 1_500);
-            totalMs += lr.ms;
-            if (lr.status === "unsat") {
-              pr = lr;
-            }
-          }
-        }
-        if (pr === null) {
-          pr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, partSmt, true);
-          totalMs += pr.ms;
-        }
+        const pr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, partSmt, true);
+        totalMs += pr.ms;
         if (pr.status !== "unsat") {
           allUnsat = false;
           if (pr.status === "sat") satPart = pr;
@@ -1275,12 +1294,35 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     return rec;
   }
 
+  const LIA_FASTPATH_CAP_MS = 1_500;
+  const allowLiaFastpath =
+    opts.disableLiaFastpath !== true &&
+    !crosscheckEnabled &&
+    vc.kind === "proof" &&
+    (opts.solver === "z3" || solverMode === "portfolio");
+
   async function solveQueryAsync(
     role: SolvedQueryRole,
     partIndex: number | null,
     smt2: string,
     reductionChecked: boolean,
   ): Promise<SmtCheckResult> {
+    // 0. Speed step 2: Gate 0-checked QF_AUFBV -> QF_AUFLIA fast path for proof VCs (never non_vacuity / refuteSmt2).
+    if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
+      const remLia = remainingBudgetMs(deadline, nowFn());
+      if (remLia > 0) {
+        const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
+        if (liaSmt2 !== null) {
+          const lr = await starter("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS)).promise;
+          record("z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
+          totalWallMs += lr.ms;
+          if (lr.status === "unsat") {
+            return lr;
+          }
+        }
+      }
+    }
+
     const rem = remainingBudgetMs(deadline, nowFn());
     if (rem <= 0) {
       const toRes: SmtCheckResult = {
@@ -1585,6 +1627,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   secondarySolver?: ActiveSolver | null;
   crosscheckSolver?: boolean;
   parallelism?: number;
+  disableLiaFastpath?: boolean;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
   roleScope?: "main" | "callee" | "callee_entailment";
@@ -1609,6 +1652,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       secondarySolver: opts.secondarySolver,
       crosscheckSolver: crosscheckEnabled,
       parallelism: opts.parallelism,
+      disableLiaFastpath: opts.disableLiaFastpath,
       vc,
       timeoutMs: opts.timeoutMs,
       roleScope: opts.roleScope,

@@ -3392,3 +3392,1046 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     chainedGoalsUsed,
   };
 }
+
+// ============================================================================
+// Standalone Gate 0 verifiers for BV concat simplification & QF_AUFBV -> QF_AUFLIA
+// (Intentionally independent of `lia-translate.ts`.)
+// ============================================================================
+
+export type ConcatSimplifyCheckResult =
+  | {
+      ok: true;
+      eliminatedVars: number;
+      rewrittenAssertions: number;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+    };
+
+export type TheoryTranslationCheckResult =
+  | {
+      ok: true;
+      sourceAssertions: number;
+      translatedAssertions: number;
+      rangeAssertions: number;
+      helpersVerified: number;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+    };
+
+const LIA_MOD_DEC: Record<number, string> = {
+  8: "256",
+  32: "4294967296",
+  64: "18446744073709551616",
+};
+
+const LIA_MAX_DEC: Record<number, string> = {
+  8: "255",
+  32: "4294967295",
+  64: "18446744073709551615",
+};
+
+const LIA_MOD_NAME: Record<number, string> = {
+  8: "M8",
+  32: "M32",
+  64: "M64",
+};
+
+const LIA_UADD_NAME: Record<number, string> = {
+  8: "uadd8",
+  32: "uadd32",
+  64: "uadd64",
+};
+
+const LIA_USUB_NAME: Record<number, string> = {
+  8: "usub8",
+  32: "usub32",
+  64: "usub64",
+};
+
+const RESERVED_LIA_HELPERS = new Set<string>([
+  "M8",
+  "uadd8",
+  "usub8",
+  "M32",
+  "uadd32",
+  "usub32",
+  "M64",
+  "uadd64",
+  "usub64",
+]);
+
+function isSupportedLiaBvWidth(w: number): boolean {
+  return w === 8 || w === 32 || w === 64;
+}
+
+function chkPow2Dec(exp: number): string {
+  const dec: number[] = [1];
+  for (let k = 0; k < exp; k++) {
+    let carry = 0;
+    for (let j = 0; j < dec.length; j++) {
+      const v = (dec[j] as number) * 2 + carry;
+      dec[j] = v % 10;
+      carry = Math.floor(v / 10);
+    }
+    if (carry > 0) dec.push(carry);
+  }
+  let out = "";
+  for (let j = dec.length - 1; j >= 0; j--) out += String(dec[j] as number);
+  return out;
+}
+
+function chkBitsToDec(bits: string): string | null {
+  if (bits.length === 0) return null;
+  const dec: number[] = [0];
+  for (let i = 0; i < bits.length; i++) {
+    const c = bits.charCodeAt(i);
+    if (c !== 0x30 && c !== 0x31) return null;
+    let carry = c === 0x31 ? 1 : 0;
+    for (let j = 0; j < dec.length; j++) {
+      const v = (dec[j] as number) * 2 + carry;
+      dec[j] = v % 10;
+      carry = Math.floor(v / 10);
+    }
+    while (carry > 0) {
+      dec.push(carry % 10);
+      carry = Math.floor(carry / 10);
+    }
+  }
+  let out = "";
+  for (let j = dec.length - 1; j >= 0; j--) out += String(dec[j] as number);
+  return out;
+}
+
+function chkParseBvLit(tok: string): { width: number; bits: string } | null {
+  if (tok.startsWith("#x")) {
+    const hex = tok.slice(2);
+    if (hex.length === 0 || hex.length > 16) return null;
+    let bits = "";
+    for (let i = 0; i < hex.length; i++) {
+      const ch = hex.charCodeAt(i);
+      let nibble = -1;
+      if (ch >= 0x30 && ch <= 0x39) nibble = ch - 0x30;
+      else if (ch >= 0x61 && ch <= 0x66) nibble = 10 + (ch - 0x61);
+      else if (ch >= 0x41 && ch <= 0x46) nibble = 10 + (ch - 0x41);
+      if (nibble < 0) return null;
+      bits +=
+        ((nibble >> 3) & 1 ? "1" : "0") +
+        ((nibble >> 2) & 1 ? "1" : "0") +
+        ((nibble >> 1) & 1 ? "1" : "0") +
+        (nibble & 1 ? "1" : "0");
+    }
+    return { width: hex.length * 4, bits };
+  }
+  if (tok.startsWith("#b")) {
+    const b = tok.slice(2);
+    if (b.length === 0 || b.length > 64) return null;
+    for (let i = 0; i < b.length; i++) {
+      const c = b.charCodeAt(i);
+      if (c !== 0x30 && c !== 0x31) return null;
+    }
+    return { width: b.length, bits: b };
+  }
+  return null;
+}
+
+function chkFormatBvBits(bits: string): string {
+  if (bits.length % 4 === 0) {
+    let hex = "#x";
+    const HEX = "0123456789abcdef";
+    for (let i = 0; i < bits.length; i += 4) {
+      const v =
+        (bits.charCodeAt(i) === 0x31 ? 8 : 0) +
+        (bits.charCodeAt(i + 1) === 0x31 ? 4 : 0) +
+        (bits.charCodeAt(i + 2) === 0x31 ? 2 : 0) +
+        (bits.charCodeAt(i + 3) === 0x31 ? 1 : 0);
+      hex += HEX.charAt(v);
+    }
+    return hex;
+  }
+  return "#b" + bits;
+}
+
+function chkMatchPow2Mask(bits: string): number | null {
+  let firstOne = -1;
+  for (let i = 0; i < bits.length; i++) {
+    if (bits.charCodeAt(i) === 0x31) {
+      firstOne = i;
+      break;
+    }
+  }
+  if (firstOne < 0) return null;
+  for (let i = firstOne; i < bits.length; i++) {
+    if (bits.charCodeAt(i) !== 0x31) return null;
+  }
+  const k = bits.length - firstOne;
+  return k > 0 && k < bits.length ? k : null;
+}
+
+function chkSmallUnsigned(bits: string, maxVal: number): number | null {
+  let acc = 0;
+  for (let i = 0; i < bits.length; i++) {
+    acc = acc * 2 + (bits.charCodeAt(i) === 0x31 ? 1 : 0);
+    if (acc > maxVal) return null;
+  }
+  return acc;
+}
+
+function chkFlattenByteConcat(node: SExpr, sortEnv: Map<string, SortSig>, emptyLocals: Map<string, string>): SExpr[] | null {
+  if (isList(node) && node.items.length === 3 && isAtom(node.items[0], "concat")) {
+    const hi = chkFlattenByteConcat(node.items[1] as SExpr, sortEnv, emptyLocals);
+    const lo = chkFlattenByteConcat(node.items[2] as SExpr, sortEnv, emptyLocals);
+    if (hi === null || lo === null) return null;
+    const merged: SExpr[] = [];
+    for (let i = 0; i < lo.length; i++) merged.push(lo[i] as SExpr);
+    for (let i = 0; i < hi.length; i++) merged.push(hi[i] as SExpr);
+    return merged;
+  }
+  const s = inferSmtSort(node, sortEnv, emptyLocals);
+  return s === "(_ BitVec 8)" ? [node] : null;
+}
+
+function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: Set<string>): SExpr {
+  if (node.kind === "atom") return node;
+  const items = node.items;
+  if (items.length === 0) return node;
+  const head = items[0] as SExpr;
+
+  if (isAtom(head, "let") && items.length === 3 && isList(items[1])) {
+    const nextBound = new Set<string>(bound);
+    const bs: SExpr[] = [];
+    for (let i = 0; i < items[1].items.length; i++) {
+      const b = items[1].items[i] as SExpr;
+      if (isList(b) && b.items.length === 2 && b.items[0]?.kind === "atom") {
+        bs.push({ kind: "list", items: [b.items[0], chkNormalizeExpr(b.items[1] as SExpr, concatMap, bound)] });
+        nextBound.add(b.items[0].text);
+      } else {
+        bs.push(b);
+      }
+    }
+    return { kind: "list", items: [head, { kind: "list", items: bs }, chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound)] };
+  }
+  if ((isAtom(head, "forall") || isAtom(head, "exists")) && items.length === 3 && isList(items[1])) {
+    const nextBound = new Set<string>(bound);
+    for (let i = 0; i < items[1].items.length; i++) {
+      const v = items[1].items[i] as SExpr;
+      if (isList(v) && v.items.length === 2 && v.items[0]?.kind === "atom") nextBound.add(v.items[0].text);
+    }
+    return { kind: "list", items: [head, items[1], chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound)] };
+  }
+  if (
+    items.length === 2 &&
+    isList(head) &&
+    head.items.length === 4 &&
+    isAtom(head.items[0], "_") &&
+    isAtom(head.items[1], "extract") &&
+    head.items[2]?.kind === "atom" &&
+    head.items[3]?.kind === "atom" &&
+    items[1]?.kind === "atom" &&
+    !bound.has(items[1].text)
+  ) {
+    const bytes = concatMap.get(items[1].text);
+    if (bytes !== undefined && /^[0-9]+$/.test(head.items[2].text) && /^[0-9]+$/.test(head.items[3].text)) {
+      const hi = Number(head.items[2].text);
+      const lo = Number(head.items[3].text);
+      if (lo % 8 === 0 && hi === lo + 7) {
+        const idx = lo / 8;
+        if (idx >= 0 && idx < bytes.length) return chkNormalizeExpr(bytes[idx] as SExpr, concatMap, bound);
+      }
+    }
+  }
+  if (isAtom(head, "bvand") && items.length === 3 && items[1]?.kind === "atom" && items[2]?.kind === "atom") {
+    const l1 = chkParseBvLit(items[1].text);
+    const l2 = chkParseBvLit(items[2].text);
+    if (l1 !== null && l2 !== null && l1.width === l2.width) {
+      let res = "";
+      for (let i = 0; i < l1.width; i++) {
+        res += l1.bits.charCodeAt(i) === 0x31 && l2.bits.charCodeAt(i) === 0x31 ? "1" : "0";
+      }
+      return { kind: "atom", text: chkFormatBvBits(res) };
+    }
+  }
+  const outItems: SExpr[] = [];
+  for (let i = 0; i < items.length; i++) outItems.push(chkNormalizeExpr(items[i] as SExpr, concatMap, bound));
+  return { kind: "list", items: outItems };
+}
+
+function chkHasSymbol(node: SExpr, name: string): boolean {
+  if (node.kind === "atom") return node.text === name;
+  for (let i = 0; i < node.items.length; i++) {
+    if (chkHasSymbol(node.items[i] as SExpr, name)) return true;
+  }
+  return false;
+}
+
+/**
+ * Independently verifies that `simpBvSmt2` is a sound `unsat`-preserving simplification of
+ * `origBvSmt2` obtained solely by substituting aligned byte extracts `((_ extract 8i+7 8i) t_k)`
+ * using original `(= t_k (concat b_{n-1} ... b_0))` equalities, folding constant `(bvand c1 c2)`,
+ * and dropping dead `t_k` declarations/definitions.
+ */
+export function checkConcatExtractSimplification(origBvSmt2: string, simpBvSmt2: string): ConcatSimplifyCheckResult {
+  if (origBvSmt2 === simpBvSmt2) {
+    return { ok: true, eliminatedVars: 0, rewrittenAssertions: 0 };
+  }
+  const origParsed = parseSmtScript(origBvSmt2);
+  if (!origParsed.ok) return { ok: false, code: "simplify-parse-error", message: origParsed.message };
+  const simpParsed = parseSmtScript(simpBvSmt2);
+  if (!simpParsed.ok) return { ok: false, code: "simplify-parse-error", message: simpParsed.message };
+
+  const origDecls = new Map<string, string>();
+  const origSortEnv = new Map<string, SortSig>();
+  const origAsserts: SExpr[] = [];
+  let origCheckSat = 0;
+  for (let i = 0; i < origParsed.forms.length; i++) {
+    const f = origParsed.forms[i] as SExpr;
+    if (!isList(f) || f.items.length === 0 || f.items[0]?.kind !== "atom") {
+      return { ok: false, code: "simplify-bad-form", message: "malformed top-level form in original BV script" };
+    }
+    const cmd = f.items[0].text;
+    if (cmd === "declare-const" && f.items.length === 3 && f.items[1]?.kind === "atom") {
+      const nm = f.items[1].text;
+      const rs = sexprKey(f.items[2] as SExpr);
+      origDecls.set(nm, sexprKey(f));
+      origSortEnv.set(nm, { paramSorts: [], retSort: rs });
+    } else if (cmd === "declare-fun" && f.items.length === 4 && f.items[1]?.kind === "atom" && isList(f.items[2])) {
+      const nm = f.items[1].text;
+      const ps = f.items[2].items.map(sexprKey);
+      const rs = sexprKey(f.items[3] as SExpr);
+      origDecls.set(nm, sexprKey(f));
+      origSortEnv.set(nm, { paramSorts: ps, retSort: rs });
+    } else if (cmd === "assert" && f.items.length === 2) {
+      origAsserts.push(f.items[1] as SExpr);
+    } else if (cmd === "check-sat") {
+      origCheckSat += 1;
+    } else if (cmd !== "set-logic" && cmd !== "set-option") {
+      return { ok: false, code: "simplify-forbidden-command", message: `unsupported command '${cmd}' in original script` };
+    }
+  }
+  if (origCheckSat !== 1) return { ok: false, code: "simplify-bad-form", message: "original script must contain 1 check-sat" };
+
+  // Collect verified byte-concat definitions from original assertions
+  const emptyLocals = new Map<string, string>();
+  const concatMap = new Map<string, SExpr[]>();
+  for (let i = 0; i < origAsserts.length; i++) {
+    const a = origAsserts[i] as SExpr;
+    if (isList(a) && a.items.length === 3 && isAtom(a.items[0], "=") && a.items[1]?.kind === "atom") {
+      const nm = a.items[1].text;
+      const sig = origSortEnv.get(nm);
+      if (sig !== undefined && sig.paramSorts.length === 0 && !concatMap.has(nm)) {
+        const w = parseBvWidth(sig.retSort);
+        const bytes = w !== null ? chkFlattenByteConcat(a.items[2] as SExpr, origSortEnv, emptyLocals) : null;
+        if (bytes !== null && bytes.length >= 2 && bytes.length * 8 === w) {
+          let cyclic = false;
+          for (let b = 0; b < bytes.length; b++) {
+            if (chkHasSymbol(bytes[b] as SExpr, nm)) {
+              cyclic = true;
+              break;
+            }
+          }
+          if (!cyclic) concatMap.set(nm, bytes);
+        }
+      }
+    }
+  }
+
+  // Build set of sound normalized original assertion keys (both verbatim and normalized)
+  const emptyBound = new Set<string>();
+  const allowedAssertKeys = new Set<string>();
+  const normalizedChanged = new Set<string>();
+  for (let i = 0; i < origAsserts.length; i++) {
+    const a = origAsserts[i] as SExpr;
+    const rawKey = sexprKey(a);
+    allowedAssertKeys.add(rawKey);
+    const normKey = sexprKey(chkNormalizeExpr(a, concatMap, emptyBound));
+    allowedAssertKeys.add(normKey);
+    if (normKey !== rawKey) normalizedChanged.add(normKey);
+  }
+
+  // Validate simplified script: every declaration must exist verbatim in original; every assertion must be in allowedAssertKeys
+  const simpDecls = new Set<string>();
+  let simpCheckSat = 0;
+  let rewrittenAssertions = 0;
+  for (let i = 0; i < simpParsed.forms.length; i++) {
+    const f = simpParsed.forms[i] as SExpr;
+    if (!isList(f) || f.items.length === 0 || f.items[0]?.kind !== "atom") {
+      return { ok: false, code: "simplify-bad-form", message: "malformed top-level form in simplified BV script" };
+    }
+    const cmd = f.items[0].text;
+    if (cmd === "declare-const" || cmd === "declare-fun") {
+      if (f.items[1]?.kind !== "atom") return { ok: false, code: "simplify-bad-decl", message: "malformed declaration" };
+      const nm = f.items[1].text;
+      if (origDecls.get(nm) !== sexprKey(f)) {
+        return { ok: false, code: "simplify-decl-mismatch", message: `declaration '${nm}' does not match original` };
+      }
+      simpDecls.add(nm);
+    } else if (cmd === "assert" && f.items.length === 2) {
+      const aKey = sexprKey(f.items[1] as SExpr);
+      if (!allowedAssertKeys.has(aKey)) {
+        return { ok: false, code: "simplify-unchecked-assertion", message: `simplified assertion[${String(i)}] is not a verified rewrite of original` };
+      }
+      if (normalizedChanged.has(aKey)) rewrittenAssertions += 1;
+    } else if (cmd === "check-sat") {
+      simpCheckSat += 1;
+    } else if (cmd !== "set-logic" && cmd !== "set-option") {
+      return { ok: false, code: "simplify-forbidden-command", message: `unsupported command '${cmd}' in simplified script` };
+    }
+  }
+  if (simpCheckSat !== 1) return { ok: false, code: "simplify-bad-form", message: "simplified script must contain 1 check-sat" };
+
+  // Any declaration omitted in `simpBvSmt2` must not be referenced anywhere in `simpBvSmt2`.
+  // Dropping unused declarations and their assertions only weakens the conjunction, so
+  // `unsat(simpBvSmt2) ==> unsat(origBvSmt2)` holds unconditionally as long as no assertion
+  // was added or altered outside verified rewrites and every remaining symbol is declared.
+  let eliminatedVars = 0;
+  for (const nm of origDecls.keys()) {
+    if (!simpDecls.has(nm)) {
+      for (let i = 0; i < simpParsed.forms.length; i++) {
+        if (chkHasSymbol(simpParsed.forms[i] as SExpr, nm)) {
+          return { ok: false, code: "simplify-dangling-ref", message: `dropped declaration '${nm}' is still referenced` };
+        }
+      }
+      eliminatedVars += 1;
+    }
+  }
+
+  return { ok: true, eliminatedVars, rewrittenAssertions };
+}
+
+function mapBvSortToLiaKey(bvSortKey: string): string | null {
+  if (bvSortKey === "Bool") return "Bool";
+  const w = parseBvWidth(bvSortKey);
+  if (w !== null) return isSupportedLiaBvWidth(w) ? "Int" : null;
+  const arr = parseArraySort(bvSortKey);
+  if (arr !== null) {
+    const w1 = parseBvWidth(arr.idxSort);
+    const w2 = parseBvWidth(arr.elemSort);
+    if (w1 !== null && w2 !== null && isSupportedLiaBvWidth(w1) && isSupportedLiaBvWidth(w2)) {
+      return "(Array Int Int)";
+    }
+  }
+  return null;
+}
+
+function checkAllowedLiaHelper(form: SExpr, definedHelpers: Set<string>): { ok: true; name: string } | { ok: false; message: string } {
+  if (!isList(form) || form.items.length !== 5 || !isAtom(form.items[0], "define-fun")) {
+    return { ok: false, message: "malformed define-fun in QF_AUFLIA target" };
+  }
+  const nameExpr = form.items[1] as SExpr;
+  const paramsExpr = form.items[2] as SExpr;
+  const retExpr = form.items[3] as SExpr;
+  const bodyExpr = form.items[4] as SExpr;
+  if (nameExpr.kind !== "atom" || !isList(paramsExpr) || !isAtom(retExpr, "Int")) {
+    return { ok: false, message: "define-fun in QF_AUFLIA target must return Int" };
+  }
+  const name = nameExpr.text;
+  if (!RESERVED_LIA_HELPERS.has(name)) {
+    return { ok: false, message: `unexpected define-fun '${name}' in QF_AUFLIA target` };
+  }
+
+  for (const w of [8, 32, 64]) {
+    const mName = LIA_MOD_NAME[w] as string;
+    const mDec = LIA_MOD_DEC[w] as string;
+    if (name === mName) {
+      if (paramsExpr.items.length === 0 && isAtom(bodyExpr, mDec)) return { ok: true, name };
+      return { ok: false, message: `invalid modulus helper '${name}': expected constant ${mDec}` };
+    }
+    const addName = LIA_UADD_NAME[w] as string;
+    const subName = LIA_USUB_NAME[w] as string;
+    if (name === addName || name === subName) {
+      if (paramsExpr.items.length !== 2) return { ok: false, message: `helper '${name}' must take 2 Int parameters` };
+      const p0 = paramsExpr.items[0] as SExpr;
+      const p1 = paramsExpr.items[1] as SExpr;
+      if (
+        !isList(p0) ||
+        p0.items.length !== 2 ||
+        p0.items[0]?.kind !== "atom" ||
+        !isAtom(p0.items[1] as SExpr, "Int") ||
+        !isList(p1) ||
+        p1.items.length !== 2 ||
+        p1.items[0]?.kind !== "atom" ||
+        !isAtom(p1.items[1] as SExpr, "Int")
+      ) {
+        return { ok: false, message: `helper '${name}' parameters must both have sort Int` };
+      }
+      const a = p0.items[0].text;
+      const b = p1.items[0].text;
+      if (a === b) return { ok: false, message: `helper '${name}' has duplicate parameter '${a}'` };
+      const modTokens: string[] = [mDec];
+      if (definedHelpers.has(mName)) modTokens.push(mName);
+      const bodyKey = sexprKey(bodyExpr);
+      for (let k = 0; k < modTokens.length; k++) {
+        const mt = modTokens[k] as string;
+        const expected =
+          name === addName
+            ? `(ite (< (+ ${a} ${b}) ${mt}) (+ ${a} ${b}) (- (+ ${a} ${b}) ${mt}))`
+            : `(ite (>= ${a} ${b}) (- ${a} ${b}) (+ (- ${a} ${b}) ${mt}))`;
+        if (bodyKey === expected) return { ok: true, name };
+      }
+      return { ok: false, message: `helper '${name}' body does not match exact mod-2^${String(w)} arithmetic` };
+    }
+  }
+  return { ok: false, message: `unsupported define-fun '${name}'` };
+}
+
+type BvTranslateTermResult =
+  | { ok: true; bvSort: string; liaExpr: SExpr }
+  | { ok: false; code: string; message: string };
+
+function translateBvExprToLiaForCheck(
+  expr: SExpr,
+  bvSortEnv: Map<string, SortSig>,
+  localSorts: Map<string, string>,
+  definedHelpers: Set<string>,
+  validBvTermsByLiaKey: Map<string, number>,
+): BvTranslateTermResult {
+  const recordTerm = (bvSort: string, liaExpr: SExpr): BvTranslateTermResult => {
+    const w = parseBvWidth(bvSort);
+    if (w !== null && isSupportedLiaBvWidth(w)) {
+      const k = sexprKey(liaExpr);
+      const prev = validBvTermsByLiaKey.get(k);
+      if (prev === undefined || w < prev) validBvTermsByLiaKey.set(k, w);
+    }
+    return { ok: true, bvSort, liaExpr };
+  };
+
+  if (expr.kind === "atom") {
+    const t = expr.text;
+    if (t === "true" || t === "false") return { ok: true, bvSort: "Bool", liaExpr: { kind: "atom", text: t } };
+    const lit = chkParseBvLit(t);
+    if (lit !== null) {
+      if (!isSupportedLiaBvWidth(lit.width)) {
+        return { ok: false, code: "translation-unsupported-width", message: `unsupported literal width ${String(lit.width)}` };
+      }
+      const dec = chkBitsToDec(lit.bits);
+      if (dec === null) return { ok: false, code: "translation-invalid-literal", message: `invalid literal '${t}'` };
+      return recordTerm(`(_ BitVec ${String(lit.width)})`, { kind: "atom", text: dec });
+    }
+    const loc = localSorts.get(t);
+    if (loc !== undefined) return recordTerm(loc, { kind: "atom", text: t });
+    const sig = bvSortEnv.get(t);
+    if (sig !== undefined && sig.paramSorts.length === 0) return recordTerm(sig.retSort, { kind: "atom", text: t });
+    return { ok: false, code: "translation-unknown-symbol", message: `unknown symbol '${t}' in BV source` };
+  }
+
+  const items = expr.items;
+  if (items.length === 0) return { ok: false, code: "translation-empty-list", message: "empty list in BV source" };
+  const head = items[0] as SExpr;
+
+  if (isList(head) && head.items.length >= 3 && isAtom(head.items[0], "_")) {
+    if (isAtom(head.items[1], "zero_extend") && head.items.length === 3 && items.length === 2) {
+      const kAtom = head.items[2] as SExpr;
+      if (kAtom.kind !== "atom" || !/^[0-9]+$/.test(kAtom.text)) {
+        return { ok: false, code: "translation-invalid-op", message: "invalid zero_extend width" };
+      }
+      const k = Number(kAtom.text);
+      const arg = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!arg.ok) return arg;
+      const w = parseBvWidth(arg.bvSort);
+      if (w === null || !isSupportedLiaBvWidth(w) || !isSupportedLiaBvWidth(w + k)) {
+        return { ok: false, code: "translation-unsupported-width", message: `unsupported zero_extend width ${String(w)}+${String(k)}` };
+      }
+      return recordTerm(`(_ BitVec ${String(w + k)})`, arg.liaExpr);
+    }
+    if (isAtom(head.items[1], "extract") && head.items.length === 4 && items.length === 2) {
+      const hiAtom = head.items[2] as SExpr;
+      const loAtom = head.items[3] as SExpr;
+      if (hiAtom.kind !== "atom" || loAtom.kind !== "atom" || !/^[0-9]+$/.test(hiAtom.text) || loAtom.text !== "0") {
+        return { ok: false, code: "translation-unsupported-op", message: "only low-bit ((_ extract hi 0) x) is supported" };
+      }
+      const hi = Number(hiAtom.text);
+      const outW = hi + 1;
+      const arg = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!arg.ok) return arg;
+      const inW = parseBvWidth(arg.bvSort);
+      if (inW === null || !isSupportedLiaBvWidth(inW) || !isSupportedLiaBvWidth(outW) || hi >= inW) {
+        return { ok: false, code: "translation-unsupported-width", message: `unsupported extract(${String(hi)}, 0) from bv${String(inW)}` };
+      }
+      if (outW === inW) return recordTerm(`(_ BitVec ${String(outW)})`, arg.liaExpr);
+      return recordTerm(`(_ BitVec ${String(outW)})`, {
+        kind: "list",
+        items: [{ kind: "atom", text: "mod" }, arg.liaExpr, { kind: "atom", text: chkPow2Dec(outW) }],
+      });
+    }
+    return { ok: false, code: "translation-unsupported-op", message: `unsupported indexed operator '${sexprKey(head)}'` };
+  }
+
+  if (head.kind !== "atom") return { ok: false, code: "translation-unsupported-op", message: "non-atomic head" };
+  const op = head.text;
+  if (op === "forall" || op === "exists") {
+    return { ok: false, code: "translation-quantifier-forbidden", message: "quantifiers are forbidden" };
+  }
+
+  if (op === "let" && items.length === 3 && isList(items[1])) {
+    const nextLoc = new Map<string, string>(localSorts);
+    const outBindings: SExpr[] = [];
+    for (let i = 0; i < items[1].items.length; i++) {
+      const b = items[1].items[i] as SExpr;
+      if (!isList(b) || b.items.length !== 2 || b.items[0]?.kind !== "atom") {
+        return { ok: false, code: "translation-malformed-let", message: "malformed let binding" };
+      }
+      const vName = b.items[0].text;
+      if (RESERVED_LIA_HELPERS.has(vName)) {
+        return { ok: false, code: "translation-reserved-symbol", message: `let var '${vName}' shadows helper` };
+      }
+      const val = translateBvExprToLiaForCheck(b.items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!val.ok) return val;
+      nextLoc.set(vName, val.bvSort);
+      outBindings.push({ kind: "list", items: [{ kind: "atom", text: vName }, val.liaExpr] });
+    }
+    const body = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, nextLoc, definedHelpers, validBvTermsByLiaKey);
+    if (!body.ok) return body;
+    return recordTerm(body.bvSort, { kind: "list", items: [{ kind: "atom", text: "let" }, { kind: "list", items: outBindings }, body.liaExpr] });
+  }
+
+  if (op === "not" && items.length === 2) {
+    const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!a.ok) return a;
+    if (a.bvSort !== "Bool") return { ok: false, code: "translation-sort-mismatch", message: "not requires Bool" };
+    return { ok: true, bvSort: "Bool", liaExpr: { kind: "list", items: [{ kind: "atom", text: "not" }, a.liaExpr] } };
+  }
+  if ((op === "and" || op === "or" || op === "=>" || op === "xor") && items.length >= 2) {
+    const outItems: SExpr[] = [{ kind: "atom", text: op }];
+    for (let i = 1; i < items.length; i++) {
+      const a = translateBvExprToLiaForCheck(items[i] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== "Bool") return { ok: false, code: "translation-sort-mismatch", message: `${op} requires Bool` };
+      outItems.push(a.liaExpr);
+    }
+    return { ok: true, bvSort: "Bool", liaExpr: { kind: "list", items: outItems } };
+  }
+  if ((op === "=" || op === "distinct") && items.length >= 3) {
+    const first = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!first.ok) return first;
+    const outItems: SExpr[] = [{ kind: "atom", text: op }, first.liaExpr];
+    for (let i = 2; i < items.length; i++) {
+      const a = translateBvExprToLiaForCheck(items[i] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== first.bvSort) return { ok: false, code: "translation-sort-mismatch", message: `${op} sort mismatch` };
+      outItems.push(a.liaExpr);
+    }
+    return { ok: true, bvSort: "Bool", liaExpr: { kind: "list", items: outItems } };
+  }
+  if (op === "ite" && items.length === 4) {
+    const c = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!c.ok) return c;
+    if (c.bvSort !== "Bool") return { ok: false, code: "translation-sort-mismatch", message: "ite cond must be Bool" };
+    const t = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!t.ok) return t;
+    const e = translateBvExprToLiaForCheck(items[3] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!e.ok) return e;
+    if (t.bvSort !== e.bvSort) return { ok: false, code: "translation-sort-mismatch", message: "ite branch sort mismatch" };
+    return recordTerm(t.bvSort, { kind: "list", items: [{ kind: "atom", text: "ite" }, c.liaExpr, t.liaExpr, e.liaExpr] });
+  }
+  if ((op === "bvadd" || op === "bvsub") && items.length >= 3) {
+    const first = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!first.ok) return first;
+    const w = parseBvWidth(first.bvSort);
+    if (w === null || !isSupportedLiaBvWidth(w)) return { ok: false, code: "translation-unsupported-width", message: `unsupported ${op} width` };
+    const helper = op === "bvadd" ? (LIA_UADD_NAME[w] as string) : (LIA_USUB_NAME[w] as string);
+    if (!definedHelpers.has(helper)) return { ok: false, code: "translation-missing-helper", message: `missing helper '${helper}'` };
+    let acc: SExpr = first.liaExpr;
+    for (let i = 2; i < items.length; i++) {
+      const a = translateBvExprToLiaForCheck(items[i] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== first.bvSort) return { ok: false, code: "translation-sort-mismatch", message: `${op} sort mismatch` };
+      acc = { kind: "list", items: [{ kind: "atom", text: helper }, acc, a.liaExpr] };
+    }
+    return recordTerm(first.bvSort, acc);
+  }
+  if ((op === "bvult" || op === "bvule" || op === "bvugt" || op === "bvuge") && items.length === 3) {
+    const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!a.ok) return a;
+    const b = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!b.ok) return b;
+    const w = parseBvWidth(a.bvSort);
+    if (w === null || !isSupportedLiaBvWidth(w) || a.bvSort !== b.bvSort) {
+      return { ok: false, code: "translation-sort-mismatch", message: `${op} sort mismatch` };
+    }
+    const cmpOp = op === "bvult" ? "<" : op === "bvule" ? "<=" : op === "bvugt" ? ">" : ">=";
+    return { ok: true, bvSort: "Bool", liaExpr: { kind: "list", items: [{ kind: "atom", text: cmpOp }, a.liaExpr, b.liaExpr] } };
+  }
+  if (op === "bvand" && items.length === 3) {
+    const n1 = items[1] as SExpr;
+    const n2 = items[2] as SExpr;
+    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
+    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
+      const k = chkMatchPow2Mask(l2.bits);
+      if (k !== null) {
+        const a = translateBvExprToLiaForCheck(n1, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+        if (!a.ok) return a;
+        if (a.bvSort !== `(_ BitVec ${String(l2.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
+        return recordTerm(a.bvSort, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: chkPow2Dec(k) }] });
+      }
+    }
+    if (l1 !== null && isSupportedLiaBvWidth(l1.width)) {
+      const k = chkMatchPow2Mask(l1.bits);
+      if (k !== null) {
+        const a = translateBvExprToLiaForCheck(n2, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+        if (!a.ok) return a;
+        if (a.bvSort !== `(_ BitVec ${String(l1.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
+        return recordTerm(a.bvSort, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: chkPow2Dec(k) }] });
+      }
+    }
+    return { ok: false, code: "translation-unsupported-op", message: "bvand only supported for constant power-of-2 masks (2^k - 1)" };
+  }
+  if (op === "bvor" && items.length === 3) {
+    const n1 = items[1] as SExpr;
+    const n2 = items[2] as SExpr;
+    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
+    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    const pick =
+      l2 !== null && isSupportedLiaBvWidth(l2.width) && chkSmallUnsigned(l2.bits, 1) === 1
+        ? { node: n1, w: l2.width }
+        : l1 !== null && isSupportedLiaBvWidth(l1.width) && chkSmallUnsigned(l1.bits, 1) === 1
+          ? { node: n2, w: l1.width }
+          : null;
+    if (pick !== null) {
+      const a = translateBvExprToLiaForCheck(pick.node, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== `(_ BitVec ${String(pick.w)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvor sort mismatch" };
+      return recordTerm(a.bvSort, {
+        kind: "list",
+        items: [
+          { kind: "atom", text: "ite" },
+          { kind: "list", items: [{ kind: "atom", text: "=" }, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: "2" }] }, { kind: "atom", text: "0" }] },
+          { kind: "list", items: [{ kind: "atom", text: "+" }, a.liaExpr, { kind: "atom", text: "1" }] },
+          a.liaExpr,
+        ],
+      });
+    }
+    return { ok: false, code: "translation-unsupported-op", message: "bvor only supported for constant 1" };
+  }
+  if (op === "bvshl" && items.length === 3 && items[2]?.kind === "atom") {
+    const l2 = chkParseBvLit(items[2].text);
+    if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
+      const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== `(_ BitVec ${String(l2.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvshl sort mismatch" };
+      const sh = chkSmallUnsigned(l2.bits, l2.width);
+      if (sh === null || sh >= l2.width) return recordTerm(a.bvSort, { kind: "atom", text: "0" });
+      if (sh === 0) return a;
+      const mName = LIA_MOD_NAME[l2.width] as string;
+      if (!definedHelpers.has(mName)) return { ok: false, code: "translation-missing-helper", message: `missing helper '${mName}'` };
+      return recordTerm(a.bvSort, {
+        kind: "list",
+        items: [
+          { kind: "atom", text: "mod" },
+          { kind: "list", items: [{ kind: "atom", text: "*" }, { kind: "atom", text: chkPow2Dec(sh) }, a.liaExpr] },
+          { kind: "atom", text: mName },
+        ],
+      });
+    }
+    return { ok: false, code: "translation-unsupported-op", message: "bvshl requires constant shift amount" };
+  }
+  if (op === "bvmul" && items.length === 3) {
+    const n1 = items[1] as SExpr;
+    const n2 = items[2] as SExpr;
+    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
+    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    const pick =
+      l2 !== null && isSupportedLiaBvWidth(l2.width)
+        ? { node: n1, lit: l2 }
+        : l1 !== null && isSupportedLiaBvWidth(l1.width)
+          ? { node: n2, lit: l1 }
+          : null;
+    if (pick !== null) {
+      const dec = chkBitsToDec(pick.lit.bits);
+      const a = translateBvExprToLiaForCheck(pick.node, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (dec === null || a.bvSort !== `(_ BitVec ${String(pick.lit.width)})`) {
+        return { ok: false, code: "translation-sort-mismatch", message: "bvmul sort mismatch" };
+      }
+      const mName = LIA_MOD_NAME[pick.lit.width] as string;
+      if (!definedHelpers.has(mName)) return { ok: false, code: "translation-missing-helper", message: `missing helper '${mName}'` };
+      return recordTerm(a.bvSort, {
+        kind: "list",
+        items: [
+          { kind: "atom", text: "mod" },
+          { kind: "list", items: [{ kind: "atom", text: "*" }, { kind: "atom", text: dec }, a.liaExpr] },
+          { kind: "atom", text: mName },
+        ],
+      });
+    }
+    return { ok: false, code: "translation-unsupported-op", message: "bvmul requires constant multiplier" };
+  }
+  if (op === "concat" && items.length === 3) {
+    const hi = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!hi.ok) return hi;
+    const lo = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!lo.ok) return lo;
+    const wHi = parseBvWidth(hi.bvSort);
+    const wLo = parseBvWidth(lo.bvSort);
+    if (wHi === null || wLo === null || wHi + wLo > 64) {
+      return { ok: false, code: "translation-unsupported-width", message: `unsupported concat width ${String(wHi)}+${String(wLo)}` };
+    }
+    return recordTerm(`(_ BitVec ${String(wHi + wLo)})`, {
+      kind: "list",
+      items: [
+        { kind: "atom", text: "+" },
+        { kind: "list", items: [{ kind: "atom", text: "*" }, { kind: "atom", text: chkPow2Dec(wLo) }, hi.liaExpr] },
+        lo.liaExpr,
+      ],
+    });
+  }
+  if (op === "select" && items.length === 3) {
+    const arr = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!arr.ok) return arr;
+    const idx = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!idx.ok) return idx;
+    const parsedArr = parseArraySort(arr.bvSort);
+    if (parsedArr === null || idx.bvSort !== parsedArr.idxSort) {
+      return { ok: false, code: "translation-sort-mismatch", message: "select sort mismatch" };
+    }
+    return recordTerm(parsedArr.elemSort, { kind: "list", items: [{ kind: "atom", text: "select" }, arr.liaExpr, idx.liaExpr] });
+  }
+  if (op === "store" && items.length === 4) {
+    const arr = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!arr.ok) return arr;
+    const idx = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!idx.ok) return idx;
+    const val = translateBvExprToLiaForCheck(items[3] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    if (!val.ok) return val;
+    const parsedArr = parseArraySort(arr.bvSort);
+    if (parsedArr === null || idx.bvSort !== parsedArr.idxSort || val.bvSort !== parsedArr.elemSort) {
+      return { ok: false, code: "translation-sort-mismatch", message: "store sort mismatch" };
+    }
+    return { ok: true, bvSort: arr.bvSort, liaExpr: { kind: "list", items: [{ kind: "atom", text: "store" }, arr.liaExpr, idx.liaExpr, val.liaExpr] } };
+  }
+
+  const sig = bvSortEnv.get(op);
+  if (sig !== undefined && sig.paramSorts.length === items.length - 1) {
+    const outItems: SExpr[] = [{ kind: "atom", text: op }];
+    for (let i = 0; i < sig.paramSorts.length; i++) {
+      const arg = translateBvExprToLiaForCheck(items[i + 1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!arg.ok) return arg;
+      if (arg.bvSort !== sig.paramSorts[i]) return { ok: false, code: "translation-sort-mismatch", message: `UF '${op}' arg sort mismatch` };
+      outItems.push(arg.liaExpr);
+    }
+    return recordTerm(sig.retSort, { kind: "list", items: outItems });
+  }
+  return { ok: false, code: "translation-unsupported-op", message: `unsupported BV operator '${op}'` };
+}
+
+function isValidSingleBvRangeBound(
+  expr: SExpr,
+  validBvTermsByLiaKey: Map<string, number>,
+  definedHelpers: Set<string>,
+): boolean {
+  if (!isList(expr) || expr.items.length !== 3 || expr.items[0]?.kind !== "atom") return false;
+  const op = expr.items[0].text;
+  const lhs = expr.items[1] as SExpr;
+  const rhs = expr.items[2] as SExpr;
+  if (op === "<=" && isAtom(lhs, "0")) return validBvTermsByLiaKey.has(sexprKey(rhs));
+  if (op === ">=" && isAtom(rhs, "0")) return validBvTermsByLiaKey.has(sexprKey(lhs));
+  if (op === "<" && rhs.kind === "atom") {
+    const minW = validBvTermsByLiaKey.get(sexprKey(lhs));
+    if (minW === undefined) return false;
+    for (const w of [8, 32, 64]) {
+      if (w < minW) continue;
+      const modDec = LIA_MOD_DEC[w] as string;
+      const modName = LIA_MOD_NAME[w] as string;
+      if (rhs.text === modDec || (definedHelpers.has(modName) && rhs.text === modName)) return true;
+    }
+    return false;
+  }
+  if (op === "<=" && rhs.kind === "atom") {
+    const minW = validBvTermsByLiaKey.get(sexprKey(lhs));
+    if (minW === undefined) return false;
+    for (const w of [8, 32, 64]) {
+      if (w < minW) continue;
+      if (rhs.text === (LIA_MAX_DEC[w] as string)) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function isValidBvRangeAssertion(
+  expr: SExpr,
+  validBvTermsByLiaKey: Map<string, number>,
+  definedHelpers: Set<string>,
+): boolean {
+  if (isValidSingleBvRangeBound(expr, validBvTermsByLiaKey, definedHelpers)) return true;
+  if (isList(expr) && expr.items.length >= 2 && isAtom(expr.items[0], "and")) {
+    for (let i = 1; i < expr.items.length; i++) {
+      if (!isValidSingleBvRangeBound(expr.items[i] as SExpr, validBvTermsByLiaKey, definedHelpers)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Standalone Gate 0 verifier for `QF_AUFBV -> QF_AUFLIA` theory translation.
+ * Verifies `M |= bvSmt2 ==> M' |= liaSmt2`, so `unsat(liaSmt2)` implies `unsat(bvSmt2)`.
+ */
+export function checkBvToAufliaTranslation(bvSmt2: string, liaSmt2: string): TheoryTranslationCheckResult {
+  const bvParsed = parseSmtScript(bvSmt2);
+  if (!bvParsed.ok) return { ok: false, code: "translation-parse-error", message: bvParsed.message };
+  const liaParsed = parseSmtScript(liaSmt2);
+  if (!liaParsed.ok) return { ok: false, code: "translation-parse-error", message: liaParsed.message };
+
+  let bvLogic: string | null = null;
+  let bvCheckSat = 0;
+  const bvDecls = new Map<string, SortSig>();
+  const bvAsserts: SExpr[] = [];
+  for (let i = 0; i < bvParsed.forms.length; i++) {
+    const form = bvParsed.forms[i] as SExpr;
+    if (!isList(form) || form.items.length === 0 || form.items[0]?.kind !== "atom") {
+      return { ok: false, code: "translation-bad-form", message: "malformed top-level form in BV source" };
+    }
+    const cmd = form.items[0].text;
+    if (cmd === "set-logic") {
+      if (form.items.length !== 2 || form.items[1]?.kind !== "atom" || bvLogic !== null) {
+        return { ok: false, code: "translation-bad-logic", message: "invalid set-logic in BV source" };
+      }
+      bvLogic = form.items[1].text;
+      if (bvLogic !== "QF_AUFBV" && bvLogic !== "QF_ABV" && bvLogic !== "QF_UFBV" && bvLogic !== "QF_BV") {
+        return { ok: false, code: "translation-unsupported-logic", message: `unsupported BV source logic '${bvLogic}'` };
+      }
+    } else if (cmd === "set-option") {
+      if (form.items.length !== 3 || form.items[1]?.kind !== "atom" || form.items[1].text !== ":produce-models") {
+        return { ok: false, code: "translation-forbidden-command", message: "unsupported set-option in BV source" };
+      }
+    } else if (cmd === "declare-const") {
+      if (form.items.length !== 3 || form.items[1]?.kind !== "atom") {
+        return { ok: false, code: "translation-bad-decl", message: "malformed declare-const in BV source" };
+      }
+      const name = form.items[1].text;
+      if (RESERVED_LIA_HELPERS.has(name)) return { ok: false, code: "translation-reserved-symbol", message: `reserved symbol '${name}'` };
+      if (bvDecls.has(name)) return { ok: false, code: "translation-duplicate-decl", message: `duplicate decl '${name}'` };
+      const retSort = sexprKey(form.items[2] as SExpr);
+      if (mapBvSortToLiaKey(retSort) === null) return { ok: false, code: "translation-unsupported-sort", message: `unsupported sort '${retSort}'` };
+      bvDecls.set(name, { paramSorts: [], retSort });
+    } else if (cmd === "declare-fun") {
+      if (form.items.length !== 4 || form.items[1]?.kind !== "atom" || !isList(form.items[2])) {
+        return { ok: false, code: "translation-bad-decl", message: "malformed declare-fun in BV source" };
+      }
+      const name = form.items[1].text;
+      if (RESERVED_LIA_HELPERS.has(name)) return { ok: false, code: "translation-reserved-symbol", message: `reserved symbol '${name}'` };
+      if (bvDecls.has(name)) return { ok: false, code: "translation-duplicate-decl", message: `duplicate decl '${name}'` };
+      const paramSorts: string[] = [];
+      for (let p = 0; p < form.items[2].items.length; p++) {
+        const ps = sexprKey(form.items[2].items[p] as SExpr);
+        if (mapBvSortToLiaKey(ps) === null) return { ok: false, code: "translation-unsupported-sort", message: `unsupported param sort '${ps}'` };
+        paramSorts.push(ps);
+      }
+      const retSort = sexprKey(form.items[3] as SExpr);
+      if (mapBvSortToLiaKey(retSort) === null) return { ok: false, code: "translation-unsupported-sort", message: `unsupported return sort '${retSort}'` };
+      bvDecls.set(name, { paramSorts, retSort });
+    } else if (cmd === "assert" && form.items.length === 2) {
+      bvAsserts.push(form.items[1] as SExpr);
+    } else if (cmd === "check-sat" && form.items.length === 1) {
+      bvCheckSat += 1;
+    } else {
+      return { ok: false, code: "translation-forbidden-command", message: `unsupported command '${cmd}' in BV source` };
+    }
+  }
+  if (bvCheckSat !== 1) return { ok: false, code: "translation-bad-form", message: "BV source must have 1 check-sat" };
+
+  let liaLogic: string | null = null;
+  let liaCheckSat = 0;
+  const definedHelpers = new Set<string>();
+  const liaDecls = new Map<string, string>();
+  const liaAsserts: SExpr[] = [];
+  for (let i = 0; i < liaParsed.forms.length; i++) {
+    const form = liaParsed.forms[i] as SExpr;
+    if (!isList(form) || form.items.length === 0 || form.items[0]?.kind !== "atom") {
+      return { ok: false, code: "translation-bad-form", message: "malformed top-level form in LIA target" };
+    }
+    const cmd = form.items[0].text;
+    if (cmd === "set-logic") {
+      if (form.items.length !== 2 || form.items[1]?.kind !== "atom" || liaLogic !== null) {
+        return { ok: false, code: "translation-bad-logic", message: "invalid set-logic in LIA target" };
+      }
+      liaLogic = form.items[1].text;
+      if (liaLogic !== "QF_AUFLIA" && liaLogic !== "QF_ALIA" && liaLogic !== "QF_UFLIA" && liaLogic !== "QF_LIA") {
+        return { ok: false, code: "translation-unsupported-logic", message: `unsupported LIA target logic '${liaLogic}'` };
+      }
+    } else if (cmd === "set-option") {
+      if (form.items.length !== 3 || form.items[1]?.kind !== "atom" || form.items[1].text !== ":produce-models") {
+        return { ok: false, code: "translation-forbidden-command", message: "unsupported set-option in LIA target" };
+      }
+    } else if (cmd === "define-fun") {
+      const hRes = checkAllowedLiaHelper(form, definedHelpers);
+      if (!hRes.ok) return { ok: false, code: "translation-helper-mismatch", message: hRes.message };
+      if (definedHelpers.has(hRes.name)) return { ok: false, code: "translation-duplicate-decl", message: `duplicate helper '${hRes.name}'` };
+      definedHelpers.add(hRes.name);
+    } else if (cmd === "declare-const" && form.items.length === 3 && form.items[1]?.kind === "atom") {
+      const name = form.items[1].text;
+      if (liaDecls.has(name) || definedHelpers.has(name)) return { ok: false, code: "translation-duplicate-decl", message: `duplicate decl '${name}'` };
+      liaDecls.set(name, "() -> " + sexprKey(form.items[2] as SExpr));
+    } else if (cmd === "declare-fun" && form.items.length === 4 && form.items[1]?.kind === "atom" && isList(form.items[2])) {
+      const name = form.items[1].text;
+      if (liaDecls.has(name) || definedHelpers.has(name)) return { ok: false, code: "translation-duplicate-decl", message: `duplicate decl '${name}'` };
+      const pKeys = form.items[2].items.map(sexprKey);
+      liaDecls.set(name, "(" + pKeys.join(" ") + ") -> " + sexprKey(form.items[3] as SExpr));
+    } else if (cmd === "assert" && form.items.length === 2) {
+      liaAsserts.push(form.items[1] as SExpr);
+    } else if (cmd === "check-sat" && form.items.length === 1) {
+      liaCheckSat += 1;
+    } else {
+      return { ok: false, code: "translation-forbidden-command", message: `unsupported command '${cmd}' in LIA target` };
+    }
+  }
+  if (liaCheckSat !== 1) return { ok: false, code: "translation-bad-form", message: "LIA target must have 1 check-sat" };
+
+  const validBvTermsByLiaKey = new Map<string, number>();
+  for (const [name, sig] of bvDecls) {
+    const mappedParams = sig.paramSorts.map((ps) => mapBvSortToLiaKey(ps) as string);
+    const mappedRet = mapBvSortToLiaKey(sig.retSort) as string;
+    const expectedSig = "(" + mappedParams.join(" ") + ") -> " + mappedRet;
+    if (liaDecls.get(name) !== expectedSig) {
+      return { ok: false, code: "translation-decl-mismatch", message: `declaration mismatch for '${name}'` };
+    }
+    if (sig.paramSorts.length === 0) {
+      const w = parseBvWidth(sig.retSort);
+      if (w !== null && isSupportedLiaBvWidth(w)) validBvTermsByLiaKey.set(name, w);
+    }
+  }
+  for (const name of liaDecls.keys()) {
+    if (!bvDecls.has(name)) return { ok: false, code: "translation-extra-decl", message: `extra LIA decl '${name}'` };
+  }
+
+  const expectedAssertKeys = new Set<string>();
+  const emptyLocals = new Map<string, string>();
+  for (let i = 0; i < bvAsserts.length; i++) {
+    const tr = translateBvExprToLiaForCheck(bvAsserts[i] as SExpr, bvDecls, emptyLocals, definedHelpers, validBvTermsByLiaKey);
+    if (!tr.ok) return tr;
+    if (tr.bvSort !== "Bool") return { ok: false, code: "translation-sort-mismatch", message: `assert[${String(i)}] not Bool` };
+    expectedAssertKeys.add(sexprKey(tr.liaExpr));
+  }
+
+  let translatedAssertions = 0;
+  let rangeAssertions = 0;
+  for (let i = 0; i < liaAsserts.length; i++) {
+    const a = liaAsserts[i] as SExpr;
+    if (expectedAssertKeys.has(sexprKey(a))) {
+      translatedAssertions += 1;
+      continue;
+    }
+    if (isValidBvRangeAssertion(a, validBvTermsByLiaKey, definedHelpers)) {
+      rangeAssertions += 1;
+      continue;
+    }
+    return { ok: false, code: "translation-unchecked-assertion", message: `unchecked LIA assert[${String(i)}]` };
+  }
+  if (bvAsserts.length > 0 && translatedAssertions === 0) {
+    return { ok: false, code: "translation-empty-target", message: "LIA target omits all source assertions" };
+  }
+
+  return {
+    ok: true,
+    sourceAssertions: bvAsserts.length,
+    translatedAssertions,
+    rangeAssertions,
+    helpersVerified: definedHelpers.size,
+  };
+}
