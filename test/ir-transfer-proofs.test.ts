@@ -1,7 +1,7 @@
 /**
  * Step 6 solver proofs for the IR verifier's abstract transfer, refinement, join, and widen functions.
  *
- * - Always validates all 33 `QF_BV`/`QF_NIA` SMT-LIB2 verification conditions structurally.
+ * - Always validates all 34 `QF_BV`/`QF_NIA` SMT-LIB2 verification conditions structurally.
  * - Executes every VC against `z3` whenever `z3` is available on PATH or `ZERO_REQUIRE_Z3=1`
  *   is set (failing closed if `ZERO_REQUIRE_Z3=1` and `z3` is missing).
  */
