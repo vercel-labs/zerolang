@@ -1,28 +1,36 @@
 /**
- * External SMT-LIB2 solver runner (`z3` and `bitwuzla`) and Gate 0 evidence recorder
- * for `--experimental=prove`.
+ * External SMT-LIB2 solver runner (`z3` and `bitwuzla`), side-by-side portfolio
+ * racer (first decisive answer wins), two-solver crosscheck (`--crosscheck-solver`),
+ * and Gate 0 evidence recorder for `--experimental=prove`.
  *
  * Security & soundness invariants:
- * - Only fixed solver names ("z3" or "bitwuzla") are ever spawned via `spawnSync`
- *   with an explicit argv array (never a shell, never an untrusted binary path).
+ * - Only fixed solver names ("z3" or "bitwuzla") are ever spawned with an explicit
+ *   argv array (never a shell, never an untrusted binary path).
  * - Per-VC cumulative wall deadlines are clamped to [100, 60000] ms and shared across
- *   all reduced parts, fallbacks, and retries of that original VC (no per-part reset).
- * - Exact millisecond timeouts (`-t:<ms>` for z3, `--time-limit=<ms>` for bitwuzla)
- *   are passed without second-level rounding, with a tight 250 ms OS kill grace.
+ *   all reduced parts, side-by-side races, crosschecks, and fallbacks of that original VC.
+ * - Exact millisecond timeouts (`-t:<ms>` for z3, `--lang smt2 --time-limit <ms>` for
+ *   bitwuzla) are passed without second-level rounding, with a tight 250 ms OS kill grace.
  * - Every reduced/split query set must pass the standalone `checkVcReduction` check
  *   before any part is dispatched or trusted; rejected reductions fall back directly
  *   to the original VC within the same cumulative deadline.
- * - Every dispatched query (main routine, reduced parts, fallbacks, callees, and
- *   callee entailment VCs) records its exact SHA-256 digest, role, status, and ms.
+ * - In portfolio mode, `z3` and `bitwuzla` launch side by side on every bitwuzla-eligible
+ *   query; the first decisive `sat` or `unsat` answer wins and immediately kills the
+ *   slower process. Quantified or integer queries route directly to `z3`.
+ * - Under `--crosscheck-solver`, both `z3` and `bitwuzla` run side by side on every
+ *   eligible query; any `sat` vs `unsat` disagreement fails closed immediately with
+ *   `prove-solver-disagreement`, and any unconfirmed timeout/unknown/error blocks `PROVED`.
+ * - Every dispatched query records its exact SHA-256 digest, role, solver, status, and ms.
  */
 
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { availableParallelism } from "node:os";
 
-import { checkVcReduction } from "./reduction-check.ts";
+import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
 
-export type SolverChoice = "none" | "z3" | "bitwuzla" | "auto";
+export type SolverChoice = "none" | "z3" | "bitwuzla" | "portfolio" | "auto";
 export type ActiveSolver = "z3" | "bitwuzla";
+export type SolverMode = "none" | "single" | "portfolio";
 
 export type SmtCheckStatus = "unsat" | "sat" | "unknown" | "timeout" | "error";
 
@@ -44,6 +52,21 @@ export type SolverInfo =
       message: string;
     };
 
+export type ResolvedSolverPlan =
+  | {
+      ok: true;
+      mode: "single" | "portfolio";
+      primary: ActiveSolver;
+      primaryVersion: string;
+      secondary: ActiveSolver | null;
+      secondaryVersion: string | null;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+    };
+
 export type VcDeadline = {
   readonly limitMs: number;
   readonly startedAtMs: number;
@@ -56,11 +79,13 @@ export type SolvedQueryRole =
   | "reduced_part"
   | "refute_confirmation"
   | "fallback_original"
+  | "crosscheck"
   | "callee_non_vacuity"
   | "callee_original"
   | "callee_reduced_part"
   | "callee_refute_confirmation"
   | "callee_fallback_original"
+  | "callee_crosscheck"
   | "callee_entailment";
 
 export type SolvedQueryRecord = {
@@ -77,6 +102,13 @@ export type SolvedQueryRecord = {
 };
 
 export type ReductionStatus = "none" | "checked" | "rejected" | "fallback";
+
+export type CrosscheckSummary = {
+  enabled: boolean;
+  agreed: number;
+  disagreed: number;
+  ineligible: number;
+};
 
 export type VcSolveInput = {
   name: string;
@@ -95,6 +127,26 @@ export type VcSolveInput = {
 
 export type QueryRunner = (solver: ActiveSolver, smt2: string, remainingMs: number) => SmtCheckResult;
 
+export type AsyncSolverHandle = {
+  readonly solver: ActiveSolver;
+  readonly promise: Promise<SmtCheckResult>;
+  readonly cancel: () => void;
+};
+
+export type AsyncQueryStarter = (solver: ActiveSolver, smt2: string, remainingMs: number) => AsyncSolverHandle;
+
+export type SideBySideAttempt = {
+  solver: ActiveSolver;
+  result: SmtCheckResult;
+};
+
+export type RaceOutcome = {
+  winner: ActiveSolver;
+  result: SmtCheckResult;
+  attempts: SideBySideAttempt[];
+  loserCancelled: boolean;
+};
+
 export type SolveVcOptions = {
   solver: ActiveSolver;
   vc: VcSolveInput;
@@ -106,13 +158,31 @@ export type SolveVcOptions = {
   nowMs?: () => number;
 };
 
+export type SolveVcAsyncOptions = {
+  solver: ActiveSolver;
+  solverMode?: "single" | "portfolio";
+  secondarySolver?: ActiveSolver | null;
+  crosscheckSolver?: boolean;
+  /** Available CPU cores; side-by-side racing runs only when `parallelism >= 2` (defaults to `os.availableParallelism()`). */
+  parallelism?: number;
+  vc: VcSolveInput;
+  timeoutMs: number;
+  roleScope?: "main" | "callee" | "callee_entailment";
+  calleeTarget?: string | null;
+  evidenceSink?: SolvedQueryRecord[];
+  startQuery?: AsyncQueryStarter;
+  nowMs?: () => number;
+};
+
 export type VcSolveResult = {
   status: SmtCheckStatus;
   ms: number;
   detail: string;
+  solverDisagreement: boolean;
   reductionChecked: boolean;
   reductionStatus: ReductionStatus;
   reductionError: string | null;
+  crosscheck: CrosscheckSummary;
   solvedQueryDigests: string[];
   queries: SolvedQueryRecord[];
 };
@@ -184,6 +254,119 @@ export function elapsedBudgetMs(deadline: VcDeadline, nowMs?: number): number {
   return el > 0 ? el : 0;
 }
 
+/**
+ * Classifies whether an SMT-LIB2 query is eligible for `bitwuzla` (quantifier-free
+ * bit-vector, array, uninterpreted-function, and Boolean logic, with no `forall`,
+ * `exists`, `Int`, or `Real`). Uses the standalone S-expression parser so comments
+ * and symbol names cannot fool the check.
+ */
+export function isBitwuzlaEligible(smt2: string): boolean {
+  const parsed = parseSmtScript(smt2);
+  if (!parsed.ok) return false;
+
+  const stack: SExpr[] = [];
+  for (let i = 0; i < parsed.forms.length; i++) {
+    const form = parsed.forms[i] as SExpr;
+    if (form.kind === "list" && form.items.length === 2) {
+      const head = form.items[0] as SExpr;
+      const arg = form.items[1] as SExpr;
+      if (head.kind === "atom" && head.text === "set-logic" && arg.kind === "atom") {
+        const logic = arg.text;
+        if (
+          logic.indexOf("LIA") >= 0 ||
+          logic.indexOf("NIA") >= 0 ||
+          logic.indexOf("LRA") >= 0 ||
+          logic.indexOf("NRA") >= 0 ||
+          logic.indexOf("IDL") >= 0 ||
+          logic.indexOf("RDL") >= 0 ||
+          logic.indexOf("S") >= 0
+        ) {
+          return false;
+        }
+        if (logic !== "ALL" && !logic.startsWith("QF_")) {
+          return false;
+        }
+      }
+    }
+    stack.push(form);
+  }
+
+  while (stack.length > 0) {
+    const node = stack.pop() as SExpr;
+    if (node.kind === "atom") {
+      if (node.text === "Int" || node.text === "Real") return false;
+      continue;
+    }
+    if (node.items.length > 0) {
+      const head = node.items[0] as SExpr;
+      if (head.kind === "atom" && (head.text === "forall" || head.text === "exists")) {
+        return false;
+      }
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        stack.push(node.items[i] as SExpr);
+      }
+    }
+  }
+  return true;
+}
+
+function solverArgv(solver: ActiveSolver, effectiveMs: number): string[] {
+  return solver === "z3"
+    ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
+    : ["--lang", "smt2", "--time-limit", String(effectiveMs)];
+}
+
+function interpretSolverExit(
+  solver: ActiveSolver,
+  effectiveMs: number,
+  ms: number,
+  exitCode: number | null,
+  signal: string | null,
+  stdout: string,
+  stderr: string,
+  timedOut: boolean,
+): SmtCheckResult {
+  if (timedOut || signal === "SIGTERM" || signal === "SIGKILL") {
+    return {
+      status: "timeout",
+      ms,
+      detail: signal !== null ? `${solver} killed by ${signal} after ${String(effectiveMs)}ms` : `${solver} timed out after ${String(effectiveMs)}ms`,
+    };
+  }
+  const stderrTrim = stderr.trim();
+  const rawLines = stdout.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
+  }
+  if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
+    return { status: "timeout", ms, detail: "timeout" };
+  }
+  if (exitCode !== 0 || stderrTrim.length > 0) {
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  // Fail closed unless stdout is one exact solver verdict line (prevents injected echo forgery).
+  if (nonEmpty.length === 1) {
+    const tok = nonEmpty[0] as string;
+    if (tok === "unsat") return { status: "unsat", ms, detail: "unsat" };
+    if (tok === "sat") return { status: "sat", ms, detail: "sat" };
+    if (tok === "unknown") {
+      if (ms >= effectiveMs - SOFT_TIMEOUT_SLACK_MS) {
+        return { status: "timeout", ms, detail: `${solver} timed out after ${String(effectiveMs)}ms` };
+      }
+      return { status: "unknown", ms, detail: "unknown" };
+    }
+  }
+  const errDetail = nonEmpty.join(" | ").slice(0, 400);
+  return {
+    status: "error",
+    ms,
+    detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+  };
+}
+
 function probeBinary(bin: ActiveSolver): string | null {
   const res = spawnSync(bin, ["--version"], {
     encoding: "utf8",
@@ -213,11 +396,102 @@ export function resolveSolver(choice: SolverChoice): SolverInfo {
     }
     return { ok: true, solver: "bitwuzla", version: v };
   }
-  // auto: prefer z3 (handles quantified invariants and folds), fall back to bitwuzla
   const zv = probeBinary("z3");
   if (zv !== null) return { ok: true, solver: "z3", version: zv };
   const bv = probeBinary("bitwuzla");
   if (bv !== null) return { ok: true, solver: "bitwuzla", version: bv };
+  return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
+}
+
+/**
+ * Resolves single or side-by-side two-solver portfolio plans. Fails closed if
+ * `--solver portfolio` or `--crosscheck-solver` is requested and either `z3`
+ * or `bitwuzla` is missing from PATH.
+ */
+export function resolveSolverPlan(
+  choice: Exclude<SolverChoice, "none">,
+  crosscheck: boolean,
+  probeFn?: (bin: ActiveSolver) => string | null,
+  parallelism?: number,
+): ResolvedSolverPlan {
+  const probe = probeFn ?? probeBinary;
+  const cores = parallelism !== undefined ? parallelism : availableParallelism();
+  const canRace = cores >= 2;
+  const zv = probe("z3");
+  const bv = probe("bitwuzla");
+
+  if (choice === "portfolio") {
+    if (zv === null || bv === null) {
+      const missing = zv === null && bv === null ? "z3 and bitwuzla" : zv === null ? "z3" : "bitwuzla";
+      return {
+        ok: false,
+        code: "solver-not-found",
+        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing})`,
+      };
+    }
+    // Only race side by side when 2+ cores are available; on 1 core fall back to single z3 so two solvers never contend.
+    if (!canRace) {
+      return {
+        ok: true,
+        mode: "single",
+        primary: "z3",
+        primaryVersion: zv,
+        secondary: crosscheck ? "bitwuzla" : null,
+        secondaryVersion: crosscheck ? bv : null,
+      };
+    }
+    return {
+      ok: true,
+      mode: "portfolio",
+      primary: "z3",
+      primaryVersion: zv,
+      secondary: "bitwuzla",
+      secondaryVersion: bv,
+    };
+  }
+
+  if (crosscheck) {
+    if (zv === null || bv === null) {
+      const missing = zv === null && bv === null ? "z3 and bitwuzla" : zv === null ? "z3" : "bitwuzla";
+      return {
+        ok: false,
+        code: "solver-not-found",
+        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing})`,
+      };
+    }
+    if (choice === "z3") {
+      return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
+    }
+    if (choice === "bitwuzla") {
+      return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: "z3", secondaryVersion: zv };
+    }
+    return {
+      ok: true,
+      mode: canRace ? "portfolio" : "single",
+      primary: "z3",
+      primaryVersion: zv,
+      secondary: "bitwuzla",
+      secondaryVersion: bv,
+    };
+  }
+
+  if (choice === "z3") {
+    if (zv === null) return { ok: false, code: "solver-not-found", message: "z3 executable not found on PATH" };
+    return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
+  }
+  if (choice === "bitwuzla") {
+    if (bv === null) return { ok: false, code: "solver-not-found", message: "bitwuzla executable not found on PATH" };
+    return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
+  }
+  if (zv !== null && bv !== null && canRace) {
+    return { ok: true, mode: "portfolio", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
+  }
+  if (zv !== null) {
+    return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
+  }
+  if (bv !== null) {
+    return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
+  }
   return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
 }
 
@@ -227,10 +501,7 @@ function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: num
     return { status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` };
   }
   const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const args: string[] =
-    solver === "z3"
-      ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
-      : ["--smt2", "--time-limit=" + String(effectiveMs)];
+  const args = solverArgv(solver, effectiveMs);
 
   const t0 = Date.now();
   const res = spawnSync(solver, args, {
@@ -248,69 +519,273 @@ function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: num
     }
     return { status: "error", ms, detail: `${solver} spawn failed: ${emsg}` };
   }
-  if (res.signal === "SIGTERM" || res.signal === "SIGKILL") {
-    return { status: "timeout", ms, detail: `${solver} killed by ${res.signal} after ${String(effectiveMs)}ms` };
-  }
-
-  const stderrTrim = (res.stderr ?? "").trim();
-  const rawLines = (res.stdout ?? "").split(/\r?\n/);
-  const nonEmpty: string[] = [];
-  for (let i = 0; i < rawLines.length; i++) {
-    const t = (rawLines[i] as string).trim();
-    if (t.length > 0) nonEmpty.push(t);
-  }
-  // Timeout exits non-zero on some solvers after printing a lone "timeout".
-  if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
-    return { status: "timeout", ms, detail: "timeout" };
-  }
-  if (res.status !== 0 || stderrTrim.length > 0) {
-    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
-    return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(res.status)}` };
-  }
-  // Fail closed unless stdout is one exact solver verdict line (prevents injected echo forgery).
-  if (nonEmpty.length === 1) {
-    const tok = nonEmpty[0] as string;
-    if (tok === "unsat") return { status: "unsat", ms, detail: "unsat" };
-    if (tok === "sat") return { status: "sat", ms, detail: "sat" };
-    if (tok === "unknown") {
-      // Z3 `-t:<ms>` prints `unknown` with exit 0 when the soft millisecond timeout fires.
-      if (ms >= effectiveMs - SOFT_TIMEOUT_SLACK_MS) {
-        return { status: "timeout", ms, detail: `${solver} timed out after ${String(effectiveMs)}ms` };
-      }
-      return { status: "unknown", ms, detail: "unknown" };
-    }
-  }
-  const errDetail = nonEmpty.join(" | ").slice(0, 400);
-  return {
-    status: "error",
+  return interpretSolverExit(
+    solver,
+    effectiveMs,
     ms,
-    detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
-  };
+    res.status,
+    res.signal ?? null,
+    res.stdout ?? "",
+    res.stderr ?? "",
+    false,
+  );
 }
 
 export function runSmt2(solver: ActiveSolver, smt2: string, timeoutMs: number): SmtCheckResult {
   return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs));
 }
 
+/**
+ * Spawns one solver process asynchronously with an exact millisecond budget and a
+ * `cancel()` handle that kills it with SIGKILL immediately when a racing sibling wins.
+ */
+export function startSmt2Async(solver: ActiveSolver, smt2: string, rawBudgetMs: number): AsyncSolverHandle {
+  const budgetMs = Math.floor(rawBudgetMs);
+  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+    return {
+      solver,
+      promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` }),
+      cancel: () => {},
+    };
+  }
+  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
+  const args = solverArgv(solver, effectiveMs);
+  const t0 = Date.now();
+  const child = spawn(solver, args, { stdio: ["pipe", "pipe", "pipe"] });
+
+  let settled = false;
+  let cancelled = false;
+  let hardTimedOut = false;
+  let stdout = "";
+  let stderr = "";
+  let outBytes = 0;
+  let overflowed = false;
+
+  const timer = setTimeout(() => {
+    if (!settled) {
+      hardTimedOut = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore if already exited
+      }
+    }
+  }, effectiveMs + HARD_KILL_GRACE_MS);
+
+  const cancel = (): void => {
+    if (settled) return;
+    cancelled = true;
+    clearTimeout(timer);
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore if already exited
+    }
+  };
+
+  const promise = new Promise<SmtCheckResult>((resolve) => {
+    const finish = (res: SmtCheckResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    if (child.stdout !== null) {
+      child.stdout.on("data", (chunk: Buffer) => {
+        outBytes += chunk.length;
+        if (outBytes > MAX_SOLVER_OUTPUT_BYTES) {
+          overflowed = true;
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        stdout += chunk.toString("utf8");
+      });
+    }
+    if (child.stderr !== null) {
+      child.stderr.on("data", (chunk: Buffer) => {
+        outBytes += chunk.length;
+        if (outBytes > MAX_SOLVER_OUTPUT_BYTES) {
+          overflowed = true;
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        stderr += chunk.toString("utf8");
+      });
+    }
+    if (child.stdin !== null) {
+      child.stdin.on("error", () => {
+        // EPIPE when solver exits early before consuming stdin
+      });
+      child.stdin.end(smt2);
+    }
+
+    child.on("error", (err: Error) => {
+      finish({ status: "error", ms: Date.now() - t0, detail: `${solver} spawn failed: ${err.message}` });
+    });
+
+    child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+      const ms = Date.now() - t0;
+      if (cancelled) {
+        finish({ status: "timeout", ms, detail: `${solver} cancelled after sibling solver decided` });
+        return;
+      }
+      if (overflowed) {
+        finish({ status: "error", ms, detail: `${solver} output exceeded ${String(MAX_SOLVER_OUTPUT_BYTES)} bytes` });
+        return;
+      }
+      finish(interpretSolverExit(solver, effectiveMs, ms, code, signal, stdout, stderr, hardTimedOut));
+    });
+  });
+
+  return { solver, promise, cancel };
+}
+
+/**
+ * Runs `z3` and `bitwuzla` side by side on the same SMT-LIB2 query.
+ * The first decisive answer (`sat` or `unsat`) wins and immediately cancels the slower solver.
+ * If the first solver to exit returns non-decisive (`unknown`, `timeout`, `error`), the
+ * second solver continues running until it decides or the budget expires.
+ */
+export async function raceSolversSideBySide(
+  smt2: string,
+  budgetMs: number,
+  startFn?: AsyncQueryStarter,
+): Promise<RaceOutcome> {
+  const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
+  const hZ3 = starter("z3", smt2, budgetMs);
+  const hBw = starter("bitwuzla", smt2, budgetMs);
+
+  return new Promise<RaceOutcome>((resolve) => {
+    let decided = false;
+    let finishedCount = 0;
+    const attempts: SideBySideAttempt[] = [];
+    let lastAttempt: SideBySideAttempt | null = null;
+
+    const onDone = (mine: AsyncSolverHandle, other: AsyncSolverHandle, res: SmtCheckResult): void => {
+      finishedCount += 1;
+      if (decided) return;
+      const att: SideBySideAttempt = { solver: mine.solver, result: res };
+      attempts.push(att);
+      lastAttempt = att;
+      if (res.status === "unsat" || res.status === "sat") {
+        decided = true;
+        const otherStillRunning = finishedCount < 2;
+        other.cancel();
+        resolve({
+          winner: mine.solver,
+          result: res,
+          attempts,
+          loserCancelled: otherStillRunning,
+        });
+        return;
+      }
+      if (finishedCount >= 2 && lastAttempt !== null) {
+        decided = true;
+        resolve({
+          winner: lastAttempt.solver,
+          result: lastAttempt.result,
+          attempts,
+          loserCancelled: false,
+        });
+      }
+    };
+
+    void hZ3.promise.then((r) => onDone(hZ3, hBw, r));
+    void hBw.promise.then((r) => onDone(hBw, hZ3, r));
+  });
+}
+
+/**
+ * Runs both `z3` and `bitwuzla` side by side on the same query and waits for both to finish
+ * to check two-solver agreement. Fails closed on any `sat`/`unsat` disagreement or if either
+ * solver fails to confirm the verdict.
+ */
+export async function crosscheckSolversSideBySide(
+  smt2: string,
+  budgetMs: number,
+  startFn?: AsyncQueryStarter,
+): Promise<{
+  z3: SmtCheckResult;
+  bitwuzla: SmtCheckResult;
+  agreed: boolean;
+  disagreed: boolean;
+  combined: SmtCheckResult;
+}> {
+  const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
+  const hZ3 = starter("z3", smt2, budgetMs);
+  const hBw = starter("bitwuzla", smt2, budgetMs);
+  const results = await Promise.all([hZ3.promise, hBw.promise]);
+  const rZ3 = results[0] as SmtCheckResult;
+  const rBw = results[1] as SmtCheckResult;
+  const wallMs = rZ3.ms > rBw.ms ? rZ3.ms : rBw.ms;
+
+  if ((rZ3.status === "unsat" && rBw.status === "unsat") || (rZ3.status === "sat" && rBw.status === "sat")) {
+    return {
+      z3: rZ3,
+      bitwuzla: rBw,
+      agreed: true,
+      disagreed: false,
+      combined: { status: rZ3.status, ms: wallMs, detail: rZ3.status },
+    };
+  }
+  if ((rZ3.status === "unsat" && rBw.status === "sat") || (rZ3.status === "sat" && rBw.status === "unsat")) {
+    return {
+      z3: rZ3,
+      bitwuzla: rBw,
+      agreed: false,
+      disagreed: true,
+      combined: {
+        status: "error",
+        ms: wallMs,
+        detail: `solver disagreement on ${sha256Smt(smt2)}: z3=${rZ3.status} vs bitwuzla=${rBw.status}`,
+      },
+    };
+  }
+  const failStatus: SmtCheckStatus =
+    rZ3.status !== "unsat" && rZ3.status !== "sat" ? rZ3.status : rBw.status;
+  return {
+    z3: rZ3,
+    bitwuzla: rBw,
+    agreed: false,
+    disagreed: false,
+    combined: {
+      status: failStatus,
+      ms: wallMs,
+      detail: `crosscheck unconfirmed: z3=${rZ3.status} (${rZ3.detail}) vs bitwuzla=${rBw.status} (${rBw.detail})`,
+    },
+  };
+}
+
 function roleFor(
   scope: "main" | "callee" | "callee_entailment",
-  kind: "non_vacuity" | "original" | "reduced_part" | "refute_confirmation" | "fallback_original",
+  kind: "non_vacuity" | "original" | "reduced_part" | "refute_confirmation" | "fallback_original" | "crosscheck",
 ): SolvedQueryRole {
-  if (scope === "callee_entailment") return "callee_entailment";
+  if (scope === "callee_entailment") {
+    return kind === "crosscheck" ? "callee_crosscheck" : "callee_entailment";
+  }
   if (scope === "callee") {
     if (kind === "non_vacuity") return "callee_non_vacuity";
     if (kind === "reduced_part") return "callee_reduced_part";
     if (kind === "refute_confirmation") return "callee_refute_confirmation";
     if (kind === "fallback_original") return "callee_fallback_original";
+    if (kind === "crosscheck") return "callee_crosscheck";
     return "callee_original";
   }
   return kind;
 }
 
 /**
- * Solves one original verification condition under a single cumulative wall deadline,
- * checking any reduced/split parts with the standalone reduction checker before trusting
- * them, and recording every dispatched query's exact SHA-256 digest.
+ * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline,
+ * and query-digest recording.
  */
 export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const scope = opts.roleScope ?? "main";
@@ -389,7 +864,6 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   if (candidateParts !== null) {
     const check = checkVcReduction(vc.smt2, candidateParts);
     if (!check.ok) {
-      // Fail closed on any reduction check failure: do NOT dispatch or trust unverified parts.
       reductionStatus = "rejected";
       reductionError = check.code + ": " + check.message;
     } else {
@@ -413,9 +887,11 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
           status: "unsat",
           ms: totalMs,
           detail: "unsat",
+          solverDisagreement: false,
           reductionChecked: true,
           reductionStatus: "checked",
           reductionError: null,
+          crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
           solvedQueryDigests: digests,
           queries,
         };
@@ -437,9 +913,11 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
             status: "sat",
             ms: totalMs,
             detail: "sat",
+            solverDisagreement: false,
             reductionChecked: false,
             reductionStatus,
             reductionError,
+            crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
             solvedQueryDigests: digests,
             queries,
           };
@@ -462,9 +940,294 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     status: origRes.status,
     ms: totalMs,
     detail: origRes.detail,
+    solverDisagreement: false,
     reductionChecked: false,
     reductionStatus,
     reductionError,
+    crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+    solvedQueryDigests: digests,
+    queries,
+  };
+}
+
+/**
+ * Asynchronous VC execution supporting side-by-side `z3` + `bitwuzla` portfolio racing
+ * (first answer wins) and side-by-side `--crosscheck-solver` two-solver agreement,
+ * under one cumulative deadline per original VC and Gate 0's standalone reduction checker.
+ */
+export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promise<VcSolveResult> {
+  const scope = opts.roleScope ?? "main";
+  const calleeTarget = opts.calleeTarget ?? null;
+  const solverMode = opts.solverMode ?? "single";
+  const crosscheckEnabled = opts.crosscheckSolver === true;
+  const cores = opts.parallelism !== undefined ? opts.parallelism : availableParallelism();
+  const canRace = cores >= 2;
+  const starter: AsyncQueryStarter = opts.startQuery ?? startSmt2Async;
+  const nowFn: () => number = opts.nowMs ?? Date.now;
+  const vc = opts.vc;
+
+  const deadline = createVcDeadline(opts.timeoutMs, nowFn());
+  const queries: SolvedQueryRecord[] = [];
+  const digests: string[] = [];
+  let ccAgreed = 0;
+  let ccDisagreed = 0;
+  let ccIneligible = 0;
+  let solverDisagreement = false;
+  let totalWallMs = 0;
+
+  function record(
+    solverUsed: ActiveSolver,
+    role: SolvedQueryRole,
+    partIndex: number | null,
+    smt2: string,
+    res: SmtCheckResult,
+    reductionChecked: boolean,
+  ): SolvedQueryRecord {
+    const qHash = sha256Smt(smt2);
+    const rec: SolvedQueryRecord = {
+      vc_name: vc.name,
+      role,
+      part_index: partIndex,
+      query_sha256: qHash,
+      solver: solverUsed,
+      status: res.status,
+      ms: res.ms,
+      reduction_checked: reductionChecked,
+      callee_target: calleeTarget,
+      detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
+    };
+    queries.push(rec);
+    digests.push(qHash);
+    if (opts.evidenceSink !== undefined) {
+      opts.evidenceSink.push(rec);
+    }
+    return rec;
+  }
+
+  async function solveQueryAsync(
+    role: SolvedQueryRole,
+    partIndex: number | null,
+    smt2: string,
+    reductionChecked: boolean,
+  ): Promise<SmtCheckResult> {
+    const rem = remainingBudgetMs(deadline, nowFn());
+    if (rem <= 0) {
+      const toRes: SmtCheckResult = {
+        status: "timeout",
+        ms: 0,
+        detail: `${opts.solver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted`,
+      };
+      record(opts.solver, role, partIndex, smt2, toRes, reductionChecked);
+      return toRes;
+    }
+
+    const bwEligible = isBitwuzlaEligible(smt2);
+
+    // 1. Two-solver crosscheck mode: side by side on 2+ cores, sequential on 1 core to avoid thrashing.
+    if (crosscheckEnabled && bwEligible) {
+      const primaryRole = role;
+      const ccRole = roleFor(scope, "crosscheck");
+      if (canRace) {
+        const cc = await crosscheckSolversSideBySide(smt2, rem, starter);
+        if (opts.solver === "bitwuzla") {
+          record("bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+          record("z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
+        } else {
+          record("z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
+          record("bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+        }
+        totalWallMs += cc.combined.ms;
+        if (cc.agreed) ccAgreed += 1;
+        if (cc.disagreed) {
+          ccDisagreed += 1;
+          solverDisagreement = true;
+        }
+        return cc.combined;
+      }
+      // 1-core sequential crosscheck within the single cumulative deadline
+      const firstSolver: ActiveSolver = opts.solver;
+      const secondSolver: ActiveSolver = firstSolver === "z3" ? "bitwuzla" : "z3";
+      const r1 = await starter(firstSolver, smt2, rem).promise;
+      record(firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
+      totalWallMs += r1.ms;
+      if (r1.status !== "unsat" && r1.status !== "sat") {
+        return r1;
+      }
+      const rem2 = remainingBudgetMs(deadline, nowFn());
+      const r2: SmtCheckResult =
+        rem2 <= 0
+          ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted` }
+          : await starter(secondSolver, smt2, rem2).promise;
+      record(secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
+      totalWallMs += r2.ms;
+      if (r1.status === r2.status) {
+        ccAgreed += 1;
+        return r1;
+      }
+      if ((r1.status === "unsat" && r2.status === "sat") || (r1.status === "sat" && r2.status === "unsat")) {
+        ccDisagreed += 1;
+        solverDisagreement = true;
+        return {
+          status: "error",
+          ms: r2.ms,
+          detail: `solver disagreement on ${sha256Smt(smt2)}: ${firstSolver}=${r1.status} vs ${secondSolver}=${r2.status}`,
+        };
+      }
+      return {
+        status: r2.status,
+        ms: r2.ms,
+        detail: `crosscheck unconfirmed: ${firstSolver}=${r1.status} vs ${secondSolver}=${r2.status} (${r2.detail})`,
+      };
+    }
+
+    // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single z3 with zero contention).
+    if (solverMode === "portfolio" && bwEligible && canRace) {
+      const race = await raceSolversSideBySide(smt2, rem, starter);
+      for (let i = 0; i < race.attempts.length; i++) {
+        const a = race.attempts[i] as SideBySideAttempt;
+        record(a.solver, role, partIndex, smt2, a.result, reductionChecked);
+      }
+      totalWallMs += race.result.ms;
+      return race.result;
+    }
+
+    // 3. Single solver (either single mode, or quantified/integer query routed directly to z3).
+    const chosen: ActiveSolver = solverMode === "portfolio" ? "z3" : opts.solver;
+    if (crosscheckEnabled && !bwEligible) {
+      ccIneligible += 1;
+    }
+    const handle = starter(chosen, smt2, rem);
+    const res = await handle.promise;
+    record(chosen, role, partIndex, smt2, res, reductionChecked);
+    totalWallMs += res.ms;
+    return res;
+  }
+
+  let candidateParts: readonly string[] | null = null;
+  if (vc.kind === "proof") {
+    if (vc.qfParts !== undefined && vc.qfParts.length > 0) {
+      candidateParts = vc.qfParts;
+    } else if (vc.qfSmt2 !== undefined) {
+      candidateParts = [vc.qfSmt2];
+    }
+  }
+
+  let reductionStatus: ReductionStatus = "none";
+  let reductionError: string | null = null;
+
+  if (candidateParts !== null) {
+    const check = checkVcReduction(vc.smt2, candidateParts);
+    if (!check.ok) {
+      reductionStatus = "rejected";
+      reductionError = check.code + ": " + check.message;
+    } else {
+      let allUnsat = true;
+      let disagreementDetail = "";
+      let satPart: SmtCheckResult | null = null;
+      for (let p = 0; p < candidateParts.length; p++) {
+        const pr = await solveQueryAsync(
+          roleFor(scope, "reduced_part"),
+          p,
+          candidateParts[p] as string,
+          true,
+        );
+        if (solverDisagreement) {
+          allUnsat = false;
+          disagreementDetail = pr.detail;
+          break;
+        }
+        if (pr.status !== "unsat") {
+          allUnsat = false;
+          if (pr.status === "sat") satPart = pr;
+          break;
+        }
+      }
+      if (solverDisagreement) {
+        return {
+          status: "error",
+          ms: totalWallMs,
+          detail: disagreementDetail,
+          solverDisagreement: true,
+          reductionChecked: false,
+          reductionStatus: "checked",
+          reductionError: null,
+          crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
+          solvedQueryDigests: digests,
+          queries,
+        };
+      }
+      if (allUnsat) {
+        return {
+          status: "unsat",
+          ms: totalWallMs,
+          detail: "unsat",
+          solverDisagreement: false,
+          reductionChecked: true,
+          reductionStatus: "checked",
+          reductionError: null,
+          crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
+          solvedQueryDigests: digests,
+          queries,
+        };
+      }
+      reductionStatus = "fallback";
+      if (satPart !== null && vc.refuteSmt2 !== undefined) {
+        const confirmed = await solveQueryAsync(
+          roleFor(scope, "refute_confirmation"),
+          null,
+          vc.refuteSmt2,
+          false,
+        );
+        if (solverDisagreement) {
+          return {
+            status: "error",
+            ms: totalWallMs,
+            detail: confirmed.detail,
+            solverDisagreement: true,
+            reductionChecked: false,
+            reductionStatus,
+            reductionError,
+            crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
+            solvedQueryDigests: digests,
+            queries,
+          };
+        }
+        if (confirmed.status === "sat") {
+          return {
+            status: "sat",
+            ms: totalWallMs,
+            detail: "sat",
+            solverDisagreement: false,
+            reductionChecked: false,
+            reductionStatus,
+            reductionError,
+            crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
+            solvedQueryDigests: digests,
+            queries,
+          };
+        }
+      }
+    }
+  }
+
+  const origRole: SolvedQueryRole =
+    vc.kind === "non_vacuity"
+      ? roleFor(scope, "non_vacuity")
+      : reductionStatus === "fallback" || reductionStatus === "rejected"
+        ? roleFor(scope, "fallback_original")
+        : roleFor(scope, "original");
+
+  const origRes = await solveQueryAsync(origRole, null, vc.smt2, false);
+
+  return {
+    status: origRes.status,
+    ms: totalWallMs,
+    detail: origRes.detail,
+    solverDisagreement,
+    reductionChecked: false,
+    reductionStatus,
+    reductionError,
+    crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
     solvedQueryDigests: digests,
     queries,
   };
@@ -472,8 +1235,9 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
 
 export type BatchVcOutcome = {
   ok: boolean;
-  verdict: "PROVED" | "REFUTED" | "VACUOUS" | "UNKNOWN";
+  verdict: "PROVED" | "REFUTED" | "VACUOUS" | "UNKNOWN" | "ERROR";
   code: string;
+  crosscheck: CrosscheckSummary;
   vcResults: {
     name: string;
     kind: "non_vacuity" | "proof";
@@ -482,11 +1246,6 @@ export type BatchVcOutcome = {
   }[];
 };
 
-/**
- * Solves an ordered list of VCs (main routine, callee, or callee entailment), enforcing
- * one cumulative time limit per original VC and appending every dispatched query digest
- * to `evidenceSink`.
- */
 export function solveVcBatchWithEvidence(opts: {
   solver: ActiveSolver;
   vcs: readonly VcSolveInput[];
@@ -544,6 +1303,90 @@ export function solveVcBatchWithEvidence(opts: {
     ok: verdict === "PROVED",
     verdict,
     code,
+    crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+    vcResults,
+  };
+}
+
+export async function solveVcBatchWithEvidenceAsync(opts: {
+  solver: ActiveSolver;
+  solverMode?: "single" | "portfolio";
+  secondarySolver?: ActiveSolver | null;
+  crosscheckSolver?: boolean;
+  parallelism?: number;
+  vcs: readonly VcSolveInput[];
+  timeoutMs: number;
+  roleScope?: "main" | "callee" | "callee_entailment";
+  calleeTarget?: string | null;
+  evidenceSink: SolvedQueryRecord[];
+  startQuery?: AsyncQueryStarter;
+  nowMs?: () => number;
+}): Promise<BatchVcOutcome> {
+  const vcResults: BatchVcOutcome["vcResults"] = [];
+  let verdict: BatchVcOutcome["verdict"] = "PROVED";
+  let code = "ok";
+  const crosscheckEnabled = opts.crosscheckSolver === true;
+  let agreed = 0;
+  let disagreed = 0;
+  let ineligible = 0;
+
+  for (let i = 0; i < opts.vcs.length; i++) {
+    const vc = opts.vcs[i] as VcSolveInput;
+    const result = await solveVcWithEvidenceAsync({
+      solver: opts.solver,
+      solverMode: opts.solverMode,
+      secondarySolver: opts.secondarySolver,
+      crosscheckSolver: crosscheckEnabled,
+      parallelism: opts.parallelism,
+      vc,
+      timeoutMs: opts.timeoutMs,
+      roleScope: opts.roleScope,
+      calleeTarget: opts.calleeTarget,
+      evidenceSink: opts.evidenceSink,
+      startQuery: opts.startQuery,
+      nowMs: opts.nowMs,
+    });
+    agreed += result.crosscheck.agreed;
+    disagreed += result.crosscheck.disagreed;
+    ineligible += result.crosscheck.ineligible;
+    vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });
+
+    if (result.solverDisagreement) {
+      verdict = "ERROR";
+      code = "prove-solver-disagreement";
+      break;
+    }
+
+    if (vc.kind === "non_vacuity") {
+      if (result.status === "unsat") {
+        verdict = "VACUOUS";
+        code = "prove-vacuous";
+        break;
+      }
+      if (result.status !== "sat") {
+        verdict = "UNKNOWN";
+        code = "prove-unknown";
+        break;
+      }
+    } else {
+      if (result.status === "sat") {
+        verdict = "REFUTED";
+        code = "prove-refuted";
+        break;
+      }
+      if (result.status !== "unsat") {
+        verdict = "UNKNOWN";
+        code = "prove-unknown";
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: verdict === "PROVED",
+    verdict,
+    code,
+    crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
     vcResults,
   };
 }
