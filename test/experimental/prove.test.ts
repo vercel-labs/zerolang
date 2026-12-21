@@ -2643,3 +2643,99 @@ test("smt-only stack discipline: unbalanced rsp or overwritten return address at
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("smt-only per-load span bounds: 1-byte overread and undeclared load refute fail-closed, in-bounds read proves", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-smt-bounds-"));
+  try {
+    const spanSpecPath = join(tmpDir, "span.spec.json");
+    writeFileSync(
+      spanSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [
+          { op: "ule", a: { op: "lit", sort: "u64", v: 1 }, b: { op: "param", name: "len" } },
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 100 } },
+        ],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+
+    // 1. 1-byte overread past `[p, p + len)`: `movzx eax, byte ptr [rdi + rsi]; xor eax, eax; ret` -> REFUTED
+    const overreadHex = join(tmpDir, "overread.hex");
+    writeFileSync(overreadHex, "0f b6 04 37 31 c0 c3\n", "utf8");
+    const overreadRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", overreadHex, "--spec", spanSpecPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(overreadRes.status, 1, `1-byte overread must REFUTE under --smt-only: ${overreadRes.stdout}`);
+    assert.equal((JSON.parse(overreadRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 2. 1-byte overread past `fixed_span: 5`: `movzx eax, byte ptr [rdi + 5]; xor eax, eax; ret` -> REFUTED
+    const fixedSpecPath = join(tmpDir, "fixed.spec.json");
+    writeFileSync(
+      fixedSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 5 }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const fixedOverHex = join(tmpDir, "fixed-over.hex");
+    writeFileSync(fixedOverHex, "0f b6 47 05 31 c0 c3\n", "utf8");
+    const fixedOverRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", fixedOverHex, "--spec", fixedSpecPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(fixedOverRes.status, 1, `fixed_span overread must REFUTE under --smt-only: ${fixedOverRes.stdout}`);
+    assert.equal((JSON.parse(fixedOverRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 3. Load with zero declared pointer spans and stack_bytes === 0: `movzx eax, byte ptr [rdi]; xor eax, eax; ret` -> REFUTED
+    const noSpanSpecPath = join(tmpDir, "nospan.spec.json");
+    writeFileSync(
+      noSpanSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const rawLoadHex = join(tmpDir, "raw-load.hex");
+    writeFileSync(rawLoadHex, "0f b6 07 31 c0 c3\n", "utf8");
+    const rawLoadRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", rawLoadHex, "--spec", noSpanSpecPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rawLoadRes.status, 1, `undeclared load must REFUTE under --smt-only: ${rawLoadRes.stdout}`);
+    assert.equal((JSON.parse(rawLoadRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 4. Positive control: in-bounds last byte `movzx eax, byte ptr [rdi + rsi - 1]; xor eax, eax; ret` -> PROVED
+    const inBoundsHex = join(tmpDir, "inbounds.hex");
+    writeFileSync(inBoundsHex, "0f b6 44 37 ff 31 c0 c3\n", "utf8");
+    const inBoundsRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", inBoundsHex, "--spec", spanSpecPath,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(inBoundsRes.status, 0, `in-bounds read must PROVE under --smt-only: ${inBoundsRes.stdout}${inBoundsRes.stderr}`);
+    assert.equal((JSON.parse(inBoundsRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

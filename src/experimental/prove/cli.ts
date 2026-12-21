@@ -996,7 +996,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
       : target === "linux-aarch64"
         ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
-        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel");
+        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
