@@ -36,6 +36,26 @@ const CASES: readonly Case[] = [
   { args: ["--help"], env: { [EXPERIMENTAL_ENV]: "" } },
   { args: ["--help", "--json"], env: { [EXPERIMENTAL_ENV]: "  " } },
   { args: ["--version"], env: { [EXPERIMENTAL_ENV]: "paint" } },
+  {
+    args: [
+      "--experimental=prove", "spec-check",
+      "--spec", "test/experimental/fixtures/prove/ct_memeq.spec.json",
+      "--contract", "test/experimental/fixtures/prove/ct_memeq.contract.json",
+    ],
+    env: {},
+  },
+  {
+    args: [
+      "--experimental=prove", "prove",
+      "--hex", "test/experimental/fixtures/prove/ct_memeq.hex",
+      "--contract", "test/experimental/fixtures/prove/ct_memeq.contract.json",
+      "--spec", "test/experimental/fixtures/prove/ct_memeq.spec.json",
+      "--hints", "test/experimental/fixtures/prove/ct_memeq.x86_64.proof.json",
+      "--profile", "zerolang-func-v2",
+      "--mode", "side-channel",
+    ],
+    env: {},
+  },
 ];
 
 type Outcome = { status: number; stdout: string; stderr: string };

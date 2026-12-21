@@ -800,7 +800,7 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
       assert.fail(`${spec.formId} (${spec.hex}) case ${String(i)} flag mismatch: ${flagDiff}`);
     }
 
-    // 4. Compare control-flow outcomes.
+    // 4. Compare control-flow outcomes (exact model destination RIP + real-CPU target arrival).
     if (spec.mode === "branch") {
       const modelTaken = model.rip !== baseOffset + insn.length;
       assert.equal(
@@ -808,8 +808,19 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
         cpu.branchTaken,
         `${spec.formId} (${spec.hex}) case ${String(i)} branch mismatch: model=${String(modelTaken)} cpu=${String(cpu.branchTaken)}`,
       );
+      const expectedRip = cpu.branchTaken ? insn.branchTarget : baseOffset + insn.length;
+      assert.equal(
+        model.rip,
+        expectedRip,
+        `${spec.formId} (${spec.hex}) case ${String(i)} destination rip mismatch: model=${String(model.rip)} expected=${String(expectedRip)}`,
+      );
     } else if (spec.mode === "call") {
       assert.equal(cpu.branchTaken, true, `${spec.formId}: real CPU did not reach call target`);
+      assert.equal(
+        model.rip,
+        insn.branchTarget,
+        `${spec.formId} (${spec.hex}) case ${String(i)} call target mismatch: model=${String(model.rip)} expected=${String(insn.branchTarget)}`,
+      );
     } else if (spec.mode === "indirect") {
       assert.equal(cpu.branchTaken, true, `${spec.formId}: real CPU did not reach indirect target`);
       const expectedVa = harnessTakenTargetVa(spec.hex);

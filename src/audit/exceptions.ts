@@ -70,6 +70,9 @@ export const NON_OVERRIDABLE_CODES: readonly string[] = [
   "elf-segment-overlap",
   "elf-segment-unaligned",
   "elf-inline-data",
+  "elf-bti-pac",
+  "memory-region-violation",
+  "invalid-memory-region",
 ];
 
 export type ExceptionEntry = {

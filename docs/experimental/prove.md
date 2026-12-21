@@ -14,22 +14,29 @@ and exit codes are unchanged.
 zero --experimental=prove spec-check --spec <path> [--contract <path>]
 zero --experimental=prove spec-fmt   --spec <path> [--contract <path>]
 zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]
-zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--mode full|functional|side-channel] [--ct-model x86_64-doitm-v1|x86_64-no-mul-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 ```
 
-- `prove` (`linux-x86_64` or `wasm32`): for `linux-x86_64`, verifies the routine with `verifyLeaf`
+- `prove` (`linux-x86_64` or `wasm32`): for `linux-x86_64`, verifies the routine with `verifyLeafWithStates`
   under `--profile` (default `zerolang-func-v2`, refusing with `VERIFY_FAILED` /
-  `prove-verify-failed` before emitting VCs or calling a solver if verification fails), decodes
-  with `decodeLeaf`, lifts into the two-tier x86-64 IR (`zerolang-ir-x64-v1`) with decoder
-  semantic-field cross-checking, and refuses `havoc`-tier instructions fail-closed. For `wasm32`,
-  decodes modules with `decodeWasmModule` (Core + Bulk + SIMD128) and emits exact 64-bit unsigned
-  linear-memory trap-freedom VCs. Both lower instructions to SMT-LIB2 over flat byte memory, fail
-  closed on unmodeled instructions or missing loop invariants or ranking measures, check
-  non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3` or `bitwuzla` (or emit `.smt2`
-  deterministically with `--solver none`), and emit a versioned `zerolang-proof-receipt-v2` JSON
-  receipt binding `schema`, `lowering`, `ir_schema`, `profile`, `code_sha256`, `spec_sha256`,
-  `hints_sha256`, `vc_set_sha256`, `solver`, and `solver_version`.
+  `prove-verify-failed` before side-channel checking or VC emission if verification fails). When
+  `spec.json` declares a `secrets` block and `--mode` is not `functional`, runs the x86-64
+  side-channel taint verifier (`--ct-model`, default `x86_64-doitm-v1`, requiring `--contract`)
+  to prove constant-time execution (no secret-dependent branches, memory addresses, or
+  variable-latency instructions) and secret erasure on every `ret` (all non-return GPR lanes,
+  vector lanes, mask registers, status flags, private stack and red-zone bytes, and non-output
+  writable memory). Any `secrets.erase.memory` spans are additionally discharged as SMT
+  postcondition VCs asserting zeroed post-execution bytes. On x86-64 it then decodes with
+  `decodeLeaf` and lowers through the two-tier IR (`zerolang-ir-x64-v1`) with decoder semantic-field
+  cross-checking, refusing `havoc`-tier instructions fail-closed. For `wasm32`, decodes modules with
+  `decodeWasmModule` (Core + Bulk + SIMD128) and emits exact 64-bit unsigned linear-memory
+  trap-freedom VCs. Both lower instructions to SMT-LIB2 over flat byte memory, fail closed on
+  unmodeled instructions or missing loop invariants or ranking measures, check non-vacuity (`sat`)
+  plus all proof VCs (`unsat`) via the configured solver (or emit `.smt2` deterministically with
+  `--solver none`), and emit a versioned `zerolang-proof-receipt-v2` JSON receipt binding `schema`,
+  `lowering`, `ir_schema`, `proof_mode`, `profile`, `code_sha256`, `spec_sha256`, `hints_sha256`,
+  `vc_set_sha256`, `solver`, `solver_version`, and `side_channel`.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and

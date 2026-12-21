@@ -20,7 +20,7 @@ import type {
   MemAccess,
 } from "../arch/insn.ts";
 import { decodeBitmasks } from "../arm64/emu/arith.ts";
-import { ARM64_CONDITIONS, arm64GprName, arm64NormalizeReg } from "./isa-arm64.ts";
+import { ARM64_CONDITIONS, arm64GprIndex, arm64GprName, arm64NormalizeReg } from "./isa-arm64.ts";
 import {
   u64FromLoHi,
   u64FromSignedInt,
@@ -95,7 +95,9 @@ function memToArm64Addr(m: MemAccess, pcOffset: number, indexExtend: Arm64Extend
     // Preserve exact index spelling (`wN` vs `xN`) so UXTW/SXTW memory accesses stay identical to `decodeArm64Leaf`.
     index: m.index,
     scale,
-    disp: m.disp,
+    // `decodeArm64Leaf` stores absolute code-relative target (`offset + simm19*4`) in `m.disp` for `ldr_lit`;
+    // store the PC-relative delta here so `evalArm64Addr` (`pcOffset + disp`) does not add `pcOffset` twice.
+    disp: m.ripRelative ? m.disp - pcOffset : m.disp,
     indexExtend,
     pcRelative: m.ripRelative,
     pcOffset,
@@ -108,7 +110,7 @@ function addrToMemAccess(addr: Arm64Addr, width: number, kind: MemAccess["kind"]
     base: addr.pcRelative ? null : addr.base,
     index: addr.index,
     scale: addr.scale,
-    disp: addr.disp,
+    disp: addr.pcRelative ? addr.pcOffset + addr.disp : addr.disp,
     width,
     ripRelative: addr.pcRelative,
   };
@@ -200,12 +202,21 @@ function decodeLogicalImmWord(word: number, width: Arm64Width): U64Word | null {
   return u64FromLoHi(WMASK_BUF[0] as number, width === 64 ? (WMASK_BUF[1] as number) : 0);
 }
 
+function hasNonGprArm64Reg(regs: readonly string[]): boolean {
+  for (let i = 0; i < regs.length; i++) {
+    const norm = arm64NormalizeReg(regs[i] as string);
+    if (norm !== "xzr" && arm64GprIndex(norm) < 0) return true;
+  }
+  return false;
+}
+
 /** Lifts one decoded AArch64 instruction into `exact` or explicit `havoc` IR. */
 export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   const word = parseArm64WordHex(insn.bytesHex);
   const nextOffset = insn.offset + insn.length;
 
-  // Explicit havoc tier for NEON/FP, syscalls, atomics, barriers, sysregs, PAC, and wide vector ops.
+  // Explicit havoc tier for NEON/FP (including scalar FP literal loads `ldr sN/dN/qN`),
+  // syscalls, atomics, barriers, sysregs, PAC, and wide vector ops.
   if (
     insn.opClass.startsWith("neon_") ||
     insn.opClass === "syscall" ||
@@ -214,7 +225,9 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     insn.opClass === "sysreg" ||
     insn.opClass === "pac" ||
     insn.opWidth === 128 ||
-    insn.srcWidth === 128
+    insn.srcWidth === 128 ||
+    hasNonGprArm64Reg(insn.writesRegs) ||
+    hasNonGprArm64Reg(insn.readsRegs)
   ) {
     return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
   }
@@ -227,7 +240,12 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   // Control flow: `ret`, `b`, `bl`, `b.cc`, `cbz`/`cbnz`, `tbz`/`tbnz`
   if (insn.opClass === "ret") {
     if (insn.opName !== "ret") {
-      return liftHavoc(insn, `pac-ret:${insn.opName}`);
+      // Authenticated returns (`retaa`/`retab`) stay in the havoc tier because the
+      // authentication itself is unmodeled, but they still restore the frame: the `ret`
+      // statement keeps them subject to the return-discipline checks instead of letting
+      // them slip through as a bare side effect.
+      const havoc = liftHavoc(insn, `pac-ret:${insn.opName}`);
+      return { ...havoc, stmts: [{ kind: "ret", reg: makePlace("x30", 64) }, ...havoc.stmts] };
     }
     const rn = insn.srcReg ?? "x30";
     return makeExact(insn, [{ kind: "ret", reg: makePlace(rn, 64) }]);
@@ -361,7 +379,13 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     const m = insn.memAccess[0] as MemAccess;
     const isLoad = m.kind === "read";
     const w: Arm64Width = insn.opWidth === 32 ? 32 : 64;
-    const signed = insn.opName === "ldrsb" || insn.opName === "ldrsh" || insn.opName === "ldrsw";
+    const signed =
+      insn.opName === "ldrsb" ||
+      insn.opName === "ldrsh" ||
+      insn.opName === "ldrsw" ||
+      insn.opName === "ldursb" ||
+      insn.opName === "ldursh" ||
+      insn.opName === "ldursw";
     let indexExtend: Arm64ExtendKind | null = null;
     if (m.index !== null) {
       const opt = wBits(word, 15, 13);

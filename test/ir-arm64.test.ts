@@ -12,6 +12,8 @@ import { stepCpu } from "../src/arm64/emu/cpu.ts";
 import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
 import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { decodeArm64Leaf, type DecodedInsn } from "../src/verify/decode-arm64.ts";
+import { arm64ProfileById } from "../src/verify/isa-arm64.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import {
   createArm64ConcreteState,
   evalArm64Ir,
@@ -305,4 +307,115 @@ test("step5 review fixes: UXTW/SXTW wN memory indices, stackDelta derivation on 
       assert.deepEqual(ev.state.regs[0], u64FromLoHi(0x13579bdf, 0x2468ace0));
     }
   }
+});
+
+test("pr656 review fixes: scalar FP literal loads lift as havoc, nonzero-offset ldr_lit avoids double PC add, and ldursb/ldursh/ldursw sign-extend", () => {
+  // 1. PRRT_kwDOSejWrM7Gvfg2: scalar FP literal loads (`ldr s0`, `ldr d0`, `ldr q0`) must lift as `havoc`
+  //    (refused by evaluator/prover/emulator, accepted by verifier) while matching decoder semantics.
+  const fpLitWords: { name: string; word: number }[] = [
+    { name: "ldr s0, +8", word: 0x1c000040 },
+    { name: "ldr d0, +8", word: 0x5c000040 },
+    { name: "ldr q0, +8", word: 0x9c000040 },
+  ];
+  for (const fx of fpLitWords) {
+    const insns = decodeArm64Words([fx.word]);
+    const checked = liftAndCheckArm64(insns);
+    assert.equal(checked.ok, true, checked.ok ? "" : `${fx.name}: ${checked.mismatches.join("; ")}`);
+    const lifted = checked.lifted[0]!;
+    assert.equal(lifted.tier, "havoc", `${fx.name} must lift as havoc`);
+    assert.equal(requireArm64TierForConsumer(lifted, "verifier").ok, true);
+    assert.equal(requireArm64TierForConsumer(lifted, "eval").ok, false);
+    const st = createArm64ConcreteState(4096, u64FromLoHi(0, 0));
+    const ev = evalArm64Ir(lifted, st);
+    assert.equal(ev.ok, false, `${fx.name} must be refused by concrete evaluator`);
+  }
+
+  // 2. PRRT_kwDOSejWrM7Gvfg5: PC-relative literal loads at nonzero instruction offsets read `offset + simm19*4`
+  //    (never `2*offset + simm19*4`) and preserve exact `memAccess.disp` for decoder cross-checking.
+  //    offset 0: nop, offset 4: nop, offset 8: ldr x0, +8 (reads offset 16), offset 12: ldrsw x1, +12 (reads offset 24)
+  const litProgram = decodeArm64Words([0xd503201f, 0xd503201f, 0x58000040, 0x98000061]);
+  const litChecked = liftAndCheckArm64(litProgram);
+  assert.equal(litChecked.ok, true, litChecked.ok ? "" : litChecked.mismatches.join("; "));
+  assert.equal(litProgram[2]!.offset, 8);
+  assert.equal(litProgram[2]!.memAccess[0]!.disp, 16);
+  assert.equal(litProgram[3]!.offset, 12);
+  assert.equal(litProgram[3]!.memAccess[0]!.disp, 24);
+
+  const litSt = createArm64ConcreteState(4096, u64FromLoHi(0, 0));
+  const litDv = new DataView(litSt.mem.buffer);
+  litDv.setUint32(16, 0x11223344, true);
+  litDv.setUint32(20, 0x55667788, true);
+  litDv.setUint32(24, 0xfffffffe, true); // -2 signed 32-bit
+  // Put sentinel junk at double-offset addresses (24/32/36) to prove no double-add
+  litDv.setUint32(28, 0xbad0bad0, true);
+  litDv.setUint32(36, 0xdeaddead, true);
+
+  litSt.pc = 8;
+  const evLit64 = evalArm64Ir(litChecked.lifted[2]!, litSt);
+  assert.equal(evLit64.ok, true, evLit64.ok ? "" : evLit64.message);
+  assert.deepEqual(evLit64.state.regs[0], u64FromLoHi(0x11223344, 0x55667788));
+
+  const evLitSw = evalArm64Ir(litChecked.lifted[3]!, evLit64.state);
+  assert.equal(evLitSw.ok, true, evLitSw.ok ? "" : evLitSw.message);
+  assert.deepEqual(evLitSw.state.regs[1], u64FromLoHi(0xfffffffe, 0xffffffff));
+
+  // 3. PRRT_kwDOSejWrM7Gvfg6: unscaled signed loads (`ldursb`, `ldursh`, `ldursw`) sign-extend negative values.
+  const signedUnscaled: { name: string; word: number; expected: ReturnType<typeof u64FromLoHi> }[] = [
+    { name: "ldursb x0, [x3]", word: 0x38800060, expected: u64FromLoHi(0xffffff80, 0xffffffff) },
+    { name: "ldursb w0, [x3]", word: 0x38c00060, expected: u64FromLoHi(0xffffff80, 0) },
+    { name: "ldursh x0, [x3]", word: 0x78800060, expected: u64FromLoHi(0xffff8080, 0xffffffff) },
+    { name: "ldursh w0, [x3]", word: 0x78c00060, expected: u64FromLoHi(0xffff8080, 0) },
+    { name: "ldursw x0, [x3]", word: 0xb8800060, expected: u64FromLoHi(0x80008080, 0xffffffff) },
+  ];
+  for (const fx of signedUnscaled) {
+    const insns = decodeArm64Words([fx.word]);
+    const checked = liftAndCheckArm64(insns);
+    assert.equal(checked.ok, true, checked.ok ? "" : `${fx.name}: ${checked.mismatches.join("; ")}`);
+    assert.equal(checked.lifted[0]!.tier, "exact");
+
+    const st = createArm64ConcreteState(4096, u64FromLoHi(0x20000, 0));
+    const dv = new DataView(st.mem.buffer);
+    dv.setUint32(0, 0x80008080, true); // byte=0x80 (-128), half=0x8080 (-32640), word=0x80008080 (-2147450752)
+    writeArm64RegPlace(st, { reg: "x3", width: 64 }, u64FromLoHi(0x20000, 0));
+    const ev = evalArm64Ir(checked.lifted[0]!, st);
+    assert.equal(ev.ok, true, ev.ok ? "" : `${fx.name}: ${ev.message}`);
+    assert.deepEqual(ev.state.regs[0], fx.expected, `${fx.name} sign-extension mismatch`);
+  }
+});
+
+test("pac-ret: authenticated returns restore the frame and PAC keeps x30's entry identity", () => {
+  const words = (hex: string[]): number[] =>
+    hex.flatMap((h) => {
+      const w = Number.parseInt(h.replace(/[^0-9a-f]/gi, ""), 16);
+      return [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+    });
+  const maybeProfile = arm64ProfileById("zerolang-leaf-arm64-v1");
+  assert.notEqual(maybeProfile, null, "the AArch64 leaf profile must exist");
+  const profile = maybeProfile as NonNullable<typeof maybeProfile>;
+
+  // A balanced PAC prologue/epilogue: `paciasp; retaa` leaves sp alone and signs/authenticates x30.
+  const balanced = words(["d503233f", "d65f0bff"]);
+  const balancedRes = verifyLeafIr(balanced, profile);
+  assert.equal(
+    balancedRes.ok,
+    true,
+    `balanced paciasp/retaa must verify through the IR: ${balancedRes.code} ${balancedRes.message}`,
+  );
+
+  // `paciasp; autiasp; ret` (sign, authenticate, plain return) must also keep the saved x30
+  // identity through both PAC instructions.
+  const authenticating = words(["d503233f", "d50323bf", "d65f03c0"]);
+  const authenticatingRes = verifyLeafIr(authenticating, profile);
+  assert.equal(
+    authenticatingRes.ok,
+    true,
+    `paciasp/autiasp/ret must verify through the IR: ${authenticatingRes.code} ${authenticatingRes.message}`,
+  );
+
+  // An authenticated return without restoring the frame is a stack imbalance, which only
+  // surfaces if `retaa` reaches the return-discipline checks.
+  const unbalanced = words(["d503233f", "d10043ff", "d65f0bff"]); // paciasp; sub sp, sp, #16; retaa
+  const unbalancedRes = verifyLeafIr(unbalanced, profile);
+  assert.equal(unbalancedRes.ok, false, "retaa without restoring sp must be refused");
+  assert.equal(unbalancedRes.code, "stack-imbalance");
 });

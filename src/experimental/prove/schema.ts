@@ -26,6 +26,7 @@ import {
   SPEC_SCHEMA,
   type RoutineSpec,
   type SpecBinaryOp,
+  type SpecByteSpanRef,
   type SpecCmpOp,
   type SpecExpr,
   type SpecFold,
@@ -33,6 +34,13 @@ import {
   type SpecParam,
   type SpecParseResult,
   type SpecResult,
+  type SpecSecretClassification,
+  type SpecSecretEraseMemory,
+  type SpecSecretOutput,
+  type SpecSecretParam,
+  type SpecSecretReturn,
+  type SpecSecretScope,
+  type SpecSecrets,
   type SpecSort,
   type SpecSpanExpr,
   type U65,
@@ -398,6 +406,7 @@ type TypeEnv = {
   allowMachineRefs?: boolean;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
+  elem2Sort?: SpecSort | null;
 };
 
 type ExprCheckResult =
@@ -563,6 +572,15 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
     if (env.elemSort === null) return { ok: false, code: "spec-invalid", message: "op 'elem' is valid only inside a fold step" };
     return { ok: true, expr: { op: "elem" }, sort: env.elemSort };
+  }
+
+  if (op === "elem2") {
+    const bad = checkAllowedKeys(obj, ["op"], "elem2");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (env.elem2Sort === undefined || env.elem2Sort === null) {
+      return { ok: false, code: "spec-invalid", message: "op 'elem2' is valid only inside a two-pointer fold step (with ptr2)" };
+    }
+    return { ok: true, expr: { op: "elem2" }, sort: env.elem2Sort };
   }
 
   if (op === "lit") {
@@ -817,6 +835,365 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
   return { ok: false, code: "spec-invalid", message: `unknown expression op '${op}'` };
 }
 
+const MAX_SPEC_SECRET_SPANS = 64;
+const MAX_DECLASSIFY_REASON_CHARS = 256;
+
+function isValidReasonString(s: string): boolean {
+  if (s.length === 0 || s.length > MAX_DECLASSIFY_REASON_CHARS) return false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) return false;
+  }
+  return true;
+}
+
+function spanExprUsesParam(expr: SpecSpanExpr | null, name: string): boolean {
+  if (expr === null) return false;
+  if (expr.op === "const") return false;
+  if (expr.op === "param") return expr.name === name;
+  return spanExprUsesParam(expr.a, name) || spanExprUsesParam(expr.b, name);
+}
+
+function parseByteSpanRef(
+  val: JsonValue | null,
+  params: readonly SpecParam[],
+  label: string,
+): { ok: true; ref: SpecByteSpanRef } | { ok: false; code: string; message: string } {
+  if (val === null) {
+    return { ok: false, code: "spec-secret-invalid-span", message: `${label} is required` };
+  }
+  const n = asSafeInt(val);
+  if (n !== null) {
+    if (n < 0 || n > PROFILE_MAX_TRACKED) {
+      return { ok: false, code: "spec-secret-invalid-span", message: `${label} integer must be in [0, ${String(PROFILE_MAX_TRACKED)}]` };
+    }
+    return { ok: true, ref: { kind: "const", value: n } };
+  }
+  const name = asString(val);
+  if (name !== null) {
+    const p = lookupParam(params, name);
+    if (p === null) {
+      return { ok: false, code: "spec-secret-unknown-ident", message: `${label} references unknown parameter '${name}'` };
+    }
+    if (p.kind !== "int") {
+      return { ok: false, code: "spec-secret-invalid-span", message: `${label} parameter '${name}' must be kind 'int', not '${p.kind}'` };
+    }
+    return { ok: true, ref: { kind: "param", name } };
+  }
+  return { ok: false, code: "spec-secret-invalid-span", message: `${label} must be a non-negative integer or int parameter name` };
+}
+
+function checkByteSpanBounds(
+  ptrParam: SpecParam & { kind: "ptr" },
+  offBytes: SpecByteSpanRef,
+  lenBytes: SpecByteSpanRef,
+  label: string,
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (lenBytes.kind === "const" && lenBytes.value === 0) {
+    return { ok: false, code: "spec-secret-invalid-span", message: `${label}.len_bytes must be positive` };
+  }
+  if (ptrParam.fixedSpan !== null) {
+    if (offBytes.kind === "const" && offBytes.value > ptrParam.fixedSpan) {
+      return { ok: false, code: "spec-secret-span-out-of-bounds", message: `${label}.off_bytes (${String(offBytes.value)}) exceeds fixed_span (${String(ptrParam.fixedSpan)})` };
+    }
+    if (lenBytes.kind === "const" && lenBytes.value > ptrParam.fixedSpan) {
+      return { ok: false, code: "spec-secret-span-out-of-bounds", message: `${label}.len_bytes (${String(lenBytes.value)}) exceeds fixed_span (${String(ptrParam.fixedSpan)})` };
+    }
+    if (offBytes.kind === "const" && lenBytes.kind === "const" && offBytes.value + lenBytes.value > ptrParam.fixedSpan) {
+      return {
+        ok: false,
+        code: "spec-secret-span-out-of-bounds",
+        message: `${label} span [${String(offBytes.value)}, ${String(offBytes.value + lenBytes.value)}) exceeds fixed_span (${String(ptrParam.fixedSpan)})`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function spansOverlap(
+  aOff: SpecByteSpanRef,
+  aLen: SpecByteSpanRef,
+  bOff: SpecByteSpanRef,
+  bLen: SpecByteSpanRef,
+): boolean {
+  if (aOff.kind === "const" && aLen.kind === "const" && bOff.kind === "const" && bLen.kind === "const") {
+    const aEnd = aOff.value + aLen.value;
+    const bEnd = bOff.value + bLen.value;
+    return aOff.value < bEnd && bOff.value < aEnd;
+  }
+  // If both start at 0 with symbolic length, or share identical offset, conservatively treat as overlapping.
+  if (aOff.kind === "const" && bOff.kind === "const" && aOff.value === bOff.value) {
+    return true;
+  }
+  if (aOff.kind === "param" && bOff.kind === "param" && aOff.name === bOff.name) {
+    return true;
+  }
+  // When one span covers from 0 to a symbolic length on the same ptr, another span on the same ptr may overlap.
+  return true;
+}
+
+function parseAndValidateSecrets(
+  val: JsonValue,
+  params: readonly SpecParam[],
+  returns: readonly SpecResult[],
+): { ok: true; secrets: SpecSecrets } | { ok: false; code: string; message: string } {
+  const obj = asObj(val);
+  if (obj === null) {
+    return { ok: false, code: "spec-invalid", message: "secrets must be a JSON object" };
+  }
+  const badRoot = checkAllowedKeys(obj, ["params", "returns", "outputs", "erase"], "secrets");
+  if (badRoot !== null) {
+    return { ok: false, code: "spec-invalid", message: badRoot };
+  }
+
+  // 1. secrets.params (required, non-empty)
+  const spVal = objGet(obj, "params");
+  const spArr = asArr(spVal);
+  if (spArr === null) {
+    return { ok: false, code: "spec-invalid", message: "secrets.params must be an array" };
+  }
+  if (spArr.length === 0) {
+    return { ok: false, code: "spec-secret-empty", message: "secrets.params must declare at least one secret parameter" };
+  }
+  if (spArr.length > MAX_SPEC_PARAMS) {
+    return { ok: false, code: "spec-too-large", message: `secrets.params count exceeds ${String(MAX_SPEC_PARAMS)}` };
+  }
+  const secretParams: SpecSecretParam[] = [];
+  const seenParams = new Set<string>();
+  for (let i = 0; i < spArr.length; i++) {
+    const item = asObj(spArr[i] as JsonValue);
+    if (item === null) return { ok: false, code: "spec-invalid", message: `secrets.params[${String(i)}] must be an object` };
+    const bad = checkAllowedKeys(item, ["name", "scope"], `secrets.params[${String(i)}]`);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const name = asString(objGet(item, "name"));
+    const scopeRaw = asString(objGet(item, "scope"));
+    if (name === null) return { ok: false, code: "spec-invalid", message: `secrets.params[${String(i)}].name must be a string` };
+    if (seenParams.has(name)) return { ok: false, code: "spec-secret-duplicate", message: `duplicate secret parameter '${name}'` };
+    seenParams.add(name);
+    const param = lookupParam(params, name);
+    if (param === null) return { ok: false, code: "spec-secret-unknown-ident", message: `secrets.params references unknown parameter '${name}'` };
+    if (scopeRaw !== "value" && scopeRaw !== "pointee" && scopeRaw !== "both") {
+      return { ok: false, code: "spec-secret-invalid-scope", message: `secrets.params[${String(i)}].scope must be 'value', 'pointee', or 'both'` };
+    }
+    const scope: SpecSecretScope = scopeRaw;
+    if (param.kind === "int") {
+      if (scope !== "value") {
+        return { ok: false, code: "spec-secret-invalid-scope", message: `int parameter '${name}' supports only scope 'value', got '${scope}'` };
+      }
+      for (let j = 0; j < params.length; j++) {
+        const other = params[j] as SpecParam;
+        if (other.kind === "ptr" && (other.spanParam === name || spanExprUsesParam(other.spanExpr, name))) {
+          return {
+            ok: false,
+            code: "spec-secret-span-driver",
+            message: `int parameter '${name}' drives the span of pointer '${other.name}' and cannot be marked secret`,
+          };
+        }
+      }
+    } else {
+      if ((scope === "pointee" || scope === "both") && param.access === "write") {
+        return {
+          ok: false,
+          code: "spec-secret-invalid-scope",
+          message: `write-only pointer '${name}' cannot declare input secret scope '${scope}'`,
+        };
+      }
+    }
+    secretParams.push({ name, scope });
+  }
+
+  // 2. secrets.returns (optional)
+  const secretReturns: SpecSecretReturn[] = [];
+  const srVal = objGet(obj, "returns");
+  if (srVal !== null) {
+    const srArr = asArr(srVal);
+    if (srArr === null) return { ok: false, code: "spec-invalid", message: "secrets.returns must be an array" };
+    if (srArr.length > MAX_SPEC_RETURNS) {
+      return { ok: false, code: "spec-too-large", message: `secrets.returns count exceeds ${String(MAX_SPEC_RETURNS)}` };
+    }
+    const seenRet = new Set<string>();
+    for (let i = 0; i < srArr.length; i++) {
+      const item = asObj(srArr[i] as JsonValue);
+      if (item === null) return { ok: false, code: "spec-invalid", message: `secrets.returns[${String(i)}] must be an object` };
+      const bad = checkAllowedKeys(item, ["name", "classification", "reason"], `secrets.returns[${String(i)}]`);
+      if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+      const name = asString(objGet(item, "name"));
+      const clsRaw = asString(objGet(item, "classification"));
+      if (name === null) return { ok: false, code: "spec-invalid", message: `secrets.returns[${String(i)}].name must be a string` };
+      if (seenRet.has(name)) return { ok: false, code: "spec-secret-duplicate", message: `duplicate secret return '${name}'` };
+      seenRet.add(name);
+      if (lookupResult(returns, name) === null) {
+        return { ok: false, code: "spec-secret-unknown-ident", message: `secrets.returns references unknown return '${name}'` };
+      }
+      if (clsRaw !== "public" && clsRaw !== "secret" && clsRaw !== "declassified") {
+        return { ok: false, code: "spec-invalid", message: `secrets.returns[${String(i)}].classification must be 'public', 'secret', or 'declassified'` };
+      }
+      const classification: SpecSecretClassification = clsRaw;
+      const reasonVal = objGet(item, "reason");
+      let reason: string | null = null;
+      if (classification === "declassified") {
+        const rs = asString(reasonVal);
+        if (rs === null || !isValidReasonString(rs)) {
+          return {
+            ok: false,
+            code: "spec-secret-declassify-missing-reason",
+            message: `declassified return '${name}' requires a non-empty printable ASCII reason (1..${String(MAX_DECLASSIFY_REASON_CHARS)} chars)`,
+          };
+        }
+        reason = rs;
+      } else if (reasonVal !== null) {
+        return { ok: false, code: "spec-invalid", message: `return '${name}' with classification '${classification}' must not include 'reason'` };
+      }
+      secretReturns.push({ name, classification, reason });
+    }
+  }
+
+  // 3. secrets.outputs (optional)
+  const secretOutputs: SpecSecretOutput[] = [];
+  const soVal = objGet(obj, "outputs");
+  if (soVal !== null) {
+    const soArr = asArr(soVal);
+    if (soArr === null) return { ok: false, code: "spec-invalid", message: "secrets.outputs must be an array" };
+    if (soArr.length > MAX_SPEC_SECRET_SPANS) {
+      return { ok: false, code: "spec-too-large", message: `secrets.outputs count exceeds ${String(MAX_SPEC_SECRET_SPANS)}` };
+    }
+    for (let i = 0; i < soArr.length; i++) {
+      const label = `secrets.outputs[${String(i)}]`;
+      const item = asObj(soArr[i] as JsonValue);
+      if (item === null) return { ok: false, code: "spec-invalid", message: `${label} must be an object` };
+      const bad = checkAllowedKeys(item, ["ptr", "off_bytes", "len_bytes", "classification", "reason"], label);
+      if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+      const ptrName = asString(objGet(item, "ptr"));
+      if (ptrName === null) return { ok: false, code: "spec-invalid", message: `${label}.ptr must be a string` };
+      const ptrParam = lookupParam(params, ptrName);
+      if (ptrParam === null) return { ok: false, code: "spec-secret-unknown-ident", message: `${label}.ptr references unknown parameter '${ptrName}'` };
+      if (ptrParam.kind !== "ptr" || ptrParam.access === "read") {
+        return { ok: false, code: "spec-secret-invalid-span", message: `${label}.ptr '${ptrName}' must be a writable pointer parameter` };
+      }
+      const offRes = parseByteSpanRef(objGet(item, "off_bytes"), params, `${label}.off_bytes`);
+      if (!offRes.ok) return offRes;
+      const lenRes = parseByteSpanRef(objGet(item, "len_bytes"), params, `${label}.len_bytes`);
+      if (!lenRes.ok) return lenRes;
+      const bnd = checkByteSpanBounds(ptrParam, offRes.ref, lenRes.ref, label);
+      if (!bnd.ok) return bnd;
+      const clsRaw = asString(objGet(item, "classification"));
+      if (clsRaw !== "secret" && clsRaw !== "declassified") {
+        return { ok: false, code: "spec-invalid", message: `${label}.classification must be 'secret' or 'declassified'` };
+      }
+      const reasonVal = objGet(item, "reason");
+      let reason: string | null = null;
+      if (clsRaw === "declassified") {
+        const rs = asString(reasonVal);
+        if (rs === null || !isValidReasonString(rs)) {
+          return { ok: false, code: "spec-secret-declassify-missing-reason", message: `${label} declassified output requires a valid printable ASCII reason` };
+        }
+        reason = rs;
+      } else if (reasonVal !== null) {
+        return { ok: false, code: "spec-invalid", message: `${label} with classification 'secret' must not include 'reason'` };
+      }
+      for (let j = 0; j < secretOutputs.length; j++) {
+        const prev = secretOutputs[j] as SpecSecretOutput;
+        if (prev.ptr === ptrName && spansOverlap(prev.offBytes, prev.lenBytes, offRes.ref, lenRes.ref)) {
+          return { ok: false, code: "spec-secret-span-overlap", message: `${label} overlaps an earlier secrets.outputs span on '${ptrName}'` };
+        }
+      }
+      secretOutputs.push({ ptr: ptrName, offBytes: offRes.ref, lenBytes: lenRes.ref, classification: clsRaw, reason });
+    }
+  }
+
+  // 4. secrets.erase (required object)
+  const erVal = objGet(obj, "erase");
+  const erObj = asObj(erVal);
+  if (erObj === null) {
+    return { ok: false, code: "spec-invalid", message: "secrets.erase must be a JSON object" };
+  }
+  const badErase = checkAllowedKeys(erObj, ["registers", "flags", "stack", "memory"], "secrets.erase");
+  if (badErase !== null) return { ok: false, code: "spec-invalid", message: badErase };
+
+  const regVal = objGet(erObj, "registers");
+  if (regVal !== null) {
+    const rs = asString(regVal);
+    if (rs !== "all_non_return") {
+      return { ok: false, code: "spec-secret-erasure-weakened", message: "secrets.erase.registers must be 'all_non_return'" };
+    }
+  }
+  const flagsVal = objGet(erObj, "flags");
+  if (flagsVal !== null) {
+    const fb = asBool(flagsVal);
+    if (fb !== true) {
+      return { ok: false, code: "spec-secret-erasure-weakened", message: "secrets.erase.flags must be true" };
+    }
+  }
+  const stackVal = objGet(erObj, "stack");
+  if (stackVal !== null) {
+    const ss = asString(stackVal);
+    if (ss !== "allocated_and_red_zone") {
+      return { ok: false, code: "spec-secret-erasure-weakened", message: "secrets.erase.stack must be 'allocated_and_red_zone'" };
+    }
+  }
+
+  const eraseMemory: SpecSecretEraseMemory[] = [];
+  const emVal = objGet(erObj, "memory");
+  if (emVal !== null) {
+    const emArr = asArr(emVal);
+    if (emArr === null) return { ok: false, code: "spec-invalid", message: "secrets.erase.memory must be an array" };
+    if (emArr.length > MAX_SPEC_SECRET_SPANS) {
+      return { ok: false, code: "spec-too-large", message: `secrets.erase.memory count exceeds ${String(MAX_SPEC_SECRET_SPANS)}` };
+    }
+    for (let i = 0; i < emArr.length; i++) {
+      const label = `secrets.erase.memory[${String(i)}]`;
+      const item = asObj(emArr[i] as JsonValue);
+      if (item === null) return { ok: false, code: "spec-invalid", message: `${label} must be an object` };
+      const bad = checkAllowedKeys(item, ["ptr", "off_bytes", "len_bytes"], label);
+      if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+      const ptrName = asString(objGet(item, "ptr"));
+      if (ptrName === null) return { ok: false, code: "spec-invalid", message: `${label}.ptr must be a string` };
+      const ptrParam = lookupParam(params, ptrName);
+      if (ptrParam === null) return { ok: false, code: "spec-secret-unknown-ident", message: `${label}.ptr references unknown parameter '${ptrName}'` };
+      if (ptrParam.kind !== "ptr") {
+        return { ok: false, code: "spec-secret-invalid-span", message: `${label}.ptr '${ptrName}' must be a pointer parameter` };
+      }
+      if (ptrParam.access === "read") {
+        return { ok: false, code: "spec-secret-readonly-erase", message: `${label}.ptr '${ptrName}' is read-only and cannot be erased` };
+      }
+      const offRes = parseByteSpanRef(objGet(item, "off_bytes"), params, `${label}.off_bytes`);
+      if (!offRes.ok) return offRes;
+      const lenRes = parseByteSpanRef(objGet(item, "len_bytes"), params, `${label}.len_bytes`);
+      if (!lenRes.ok) return lenRes;
+      const bnd = checkByteSpanBounds(ptrParam, offRes.ref, lenRes.ref, label);
+      if (!bnd.ok) return bnd;
+      for (let j = 0; j < eraseMemory.length; j++) {
+        const prev = eraseMemory[j] as SpecSecretEraseMemory;
+        if (prev.ptr === ptrName && spansOverlap(prev.offBytes, prev.lenBytes, offRes.ref, lenRes.ref)) {
+          return { ok: false, code: "spec-secret-span-overlap", message: `${label} overlaps an earlier secrets.erase.memory span on '${ptrName}'` };
+        }
+      }
+      for (let j = 0; j < secretOutputs.length; j++) {
+        const out = secretOutputs[j] as SpecSecretOutput;
+        if (out.ptr === ptrName && spansOverlap(out.offBytes, out.lenBytes, offRes.ref, lenRes.ref)) {
+          return { ok: false, code: "spec-secret-conflict", message: `${label} conflicts with secrets.outputs span on '${ptrName}'` };
+        }
+      }
+      eraseMemory.push({ ptr: ptrName, offBytes: offRes.ref, lenBytes: lenRes.ref });
+    }
+  }
+
+  return {
+    ok: true,
+    secrets: {
+      params: secretParams,
+      returns: secretReturns,
+      outputs: secretOutputs,
+      erase: {
+        registers: "all_non_return",
+        flags: true,
+        stack: "allocated_and_red_zone",
+        memory: eraseMemory,
+      },
+    },
+  };
+}
+
 /**
  * Parses and statically sort-checks a `zerolang-spec-v1` JSON string.
  * When `contractText` is supplied, imports ABI parameter/result types and contract
@@ -835,7 +1212,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (root === null) {
     return fail("spec-invalid", "spec root must be a JSON object");
   }
-  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures"], "spec root");
+  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "secrets"], "spec root");
   if (badRoot !== null) {
     return fail("spec-invalid", badRoot);
   }
@@ -850,6 +1227,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   let stackBytes = 0;
   let redZoneBytes = 0;
   let disjointPairs: [string, string][] = [];
+  let contractPreserves: string[] = [];
 
   if (contractText !== null) {
     const cParsed = parseJson(contractText);
@@ -874,6 +1252,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     stackBytes = imported.stackBytes;
     redZoneBytes = imported.redZoneBytes;
     disjointPairs = imported.disjointPairs;
+    contractPreserves = cVal.value.abi.preserves.slice();
   } else {
     const pVal = objGet(root, "params");
     const rVal = objGet(root, "returns");
@@ -903,11 +1282,16 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     for (let i = 0; i < fArr.length; i++) {
       const fObj = asObj(fArr[i] as JsonValue);
       if (fObj === null) return fail("spec-invalid", `folds[${String(i)}] must be an object`);
-      const badF = checkAllowedKeys(fObj, ["name", "elem", "ptr", "count", "init", "step"], `folds[${String(i)}]`);
+      const badF = checkAllowedKeys(fObj, ["name", "elem", "ptr", "ptr2", "count", "init", "step"], `folds[${String(i)}]`);
       if (badF !== null) return fail("spec-invalid", badF);
       const name = asString(objGet(fObj, "name"));
       const elem = asString(objGet(fObj, "elem"));
       const ptr = asString(objGet(fObj, "ptr"));
+      const ptr2Val = objGet(fObj, "ptr2");
+      const ptr2 = ptr2Val === null || ptr2Val.kind === "null" ? null : asString(ptr2Val);
+      if (ptr2Val !== null && ptr2Val.kind !== "null" && ptr2 === null) {
+        return fail("spec-invalid", `fold '${String(name)}' ptr2 must be a pointer parameter name or null`);
+      }
       const count = asString(objGet(fObj, "count"));
       if (name === null || !isValidSpecIdent(name)) return fail("spec-invalid", `folds[${String(i)}].name must be a valid identifier`);
       if (seenFolds.has(name)) {
@@ -918,6 +1302,12 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
       const pPtr = lookupParam(params, ptr);
       if (pPtr === null || pPtr.kind !== "ptr") return fail("spec-type-error", `fold '${name}' ptr '${ptr}' is not a pointer parameter`);
+      if (ptr2 !== null) {
+        const pPtr2 = lookupParam(params, ptr2);
+        if (pPtr2 === null || pPtr2.kind !== "ptr") {
+          return fail("spec-type-error", `fold '${name}' ptr2 '${ptr2}' is not a pointer parameter`);
+        }
+      }
       const pCnt = lookupParam(params, count);
       if (pCnt === null || pCnt.kind !== "int" || pCnt.sort !== "u64") {
         return fail("spec-type-error", `fold '${name}' count '${count}' must be a u64 parameter`);
@@ -926,20 +1316,20 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       const stepVal = objGet(fObj, "step");
       if (initVal === null || stepVal === null) return fail("spec-invalid", `fold '${name}' requires init and step`);
       const initEnv: TypeEnv = {
-        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
+        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null, elem2Sort: null,
       };
       const initRes = parseAndCheckExpr(initVal, initEnv, 0);
       if (!initRes.ok) return fail(initRes.code, initRes.message);
       const elemSort: SpecSort = elem === "u8" ? "u8" : "u64";
       const stepEnv: TypeEnv = {
-        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: initRes.sort, elemSort,
+        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: initRes.sort, elemSort, elem2Sort: ptr2 !== null ? elemSort : null,
       };
       const stepRes = parseAndCheckExpr(stepVal, stepEnv, 0);
       if (!stepRes.ok) return fail(stepRes.code, stepRes.message);
       if (stepRes.sort !== initRes.sort) {
         return fail("spec-type-error", `fold '${name}' step sort (${stepRes.sort}) must match init sort (${initRes.sort})`);
       }
-      folds.push({ name, elem, ptr, count, init: initRes.expr, step: stepRes.expr, sort: initRes.sort });
+      folds.push({ name, elem, ptr, ptr2, count, init: initRes.expr, step: stepRes.expr, sort: initRes.sort });
     }
   }
 
@@ -1002,6 +1392,14 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     ensures.push(checked.expr);
   }
 
+  let secrets: SpecSecrets | null = null;
+  const secretsVal = objGet(root, "secrets");
+  if (secretsVal !== null) {
+    const secRes = parseAndValidateSecrets(secretsVal, params, returns);
+    if (!secRes.ok) return fail(secRes.code, secRes.message);
+    secrets = secRes.secrets;
+  }
+
   return {
     ok: true,
     spec: {
@@ -1013,9 +1411,11 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       folds,
       requires,
       ensures,
+      secrets,
       stackBytes,
       redZoneBytes,
       disjointPairs,
+      contractPreserves,
     },
   };
 }

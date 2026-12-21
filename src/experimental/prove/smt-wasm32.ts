@@ -1225,6 +1225,7 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
     }
     case "acc": return "u64";
     case "elem": return "u8";
+    case "elem2": return "u8";
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, spec);
     case "bitnot": return exprSort(expr.x, spec);
@@ -1333,6 +1334,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "let": return ctx.letTerms.get(expr.name) ?? null;
     case "acc": return ctx.accTerm;
     case "elem": return ctx.elemTerm;
+    case "elem2": return null;
     case "lit": return expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort);
     case "bin": {
       const a = lowerWasmExpr(expr.a, ctx);
