@@ -442,3 +442,27 @@ test("the whole-program path reads no leaf decoder", () => {
   const archX64: string = readFileSync(join(ROOT, "native", "guest-arch-x64.h"), "utf8");
   assert.equal(archX64.includes("PTRACE_POKETEXT"), false, "the x64 arch header never writes a guest byte");
 });
+
+test("default ELF syscalls cannot rewrite supervisor-shared metadata via mprotect", () => {
+  /* mprotect(0x50000000, 4096, PROT_READ|PROT_WRITE), then write entry=0xdeadbeef and
+   * region_count=0 into the shared metadata page at 0x50000000, then exit_group(0). */
+  const REWRITE_SHARED_METADATA: string =
+    "b80a000000" + // mov eax, 10 (SYS_mprotect)
+    "bf00000050" + // mov edi, 0x50000000 (SHARE_BASE)
+    "be00100000" + // mov esi, 4096
+    "ba03000000" + // mov edx, PROT_READ|PROT_WRITE
+    "0f05" + // syscall
+    "bf00000050" + // mov edi, 0x50000000
+    "c74730efbeadde" + // mov dword [rdi+48], 0xdeadbeef (entry lo)
+    "c7473400000000" + // mov dword [rdi+52], 0 (entry hi)
+    "c7476000000000" + // mov dword [rdi+96], 0 (region_count)
+    "b8e7000000" + // mov eax, 231 (SYS_exit_group)
+    "31ff" + // xor edi, edi
+    "0f05"; // syscall
+
+  const attempt = run(elfImage({ codeHex: REWRITE_SHARED_METADATA }));
+  assert.equal(attempt.outcome, "fault", "writing to SHARE_BASE must fault once unmapped");
+  assert.equal(attempt.signalName, "SIGSEGV");
+  assert.equal(attempt.entry, "0x401000", "supervisor entry metadata must remain intact");
+  assert.ok(attempt.regions.length > 0, "supervisor region table must remain intact");
+});

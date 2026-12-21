@@ -33,6 +33,7 @@ export const SIGSYS: number = 31;
 
 const OUTPUT_FSIZE_LIMIT: number = 64 * 1024 * 1024;
 const OUTPUT_TOTAL_LIMIT: number = 64 * 1024 * 1024;
+const OUTPUT_INODE_LIMIT: number = 256;
 const AT_FDCWD_32: number = -100;
 
 const EPERM: number = 1;
@@ -45,6 +46,7 @@ const EINVAL: number = 22;
 const EMFILE: number = 24;
 const ENOTTY: number = 25;
 const EFBIG: number = 27;
+const ENOSPC: number = 28;
 const EROFS: number = 30;
 const ENOSYS: number = 38;
 
@@ -248,6 +250,7 @@ export class Arm64SyscallEnv {
   private readonly fds: Map<number, GuestFd> = new Map<number, GuestFd>();
   private nextFd: number = 3;
   private totalOutputBytes: number = 0;
+  private createdOutputFiles: number = 0;
   public exitCode: number = 0;
 
   constructor(
@@ -658,6 +661,17 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -ENOENT);
         return SYS_RESULT_CONTINUE;
       }
+      let existedBefore: boolean = false;
+      try {
+        lstatSync(resolved.hostPath);
+        existedBefore = true;
+      } catch {
+        existedBefore = false;
+      }
+      if ((flags & O_CREAT) !== 0 && !existedBefore && this.createdOutputFiles >= OUTPUT_INODE_LIMIT) {
+        this.setRet(cpu, -ENOSPC);
+        return SYS_RESULT_CONTINUE;
+      }
       let hostFlags: number = HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
       if (acc === O_WRONLY) hostFlags = HOST_O_WRONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
       else if (acc === O_RDWR) hostFlags = HOST_O_RDWR | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
@@ -668,6 +682,9 @@ export class Arm64SyscallEnv {
       let hostFd: number = -1;
       try {
         hostFd = openSync(resolved.hostPath, hostFlags, mode === 0 ? 0o644 : mode);
+        if ((flags & O_CREAT) !== 0 && !existedBefore) {
+          this.createdOutputFiles += 1;
+        }
         const st = fstatSync(hostFd);
         if (!st.isFile()) {
           closeSync(hostFd);
