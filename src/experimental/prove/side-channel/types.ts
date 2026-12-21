@@ -4,7 +4,10 @@
 import type { CallContext } from "../../../verify/calls.ts";
 import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 
-export type CtModelId = "x86_64-doitm-v1" | "x86_64-no-mul-v1";
+export type CtModelId =
+  | "x86_64-doitm-v1"
+  | "x86_64-no-mul-v1"
+  | "aarch64-dit-v1";
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 

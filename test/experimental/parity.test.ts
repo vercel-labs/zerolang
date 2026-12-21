@@ -67,6 +67,18 @@ const CASES: readonly Case[] = [
     ],
     env: {},
   },
+  {
+    args: [
+      "--experimental=prove", "prove",
+      "--target", "linux-aarch64",
+      "--hex", "test/experimental/fixtures/prove/ct_memeq-arm64.hex",
+      "--contract", "test/experimental/fixtures/prove/ct_memeq-arm64.contract.json",
+      "--spec", "test/experimental/fixtures/prove/ct_memeq.spec.json",
+      "--hints", "test/experimental/fixtures/prove/ct_memeq-arm64.proof.json",
+      "--mode", "side-channel",
+    ],
+    env: {},
+  },
 ];
 
 type Outcome = { status: number; stdout: string; stderr: string };

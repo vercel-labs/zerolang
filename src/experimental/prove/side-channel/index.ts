@@ -14,6 +14,28 @@ export {
   transferTablesSha256,
   type LatencyRow,
 } from "./tables-x64.ts";
+export {
+  ARM64_FLAG_C,
+  ARM64_FLAG_COUNT,
+  ARM64_FLAG_MASK_ALL,
+  ARM64_FLAG_MASK_C,
+  ARM64_FLAG_MASK_N,
+  ARM64_FLAG_MASK_V,
+  ARM64_FLAG_MASK_Z,
+  ARM64_FLAG_N,
+  ARM64_FLAG_NAMES,
+  ARM64_FLAG_V,
+  ARM64_FLAG_Z,
+  ARM64_LATENCY_TABLE,
+  arm64ConditionFlagsMask,
+  assumedCpuFeatureForArm64Model,
+  latencyTableArm64Sha256,
+  lookupArm64Latency,
+  transferTablesArm64Sha256,
+  type Arm64CtModelId,
+  type Arm64LatencyRow,
+} from "./tables-arm64.ts";
+export { verifySideChannelArm64 } from "./taint-arm64.ts";
 export { verifySideChannelX64 } from "./taint-x64.ts";
 export {
   FLAG_BIT_AF,

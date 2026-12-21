@@ -34,7 +34,7 @@ import {
   type ProofHints,
 } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
-import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const ABI_PARAM_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 const ABI_RET_REGS: readonly string[] = ["x0", "x1"];
@@ -2170,6 +2170,7 @@ type LowerCtx = {
   vars: Map<string, string>;
   accTerm: string | null;
   elemTerm: string | null;
+  elem2Term: string | null;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
   foldFnNames: Map<string, string>;
@@ -2364,9 +2365,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     case "elem":
       return ctx.elemTerm === null ? null : { term: ctx.elemTerm, safe: "true" };
     case "elem2":
-      /* A two-pointer fold step binds `elem2` for the x86-64 model only; the AArch64 model has no
-       * such binding, so the VC fails closed instead of reading an unbound term. */
-      return null;
+      return ctx.elem2Term === null ? null : { term: ctx.elem2Term, safe: "true" };
     case "lit":
       return {
         term: expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort),
@@ -2928,10 +2927,27 @@ function disjointPairAssertion(baseA: string, spanA: string, baseB: string, span
   );
 }
 
+function arm64ByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
+  if (ref.kind === "const") {
+    const lo = ref.value >>> 0;
+    const hi = Math.floor(ref.value / 4_294_967_296) >>> 0;
+    return { op: "lit", sort: "u64", raw: String(ref.value), value: { lo, hi, bit64: 0 }, boolValue: false };
+  }
+  const pRef: SpecExpr = { op: "param", name: ref.name };
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i] as SpecParam;
+    if (p.name === ref.name && p.kind === "int" && p.sort !== "u64") {
+      return { op: "zext", target: "u64", x: pRef };
+    }
+  }
+  return pRef;
+}
+
 export function emitArm64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
   hints: ProofHints | null,
+  eraseOnly: boolean = false,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -3079,6 +3095,7 @@ export function emitArm64ProofVcs(
     vars: new Map<string, string>(),
     accTerm: null,
     elemTerm: null,
+    elem2Term: null,
     accSort: null,
     elemSort: null,
     foldFnNames,
@@ -3098,6 +3115,11 @@ export function emitArm64ProofVcs(
     const ptrTerm = readParamTerm(entry.st, spec, paramBindings, f.ptr);
     if (cntTerm === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
+    }
+    const ptr2Name = f.ptr2 ?? null;
+    const ptr2Term = ptr2Name !== null ? readParamTerm(entry.st, spec, paramBindings, ptr2Name) : null;
+    if (ptr2Name !== null && ptr2Term === null) {
+      return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing secondary pointer '${ptr2Name}' binding` };
     }
     preAsserts.push("(bvult " + cntTerm + " #xffffffffffffffff)");
     const initLowered = lowerExprChecked(f.init, ctxBase);
@@ -3122,11 +3144,13 @@ export function emitArm64ProofVcs(
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     ctxBase.accTerm = "(" + fnName + " " + stepIdx + ")";
     ctxBase.elemTerm = loadMem(entry.st.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
+    ctxBase.elem2Term = ptr2Term !== null ? loadMem(entry.st.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
     ctxBase.accSort = f.sort;
     ctxBase.elemSort = f.elem === "u8" ? "u8" : "u64";
     const stepLowered = lowerExprChecked(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
+    ctxBase.elem2Term = null;
     ctxBase.accSort = null;
     ctxBase.elemSort = null;
     if (stepLowered === null) {
@@ -3228,11 +3252,39 @@ export function emitArm64ProofVcs(
   function lowerPost(curState: Arm64SymState): string | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
-    for (let i = 0; i < spec.ensures.length; i++) {
-      const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
-      if (c === null) return null;
-      if (c.safe !== "true") clauses.push(c.safe);
-      clauses.push(c.term);
+    if (!eraseOnly) {
+      for (let i = 0; i < spec.ensures.length; i++) {
+        const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
+        if (c === null) return null;
+        if (c.safe !== "true") clauses.push(c.safe);
+        clauses.push(c.term);
+      }
+    }
+    if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
+      for (let i = 0; i < spec.secrets.erase.memory.length; i++) {
+        const em = spec.secrets.erase.memory[i] as (typeof spec.secrets.erase.memory)[number];
+        const varName = "erase_i_" + String(i);
+        const loExpr = arm64ByteSpanRefToU64Expr(em.offBytes, spec.params);
+        const lenExpr = arm64ByteSpanRefToU64Expr(em.lenBytes, spec.params);
+        const hiExpr: SpecExpr = { op: "bin", binOp: "add", a: loExpr, b: lenExpr };
+        const eraseQuant: SpecExpr = {
+          op: "quant",
+          quant: "forall",
+          varName,
+          lo: loExpr,
+          hi: hiExpr,
+          body: {
+            op: "cmp",
+            cmpOp: "eq",
+            a: { op: "load", width: 1, mem: "post", ptr: em.ptr, off: { op: "var", name: varName } },
+            b: { op: "lit", sort: "u8", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+          },
+        };
+        const c = lowerExprChecked(eraseQuant, ctx);
+        if (c === null) return null;
+        if (c.safe !== "true") clauses.push(c.safe);
+        clauses.push(c.term);
+      }
     }
     if (clauses.length === 0) return "true";
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
