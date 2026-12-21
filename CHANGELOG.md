@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.14.3
+
+<!-- release:start -->
+
+### Features
+
+- `project.json` accepts an optional `allowed_syscalls` list of up to 128 canonical Linux syscall names on a native ELF target, refused as `project-invalid` on a `wasm32-*` target and for an unknown or duplicate name. `zero verify-elf` allows an authored `syscall` or `svc #0` site only when it starts a decoded syscall instruction, no span holds an indirect jump, an indirect call, or an uncontrolled return, every branch and call target lands on an instruction boundary, and the syscall-number register holds a statically proved constant whose name is in the list, and it refuses every other site as `elf-syscall`. `zero write`, `zero rollback`, and `zero catalog place` keep the field ([#675](https://github.com/vercel-labs/zerolang/pull/675))
+- The verifier proves the alignment every memory access requires, from 2 to 64 bytes, across the stack, the RIP-relative constant segment, and pointer accesses, refuses an access it cannot prove as `unaligned-memory-access`, and `zero catalog verify` checks alignment at final addresses ([#679](https://github.com/vercel-labs/zerolang/pull/679), [#680](https://github.com/vercel-labs/zerolang/pull/680))
+- `examples/pingpong` adds an HTTP/1.1 ping-pong server as a standalone Linux x86-64 static PIE written in hex, with specs, proofs, and tests ([#675](https://github.com/vercel-labs/zerolang/pull/675))
+
+### Fixes
+
+- WebAssembly decoding is bounded before it allocates, with limits of 16 MiB for a module slice, 50,000 locals per function, 262,144 locals and 1,000,000 instructions per module, 4096 nested control blocks, and 10,000 element segments, refused as `wasm-decode-limit` ([#676](https://github.com/vercel-labs/zerolang/pull/676))
+- `zero create --abi zerolang-avx512-v1`, a project whose `abi` names that profile, and a functional proof of it refuse with `profile-verify-only`, a code no exception may waive, and a catalog contract accepts a float parameter or return under any vector `isa_profile` ([#678](https://github.com/vercel-labs/zerolang/pull/678))
+
+### Experimental
+
+- `--experimental=prove` proves the 0grep kernels `strlen_cstr`, `memeq_unaligned`, `memeq_ascii_icase`, and `decode_uleb128_u32`, and their proof fixtures ship in `test/experimental/fixtures/prove` ([#623](https://github.com/vercel-labs/zerolang/pull/623))
+- `prove --smt-only` decodes an x86-64 routine with no contract and no profile, refuses privileged and unsupported instructions, and proves the memory bounds of every memory access on every exit path ([#623](https://github.com/vercel-labs/zerolang/pull/623), [#687](https://github.com/vercel-labs/zerolang/pull/687))
+- `prove --solver portfolio` runs z3 and bitwuzla side by side on every eligible query and records the winner and the cancelled sibling, and `--crosscheck-solver` requires both solvers to agree, refusing a disagreement as `prove-solver-disagreement` ([#684](https://github.com/vercel-labs/zerolang/pull/684))
+- The prover checks a proof result independently, with a `cvc5` Alethe proof checked by `carcara` and a quantifier-free VC translated to a Lean 4 `bv_decide` module, and each check fails closed on a hole, a trust step, or an invalid verdict ([#681](https://github.com/vercel-labs/zerolang/pull/681))
+- The wasm verifier is fuzzed against the wasm interpreter on generated modules ([#676](https://github.com/vercel-labs/zerolang/pull/676))
+- The side-channel prover reads the memory, flag, and register metadata the x86-64 decoder records, including condition-code forms, shift-count forms, and the `cwd`, `movhlps`, `movlhps`, and `vpslld` forms ([#682](https://github.com/vercel-labs/zerolang/pull/682))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.14.2
 
 <!-- release:start -->
