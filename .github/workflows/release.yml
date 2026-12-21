@@ -8,6 +8,13 @@ name: Release
 # The workflow refuses to build when the tag and the package version disagree, and it
 # refuses to build the command line when src/cli.ts is missing from the tagged commit.
 #
+# On pull requests that prepare a release (title starting with "Prepare", or changes to
+# the release workflows, CHANGELOG.md, or the package.json version) and on manual
+# workflow_dispatch runs with dry_run=true, the workflow runs every step except publishing
+# the GitHub release: changelog checks, all binary builds, smoke tests, and checksums. The
+# workflow starts for every pull request and the first job decides, so a prepare PR that
+# changes nothing else still runs the dry run.
+#
 # The release body is the CHANGELOG.md entry for the version, taken from between that
 # entry's `<!-- release:start -->` and `<!-- release:end -->` markers, with the compare
 # link to the previous tag appended. The release-prep change writes that entry, as the
@@ -19,63 +26,135 @@ on:
   push:
     tags:
       - "v*"
+  # Every pull request event is delivered: the first job decides whether to run the dry
+  # run, so a title alone can opt in. A `paths` filter would drop the event before the
+  # title was ever read, and a title edit from the pull request page would never arrive.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and release, for example v0.14.1
-        required: true
+        description: Existing tag to build and release, for example v0.14.1 (leave empty for a dry run on the current ref)
+        required: false
         type: string
+        default: ""
+      dry_run:
+        description: Build, checksum, and smoke-test without publishing a GitHub release
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
-env:
-  # The Zig version scriptc itself pins for linking cross targets.
-  ZIG_VERSION: "0.16.0"
+  group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   prepare:
-    name: Check the tag
+    name: Check release metadata
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      publish: ${{ steps.check.outputs.publish }}
+      checkout_ref: ${{ steps.check.outputs.checkout_ref }}
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
-          # The compare link needs the previous release's tag, so the history comes along.
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (github.event_name == 'push' && github.ref_name || '') }}
+          # The compare link and PR diff checks need the previous release's tag and base branch.
           fetch-depth: 0
 
       - name: Check the tag and the command line entry
         id: check
         shell: bash
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::tag $TAG does not match package.json version $version"
-            exit 1
+          should_run="true"
+          publish="true"
+          checkout_ref=""
+          tag=""
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            publish="false"
+            if ! git rev-parse --verify "origin/$BASE_REF" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin "$BASE_REF"
+            fi
+            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+            base_version="$(git show "origin/$BASE_REF:package.json" 2>/dev/null \
+              | node -e "const fs = require('fs'); console.log(JSON.parse(fs.readFileSync(0, 'utf8')).version)" \
+              || true)"
+
+            should_run="false"
+            case "$PR_TITLE" in
+              Prepare*) should_run="true" ;;
+            esac
+            if [ "$version" != "$base_version" ]; then
+              should_run="true"
+            fi
+            if printf '%s\n' "$changed" | grep -qxE '\.github/workflows/release(-build)?\.yml|CHANGELOG\.md'; then
+              should_run="true"
+            fi
+            tag="v$version"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_DRY_RUN" = "true" ]; then
+              publish="false"
+              if [ -n "$INPUT_TAG" ]; then
+                tag="$INPUT_TAG"
+                checkout_ref="$INPUT_TAG"
+              else
+                tag="v$version"
+              fi
+            else
+              if [ -z "$INPUT_TAG" ]; then
+                echo "::error::tag is required unless dry_run is true"
+                exit 1
+              fi
+              tag="$INPUT_TAG"
+              checkout_ref="$INPUT_TAG"
+            fi
+          else
+            tag="$REF_NAME"
+            checkout_ref="$REF_NAME"
           fi
-          if [ ! -f src/cli.ts ]; then
-            echo "::error::src/cli.ts is missing from $TAG; the zero command line lands with the project tool change"
-            exit 1
+
+          if [ "$should_run" = "true" ]; then
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::tag $tag does not match package.json version $version"
+              exit 1
+            fi
+            if [ ! -f src/cli.ts ]; then
+              echo "::error::src/cli.ts is missing from $tag"
+              exit 1
+            fi
+          else
+            echo "Skipping release dry run: PR title does not start with Prepare and no release or version file changed."
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$checkout_ref" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # The notes are written by hand in CHANGELOG.md, so a release without an entry stops
       # here instead of publishing whatever the pull request titles happen to say.
       - name: Take the changelog entry
+        if: steps.check.outputs.should_run == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,7 +164,7 @@ jobs:
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.md"
           if [ ! -f CHANGELOG.md ]; then
-            echo "::error::CHANGELOG.md is missing from $TAG; the release-prep change adds the entry"
+            echo "::error::CHANGELOG.md is missing from $TAG"
             exit 1
           fi
           awk -v version="$VERSION" '
@@ -101,7 +180,7 @@ jobs:
           ' CHANGELOG.md > "$notes" || {
             status=$?
             if [ "$status" = "3" ]; then
-              echo "::error::CHANGELOG.md has no entry for $VERSION; the release-prep change writes it"
+              echo "::error::CHANGELOG.md has no entry for $VERSION"
             else
               echo "::error::the $VERSION entry in CHANGELOG.md needs <!-- release:start --> and <!-- release:end -->"
             fi
@@ -124,11 +203,17 @@ jobs:
             echo "::error::the ### Contributors section for $VERSION lists no @handle"
             exit 1
           fi
-          previous="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            previous="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+            compare_head="$TAG"
+          else
+            previous="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+            compare_head="$GITHUB_SHA"
+          fi
           if [ -n "$previous" ]; then
-            # A handle with no commit between the two tags is a stale or mistyped name; the
+            # A handle with no commit between the two tags is a stale or mistyped name. The
             # release still goes out, since the author of a squashed commit is the merger.
-            authors="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$TAG" \
+            authors="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$compare_head" \
               --paginate --jq '.commits[].author.login // empty' 2>/dev/null | sort -u || true)"
             if [ -n "$authors" ]; then
               for handle in $handles; do
@@ -143,208 +228,30 @@ jobs:
           cat "$notes"
 
       - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.should_run == 'true'
         with:
           name: release-notes
           path: ${{ runner.temp }}/release-notes.md
+          retention-days: ${{ steps.check.outputs.publish == 'true' && 7 || 1 }}
           if-no-files-found: error
 
-  build:
-    name: Build ${{ matrix.asset }}
+  build-and-smoke:
+    name: Build and smoke release binaries
     needs: prepare
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Native builds run on a runner of the same platform and need no runtime pack.
-          - asset: zero-linux-x64
-            runner: ubuntu-latest
-            target: ""
-            pack: ""
-          - asset: zero-darwin-arm64
-            runner: macos-latest
-            target: ""
-            pack: ""
-          # Cross builds need the target's runtime pack and Zig to link it.
-          - asset: zero-win32-x64.exe
-            runner: ubuntu-latest
-            target: x86_64-pc-windows-msvc
-            pack: runtime-win32-x64-msvc
-          - asset: zero-linux-arm64
-            runner: ubuntu-latest
-            target: aarch64-linux-gnu
-            pack: runtime-linux-arm64-gnu
-          - asset: zero-linux-musl-x64
-            runner: ubuntu-latest
-            target: x86_64-linux-musl
-            pack: runtime-linux-x64-musl
-          - asset: zero-linux-musl-arm64
-            runner: ubuntu-latest
-            target: aarch64-linux-musl
-            pack: runtime-linux-arm64-musl
-          - asset: zero-darwin-x64
-            runner: macos-latest
-            target: x86_64-macos
-            pack: runtime-darwin-x64
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
+    if: needs.prepare.outputs.should_run == 'true'
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.checkout_ref }}
+      retention_days: ${{ needs.prepare.outputs.publish == 'true' && 7 || 1 }}
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # scriptc links through clang and lld on Linux, the same pair ci.yml installs.
-      - name: Install clang and lld
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld
-
-      - name: Cache Zig ${{ env.ZIG_VERSION }}
-        if: matrix.target != '' || runner.os == 'Windows'
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
-          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
-
-      - name: Install Zig ${{ env.ZIG_VERSION }}
-        if: matrix.target != '' || runner.os == 'Windows'
-        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
-        with:
-          version: ${{ env.ZIG_VERSION }}
-
-      - name: Build ${{ matrix.asset }}
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          PACK: ${{ matrix.pack }}
-        run: |
-          set -euo pipefail
-          if [ -n "$PACK" ]; then
-            scriptc_version="$(node -p "require('./package.json').devDependencies.scriptc")"
-            pnpm add -D "@scriptc/$PACK@$scriptc_version"
-            export SCRIPTC_TARGET="$TARGET"
-          else
-            unset SCRIPTC_TARGET
-          fi
-          # Build the command line directly instead of calling `pnpm run build`, which also
-          # compiles the Linux-only guest helper.
-          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o "dist/${{ matrix.asset }}"
-          if [ -z "$TARGET" ]; then
-            cp "dist/${{ matrix.asset }}" dist/zero
-          fi
-          case "${{ matrix.asset }}" in
-            *.exe) ;;
-            *) chmod 755 "dist/${{ matrix.asset }}" ;;
-          esac
-
-      - name: Run the binary on its own platform
-        if: matrix.target == ''
-        shell: bash
-        run: |
-          set -euo pipefail
-          dist/zero --version
-          dist/${{ matrix.asset }} --version
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
-          if-no-files-found: error
-
-  guest:
-    name: Build guest-exec
-    needs: prepare
+  package:
+    name: Assemble checksums
+    needs: [prepare, build-and-smoke]
+    if: needs.prepare.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
-
-      - name: Cache Zig ${{ env.ZIG_VERSION }}
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
-          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
-
-      - name: Install Zig ${{ env.ZIG_VERSION }}
-        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
-        with:
-          version: ${{ env.ZIG_VERSION }}
-
-      # guest-exec is x86-64 only: its register capture, its trace and its leaf entry are
-      # written for that ISA, and the v1 target of record is linux-x86_64. A static build runs
-      # on glibc and musl hosts alike.
-      - name: Build guest-exec-linux-x64
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          zig cc -target x86_64-linux-musl -static -std=c11 -O2 -Wall -Wextra -Werror \
-            -o dist/guest-exec-linux-x64 native/guest-exec.c
-          chmod 755 dist/guest-exec-linux-x64
-
-      - name: Run the helper with one leaf
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf '\xb8\x2a\x00\x00\x00\xc3' > "$RUNNER_TEMP/leaf.bin"
-          out="$(dist/guest-exec-linux-x64 --code "$RUNNER_TEMP/leaf.bin")"
-          printf '%s\n' "$out"
-          case "$out" in
-            *'"outcome":"returned"'*'"result":"0x2a"'*) ;;
-            *)
-              echo "::error::guest-exec did not return the leaf's result"
-              exit 1
-              ;;
-          esac
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: guest-exec-linux-x64
-          path: dist/guest-exec-linux-x64
-          if-no-files-found: error
-
-  smoke-windows:
-    name: Smoke zero-win32-x64.exe on Windows
-    needs: build
-    runs-on: windows-latest
     timeout-minutes: 10
     permissions:
       contents: read
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: zero-win32-x64.exe
-          path: dist
-
-      - name: Run zero-win32-x64.exe --version
-        shell: bash
-        run: |
-          set -euo pipefail
-          dist/zero-win32-x64.exe --version
-
-  release:
-    name: Create the release
-    needs: [prepare, build, guest, smoke-windows]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
       # Downloaded by name so the notes file does not land in the assets that get uploaded.
       - uses: actions/download-artifact@v4
@@ -364,13 +271,59 @@ jobs:
           name: release-notes
           path: notes
 
-      - name: Write checksums
+      - name: Write and verify checksums
         working-directory: dist-assets
         run: |
           set -euo pipefail
           ls -l
           sha256sum zero-* guest-exec-* > CHECKSUMS.txt
           cat CHECKSUMS.txt
+          sha256sum -c CHECKSUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: dist-assets/CHECKSUMS.txt
+          retention-days: ${{ needs.prepare.outputs.publish == 'true' && 7 || 1 }}
+          if-no-files-found: error
+
+  release:
+    name: Create the release
+    needs: [prepare, build-and-smoke, package]
+    if: needs.prepare.outputs.publish == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zero-*
+          path: dist-assets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: guest-exec-*
+          path: dist-assets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: dist-assets
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
+
+      - name: Verify checksums
+        working-directory: dist-assets
+        run: |
+          set -euo pipefail
+          ls -l
+          sha256sum -c CHECKSUMS.txt
 
       - name: Create or update the release
         env:
