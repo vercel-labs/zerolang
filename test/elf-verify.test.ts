@@ -1683,6 +1683,193 @@ test("verify-elf accepts authored x86-64 syscalls whose constant numbers match p
   assert.equal((JSON.parse(cliDefault.stdout) as ElfVerifyResult).code, "elf-syscall");
 });
 
+test("a direct branch into a catalog span must land on an instruction boundary", () => {
+  // main at 0x1000: xor eax, eax (read); syscall; jmp into catalog+1, inside the catalog's first
+  // instruction. Main accepted the branch because it only checked authored destinations.
+  const jmpRel = 0x2001 - 0x1009;
+  const relBytes = [jmpRel & 0xff, (jmpRel >> 8) & 0xff, (jmpRel >> 16) & 0xff, (jmpRel >> 24) & 0xff];
+  const main = [...parseHex("31c00f05e9"), ...relBytes];
+  const policy = syscallPolicy(
+    [
+      {
+        span_id: "main",
+        kind: "authored",
+        file_offset: 0x1000,
+        vaddr: 0x1000,
+        bytes: main,
+        audited: false,
+        side_effect_class: null,
+      },
+      {
+        span_id: "catalog/opaque@0.0.0",
+        kind: "catalog",
+        file_offset: 0x2000,
+        vaddr: 0x2000,
+        bytes: parseHex("4889c0"),
+        audited: false,
+        side_effect_class: null,
+      },
+    ],
+    X86_64_ARCH,
+    ["read"],
+    0x1000,
+  );
+  assert.equal(policy.ok, false);
+  if (!policy.ok) {
+    assert.equal(policy.code, "elf-syscall");
+    assert.match(policy.message, /targets interior offset \+1 of catalog/);
+  }
+});
+
+test("an authored rt_sigreturn is refused", () => {
+  const leafHex = "b80f000000" + "0f05" + "ebfe";
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: leafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigreturn"],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /rt_sigreturn restores a signal context/);
+});
+
+test("verify-elf refuses a signal handler proved under a changed frame base", () => {
+  // The handler store and the act pointer must name one address. Moving rbp between them makes
+  // the proved SIG_IGN store land in a different frame slot than the act pointer names.
+  const leafHex =
+    "488d75f0" + "48c745f001000000" + "4883ed10" + "b80d000000" + "31ff" + "31d2" + "0f05" +
+    "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: leafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigaction", "exit_group"],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /changes rbp/);
+
+  // Reading the frame base is not changing it, so a compare or test does not block the proof.
+  const cmpLeafHex =
+    "488d75f0" + "48c745f001000000" + "4883fd10" + "4885ed" + "b80d000000" + "31ff" + "31d2" +
+    "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe";
+  const compared = verify(bytesOf(image({ codeHex: codeHex({ leafHex: cmpLeafHex }) })), {
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: cmpLeafHex.length / 2,
+        allowed_edges: [],
+      },
+    ],
+    allowedSyscalls: ["rt_sigaction", "exit_group"],
+  });
+  assert.equal(compared.ok, true, compared.message);
+  assert.equal(compared.code, "verified");
+});
+
+test("code outside a trusted span may enter it only at its entry", () => {
+  const hex = (text: string): number[] => parseHex(text);
+  const authored = (bytes: number[], vaddr: number) => ({
+    span_id: "main",
+    kind: "authored" as const,
+    file_offset: vaddr,
+    vaddr,
+    bytes,
+    audited: false,
+    side_effect_class: null,
+  });
+  const catalogExit = (vaddr: number) => ({
+    span_id: "catalog/sys/exit@0.0.0",
+    kind: "catalog" as const,
+    file_offset: vaddr,
+    vaddr,
+    bytes: hex("b8e7000000 0f05"),
+    audited: true,
+    side_effect_class: "syscall:exit",
+  });
+  const jumpTo = (from: number, bytes: number, target: number): number[] => {
+    const rel = target - (from + bytes);
+    return [rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >> 24) & 0xff];
+  };
+  const refused = (spans: readonly never[], allowed?: string[]): { message: string } => {
+    const result = syscallPolicy(spans as never, X86_64_ARCH, allowed, 0x1000);
+    assert.equal(result.ok, false);
+    return { message: result.ok ? "" : result.message };
+  };
+
+  // Z1: an authored range with no syscall byte jumps inside a catalog instruction. The target
+  // checks used to run only when an authored syscall site asked for them.
+  const intoInterior = authored([...hex("31c0 e9"), ...jumpTo(0x1000, 7, 0x2001)], 0x1000);
+  const interiorMsg = refused([intoInterior, catalogExit(0x2000)] as never[], ["read"]);
+  assert.match(interiorMsg.message, /targets interior offset \+1 of catalog/);
+  const interiorNoAllow = refused([intoInterior, catalogExit(0x2000)] as never[]);
+  assert.match(interiorNoAllow.message, /targets interior offset \+1 of catalog/);
+
+  // Z2: the same interior jump lands on bytes inside an immediate that decode as `0f 05`.
+  const opcodeInsideImm = {
+    span_id: "catalog/worker@0.0.0",
+    kind: "catalog" as const,
+    file_offset: 0x2000,
+    vaddr: 0x2000,
+    bytes: hex("b80f050000 0f05"),
+    audited: true,
+    side_effect_class: "syscall:write",
+  };
+  const execveJump = authored([...hex("b83b000000 e9"), ...jumpTo(0x1000, 10, 0x2002)], 0x1000);
+  const immMsg = refused([execveJump, opcodeInsideImm] as never[], ["read"]);
+  assert.match(immMsg.message, /targets interior offset \+2 of catalog/);
+
+  // Z3 and Z4: a jump to an audited syscall instruction at a real instruction boundary.
+  const jumpToSite = authored([...hex("b801000000 e9"), ...jumpTo(0x1000, 10, 0x2005)], 0x1000);
+  const siteMsg = refused([jumpToSite, catalogExit(0x2000)] as never[], ["read", "exit_group"]);
+  assert.match(siteMsg.message, /enters catalog .* at \+5 instead of its entry/);
+
+  const siteNoAllow = refused([jumpToSite, catalogExit(0x2000)] as never[]);
+  assert.match(siteNoAllow.message, /enters catalog .* at \+5 instead of its entry/);
+
+  const sigreturnJump = authored([...hex("b80f000000 e9"), ...jumpTo(0x1000, 10, 0x2005)], 0x1000);
+  const sigreturnMsg = refused([sigreturnJump, catalogExit(0x2000)] as never[], ["read"]);
+  assert.match(sigreturnMsg.message, /enters catalog .* at \+5 instead of its entry/);
+
+  // A13 and E2: the envelope is trusted the same way, at an interior offset and at a syscall.
+  const envelope = {
+    span_id: "envelope",
+    kind: "envelope" as const,
+    file_offset: 0x3000,
+    vaddr: 0x3000,
+    bytes: [...hex("90".repeat(14)), ...hex("0f05"), ...hex("90".repeat(18)), ...hex("48b8"), 1, 2, 3, 4, 5, 6, 7, 8],
+    audited: false,
+    side_effect_class: null,
+  };
+  const intoEnvelope = authored([...hex("31c0 e9"), ...jumpTo(0x1000, 7, 0x3026)], 0x1000);
+  const envelopeMsg = refused([intoEnvelope, envelope] as never[], ["read"]);
+  assert.match(envelopeMsg.message, /targets interior offset \+38 of envelope/);
+
+  const intoEnvelopeSyscall = authored([...hex("31c0 e9"), ...jumpTo(0x1000, 7, 0x300e)], 0x1000);
+  const envelopeSiteMsg = refused([intoEnvelopeSyscall, envelope] as never[], ["read"]);
+  assert.match(envelopeSiteMsg.message, /enters envelope .* at \+14 instead of its entry/);
+
+  // Control: entering a catalog bundle at its first byte is still accepted.
+  const caller = authored([...hex("e8"), ...jumpTo(0x1000, 5, 0x2000), ...hex("ebfe")], 0x1000);
+  const ok = syscallPolicy([caller, catalogExit(0x2000)] as never, X86_64_ARCH, ["read"], 0x1000);
+  assert.equal(ok.ok, true, ok.ok ? "" : ok.message);
+});
+
 test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {
   // rt_sigaction(0, &{sa_handler=leaf+30}, NULL, 8), then an approved exit_group at +30.
   // The handler address is the exit_group `syscall`, so a signal would run it with rax from
