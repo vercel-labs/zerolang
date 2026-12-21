@@ -1,0 +1,25 @@
+name: Main Release Smoke
+
+# Builds and smoke-tests every release binary, including Windows, on every push to main.
+# Does not run on pull requests so regular PR CI stays fast.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-release-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    name: Build and smoke release binaries
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ github.sha }}
+      retention_days: 1
