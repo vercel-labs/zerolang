@@ -57,6 +57,7 @@ export type VcEmitResult =
       insnCount: number;
       lowering?: string;
       irSchema?: string | null;
+      wasmFuncIndex?: number;
     }
   | {
       ok: false;
