@@ -33,6 +33,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
@@ -2725,6 +2726,8 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  const unknownFlag = unknownFlagMessage("catalog place", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
@@ -3372,6 +3375,9 @@ export function runCli(argv: readonly string[]): number {
     process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
+
+  const unknownFlag = unknownFlagMessage(command, args.slice(1));
+  if (unknownFlag !== null) return usageError(unknownFlag);
 
   if (command === "create" || command === "init") return createCommand(parsed);
   // `new` is the starting command: it takes the first template unless one is named, so a

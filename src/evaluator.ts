@@ -39,6 +39,7 @@ import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
+import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
 import {
   DEFAULT_TRACE_MAX_STEPS,
@@ -837,9 +838,6 @@ function catalogCommand(args: readonly string[]): number {
     const report = verifyContractBytes(contractRes.value, parsedHex.bytes);
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
-  }
-  if (sub === "place") {
-    return catalogPlaceCommand(args.slice(1));
   }
   if (sub !== "validate") {
     return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
@@ -1694,6 +1692,15 @@ export function runEvaluator(argv: readonly string[]): number {
   if (command === "--help" || command === "-h" || command === "help") {
     process.stdout.write((wantsJson ? helpReport() : USAGE) + "\n");
     return EXIT_OK;
+  }
+
+  const flagOwner: string = command === "catalog" && args.length > 1 ? "catalog " + (args[1] as string) : command;
+  if (flagOwner === "catalog place") {
+    return catalogPlaceCommand(args.slice(2));
+  }
+  const unknownFlag: string | null = unknownFlagMessage(flagOwner, args.slice(1));
+  if (unknownFlag !== null) {
+    return usageError(unknownFlag);
   }
 
   if (command === "verify") {
