@@ -7,11 +7,14 @@
  */
 
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
+import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints } from "./schema.ts";
 import type { RoutineSpec, SpecExpr, SpecSort } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
+
+export type ProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32";
 
 export type RegBinding = {
   param: string;
@@ -32,7 +35,7 @@ export type HintInvariant = {
 
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
-  target: "linux-x86_64" | "wasm32";
+  target: ProofTarget;
   regBindings: RegBinding[];
   retBindings: RetBinding[];
   invariants: HintInvariant[];
@@ -161,6 +164,160 @@ export function validateX64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
+export function isValidArm64Flag(name: string): boolean {
+  return (
+    name === "n" ||
+    name === "z" ||
+    name === "c" ||
+    name === "v" ||
+    name === "nf" ||
+    name === "zf" ||
+    name === "cf" ||
+    name === "vf"
+  );
+}
+
+/** Canonicalizes ARM64 NZCV flag spellings (`nf` -> `n`, `zf` -> `z`, `cf` -> `c`, `vf` -> `v`). */
+export function canonicalArm64Flag(name: string): "n" | "z" | "c" | "v" | null {
+  if (name === "n" || name === "nf") return "n";
+  if (name === "z" || name === "zf") return "z";
+  if (name === "c" || name === "cf") return "c";
+  if (name === "v" || name === "vf") return "v";
+  return null;
+}
+
+/** Maps any allowed AArch64 64/32-bit GPR (`x0`..`x30`, `sp`, `w0`..`w30`, `wsp`, excluding forbidden `x18`/`w18`) to its canonical 64-bit base. */
+export function canonicalArm64RegBase(name: string): string | null {
+  const idx64 = ARM64_REG64.indexOf(name);
+  if (idx64 >= 0) {
+    const base = ARM64_REG64[idx64] as string;
+    return ARM64_FORBIDDEN_REGS.indexOf(base) >= 0 ? null : base;
+  }
+  const idx32 = ARM64_REG32.indexOf(name);
+  if (idx32 >= 0) {
+    const base = ARM64_REG64[idx32] as string;
+    return ARM64_FORBIDDEN_REGS.indexOf(base) >= 0 ? null : base;
+  }
+  return null;
+}
+
+export function isValidArm64Reg(name: string): boolean {
+  return canonicalArm64RegBase(name) !== null;
+}
+
+/** Exact AAPCS64 register spelling of a 64-bit architectural base for a given spec sort (`u64` -> `xN`/`sp`, `u32`/`u8` -> `wN`). */
+export function arm64SubRegForSort(base64: string, sort: SpecSort): string {
+  if (sort === "u32" || sort === "u8") {
+    const idx = ARM64_REG64.indexOf(base64);
+    if (idx >= 0) return ARM64_REG32[idx] as string;
+  }
+  return base64;
+}
+
+/**
+ * Validate that an AArch64 register or NZCV flag location matches a spec sort exactly.
+ * Flags are allowed only for `bool` when `allowFlags` is true; `u8` and `u32` bind `w0`..`w30`
+ * (and `wsp` for `u32`); `u64` binds `x0`..`x30` or `sp`. Forbidden `x18`/`w18` are refused.
+ */
+export function validateArm64LocForSort(
+  loc: string,
+  sort: SpecSort,
+  allowFlags: boolean,
+): { ok: true; key: string } | { ok: false; message: string } {
+  if (sort === "bool") {
+    const cf = canonicalArm64Flag(loc);
+    if (allowFlags && cf !== null) {
+      return { ok: true, key: "flag:" + cf };
+    }
+    return {
+      ok: false,
+      message: allowFlags
+        ? `sort 'bool' requires an AArch64 NZCV flag (n, z, c, v, nf, zf, cf, vf), got '${loc}'`
+        : `sort 'bool' cannot bind to register '${loc}'`,
+    };
+  }
+  if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
+    return { ok: false, message: `unsupported AArch64 binding sort '${sort}'` };
+  }
+  if (isValidArm64Flag(loc)) {
+    return { ok: false, message: `sort '${sort}' requires an AArch64 GPR, not flag '${loc}'` };
+  }
+  const base = canonicalArm64RegBase(loc);
+  if (base === null) {
+    return { ok: false, message: `'${loc}' is not a valid allowed AArch64 GPR` };
+  }
+  if (sort === "u8" && base === "sp") {
+    return { ok: false, message: `register '${loc}' cannot bind sort 'u8'` };
+  }
+  const expected = arm64SubRegForSort(base, sort);
+  if (loc !== expected) {
+    return {
+      ok: false,
+      message: `register '${loc}' does not match sort '${sort}' (expected '${expected}' for '${base}')`,
+    };
+  }
+  return { ok: true, key: "reg:" + base };
+}
+
+function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
+  if (expr.op === "flag") {
+    if (target === "linux-x86_64" && !isValidX64Flag(expr.name)) {
+      return `flag '${expr.name}' is not a valid linux-x86_64 flag (expected cf, zf, sf, of)`;
+    }
+    if (target === "linux-aarch64" && !isValidArm64Flag(expr.name)) {
+      return `flag '${expr.name}' is not a valid linux-aarch64 NZCV flag (expected n, z, c, v, nf, zf, cf, vf)`;
+    }
+    if (target === "wasm32") {
+      return `flag '${expr.name}' is not valid for target wasm32`;
+    }
+    return null;
+  }
+  if (expr.op === "reg") {
+    if (target === "linux-aarch64") {
+      const check = validateArm64LocForSort(expr.name, expr.sort, false);
+      if (!check.ok) return check.message;
+    }
+    return null;
+  }
+  if (expr.op === "bin" || expr.op === "cmp") {
+    return validateHintExprMachineRefs(expr.a, target) ?? validateHintExprMachineRefs(expr.b, target);
+  }
+  if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+    return validateHintExprMachineRefs(expr.x, target);
+  }
+  if (expr.op === "and" || expr.op === "or") {
+    for (let i = 0; i < expr.args.length; i++) {
+      const e = validateHintExprMachineRefs(expr.args[i] as SpecExpr, target);
+      if (e !== null) return e;
+    }
+    return null;
+  }
+  if (expr.op === "ite") {
+    return (
+      validateHintExprMachineRefs(expr.cond, target) ??
+      validateHintExprMachineRefs(expr.thenExpr, target) ??
+      validateHintExprMachineRefs(expr.elseExpr, target)
+    );
+  }
+  if (expr.op === "load") {
+    return validateHintExprMachineRefs(expr.off, target);
+  }
+  if (expr.op === "quant") {
+    return (
+      validateHintExprMachineRefs(expr.lo, target) ??
+      validateHintExprMachineRefs(expr.hi, target) ??
+      validateHintExprMachineRefs(expr.body, target)
+    );
+  }
+  if (expr.op === "fold_at") {
+    return validateHintExprMachineRefs(expr.index, target);
+  }
+  if (expr.op === "frame_outside") {
+    return validateHintExprMachineRefs(expr.off, target) ?? validateHintExprMachineRefs(expr.len, target);
+  }
+  return null;
+}
+
 export function isValidWasmHexAddr(raw: string): boolean {
   if (!/^0x[0-9a-fA-F]+$/.test(raw)) return false;
   let digits = raw.slice(2);
@@ -251,10 +408,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     return { ok: false, code: "hints-schema-mismatch", message: `proof hints schema must be '${HINTS_SCHEMA}'` };
   }
   const targetRaw = asString(objGet(root, "target"));
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
-    return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64' or 'wasm32'" };
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
+    return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'" };
   }
-  const target: "linux-x86_64" | "wasm32" = targetRaw;
+  const target: ProofTarget = targetRaw;
 
   const regBindings: RegBinding[] = [];
   const rawRegBindings = objGet(root, "reg_bindings");
@@ -270,7 +427,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!hasParam(spec, pname)) {
         return { ok: false, code: "hints-unknown-param", message: `reg_bindings names undeclared param '${pname}'` };
       }
-      const validLoc = rval !== null && (target === "wasm32" ? (isValidWasmLocal(rval) || isValidWasmHexAddr(rval)) : isValidX64Reg(rval));
+      const validLoc =
+        rval !== null &&
+        (target === "wasm32"
+          ? isValidWasmLocal(rval) || isValidWasmHexAddr(rval)
+          : target === "linux-aarch64"
+            ? isValidArm64Reg(rval)
+            : isValidX64Reg(rval));
       if (!validLoc || rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }
@@ -289,6 +452,45 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           };
         }
         seenParamBase.set(key, pname);
+      } else if (target === "linux-aarch64") {
+        const base = canonicalArm64RegBase(rval);
+        if (base === null) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid AArch64 GPR` };
+        }
+        const prev = seenParamBase.get(base);
+        if (prev !== undefined) {
+          return {
+            ok: false,
+            code: "hints-duplicate-reg",
+            message: `reg_bindings maps both '${prev}' and '${pname}' to architectural register '${base}'`,
+          };
+        }
+        for (let j = 0; j < spec.params.length; j++) {
+          const sp = spec.params[j] as RoutineSpec["params"][number];
+          if (sp.name !== pname) continue;
+          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          if (sp.abiReg !== undefined) {
+            const cBase = canonicalArm64RegBase(sp.abiReg);
+            const expectedReg = cBase !== null ? arm64SubRegForSort(cBase, pSort) : null;
+            if (expectedReg !== null && rval !== expectedReg) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+              };
+            }
+          }
+          const sortCheck = validateArm64LocForSort(rval, pSort, false);
+          if (!sortCheck.ok) {
+            return {
+              ok: false,
+              code: "hints-reg-sort-mismatch",
+              message: `reg_bindings['${pname}']: ${sortCheck.message}`,
+            };
+          }
+          break;
+        }
+        seenParamBase.set(base, pname);
       } else {
         const base = canonicalX64RegBase(rval);
         if (base === null) {
@@ -347,15 +549,25 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!hasReturn(spec, rname)) {
         return { ok: false, code: "hints-unknown-result", message: `ret_bindings names undeclared result '${rname}'` };
       }
-      const validRet = lval !== null && (target === "wasm32" ? isValidWasmLocal(lval) : (isValidX64Reg(lval) || isValidX64Flag(lval)));
+      const validRet =
+        lval !== null &&
+        (target === "wasm32"
+          ? isValidWasmLocal(lval)
+          : target === "linux-aarch64"
+            ? isValidArm64Reg(lval) || isValidArm64Flag(lval)
+            : isValidX64Reg(lval) || isValidX64Flag(lval));
       if (!validRet || lval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid ${target} result binding` };
       }
-      const locKey = target === "wasm32"
-        ? (lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval)
-        : isValidX64Flag(lval)
-          ? "flag:" + lval
-          : "reg:" + (canonicalX64RegBase(lval) ?? lval);
+      let locKey: string;
+      if (target === "wasm32") {
+        locKey = lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval;
+      } else if (target === "linux-aarch64") {
+        const cf = canonicalArm64Flag(lval);
+        locKey = cf !== null ? "flag:" + cf : "reg:" + (canonicalArm64RegBase(lval) ?? lval);
+      } else {
+        locKey = isValidX64Flag(lval) ? "flag:" + lval : "reg:" + (canonicalX64RegBase(lval) ?? lval);
+      }
       const prevRet = seenRetLoc.get(locKey);
       if (prevRet !== undefined) {
         return {
@@ -380,6 +592,31 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             }
           }
           const sortCheck = validateX64LocForSort(lval, sr.sort, true);
+          if (!sortCheck.ok) {
+            return {
+              ok: false,
+              code: "hints-reg-sort-mismatch",
+              message: `ret_bindings['${rname}']: ${sortCheck.message}`,
+            };
+          }
+          break;
+        }
+      } else if (target === "linux-aarch64") {
+        for (let j = 0; j < spec.returns.length; j++) {
+          const sr = spec.returns[j] as RoutineSpec["returns"][number];
+          if (sr.name !== rname) continue;
+          if (sr.abiReg !== undefined) {
+            const cBase = canonicalArm64RegBase(sr.abiReg);
+            const expectedLoc = cBase !== null ? arm64SubRegForSort(cBase, sr.sort) : null;
+            if (expectedLoc !== null && lval !== expectedLoc) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+              };
+            }
+          }
+          const sortCheck = validateArm64LocForSort(lval, sr.sort, true);
           if (!sortCheck.ok) {
             return {
               ok: false,
@@ -439,12 +676,20 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!exprRes.ok) {
         return { ok: false, code: exprRes.code, message: `invariants[${String(i)}].expr: ${exprRes.message}` };
       }
+      const exprRefErr = validateHintExprMachineRefs(exprRes.expr, target);
+      if (exprRefErr !== null) {
+        return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].expr: ${exprRefErr}` };
+      }
       let ranking: SpecExpr | null = null;
       const rawRank = objGet(item, "ranking");
       if (rawRank !== null && rawRank.kind !== "null") {
         const rRes = parseExprForHints(rawRank, spec, "u64");
         if (!rRes.ok) {
           return { ok: false, code: rRes.code, message: `invariants[${String(i)}].ranking: ${rRes.message}` };
+        }
+        const rankRefErr = validateHintExprMachineRefs(rRes.expr, target);
+        if (rankRefErr !== null) {
+          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].ranking: ${rankRefErr}` };
         }
         ranking = rRes.expr;
       }

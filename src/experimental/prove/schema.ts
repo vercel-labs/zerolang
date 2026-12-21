@@ -511,8 +511,23 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const bad = checkAllowedKeys(obj, ["op", "name"], "flag");
     if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
     const name = asString(objGet(obj, "name"));
-    if (name !== "cf" && name !== "zf" && name !== "sf" && name !== "of") {
-      return { ok: false, code: "hints-invalid", message: "flag.name must be one of cf, zf, sf, of" };
+    if (
+      name !== "cf" &&
+      name !== "zf" &&
+      name !== "sf" &&
+      name !== "of" &&
+      name !== "nf" &&
+      name !== "vf" &&
+      name !== "n" &&
+      name !== "z" &&
+      name !== "c" &&
+      name !== "v"
+    ) {
+      return {
+        ok: false,
+        code: "hints-invalid",
+        message: "flag.name must be one of cf, zf, sf, of (x86-64) or n, z, c, v, nf, zf, cf, vf (aarch64)",
+      };
     }
     return { ok: true, expr: { op: "flag", name }, sort: "bool" };
   }
