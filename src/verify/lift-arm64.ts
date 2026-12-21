@@ -240,7 +240,12 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   // Control flow: `ret`, `b`, `bl`, `b.cc`, `cbz`/`cbnz`, `tbz`/`tbnz`
   if (insn.opClass === "ret") {
     if (insn.opName !== "ret") {
-      return liftHavoc(insn, `pac-ret:${insn.opName}`);
+      // Authenticated returns (`retaa`/`retab`) stay in the havoc tier because the
+      // authentication itself is unmodeled, but they still restore the frame: the `ret`
+      // statement keeps them subject to the return-discipline checks instead of letting
+      // them slip through as a bare side effect.
+      const havoc = liftHavoc(insn, `pac-ret:${insn.opName}`);
+      return { ...havoc, stmts: [{ kind: "ret", reg: makePlace("x30", 64) }, ...havoc.stmts] };
     }
     const rn = insn.srcReg ?? "x30";
     return makeExact(insn, [{ kind: "ret", reg: makePlace(rn, 64) }]);

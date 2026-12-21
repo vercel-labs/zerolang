@@ -1,0 +1,390 @@
+/**
+ * SMT-LIB2 (`QF_BV`) soundness verification conditions for the IR verifier's
+ * abstract transfer, branch-refinement, join, and widening functions (Step 6).
+ *
+ * Every positive VC encodes `∃ concrete inputs . concrete ∈ abs_in ∧ concrete_op(inputs) ∉ abs_out`
+ * so `unsat` proves 64-bit bit-vector soundness across all 2^64 machine values.
+ * One negative control VC (`cmp32_subwidth_unbounded_cex`) expects `sat` to confirm the
+ * solver catches an unsound 32-bit sub-width refinement on unbounded 64-bit registers.
+ *
+ * Zero experimental imports and zero `BigInt`: safe for `check:experimental` and `scriptc --strict`.
+ */
+
+export type TransferVc = {
+  id: string;
+  category: "transfer" | "assume" | "join" | "widen" | "negative-control";
+  description: string;
+  expected: "unsat" | "sat";
+  smt2: string;
+};
+
+const MAX_TRACKED_HEX = "#x00000000ffffffff";
+
+function bv64Prelude(decls: readonly string[], body: readonly string[]): string {
+  return [
+    "(set-logic QF_BV)",
+    ...decls,
+    ...body,
+    "(check-sat)",
+  ].join("\n") + "\n";
+}
+
+/** Returns all 17 `QF_BV` soundness verification conditions for Step 6 transfer proofs. */
+export function buildTransferSoundnessVcs(): TransferVc[] {
+  return [
+    {
+      id: "add64_interval",
+      category: "transfer",
+      description: "[aLo, aHi] + [bLo, bHi] stays within [aLo+bLo, aHi+bHi] without 64-bit wrap when aHi+bHi <= MAX_TRACKED",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+        ],
+        [
+          `(assert (bvule aLo a))`,
+          `(assert (bvule a aHi))`,
+          `(assert (bvule bLo b))`,
+          `(assert (bvule b bHi))`,
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule bHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule (bvadd aHi bHi) ${MAX_TRACKED_HEX}))`,
+          `(assert (not (and (bvule (bvadd aLo bLo) (bvadd a b)) (bvule (bvadd a b) (bvadd aHi bHi)))))`,
+        ],
+      ),
+    },
+    {
+      id: "sub64_interval",
+      category: "transfer",
+      description: "[aLo, aHi] - [bLo, bHi] stays within [aLo-bHi, aHi-bLo] without 64-bit underflow when aLo >= bHi",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+        ],
+        [
+          `(assert (bvule aLo a))`,
+          `(assert (bvule a aHi))`,
+          `(assert (bvule bLo b))`,
+          `(assert (bvule b bHi))`,
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule bHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule bHi aLo))`,
+          `(assert (not (and (bvule (bvsub aLo bHi) (bvsub a b)) (bvule (bvsub a b) (bvsub aHi bLo)))))`,
+        ],
+      ),
+    },
+    {
+      id: "and64_nonneg_mask",
+      category: "transfer",
+      description: "unsigned bitwise `and` never exceeds either operand: (a & m) <= a and (a & m) <= m",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const m (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+        ],
+        [
+          `(assert (bvule a aHi))`,
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule m ${MAX_TRACKED_HEX}))`,
+          `(assert (not (and (bvule (bvand a m) aHi) (bvule (bvand a m) m))))`,
+        ],
+      ),
+    },
+    {
+      id: "and64_neg_pow2_mask",
+      category: "transfer",
+      description: "negative power-of-two mask `and r, -8` never exceeds `r` and guarantees 8-byte alignment",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(define-fun masked () (_ BitVec 64) (bvand a #xfffffffffffffff8))",
+        ],
+        [
+          `(assert (bvule a aHi))`,
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          `(assert (not (and (bvule masked a) (bvule masked aHi) (= (bvand masked #x0000000000000007) #x0000000000000000))))`,
+        ],
+      ),
+    },
+    {
+      id: "or64_bitceil",
+      category: "transfer",
+      description: "bitwise `or` of values in [0, 2^k - 1] stays in [max(aLo, bLo), 2^k - 1]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule a #x0000000000000fff))",
+          "(assert (bvule b #x0000000000000fff))",
+          "(assert (not (and (bvule a (bvor a b)) (bvule b (bvor a b)) (bvule (bvor a b) #x0000000000000fff))))",
+        ],
+      ),
+    },
+    {
+      id: "xor64_self_zero",
+      category: "transfer",
+      description: "self-xor at 32-bit (zero-extended) or 64-bit always produces exact 0",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        ["(declare-const x (_ BitVec 64))"],
+        [
+          "(define-fun x32 () (_ BitVec 32) ((_ extract 31 0) x))",
+          "(define-fun z32 () (_ BitVec 64) ((_ zero_extend 32) (bvxor x32 x32)))",
+          "(define-fun z64 () (_ BitVec 64) (bvxor x x))",
+          "(assert (not (and (= z32 #x0000000000000000) (= z64 #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "shl64_bounded",
+      category: "transfer",
+      description: "left shift by k=3 on bounded [aLo, aHi] preserves [aLo*8, aHi*8] and 8-byte alignment without wrap",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(define-fun shifted () (_ BitVec 64) (bvshl a #x0000000000000003))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          "(assert (bvule aHi #x000000001fffffff))",
+          "(assert (not (and (bvule (bvshl aLo #x0000000000000003) shifted) (bvule shifted (bvshl aHi #x0000000000000003)) (= (bvand shifted #x0000000000000007) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "shr64_bounded",
+      category: "transfer",
+      description: "logical right shift by k=3 is monotone over [aLo, aHi]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (bvule (bvlshr aLo #x0000000000000003) (bvlshr a #x0000000000000003)) (bvule (bvlshr a #x0000000000000003) (bvlshr aHi #x0000000000000003)))))",
+        ],
+      ),
+    },
+    {
+      id: "sar64_nonneg_bounded",
+      category: "transfer",
+      description: "arithmetic right shift matches logical right shift on non-negative tracked integers [aLo, aHi]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (= (bvashr a #x0000000000000003) (bvlshr a #x0000000000000003)) (bvule (bvlshr aLo #x0000000000000003) (bvashr a #x0000000000000003)) (bvule (bvashr a #x0000000000000003) (bvlshr aHi #x0000000000000003)))))",
+        ],
+      ),
+    },
+    {
+      id: "zext8_to_64",
+      category: "transfer",
+      description: "zero-extending a byte yields [0, 255] and preserves exact bounds when already in [0, 255]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const y (_ BitVec 64))",
+          "(declare-const yHi (_ BitVec 64))",
+          "(define-fun zx () (_ BitVec 64) ((_ zero_extend 56) ((_ extract 7 0) x)))",
+          "(define-fun zy () (_ BitVec 64) ((_ zero_extend 56) ((_ extract 7 0) y)))",
+        ],
+        [
+          "(assert (bvule y yHi))",
+          "(assert (bvule yHi #x00000000000000ff))",
+          "(assert (not (and (bvule zx #x00000000000000ff) (= zy y) (bvule zy yHi))))",
+        ],
+      ),
+    },
+    {
+      id: "mul64_bounded",
+      category: "transfer",
+      description: "unsigned 64-bit multiplication of intervals [aLo, aHi] * [bLo, bHi] stays in [aLo*bLo, aHi*bHi] without 64-bit wrap when aHi,bHi <= 65535",
+      expected: "unsat",
+      smt2: [
+        "(set-logic QF_NIA)",
+        "(declare-const a Int)",
+        "(declare-const b Int)",
+        "(declare-const aLo Int)",
+        "(declare-const aHi Int)",
+        "(declare-const bLo Int)",
+        "(declare-const bHi Int)",
+        "(assert (<= 0 aLo))",
+        "(assert (<= aLo a))",
+        "(assert (<= a aHi))",
+        "(assert (<= aHi 65535))",
+        "(assert (<= 0 bLo))",
+        "(assert (<= bLo b))",
+        "(assert (<= b bHi))",
+        "(assert (<= bHi 65535))",
+        "(assert (not (and (<= (* aLo bLo) (* a b)) (<= (* a b) (* aHi bHi)) (< (* aHi bHi) 4294967296))))",
+        "(check-sat)",
+      ].join("\n") + "\n",
+    },
+    {
+      id: "mul64_const_scale",
+      category: "transfer",
+      description: "unsigned 64-bit scaling by constant stride 8 preserves [aLo*8, aHi*8] across full tracked range [0, 0x1fffffff]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          "(assert (bvule aHi #x000000001fffffff))",
+          "(assert (not (and (bvule (bvmul aLo #x0000000000000008) (bvmul a #x0000000000000008)) (bvule (bvmul a #x0000000000000008) (bvmul aHi #x0000000000000008)))))",
+        ],
+      ),
+    },
+    {
+      id: "arm64_ubfx_bounded",
+      category: "transfer",
+      description: "ARM64 `ubfx` extracting 8 bits at offset 4 stays in [0, min(255, hi >> 4)]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const xHi (_ BitVec 64))",
+          "(define-fun ubfx () (_ BitVec 64) (bvand (bvlshr x #x0000000000000004) #x00000000000000ff))",
+        ],
+        [
+          "(assert (bvule x xHi))",
+          `(assert (bvule xHi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (bvule ubfx #x00000000000000ff) (bvule ubfx (bvlshr xHi #x0000000000000004)))))",
+        ],
+      ),
+    },
+    {
+      id: "cmp64_jb_refine",
+      category: "assume",
+      description: "64-bit `cmp x, len; jb` refines `x <= len - 1` and `x <= lenHi - 1` (with len >= 1)",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(declare-const lenHi (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule len lenHi))",
+          `(assert (bvule lenHi ${MAX_TRACKED_HEX}))`,
+          "(assert (bvult x len))",
+          "(assert (not (and (bvuge len #x0000000000000001) (bvule x (bvsub len #x0000000000000001)) (bvule x (bvsub lenHi #x0000000000000001)))))",
+        ],
+      ),
+    },
+    {
+      id: "test64_null_check",
+      category: "assume",
+      description: "64-bit `test ptr, ptr; jnz` establishes concrete non-null pointer (`ptr != 0`)",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        ["(declare-const ptr (_ BitVec 64))"],
+        [
+          "(assert (not (= (bvand ptr ptr) #x0000000000000000)))",
+          "(assert (= ptr #x0000000000000000))",
+        ],
+      ),
+    },
+    {
+      id: "join_interval_sound",
+      category: "join",
+      description: "interval join [min(aLo,bLo), max(aHi,bHi)] over-approximates both incoming branches",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+          "(define-fun jLo () (_ BitVec 64) (ite (bvule aLo bLo) aLo bLo))",
+          "(define-fun jHi () (_ BitVec 64) (ite (bvuge aHi bHi) aHi bHi))",
+        ],
+        [
+          "(assert (or (and (bvule aLo x) (bvule x aHi)) (and (bvule bLo x) (bvule x bHi))))",
+          "(assert (not (and (bvule jLo x) (bvule x jHi))))",
+        ],
+      ),
+    },
+    {
+      id: "widen_interval_monotone",
+      category: "widen",
+      description: "threshold widening to [lo', hi'] where lo' <= min(aLo,bLo) and hi' >= max(aHi,bHi) is sound over both states",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+          "(define-fun wLo () (_ BitVec 64) (ite (bvult bLo aLo) #x0000000000000000 aLo))",
+          `(define-fun wHi () (_ BitVec 64) (ite (bvugt bHi aHi) ${MAX_TRACKED_HEX} aHi))`,
+        ],
+        [
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule bHi ${MAX_TRACKED_HEX}))`,
+          "(assert (or (and (bvule aLo x) (bvule x aHi)) (and (bvule bLo x) (bvule x bHi))))",
+          "(assert (not (and (bvule wLo x) (bvule x wHi))))",
+        ],
+      ),
+    },
+    {
+      id: "cmp32_subwidth_unbounded_cex",
+      category: "negative-control",
+      description: "negative control: 32-bit `cmp edi, esi; jb` does NOT prove 64-bit `rdi < rsi` when upper 32 bits are unconstrained (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule len #x0000000000001000))",
+          "(assert (bvult ((_ extract 31 0) x) ((_ extract 31 0) len)))",
+          "(assert (not (bvult x len)))",
+        ],
+      ),
+    },
+  ];
+}

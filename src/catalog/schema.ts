@@ -327,6 +327,11 @@ function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): va
   return value !== null && arch.vectorRegs.indexOf(value) >= 0;
 }
 
+/** AVX-512 opmask register (`k0`-`k7`): architectural registers a masked routine may write. */
+function isRegKmask(value: string | null): value is string {
+  return value !== null && /^k[0-7]$/.test(value);
+}
+
 function parseIntLimit(val: JsonValue | null): IntLimit | null {
   const num = asSafeInt(val);
   if (num !== null) {
@@ -953,8 +958,10 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
     const trackXmm = isV2 && (isaProfile === "zerolang-simd-v1" || isaProfile === "zerolang-neon-arm64-v1");
+    const trackKmask = isaProfile === "zerolang-avx512-v1";
     const isAllowedClobberReg = (item: string | null): item is string =>
-      item !== null && (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)));
+      item !== null &&
+      (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)) || (trackKmask && isRegKmask(item)));
 
     if (rawClobbers === null) {
       errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });
@@ -964,7 +971,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         if (!isAllowedClobberReg(item)) {
           errors.push({
             path: "abi.clobbers[" + String(i) + "]",
-            message: trackXmm ? 'expected a 64-bit GPR, an XMM register, or "flags"' : 'expected a 64-bit GPR or "flags"',
+            message: trackXmm
+              ? 'expected a 64-bit GPR, an XMM register, or "flags"'
+              : trackKmask
+                ? 'expected a 64-bit GPR, an AVX-512 mask register, or "flags"'
+                : 'expected a 64-bit GPR or "flags"',
           });
           continue;
         }
@@ -983,7 +994,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         if (!isAllowedClobberReg(item)) {
           errors.push({
             path: "abi.preserves[" + String(i) + "]",
-            message: trackXmm ? 'expected a 64-bit GPR, an XMM register, or "flags"' : 'expected a 64-bit GPR or "flags"',
+            message: trackXmm
+              ? 'expected a 64-bit GPR, an XMM register, or "flags"'
+              : trackKmask
+                ? 'expected a 64-bit GPR, an AVX-512 mask register, or "flags"'
+                : 'expected a 64-bit GPR or "flags"',
           });
           continue;
         }
