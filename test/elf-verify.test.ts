@@ -1834,6 +1834,31 @@ test("verify-elf refuses a signal handler that could enter an approved syscall s
   const overwritten = verifyLeafHex(storeHead + "c645f140" + fullIgn + tail);
   assert.equal(overwritten.ok, true, overwritten.message);
   assert.equal(overwritten.code, "verified");
+
+  // A read-modify-write after the store leaves the code address in the field while reading as
+  // 0 or 1, so every such opcode is refused rather than taken for SIG_DFL or SIG_IGN.
+  const codeStore = imm32(LEAF_VA + 30);
+  const rmwOps: { name: string; op: string }[] = [
+    { name: "or qword [slot], 1", op: "48834df001" },
+    { name: "and qword [slot], 1", op: "488365f001" },
+    { name: "xor qword [slot], 1", op: "488375f001" },
+    { name: "add qword [slot], 1", op: "488345f001" },
+    { name: "sub qword [slot], 1", op: "48836df001" },
+    { name: "inc qword [slot]", op: "48ff45f0" },
+    { name: "not qword [slot]", op: "48f755f0" },
+    { name: "or byte [slot], 1", op: "804df001" },
+  ];
+  for (const variant of rmwOps) {
+    const refused = verifyLeafHex(storeHead + "48c745f0" + codeStore + variant.op + tail);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, /read-modify-write/, variant.name);
+  }
+
+  // A plain store of 0 or 1 after a read-modify-write still decides the field.
+  const rmwThenStore = verifyLeafHex(storeHead + "48834df001" + fullIgn + tail);
+  assert.equal(rmwThenStore.ok, true, rmwThenStore.message);
+  assert.equal(rmwThenStore.code, "verified");
 });
 
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {
