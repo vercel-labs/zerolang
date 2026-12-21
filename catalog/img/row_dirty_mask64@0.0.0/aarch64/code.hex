@@ -1,0 +1,21 @@
+0000: 44 ec 7c 92 ; and  x4, x2, #0xfffffffffffffff0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 09 00 80 d2 ; movz x9, #0
+000c: 1f 20 03 d5 ; nop
+0010: 7f 00 04 eb ; subs xzr, x3, x4
+0014: c2 01 00 54 ; b.cs #56
+0018: 00 68 e3 3c ; ldr  q0, [x0, x3]
+001c: 21 68 e3 3c ; ldr  q1, [x1, x3]
+0020: 00 1c 21 6e ; eor  v0.16b, v0.16b, v1.16b
+0024: 00 a8 30 6e ; umaxv b0, v0.16b
+0028: 05 3c 01 0e ; umov w5, v0.b[0]
+002c: 6a fc 46 d3 ; lsr  x10, x3, #6
+0030: 2b 00 80 d2 ; movz x11, #1
+0034: 6b 21 ca 9a ; lsl  x11, x11, x10
+0038: bf 00 00 71 ; subs wzr, w5, #0
+003c: 6b 11 9f 9a ; csel x11, x11, xzr, ne
+0040: 29 01 0b aa ; orr  x9, x9, x11
+0044: 63 40 00 91 ; add  x3, x3, #16
+0048: f2 ff ff 17 ; b #-56
+004c: e0 03 09 aa ; mov  x0, x9
+0050: c0 03 5f d6 ; ret

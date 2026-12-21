@@ -6,7 +6,7 @@
  * reports structured facts; this module decides whether a profile accepts each decoded
  * instruction, including enforcing that the platform register `x18` is never used.
  */
-import type { ArchId } from "../arch/descriptor.ts";
+import { ARM64_DESC_CALLEE_SAVED_SIMD, type ArchId } from "../arch/descriptor.ts";
 import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
 export const ARM64_REG64: readonly string[] = [
@@ -175,9 +175,7 @@ export const ARM64_CALLEE_SAVED: readonly string[] = [
 ];
 
 /** Lower 64 bits (`d8`..`d15`) of `v8`..`v15` are callee-saved under AAPCS64. */
-export const ARM64_CALLEE_SAVED_SIMD: readonly string[] = [
-  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
-];
+export const ARM64_CALLEE_SAVED_SIMD: readonly string[] = ARM64_DESC_CALLEE_SAVED_SIMD;
 
 export const ARM64_CALLER_SAVED: readonly string[] = [
   "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",

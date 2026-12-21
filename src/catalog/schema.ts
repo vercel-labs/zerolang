@@ -1019,6 +1019,23 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: "abi.preserves", message: "callee-saved register " + saved + " must be in abi.preserves" });
         }
       }
+      // A callee-saved SIMD register (`v8`-`v15`, whose low 64 bits are `d8`-`d15`) belongs to
+      // the caller: a routine may not list it as a clobber, and must list it as preserved.
+      if (trackXmm) {
+        for (const saved of arch.calleeSavedSimd) {
+          if (clobbers.indexOf(saved) >= 0) {
+            errors.push({
+              path: "abi.clobbers",
+              message: "callee-saved SIMD register " + saved + " must not be in abi.clobbers",
+            });
+          } else if (preserves.indexOf(saved) < 0) {
+            errors.push({
+              path: "abi.preserves",
+              message: "callee-saved SIMD register " + saved + " must be in abi.preserves",
+            });
+          }
+        }
+      }
       for (const ret of returns) {
         if (preserves.indexOf(ret.reg) >= 0 && ret.kind !== "ptr_alias") {
           errors.push({
