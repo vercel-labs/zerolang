@@ -17,6 +17,7 @@ import {
   WASM32_LEAF_PROFILE,
   WASM_TEMPLATES,
   crossCheckWasmModule,
+  decodeWasmInstructions,
   decodeWasmModule as decodePrimaryWasmModule,
   decodeWasmModuleWithOracle,
   materializeWasmTemplate,
@@ -24,7 +25,12 @@ import {
   type WasmLeafVerifyResult,
   type WasmMemorySubRegion,
 } from "../src/wasm/index.ts";
-import { decodeWasmModule as decodeInterpWasmModule } from "../src/wasm/interp/index.ts";
+import {
+  MAX_BLOCK_DEPTH,
+  MAX_FUNC_LOCALS,
+  decodeWasmModule as decodeInterpWasmModule,
+  lowerDecodedWasmModule,
+} from "../src/wasm/interp/decode.ts";
 import {
   checkWasmCandidateSoundness,
   generateWasmFuzzCandidates,
@@ -279,4 +285,106 @@ test("step9 decoder architecture: interp/decode.ts delegates to decode.ts while 
     false,
     "oracle.ts must remain an independent decoder oracle without importing ./decode.ts",
   );
+});
+
+test("step9 decoder resource limits bound failure hex, zero-count locals, section counts, decodeWasmInstructions, and lowering", () => {
+  // 1. Truncated large section must bound failure `bytesHex` preview instead of formatting megabytes.
+  const truncMod = new Uint8Array(128 * 1024);
+  truncMod.set([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0xff, 0xff, 0xff, 0x01], 0);
+  const truncRes = decodePrimaryWasmModule(truncMod);
+  assert.equal(truncRes.ok, false);
+  if (!truncRes.ok) {
+    assert.equal(truncRes.code, "wasm-truncated");
+    // 64 bytes formatted as "xx xx ..." is at most 64 * 3 - 1 = 191 chars.
+    assert.ok(truncRes.bytesHex.length <= 191, `expected bounded bytesHex, got ${String(truncRes.bytesHex.length)} chars`);
+  }
+
+  // 2. Zero-count local groups (`count=0` repeated 100,000 times) do not expand into 100,000 objects,
+  //    while non-zero locals past MAX_FUNC_LOCALS fail closed with wasm-locals-limit.
+  const zeroLocalDecls = 100_000;
+  const zeroLocalCountLeb = uleb(zeroLocalDecls);
+  const bodyPayload = new Uint8Array(zeroLocalCountLeb.length + zeroLocalDecls * 2 + 1);
+  bodyPayload.set(zeroLocalCountLeb, 0);
+  for (let i = 0; i < zeroLocalDecls; i++) {
+    bodyPayload[zeroLocalCountLeb.length + i * 2] = 0x00; // count = 0
+    bodyPayload[zeroLocalCountLeb.length + i * 2 + 1] = 0x7f; // i32
+  }
+  bodyPayload[bodyPayload.length - 1] = 0x0b;
+  const bodyLenLeb = uleb(bodyPayload.length);
+  const codeSecPayload = new Uint8Array(1 + bodyLenLeb.length + bodyPayload.length);
+  codeSecPayload[0] = 1;
+  codeSecPayload.set(bodyLenLeb, 1);
+  codeSecPayload.set(bodyPayload, 1 + bodyLenLeb.length);
+  const codeSecLenLeb = uleb(codeSecPayload.length);
+  const headerAndPre = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x02, 0x01, 0x00,
+    0x0a, ...codeSecLenLeb,
+  ];
+  const zeroLocalMod = new Uint8Array(headerAndPre.length + codeSecPayload.length);
+  zeroLocalMod.set(headerAndPre, 0);
+  zeroLocalMod.set(codeSecPayload, headerAndPre.length);
+  const zeroLocalRes = decodePrimaryWasmModule(zeroLocalMod, { skipBytesHex: true });
+  assert.equal(zeroLocalRes.ok, true);
+  if (zeroLocalRes.ok) {
+    assert.equal(zeroLocalRes.module.codes[0]?.locals.length, 0);
+  }
+  const overLocalsMod = buildMinimalModule([], [], [[MAX_FUNC_LOCALS + 1, 0x7f]], []);
+  const overLocalsRes = decodePrimaryWasmModule(overLocalsMod, { skipBytesHex: true });
+  assert.equal(overLocalsRes.ok, false);
+  if (!overLocalsRes.ok) {
+    assert.equal(overLocalsRes.code, "wasm-locals-limit");
+  }
+
+  // 3. `decodeWasmInstructions` enforces block nesting depth by default.
+  const deepBlocks = new Uint8Array((MAX_BLOCK_DEPTH + 4) * 3 + 1);
+  let p = 0;
+  for (let i = 0; i < MAX_BLOCK_DEPTH + 4; i++) {
+    deepBlocks[p++] = 0x02;
+    deepBlocks[p++] = 0x40;
+  }
+  for (let i = 0; i < MAX_BLOCK_DEPTH + 4; i++) {
+    deepBlocks[p++] = 0x0b;
+  }
+  deepBlocks[p++] = 0x0b;
+  const deepRes = decodeWasmInstructions(deepBlocks, { requireEnd: true });
+  assert.equal(deepRes.ok, false);
+  if (!deepRes.ok) {
+    assert.equal(deepRes.code, "wasm-decode-limit");
+  }
+
+  // 4. `decodeFunctionSection` refuses section counts past MAX_SECTION_ITEMS.
+  const badFnSecPayload = uleb(1_000_001);
+  const badFnMod = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x03, ...uleb(badFnSecPayload.length), ...badFnSecPayload,
+  ]);
+  const badFnRes = decodePrimaryWasmModule(badFnMod);
+  assert.equal(badFnRes.ok, false);
+  if (!badFnRes.ok) {
+    assert.equal(badFnRes.code, "wasm-decode-limit");
+  }
+
+  // 5. Direct `lowerDecodedWasmModule` fails closed on out-of-bounds data segment ranges.
+  const validSmall = buildMinimalModule([], [], [], []);
+  const prim = decodePrimaryWasmModule(validSmall, { skipBytesHex: true });
+  assert.equal(prim.ok, true);
+  if (prim.ok) {
+    const forged = {
+      ...prim.module,
+      data: [
+        {
+          flags: 1,
+          mode: "passive" as const,
+          memoryIndex: null,
+          offsetExpr: null,
+          dataOffset: validSmall.length,
+          dataLength: 16,
+        },
+      ],
+    };
+    const lowered = lowerDecodedWasmModule(forged, validSmall);
+    assert.equal(lowered.ok, false);
+  }
 });

@@ -7,10 +7,14 @@
  */
 import {
   MAX_BLOCK_DEPTH,
+  MAX_DECODE_ELEM_EXPR_INSNS,
+  MAX_DECODE_ELEM_ITEMS,
+  MAX_DECODE_ELEM_SEGMENTS,
   MAX_DECODE_MODULE_BYTES,
   MAX_FUNC_LOCALS,
   MAX_MODULE_INSNS,
   MAX_MODULE_LOCALS,
+  MAX_SECTION_ITEMS,
   decodeWasmModule as decodePrimaryWasmModule,
   type WasmDecodedCodeBody,
   type WasmDecodedModule,
@@ -223,27 +227,55 @@ function makeInsn(byteOffset: number, length: number, opcode: number, subOpcode:
   };
 }
 
+type LowerBudget = {
+  remainingLocals: number;
+  remainingInsns: number;
+  remainingBrTableTargets: number;
+};
+
 function lowerFuncBody(
   body: WasmDecodedCodeBody,
   funcIndex: number,
   typeIdx: number,
   types: readonly WasmFuncType[],
   dataCount: number | null,
+  budget: LowerBudget,
 ): { ok: true; body: WasmFuncBody } | LowerFail {
   const fnType = types[typeIdx];
   if (fnType === undefined) {
     return { ok: false, error: `invalid function type index ${String(typeIdx)}`, offset: body.bodyOffset };
+  }
+  if (fnType.params.length > MAX_FUNC_LOCALS) {
+    return { ok: false, error: "too many function parameters", offset: body.bodyOffset };
+  }
+  if (body.locals.length > MAX_FUNC_LOCALS) {
+    return { ok: false, error: "too many local declarations in function", offset: body.bodyOffset };
   }
 
   const localRuns: WasmLocalRun[] = [];
   let localCount = 0;
   for (let i = 0; i < body.locals.length; i++) {
     const decl = body.locals[i]!;
+    if (!Number.isSafeInteger(decl.count) || decl.count < 0) {
+      return { ok: false, error: "invalid local count in function", offset: body.bodyOffset };
+    }
+    if (decl.count > MAX_FUNC_LOCALS || fnType.params.length + localCount + decl.count > MAX_FUNC_LOCALS) {
+      return { ok: false, error: "too many locals in function", offset: body.bodyOffset };
+    }
+    if (decl.count > budget.remainingLocals) {
+      return { ok: false, error: "module aggregate locals budget exceeded", offset: body.bodyOffset };
+    }
+    budget.remainingLocals -= decl.count;
     localCount += decl.count;
     if (decl.count > 0) {
       localRuns.push({ count: decl.count, valType: valTypeCode(decl.valType) });
     }
   }
+
+  if (body.insns.length > budget.remainingInsns) {
+    return { ok: false, error: "module instruction count budget exceeded", offset: body.instructionsOffset };
+  }
+  budget.remainingInsns -= body.insns.length;
 
   const insns: WasmInsn[] = [];
   const blockStack: BlockOpen[] = [{ kind: "func", openPc: -1, elsePc: -1 }];
@@ -302,6 +334,8 @@ function lowerFuncBody(
         if (top.elsePc !== -1) {
           (insns[top.elsePc] as WasmInsn).endPc = pc;
         }
+      } else if (pc !== body.insns.length - 1) {
+        return { ok: false, error: "trailing instructions after function body end", offset: src.offset };
       }
     } else if ((op === 0x0c || op === 0x0d) && imm.kind === "u32") {
       if (imm.value >= blockStack.length) {
@@ -313,6 +347,10 @@ function lowerFuncBody(
       }
       insn.immA = imm.value;
     } else if (op === 0x0e && imm.kind === "br_table") {
+      if (imm.targets.length > MAX_SECTION_ITEMS || imm.targets.length > budget.remainingBrTableTargets) {
+        return { ok: false, error: "br_table target count exceeds decode limit", offset: src.offset };
+      }
+      budget.remainingBrTableTargets -= imm.targets.length;
       const tbl = new Uint32Array(imm.targets.length + 1);
       for (let j = 0; j < imm.targets.length; j++) {
         const depth = imm.targets[j] as number;
@@ -431,6 +469,35 @@ function lowerFuncBody(
  * checking structural invariants expected by the interpreter.
  */
 export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8Array): DecodeResult {
+  if (bytes.length > MAX_DECODE_MODULE_BYTES) {
+    return {
+      ok: false,
+      error: `WebAssembly module (${String(bytes.length)} bytes) exceeds decode byte limit (${String(MAX_DECODE_MODULE_BYTES)} bytes)`,
+      offset: 0,
+    };
+  }
+  if (decoded.functions.length !== decoded.codes.length) {
+    return {
+      ok: false,
+      error: `function section count (${String(decoded.functions.length)}) does not match code section count (${String(decoded.codes.length)})`,
+      offset: 0,
+    };
+  }
+  if (decoded.dataCount !== null && decoded.dataCount !== decoded.data.length) {
+    return {
+      ok: false,
+      error: `data_count section (${String(decoded.dataCount)}) does not match data section count (${String(decoded.data.length)})`,
+      offset: 0,
+    };
+  }
+  if (decoded.elements.length > MAX_DECODE_ELEM_SEGMENTS) {
+    return {
+      ok: false,
+      error: `element segment count (${String(decoded.elements.length)}) exceeds limit (${String(MAX_DECODE_ELEM_SEGMENTS)})`,
+      offset: 0,
+    };
+  }
+
   let importedFuncCount = 0;
   let importedTableCount = 0;
   let importedMemCount = 0;
@@ -488,6 +555,8 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   }
 
   const elements: WasmElemSegment[] = [];
+  let totalElemItems = 0;
+  let totalElemExprInsns = 0;
   for (let i = 0; i < decoded.elements.length; i++) {
     const el = decoded.elements[i]!;
     let offsetExpr: ConstInsn[] | null = null;
@@ -498,6 +567,10 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
     }
     let funcIndices: Uint32Array | null = null;
     if (el.funcIndices !== null) {
+      totalElemItems += el.funcIndices.length;
+      if (totalElemItems > MAX_DECODE_ELEM_ITEMS) {
+        return { ok: false, error: `total element items (${String(totalElemItems)}) exceed limit (${String(MAX_DECODE_ELEM_ITEMS)})`, offset: 0 };
+      }
       funcIndices = new Uint32Array(el.funcIndices.length);
       for (let j = 0; j < el.funcIndices.length; j++) {
         funcIndices[j] = el.funcIndices[j] as number;
@@ -505,9 +578,22 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
     }
     let initExprs: ConstInsn[][] | null = null;
     if (el.initExprs !== null) {
+      totalElemItems += el.initExprs.length;
+      if (totalElemItems > MAX_DECODE_ELEM_ITEMS) {
+        return { ok: false, error: `total element items (${String(totalElemItems)}) exceed limit (${String(MAX_DECODE_ELEM_ITEMS)})`, offset: 0 };
+      }
       initExprs = [];
       for (let j = 0; j < el.initExprs.length; j++) {
-        const ex = lowerConstExpr(el.initExprs[j]!);
+        const rawExpr = el.initExprs[j]!;
+        totalElemExprInsns += rawExpr.length;
+        if (totalElemExprInsns > MAX_DECODE_ELEM_EXPR_INSNS) {
+          return {
+            ok: false,
+            error: `total element expression instructions (${String(totalElemExprInsns)}) exceed limit (${String(MAX_DECODE_ELEM_EXPR_INSNS)})`,
+            offset: 0,
+          };
+        }
+        const ex = lowerConstExpr(rawExpr);
         if (ex.ok === false) return ex;
         initExprs.push(ex.expr);
       }
@@ -522,11 +608,16 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
     });
   }
 
+  const budget: LowerBudget = {
+    remainingLocals: MAX_MODULE_LOCALS,
+    remainingInsns: MAX_MODULE_INSNS,
+    remainingBrTableTargets: MAX_SECTION_ITEMS,
+  };
   const codes: WasmFuncBody[] = [];
   for (let i = 0; i < decoded.codes.length; i++) {
     const funcIndex = importedFuncCount + i;
     const typeIdx = decoded.functions[i] as number;
-    const lowered = lowerFuncBody(decoded.codes[i]!, funcIndex, typeIdx, decoded.types, decoded.dataCount);
+    const lowered = lowerFuncBody(decoded.codes[i]!, funcIndex, typeIdx, decoded.types, decoded.dataCount, budget);
     if (lowered.ok === false) return lowered;
     codes.push(lowered.body);
   }
@@ -534,6 +625,19 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   const data: WasmDataSegment[] = [];
   for (let i = 0; i < decoded.data.length; i++) {
     const seg = decoded.data[i]!;
+    if (
+      !Number.isSafeInteger(seg.dataOffset) ||
+      !Number.isSafeInteger(seg.dataLength) ||
+      seg.dataOffset < 0 ||
+      seg.dataLength < 0 ||
+      seg.dataOffset + seg.dataLength > bytes.length
+    ) {
+      return {
+        ok: false,
+        error: `data segment ${String(i)} range [${String(seg.dataOffset)}, ${String(seg.dataOffset + seg.dataLength)}) exceeds module bytes (${String(bytes.length)})`,
+        offset: seg.dataOffset >= 0 ? seg.dataOffset : 0,
+      };
+    }
     let offsetExpr: ConstInsn[] | null = null;
     if (seg.offsetExpr !== null) {
       const off = lowerConstExpr(seg.offsetExpr);

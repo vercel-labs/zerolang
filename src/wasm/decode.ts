@@ -100,6 +100,8 @@ export type WasmInsnDecodeOptions = {
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
+  /** Enforce slice byte, instruction count, br_table, and block nesting caps (default true). */
+  enforceResourceLimits?: boolean;
 };
 
 export type WasmInsnDecodeResult =
@@ -187,7 +189,8 @@ export const MAX_BLOCK_DEPTH: number = 4096;
 export const MAX_DECODE_ELEM_SEGMENTS: number = 10_000;
 export const MAX_DECODE_ELEM_ITEMS: number = 1_000_000;
 export const MAX_DECODE_ELEM_EXPR_INSNS: number = 262_144;
-const MAX_SECTION_ITEMS: number = 1_000_000;
+export const MAX_SECTION_ITEMS: number = 1_000_000;
+const MAX_FAIL_HEX_BYTES: number = 64;
 
 export type WasmModuleDecodeOptions = {
   simd?: boolean;
@@ -210,7 +213,10 @@ type ByteSource = {
 type DecodeBudget = {
   enforce: boolean;
   remainingLocals: number;
+  remainingLocalDecls: number;
   remainingInsns: number;
+  remainingBrTableTargets: number;
+  remainingTypeEntries: number;
 };
 
 type Cursor = {
@@ -251,7 +257,8 @@ function fail(
   spanLen: number = 1,
 ): WasmDecodeFailure {
   const safeOffset = offset < 0 ? 0 : offset;
-  const end = safeOffset + spanLen > bytes.length ? bytes.length : safeOffset + spanLen;
+  const cappedLen = spanLen < 0 ? 0 : spanLen > MAX_FAIL_HEX_BYTES ? MAX_FAIL_HEX_BYTES : spanLen;
+  const end = safeOffset + cappedLen > bytes.length ? bytes.length : safeOffset + cappedLen;
   return {
     ok: false,
     code,
@@ -1212,11 +1219,19 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
   if (op === 0x0e) {
     const count = readU32(cur);
     if (count.ok === false) return count;
-    if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
-      return fail(cur.bytes, "wasm-decode-limit", start, `br_table target count ${String(count.value)} exceeds limit ${String(MAX_SECTION_ITEMS)}`, cur.pos - start);
+    if (cur.budget.enforce) {
+      if (count.value > MAX_SECTION_ITEMS) {
+        return fail(cur.bytes, "wasm-decode-limit", start, `br_table target count ${String(count.value)} exceeds limit ${String(MAX_SECTION_ITEMS)}`, cur.pos - start);
+      }
+      if (count.value > cur.budget.remainingBrTableTargets) {
+        return fail(cur.bytes, "wasm-decode-limit", start, "module aggregate br_table target budget exceeded", cur.pos - start);
+      }
     }
     if (count.value > cur.end - cur.pos) {
       return fail(cur.bytes, "wasm-truncated", start, `br_table target count ${String(count.value)} exceeds remaining bytes`, cur.end - start);
+    }
+    if (cur.budget.enforce) {
+      cur.budget.remainingBrTableTargets -= count.value;
     }
     const targets: number[] = [];
     for (let i = 0; i < count.value; i++) {
@@ -1247,6 +1262,9 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
   if (op === 0x1c) {
     const count = readU32(cur);
     if (count.ok === false) return count;
+    if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+      return fail(cur.bytes, "wasm-decode-limit", start, `typed select count ${String(count.value)} exceeds limit ${String(MAX_SECTION_ITEMS)}`, cur.pos - start);
+    }
     if (count.value > cur.end - cur.pos) {
       return fail(cur.bytes, "wasm-truncated", start, `typed select count ${String(count.value)} exceeds remaining bytes`, cur.end - start);
     }
@@ -1394,6 +1412,7 @@ export function decodeWasmInstructions(
   const startOffset = options.startOffset ?? 0;
   const endOffset = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
+  const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
 
   if (
@@ -1405,13 +1424,29 @@ export function decodeWasmInstructions(
   ) {
     return fail(src, "wasm-invalid-range", 0, `invalid decode slice [${String(startOffset)}, ${String(endOffset)})`, 0);
   }
+  if (enforceResourceLimits && endOffset - startOffset > MAX_DECODE_MODULE_BYTES) {
+    return fail(
+      src,
+      "wasm-decode-limit",
+      startOffset,
+      `instruction slice (${String(endOffset - startOffset)} bytes) exceeds decode byte limit (${String(MAX_DECODE_MODULE_BYTES)} bytes)`,
+      0,
+    );
+  }
 
   const cur: Cursor = {
     bytes: src,
     pos: startOffset,
     end: endOffset,
     skipBytesHex: false,
-    budget: { enforce: false, remainingLocals: MAX_MODULE_LOCALS, remainingInsns: MAX_MODULE_INSNS },
+    budget: {
+      enforce: enforceResourceLimits,
+      remainingLocals: MAX_MODULE_LOCALS,
+      remainingLocalDecls: MAX_SECTION_ITEMS,
+      remainingInsns: MAX_MODULE_INSNS,
+      remainingBrTableTargets: MAX_SECTION_ITEMS,
+      remainingTypeEntries: MAX_SECTION_ITEMS,
+    },
   };
   if (requireEnd) {
     const expr = decodeExpr(cur, allowSimd);
@@ -1426,6 +1461,12 @@ export function decodeWasmInstructions(
   while (cur.pos < cur.end) {
     const one = decodeOneInsn(cur, allowSimd);
     if (one.ok === false) return one;
+    if (cur.budget.enforce) {
+      if (cur.budget.remainingInsns <= 0) {
+        return fail(cur.bytes, "wasm-decode-limit", one.value.offset, "instruction count budget exceeded");
+      }
+      cur.budget.remainingInsns -= 1;
+    }
     insns.push(one.value);
   }
   return { ok: true, insns, endOffset: cur.pos };
@@ -1469,6 +1510,15 @@ function decodeTypeSection(cur: Cursor, out: WasmFuncType[]): WasmDecodeFailure 
     if (cur.budget.enforce && pCount.value > MAX_FUNC_LOCALS) {
       return fail(cur.bytes, "wasm-decode-limit", cur.pos, "too many function parameters");
     }
+    if (pCount.value > cur.end - cur.pos) {
+      return fail(cur.bytes, "wasm-truncated", cur.pos, "function parameter count exceeds remaining section bytes");
+    }
+    if (cur.budget.enforce) {
+      if (pCount.value > cur.budget.remainingTypeEntries) {
+        return fail(cur.bytes, "wasm-decode-limit", cur.pos, "module aggregate type parameter/result budget exceeded");
+      }
+      cur.budget.remainingTypeEntries -= pCount.value;
+    }
     const params: WasmValType[] = [];
     for (let j = 0; j < pCount.value; j++) {
       const vt = readValType(cur);
@@ -1479,6 +1529,15 @@ function decodeTypeSection(cur: Cursor, out: WasmFuncType[]): WasmDecodeFailure 
     if (rCount.ok === false) return rCount;
     if (cur.budget.enforce && rCount.value > MAX_FUNC_LOCALS) {
       return fail(cur.bytes, "wasm-decode-limit", cur.pos, "too many function results");
+    }
+    if (rCount.value > cur.end - cur.pos) {
+      return fail(cur.bytes, "wasm-truncated", cur.pos, "function result count exceeds remaining section bytes");
+    }
+    if (cur.budget.enforce) {
+      if (rCount.value > cur.budget.remainingTypeEntries) {
+        return fail(cur.bytes, "wasm-decode-limit", cur.pos, "module aggregate type parameter/result budget exceeded");
+      }
+      cur.budget.remainingTypeEntries -= rCount.value;
     }
     const results: WasmValType[] = [];
     for (let j = 0; j < rCount.value; j++) {
@@ -1492,8 +1551,12 @@ function decodeTypeSection(cur: Cursor, out: WasmFuncType[]): WasmDecodeFailure 
 }
 
 function decodeImportSection(cur: Cursor, out: WasmImport[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `import section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const mod = readUtf8Name(cur);
     if (mod.ok === false) return mod;
@@ -1536,8 +1599,12 @@ function decodeImportSection(cur: Cursor, out: WasmImport[]): WasmDecodeFailure 
 }
 
 function decodeFunctionSection(cur: Cursor, out: number[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `function section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const idx = readU32(cur);
     if (idx.ok === false) return idx;
@@ -1547,8 +1614,12 @@ function decodeFunctionSection(cur: Cursor, out: number[]): WasmDecodeFailure | 
 }
 
 function decodeTableSection(cur: Cursor, out: WasmTableType[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `table section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const elemType = readRefType(cur);
     if (elemType.ok === false) return elemType;
@@ -1560,8 +1631,12 @@ function decodeTableSection(cur: Cursor, out: WasmTableType[]): WasmDecodeFailur
 }
 
 function decodeMemorySection(cur: Cursor, out: WasmMemoryType[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `memory section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const limits = readLimits(cur);
     if (limits.ok === false) return limits;
@@ -1571,8 +1646,12 @@ function decodeMemorySection(cur: Cursor, out: WasmMemoryType[]): WasmDecodeFail
 }
 
 function decodeGlobalSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedGlobal[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `global section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const valType = readValType(cur);
     if (valType.ok === false) return valType;
@@ -1590,8 +1669,12 @@ function decodeGlobalSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedGl
 }
 
 function decodeExportSection(cur: Cursor, out: WasmExport[]): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `export section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
   for (let i = 0; i < count.value; i++) {
     const name = readUtf8Name(cur);
     if (name.ok === false) return name;
@@ -1688,7 +1771,28 @@ function decodeElementSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedE
     if (usesExprs) {
       const initExprs: WasmInsn[][] = [];
       for (let j = 0; j < itemCount.value; j++) {
+        let savedRemaining = cur.budget.remainingInsns;
+        let clamped = false;
+        if (cur.budget.enforce) {
+          const elemRem = MAX_DECODE_ELEM_EXPR_INSNS - totalElemExprInsns;
+          if (elemRem <= 0) {
+            return fail(
+              cur.bytes,
+              "wasm-decode-limit",
+              cur.pos,
+              `total element expression instructions (${String(totalElemExprInsns)}) exceed limit (${String(MAX_DECODE_ELEM_EXPR_INSNS)})`,
+            );
+          }
+          if (elemRem < savedRemaining) {
+            cur.budget.remainingInsns = elemRem;
+            clamped = true;
+          }
+        }
         const ex = decodeExpr(cur, allowSimd);
+        if (clamped) {
+          const spent = (MAX_DECODE_ELEM_EXPR_INSNS - totalElemExprInsns) - cur.budget.remainingInsns;
+          cur.budget.remainingInsns = savedRemaining - spent;
+        }
         if (ex.ok === false) return ex;
         totalElemExprInsns += ex.value.length;
         if (cur.budget.enforce && totalElemExprInsns > MAX_DECODE_ELEM_EXPR_INSNS) {
@@ -1722,8 +1826,21 @@ function decodeCodeSection(
   functions: readonly number[],
   out: WasmDecodedCodeBody[],
 ): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `code section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
+  if (count.value !== functions.length) {
+    return fail(
+      cur.bytes,
+      "wasm-func-code-mismatch",
+      0,
+      `function section count (${String(functions.length)}) does not match code section count (${String(count.value)})`,
+      8,
+    );
+  }
   for (let i = 0; i < count.value; i++) {
     const sizeOffset = cur.pos;
     const bodySizeRes = readU32(cur);
@@ -1753,9 +1870,21 @@ function decodeCodeSection(
     if (localDeclCount.value > bodyEnd - bodyCur.pos) {
       return fail(cur.bytes, "wasm-truncated", bodyCur.pos, "local declaration count exceeds function body size");
     }
+    if (cur.budget.enforce) {
+      if (localDeclCount.value > MAX_SECTION_ITEMS) {
+        return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, `too many local declarations in function ${String(i)}`);
+      }
+      if (localDeclCount.value > cur.budget.remainingLocalDecls) {
+        return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, "module aggregate local declarations budget exceeded");
+      }
+      cur.budget.remainingLocalDecls -= localDeclCount.value;
+    }
     const typeIdx = i < functions.length ? (functions[i] as number) : -1;
     const fnType = typeIdx >= 0 && typeIdx < types.length ? types[typeIdx] : undefined;
     const paramCount = fnType !== undefined ? fnType.params.length : 0;
+    if (cur.budget.enforce && paramCount > MAX_FUNC_LOCALS) {
+      return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, `too many parameters in function ${String(i)}`);
+    }
     const locals: WasmLocalDecl[] = [];
     let totalLocals = 0;
     for (let j = 0; j < localDeclCount.value; j++) {
@@ -1777,7 +1906,9 @@ function decodeCodeSection(
         cur.budget.remainingLocals -= n.value;
       }
       totalLocals += n.value;
-      locals.push({ count: n.value, valType: vt.value });
+      if (n.value > 0) {
+        locals.push({ count: n.value, valType: vt.value });
+      }
     }
     const instructionsOffset = bodyCur.pos;
     const expr = decodeExpr(bodyCur, allowSimd);
@@ -1806,9 +1937,27 @@ function decodeCodeSection(
   return null;
 }
 
-function decodeDataSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedDataSegment[]): WasmDecodeFailure | null {
+function decodeDataSection(
+  cur: Cursor,
+  allowSimd: boolean,
+  dataCount: number | null,
+  out: WasmDecodedDataSegment[],
+): WasmDecodeFailure | null {
+  const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `data section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
+  if (dataCount !== null && count.value !== dataCount) {
+    return fail(
+      cur.bytes,
+      "wasm-datacount-mismatch",
+      0,
+      `data_count section (${String(dataCount)}) does not match data section count (${String(count.value)})`,
+      8,
+    );
+  }
   for (let i = 0; i < count.value; i++) {
     const flagPos = cur.pos;
     const flagsRes = readU32(cur);
@@ -1889,7 +2038,10 @@ export function decodeWasmModule(
   const budget: DecodeBudget = {
     enforce: enforceResourceLimits,
     remainingLocals: MAX_MODULE_LOCALS,
+    remainingLocalDecls: MAX_SECTION_ITEMS,
     remainingInsns: MAX_MODULE_INSNS,
+    remainingBrTableTargets: MAX_SECTION_ITEMS,
+    remainingTypeEntries: MAX_SECTION_ITEMS,
   };
   const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, budget };
   const sections: WasmDecodedSection[] = [];
@@ -1952,17 +2104,21 @@ export function decodeWasmModule(
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {
-      const customName = readUtf8Name(secCur);
-      if (customName.ok === false) {
-        problem = customName;
+      if (enforceResourceLimits && customSections.length >= MAX_SECTION_ITEMS) {
+        problem = fail(src, "wasm-decode-limit", secOffset, `custom section count exceeds limit (${String(MAX_SECTION_ITEMS)})`);
       } else {
-        customSections.push({
-          name: customName.value,
-          offset: secOffset,
-          payloadOffset: secCur.pos,
-          payloadSize: payloadEnd - secCur.pos,
-        });
-        secCur.pos = payloadEnd;
+        const customName = readUtf8Name(secCur);
+        if (customName.ok === false) {
+          problem = customName;
+        } else {
+          customSections.push({
+            name: customName.value,
+            offset: secOffset,
+            payloadOffset: secCur.pos,
+            payloadSize: payloadEnd - secCur.pos,
+          });
+          secCur.pos = payloadEnd;
+        }
       }
     } else if (id === 1) {
       problem = decodeTypeSection(secCur, types);
@@ -1997,7 +2153,7 @@ export function decodeWasmModule(
     } else if (id === 10) {
       problem = decodeCodeSection(secCur, allowSimd, types, functions, codes);
     } else if (id === 11) {
-      problem = decodeDataSection(secCur, allowSimd, data);
+      problem = decodeDataSection(secCur, allowSimd, dataCount, data);
     }
 
     if (problem !== null) {
