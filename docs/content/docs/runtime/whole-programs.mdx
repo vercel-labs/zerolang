@@ -9,8 +9,9 @@ related:
   - /docs/program-format/byte-view
 ---
 
-`zero run-elf` executes a complete static Linux `x86_64` or `aarch64` ELF64 executable without
-calling the v1 leaf verifier. On Linux `x86_64`, it runs inside `guest-exec`. Static `EM_AARCH64`
+`zero run-elf` executes a complete static Linux `x86_64` or `aarch64` ELF64 executable after
+verifying it as a whole image, the way `zero verify-elf` does. The leaf verifier is not part of
+that check. On Linux `x86_64`, it runs inside `guest-exec`. Static `EM_AARCH64`
 images run natively inside a source-built `guest-exec` on Linux `aarch64`, or on the built-in
 AArch64 emulator on any other platform (or when `guest-exec` is absent), supporting both `ET_EXEC`
 and static PIE `ET_DYN` images. Passing `--output-dir <dir>` mounts a read-write output directory at
@@ -70,9 +71,31 @@ with `unknown-syscall`.
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`, `prlimit64`,
   `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, `exit_group`.
 
-Because `run-elf` executes directly without running `verify-elf` first, every `run-elf` verdict
-reports `"verified": false`. Verify a whole static ELF64 image statically with `zero verify-elf` or
-`zero verify`.
+## Verification before the run
+
+`run-elf` verifies the image before the guest starts, with the verification `zero verify-elf`
+performs: the project's ranges, its catalog pins, its target, and the same report. `--project <dir>`
+names the project. A run without it is refused, and the project is never read from beside the
+image, so an image cannot supply the ranges that decide whether it passes. A project image beside
+its `project.json` is no exception: `proj/app` is run as `--elf proj/app --project proj`.
+
+An image the verifier refuses is printed as the report `zero verify-elf` prints for it, with exit
+status `1`, and nothing runs:
+
+```sh
+$ zero run-elf --elf app --project .
+{
+  "ok": false,
+  "code": "elf-inline-data",
+  "message": "range leaf_main byte at offset 0 does not decode as an instruction: ud2: deliberate traps are not allowed",
+  ...
+}
+```
+
+A run with no project is refused as `no-project` with exit status `2`, naming both
+`--project <dir>` and `--unverified`. `--unverified` runs an image without verifying it, for
+lab work on bytes the verifier would refuse, and the verdict then carries `"verified": false`.
+Every other run carries `"verified": true`.
 
 ## Hardware breakpoints and watchpoints
 

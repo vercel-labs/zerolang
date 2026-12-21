@@ -23,9 +23,11 @@ import type {
   DecodedInsn,
   FlagEffect,
   MemAccess,
+  RequiredAlign,
   SubRegKind,
 } from "../arch/insn.ts";
 import { readIntLE, readUIntLE, sliceHex } from "./bytes.ts";
+import { deriveX64FormKeyFromDecoded } from "./isa-policy.ts";
 import {
   CALLER_SAVED,
   CALLEE_SAVED,
@@ -97,7 +99,16 @@ export function subRegOf(name: string | null, width: OperandWidth): SubRegKind |
   return "low8";
 }
 
-function failure(code: string, offset: number, bytes: readonly number[], message: string): DecodeFailure {
+function failure(
+  code: string,
+  offset: number,
+  bytes: readonly number[],
+  message: string,
+  reason?: string,
+): DecodeFailure {
+  if (reason !== undefined) {
+    return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message, reason };
+  }
   return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message };
 }
 
@@ -151,6 +162,8 @@ function readableInsn(
   if (extras.condition !== undefined) insn.condition = extras.condition;
   if (extras.lockPrefix !== undefined) insn.lockPrefix = extras.lockPrefix;
   if (extras.addr32 !== undefined) insn.addr32 = extras.addr32;
+  if (extras.shiftCountKind !== undefined) insn.shiftCountKind = extras.shiftCountKind;
+  if (extras.ctrlReg !== undefined) insn.ctrlReg = extras.ctrlReg;
 
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
@@ -198,10 +211,49 @@ function readableInsn(
   if (extras.flagEffect === undefined) {
     insn.flagEffect = defaultFlagEffect(insn.opName);
   }
+  if (insn.memAccess.length > 0) {
+    const withAlign: MemAccess[] = [];
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      const req = m.requiredAlign ?? requiredAlignForX64Mem(insn.opClass, insn.opName, m.width);
+      withAlign.push({
+        kind: m.kind,
+        base: m.base,
+        index: m.index,
+        scale: m.scale,
+        disp: m.disp,
+        width: m.width,
+        ripRelative: m.ripRelative,
+        indexSigned32: m.indexSigned32,
+        requiredAlign: req,
+      });
+    }
+    insn.memAccess = withAlign;
+  }
+  insn.formKey = deriveX64FormKeyFromDecoded(insn);
   return insn;
 }
 
-/** What an instruction does to the arithmetic flags, by name. */
+function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
+  if (opName === "vmovdqa64") {
+    if (width === 64) return 64;
+    if (width === 32) return 32;
+    return 16;
+  }
+  if (opName === "vmovdqa") {
+    return width === 32 ? 32 : 16;
+  }
+  if (opName === "movdqa" || opName === "movaps") {
+    return 16;
+  }
+  if (opName === "movdqu" || opName === "movups") {
+    return 1;
+  }
+  if (opClass.startsWith("sse_") && width === 16) {
+    return 16;
+  }
+  return 1;
+}
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";
@@ -274,10 +326,11 @@ function refuse(cur: Cursor, offset: number, opcodeHex: string): DecodeFailure {
     }
   }
   return failure(
-    "opcode-not-allowed",
+    "undecodable",
     offset,
     cur.bytes,
-    `opcode ${opcodeHex} is outside the v1 leaf allowlist`,
+    `opcode ${opcodeHex} is not decoded by this build`,
+    "unimplemented-opcode",
   );
 }
 
@@ -799,8 +852,10 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", opClass: "avx_shift", layout: "shiftimm", encoding: "vex", ll: 0 },
   // AVX2 two-operand moves and bit extraction.
   { map: 1, opcode: 0xd7, pp: 1, w: -1, mnemonic: "vpmovmskb", opClass: "avx_bitmask", layout: "gprfromvec", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x6e, pp: 1, w: -1, mnemonic: "vmovd", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x7e, pp: 1, w: -1, mnemonic: "vmovd", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x6e, pp: 1, w: 0, mnemonic: "vmovd", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x6e, pp: 1, w: 1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vectogpr", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7e, pp: 1, w: 0, mnemonic: "vmovd", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7e, pp: 1, w: 1, mnemonic: "vmovq", opClass: "avx_mov", layout: "gprdstvecsrc", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 1, w: -1, mnemonic: "vmovdqa", opClass: "avx_mov", layout: "movload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 1, w: -1, mnemonic: "vmovdqa", opClass: "avx_mov", layout: "movstore", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: -1, mnemonic: "vmovdqu", opClass: "avx_mov", layout: "movload", encoding: "vex", ll: 0 },
@@ -1281,10 +1336,11 @@ function decodeVectorForm(
   }
   if (chosen === null) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `the ${st.evex ? "EVEX" : "VEX"} encoding of map ${st.map} opcode ${opcode.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
   return decodeVectorLayout(cur, offset, st, chosen);
@@ -1626,6 +1682,7 @@ function decodeVectorLayout(
       dstReg: dst,
       srcReg: src,
       srcReg2: index,
+      ctrlReg: index,
       opWidth: gprWidth,
       srcWidth: gprWidth,
       readsRegs: reads,
@@ -2056,10 +2113,11 @@ function decodeThreeByteMap(
     return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
   }
   return failure(
-    "opcode-not-allowed",
+    "undecodable",
     offset,
     cur.bytes,
     `three-byte opcode 0f 38 ${op3.toString(16)} is not a form this decoder knows`,
+    "unimplemented-opcode",
   );
 }
 
@@ -2076,10 +2134,11 @@ function decodeTwoByte(
 
   if (pfx.f2) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `two-byte opcode f2 0f ${op2.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
 
@@ -2146,10 +2205,11 @@ function decodeTwoByte(
 
   if (pfx.f2) {
     return failure(
-      "opcode-not-allowed",
+      "undecodable",
       offset,
       cur.bytes,
       `two-byte opcode f2 0f ${op2.toString(16)} is not a form this decoder knows`,
+      "unimplemented-opcode",
     );
   }
 
@@ -2353,9 +2413,10 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
     writesRegs: writes,
     // A rotate states its count only when the count is encoded as an immediate byte. The
     // implicit count of one and the count in cl stay implicit, as the outside decoder
-    // reads them.
+    // reads them. `shiftCountKind` keeps all three forms distinct for downstream passes.
     immediate: isRotate ? (immForm ? count : null) : count === -1 ? null : count,
     immediateU32: isRotate && immForm ? count : undefined,
+    shiftCountKind: immForm ? "imm" : count === -1 ? "reg" : "one",
     memAccess: op0.mem === null ? [] : [op0.mem],
   });
 }
@@ -3642,6 +3703,211 @@ export function decodeLeaf(bytes: readonly number[]): DecodeResult {
     offset += insn.length;
   }
   return { ok: true, insns };
+}
+
+export type X64DecodedForm = {
+  opClass: string;
+  opName: string;
+  countForm: "any" | "imm" | "reg" | "mem";
+};
+
+const X64_BASE_FORMS: readonly X64DecodedForm[] = [
+  // Scalar data movement, stack, nop, CET
+  { opClass: "mov", opName: "mov", countForm: "any" },
+  { opClass: "movzx", opName: "movzx", countForm: "any" },
+  { opClass: "movsx", opName: "movsx", countForm: "any" },
+  { opClass: "lea", opName: "lea", countForm: "any" },
+  { opClass: "push", opName: "push", countForm: "any" },
+  { opClass: "pop", opName: "pop", countForm: "any" },
+  { opClass: "nop", opName: "nop", countForm: "any" },
+  { opClass: "cet_endbr", opName: "endbr64", countForm: "any" },
+
+  // Scalar integer ALU, compare, flags, branchless select
+  { opClass: "alu", opName: "add", countForm: "any" },
+  { opClass: "alu", opName: "sub", countForm: "any" },
+  { opClass: "alu", opName: "and", countForm: "any" },
+  { opClass: "alu", opName: "or", countForm: "any" },
+  { opClass: "alu", opName: "xor", countForm: "any" },
+  { opClass: "sbb", opName: "sbb", countForm: "any" },
+  { opClass: "incdec", opName: "inc", countForm: "any" },
+  { opClass: "incdec", opName: "dec", countForm: "any" },
+  { opClass: "unary", opName: "neg", countForm: "any" },
+  { opClass: "unary", opName: "not", countForm: "any" },
+  { opClass: "cmp", opName: "cmp", countForm: "any" },
+  { opClass: "test", opName: "test", countForm: "any" },
+  { opClass: "cdq", opName: "cdq", countForm: "any" },
+  { opClass: "cdq", opName: "cqo", countForm: "any" },
+  { opClass: "cdq", opName: "cwd", countForm: "any" },
+  { opClass: "flags", opName: "cmc", countForm: "any" },
+  { opClass: "flags", opName: "clc", countForm: "any" },
+  { opClass: "flags", opName: "stc", countForm: "any" },
+  { opClass: "flags", opName: "cld", countForm: "any" },
+  { opClass: "flags", opName: "std", countForm: "any" },
+  { opClass: "flags", opName: "pushfq", countForm: "any" },
+  { opClass: "flags", opName: "popfq", countForm: "any" },
+  { opClass: "setcc", opName: "setcc", countForm: "any" },
+  { opClass: "cmovcc", opName: "cmovcc", countForm: "any" },
+
+  // Integer multiply, divide, shifts, rotates
+  { opClass: "imul", opName: "imul", countForm: "any" },
+  { opClass: "mul", opName: "mul", countForm: "any" },
+  { opClass: "div", opName: "div", countForm: "any" },
+  { opClass: "idiv", opName: "idiv", countForm: "any" },
+  { opClass: "shift", opName: "shl", countForm: "imm" },
+  { opClass: "shift", opName: "shr", countForm: "imm" },
+  { opClass: "shift", opName: "sar", countForm: "imm" },
+  { opClass: "shift", opName: "shl", countForm: "reg" },
+  { opClass: "shift", opName: "shr", countForm: "reg" },
+  { opClass: "shift", opName: "sar", countForm: "reg" },
+  { opClass: "rotate", opName: "rol", countForm: "imm" },
+  { opClass: "rotate", opName: "ror", countForm: "imm" },
+  { opClass: "rotate", opName: "rol", countForm: "reg" },
+  { opClass: "rotate", opName: "ror", countForm: "reg" },
+
+  // Exchange, bitops, atomics, string, system
+  { opClass: "xchg", opName: "xchg", countForm: "reg" },
+  { opClass: "xchg", opName: "xchg", countForm: "mem" },
+  { opClass: "popcnt", opName: "popcnt", countForm: "any" },
+  { opClass: "bitscan", opName: "bsf", countForm: "any" },
+  { opClass: "bitscan", opName: "bsr", countForm: "any" },
+  { opClass: "bitscan", opName: "tzcnt", countForm: "any" },
+  { opClass: "bitscan", opName: "lzcnt", countForm: "any" },
+  { opClass: "bittest", opName: "bt", countForm: "any" },
+  { opClass: "bittest", opName: "bts", countForm: "any" },
+  { opClass: "bittest", opName: "btr", countForm: "any" },
+  { opClass: "bittest", opName: "btc", countForm: "any" },
+  { opClass: "bswap", opName: "bswap", countForm: "any" },
+  { opClass: "xadd", opName: "xadd", countForm: "any" },
+  { opClass: "cmpxchg", opName: "cmpxchg", countForm: "any" },
+  { opClass: "pause", opName: "pause", countForm: "any" },
+  { opClass: "cpuid", opName: "cpuid", countForm: "any" },
+  { opClass: "xgetbv", opName: "xgetbv", countForm: "any" },
+  { opClass: "syscall", opName: "syscall", countForm: "any" },
+  { opClass: "string", opName: "movsb", countForm: "any" },
+  { opClass: "string", opName: "movsw", countForm: "any" },
+  { opClass: "string", opName: "movsd", countForm: "any" },
+  { opClass: "string", opName: "movsq", countForm: "any" },
+  { opClass: "string", opName: "stosb", countForm: "any" },
+  { opClass: "string", opName: "stosw", countForm: "any" },
+  { opClass: "string", opName: "stosd", countForm: "any" },
+  { opClass: "string", opName: "stosq", countForm: "any" },
+  { opClass: "string", opName: "cmpsb", countForm: "any" },
+  { opClass: "string", opName: "cmpsw", countForm: "any" },
+  { opClass: "string", opName: "cmpsd", countForm: "any" },
+  { opClass: "string", opName: "cmpsq", countForm: "any" },
+  { opClass: "string", opName: "lodsb", countForm: "any" },
+  { opClass: "string", opName: "lodsw", countForm: "any" },
+  { opClass: "string", opName: "lodsd", countForm: "any" },
+  { opClass: "string", opName: "lodsq", countForm: "any" },
+  { opClass: "string", opName: "scasb", countForm: "any" },
+  { opClass: "string", opName: "scasw", countForm: "any" },
+  { opClass: "string", opName: "scasd", countForm: "any" },
+  { opClass: "string", opName: "scasq", countForm: "any" },
+
+  // Control flow
+  { opClass: "jmp", opName: "jmp", countForm: "any" },
+  { opClass: "jmp_indirect", opName: "jmp", countForm: "any" },
+  { opClass: "jcc", opName: "jcc", countForm: "any" },
+  { opClass: "call", opName: "call", countForm: "any" },
+  { opClass: "ret", opName: "ret", countForm: "any" },
+
+  // SSE / SSE2 forms
+  { opClass: "sse_mov", opName: "movd", countForm: "any" },
+  { opClass: "sse_mov", opName: "movq", countForm: "any" },
+  { opClass: "sse_mov", opName: "movdqa", countForm: "any" },
+  { opClass: "sse_mov", opName: "movdqu", countForm: "any" },
+  { opClass: "sse_mov", opName: "movaps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movups", countForm: "any" },
+  { opClass: "sse_mov", opName: "movss", countForm: "any" },
+  { opClass: "sse_mov", opName: "movlps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movhps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movhlps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movlhps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movmskps", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "pand", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "por", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "pxor", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "andps", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "andnps", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "orps", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "xorps", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddd", countForm: "any" },
+  { opClass: "sse_arith", opName: "paddq", countForm: "any" },
+  { opClass: "sse_arith", opName: "psubd", countForm: "any" },
+  { opClass: "sse_arith", opName: "psadbw", countForm: "any" },
+  { opClass: "sse_arith", opName: "addss", countForm: "any" },
+  { opClass: "sse_arith", opName: "subss", countForm: "any" },
+  { opClass: "sse_arith", opName: "mulss", countForm: "any" },
+  { opClass: "sse_arith", opName: "divss", countForm: "any" },
+  { opClass: "sse_arith", opName: "sqrtss", countForm: "any" },
+  { opClass: "sse_arith", opName: "rcpss", countForm: "any" },
+  { opClass: "sse_arith", opName: "rsqrtss", countForm: "any" },
+  { opClass: "sse_arith", opName: "minss", countForm: "any" },
+  { opClass: "sse_arith", opName: "maxss", countForm: "any" },
+  { opClass: "sse_arith", opName: "addps", countForm: "any" },
+  { opClass: "sse_arith", opName: "subps", countForm: "any" },
+  { opClass: "sse_arith", opName: "mulps", countForm: "any" },
+  { opClass: "sse_arith", opName: "divps", countForm: "any" },
+  { opClass: "sse_arith", opName: "sqrtps", countForm: "any" },
+  { opClass: "sse_arith", opName: "rcpps", countForm: "any" },
+  { opClass: "sse_arith", opName: "rsqrtps", countForm: "any" },
+  { opClass: "sse_arith", opName: "minps", countForm: "any" },
+  { opClass: "sse_arith", opName: "maxps", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtps2dq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvttps2dq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtdq2ps", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpeqb", countForm: "any" },
+  { opClass: "sse_cmp", opName: "ucomiss", countForm: "any" },
+  { opClass: "sse_cmp", opName: "comiss", countForm: "any" },
+  { opClass: "sse_cmp", opName: "cmpss", countForm: "any" },
+  { opClass: "sse_cmp", opName: "cmpps", countForm: "any" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "any" },
+  { opClass: "sse_shift", opName: "psrldq", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pshufd", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pshufb", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "shufps", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "punpcklqdq", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any" },
+  { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
+  { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
+  { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any" },
+];
+
+/**
+ * Returns the closed, deduplicated list of `(opClass, opName, countForm)` tuples this
+ * x86-64 decoder can emit, combining scalar/SSE forms with every entry of `VECTOR_FORMS`.
+ */
+export function x64DecodedForms(): readonly X64DecodedForm[] {
+  const out: X64DecodedForm[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < X64_BASE_FORMS.length; i++) {
+    const f = X64_BASE_FORMS[i] as X64DecodedForm;
+    const key = f.opClass + ":" + f.opName + ":" + f.countForm;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(f);
+    }
+  }
+  for (let i = 0; i < VECTOR_FORMS.length; i++) {
+    const vf = VECTOR_FORMS[i] as VecForm;
+    const key = vf.opClass + ":" + vf.mnemonic + ":any";
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ opClass: vf.opClass, opName: vf.mnemonic, countForm: "any" });
+    }
+    if (vf.layout === "shiftimm_d") {
+      const lldKey = vf.opClass + ":vpslld:any";
+      if (!seen.has(lldKey)) {
+        seen.add(lldKey);
+        out.push({ opClass: vf.opClass, opName: "vpslld", countForm: "any" });
+      }
+    }
+  }
+  return out;
 }
 
 export { CALLER_SAVED, CALLEE_SAVED, widthOfReg };

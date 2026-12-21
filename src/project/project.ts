@@ -14,7 +14,9 @@ import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
+import { isProjectSupportedProfile } from "../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
 import { validateSubRegionsStructure, type WasmMemorySubRegion } from "../wasm/verify-leaf.ts";
@@ -63,6 +65,13 @@ export type ProjectFile = {
    * native ELF targets.
    */
   memory_subregions?: WasmMemorySubRegion[];
+  /**
+   * Optional per-project syscall allowlist of canonical Linux syscall names (`["read", "write", ...]`).
+   * Enforced by `zero verify-elf` on native ELF targets: every authored `syscall` / `svc #0`
+   * must carry a statically proved constant syscall number whose name is in this list.
+   * Refused on `wasm32-*` targets.
+   */
+  allowed_syscalls?: string[];
 };
 
 export type Project = {
@@ -127,6 +136,13 @@ export type RangeBounds =
 export function rangeBoundsFor(target: string, abi: string): RangeBounds {
   const arch = archById(target);
   if (arch !== null) {
+    if (!isProjectSupportedProfile(abi)) {
+      return {
+        ok: false,
+        code: "profile-verify-only",
+        message: `profile ${abi} is verify-only and is not supported for projects, ELF binaries, or functional proving`,
+      };
+    }
     const profile = profileForAbi(abi, arch);
     if (profile === null) {
       return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
@@ -226,12 +242,41 @@ export function hasUnsafePathChars(path: string): boolean {
 }
 
 /**
- * Quotes one CLI argument for a POSIX shell when it contains whitespace, shell
- * metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ * Quotes one CLI argument for the target platform's shell, or returns `null` when the
+ * argument cannot be safely represented as a shell token (control characters on any
+ * platform, or cmd.exe / PowerShell metacharacters and ambiguous escapes on `win32`).
+ * Plain safe tokens stay unquoted.
  */
-export function shellQuoteArg(arg: string): string {
-  if (arg.length > 0 && /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+export function shellQuoteArgOrNull(arg: string, platform: string = process.platform): string | null {
+  if (arg.length === 0 || hasUnsafePathChars(arg)) {
+    return null;
+  }
+  if (platform === "win32") {
+    if (/^[A-Za-z0-9_./:\\@+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+      return arg;
+    }
+    if (arg.endsWith("\\") || /[&|<>()^%!"`$;']/.test(arg)) {
+      return null;
+    }
+    return '"' + arg + '"';
+  }
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
     return arg;
+  }
+  return "'" + arg.replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * Quotes one CLI argument for the target platform's shell when it contains whitespace,
+ * shell metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ */
+export function shellQuoteArg(arg: string, platform: string = process.platform): string {
+  const quoted = shellQuoteArgOrNull(arg, platform);
+  if (quoted !== null) {
+    return quoted;
+  }
+  if (platform === "win32") {
+    return '"' + arg.replace(/[\r\n\0"]/g, "") + '"';
   }
   return "'" + arg.replace(/'/g, "'\\''") + "'";
 }
@@ -337,6 +382,9 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   // hold a leaf the verifier accepts.
   const bounds = rangeBoundsFor(parsed.target, parsed.abi);
   if (bounds.ok === false) {
+    if (bounds.code === "profile-verify-only") {
+      return { ok: false, code: "profile-verify-only", message: bounds.message };
+    }
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
   }
   // A native target also has to name an ABI its architecture descriptor knows. A wasm
@@ -482,6 +530,53 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
       return { ok: false, code: "project-invalid", message: checkedSubs.message };
     }
     parsed.memory_subregions = checkedSubs.regions;
+  }
+  if (parsed.allowed_syscalls !== undefined) {
+    if (isWasmTarget(parsed.target)) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "allowed_syscalls is only supported on native ELF targets",
+      };
+    }
+    const strictDoc = parseJson(projectText);
+    if (strictDoc.ok === false) {
+      return { ok: false, code: "project-invalid", message: strictDoc.message };
+    }
+    const rootObj = asObj(strictDoc.value);
+    const rawArr = rootObj !== null ? asArr(objGet(rootObj, "allowed_syscalls")) : null;
+    if (rawArr === null) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "allowed_syscalls must be an array of syscall names",
+      };
+    }
+    if (rawArr.length > MAX_ALLOWED_SYSCALLS) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `allowed_syscalls lists ${String(rawArr.length)} entries, past the ${String(MAX_ALLOWED_SYSCALLS)}-entry bound`,
+      };
+    }
+    const names: string[] = [];
+    for (let i = 0; i < rawArr.length; i++) {
+      const s = asString(rawArr[i] ?? null);
+      if (s === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `allowed_syscalls[${String(i)}] must be a string`,
+        };
+      }
+      names.push(s);
+    }
+    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+    const checked = validateAllowedSyscalls(names, arch);
+    if (checked.ok === false) {
+      return { ok: false, code: "project-invalid", message: checked.message };
+    }
+    parsed.allowed_syscalls = checked.syscalls;
   }
   let intent = "";
   let tests = "";

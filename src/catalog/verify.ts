@@ -10,7 +10,7 @@
  *      (including indexed and offset accesses), aligned local stack frames, callee-saved
  *      balance, GPR + XMM + flags clobber/preserve compliance, and return postconditions.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -23,15 +23,27 @@ import {
 import {
   crossCheckForArch,
   decodeForArch,
+  defaultProfileForArch,
+  profileByIdForArch,
   profileVerdictForArch,
 } from "../arch/dispatch.ts";
+import { profileScope, type ProfileScope } from "../verify/isa-policy.ts";
 import type { Arm64OperandModifier, DecodedInsn } from "../arch/insn.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
-import { negateCondition } from "../verify/transfer.ts";
+import {
+  clampAlign,
+  effectiveMemAlign,
+  gcdAlign,
+  isValidRequiredAlign,
+  MAX_ALIGN,
+  stackAccessAlign,
+  type EntryStackResidue,
+} from "../verify/align.ts";
+import { negateCondition } from "../verify/cond.ts";
 import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
@@ -83,6 +95,10 @@ export type CatalogVerifyReport = {
    * refused the bundle, because then no case ran.
    */
   cases?: CaseReport;
+  /** Set to `"verify-only"` when the bundle's profile is excluded from project, ELF, and functional prove flows. */
+  scope?: ProfileScope;
+  /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
+  project_and_prove_supported?: boolean;
 };
 
 type CatWalk = {
@@ -134,6 +150,12 @@ type PtrRegVal = {
   /** Proven power-of-two mask ID (`"pow2:..."`) added by `add cur, mask` awaiting matching `and cur, ~mask`. */
   arenaAlignMask: string | null;
   arenaAlignOverflowOk: boolean;
+  /** Declared base alignment of the underlying pointer parameter (power of two in `[1, 64]`). */
+  baseAlign: number;
+  /** Proven power-of-two divisor of `ptr - base` (in `[1, 64]`). */
+  offAlign: number;
+  /** Proven power-of-two divisor of runtime address `ptr` (in `[1, 64]`). */
+  absAlign: number;
 };
 
 type ArenaEndRegVal = {
@@ -260,6 +282,8 @@ type CatState = {
   affineCaps: AffineCap[];
   /** True once any non-stack memory write may have modified an `arena_v1` descriptor. */
   arenaDescWritten: boolean;
+  /** Entry stack residue derived from `contract.abi.stack_align`. */
+  entryStackResidue: EntryStackResidue;
 };
 
 type VerifyAux = {
@@ -350,7 +374,6 @@ function signMax(width: number): number {
   return MAX_TRACKED;
 }
 
-const MAX_ALIGN = 64;
 
 function exactAlign(value: number): number {
   if (value === 0) return MAX_ALIGN;
@@ -635,6 +658,9 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
     arenaCursorId: delta === 0 ? value.arenaCursorId : null,
     arenaAlignMask: null,
     arenaAlignOverflowOk: false,
+    baseAlign: value.baseAlign,
+    offAlign: gcdAlign(value.offAlign, delta),
+    absAlign: gcdAlign(value.absAlign, delta),
   };
 }
 
@@ -728,6 +754,9 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       arenaCursorId: v.arenaCursorId,
       arenaAlignMask: v.arenaAlignMask,
       arenaAlignOverflowOk: v.arenaAlignOverflowOk,
+      baseAlign: v.baseAlign,
+      offAlign: v.offAlign,
+      absAlign: v.absAlign,
     };
   }
   if (v.tag === "arena_end") {
@@ -936,6 +965,7 @@ function copyState(s: CatState): CatState {
     ineqs,
     affineCaps,
     arenaDescWritten: s.arenaDescWritten,
+    entryStackResidue: s.entryStackResidue,
   };
 }
 
@@ -1057,7 +1087,10 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       a.arenaStructParam === b.arenaStructParam &&
       a.arenaCursorId === b.arenaCursorId &&
       a.arenaAlignMask === b.arenaAlignMask &&
-      a.arenaAlignOverflowOk === b.arenaAlignOverflowOk
+      a.arenaAlignOverflowOk === b.arenaAlignOverflowOk &&
+      a.baseAlign === b.baseAlign &&
+      a.offAlign === b.offAlign &&
+      a.absAlign === b.absAlign
     );
   }
   return false;
@@ -1082,15 +1115,20 @@ function joinRegVal(
 ): CatRegVal {
   if (regValEqual(a, b)) return copyRegVal(a);
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
+    if (widen && b.offLo !== null && b.offLo < 0) return { tag: "other" };
     return { ...copyRegVal(b) as PtrRegVal, nullable: true };
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
+    if (widen && a.offLo !== null && a.offLo < 0) return { tag: "other" };
     return { ...copyRegVal(a) as PtrRegVal, nullable: true };
   }
   if (a.tag === "ptr" && b.tag === "ptr" && a.paramReg === b.paramReg) {
     let offLo: number | null = null;
     let offHi: number | null = null;
     if (a.offLo !== null && b.offLo !== null) {
+      if (widen && (a.offLo < 0 || b.offLo < 0)) {
+        return { tag: "other" };
+      }
       offLo = widen && b.offLo < a.offLo ? 0 : Math.min(a.offLo, b.offLo);
     }
     if (a.offHi !== null && b.offHi !== null) {
@@ -1198,6 +1236,9 @@ function joinRegVal(
       arenaCursorId: a.arenaCursorId === b.arenaCursorId ? a.arenaCursorId : null,
       arenaAlignMask: a.arenaAlignMask === b.arenaAlignMask ? a.arenaAlignMask : null,
       arenaAlignOverflowOk: a.arenaAlignOverflowOk && b.arenaAlignOverflowOk,
+      baseAlign: Math.min(a.baseAlign, b.baseAlign),
+      offAlign: Math.min(a.offAlign, b.offAlign),
+      absAlign: Math.min(a.absAlign, b.absAlign),
     };
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -1639,6 +1680,8 @@ function joinStates(
       ineqs,
       affineCaps,
       arenaDescWritten,
+      entryStackResidue:
+        a.entryStackResidue === b.entryStackResidue ? a.entryStackResidue : "mod8_any",
     },
     changed,
   };
@@ -1676,7 +1719,8 @@ function parseSpanSpec(
 }
 
 function profileForContract(contract: RoutineContract): LeafProfile {
-  return contract.isa_profile === "zerolang-simd-v1" ? SIMD_PROFILE : LEAF_PROFILE;
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  return profileByIdForArch(arch, contract.isa_profile) ?? defaultProfileForArch(arch);
 }
 
 function isWideU64Param(width: number, max: RoutineContract["abi"]["params"][number] extends never ? never : number | string): boolean {
@@ -2225,6 +2269,9 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
           arenaCursorId: null,
           arenaAlignMask: null,
           arenaAlignOverflowOk: false,
+          baseAlign: clampAlign(param.align),
+          offAlign: MAX_ALIGN,
+          absAlign: clampAlign(param.align),
         };
       }
     }
@@ -2245,6 +2292,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     ineqs: [],
     affineCaps: [],
     arenaDescWritten: false,
+    entryStackResidue: contract.abi.stack_align === 16 ? "mod16_8" : "mod8_any",
   };
 }
 
@@ -2506,6 +2554,31 @@ function checkMemAccesses(
   return null;
 }
 
+/** An AVX-512 opmask register (`k0`-`k7`). */
+function isKmaskReg(reg: string): boolean {
+  return /^k[0-7]$/.test(reg);
+}
+
+/**
+ * Whether an instruction writes an AVX-512 opmask.
+ *
+ * `write`: the destination is a `k` register (kmov into k, the kand/kor/kxor/kxnor/knot/kadd/
+ * kshift/kunpck family, EVEX compares into k).
+ * `read`: the opmask is only read — ktest/kortest write flags, and a kmov whose destination is a
+ * GPR or memory only reads the mask.
+ * `unknown`: a mask-producing opcode whose destination the decoder could not name, which the
+ * caller must refuse rather than assume harmless.
+ */
+function maskWriteVerdict(insn: DecodedInsn, arch: ArchDescriptor): "write" | "read" | "unknown" {
+  for (const written of insn.writesRegs) {
+    if (isKmaskReg(archNormalizeReg(arch, written))) return "write";
+  }
+  if (/^k(ortest|test)/.test(insn.opName)) return "read";
+  if (insn.dstReg !== null && !isKmaskReg(insn.dstReg)) return "read";
+  if (insn.opClass === "kmask" || insn.opClass === "evex_cmp") return "unknown";
+  return "read";
+}
+
 function checkClobbers(
   insn: DecodedInsn,
   state: CatState,
@@ -2517,6 +2590,12 @@ function checkClobbers(
     (contract.abi.preserves.indexOf("flags") >= 0 || contract.abi.clobbers.indexOf("flags") < 0)
   ) {
     return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
+  }
+  // A masked opcode whose destination the decoder cannot name could still clobber a promised
+  // mask register, so refuse rather than assume the write set is complete.
+  const preservesAnyMask = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+  if (preservesAnyMask && maskWriteVerdict(insn, arch) === "unknown") {
+    return `cannot prove ${insn.opName} leaves the preserved AVX-512 mask registers unchanged`;
   }
   for (const written of insn.writesRegs) {
     const canon = archNormalizeReg(arch, written);
@@ -2536,6 +2615,19 @@ function checkClobbers(
       }
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which is not declared in abi.clobbers`;
+      }
+      continue;
+    }
+    if (isKmaskReg(canon)) {
+      if (contract.abi.preserves.indexOf(canon) >= 0) {
+        return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      const anyMaskPreserved = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+      if (anyMaskPreserved && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which the contract does not declare in abi.clobbers`;
       }
       if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
         return `writes ${canon}, which is not declared in abi.clobbers`;
@@ -3866,6 +3958,81 @@ function addAffineCap(state: CatState, cap: AffineCap): void {
   }
 }
 
+function checkCatMemAlignment(
+  insn: DecodedInsn,
+  state: CatState,
+  arch: ArchDescriptor,
+): { code: string; message: string } | null {
+  if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
+    return null;
+  }
+  for (const access of insn.memAccess) {
+    if (!isValidRequiredAlign(access.requiredAlign)) {
+      return {
+        code: "decoder-missing-align",
+        message: `decoded memory access at offset ${String(insn.offset)} is missing valid requiredAlign metadata`,
+      };
+    }
+    const req = access.requiredAlign;
+    if (req <= 1) {
+      continue;
+    }
+    if (access.ripRelative || access.base === null) {
+      return {
+        code: "unaligned-memory-access",
+        message: `aligned ${String(req)}-byte access without base pointer has no proven alignment`,
+      };
+    }
+    if (archNormalizeReg(arch, access.base) === arch.stackReg) {
+      const rspOffset = state.frameBytes + state.pushed.length * 8;
+      const eff = stackAccessAlign(state.entryStackResidue, rspOffset, access.disp);
+      if (eff < req) {
+        return {
+          code: "unaligned-memory-access",
+          message:
+            `stack access [${arch.stackReg}${access.disp >= 0 ? "+" : ""}${String(access.disp)}] under entry residue ` +
+            `${state.entryStackResidue} and rspOffset ${String(rspOffset)} proves ${String(eff)}-byte alignment, ` +
+            `below required ${String(req)} bytes`,
+        };
+      }
+      continue;
+    }
+    const baseIdx = gprIdx(arch, access.base);
+    const baseVal = baseIdx >= 0 ? (state.regs[baseIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (baseVal.tag !== "ptr" || baseVal.nullable) {
+      return {
+        code: "unaligned-memory-access",
+        message: `aligned ${String(req)}-byte access through ${access.base} has no proven pointer alignment`,
+      };
+    }
+    let idxAlign = 0;
+    if (access.index !== null) {
+      const iIdx = gprIdx(arch, access.index);
+      const rawIdx = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      idxAlign = rawIdx.tag === "int" ? rawIdx.align : 1;
+    }
+    const eff = effectiveMemAlign(
+      baseVal.baseAlign,
+      baseVal.offAlign,
+      MAX_ALIGN,
+      baseVal.absAlign,
+      idxAlign,
+      access.scale,
+      access.disp,
+    );
+    if (eff < req) {
+      return {
+        code: "unaligned-memory-access",
+        message:
+          `memory access through ${access.base} proves ${String(eff)}-byte alignment ` +
+          `(baseAlign=${String(baseVal.baseAlign)}, offAlign=${String(baseVal.offAlign)}, absAlign=${String(baseVal.absAlign)}), ` +
+          `below required ${String(req)} bytes`,
+      };
+    }
+  }
+  return null;
+}
+
 function stepCatalogInsn(
   state: CatState,
   insn: DecodedInsn,
@@ -3877,9 +4044,16 @@ function stepCatalogInsn(
   checkMemAndRet: boolean = true,
 ): { ok: true; state: CatState } | { ok: false; code: string; message: string } {
   if (checkMemAndRet) {
+    const alignErr = checkCatMemAlignment(insn, state, arch);
+    if (alignErr !== null && alignErr.code === "decoder-missing-align") {
+      return { ok: false, code: alignErr.code, message: alignErr.message };
+    }
     const memErr = checkMemAccesses(insn, state, arch, aux);
     if (memErr !== null) {
       return { ok: false, code: "illegal-memory-access", message: memErr };
+    }
+    if (alignErr !== null) {
+      return { ok: false, code: alignErr.code, message: alignErr.message };
     }
   }
 
@@ -4558,6 +4732,9 @@ function stepCatalogInsn(
             arenaCursorId: cursorId,
             arenaAlignMask: null,
             arenaAlignOverflowOk: false,
+            baseAlign: 1,
+            offAlign: 1,
+            absAlign: 1,
           };
         }
       } else {
@@ -4732,6 +4909,8 @@ function stepCatalogInsn(
             arenaCursorId: zeroDisp ? baseVal.arenaCursorId : null,
             arenaAlignMask: zeroDisp ? baseVal.arenaAlignMask : null,
             arenaAlignOverflowOk: zeroDisp ? baseVal.arenaAlignOverflowOk : false,
+            offAlign: gcdAlign(baseVal.offAlign, access.disp),
+            absAlign: gcdAlign(baseVal.absAlign, access.disp),
           };
         } else {
           const iIdx = gprIdx(arch, access.index);
@@ -4776,6 +4955,7 @@ function stepCatalogInsn(
               offMaxPoly = s !== null ? polyAddConst(s, access.disp) : null;
             }
             if (offMaxPoly === null) offMaxPoly = offPoly;
+            const stepAlign = idxVal.align * access.scale;
             val = {
               ...copyRegVal(baseVal) as PtrRegVal,
               offLo,
@@ -4791,6 +4971,8 @@ function stepCatalogInsn(
               arenaCursorId: null,
               arenaAlignMask: null,
               arenaAlignOverflowOk: false,
+              offAlign: gcdAlign(gcdAlign(baseVal.offAlign, stepAlign), access.disp),
+              absAlign: gcdAlign(gcdAlign(baseVal.absAlign, stepAlign), access.disp),
             };
           } else {
             val = {
@@ -4808,6 +4990,8 @@ function stepCatalogInsn(
               arenaCursorId: null,
               arenaAlignMask: null,
               arenaAlignOverflowOk: false,
+              offAlign: 1,
+              absAlign: 1,
             };
           }
         }
@@ -5176,6 +5360,8 @@ function stepCatalogInsn(
               arenaCursorId: zeroDelta ? dv.arenaCursorId : null,
               arenaAlignMask: zeroDelta ? dv.arenaAlignMask : null,
               arenaAlignOverflowOk: zeroDelta ? dv.arenaAlignOverflowOk : false,
+              offAlign: gcdAlign(dv.offAlign, delta),
+              absAlign: gcdAlign(dv.absAlign, delta),
             }
           : { tag: "other" };
       } else if (op === "add" && insn.srcReg !== null) {
@@ -5248,9 +5434,11 @@ function stepCatalogInsn(
             arenaAlignMask: zeroAdd ? dv.arenaAlignMask : null,
             arenaAlignOverflowOk: zeroAdd ? dv.arenaAlignOverflowOk : false,
             structType: zeroAdd ? dv.structType : null,
+            offAlign: gcdAlign(dv.offAlign, sv.align),
+            absAlign: gcdAlign(dv.absAlign, sv.align),
           };
         } else {
-          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false };
+          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false, offAlign: 1, absAlign: 1 };
         }
       } else if (op === "sub" && insn.srcReg !== null) {
         // Pointer subtraction `sub ptrA, ptrB` with same non-synthetic base yields integer offset difference!
@@ -5305,10 +5493,10 @@ function stepCatalogInsn(
             res = mkInt(lo, hi < Number.MAX_SAFE_INTEGER ? hi : Number.MAX_SAFE_INTEGER, null, null, 1, null, symExact, symMax);
           }
         } else {
-          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false };
+          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false, offAlign: 1, absAlign: 1 };
         }
       } else {
-        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false };
+        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], structType: null, offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [], arenaStructParam: null, arenaCursorId: null, arenaAlignMask: null, arenaAlignOverflowOk: false, offAlign: 1, absAlign: 1 };
       }
     } else if (dv.tag === "int" && delta !== null) {
       const lo = dv.lo + delta;
@@ -6484,8 +6672,8 @@ function publicCases(
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
   }
-  // Security Review Finding 2: read `tests/public.json` ONLY if it is sealed in `manifest.files`
-  // (never open unmanifested FIFOs/symlinks/oversized files on disk) and always via bounded contained read.
+  // Read `tests/public.json` only when sealed in `manifest.files` (when a seal is provided)
+  // and always via bounded contained regular-file read (never open FIFOs, symlinks, or oversized files).
   if (sealedFiles !== null && !sealedFiles.has("tests/public.json")) {
     return {
       executed: 0,
@@ -6501,24 +6689,24 @@ function publicCases(
     };
   }
   const path = join(dirPath, "tests", "public.json");
-  if (sealedFiles === null && existsSync(path) === false) {
-    return {
-      executed: 0,
-      skipped: 0,
-      failed: 0,
-      host: "",
-      cases: [{
-        name: "tests/public.json",
-        executed: false,
-        ok: true,
-        detail: "the bundle has no tests/public.json, so it has no public cases",
-      }],
-    };
-  }
-  let text: string;
-  if (rootReal !== null) {
-    const loaded = readContainedRegularFile(rootReal, path);
-    if (loaded.ok === false) {
+  if (sealedFiles === null) {
+    try {
+      lstatSync(path);
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") >= 0) {
+        return {
+          executed: 0,
+          skipped: 0,
+          failed: 0,
+          host: "",
+          cases: [{
+            name: "tests/public.json",
+            executed: false,
+            ok: true,
+            detail: "the bundle has no tests/public.json, so it has no public cases",
+          }],
+        };
+      }
       return {
         executed: 0,
         skipped: 0,
@@ -6528,14 +6716,61 @@ function publicCases(
           name: "tests/public.json",
           executed: false,
           ok: false,
-          detail: loaded.message,
+          detail: (error as Error).message,
         }],
       };
     }
-    text = loaded.data.toString("utf8");
-  } else {
-    text = readFileSync(path, "utf8");
   }
+  let effectiveRoot = rootReal;
+  if (effectiveRoot === null) {
+    try {
+      const dirStat = lstatSync(dirPath);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        return {
+          executed: 0,
+          skipped: 0,
+          failed: 1,
+          host: "",
+          cases: [{
+            name: "tests/public.json",
+            executed: false,
+            ok: false,
+            detail: "bundle directory must be a non-symlink directory",
+          }],
+        };
+      }
+      effectiveRoot = realpathSync(dirPath);
+    } catch (error) {
+      return {
+        executed: 0,
+        skipped: 0,
+        failed: 1,
+        host: "",
+        cases: [{
+          name: "tests/public.json",
+          executed: false,
+          ok: false,
+          detail: (error as Error).message,
+        }],
+      };
+    }
+  }
+  const loaded = readContainedRegularFile(effectiveRoot, path);
+  if (loaded.ok === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 1,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: false,
+        detail: loaded.message,
+      }],
+    };
+  }
+  const text = loaded.data.toString("utf8");
   const parsed = parseJson(text);
   if (parsed.ok === false) {
     return {
@@ -6728,6 +6963,27 @@ export function verifyContractBytes(
         }
       }
     }
+    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+    if (cases.failed > 0) {
+      let detail = "";
+      for (const outcome of cases.cases) {
+        if (outcome.ok === false) {
+          detail = outcome.name + ": " + outcome.detail;
+          break;
+        }
+      }
+      return {
+        ok: false,
+        code: "case-failed",
+        message: detail === "" ? "a public case disagreed with the bundle" : detail,
+        id: contract.id,
+        version: contract.version,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+        cases,
+      };
+    }
     return {
       ok: true,
       code: "audited-syscall-verified",
@@ -6745,7 +7001,7 @@ export function verifyContractBytes(
         verificationMode: contract.verification_mode,
         oracleName: cross.oracle,
       },
-      cases: publicCases(dirPath, contract, bytes),
+      cases,
     };
   }
 
@@ -7653,6 +7909,7 @@ export function verifyContractBytes(
     };
   }
 
+  const isVerifyOnly = profileScope(contract.isa_profile) === "verify-only";
   return {
     ok: true,
     code: "verified",
@@ -7671,5 +7928,7 @@ export function verifyContractBytes(
       oracleName: cross.oracle,
     },
     cases,
+    scope: isVerifyOnly ? "verify-only" : undefined,
+    project_and_prove_supported: isVerifyOnly ? false : undefined,
   };
 }

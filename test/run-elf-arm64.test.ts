@@ -320,7 +320,7 @@ arm64Test("zero run-elf --source maps arm64 crashes and traps to exact hex sourc
       [CODE_OFFSET]: " ; entry: " + item.comment,
     });
 
-    const res = runCli(["run-elf", "--elf", elfPath, "--source", sourcePath, "--json"]);
+    const res = runCli(["run-elf", "--unverified", "--elf", elfPath, "--source", sourcePath, "--json"]);
     assert.equal(res.status, 1, item.name + ": expected exit 1");
     const parsed = JSON.parse(res.stdout) as {
       outcome: string;
@@ -354,7 +354,7 @@ arm64Test("zero run-elf maps arm64 hardware breakpoint and watchpoint hits to he
   });
 
   const res = runCli([
-    "run-elf",
+    "run-elf", "--unverified",
     "--elf",
     elfPath,
     "--source",
@@ -555,7 +555,7 @@ arm64Test("an arm64 execute breakpoint on an ELF brk instruction reports the tra
   });
 
   const res = runCli([
-    "run-elf",
+    "run-elf", "--unverified",
     "--elf",
     elfPath,
     "--source",

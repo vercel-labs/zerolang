@@ -16,6 +16,7 @@ import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import { LEAF_PROFILE, REG8_NO_REX, regName, type LeafProfile } from "./isa-profile.ts";
 
@@ -119,6 +120,9 @@ function flagText(flags: FlagFact | null, arch: ArchDescriptor = DEFAULT_ARCH): 
   }
   if (flags.kind === "cmp") {
     return "cmp " + operandText(flags.lhs, arch) + "," + operandText(flags.rhs, arch);
+  }
+  if (flags.kind === "testMask") {
+    return "test " + archRegName64(arch, flags.reg) + "," + String(flags.mask);
   }
   const name = cmpRegText(flags.reg, flags.sub, arch);
   if (flags.kind === "testSelf") {
@@ -245,6 +249,15 @@ export function leafFlow(
   contract: RoutineContract | null = null,
   callCtx: CallContext | null = null,
 ): FlowReport {
+  if (bytes.length > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      offset: 0,
+    };
+  }
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
@@ -272,7 +285,7 @@ export function leafFlow(
   }
   const steps: FlowStep[] = [];
   for (let i = 0; i < decoded.insns.length; i++) {
-    const insn = decoded.insns[i] as { offset: number; length: number; bytesHex: string; opName: string; branchTarget: number | null };
+    const insn = decoded.insns[i] as DecodedInsn;
     steps.push({
       offset: insn.offset,
       length: insn.length,

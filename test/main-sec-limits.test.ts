@@ -12,12 +12,14 @@ import { analyzeHexText } from "../src/experimental/hex-index/analyze.ts";
 import { searchHexText } from "../src/experimental/hex-index/search-cmd.ts";
 import { evaluateCasesJson, parseAndValidateSpec } from "../src/experimental/prove/index.ts";
 import { formatSource } from "../src/fmt/format.ts";
+import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { lintSource } from "../src/lint/lint.ts";
 import { diagnosticsFor } from "../src/lsp/handlers.ts";
 import { verifyStructure } from "../src/verify/bounds.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { verifyElf } from "../src/verify/elf.ts";
-import { profileById } from "../src/verify/isa-profile.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
+import { LEAF_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 
@@ -476,5 +478,98 @@ test("limits 11: formatter caps comment alignment column to prevent output infla
   assert.equal(second.ok, true);
   if (second.ok) {
     assert.equal(second.changed, false);
+  }
+});
+
+test("limits 12: guest verification and verifyLeaf check leaf size limits before decoding", () => {
+  // Oversized buffer starting with an undecodable byte (0xff) must be refused with
+  // capacity-overflow before decoding rather than undecodable.
+  const hugeInvalidX64 = new Uint8Array(256 * 1024).fill(0xff);
+  const replyInvalidX64 = runGuest({
+    code: hugeInvalidX64,
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+    requireNamespaces: false,
+    targetArch: "linux-x86_64",
+  });
+  assert.equal(replyInvalidX64.error, "unverified");
+  assert.equal(replyInvalidX64.verification?.code, "capacity-overflow");
+  assert.equal(replyInvalidX64.verification?.instructions.length, 0);
+
+  // Oversized buffer of decodable NOPs (0x90) must not be decoded before rejection.
+  const hugeNopsX64 = new Uint8Array(256 * 1024).fill(0x90);
+  const replyNopsX64 = runGuest({
+    code: hugeNopsX64,
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+    requireNamespaces: false,
+    targetArch: "linux-x86_64",
+  });
+  assert.equal(replyNopsX64.error, "unverified");
+  assert.equal(replyNopsX64.verification?.code, "capacity-overflow");
+  assert.equal(replyNopsX64.verification?.instructions.length, 0);
+
+  // Same check for linux-aarch64 guest verification.
+  const hugeInvalidArm64 = new Uint8Array(256 * 1024).fill(0x00);
+  const replyArm64 = runGuest({
+    code: hugeInvalidArm64,
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+    requireNamespaces: false,
+    targetArch: "linux-aarch64",
+  });
+  assert.equal(replyArm64.error, "unverified");
+  assert.equal(replyArm64.verification?.code, "capacity-overflow");
+  assert.equal(replyArm64.verification?.instructions.length, 0);
+
+  // Direct verifyLeaf must also check profile.maxLeafBytes before decoding.
+  const direct = verifyLeaf(new Array(200).fill(0xff), LEAF_PROFILE);
+  assert.equal(direct.ok, false);
+  assert.equal(direct.code, "capacity-overflow");
+  assert.equal(direct.instructions.length, 0);
+});
+
+test("limits: arm64 emulator enforces aggregate output inode quota per run", () => {
+  const outDir = makeTempDir("zero-lim-inodes-");
+  try {
+    const parsed = parseDeclaredArm64Syscalls("elf-static");
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const env = new Arm64SyscallEnv(parsed.numbers, new Uint8Array(0), 65536, 65536, null, outDir);
+    const cpu = new Arm64Cpu();
+    const mem = new EmuMemory(4 * 1024 * 1024);
+    const bufAddr = 0x20000;
+    assert.equal(mem.mapPages(bufAddr, 4096, PERM_R | PERM_W, true), true);
+
+    let created = 0;
+    let sawEnospc = false;
+    for (let i = 0; i < 270; i++) {
+      const pathBytes = new TextEncoder().encode(`/output/f${String(i)}\0`);
+      assert.equal(mem.writeGuestBytes(bufAddr, pathBytes, pathBytes.length), true);
+      // openat(AT_FDCWD=-100, path, O_WRONLY|O_CREAT|O_TRUNC=0x241, 0644)
+      const fd = invokeArm64Syscall(env, cpu, mem, 56, -100, bufAddr, 0x241, 0o644);
+      if (fd >= 3) {
+        created++;
+        invokeArm64Syscall(env, cpu, mem, 57, fd);
+      } else {
+        assert.equal(fd, -28, `expected -ENOSPC (-28) after quota, got ${String(fd)}`);
+        sawEnospc = true;
+        break;
+      }
+    }
+    env.closeAll();
+    assert.equal(sawEnospc, true, "creating >256 files must fail with -ENOSPC");
+    assert.equal(created, 256, "exactly 256 created files should be allowed");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
   }
 });

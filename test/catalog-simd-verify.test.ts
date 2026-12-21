@@ -55,6 +55,7 @@ function makeSimdContract(
     clobbers?: string[];
     preserves?: string[];
     stackBytes?: number;
+    stackAlign?: 8 | 16;
     sideEffect?: string;
     terminationKind?: string;
     maxIterations?: Record<string, unknown> | null;
@@ -97,7 +98,7 @@ function makeSimdContract(
       clobbers,
       preserves,
       stack_bytes: opts.stackBytes ?? 0,
-      stack_align: 8,
+      stack_align: opts.stackAlign ?? 8,
     },
     memory: {
       side_effect_class: opts.sideEffect ?? "pure",
@@ -280,6 +281,7 @@ test("zero catalog verify accepts pure SSE2 vec3_dot and multi-region framebuf+r
     id: "img/scale_pixel",
     rodata,
     stackBytes: 40,
+    stackAlign: 16,
     sideEffect: "mem_write",
     params: [
       { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["framebuf"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
@@ -296,6 +298,90 @@ test("zero catalog verify accepts pure SSE2 vec3_dot and multi-region framebuf+r
     assert.equal(rep.facts?.stackBytes, 40);
   } finally {
     rmSync(fbDir, { recursive: true, force: true });
+  }
+});
+
+test("catalog verify enforces AVX-512 mask preservation the way it enforces vector and GPR preservation", () => {
+  // kmovw k1, edx; ret -- a routine that writes the mask register it promises to preserve.
+  const writesPreservedHex = "c5 f8 92 ca c3";
+  const failing = writeTempBundle(
+    writesPreservedHex,
+    makeSimdContract(hexToBuf(writesPreservedHex), {
+      id: "simd/kmask_preserve_fail",
+      isaProfile: "zerolang-avx512-v1",
+      params: [],
+      returns: [],
+      clobbers: [],
+      preserves: [...allGprExcept([]), "flags", "k1"],
+    }),
+  );
+  try {
+    const rep = verifyCatalogBundle(failing);
+    assert.equal(rep.ok, false, `clobbering a preserved mask register must fail closed (${rep.code}: ${rep.message})`);
+    assert.equal(rep.code, "clobber-violation", rep.message);
+  } finally {
+    rmSync(failing, { recursive: true, force: true });
+  }
+
+  // kmovw edx, k1; ret -- moves a mask into a GPR, which only reads k1, so k1 stays preserved.
+  const readsMaskHex = "c5 f8 93 ca c3";
+  const readsMask = writeTempBundle(
+    readsMaskHex,
+    makeSimdContract(hexToBuf(readsMaskHex), {
+      id: "simd/kmask_read_pass",
+      isaProfile: "zerolang-avx512-v1",
+      params: [],
+      returns: [],
+      clobbers: ["rcx", "flags"],
+      preserves: [...allGprExcept(["rcx"]), "k1"],
+    }),
+  );
+  try {
+    const rep = verifyCatalogBundle(readsMask);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+  } finally {
+    rmSync(readsMask, { recursive: true, force: true });
+  }
+
+  // kortestw k1, k2; ret -- tests two masks and writes flags only, so both stay preserved.
+  const testsMasksHex = "c5 f8 98 ca c3";
+  const testsMasks = writeTempBundle(
+    testsMasksHex,
+    makeSimdContract(hexToBuf(testsMasksHex), {
+      id: "simd/kmask_test_pass",
+      isaProfile: "zerolang-avx512-v1",
+      params: [],
+      returns: [],
+      clobbers: ["flags"],
+      preserves: [...allGprExcept([]), "k1", "k2"],
+    }),
+  );
+  try {
+    const rep = verifyCatalogBundle(testsMasks);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+  } finally {
+    rmSync(testsMasks, { recursive: true, force: true });
+  }
+
+  // kxorw k1, k1, k1; ret -- writes only k1, which it declares as a clobber, while k2 stays intact.
+  const clobbersOtherHex = "c5 f4 47 c9 c3";
+  const passing = writeTempBundle(
+    clobbersOtherHex,
+    makeSimdContract(hexToBuf(clobbersOtherHex), {
+      id: "simd/kmask_preserve_pass",
+      isaProfile: "zerolang-avx512-v1",
+      params: [],
+      returns: [],
+      clobbers: ["k1"],
+      preserves: [...allGprExcept(["k1"]), "flags", "k2"],
+    }),
+  );
+  try {
+    const rep = verifyCatalogBundle(passing);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+    assert.equal(rep.code, "verified");
+  } finally {
+    rmSync(passing, { recursive: true, force: true });
   }
 });
 

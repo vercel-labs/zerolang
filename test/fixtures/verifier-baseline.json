@@ -4,7 +4,7 @@
     "bundles_total": 95,
     "bundles_catalog_verify_ok": 91,
     "bundles_catalog_verify_refused": 4,
-    "examples_total": 26
+    "examples_total": 27
   },
   "bundles": [
     {
@@ -338,10 +338,10 @@
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 35
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
@@ -650,10 +650,10 @@
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 21
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
@@ -2420,8 +2420,8 @@
           "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "opcode-not-allowed",
-          "offset": 65
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2729,6 +2729,24 @@
       }
     },
     {
+      "name": "pingpong",
+      "kind": "elf64-project",
+      "target": "linux-x86_64",
+      "profile": "zerolang-func-v2",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "verify_elf": {
+          "status": 0,
+          "ok": true,
+          "code": "verified"
+        }
+      }
+    },
+    {
       "name": "printenv",
       "kind": "elf64",
       "target": "linux-x86_64",
@@ -2761,8 +2779,8 @@
           "zerolang-leaf-v1": {
             "status": 1,
             "ok": false,
-            "code": "opcode-not-allowed",
-            "offset": 83
+            "code": "capacity-overflow",
+            "offset": 0
           },
           "zerolang-func-v2": {
             "status": 1,

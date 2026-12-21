@@ -448,11 +448,14 @@ function isArm64Elf(elf: Uint8Array): boolean {
   return readU16Le(elf, 18) === AARCH64_ARCH.elfMachine;
 }
 
+const MAX_GUEST_LEAF_CODE_BYTES = 65536;
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
+  const limits: GuestLimits = clampLimits(req.limits);
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   const archId: string = effectiveLeafArch(req);
@@ -468,7 +471,42 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    verification = verifyLeaf(Array.from(req.code), defaultProfileForArch(arch));
+    const profile = defaultProfileForArch(arch);
+    if (req.code.length > profile.maxLeafBytes) {
+      const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+      const message = "leaf is " + String(req.code.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes);
+      return {
+        run: emptyRun(),
+        error: "unverified",
+        detail: "capacity-overflow: " + message,
+        verified: false,
+        verification: {
+          ok: false,
+          code: "capacity-overflow",
+          message,
+          leaf: {
+            bytes: req.code.length,
+            sha256: "",
+            hex: "",
+            profile: profile.id,
+          },
+          facts: null,
+          instructions: [],
+          oracle: { used: false, name: null, checked: 0 },
+          offset: 0,
+          bytesHex: null,
+          violatedInvariant: "leaf size",
+          waived: [],
+          disagreements: [],
+          sourceTargets: null,
+          sourceLine: null,
+          intendedLabel: null,
+          intendedOffset: null,
+          actualTarget: null,
+        },
+      };
+    }
+    verification = verifyLeaf(Array.from(req.code), profile);
     if (!verification.ok) {
       return {
         run: emptyRun(),
@@ -478,8 +516,15 @@ export function runGuest(req: GuestRequest): RunReply {
         verification,
       };
     }
+  } else if (req.code.length > MAX_GUEST_LEAF_CODE_BYTES) {
+    return {
+      run: emptyRun(),
+      error: "code-too-large",
+      detail: "leaf code exceeds maximum guest limit (" + String(MAX_GUEST_LEAF_CODE_BYTES) + " bytes)",
+      verified: false,
+      verification: null,
+    };
   }
-  const limits: GuestLimits = clampLimits(req.limits);
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
     const emu = runArm64LeafEmu({
@@ -770,6 +815,26 @@ export function runElf(req: ElfRequest): RunReply {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
   const limits: GuestLimits = clampLimits(req.limits);
+  const clampedCode: number = clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+  if (req.elf.length > clampedCode) {
+    return {
+      run: emptyRun(),
+      error: "elf-too-large",
+      detail: "ELF image is " + String(req.elf.length) + " bytes, above --max-code " + String(clampedCode),
+      verified: false,
+      verification: null,
+    };
+  }
+  if (req.stdin.length > clampedInput) {
+    return {
+      run: emptyRun(),
+      error: "input-too-large",
+      detail: "stdin is " + String(req.stdin.length) + " bytes, above --max-input " + String(clampedInput),
+      verified: false,
+      verification: null,
+    };
+  }
   const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
   const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
   if (rssProblem !== null) {
@@ -777,8 +842,7 @@ export function runElf(req: ElfRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (isArm64Elf(req.elf) && (!isNativeArm64Linux() || binary === "")) {
-    const clampedCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
-    const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    const emuMaxCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
     const emu = runArm64ElfEmu({
       elf: req.elf,
       argv: req.argv,
@@ -787,7 +851,7 @@ export function runElf(req: ElfRequest): RunReply {
       outputDir: req.outputDir,
       allowSyscalls: req.allowSyscalls,
       limits,
-      maxCode: clampedCode,
+      maxCode: emuMaxCode,
       maxInput: clampedInput,
       stackBytes: clampedStack,
       requireNamespaces: req.requireNamespaces,

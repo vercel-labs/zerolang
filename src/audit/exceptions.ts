@@ -73,6 +73,9 @@ export const NON_OVERRIDABLE_CODES: readonly string[] = [
   "elf-bti-pac",
   "memory-region-violation",
   "invalid-memory-region",
+  "profile-verify-only",
+  "decoder-missing-align",
+  "unaligned-memory-access",
 ];
 
 export type ExceptionEntry = {

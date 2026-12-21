@@ -355,7 +355,7 @@ test("PR 10: end-to-end zero run-elf on render3d produces a verified lossless 32
   try {
     const elfPath = join(scratch, "render3d.elf");
     writeFileSync(elfPath, elf);
-    const cliRes = runCli(["run-elf", "--elf", elfPath, "--allow-no-namespaces", "--json"]);
+    const cliRes = runCli(["run-elf", "--unverified", "--elf", elfPath, "--allow-no-namespaces", "--json"]);
     assert.equal(cliRes.status, 0, `run-elf failed:\n${cliRes.stdout}\n${cliRes.stderr}`);
     const rep = JSON.parse(cliRes.stdout) as { ok: boolean; exit: number; stdout: string };
     assert.equal(rep.ok, true);

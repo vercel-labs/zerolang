@@ -10,7 +10,7 @@ related:
   - /docs/program-format
 ---
 
-zerolang (`zero 0.14.0`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
+zerolang (`zero 0.14.2`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
 directly as hex bytes. There is no source language, compiler, assembler, or linker. A fail-closed
 static verifier checks routines and whole ELF64 images before acceptance. On Linux `x86_64`,
 `guest-exec` executes candidate bytes and public test cases in an isolated Linux guest. Linux
@@ -114,7 +114,7 @@ project/
     <sha256>/receipt.json evaluator-authenticated HMAC receipt
 ```
 
-<SpecCard title="Native leaf profiles" badge="v0.14.0" badgeVariant="blue">
+<SpecCard title="Native leaf profiles" badge="v0.14.2" badgeVariant="blue">
   <Kv label="x86-64 target"><code>linux-x86_64</code>, <code>zerolang-leaf-v1</code>: <code>rdi</code> = input ptr, <code>rsi</code> = len (<code>0..4,096</code>), <code>rax</code> = return, <code>0xCC</code> trap slack</Kv>
   <Kv label="AArch64 target"><code>linux-aarch64</code>, <code>zerolang-leaf-arm64-v1</code>: <code>x0</code> = input ptr, <code>x1</code> = len (<code>0..4,096</code>), <code>x0</code> = return, <code>00 00 20 d4</code> (<code>brk #0</code>) trap slack, <code>x18</code> forbidden</Kv>
   <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack</Kv>
@@ -141,7 +141,7 @@ verifier discards.
 
 ## Current scope and measured baseline
 
-Every row below matches the `v0.14.0` release.
+Every row below matches the `v0.14.2` release.
 
 | Subsystem | State | Current scope |
 | --- | --- | --- |
@@ -173,7 +173,7 @@ Measured baseline across the 94 shipped catalog bundles:
 
 ## Limits and unimplemented features
 
-<Callout title="Not implemented in v0.14.0">
+<Callout title="Not implemented in v0.14.2">
   Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
   refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
   (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux

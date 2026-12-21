@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "active_clients": "rdi",
+    "slot_deadline": "rsi"
+  },
+  "ret_bindings": {
+    "next_active": "rax"
+  },
+  "invariants": []
+}

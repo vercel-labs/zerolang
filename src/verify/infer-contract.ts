@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "../catalog/json.ts";
 import {
   validateContract,
@@ -1193,7 +1193,25 @@ export function inferContract(
     };
   }
   const sideEffect: SideEffectClass = overrides?.side_effect_class ?? inferredSideEffect;
-  const stackAlign: 8 | 16 = overrides?.stack_align ?? (hasCall ? 16 : 8);
+  let hasAligned16StackAccess = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "lea") continue;
+    for (let j = 0; j < insn.memAccess.length; j++) {
+      const access = insn.memAccess[j] as MemAccess;
+      if (
+        !access.ripRelative &&
+        access.base !== null &&
+        archNormalizeReg(arch, access.base) === arch.stackReg &&
+        (access.requiredAlign ?? 1) >= 16
+      ) {
+        hasAligned16StackAccess = true;
+        break;
+      }
+    }
+    if (hasAligned16StackAccess) break;
+  }
+  const stackAlign: 8 | 16 = overrides?.stack_align ?? (hasCall || hasAligned16StackAccess ? 16 : 8);
   const finalDisjoint = overrides?.disjoint_pairs !== undefined ? overrides.disjoint_pairs : disjointPairs;
 
   // Helper to assemble + validate a candidate contract with a given stack_bytes, returns, and proven max_iterations.

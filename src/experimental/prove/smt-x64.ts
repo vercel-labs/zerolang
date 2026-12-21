@@ -13,7 +13,19 @@
  */
 
 import { createHash } from "node:crypto";
-import { decodeLeaf, type DecodedInsn, type MemAccess } from "../../verify/decode-x64.ts";
+import { decodeLeaf } from "../../verify/decode-x64.ts";
+import {
+  IR_X64_SCHEMA,
+  requireTierForConsumer,
+  type IrAddr,
+  type IrExpr,
+  type IrFlagSpec,
+  type IrRegPlace,
+  type IrStmt,
+  type LiftedInsn,
+  type U64Word,
+} from "../../verify/ir-x64.ts";
+import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
 import { MAX_CUTPOINTS, canonicalX64RegBase, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
@@ -43,6 +55,8 @@ export type VcEmitResult =
       vcSetSha256: string;
       codeSha256: string;
       insnCount: number;
+      lowering?: string;
+      irSchema?: string | null;
     }
   | {
       ok: false;
@@ -166,6 +180,15 @@ type ExecLoc =
   | { kind: "at"; offset: number }
   | { kind: "returned" };
 
+type RecordedMemAccess = {
+  addr: string;
+  width: number;
+  write: boolean;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
 type SymState = {
   regs: Map<string, string>;
   mem: string;
@@ -177,6 +200,7 @@ type SymState = {
   path: string[];
   decls: string[];
   defs: string[];
+  memAccesses: RecordedMemAccess[];
   nextSym: { n: number };
   termBudget: { remaining: number };
 };
@@ -252,6 +276,7 @@ function cloneState(st: SymState): SymState {
     path: st.path.slice(),
     decls: st.decls.slice(),
     defs: st.defs.slice(),
+    memAccesses: st.memAccesses.slice(),
     nextSym: st.nextSym,
     termBudget: st.termBudget,
   };
@@ -277,7 +302,7 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], nextSym, termBudget },
+    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], nextSym, termBudget },
     decls,
   };
 }
@@ -313,27 +338,8 @@ function writeReg(st: SymState, name: string, val: string): boolean {
   return true;
 }
 
-function calcAddr(st: SymState, m: MemAccess): string | null {
-  if (m.ripRelative) return null;
-  const terms: string[] = [];
-  if (m.base !== null) {
-    const bv = st.regs.get(m.base);
-    if (bv === undefined) return null;
-    terms.push(bv);
-  }
-  if (m.index !== null) {
-    const iv = st.regs.get(m.index);
-    if (iv === undefined) return null;
-    terms.push(m.scale === 1 ? iv : "(bvmul " + iv + " " + bv64Int(m.scale) + ")");
-  }
-  if (m.disp !== 0 || terms.length === 0) {
-    terms.push(bv64Int(m.disp));
-  }
-  let acc = terms[0] as string;
-  for (let i = 1; i < terms.length; i++) {
-    acc = "(bvadd " + acc + " " + (terms[i] as string) + ")";
-  }
-  return acc;
+function calcAddr(st: SymState, m: IrAddr): string | null {
+  return calcIrAddr(st, m);
 }
 
 function loadMem(mem: string, addr: string, nb: number): string {
@@ -409,401 +415,546 @@ function evalCond(st: SymState, cond: string): string | null {
   return null;
 }
 
+function u64ToBvLit(w: U64Word, width: number): string {
+  const lo = w.lo >>> 0;
+  const hi = w.hi >>> 0;
+  if (width === 8) return "#x" + (lo & 0xff).toString(16).padStart(2, "0");
+  if (width === 16) return "#x" + (lo & 0xffff).toString(16).padStart(4, "0");
+  if (width === 32) return "#x" + lo.toString(16).padStart(8, "0");
+  return "#x" + hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+}
+
+function readIrPlace(st: SymState, place: IrRegPlace): string | null {
+  const full = st.regs.get(place.reg);
+  if (full === undefined) return null;
+  if (place.sub === "full64") return full;
+  if (place.sub === "low32") return "((_ extract 31 0) " + full + ")";
+  if (place.sub === "low16") return "((_ extract 15 0) " + full + ")";
+  if (place.sub === "low8") return "((_ extract 7 0) " + full + ")";
+  return "((_ extract 15 8) " + full + ")";
+}
+
+function writeIrPlace(st: SymState, place: IrRegPlace, val: string): boolean {
+  const old = st.regs.get(place.reg);
+  if (old === undefined) return false;
+  let nextVal: string;
+  if (place.sub === "full64") {
+    nextVal = val;
+  } else if (place.sub === "low32") {
+    nextVal = "((_ zero_extend 32) " + val + ")";
+  } else if (place.sub === "low16") {
+    nextVal = "(concat ((_ extract 63 16) " + old + ") " + val + ")";
+  } else if (place.sub === "low8") {
+    nextVal = "(concat ((_ extract 63 8) " + old + ") " + val + ")";
+  } else {
+    nextVal = "(concat ((_ extract 63 16) " + old + ") " + val + " ((_ extract 7 0) " + old + "))";
+  }
+  st.regs.set(place.reg, bindBv(st, 64, nextVal));
+  return true;
+}
+
+function calcIrAddr(st: SymState, a: IrAddr): string | null {
+  if (a.ripRelative) return null;
+  const terms: string[] = [];
+  if (a.base !== null) {
+    const bv = st.regs.get(a.base);
+    if (bv === undefined) return null;
+    terms.push(bv);
+  }
+  if (a.index !== null) {
+    const iv = st.regs.get(a.index);
+    if (iv === undefined) return null;
+    terms.push(a.scale === 1 ? iv : "(bvmul " + iv + " " + bv64Int(a.scale) + ")");
+  }
+  if (a.disp !== 0 || terms.length === 0) {
+    terms.push(bv64Int(a.disp));
+  }
+  let acc = terms[0] as string;
+  for (let i = 1; i < terms.length; i++) {
+    acc = "(bvadd " + acc + " " + (terms[i] as string) + ")";
+  }
+  return acc;
+}
+
+function extendCountBv(raw: string, fromWidth: number, toWidth: number): string {
+  if (fromWidth === toWidth) return raw;
+  if (fromWidth < toWidth) return "((_ zero_extend " + String(toWidth - fromWidth) + ") " + raw + ")";
+  return "((_ extract " + String(toWidth - 1) + " 0) " + raw + ")";
+}
+
+function irExprWidth(expr: IrExpr): number {
+  switch (expr.kind) {
+    case "const":
+    case "tmp":
+    case "lea":
+    case "unop":
+    case "binop":
+    case "select":
+      return expr.width;
+    case "reg":
+      return expr.place.width;
+    case "load":
+      return expr.width * 8;
+    case "zext":
+    case "sext":
+      return expr.toWidth;
+    case "cond":
+      return 8;
+  }
+}
+
+function bswapBv(val: string, width: number): string {
+  const bytes = width / 8;
+  let out = "((_ extract 7 0) " + val + ")";
+  for (let i = 1; i < bytes; i++) {
+    const hi = i * 8 + 7;
+    const lo = i * 8;
+    out = "(concat " + out + " ((_ extract " + String(hi) + " " + String(lo) + ") " + val + "))";
+  }
+  return out;
+}
+
+function lowerIrExpr(
+  s: SymState,
+  preFlags: SymState,
+  tmps: Map<number, string>,
+  expr: IrExpr,
+): string | null {
+  switch (expr.kind) {
+    case "const":
+      return u64ToBvLit(expr.value, expr.width);
+    case "reg":
+      return readIrPlace(s, expr.place);
+    case "tmp":
+      return tmps.get(expr.id) ?? null;
+    case "load": {
+      if (expr.width !== 1 && expr.width !== 2 && expr.width !== 4 && expr.width !== 8) return null;
+      const addr = calcIrAddr(s, expr.addr);
+      if (addr === null) return null;
+      const boundAddr = bindBv(s, 64, addr);
+      s.memAccesses.push({
+        addr: boundAddr,
+        width: expr.width,
+        write: false,
+        declCount: s.decls.length,
+        defCount: s.defs.length,
+        pathSnapshot: s.path.slice(),
+      });
+      return loadMem(s.mem, boundAddr, expr.width);
+    }
+    case "lea": {
+      const addr = calcIrAddr(s, expr.addr);
+      if (addr === null) return null;
+      return expr.width === 64 ? addr : "((_ extract " + String(expr.width - 1) + " 0) " + addr + ")";
+    }
+    case "unop": {
+      const x = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (x === null) return null;
+      if (expr.op === "not") return "(bvnot " + x + ")";
+      if (expr.op === "neg") return "(bvneg " + x + ")";
+      if (expr.op === "bswap" && (expr.width === 32 || expr.width === 64)) return bswapBv(bindBv(s, expr.width, x), expr.width);
+      return null;
+    }
+    case "binop": {
+      const w = expr.width;
+      const aRaw = lowerIrExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerIrExpr(s, preFlags, tmps, expr.b);
+      if (aRaw === null || bRaw === null) return null;
+      if (expr.op === "add") return bindBv(s, w, "(bvadd " + aRaw + " " + bRaw + ")");
+      if (expr.op === "sub") return bindBv(s, w, "(bvsub " + aRaw + " " + bRaw + ")");
+      if (expr.op === "and") return bindBv(s, w, "(bvand " + aRaw + " " + bRaw + ")");
+      if (expr.op === "or") return bindBv(s, w, "(bvor " + aRaw + " " + bRaw + ")");
+      if (expr.op === "xor") return bindBv(s, w, "(bvxor " + aRaw + " " + bRaw + ")");
+      if (expr.op === "imul") return bindBv(s, w, "(bvmul " + bindBv(s, w, aRaw) + " " + bindBv(s, w, bRaw) + ")");
+      if (expr.op === "shl" || expr.op === "shr" || expr.op === "sar") {
+        const mask = w === 64 ? 63 : 31;
+        const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
+        const cntRaw = "(bvand " + bWide + " " + bvLit(mask, w) + ")";
+        const bvOp = expr.op === "shl" ? "bvshl" : expr.op === "shr" ? "bvlshr" : "bvashr";
+        return bindBv(s, w, "(" + bvOp + " " + bindBv(s, w, aRaw) + " " + bindBv(s, w, cntRaw) + ")");
+      }
+      if (expr.op === "rol" || expr.op === "ror") {
+        const a = bindBv(s, w, aRaw);
+        const wMask = w - 1;
+        const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
+        const cnt = bindBv(s, w, "(bvand " + bWide + " " + bvLit(wMask, w) + ")");
+        const inv = "(bvsub " + bvLit(w, w) + " " + cnt + ")";
+        const rotated =
+          expr.op === "rol"
+            ? "(bvor (bvshl " + a + " " + cnt + ") (bvlshr " + a + " " + inv + "))"
+            : "(bvor (bvlshr " + a + " " + cnt + ") (bvshl " + a + " " + inv + "))";
+        return bindBv(s, w, "(ite (= " + cnt + " " + bvLit(0, w) + ") " + a + " " + rotated + ")");
+      }
+      return null;
+    }
+    case "zext": {
+      const x = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (x === null || expr.toWidth <= expr.fromWidth) return null;
+      return "((_ zero_extend " + String(expr.toWidth - expr.fromWidth) + ") " + x + ")";
+    }
+    case "sext": {
+      const x = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (x === null || expr.toWidth <= expr.fromWidth) return null;
+      return "((_ sign_extend " + String(expr.toWidth - expr.fromWidth) + ") " + x + ")";
+    }
+    case "cond": {
+      const c = evalCond(preFlags, expr.cc);
+      if (c === null) return null;
+      return "(ite " + c + " #x01 #x00)";
+    }
+    case "select": {
+      const c = evalCond(preFlags, expr.cc);
+      const tv = lowerIrExpr(s, preFlags, tmps, expr.ifTrue);
+      const fv = lowerIrExpr(s, preFlags, tmps, expr.ifFalse);
+      if (c === null || tv === null || fv === null) return null;
+      return "(ite " + c + " " + tv + " " + fv + ")";
+    }
+  }
+}
+
+function applyIrFlagSpec(
+  s: SymState,
+  preFlags: SymState,
+  tmps: Map<number, string>,
+  spec: IrFlagSpec,
+): boolean {
+  switch (spec.kind) {
+    case "none":
+      return true;
+    case "setFlag":
+      if (spec.flag === "cf") {
+        s.cf = spec.value ? "true" : "false";
+        return true;
+      }
+      return false;
+    case "cmp": {
+      const a = lowerIrExpr(s, preFlags, tmps, spec.lhs);
+      const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
+      if (a === null || b === null) return false;
+      setFlagsSub(s, a, b, "(bvsub " + a + " " + b + ")", spec.width);
+      return true;
+    }
+    case "test": {
+      const a = lowerIrExpr(s, preFlags, tmps, spec.lhs);
+      const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
+      if (a === null || b === null) return false;
+      setFlagsLogic(s, "(bvand " + a + " " + b + ")", spec.width);
+      return true;
+    }
+    case "imul": {
+      const a = lowerIrExpr(s, preFlags, tmps, spec.lhs);
+      const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
+      const r = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (a === null || b === null || r === null) return false;
+      const w = spec.width;
+      const fullProd =
+        "(bvmul ((_ sign_extend " + String(w) + ") " + a + ") ((_ sign_extend " + String(w) + ") " + b + "))";
+      const ovf = bindBool(s, "(not (= ((_ sign_extend " + String(w) + ") " + r + ") " + fullProd + "))");
+      s.cf = ovf;
+      s.of = ovf;
+      s.zf = freshUndefBool(s);
+      s.sf = freshUndefBool(s);
+      return true;
+    }
+    case "alu": {
+      const a = lowerIrExpr(s, preFlags, tmps, spec.lhs);
+      const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
+      const r = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (a === null || b === null || r === null) return false;
+      const w = spec.width;
+      if (spec.op === "add") {
+        setFlagsAdd(s, a, b, r, w);
+        return true;
+      }
+      if (spec.op === "sub") {
+        setFlagsSub(s, a, b, r, w);
+        return true;
+      }
+      if (spec.op === "and" || spec.op === "or" || spec.op === "xor") {
+        setFlagsLogic(s, r, w);
+        return true;
+      }
+      if (spec.op === "neg") {
+        // `lift-x64.ts` models NEG as `0 - x` with `spec.lhs = 0` and `spec.rhs = x` (`b`).
+        // Intel SDM NEG: CF = (x != 0), OF = (x == MIN_SIGNED), ZF = (r == 0), SF = msb(r).
+        // `setFlagsSub(s, zero, b, r, w)` computes exact CF (`0 <u b` <=> `b != 0`), OF (`b == MIN_SIGNED`), ZF, SF.
+        const zero = bvLit(0, w);
+        setFlagsSub(s, zero, b, r, w);
+        return true;
+      }
+      return false;
+    }
+    case "incdec": {
+      const oldCf = s.cf;
+      const before = lowerIrExpr(s, preFlags, tmps, spec.before);
+      const result = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (before === null || result === null) return false;
+      const one = bvLit(1, spec.width);
+      if (spec.op === "inc") setFlagsAdd(s, before, one, result, spec.width);
+      else setFlagsSub(s, before, one, result, spec.width);
+      s.cf = oldCf;
+      return true;
+    }
+    case "shift": {
+      const w = spec.width;
+      const aRaw = lowerIrExpr(s, preFlags, tmps, spec.before);
+      const cntRaw = lowerIrExpr(s, preFlags, tmps, spec.count);
+      const rRaw = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (aRaw === null || cntRaw === null || rRaw === null) return false;
+      const a = bindBv(s, w, aRaw);
+      const r = bindBv(s, w, rRaw);
+      const cntWide = extendCountBv(cntRaw, irExprWidth(spec.count), w);
+      const mask = w === 64 ? 63 : 31;
+      if (spec.op === "rol" || spec.op === "ror") {
+        const cnt = bindBv(s, w, "(bvand " + cntWide + " " + bvLit(mask, w) + ")");
+        const isZero = "(= " + cnt + " " + bvLit(0, w) + ")";
+        const isOne = "(= " + cnt + " " + bvLit(1, w) + ")";
+        const bitCf =
+          spec.op === "rol"
+            ? "(= ((_ extract 0 0) " + r + ") #b1)"
+            : "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)";
+        const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
+        const msb2R = "((_ extract " + String(w - 2) + " " + String(w - 2) + ") " + r + ")";
+        const of1 =
+          spec.op === "rol"
+            ? "(not (= (= " + msbR + " #b1) " + bitCf + "))"
+            : "(not (= " + msbR + " " + msb2R + "))";
+        s.cf = bindBool(s, "(ite " + isZero + " " + preFlags.cf + " " + bitCf + ")");
+        const undefOf = freshUndefBool(s);
+        s.of = bindBool(s, "(ite " + isZero + " " + preFlags.of + " (ite " + isOne + " " + of1 + " " + undefOf + "))");
+        return true;
+      }
+      const bvOp = spec.op === "shl" ? "bvshl" : spec.op === "shr" ? "bvlshr" : "bvashr";
+      const zero = bvLit(0, w);
+      const one = bvLit(1, w);
+      const msbA = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
+      const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
+
+      if (spec.count.kind === "const") {
+        const k = (spec.count.value.lo >>> 0) & mask;
+        if (k === 0) return true;
+        s.zf = bindBool(s, "(= " + r + " " + zero + ")");
+        s.sf = bindBool(s, "(= " + msbR + " #b1)");
+        if (k < w) {
+          const km1 = bvLit(k - 1, w);
+          const cfExpr =
+            spec.op === "shl"
+              ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + km1 + ")) #b1)"
+              : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + km1 + ")) #b1)";
+          s.cf = bindBool(s, cfExpr);
+        } else {
+          s.cf = freshUndefBool(s);
+        }
+        if (k === 1) {
+          const ofExpr =
+            spec.op === "shl"
+              ? "(not (= " + msbR + " " + msbA + "))"
+              : spec.op === "shr"
+                ? "(= " + msbA + " #b1)"
+                : "false";
+          s.of = bindBool(s, ofExpr);
+        } else {
+          s.of = freshUndefBool(s);
+        }
+        return true;
+      }
+
+      const cnt = bindBv(s, w, "(bvand " + cntWide + " " + bvLit(mask, w) + ")");
+      const isZero = "(= " + cnt + " " + zero + ")";
+      const isOne = "(= " + cnt + " " + one + ")";
+      const cntM1 = "(bvsub " + cnt + " " + one + ")";
+      const definedCf =
+        spec.op === "shl"
+          ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + cntM1 + ")) #b1)"
+          : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + cntM1 + ")) #b1)";
+      const definedOf1 =
+        spec.op === "shl"
+          ? "(not (= " + msbR + " " + msbA + "))"
+          : spec.op === "shr"
+            ? "(= " + msbA + " #b1)"
+            : "false";
+      s.zf = bindBool(s, "(ite " + isZero + " " + preFlags.zf + " (= " + r + " " + zero + "))");
+      s.sf = bindBool(s, "(ite " + isZero + " " + preFlags.sf + " (= " + msbR + " #b1))");
+      if (w === 32 || w === 64) {
+        s.cf = bindBool(s, "(ite " + isZero + " " + preFlags.cf + " " + definedCf + ")");
+      } else {
+        const undefCf = freshUndefBool(s);
+        s.cf = bindBool(
+          s,
+          "(ite " + isZero + " " + preFlags.cf + " (ite (bvult " + cnt + " " + bvLit(w, w) + ") " + definedCf + " " + undefCf + "))",
+        );
+      }
+      const undefOf = freshUndefBool(s);
+      s.of = bindBool(s, "(ite " + isZero + " " + preFlags.of + " (ite " + isOne + " " + definedOf1 + " " + undefOf + "))");
+      return true;
+    }
+  }
+}
+
 type StepResult = { ok: true; next: SymState[] } | { ok: false; code: string; message: string };
 
-function stepInsn(st: SymState, ins: DecodedInsn, codeLen: number): StepResult {
-  const op = ins.opName;
-  const w = ins.opWidth;
-  const nxt = ins.offset + ins.length;
-  const mem = ins.memAccess.length > 0 ? (ins.memAccess[0] as MemAccess) : null;
-
-  if (op === "nop") {
-    const s = cloneState(st);
-    s.loc = { kind: "at", offset: nxt };
-    return { ok: true, next: [s] };
-  }
-  if (op === "ret") {
-    const s = cloneState(st);
-    s.loc = { kind: "returned" };
-    return { ok: true, next: [s] };
-  }
-  if (op === "jmp") {
-    if (ins.branchTarget === null) return { ok: false, code: "prove-unmodeled-insn", message: `indirect jmp at 0x${ins.offset.toString(16)}` };
-    if (ins.branchTarget < 0 || ins.branchTarget >= codeLen) {
-      return {
-        ok: false,
-        code: "prove-invalid-target",
-        message: `jmp target ${String(ins.branchTarget)} at 0x${ins.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
-      };
-    }
-    const s = cloneState(st);
-    s.loc = { kind: "at", offset: ins.branchTarget };
-    return { ok: true, next: [s] };
-  }
-  if (op === "jcc") {
-    if (ins.condition === null || ins.branchTarget === null) {
-      return { ok: false, code: "prove-unmodeled-insn", message: `malformed jcc at 0x${ins.offset.toString(16)}` };
-    }
-    if (ins.branchTarget < 0 || ins.branchTarget >= codeLen) {
-      return {
-        ok: false,
-        code: "prove-invalid-target",
-        message: `jcc target ${String(ins.branchTarget)} at 0x${ins.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
-      };
-    }
-    const c = evalCond(st, ins.condition);
-    if (c === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled jcc condition '${ins.condition}'` };
-    const t = cloneState(st);
-    t.path.push(c);
-    t.loc = { kind: "at", offset: ins.branchTarget };
-    const f = cloneState(st);
-    f.path.push("(not " + c + ")");
-    f.loc = { kind: "at", offset: nxt };
-    return { ok: true, next: [t, f] };
+/** Symbolically steps one lifted x86-64 IR instruction (`LiftedInsn`), refusing `havoc` tier fail-closed. */
+function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResult {
+  const tierCheck = requireTierForConsumer(lifted, "prover");
+  if (!tierCheck.ok) {
+    return {
+      ok: false,
+      code: "prove-unmodeled-insn",
+      message: `prover refused havoc-tier x86-64 instruction '${lifted.opName}' at offset 0x${lifted.offset.toString(16)}: ${tierCheck.message}`,
+    };
   }
 
   const s = cloneState(st);
-  s.loc = { kind: "at", offset: nxt };
+  s.loc = { kind: "at", offset: lifted.offset + lifted.length };
+  const tmps = new Map<number, string>();
 
-  if (op === "clc") { s.cf = "false"; return { ok: true, next: [s] }; }
-  if (op === "stc") { s.cf = "true"; return { ok: true, next: [s] }; }
-
-  if (op === "push") {
-    const reg = ins.readsRegs[0];
-    if (reg === undefined) return { ok: false, code: "prove-unmodeled-insn", message: `push without register at 0x${ins.offset.toString(16)}` };
-    const v = s.regs.get(reg);
-    if (v === undefined) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled push reg '${reg}'` };
-    const newRsp = bindBv(s, 64, "(bvsub " + (s.regs.get("rsp") as string) + " " + bv64Int(8) + ")");
-    s.regs.set("rsp", newRsp);
-    s.mem = bindMem(s, storeMem(s.mem, newRsp, v, 8));
-    return { ok: true, next: [s] };
-  }
-  if (op === "pop") {
-    if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `pop without dstReg at 0x${ins.offset.toString(16)}` };
-    const curRsp = s.regs.get("rsp") as string;
-    const val = loadMem(s.mem, curRsp, 8);
-    s.regs.set("rsp", bindBv(s, 64, "(bvadd " + curRsp + " " + bv64Int(8) + ")"));
-    if (!writeReg(s, ins.dstReg, val)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled pop dst '${ins.dstReg}'` };
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "mov") {
-    if (ins.dstReg !== null && mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr === null || (mem.width !== 1 && mem.width !== 2 && mem.width !== 4 && mem.width !== 8)) {
-        return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov load at 0x${ins.offset.toString(16)}` };
-      }
-      if (!writeReg(s, ins.dstReg, loadMem(s.mem, addr, mem.width))) {
-        return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov dst '${ins.dstReg}'` };
-      }
-      return { ok: true, next: [s] };
-    }
-    if (ins.dstReg === null && mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr === null || (mem.width !== 1 && mem.width !== 2 && mem.width !== 4 && mem.width !== 8)) {
-        return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov store at 0x${ins.offset.toString(16)}` };
-      }
-      let sv: string | null = null;
-      if (ins.srcReg !== null) sv = readReg(s, ins.srcReg);
-      else if (ins.immediate !== null) sv = bvLit(ins.immediate, mem.width * 8);
-      if (sv === null) return { ok: false, code: "prove-unmodeled-insn", message: `mov store missing source/immediate at 0x${ins.offset.toString(16)}` };
-      s.mem = bindMem(s, storeMem(s.mem, bindBv(s, 64, addr), bindBv(s, mem.width * 8, sv), mem.width));
-      return { ok: true, next: [s] };
-    }
-    if (ins.dstReg !== null && ins.srcReg !== null) {
-      const sv = readReg(s, ins.srcReg);
-      if (sv === null || !writeReg(s, ins.dstReg, sv)) {
-        return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov regs at 0x${ins.offset.toString(16)}` };
-      }
-      return { ok: true, next: [s] };
-    }
-    if (ins.dstReg !== null && ins.immediate !== null) {
-      if (!writeReg(s, ins.dstReg, bvLit(ins.immediate, w))) {
-        return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov imm at 0x${ins.offset.toString(16)}` };
-      }
-      return { ok: true, next: [s] };
-    }
-    return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mov (null 64-bit immediate) at 0x${ins.offset.toString(16)}` };
-  }
-
-  if (op === "movzx" || op === "movsx") {
-    if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `${op} missing dstReg` };
-    let sv: string | null = null;
-    let sw: number = ins.srcWidth;
-    if (mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} addr` };
-      sv = loadMem(s.mem, addr, mem.width);
-      sw = mem.width * 8;
-    } else if (ins.srcReg !== null) {
-      sv = readReg(s, ins.srcReg);
-      const info = lookupSubReg(ins.srcReg);
-      if (info !== null) sw = info.width;
-    }
-    if (sv === null || w <= sw) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} widths` };
-    const ext = op === "movzx" ? "zero_extend" : "sign_extend";
-    const val = "((_ " + ext + " " + String(w - sw) + ") " + sv + ")";
-    if (!writeReg(s, ins.dstReg, val)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} dst` };
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "lea") {
-    if (ins.dstReg === null || mem === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled lea` };
-    const addr = calcAddr(s, mem);
-    if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled lea addr` };
-    const val = w === 64 ? addr : "((_ extract " + String(w - 1) + " 0) " + addr + ")";
-    if (!writeReg(s, ins.dstReg, val)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled lea dst` };
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor") {
-    const bvOp = op === "add" ? "bvadd" : op === "sub" ? "bvsub" : op === "and" ? "bvand" : op === "or" ? "bvor" : "bvxor";
-    let a: string | null = null;
-    let b: string | null = null;
-    let dstAddr: string | null = null;
-    let dstWidth = w;
-    if (ins.dstReg === null && mem !== null) {
-      dstAddr = calcAddr(s, mem);
-      if (dstAddr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} mem addr` };
-      dstWidth = mem.width * 8;
-      a = loadMem(s.mem, dstAddr, mem.width);
-      b = ins.srcReg !== null ? readReg(s, ins.srcReg) : ins.immediate !== null ? bvLit(ins.immediate, dstWidth) : null;
-    } else if (ins.dstReg !== null) {
-      a = readReg(s, ins.dstReg);
-      if (mem !== null) {
-        const addr = calcAddr(s, mem);
-        if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} src addr` };
-        b = loadMem(s.mem, addr, mem.width);
-      } else if (ins.srcReg !== null) {
-        b = readReg(s, ins.srcReg);
-      } else if (ins.immediate !== null) {
-        b = bvLit(ins.immediate, w);
-      }
-    }
-    if (a === null || b === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} operands at 0x${ins.offset.toString(16)}` };
-    const r = bindBv(s, dstWidth, "(" + bvOp + " " + a + " " + b + ")");
-    if (dstAddr !== null && mem !== null) {
-      s.mem = bindMem(s, storeMem(s.mem, bindBv(s, 64, dstAddr), r, mem.width));
-    } else if (ins.dstReg !== null) {
-      if (!writeReg(s, ins.dstReg, r)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} dst` };
-    }
-    if (op === "add") setFlagsAdd(s, a, b, r, dstWidth);
-    else if (op === "sub") setFlagsSub(s, a, b, r, dstWidth);
-    else setFlagsLogic(s, r, dstWidth);
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "inc" || op === "dec") {
-    const oldCf = s.cf;
-    const one = bvLit(1, w);
-    if (ins.dstReg !== null) {
-      const a = readReg(s, ins.dstReg);
-      if (a === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op}` };
-      const r = "(" + (op === "inc" ? "bvadd" : "bvsub") + " " + a + " " + one + ")";
-      writeReg(s, ins.dstReg, r);
-      if (op === "inc") setFlagsAdd(s, a, one, r, w);
-      else setFlagsSub(s, a, one, r, w);
-      s.cf = oldCf;
-      return { ok: true, next: [s] };
-    }
-    return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mem ${op}` };
-  }
-
-  if (op === "neg" || op === "not") {
-    if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mem ${op}` };
-    const a = readReg(s, ins.dstReg);
-    if (a === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op}` };
-    if (op === "not") {
-      writeReg(s, ins.dstReg, "(bvnot " + a + ")");
-    } else {
-      const zero = bvLit(0, w);
-      const r = "(bvneg " + a + ")";
-      writeReg(s, ins.dstReg, r);
-      setFlagsSub(s, zero, a, r, w);
-      s.cf = "(not (= " + a + " " + zero + "))";
-    }
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "cmp" || op === "test") {
-    let a: string | null = null;
-    let b: string | null = null;
-    let cw = w;
-    if (ins.dstReg === null && mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} mem` };
-      cw = mem.width * 8;
-      a = loadMem(s.mem, addr, mem.width);
-      b = ins.srcReg !== null ? readReg(s, ins.srcReg) : ins.immediate !== null ? bvLit(ins.immediate, cw) : null;
-    } else if (ins.dstReg !== null) {
-      a = readReg(s, ins.dstReg);
-      if (mem !== null) {
-        const addr = calcAddr(s, mem);
-        if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} src mem` };
-        b = loadMem(s.mem, addr, mem.width);
-      } else if (ins.srcReg !== null) {
-        b = readReg(s, ins.srcReg);
-      } else if (ins.immediate !== null) {
-        b = bvLit(ins.immediate, w);
-      }
-    }
-    if (a === null || b === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} operands` };
-    if (op === "cmp") setFlagsSub(s, a, b, "(bvsub " + a + " " + b + ")", cw);
-    else setFlagsLogic(s, "(bvand " + a + " " + b + ")", cw);
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "shl" || op === "shr" || op === "sar") {
-    if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mem ${op}` };
-    const aRaw = readReg(s, ins.dstReg);
-    if (aRaw === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op}` };
-    const a = bindBv(s, w, aRaw);
-    const mask = w === 64 ? 63 : 31;
-    const bvOp = op === "shl" ? "bvshl" : op === "shr" ? "bvlshr" : "bvashr";
-    const zero = bvLit(0, w);
-    const one = bvLit(1, w);
-    const msbA = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
-
-    if (ins.immediate !== null) {
-      const k = ins.immediate & mask;
-      const cnt = bvLit(k, w);
-      const r = bindBv(s, w, "(" + bvOp + " " + a + " " + cnt + ")");
-      writeReg(s, ins.dstReg, r);
-      if (k === 0) {
-        // Intel SDM: count == 0 leaves all flags unchanged.
+  for (let i = 0; i < lifted.stmts.length; i++) {
+    const stmt = lifted.stmts[i] as IrStmt;
+    switch (stmt.kind) {
+      case "nop":
+        break;
+      case "ret":
+        s.loc = { kind: "returned" };
+        return { ok: true, next: [s] };
+      case "branch": {
+        if (stmt.target < 0 || stmt.target >= codeLen) {
+          return {
+            ok: false,
+            code: "prove-invalid-target",
+            message: `jmp target ${String(stmt.target)} at 0x${lifted.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
+          };
+        }
+        s.loc = { kind: "at", offset: stmt.target };
         return { ok: true, next: [s] };
       }
-      const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
-      s.zf = bindBool(s, "(= " + r + " " + zero + ")");
-      s.sf = bindBool(s, "(= " + msbR + " #b1)");
-      if (k < w) {
-        const km1 = bvLit(k - 1, w);
-        const cfExpr =
-          op === "shl"
-            ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + km1 + ")) #b1)"
-            : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + km1 + ")) #b1)";
-        s.cf = bindBool(s, cfExpr);
-      } else {
-        s.cf = freshUndefBool(s);
-      }
-      if (k === 1) {
-        const ofExpr =
-          op === "shl"
-            ? "(not (= " + msbR + " " + msbA + "))"
-            : op === "shr"
-              ? "(= " + msbA + " #b1)"
-              : "false";
-        s.of = bindBool(s, ofExpr);
-      } else {
-        s.of = freshUndefBool(s);
-      }
-      return { ok: true, next: [s] };
-    }
-
-    const cl = "((_ extract 7 0) " + (s.regs.get("rcx") as string) + ")";
-    const maskedCl = "(bvand " + cl + " " + bvLit(mask, 8) + ")";
-    const cnt = bindBv(s, w, w === 8 ? maskedCl : "((_ zero_extend " + String(w - 8) + ") " + maskedCl + ")");
-    const r = bindBv(s, w, "(" + bvOp + " " + a + " " + cnt + ")");
-    writeReg(s, ins.dstReg, r);
-    const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
-    const isZero = "(= " + cnt + " " + zero + ")";
-    const isOne = "(= " + cnt + " " + one + ")";
-    const cntM1 = "(bvsub " + cnt + " " + one + ")";
-    const definedCf =
-      op === "shl"
-        ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + cntM1 + ")) #b1)"
-        : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + cntM1 + ")) #b1)";
-    const definedOf1 =
-      op === "shl"
-        ? "(not (= " + msbR + " " + msbA + "))"
-        : op === "shr"
-          ? "(= " + msbA + " #b1)"
-          : "false";
-    s.zf = bindBool(s, "(ite " + isZero + " " + st.zf + " (= " + r + " " + zero + "))");
-    s.sf = bindBool(s, "(ite " + isZero + " " + st.sf + " (= " + msbR + " #b1))");
-    if (w === 32 || w === 64) {
-      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " " + definedCf + ")");
-    } else {
-      const undefCf = freshUndefBool(s);
-      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " (ite (bvult " + cnt + " " + bvLit(w, w) + ") " + definedCf + " " + undefCf + "))");
-    }
-    const undefOf = freshUndefBool(s);
-    s.of = bindBool(s, "(ite " + isZero + " " + st.of + " (ite " + isOne + " " + definedOf1 + " " + undefOf + "))");
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "setcc") {
-    if (ins.dstReg === null || ins.condition === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled setcc` };
-    const c = evalCond(st, ins.condition);
-    if (c === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled setcc '${ins.condition}'` };
-    writeReg(s, ins.dstReg, "(ite " + c + " #x01 #x00)");
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "cmovcc") {
-    if (ins.dstReg === null || ins.condition === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled cmovcc` };
-    const c = evalCond(st, ins.condition);
-    const oldVal = readReg(s, ins.dstReg);
-    let srcVal: string | null = null;
-    if (mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr !== null) srcVal = loadMem(s.mem, addr, mem.width);
-    } else if (ins.srcReg !== null) {
-      srcVal = readReg(s, ins.srcReg);
-    }
-    if (c === null || oldVal === null || srcVal === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled cmovcc` };
-    writeReg(s, ins.dstReg, "(ite " + c + " " + srcVal + " " + oldVal + ")");
-    return { ok: true, next: [s] };
-  }
-
-  if (op === "imul" && ins.dstReg !== null) {
-    let lhsRaw: string | null = null;
-    let rhsRaw: string | null = null;
-    if (ins.immediate !== null) {
-      // Three-operand IMUL: `imul r, r/m, imm` -> `r = r/m * imm`
-      rhsRaw = bvLit(ins.immediate, w);
-      if (ins.srcReg !== null) {
-        lhsRaw = readReg(s, ins.srcReg);
-      } else if (mem !== null) {
-        if (mem.width * 8 !== w) {
-          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul mem width at 0x${ins.offset.toString(16)}` };
+      case "jcc": {
+        if (stmt.target < 0 || stmt.target >= codeLen) {
+          return {
+            ok: false,
+            code: "prove-invalid-target",
+            message: `jcc target ${String(stmt.target)} at 0x${lifted.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
+          };
         }
-        const addr = calcAddr(s, mem);
-        if (addr !== null) lhsRaw = loadMem(s.mem, bindBv(s, 64, addr), mem.width);
-      } else {
-        lhsRaw = readReg(s, ins.dstReg);
-      }
-    } else {
-      // Two-operand IMUL: `imul r, r/m` -> `r = r * r/m`
-      lhsRaw = readReg(s, ins.dstReg);
-      if (ins.srcReg !== null) {
-        rhsRaw = readReg(s, ins.srcReg);
-      } else if (mem !== null) {
-        if (mem.width * 8 !== w) {
-          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul mem width at 0x${ins.offset.toString(16)}` };
+        const c = evalCond(s, stmt.cc);
+        if (c === null) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled jcc condition '${stmt.cc}'` };
         }
-        const addr = calcAddr(s, mem);
-        if (addr !== null) rhsRaw = loadMem(s.mem, bindBv(s, 64, addr), mem.width);
+        const t = cloneState(s);
+        t.path.push(c);
+        t.loc = { kind: "at", offset: stmt.target };
+        const f = cloneState(s);
+        f.path.push("(not " + c + ")");
+        f.loc = { kind: "at", offset: stmt.fallthrough };
+        return { ok: true, next: [t, f] };
       }
+      case "let": {
+        const val = lowerIrExpr(s, st, tmps, stmt.expr);
+        if (val === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR expression '${stmt.expr.kind}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        tmps.set(stmt.id, bindBv(s, stmt.width, val));
+        break;
+      }
+      case "writeReg": {
+        const val = lowerIrExpr(s, st, tmps, stmt.value);
+        if (val === null || !writeIrPlace(s, stmt.place, val)) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR writeReg '${stmt.place.reg}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        break;
+      }
+      case "store": {
+        if (stmt.width !== 1 && stmt.width !== 2 && stmt.width !== 4 && stmt.width !== 8) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled store width ${String(stmt.width)}` };
+        }
+        const addr = calcIrAddr(s, stmt.addr);
+        const val = lowerIrExpr(s, st, tmps, stmt.value);
+        if (addr === null || val === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR store in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        const boundAddr = bindBv(s, 64, addr);
+        s.memAccesses.push({
+          addr: boundAddr,
+          width: stmt.width,
+          write: true,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        s.mem = bindMem(s, storeMem(s.mem, boundAddr, bindBv(s, stmt.width * 8, val), stmt.width));
+        break;
+      }
+      case "push": {
+        const val = lowerIrExpr(s, st, tmps, stmt.value);
+        if (val === null) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled push value at 0x${lifted.offset.toString(16)}` };
+        }
+        const newRsp = bindBv(s, 64, "(bvsub " + (s.regs.get("rsp") as string) + " " + bv64Int(8) + ")");
+        s.regs.set("rsp", newRsp);
+        s.memAccesses.push({
+          addr: newRsp,
+          width: 8,
+          write: true,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        s.mem = bindMem(s, storeMem(s.mem, newRsp, val, 8));
+        break;
+      }
+      case "pop": {
+        const curRsp = s.regs.get("rsp") as string;
+        s.memAccesses.push({
+          addr: curRsp,
+          width: 8,
+          write: false,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        const val = loadMem(s.mem, curRsp, 8);
+        s.regs.set("rsp", bindBv(s, 64, "(bvadd " + curRsp + " " + bv64Int(8) + ")"));
+        if (!writeIrPlace(s, stmt.dst, val)) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled pop dst '${stmt.dst.reg}'` };
+        }
+        break;
+      }
+      case "setFlags": {
+        if (!applyIrFlagSpec(s, st, tmps, stmt.spec)) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR flag spec '${stmt.spec.kind}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        break;
+      }
+      case "branchIndirect":
+      case "call":
+      case "havocReg":
+      case "havocMem":
+      case "havocFlags":
+      case "touch":
+      case "sideEffect":
+        return {
+          ok: false,
+          code: "prove-unmodeled-insn",
+          message: `unmodeled IR stmt '${stmt.kind}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+        };
     }
-    if (lhsRaw === null || rhsRaw === null) {
-      return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul at 0x${ins.offset.toString(16)}` };
-    }
-    const lhs = bindBv(s, w, lhsRaw);
-    const rhs = bindBv(s, w, rhsRaw);
-    const r = bindBv(s, w, "(bvmul " + lhs + " " + rhs + ")");
-    writeReg(s, ins.dstReg, r);
-    // Intel SDM IMUL: CF=OF=1 iff signed full 2w-bit product differs from sign-extended w-bit result; ZF/SF undefined.
-    const fullProd = "(bvmul ((_ sign_extend " + String(w) + ") " + lhs + ") ((_ sign_extend " + String(w) + ") " + rhs + "))";
-    const ovf = bindBool(s, "(not (= ((_ sign_extend " + String(w) + ") " + r + ") " + fullProd + "))");
-    s.cf = ovf;
-    s.of = ovf;
-    s.zf = freshUndefBool(s);
-    s.sf = freshUndefBool(s);
-    return { ok: true, next: [s] };
   }
-
-  return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled x86-64 instruction '${op}' at offset 0x${ins.offset.toString(16)}` };
+  return { ok: true, next: [s] };
 }
 
 type LowerCtx = {
@@ -1329,7 +1480,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 }
 
 function runAcyclic(
-  insnMap: Map<number, DecodedInsn>,
+  liftedMap: Map<number, LiftedInsn>,
   codeLen: number,
   start: SymState,
   stopOffsets: Set<number>,
@@ -1369,8 +1520,8 @@ function runAcyclic(
         message: `symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (supply a loop invariant in proof.json)`,
       };
     }
-    const ins = insnMap.get(off);
-    if (ins === undefined) {
+    const lifted = liftedMap.get(off);
+    if (lifted === undefined) {
       return {
         ok: false,
         code: "prove-invalid-target",
@@ -1379,7 +1530,7 @@ function runAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
-    const stepped = stepInsn(st, ins, codeLen);
+    const stepped = stepIrInsn(st, lifted, codeLen);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -1402,15 +1553,29 @@ function runAcyclic(
   return { ok: true, exits };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[]): SmtVc | null {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
   let qfSmt2: string | undefined = undefined;
-  if (qfLines !== undefined) {
-    const q = qfLines.join("\n") + "\n";
-    if (q.length <= MAX_VC_CHARS) qfSmt2 = q;
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const built: string[] = [];
+    let okAll = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        okAll = false;
+        break;
+      }
+      built.push(q);
+    }
+    if (okAll && built.length === 1) {
+      qfSmt2 = built[0];
+    } else if (okAll && built.length > 1) {
+      qfParts = built;
+    }
   }
-  return { name, kind, smt2, qfSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -1509,6 +1674,394 @@ function buildFoldQfWeakeningLines(
   if (!pushBounded("(assert (not " + goal + "))")) return null;
   if (!pushBounded("(check-sat)")) return null;
   return lines;
+}
+
+function splitTopAnds(expr: string): string[] {
+  const s = expr.trim();
+  if (!s.startsWith("(and ") || !s.endsWith(")")) return [s];
+  const out: string[] = [];
+  let pos = 5;
+  const end = s.length - 1;
+  while (pos < end) {
+    while (pos < end && s.charCodeAt(pos) <= 0x20) pos += 1;
+    if (pos >= end) break;
+    let tokEnd: number;
+    if (s.charCodeAt(pos) === 0x28) {
+      tokEnd = findMatchingParenSmt(s, pos);
+      if (tokEnd < 0 || tokEnd >= end) return [s];
+      tokEnd += 1;
+    } else {
+      tokEnd = pos;
+      while (tokEnd < end && s.charCodeAt(tokEnd) > 0x20) tokEnd += 1;
+    }
+    const sub = s.slice(pos, tokEnd);
+    const flat = splitTopAnds(sub);
+    for (let i = 0; i < flat.length; i++) out.push(flat[i] as string);
+    pos = tokEnd;
+  }
+  return out.length > 0 ? out : [s];
+}
+
+function substSmtSymbol(expr: string, sym: string, repl: string): string {
+  const isIdentChar = (c: number): boolean =>
+    (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c === 0x5f;
+  let out = "";
+  let pos = 0;
+  const n = expr.length;
+  const sn = sym.length;
+  while (pos < n) {
+    const idx = expr.indexOf(sym, pos);
+    if (idx < 0) {
+      out += expr.slice(pos);
+      break;
+    }
+    const beforeOk = idx === 0 || !isIdentChar(expr.charCodeAt(idx - 1));
+    const afterOk = idx + sn === n || !isIdentChar(expr.charCodeAt(idx + sn));
+    if (beforeOk && afterOk) {
+      out += expr.slice(pos, idx) + repl;
+      pos = idx + sn;
+    } else {
+      out += expr.slice(pos, idx + 1);
+      pos = idx + 1;
+    }
+  }
+  return out;
+}
+
+function parseQuantBv64At(s: string, startIdx: number): { kind: "forall" | "exists"; varName: string; body: string; endIdx: number } | null {
+  const isForall = s.startsWith("(forall ((", startIdx);
+  const isExists = !isForall && s.startsWith("(exists ((", startIdx);
+  if (!isForall && !isExists) return null;
+  const endIdx = findMatchingParenSmt(s, startIdx);
+  if (endIdx < 0) return null;
+  const varStart = startIdx + 10;
+  const spIdx = s.indexOf(" ", varStart);
+  if (spIdx < 0 || spIdx > endIdx) return null;
+  const varName = s.slice(varStart, spIdx);
+  const sortPart = " (_ BitVec 64))) ";
+  if (!s.startsWith(sortPart, spIdx)) return null;
+  const body = s.slice(spIdx + sortPart.length, endIdx);
+  if (body.indexOf("(forall ") >= 0 || body.indexOf("(exists ") >= 0) return null;
+  return { kind: isForall ? "forall" : "exists", varName, body, endIdx };
+}
+
+function collectSelectWitnessOffsets(exprs: readonly string[], ptrBases: readonly string[]): string[] {
+  const addrs: string[] = [];
+  const seenAddr = new Set<string>();
+  for (let i = 0; i < exprs.length; i++) {
+    const def = exprs[i] as string;
+    if (def.indexOf("(forall ") >= 0 || def.indexOf("(exists ") >= 0) continue;
+    let pos = 0;
+    while (pos < def.length) {
+      const idx = def.indexOf("(select ", pos);
+      if (idx < 0) break;
+      const end = findMatchingParenSmt(def, idx);
+      if (end < 0) break;
+      const sp1 = def.indexOf(" ", idx + 8);
+      if (sp1 > 0 && sp1 < end) {
+        const addr = def.slice(sp1 + 1, end).trim();
+        if (addr.length > 0 && !seenAddr.has(addr)) {
+          seenAddr.add(addr);
+          addrs.push(addr);
+        }
+      }
+      pos = idx + 8;
+    }
+  }
+  const out: string[] = [];
+  const seenOff = new Set<string>();
+  for (let i = 0; i < addrs.length; i++) {
+    const addr = addrs[i] as string;
+    for (let j = 0; j < ptrBases.length; j++) {
+      const base = ptrBases[j] as string;
+      const off = "(bvsub " + addr + " " + base + ")";
+      if (!seenOff.has(off)) {
+        seenOff.add(off);
+        out.push(off);
+      }
+    }
+  }
+  return out;
+}
+
+function buildSingleScalarQuantQfParts(
+  headerDecls: readonly string[],
+  preAsserts: readonly string[],
+  preInv: string | null,
+  defs: readonly string[],
+  path: readonly string[],
+  goal: string,
+  ptrBases: readonly string[],
+): string[][] | null {
+  const hypForalls: { varName: string; body: string }[] = [];
+  const preAssertsQf: string[] = [];
+  for (let i = 0; i < preAsserts.length; i++) {
+    const a = preAsserts[i] as string;
+    if (a.indexOf("(exists ") >= 0) return null;
+    if (a.indexOf("(forall ") < 0) {
+      preAssertsQf.push(a);
+      continue;
+    }
+    const aParts = splitTopAnds(a);
+    for (let j = 0; j < aParts.length; j++) {
+      const part = aParts[j] as string;
+      if (part.indexOf("(exists ") >= 0) return null;
+      if (part.indexOf("(forall ") < 0) {
+        preAssertsQf.push(part);
+        continue;
+      }
+      if (!part.startsWith("(forall ((")) return null;
+      const parsed = parseQuantBv64At(part, 0);
+      if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== part.length - 1) return null;
+      hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    }
+  }
+  let preInvQf: string | null = null;
+  if (preInv !== null) {
+    const preParts = splitTopAnds(preInv);
+    const kept: string[] = [];
+    for (let i = 0; i < preParts.length; i++) {
+      const part = preParts[i] as string;
+      if (part.indexOf("(exists ") >= 0) return null;
+      if (part.indexOf("(forall ") < 0) {
+        kept.push(part);
+        continue;
+      }
+      if (!part.startsWith("(forall ((")) return null;
+      const parsed = parseQuantBv64At(part, 0);
+      if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== part.length - 1) return null;
+      hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    }
+    preInvQf = kept.length === 0 ? "true" : kept.length === 1 ? (kept[0] as string) : "(and " + kept.join(" ") + ")";
+  }
+  const pathQf: string[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i] as string;
+    if (p.indexOf("(exists ") >= 0) return null;
+    if (p.indexOf("(forall ") < 0) {
+      pathQf.push(p);
+      continue;
+    }
+    if (!p.startsWith("(forall ((")) return null;
+    const parsed = parseQuantBv64At(p, 0);
+    if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== p.length - 1) return null;
+    hypForalls.push({ varName: parsed.varName, body: parsed.body });
+  }
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i] as string;
+    if (d.indexOf("(forall ") >= 0 || d.indexOf("(exists ") >= 0) return null;
+  }
+
+  const sk = "sk_0";
+  const witnesses = collectSelectWitnessOffsets([...defs, ...pathQf], ptrBases);
+  const gIdx = goal.indexOf("(forall ((") >= 0 ? goal.indexOf("(forall ((") : goal.indexOf("(exists ((");
+  const subGoals: string[] = [];
+  const hasGoalForall = goal.indexOf("(forall ((") >= 0;
+  const hasGoalExists = goal.indexOf("(exists ((") >= 0;
+
+  if (gIdx < 0) {
+    subGoals.push(goal);
+  } else {
+    const gQuant = parseQuantBv64At(goal, gIdx);
+    if (gQuant === null) return null;
+    if (goal.indexOf("(forall ((", gQuant.endIdx + 1) >= 0 || goal.indexOf("(exists ((", gQuant.endIdx + 1) >= 0) return null;
+    const gSkBody = substSmtSymbol(gQuant.body, gQuant.varName, sk);
+    const eqPrefixEnd = gIdx - 1;
+    if (eqPrefixEnd >= 3 && goal.charCodeAt(eqPrefixEnd) === 0x20) {
+      let eqStart = -1;
+      let depth = 0;
+      for (let i = eqPrefixEnd - 1; i >= 0; i--) {
+        const c = goal.charCodeAt(i);
+        if (c === 0x29) depth += 1;
+        else if (c === 0x28) {
+          if (depth === 0) {
+            if (goal.startsWith("(= ", i)) eqStart = i;
+            break;
+          }
+          depth -= 1;
+        }
+      }
+      if (eqStart === 0 && gQuant.endIdx + 1 === goal.length - 1 && goal.charCodeAt(goal.length - 1) === 0x29) {
+        const flagTerm = goal.slice(3, eqPrefixEnd).trim();
+        if (gQuant.kind === "forall") {
+          const insts: string[] = [];
+          for (let i = 0; i < witnesses.length && i < 64; i++) {
+            insts.push(substSmtSymbol(gQuant.body, gQuant.varName, witnesses[i] as string));
+          }
+          subGoals.push("(=> " + flagTerm + " " + gSkBody + ")");
+          const negRhs = insts.length === 1 ? "(not " + (insts[0] as string) + ")" : "(not (and " + insts.join(" ") + "))";
+          subGoals.push(insts.length === 0 ? flagTerm : "(=> (not " + flagTerm + ") " + negRhs + ")");
+        } else {
+          const insts: string[] = [];
+          for (let i = 0; i < witnesses.length && i < 64; i++) {
+            insts.push("(not " + substSmtSymbol(gQuant.body, gQuant.varName, witnesses[i] as string) + ")");
+          }
+          const posRhs = insts.length === 1 ? "(not " + (insts[0] as string) + ")" : "(not (and " + insts.join(" ") + "))";
+          subGoals.push(insts.length === 0 ? "(not " + flagTerm + ")" : "(=> " + flagTerm + " " + posRhs + ")");
+          subGoals.push("(=> (not " + flagTerm + ") (not " + gSkBody + "))");
+        }
+      }
+    }
+    if (subGoals.length === 0) {
+      if (gQuant.kind === "exists") {
+        const openOps: Array<{ op: string; start: number }> = [];
+        for (let i = 0; i < gIdx; i++) {
+          const c = goal.charCodeAt(i);
+          if (c === 0x28) {
+            const sp = goal.indexOf(" ", i + 1);
+            openOps.push({ op: sp > i && sp <= gIdx ? goal.slice(i + 1, sp) : "", start: i });
+          } else if (c === 0x29) {
+            openOps.pop();
+          }
+        }
+        for (let i = 0; i < openOps.length; i++) {
+          const frame = openOps[i] as { op: string; start: number };
+          if (frame.op === "and" || frame.op === "or") continue;
+          if (frame.op === "ite") {
+            const condStart = frame.start + 5;
+            const condEnd = goal.charCodeAt(condStart) === 0x28
+              ? findMatchingParenSmt(goal, condStart)
+              : goal.indexOf(" ", condStart) - 1;
+            if (condEnd > 0 && gIdx > condEnd) continue;
+          }
+          return null;
+        }
+        let repl = "false";
+        if (witnesses.length === 1) {
+          repl = substSmtSymbol(gQuant.body, gQuant.varName, witnesses[0] as string);
+        } else if (witnesses.length > 1) {
+          const insts: string[] = [];
+          for (let i = 0; i < witnesses.length && i < 16; i++) {
+            insts.push(substSmtSymbol(gQuant.body, gQuant.varName, witnesses[i] as string));
+          }
+          repl = "(or " + insts.join(" ") + ")";
+        }
+        subGoals.push(goal.slice(0, gIdx) + repl + goal.slice(gQuant.endIdx + 1));
+      } else {
+        const openOps: string[] = [];
+        for (let i = 0; i < gIdx; i++) {
+          const c = goal.charCodeAt(i);
+          if (c === 0x28) {
+            const sp = goal.indexOf(" ", i + 1);
+            openOps.push(sp > i && sp <= gIdx ? goal.slice(i + 1, sp) : "");
+          } else if (c === 0x29) {
+            openOps.pop();
+          }
+        }
+        for (let i = 0; i < openOps.length; i++) {
+          if (openOps[i] !== "and") return null;
+        }
+        subGoals.push(goal.slice(0, gIdx) + gSkBody + goal.slice(gQuant.endIdx + 1));
+      }
+    }
+  }
+
+  const primaryPtr = ptrBases.length > 0 ? (ptrBases[0] as string) : null;
+  const outParts: string[][] = [];
+  for (let sgIdx = 0; sgIdx < subGoals.length; sgIdx++) {
+    const sg = subGoals[sgIdx] as string;
+    const usesSk = sg.indexOf(sk) >= 0;
+    const lines: string[] = ["(set-logic QF_ABV)", ...headerDecls];
+    if (usesSk) lines.push("(declare-const " + sk + " (_ BitVec 64))");
+    for (let i = 0; i < preAssertsQf.length; i++) lines.push("(assert " + (preAssertsQf[i] as string) + ")");
+    if (preInvQf !== null) lines.push("(assert " + preInvQf + ")");
+    for (let i = 0; i < hypForalls.length; i++) {
+      const hf = hypForalls[i] as { varName: string; body: string };
+      if (!hf.varName.startsWith("fa_")) {
+        for (let h = 0; h < headerDecls.length; h++) {
+          const mEw = (headerDecls[h] as string).match(/^\(declare-const (ew_\d+) \(_ BitVec 64\)\)$/);
+          if (mEw !== null) {
+            lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, mEw[1] as string) + ")");
+          }
+        }
+        for (let w = 0; w < witnesses.length && w < 16; w++) {
+          lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, witnesses[w] as string) + ")");
+        }
+      }
+      if (usesSk && (hf.varName.startsWith("fa_") || hasGoalForall || hasGoalExists)) {
+        lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, sk) + ")");
+        if (hf.varName.startsWith("fa_") && primaryPtr !== null) {
+          lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvadd " + primaryPtr + " " + sk + ")") + ")");
+        }
+      }
+    }
+    for (let i = 0; i < defs.length; i++) lines.push("(assert " + (defs[i] as string) + ")");
+    for (let i = 0; i < pathQf.length; i++) lines.push("(assert " + (pathQf[i] as string) + ")");
+    lines.push("(assert (not " + sg + "))");
+    lines.push("(check-sat)");
+    outParts.push(lines);
+  }
+  return outParts;
+}
+
+function buildScalarQuantQfParts(
+  headerDecls: readonly string[],
+  preAsserts: readonly string[],
+  preInv: string | null,
+  defs: readonly string[],
+  path: readonly string[],
+  goal: string,
+  ptrBases: readonly string[],
+): string[][] | null {
+  const hasAnyQuant =
+    goal.indexOf("(forall ") >= 0 ||
+    goal.indexOf("(exists ") >= 0 ||
+    (preInv !== null && (preInv.indexOf("(forall ") >= 0 || preInv.indexOf("(exists ") >= 0)) ||
+    preAsserts.some((a) => a.indexOf("(forall ") >= 0 || a.indexOf("(exists ") >= 0) ||
+    path.some((p) => p.indexOf("(forall ") >= 0 || p.indexOf("(exists ") >= 0);
+  if (!hasAnyQuant) return null;
+  const conjuncts = splitTopAnds(goal);
+  const allParts: string[][] = [];
+  for (let i = 0; i < conjuncts.length; i++) {
+    const cj = conjuncts[i] as string;
+    if (cj.startsWith("(ite (exists ((") && cj.endsWith(")")) {
+      const parsedEx = parseQuantBv64At(cj, 5);
+      if (parsedEx !== null && parsedEx.kind === "exists") {
+        const rest = cj.slice(parsedEx.endIdx + 1, cj.length - 1).trim();
+        const tEnd = rest.startsWith("(") ? findMatchingParenSmt(rest, 0) : rest.indexOf(" ") - 1;
+        if (tEnd > 0 && tEnd + 1 < rest.length) {
+          const thenExpr = rest.slice(0, tEnd + 1).trim();
+          const elseExpr = rest.slice(tEnd + 1).trim();
+          const eEnd = elseExpr.startsWith("(") ? findMatchingParenSmt(elseExpr, 0) : elseExpr.length - 1;
+          if (elseExpr.length > 0 && eEnd === elseExpr.length - 1) {
+            const ew = "ew_" + String(i);
+            const exHyp = substSmtSymbol(parsedEx.body, parsedEx.varName, ew);
+            const thenConjuncts = splitTopAnds(thenExpr);
+            let iteOk = true;
+            for (let t = 0; t < thenConjuncts.length; t++) {
+              const partsT = buildSingleScalarQuantQfParts(
+                [...headerDecls, "(declare-const " + ew + " (_ BitVec 64))"],
+                preAsserts,
+                preInv,
+                defs,
+                [...path, exHyp],
+                thenConjuncts[t] as string,
+                ptrBases,
+              );
+              if (partsT === null) {
+                iteOk = false;
+                break;
+              }
+              for (let k = 0; k < partsT.length; k++) allParts.push(partsT[k] as string[]);
+            }
+            if (iteOk) {
+              const negExHyp = "(forall ((" + parsedEx.varName + " (_ BitVec 64))) (not " + parsedEx.body + "))";
+              const partsE = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, [...path, negExHyp], elseExpr, ptrBases);
+              if (partsE !== null) {
+                for (let k = 0; k < partsE.length; k++) allParts.push(partsE[k] as string[]);
+                continue;
+              }
+            }
+            return null;
+          }
+        }
+      }
+    }
+    const parts = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, path, cj, ptrBases);
+    if (parts === null) return null;
+    for (let k = 0; k < parts.length; k++) allParts.push(parts[k] as string[]);
+  }
+  return allParts.length > 0 ? allParts : null;
 }
 
 /**
@@ -1612,6 +2165,7 @@ export function emitX64ProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
   eraseOnly: boolean = false,
+  smtOnly: boolean = false,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -1642,10 +2196,44 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
-  const insnMap = new Map<number, DecodedInsn>();
-  for (let i = 0; i < decoded.insns.length; i++) {
-    const ins = decoded.insns[i] as DecodedInsn;
+  const liftedRes = liftAndCheckX64(decoded.insns);
+  if (!liftedRes.ok) {
+    return {
+      ok: false,
+      code: "prove-ir-lifter-mismatch",
+      message: `x64 IR lifter disagreed with decoder at 0x${liftedRes.offset.toString(16)} (${liftedRes.opName}): ${liftedRes.mismatches.join("; ")}`,
+    };
+  }
+  const insnMap = new Map<number, LiftedInsn>();
+  let rspWritten = false;
+  let memWritten = false;
+  for (let i = 0; i < liftedRes.lifted.length; i++) {
+    const ins = liftedRes.lifted[i] as LiftedInsn;
     insnMap.set(ins.offset, ins);
+    if (ins.opName !== "ret") {
+      if (ins.opName === "push" || ins.opName === "pop" || ins.opName === "call" || ins.opName === "leave") {
+        rspWritten = true;
+      }
+      for (let s = 0; s < ins.stmts.length; s++) {
+        const st = ins.stmts[s] as IrStmt;
+        if (st.kind === "writeReg" && st.place.reg === "rsp") rspWritten = true;
+        if (st.kind === "havocReg" && st.place.reg === "rsp") rspWritten = true;
+        if (st.kind === "push" || st.kind === "pop" || st.kind === "call") rspWritten = true;
+        if (st.kind === "store" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
+      }
+    }
+  }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const di = decoded.insns[i] as (typeof decoded.insns)[number];
+    if (di.opName === "ret") continue;
+    for (let w = 0; w < di.writesRegs.length; w++) {
+      const wr = di.writesRegs[w] as string;
+      if (wr === "rsp" || wr === "esp" || wr === "sp" || wr === "spl") rspWritten = true;
+    }
+    for (let m = 0; m < di.memAccess.length; m++) {
+      const mk = (di.memAccess[m] as (typeof di.memAccess)[number]).kind;
+      if (mk === "write" || mk === "readwrite") memWritten = true;
+    }
   }
   if (!insnMap.has(0)) {
     return { ok: false, code: "prove-decode-failed", message: "no instruction at offset 0" };
@@ -1687,6 +2275,20 @@ export function emitX64ProofVcs(
   ];
   const preAsserts: string[] = [];
 
+  const readSpan64 = (spanParamName: string): string | null => {
+    const spReg = paramBindings.get(spanParamName);
+    if (spReg === undefined) return null;
+    const raw = readReg(entry.st, spReg);
+    if (raw === null) return null;
+    const spObj = findParam(spec, spanParamName);
+    if (spObj !== null && spObj.kind === "int") {
+      if (spObj.sort === "u32") return "((_ zero_extend 32) " + raw + ")";
+      if (spObj.sort === "u8") return "((_ zero_extend 56) " + raw + ")";
+    }
+    return raw;
+  };
+  const ptrBases: string[] = [];
+
   // Contract bounds + pointer non-wrap + disjoint_pairs
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
@@ -1698,10 +2300,10 @@ export function emitX64ProofVcs(
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
       if (p.max !== null) preAsserts.push("(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")");
     } else {
+      ptrBases.push(pTerm);
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bv64Int(0) + "))");
       if (p.spanParam !== null) {
-        const spReg = paramBindings.get(p.spanParam);
-        const spTerm = spReg !== undefined ? readReg(entry.st, spReg) : null;
+        const spTerm = readSpan64(p.spanParam);
         if (spTerm !== null) {
           preAsserts.push("(bvuge (bvadd " + pTerm + " " + spTerm + ") " + pTerm + ")");
         }
@@ -1711,9 +2313,15 @@ export function emitX64ProofVcs(
     }
   }
   const privBytes = spec.stackBytes + spec.redZoneBytes;
-  if (privBytes > 0) {
+  const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
+  const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(8) + ")";
+  // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty caller
+  // buffer pointers must never alias this stack + return-address region.
+  if (privBytes > 0 || hasPtrParam) {
     preAsserts.push("(bvuge s0_rsp " + bv64Int(privBytes + 16) + ")");
-    const privLo = "(bvsub s0_rsp " + bv64Int(privBytes) + ")";
+    preAsserts.push("(bvule s0_rsp #xffffffffffff0000)");
     for (let i = 0; i < spec.params.length; i++) {
       const p = spec.params[i] as SpecParam;
       if (p.kind !== "ptr") continue;
@@ -1723,15 +2331,201 @@ export function emitX64ProofVcs(
       if (pTerm === null) continue;
       let spanTerm: string | null = null;
       if (p.spanParam !== null) {
-        const spReg = paramBindings.get(p.spanParam);
-        if (spReg !== undefined) spanTerm = readReg(entry.st, spReg);
+        spanTerm = readSpan64(p.spanParam);
       } else if (p.fixedSpan !== null) {
         spanTerm = bv64Int(p.fixedSpan);
       }
       if (spanTerm !== null) {
-        preAsserts.push("(or (bvule (bvadd " + pTerm + " " + spanTerm + ") " + privLo + ") (bvuge " + pTerm + " s0_rsp))");
+        // A pointer that touches nothing (`span == 0`) may sit anywhere, including inside the
+        // private stack or return-address slot: excluding it would omit valid empty inputs.
+        preAsserts.push(
+          "(or (bvule (bvadd " + pTerm + " " + spanTerm + ") " + privLo + ") (bvuge " + pTerm + " " + retAddrHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+        );
       }
     }
+  }
+
+  // Allowed memory spans for per-access bounds obligations under `--smt-only`.
+  const readRegions: { lo: string; hi: string }[] = [];
+  const writeRegions: { lo: string; hi: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind !== "ptr") continue;
+    const regName = paramBindings.get(p.name);
+    if (regName === undefined) continue;
+    const pTerm = readReg(entry.st, regName);
+    if (pTerm === null) continue;
+    let spanTerm: string | null = null;
+    if (p.spanParam !== null) {
+      spanTerm = readSpan64(p.spanParam);
+    } else if (p.fixedSpan !== null) {
+      spanTerm = bv64Int(p.fixedSpan);
+    }
+    if (spanTerm === null) continue;
+    const hi = "(bvadd " + pTerm + " " + spanTerm + ")";
+    if (p.access === "read" || p.access === "readwrite") {
+      readRegions.push({ lo: pTerm, hi });
+    }
+    if (p.access === "write" || p.access === "readwrite") {
+      writeRegions.push({ lo: pTerm, hi });
+    }
+  }
+  if (privBytes > 0) {
+    readRegions.push({ lo: privLo, hi: "s0_rsp" });
+    writeRegions.push({ lo: privLo, hi: "s0_rsp" });
+  }
+
+  function buildSingleMemAccessBoundsGoal(acc: RecordedMemAccess): string {
+    const regions = acc.write ? writeRegions : readRegions;
+    if (regions.length === 0) return "false";
+    const endAddr = "(bvadd " + acc.addr + " " + bv64Int(acc.width) + ")";
+    const noWrap = "(bvuge " + endAddr + " " + acc.addr + ")";
+    const inAny: string[] = [];
+    for (let r = 0; r < regions.length; r++) {
+      const reg = regions[r] as { lo: string; hi: string };
+      inAny.push("(and (bvuge " + acc.addr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
+    }
+    const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
+    return "(and " + noWrap + " " + inRegions + ")";
+  }
+
+  function buildMemBoundsQfPart(
+    header: readonly string[],
+    preInv: string | null,
+    accDefs: readonly string[],
+    pathSnap: readonly string[],
+    boundsGoal: string,
+  ): string[] | null {
+    const isLinearBvClause = (s: string): boolean =>
+      s.indexOf("(forall ") < 0 &&
+      s.indexOf("(exists ") < 0 &&
+      !/\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend)\b/.test(s);
+
+    // Collect definitions indexed by LHS symbol (`(= sym rhs)`) for backward dependency slicing.
+    const defBySym = new Map<string, string>();
+    for (let i = 0; i < accDefs.length; i++) {
+      const d = accDefs[i] as string;
+      if (d.startsWith("(= ")) {
+        const sp = d.indexOf(" ", 3);
+        if (sp > 3) defBySym.set(d.slice(3, sp), d);
+      }
+    }
+
+    const neededDefs = new Set<string>();
+    const queue: string[] = [boundsGoal];
+    const linearPath: string[] = [];
+    for (let i = 0; i < pathSnap.length; i++) {
+      const p = pathSnap[i] as string;
+      // Include a path condition only if all its transitive defs are linear 64-bit BV.
+      const subSeen = new Set<string>();
+      const subQ: string[] = [p];
+      let allLin = isLinearBvClause(p);
+      while (allLin && subQ.length > 0) {
+        const cur = subQ.pop() as string;
+        const toks = cur.match(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g);
+        if (toks === null) continue;
+        for (let t = 0; t < toks.length; t++) {
+          const sym = toks[t] as string;
+          if (subSeen.has(sym)) continue;
+          const d = defBySym.get(sym);
+          if (d !== undefined) {
+            subSeen.add(sym);
+            if (!isLinearBvClause(d)) {
+              allLin = false;
+              break;
+            }
+            subQ.push(d);
+          }
+        }
+      }
+      if (allLin) {
+        linearPath.push(p);
+        queue.push(p);
+      }
+    }
+
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+      const cur = queue.pop() as string;
+      const toks = cur.match(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g);
+      if (toks === null) continue;
+      for (let t = 0; t < toks.length; t++) {
+        const sym = toks[t] as string;
+        if (visited.has(sym)) continue;
+        visited.add(sym);
+        const d = defBySym.get(sym);
+        if (d !== undefined) {
+          neededDefs.add(d);
+          queue.push(d);
+        }
+      }
+    }
+
+    const qLines: string[] = ["(set-logic QF_AUFBV)", "(set-option :produce-models false)"];
+    for (let i = 0; i < header.length; i++) {
+      const h = header[i] as string;
+      if (h.startsWith("(set-logic ") || h.startsWith("(set-option ")) continue;
+      qLines.push(h);
+    }
+    for (let i = 0; i < preAsserts.length; i++) {
+      const parts = splitTopAnds(preAsserts[i] as string);
+      for (let j = 0; j < parts.length; j++) {
+        const c = parts[j] as string;
+        if (c.indexOf("(forall ") < 0 && c.indexOf("(exists ") < 0) qLines.push("(assert " + c + ")");
+      }
+    }
+    if (preInv !== null) {
+      const parts = splitTopAnds(preInv);
+      for (let j = 0; j < parts.length; j++) {
+        const c = parts[j] as string;
+        if (c.indexOf("(forall ") < 0 && c.indexOf("(exists ") < 0) qLines.push("(assert " + c + ")");
+      }
+    }
+    for (let i = 0; i < accDefs.length; i++) {
+      const d = accDefs[i] as string;
+      if (neededDefs.has(d)) qLines.push("(assert " + d + ")");
+    }
+    for (let i = 0; i < linearPath.length; i++) qLines.push("(assert " + (linearPath[i] as string) + ")");
+    qLines.push("(assert (not " + boundsGoal + "))");
+    qLines.push("(check-sat)");
+    return qLines;
+  }
+
+  function emitMemBoundsVcsForExits(
+    vcPrefix: string,
+    extraDecls: readonly string[],
+    preInv: string | null,
+    exits: readonly SymState[],
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    if (!smtOnly) return { ok: true };
+    const seen = new Set<string>();
+    let idx = 0;
+    for (let e = 0; e < exits.length; e++) {
+      const ex = exits[e] as SymState;
+      for (let a = 0; a < ex.memAccesses.length; a++) {
+        const acc = ex.memAccesses[a] as RecordedMemAccess;
+        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
+        const accDecls = ex.decls.slice(0, acc.declCount);
+        const accDefs = ex.defs.slice(0, acc.defCount);
+        const header = [...baseHeader, ...extraDecls, ...accDecls];
+        const bLines: string[] = [...header];
+        for (let k = 0; k < preAsserts.length; k++) bLines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) bLines.push("(assert " + (foldAxioms[k] as string) + ")");
+        if (preInv !== null) bLines.push("(assert " + preInv + ")");
+        for (let k = 0; k < accDefs.length; k++) bLines.push("(assert " + (accDefs[k] as string) + ")");
+        for (let k = 0; k < acc.pathSnapshot.length; k++) bLines.push("(assert " + (acc.pathSnapshot[k] as string) + ")");
+        bLines.push("(assert (not " + boundsGoal + "))");
+        bLines.push("(check-sat)");
+        const bQfPart = buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
+        const bPushed = pushVc("vc_" + vcPrefix + "_mem_bounds_" + String(idx), "proof", bLines, bQfPart !== null ? [bQfPart] : undefined);
+        idx += 1;
+        if (!bPushed.ok) return bPushed;
+      }
+    }
+    return { ok: true };
   }
 
   // Declare guarded fold functions + axioms (`n < count`, `count < 2^64 - 1`)
@@ -1873,8 +2667,8 @@ export function emitX64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -1909,6 +2703,16 @@ export function emitX64ProofVcs(
   function lowerPost(curState: SymState): string | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
+    // Stack discipline at every `ret`: `rsp` must equal entry `s0_rsp` and the 8-byte caller
+    // return-address slot `[s0_rsp, s0_rsp + 8)` must still hold its original entry bytes.
+    const curRsp = curState.regs.get("rsp") as string;
+    clauses.push("(= " + curRsp + " s0_rsp)");
+    if (curState.mem !== "s0_mem") {
+      for (let rb = 0; rb < 8; rb++) {
+        const ra = rb === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(rb) + ")";
+        clauses.push("(= (select " + curState.mem + " " + ra + ") (select s0_mem " + ra + "))");
+      }
+    }
     if (!eraseOnly) {
       for (let i = 0; i < spec.ensures.length; i++) {
         const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
@@ -1987,10 +2791,18 @@ export function emitX64ProofVcs(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined);
+    const qfFold = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
+    const qfParts =
+      qfFold !== null
+        ? [qfFold]
+        : foldInfos.length === 0
+          ? buildScalarQuantQfParts([...baseHeader, ...ex.decls], preAsserts, null, ex.defs, ex.path, goal, ptrBases)
+          : null;
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
     if (!pushed.ok) return pushed;
   }
+  const entryBoundsRes = emitMemBoundsVcsForExits("entry", [], null, entryRun.exits);
+  if (!entryBoundsRes.ok) return entryBoundsRes;
 
   // Cutpoint / loop VCs: first symbolically execute all cutpoints to build the cutpoint CFG,
   // compute SCCs, and require strict ranking decrease on EVERY cyclic edge (including multi-cutpoint cycles).
@@ -2009,6 +2821,8 @@ export function emitX64ProofVcs(
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
       const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget);
+      if (!rspWritten) lp.st.regs.set("rsp", "s0_rsp");
+      if (!memWritten) lp.st.mem = "s0_mem";
       const preInvLowered = lowerInv(inv, lp.st);
       if (preInvLowered === null) {
         return termBudget.remaining < 0
@@ -2087,10 +2901,18 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
-        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined);
+        const qfFold = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const qfParts =
+          qfFold !== null
+            ? [qfFold]
+            : foldInfos.length === 0
+              ? buildScalarQuantQfParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
+              : null;
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
         if (!pushed.ok) return pushed;
       }
+      const loopBoundsRes = emitMemBoundsVcsForExits("loop_" + inv.offset.toString(16), cr.lpDecls, cr.preInv, cr.exits);
+      if (!loopBoundsRes.ok) return loopBoundsRes;
     }
   }
 
@@ -2107,5 +2929,7 @@ export function emitX64ProofVcs(
     vcSetSha256: "sha256:" + setHash.digest("hex"),
     codeSha256: sha256Bytes(bytes),
     insnCount: decoded.insns.length,
+    lowering: "x64-ir-v1",
+    irSchema: IR_X64_SCHEMA,
   };
 }

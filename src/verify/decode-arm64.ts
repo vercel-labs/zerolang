@@ -23,6 +23,7 @@ import type {
   SubRegKind,
 } from "./decode-x64.ts";
 import type { OperandWidth } from "./isa-profile.ts";
+import { deriveArm64FormKeyFromDecoded } from "./isa-policy.ts";
 import {
   ARM64_CONDITIONS,
   ARM64_TRAP_WORD,
@@ -201,6 +202,25 @@ function makeInsn(
   }
   insn.dstSubReg = subRegOfArm64(insn.dstReg, insn.opWidth);
   insn.srcSubReg = subRegOfArm64(insn.srcReg, insn.srcWidth);
+  if (insn.memAccess.length > 0) {
+    const withAlign: MemAccess[] = [];
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      withAlign.push({
+        kind: m.kind,
+        base: m.base,
+        index: m.index,
+        scale: m.scale,
+        disp: m.disp,
+        width: m.width,
+        ripRelative: m.ripRelative,
+        indexSigned32: m.indexSigned32,
+        requiredAlign: m.requiredAlign ?? 1,
+      });
+    }
+    insn.memAccess = withAlign;
+  }
+  insn.formKey = deriveArm64FormKeyFromDecoded(insn);
   return insn;
 }
 

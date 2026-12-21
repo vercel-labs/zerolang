@@ -7,6 +7,7 @@
  * instruction, including enforcing that the platform register `x18` is never used.
  */
 import { ARM64_DESC_CALLEE_SAVED_SIMD, type ArchId } from "../arch/descriptor.ts";
+import { lookupArm64FormPolicy, profileAdmits } from "./isa-policy.ts";
 import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
 export const ARM64_REG64: readonly string[] = [
@@ -313,12 +314,7 @@ function touchesForbiddenReg(insn: PolicyInsn, forbidden: readonly string[]): st
   return null;
 }
 
-/**
- * The `zerolang-leaf-arm64-v1` allowlist policy: baseline A64 scalar leaves up to 256 B.
- * Platform register `x18`, raw `svc` syscalls, PC-relative address formation (`adr`/`adrp`),
- * literal loads, NEON/FP instructions, and `ret` through non-`x30` registers are refused.
- */
-export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
   const forbidden = touchesForbiddenReg(insn, ARM64_FORBIDDEN_REGS);
   if (forbidden !== null) {
     return {
@@ -331,106 +327,59 @@ export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: "svc: raw system calls are not part of the zerolang-leaf-arm64-v1 ABI",
+      message: `svc: raw system calls are not part of the ${profileId} profile`,
     };
   }
   if (insn.opClass === "adr") {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName}: PC-relative address formation is not allowed in zerolang-leaf-arm64-v1`,
-    };
-  }
-  if (insn.opClass === "ldr_lit") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName}: PC-relative literal loads are not allowed in zerolang-leaf-arm64-v1`,
+      message: `${insn.opName}: PC-relative address formation is not allowed in ${profileId}`,
     };
   }
   if (insn.opClass === "ret") {
-    // `ret` with no operand returns through x30, and so does `ret x30`. Any other register,
-    // including xzr, names a return address the leaf cannot prove, and `ret xzr` would
-    // branch to address zero. The decoded instruction carries the named register in
-    // `srcReg`, so an absent or empty register set alone never stands for x30.
     const named = insn.srcReg !== null && insn.srcReg !== "" ? insn.srcReg : (insn.readsRegs[0] ?? "x30");
     if (arm64NormalizeReg(named) !== "x30") {
       return {
         ok: false,
         code: REFUSAL_CODE,
-        message: `ret ${named}: only ret via x30 is allowed in zerolang-leaf-arm64-v1`,
+        message: `ret ${named}: only ret via x30 is allowed in ${profileId}`,
       };
     }
   }
-  if (insn.opClass.startsWith("neon_")) {
+  const entry = lookupArm64FormPolicy(insn);
+  if (entry === null || entry.verifyProfileMin === null) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-leaf-arm64-v1 allowlist`,
+      message: `${insn.opName} is not part of the ${profileId} allowlist`,
+      requiredProfile: null,
     };
   }
-  if (ARM64_ALLOWED_OPS.indexOf(insn.opClass) < 0) {
+  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the zerolang-leaf-arm64-v1 allowlist`,
+      message: `${insn.opName} is not part of the ${profileId} allowlist (requires ${entry.verifyProfileMin})`,
+      requiredProfile: entry.verifyProfileMin,
     };
   }
   return { ok: true };
 }
 
 /**
+ * The `zerolang-leaf-arm64-v1` allowlist policy: baseline A64 scalar leaves up to 256 B.
+ */
+export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return arm64FormTableVerdict("zerolang-leaf-arm64-v1", insn);
+}
+
+/**
  * The `zerolang-neon-arm64-v1` allowlist policy: baseline A64 scalar plus Advanced SIMD
- * (NEON) and scalar floating-point instructions for bundles up to 4096 B. Platform register
- * `x18`, raw `svc` syscalls, `adr`/`adrp`, and non-`x30` returns remain refused.
+ * (NEON) and scalar floating-point instructions for bundles up to 4096 B.
  */
 export function arm64NeonProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  const forbidden = touchesForbiddenReg(insn, ARM64_FORBIDDEN_REGS);
-  if (forbidden !== null) {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName} references forbidden platform register ${forbidden}`,
-    };
-  }
-  if (insn.opClass === "syscall") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: "svc: raw system calls are not part of the zerolang-neon-arm64-v1 profile",
-    };
-  }
-  if (insn.opClass === "adr") {
-    return {
-      ok: false,
-      code: REFUSAL_CODE,
-      message: `${insn.opName}: PC-relative address formation is not allowed in zerolang-neon-arm64-v1`,
-    };
-  }
-  if (insn.opClass === "ret") {
-    const named = insn.srcReg !== null && insn.srcReg !== "" ? insn.srcReg : (insn.readsRegs[0] ?? "x30");
-    if (arm64NormalizeReg(named) !== "x30") {
-      return {
-        ok: false,
-        code: REFUSAL_CODE,
-        message: `ret ${named}: only ret via x30 is allowed in zerolang-neon-arm64-v1`,
-      };
-    }
-  }
-  if (insn.opClass === "ldr_lit") {
-    return { ok: true };
-  }
-  if (ARM64_NEON_OPS.indexOf(insn.opClass) >= 0) {
-    return { ok: true };
-  }
-  if (ARM64_ALLOWED_OPS.indexOf(insn.opClass) >= 0) {
-    return { ok: true };
-  }
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `${insn.opName} is not part of the zerolang-neon-arm64-v1 allowlist`,
-  };
+  return arm64FormTableVerdict("zerolang-neon-arm64-v1", insn);
 }
 
 export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {

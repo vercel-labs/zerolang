@@ -864,3 +864,77 @@ test("soundness 10: authored root revisions freeze acceptance criteria and refus
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("verifier drops LEA pointer facts on loop back edges when offsets become negative", () => {
+  // Loop A: test rsi, rsi; jz done; xor eax, eax; mov ecx, 4;
+  //   loop: movzx edx, byte [rdi]; add rax, rdx; lea rdi, [rdi - 1]; dec rcx; jnz loop; done: ret
+  // Reads buf[0], buf[-1], buf[-2], buf[-3] (out-of-bounds before buffer start).
+  const negFromZero = [
+    0x48, 0x85, 0xf6,             // test rsi, rsi
+    0x74, 0x16,                   // jz +22 (done)
+    0x31, 0xc0,                   // xor eax, eax
+    0xb9, 0x04, 0x00, 0x00, 0x00, // mov ecx, 4
+    0x0f, 0xb6, 0x17,             // movzx edx, byte [rdi]
+    0x48, 0x01, 0xd0,             // add rax, rdx
+    0x48, 0x8d, 0x7f, 0xff,       // lea rdi, [rdi - 1]
+    0x48, 0xff, 0xc9,             // dec rcx
+    0x75, 0xf1,                   // jnz -15 (loop)
+    0xc3,                         // ret
+  ];
+  const resA = verifyLeaf(negFromZero);
+  assert.equal(resA.ok, false, `leaf verifier must reject negative LEA walk across back edge: ${JSON.stringify(resA)}`);
+  assert.equal(resA.code, "illegal-memory-access");
+
+  // Loop B: starts at positive offset +2 with len >= 4, then decrements 8 times with lea rdi, [rdi - 1].
+  // Reads buf[2], buf[1], buf[0], buf[-1], ..., buf[-5].
+  const negFromPos = [
+    0x48, 0x83, 0xfe, 0x04,       // cmp rsi, 4
+    0x72, 0x1a,                   // jb +26 (done)
+    0x31, 0xc0,                   // xor eax, eax
+    0x48, 0x8d, 0x7f, 0x02,       // lea rdi, [rdi + 2]
+    0xb9, 0x08, 0x00, 0x00, 0x00, // mov ecx, 8
+    0x0f, 0xb6, 0x17,             // movzx edx, byte [rdi]
+    0x48, 0x01, 0xd0,             // add rax, rdx
+    0x48, 0x8d, 0x7f, 0xff,       // lea rdi, [rdi - 1]
+    0x48, 0xff, 0xc9,             // dec rcx
+    0x75, 0xf1,                   // jnz -15 (loop)
+    0xc3,                         // ret
+  ];
+  const resB = verifyLeaf(negFromPos);
+  assert.equal(resB.ok, false, `leaf verifier must reject positive-start LEA walk going negative: ${JSON.stringify(resB)}`);
+  assert.equal(resB.code, "illegal-memory-access");
+
+  // Catalog verifier must also reject the same negative LEA walk across a back edge.
+  const catDir = makeTempDir("zero-sound-lea-back-");
+  try {
+    const hex = negFromZero.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    writeCatalogBundle(catDir, {
+      id: "test/neg_lea_loop",
+      hex,
+      bytes: negFromZero,
+      params: [
+        { reg: "rdi", name: "buf", kind: "ptr", region: "buf", access: "read", span_bytes: "rsi", nullable: false },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: 4096 },
+      ],
+    });
+    const catRes = verifyCatalogBundle(catDir, false);
+    assert.equal(catRes.ok, false, `catalog verifier must reject negative LEA walk across back edge: ${JSON.stringify(catRes)}`);
+  } finally {
+    rmSync(catDir, { recursive: true, force: true });
+  }
+
+  // Positive control: a bounded forward LEA walk (`lea rdi, [rdi + 1]`, `dec rsi; jnz loop`) still verifies.
+  const forwardOk = [
+    0x31, 0xc0,             // xor eax, eax
+    0x48, 0x85, 0xf6,       // test rsi, rsi
+    0x74, 0x0f,             // jz +15 (done)
+    0x0f, 0xb6, 0x17,       // movzx edx, byte [rdi]
+    0x48, 0x01, 0xd0,       // add rax, rdx
+    0x48, 0x8d, 0x7f, 0x01, // lea rdi, [rdi + 1]
+    0x48, 0xff, 0xce,       // dec rsi
+    0x75, 0xf1,             // jnz -15 (loop)
+    0xc3,                   // ret
+  ];
+  const resPos = verifyLeaf(forwardOk);
+  assert.equal(resPos.ok, true, `bounded forward LEA walk must still verify: ${JSON.stringify(resPos)}`);
+});

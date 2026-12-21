@@ -18,6 +18,14 @@ import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
+  clampAlign,
+  effectiveMemAlign,
+  gcdAlign,
+  isValidRequiredAlign,
+  MAX_ALIGN,
+  stackAccessAlign,
+} from "./align.ts";
+import {
   evalWalkInterval,
   findRegionState,
   frameAccessRange,
@@ -26,7 +34,9 @@ import {
   isLength,
   isPtr,
   MAX_TRACKED,
+  ptrAbsAlign,
   ptrBases,
+  ptrOffAlign,
   regionLength,
   regionWritable,
   regIndex,
@@ -43,7 +53,10 @@ import {
   type CertifiedJumpTable,
   type JumpTableContext,
 } from "./jump-tables.ts";
-import { isReturnInsn, solveFlow } from "./transfer.ts";
+import { applyInsn, isReturnInsn, solveFlow, type StepInsnFn } from "./transfer.ts";
+import { liftAndCheckArm64 } from "./lift-arm64.ts";
+import { liftAndCheckX64 } from "./lift-x64.ts";
+import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "./transfer-ir.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
@@ -211,13 +224,13 @@ function walkBounds(
 function rodataSegment(
   contract: RoutineContract | null,
   byteLength: number,
-): { base: number; end: number; bytes: number } | null {
+): { base: number; end: number; bytes: number; align: number } | null {
   if (contract === null || contract.rodata === null || contract.rodata.bytes <= 0) {
     return null;
   }
   const align = contract.rodata.align;
   const base = Math.ceil(byteLength / align) * align;
-  return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes };
+  return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes, align: align };
 }
 
 /** A stack operand written the way the source writes it, `[rsp-8]` or `[sp+8]`. */
@@ -312,11 +325,118 @@ function frameAccessProblem(
   return null;
 }
 
+/** Validates that every memory access carries valid `requiredAlign` metadata (fail-closed). */
+function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
+  for (const access of insn.memAccess) {
+    if (!isValidRequiredAlign(access.requiredAlign)) {
+      return `decoded memory access at offset ${String(insn.offset)} is missing valid requiredAlign metadata`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks architectural alignment requirements (`requiredAlign > 1`) across stack, RIP-relative
+ * `rodata`, and pointer memory accesses. Never waived by `mem-bounds` exceptions.
+ */
+function checkAccessAlignment(
+  insn: DecodedInsn,
+  state: FlowState,
+  profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number; align: number } | null,
+  arch: ArchDescriptor,
+): string | null {
+  for (const access of insn.memAccess) {
+    const req = access.requiredAlign ?? 1;
+    if (req <= 1) {
+      continue;
+    }
+    if (access.ripRelative) {
+      if (rodata === null) {
+        return `aligned ${String(req)}-byte RIP-relative access requires a pinned constant segment`;
+      }
+      const target = insn.offset + insn.length + access.disp;
+      const eff = gcdAlign(clampAlign(rodata.align), target - rodata.base);
+      if (eff < req) {
+        return (
+          `RIP-relative access at offset ${String(target - rodata.base)} into rodata (align ${String(rodata.align)}) ` +
+          `proves ${String(eff)}-byte alignment, below required ${String(req)} bytes`
+        );
+      }
+      continue;
+    }
+    if (access.base === null) {
+      return `aligned ${String(req)}-byte absolute access has no proven alignment`;
+    }
+    if (access.base === profile.stackReg) {
+      const residue = state.frame.entryStackResidue ?? "mod16_8";
+      let eff = stackAccessAlign(residue, state.frame.rspOffset, access.disp);
+      if (access.index !== null) {
+        const idxReg = archGprIndex(arch, access.index);
+        const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+        const idxAlign = isInt(idxVal) ? idxVal.align : 1;
+        eff = gcdAlign(eff, idxAlign * access.scale);
+      }
+      if (eff < req) {
+        return (
+          `stack access ${stackOperand(profile.stackReg, access.disp)} under entry residue ${residue} ` +
+          `and rspOffset ${String(state.frame.rspOffset)} proves ${String(eff)}-byte alignment, ` +
+          `below required ${String(req)} bytes`
+        );
+      }
+      continue;
+    }
+    const baseIdx = archGprIndex(arch, access.base);
+    const baseValue = baseIdx >= 0 ? (state.regs[baseIdx] as RegVal) : ({ tag: "top" } as RegVal);
+    if (!isPtr(baseValue) || baseValue.nullable) {
+      return `aligned ${String(req)}-byte access through ${access.base} has no proven pointer alignment`;
+    }
+    const candidateBases = ptrBases(baseValue);
+    let baseAlignMin = MAX_ALIGN;
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const declared = findRegionState(state, candidateBase);
+      const rAlign = declared !== null ? clampAlign(declared.baseAlign) : 1;
+      if (rAlign < baseAlignMin) {
+        baseAlignMin = rAlign;
+      }
+    }
+    let indexAlign = 0;
+    if (access.index !== null) {
+      const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+      if (zeroIndex) {
+        indexAlign = MAX_ALIGN;
+      } else {
+        const idxReg = archGprIndex(arch, access.index);
+        const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+        indexAlign = isInt(idxVal) ? idxVal.align : 1;
+      }
+    }
+    const eff = effectiveMemAlign(
+      baseAlignMin,
+      ptrOffAlign(baseValue),
+      baseValue.align ?? MAX_ALIGN,
+      ptrAbsAlign(baseValue),
+      indexAlign,
+      access.scale,
+      access.disp,
+    );
+    if (eff < req) {
+      return (
+        `memory access through ${access.base} proves ${String(eff)}-byte alignment ` +
+        `(baseAlign=${String(baseAlignMin)}, offAlign=${String(ptrOffAlign(baseValue))}, absAlign=${String(ptrAbsAlign(baseValue))}), ` +
+        `below required ${String(req)} bytes`
+      );
+    }
+  }
+  return null;
+}
+
 function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
-  rodata: { base: number; end: number; bytes: number } | null,
+  rodata: { base: number; end: number; bytes: number; align: number } | null,
   arch: ArchDescriptor,
 ): string | null {
   for (const access of insn.memAccess) {
@@ -530,6 +650,7 @@ export function structureStates(
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -632,7 +753,7 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -799,8 +920,66 @@ export function verifyStructure(
   waiverWindows: readonly WaiverWindow[] | null = null,
   waivedSites: WaivedSite[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx);
+  const res = verifyStructureCore(
+    insns,
+    byteLength,
+    profile,
+    callCtx,
+    contract,
+    waiverWindows,
+    waivedSites,
+    jumpTableCtx,
+    stepInsn,
+  );
+  if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
+    const archS = archById(profile.target) ?? DEFAULT_ARCH;
+    let irStep: StepInsnFn;
+    if (archS.id === "linux-aarch64") {
+      const l = liftAndCheckArm64(insns);
+      if (l.ok === false) throw new Error(`IR_LIFT_FAIL arm64@${l.offset} ${l.opName}: ${l.mismatches.join("; ")}`);
+      irStep = makeIrStepInsnArm64(l.lifted);
+    } else {
+      const l = liftAndCheckX64(insns);
+      if (l.ok === false) throw new Error(`IR_LIFT_FAIL x64@${l.offset} ${l.opName}: ${l.mismatches.join("; ")}`);
+      irStep = makeIrStepInsnX64(l.lifted);
+    }
+    const irRes = verifyStructureCore(
+      insns,
+      byteLength,
+      profile,
+      callCtx,
+      contract,
+      waiverWindows,
+      null,
+      jumpTableCtx,
+      irStep,
+    );
+    const oldCode = res.ok ? "verified" : res.code;
+    const irCode = irRes.ok ? "verified" : irRes.code;
+    if (res.ok !== irRes.ok || oldCode !== irCode) {
+      throw new Error(
+        `IR_SHADOW_DIFF old=(${String(res.ok)}:${oldCode} ${res.ok ? "" : res.message}) vs ir=(${String(irRes.ok)}:${irCode} ${irRes.ok ? "" : irRes.message})`,
+      );
+    }
+  }
+  return res;
+}
+
+function verifyStructureCore(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
+  /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
+  waivedSites: WaivedSite[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
+  stepInsn: StepInsnFn = applyInsn,
+): StructureResult {
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn);
   if (solved.ok === false) {
     return solved;
   }
@@ -901,6 +1080,10 @@ export function verifyStructure(
       insn.opName !== "lea" &&
       !solved.certifiedLoadOffsets.has(insn.offset)
     ) {
+      const missingMeta = checkRequiredAlignMeta(insn);
+      if (missingMeta !== null) {
+        return violation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
+      }
       const problem = checkAccess(insn, state, profile, rodata, arch);
       if (problem !== null) {
         /* An approved exception waives the violation it covers, at the instruction it was
@@ -923,6 +1106,11 @@ export function verifyStructure(
             exceptionId: window.exceptionId,
           });
         }
+      }
+      // Architectural alignment is non-waivable: checked even when bounds were waived.
+      const alignProblem = checkAccessAlignment(insn, state, profile, rodata, arch);
+      if (alignProblem !== null) {
+        return violation("unaligned-memory-access", insn, "memory alignment", alignProblem);
       }
     }
     if (contract !== null && isReturnInsn(insn)) {
