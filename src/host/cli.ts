@@ -22,6 +22,7 @@ import {
   clampLimits,
   DEFAULT_LIMITS,
   DEFAULT_SYSCALLS,
+  ELF_CEILING_MAX_CODE,
   ELF_CEILING_MAX_INPUT,
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
@@ -252,6 +253,72 @@ type BoundedSeedRead =
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const SEED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+const BOUNDED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+
+type BoundedBytesRead =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; kind: "unreadable" | "non-regular" }
+  | { ok: false; kind: "too-large"; size: number };
+
+function clampWhole(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  const whole: number = Math.trunc(value);
+  if (whole < min) return min;
+  if (whole > max) return max;
+  return whole;
+}
+
+/**
+ * Opens a file non-blocking, verifies it is a regular file, checks `fstat` size before
+ * allocating, and reads at most `maxBytes + 1` bytes.
+ */
+function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRead {
+  let fd = -1;
+  try {
+    fd = openSync(path, BOUNDED_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "non-regular" };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit: number = maxBytes + 1;
+    const chunkCap: number = limit < 65536 ? limit : 65536;
+    const chunk = Buffer.alloc(chunkCap);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining: number = limit - total;
+      const want: number = remaining < chunkCap ? remaining : chunkCap;
+      const n: number = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      const copy = new Uint8Array(n);
+      for (let i = 0; i < n; i++) copy[i] = chunk[i] as number;
+      chunks.push(copy);
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, kind: "too-large", size: total };
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const part = chunks[i] as Uint8Array;
+      out.set(part, at);
+      at += part.length;
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * Opens a seed file without following symlinks or blocking on special files, refuses any
@@ -614,6 +681,9 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     breakOffsets: [],
     watchpoints: [],
   };
+  let elfPath: string | null = null;
+  let stdinPath: string | null = null;
+  let stdinHexGiven: boolean = false;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
@@ -628,19 +698,18 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     const value: string | undefined = args[i + 1];
     if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
     if (flag === "--elf") {
-      const bytes: Uint8Array | null = readBytes(value);
-      if (bytes === null) return { options: null, error: "elf-unreadable", detail: value };
-      options.elf = bytes;
+      elfPath = value;
     } else if (flag === "--argv") {
       options.argv.push(value);
     } else if (flag === "--stdin") {
-      const bytes: Uint8Array | null = readBytes(value);
-      if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };
-      options.stdin = bytes;
+      stdinPath = value;
+      stdinHexGiven = false;
     } else if (flag === "--stdin-hex") {
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: "--stdin-hex is not hex" };
       options.stdin = bytes;
+      stdinPath = null;
+      stdinHexGiven = true;
     } else if (flag === "--fixture-dir") {
       options.fixtureDir = value;
     } else if (flag === "--output-dir") {
@@ -672,7 +741,44 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     i++;
   }
-  if (options.elf === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
+  if (elfPath === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
+  const effectiveMaxCode: number = clampWhole(options.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      return {
+        options: null,
+        error: "elf-too-large",
+        detail: elfPath + " is " + String(elfRead.size) + " bytes, above --max-code " + String(effectiveMaxCode),
+      };
+    }
+    return { options: null, error: "elf-unreadable", detail: elfPath };
+  }
+  options.elf = elfRead.bytes;
+  if (stdinPath !== null) {
+    const effectiveMaxInput: number = clampWhole(options.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    const stdinRead = readRegularBytesBounded(stdinPath, effectiveMaxInput);
+    if (stdinRead.ok === false) {
+      if (stdinRead.kind === "too-large") {
+        return {
+          options: null,
+          error: "input-too-large",
+          detail: stdinPath + " is " + String(stdinRead.size) + " bytes, above --max-input " + String(effectiveMaxInput),
+        };
+      }
+      return { options: null, error: "stdin-unreadable", detail: stdinPath };
+    }
+    options.stdin = stdinRead.bytes;
+  } else if (stdinHexGiven) {
+    const effectiveMaxInput: number = clampWhole(options.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    if (options.stdin.length > effectiveMaxInput) {
+      return {
+        options: null,
+        error: "input-too-large",
+        detail: "--stdin-hex is " + String(options.stdin.length) + " bytes, above --max-input " + String(effectiveMaxInput),
+      };
+    }
+  }
   return { options, error: "", detail: "" };
 }
 
@@ -680,7 +786,8 @@ function runElfCommand(args: readonly string[]): number {
   const parsed: ElfOptionsReply = parseElfArgs(args);
   if (parsed.options === null) {
     process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: ELF_USAGE }) + "\n");
-    return EXIT_USAGE;
+    const image: boolean = parsed.error === "elf-too-large" || parsed.error === "input-too-large";
+    return image ? EXIT_FAIL : EXIT_USAGE;
   }
   const options: ElfOptions = parsed.options;
   const reply = runElf({
@@ -1083,7 +1190,7 @@ function fuzzCommand(args: readonly string[]): number {
   }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {
-    if (parsed.status === EXIT_USAGE) {
+    if (parsed.status === EXIT_USAGE || parsed.error === "elf-too-large") {
       process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: FUZZ_USAGE }) + "\n");
       return parsed.status;
     }
@@ -1189,7 +1296,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     fuzzArgv: false,
     fuzzFile: null,
   };
-  let elf: Uint8Array | null = null;
+  let elfPath: string | null = null;
   let seedPath: string | null = null;
 
   for (let i = 1; i < args.length; i++) {
@@ -1212,11 +1319,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       return fuzzUsage(flag + " needs a value");
     }
     if (flag === "--elf") {
-      const bytes: Uint8Array | null = readBytes(value);
-      if (bytes === null) {
-        return fuzzUnreadable("elf-unreadable", value);
-      }
-      elf = bytes;
+      elfPath = value;
       options.elfPath = value;
     } else if (flag === "--source") {
       if (readText(value) === null) {
@@ -1294,10 +1397,24 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     i++;
   }
 
-  if (elf === null) {
+  if (elfPath === null) {
     return fuzzUsage("--elf FILE is required");
   }
-  options.elf = elf;
+  const effectiveMaxCode: number = clampWhole(options.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      return {
+        options: null,
+        error: "elf-too-large",
+        detail: elfPath + " is " + String(elfRead.size) + " bytes, above --max-code " + String(effectiveMaxCode),
+        line: 0,
+        status: EXIT_FAIL,
+      };
+    }
+    return fuzzUnreadable("elf-unreadable", elfPath);
+  }
+  options.elf = elfRead.bytes;
   options.limits = clampLimits(options.limits);
   /* The generator must not build an input the helper would refuse. */
   if (options.maxInput > ELF_CEILING_MAX_INPUT) {
