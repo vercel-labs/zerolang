@@ -15,26 +15,39 @@ import {
 } from "./reduction-check.ts";
 
 const STD_WIDTHS = [8, 32, 64] as const;
+const MAX_LIA_OUTPUT_CHARS = 2_000_000;
+const MAX_LIA_NODES = 200_000;
 
 function isStdWidth(w: number): boolean {
   return w === 8 || w === 32 || w === 64;
 }
 
+function parseBvWidthRange(sortKey: string, start: number, end: number): number | null {
+  const len = end - start;
+  // Minimum "(_ BitVec 1)" is 12 chars.
+  if (len < 12 || len > 14) return null;
+  if (!sortKey.startsWith("(_ BitVec ", start) || sortKey.charCodeAt(end - 1) !== 0x29) return null;
+  let w = 0;
+  let digits = 0;
+  for (let i = start + 10; i < end - 1; i++) {
+    const ch = sortKey.charCodeAt(i);
+    if (ch < 0x30 || ch > 0x39) return null;
+    w = w * 10 + (ch - 0x30);
+    digits += 1;
+  }
+  return digits > 0 && w >= 1 && w <= 64 ? w : null;
+}
+
 function parseBvWidthKey(sortKey: string): number | null {
-  if (!sortKey.startsWith("(_ BitVec ") || !sortKey.endsWith(")")) return null;
-  const raw = sortKey.slice(10, -1);
-  if (raw.length === 0 || !/^[0-9]+$/.test(raw)) return null;
-  const w = Number(raw);
-  return Number.isInteger(w) && w >= 1 && w <= 64 ? w : null;
+  return parseBvWidthRange(sortKey, 0, sortKey.length);
 }
 
 function parseArrayBvSort(sortKey: string): { idxW: number; elemW: number } | null {
   if (!sortKey.startsWith("(Array ") || !sortKey.endsWith(")")) return null;
-  const inner = sortKey.slice(7, -1);
-  const split = inner.indexOf(") (");
+  const split = sortKey.indexOf(") (", 7);
   if (split < 0) return null;
-  const idxW = parseBvWidthKey(inner.slice(0, split + 1));
-  const elemW = parseBvWidthKey(inner.slice(split + 2));
+  const idxW = parseBvWidthRange(sortKey, 7, split + 1);
+  const elemW = parseBvWidthRange(sortKey, split + 2, sortKey.length - 1);
   if (idxW === null || elemW === null) return null;
   return { idxW, elemW };
 }
@@ -95,11 +108,11 @@ type BvLitBits = {
 /** Parses `#x...` or `#b...` into exact width + MSB-first binary string. */
 export function parseBvLiteralBits(tok: string): BvLitBits | null {
   if (tok.startsWith("#x")) {
-    const hex = tok.slice(2);
-    if (hex.length === 0 || hex.length > 16) return null;
+    const hexLen = tok.length - 2;
+    if (hexLen <= 0 || hexLen > 16) return null;
     let bits = "";
-    for (let i = 0; i < hex.length; i++) {
-      const ch = hex.charCodeAt(i);
+    for (let i = 2; i < tok.length; i++) {
+      const ch = tok.charCodeAt(i);
       let nibble = -1;
       if (ch >= 0x30 && ch <= 0x39) nibble = ch - 0x30;
       else if (ch >= 0x61 && ch <= 0x66) nibble = 10 + (ch - 0x61);
@@ -111,16 +124,16 @@ export function parseBvLiteralBits(tok: string): BvLitBits | null {
         ((nibble >> 1) & 1 ? "1" : "0") +
         (nibble & 1 ? "1" : "0");
     }
-    return { width: hex.length * 4, bits };
+    return { width: hexLen * 4, bits };
   }
   if (tok.startsWith("#b")) {
-    const b = tok.slice(2);
-    if (b.length === 0 || b.length > 64) return null;
-    for (let i = 0; i < b.length; i++) {
-      const c = b.charCodeAt(i);
+    const binLen = tok.length - 2;
+    if (binLen <= 0 || binLen > 64) return null;
+    for (let i = 2; i < tok.length; i++) {
+      const c = tok.charCodeAt(i);
       if (c !== 0x30 && c !== 0x31) return null;
     }
-    return { width: b.length, bits: b };
+    return { width: binLen, bits: tok.slice(2) };
   }
   return null;
 }
@@ -227,6 +240,15 @@ function flattenByteConcat(
   return null;
 }
 
+function exprHasAnyBoundSymbol(node: SExpr, bound: Set<string>): boolean {
+  if (bound.size === 0) return false;
+  if (node.kind === "atom") return bound.has(node.text);
+  for (let i = 0; i < node.items.length; i++) {
+    if (exprHasAnyBoundSymbol(node.items[i] as SExpr, bound)) return true;
+  }
+  return false;
+}
+
 function rewriteExprConcatAndFold(
   node: SExpr,
   concatBytesByVar: Map<string, SExpr[]>,
@@ -290,7 +312,10 @@ function rewriteExprConcatAndFold(
       if (lo % 8 === 0 && hi === lo + 7) {
         const idx = lo / 8;
         if (idx >= 0 && idx < bytes.length) {
-          return rewriteExprConcatAndFold(bytes[idx] as SExpr, concatBytesByVar, bound);
+          const byteExpr = bytes[idx] as SExpr;
+          if (!exprHasAnyBoundSymbol(byteExpr, bound)) {
+            return rewriteExprConcatAndFold(byteExpr, concatBytesByVar, bound);
+          }
         }
       }
     }
@@ -541,6 +566,7 @@ const RESERVED_HELPERS = new Set<string>([
   "M64",
   "uadd64",
   "usub64",
+  "bvor1",
 ]);
 
 function mapBvSortKey(sortKey: string): string | null {
@@ -563,6 +589,7 @@ type DeclSig = { paramSorts: string[]; retSort: string };
  * Returns `null` if any unsupported operator, sort, quantifier, or symbol collision appears.
  */
 export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
+  if (bvSmt2.length > MAX_LIA_OUTPUT_CHARS) return null;
   const parsed = parseSmtScript(bvSmt2);
   if (!parsed.ok) return null;
 
@@ -570,6 +597,9 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
   const usedWidths = new Set<number>();
   const usedUadd = new Set<number>();
   const usedUsub = new Set<number>();
+  let usedBvor1 = false;
+  let visitedNodes = 0;
+  let totalOutputChars = 0;
   const declLines: string[] = [];
   const assertLines: string[] = [];
   const rangeAssertSet = new Set<string>();
@@ -579,7 +609,14 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
     usedWidths.add(w);
   }
 
+  function chargeOutput(textLen: number): boolean {
+    totalOutputChars += textLen;
+    return totalOutputChars <= MAX_LIA_OUTPUT_CHARS;
+  }
+
   function translateExpr(node: SExpr, locals: Map<string, string>): { sort: string; text: string } | null {
+    visitedNodes += 1;
+    if (visitedNodes > MAX_LIA_NODES) return null;
     if (node.kind === "atom") {
       const t = node.text;
       if (t === "true" || t === "false") return { sort: "Bool", text: t };
@@ -747,13 +784,15 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       if (l2 !== null && isStdWidth(l2.width) && parseSmallUnsignedBits(l2.bits, 1) === 1) {
         const a = translateExpr(n1, locals);
         if (a !== null && a.sort === `(_ BitVec ${String(l2.width)})`) {
-          return { sort: a.sort, text: `(ite (= (mod ${a.text} 2) 0) (+ ${a.text} 1) ${a.text})` };
+          usedBvor1 = true;
+          return { sort: a.sort, text: `(bvor1 ${a.text})` };
         }
       }
       if (l1 !== null && isStdWidth(l1.width) && parseSmallUnsignedBits(l1.bits, 1) === 1) {
         const a = translateExpr(n2, locals);
         if (a !== null && a.sort === `(_ BitVec ${String(l1.width)})`) {
-          return { sort: a.sort, text: `(ite (= (mod ${a.text} 2) 0) (+ ${a.text} 1) ${a.text})` };
+          usedBvor1 = true;
+          return { sort: a.sort, text: `(bvor1 ${a.text})` };
         }
       }
       return null;
@@ -810,7 +849,7 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       const parsedArr = parseArrayBvSort(arr.sort);
       if (parsedArr === null || idx.sort !== `(_ BitVec ${String(parsedArr.idxW)})`) return null;
       const text = `(select ${arr.text} ${idx.text})`;
-      if (isStdWidth(parsedArr.elemW)) {
+      if (locals.size === 0 && isStdWidth(parsedArr.elemW)) {
         needWidth(parsedArr.elemW);
         ufBounds.set(text, parsedArr.elemW);
       }
@@ -842,7 +881,7 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       }
       const text = `(${op} ${args.join(" ")})`;
       const rw = parseBvWidthKey(sig.retSort);
-      if (rw !== null && isStdWidth(rw)) {
+      if (locals.size === 0 && rw !== null && isStdWidth(rw)) {
         needWidth(rw);
         ufBounds.set(text, rw);
       }
@@ -908,7 +947,9 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       if (f.items.length !== 2) return null;
       const tr = translateExpr(f.items[1] as SExpr, emptyLocals);
       if (tr === null || tr.sort !== "Bool") return null;
-      assertLines.push(`(assert ${tr.text})`);
+      const line = `(assert ${tr.text})`;
+      if (!chargeOutput(line.length + 1)) return null;
+      assertLines.push(line);
       continue;
     }
     if (cmd === "check-sat") {
@@ -934,14 +975,22 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       out.push(`(define-fun usub${String(w)} ((a Int) (b Int)) Int (ite (>= a b) (- a b) (+ (- a b) M${String(w)})))`);
     }
   }
+  if (usedBvor1) {
+    out.push("(define-fun bvor1 ((a Int)) Int (ite (= (mod a 2) 0) (+ a 1) a))");
+  }
   for (let i = 0; i < declLines.length; i++) out.push(declLines[i] as string);
   for (let i = 0; i < assertLines.length; i++) out.push(assertLines[i] as string);
   for (const [term, w] of ufBounds) {
-    rangeAssertSet.add(`(assert (and (<= 0 ${term}) (< ${term} M${String(w)})))`);
+    const ra = `(assert (and (<= 0 ${term}) (< ${term} M${String(w)})))`;
+    if (!rangeAssertSet.has(ra)) {
+      if (!chargeOutput(ra.length + 1)) return null;
+      rangeAssertSet.add(ra);
+    }
   }
   for (const ra of rangeAssertSet) out.push(ra);
   out.push("(check-sat)");
-  return out.join("\n");
+  const joined = out.join("\n");
+  return joined.length <= MAX_LIA_OUTPUT_CHARS ? joined : null;
 }
 
 /**
@@ -954,14 +1003,20 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
  * Returns `null` (fail closed) if any step declines or either standalone checker rejects.
  */
 export function tryCheckedLowerQfBvToQfAuflia(bvSmt2: string): string | null {
-  const simp = simplifyBvConcatExtracts(bvSmt2);
-  if (simp !== bvSmt2) {
-    const simpCheck = checkConcatExtractSimplification(bvSmt2, simp);
-    if (!simpCheck.ok) return null;
+  try {
+    if (bvSmt2.length > MAX_LIA_OUTPUT_CHARS) return null;
+    const simp = simplifyBvConcatExtracts(bvSmt2);
+    if (simp.length > MAX_LIA_OUTPUT_CHARS) return null;
+    if (simp !== bvSmt2) {
+      const simpCheck = checkConcatExtractSimplification(bvSmt2, simp);
+      if (!simpCheck.ok) return null;
+    }
+    const lia = tryLowerQfBvToQfAuflia(simp);
+    if (lia === null) return null;
+    const trCheck = checkBvToAufliaTranslation(simp, lia);
+    if (!trCheck.ok) return null;
+    return lia;
+  } catch {
+    return null;
   }
-  const lia = tryLowerQfBvToQfAuflia(simp);
-  if (lia === null) return null;
-  const trCheck = checkBvToAufliaTranslation(simp, lia);
-  if (!trCheck.ok) return null;
-  return lia;
 }

@@ -3464,7 +3464,10 @@ const RESERVED_LIA_HELPERS = new Set<string>([
   "M64",
   "uadd64",
   "usub64",
+  "bvor1",
 ]);
+
+const MAX_TRANSLATION_CHECK_CHARS = 2_000_000;
 
 function isSupportedLiaBvWidth(w: number): boolean {
   return w === 8 || w === 32 || w === 64;
@@ -3510,11 +3513,11 @@ function chkBitsToDec(bits: string): string | null {
 
 function chkParseBvLit(tok: string): { width: number; bits: string } | null {
   if (tok.startsWith("#x")) {
-    const hex = tok.slice(2);
-    if (hex.length === 0 || hex.length > 16) return null;
+    const hexLen = tok.length - 2;
+    if (hexLen <= 0 || hexLen > 16) return null;
     let bits = "";
-    for (let i = 0; i < hex.length; i++) {
-      const ch = hex.charCodeAt(i);
+    for (let i = 2; i < tok.length; i++) {
+      const ch = tok.charCodeAt(i);
       let nibble = -1;
       if (ch >= 0x30 && ch <= 0x39) nibble = ch - 0x30;
       else if (ch >= 0x61 && ch <= 0x66) nibble = 10 + (ch - 0x61);
@@ -3526,16 +3529,16 @@ function chkParseBvLit(tok: string): { width: number; bits: string } | null {
         ((nibble >> 1) & 1 ? "1" : "0") +
         (nibble & 1 ? "1" : "0");
     }
-    return { width: hex.length * 4, bits };
+    return { width: hexLen * 4, bits };
   }
   if (tok.startsWith("#b")) {
-    const b = tok.slice(2);
-    if (b.length === 0 || b.length > 64) return null;
-    for (let i = 0; i < b.length; i++) {
-      const c = b.charCodeAt(i);
+    const binLen = tok.length - 2;
+    if (binLen <= 0 || binLen > 64) return null;
+    for (let i = 2; i < tok.length; i++) {
+      const c = tok.charCodeAt(i);
       if (c !== 0x30 && c !== 0x31) return null;
     }
-    return { width: b.length, bits: b };
+    return { width: binLen, bits: tok.slice(2) };
   }
   return null;
 }
@@ -3596,6 +3599,15 @@ function chkFlattenByteConcat(node: SExpr, sortEnv: Map<string, SortSig>, emptyL
   return s === "(_ BitVec 8)" ? [node] : null;
 }
 
+function chkHasAnyBoundSymbol(node: SExpr, bound: Set<string>): boolean {
+  if (bound.size === 0) return false;
+  if (node.kind === "atom") return bound.has(node.text);
+  for (let i = 0; i < node.items.length; i++) {
+    if (chkHasAnyBoundSymbol(node.items[i] as SExpr, bound)) return true;
+  }
+  return false;
+}
+
 function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: Set<string>): SExpr {
   if (node.kind === "atom") return node;
   const items = node.items;
@@ -3641,7 +3653,12 @@ function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: S
       const lo = Number(head.items[3].text);
       if (lo % 8 === 0 && hi === lo + 7) {
         const idx = lo / 8;
-        if (idx >= 0 && idx < bytes.length) return chkNormalizeExpr(bytes[idx] as SExpr, concatMap, bound);
+        if (idx >= 0 && idx < bytes.length) {
+          const byteExpr = bytes[idx] as SExpr;
+          if (!chkHasAnyBoundSymbol(byteExpr, bound)) {
+            return chkNormalizeExpr(byteExpr, concatMap, bound);
+          }
+        }
       }
     }
   }
@@ -3834,6 +3851,23 @@ function checkAllowedLiaHelper(form: SExpr, definedHelpers: Set<string>): { ok: 
     return { ok: false, message: `unexpected define-fun '${name}' in QF_AUFLIA target` };
   }
 
+  if (name === "bvor1") {
+    if (paramsExpr.items.length !== 1) return { ok: false, message: "helper 'bvor1' must take 1 Int parameter" };
+    const p0 = paramsExpr.items[0] as SExpr;
+    if (!isList(p0) || p0.items.length !== 2 || p0.items[0]?.kind !== "atom" || !isAtom(p0.items[1] as SExpr, "Int")) {
+      return { ok: false, message: "helper 'bvor1' parameter must have sort Int" };
+    }
+    const a = p0.items[0].text;
+    const bodyKey = sexprKey(bodyExpr);
+    if (
+      bodyKey === `(ite (= (mod ${a} 2) 0) (+ ${a} 1) ${a})` ||
+      bodyKey === `(+ ${a} (- 1 (mod ${a} 2)))`
+    ) {
+      return { ok: true, name };
+    }
+    return { ok: false, message: "invalid bvor1 helper body" };
+  }
+
   for (const w of [8, 32, 64]) {
     const mName = LIA_MOD_NAME[w] as string;
     const mDec = LIA_MOD_DEC[w] as string;
@@ -3892,7 +3926,7 @@ function translateBvExprToLiaForCheck(
 ): BvTranslateTermResult {
   const recordTerm = (bvSort: string, liaExpr: SExpr): BvTranslateTermResult => {
     const w = parseBvWidth(bvSort);
-    if (w !== null && isSupportedLiaBvWidth(w)) {
+    if (localSorts.size === 0 && w !== null && isSupportedLiaBvWidth(w)) {
       const k = sexprKey(liaExpr);
       const prev = validBvTermsByLiaKey.get(k);
       if (prev === undefined || w < prev) validBvTermsByLiaKey.set(k, w);
@@ -4093,17 +4127,15 @@ function translateBvExprToLiaForCheck(
           ? { node: n2, w: l1.width }
           : null;
     if (pick !== null) {
+      if (!definedHelpers.has("bvor1")) {
+        return { ok: false, code: "translation-missing-helper", message: "missing helper 'bvor1'" };
+      }
       const a = translateBvExprToLiaForCheck(pick.node, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
       if (!a.ok) return a;
       if (a.bvSort !== `(_ BitVec ${String(pick.w)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvor sort mismatch" };
       return recordTerm(a.bvSort, {
         kind: "list",
-        items: [
-          { kind: "atom", text: "ite" },
-          { kind: "list", items: [{ kind: "atom", text: "=" }, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: "2" }] }, { kind: "atom", text: "0" }] },
-          { kind: "list", items: [{ kind: "atom", text: "+" }, a.liaExpr, { kind: "atom", text: "1" }] },
-          a.liaExpr,
-        ],
+        items: [{ kind: "atom", text: "bvor1" }, a.liaExpr],
       });
     }
     return { ok: false, code: "translation-unsupported-op", message: "bvor only supported for constant 1" };
@@ -4273,6 +4305,9 @@ function isValidBvRangeAssertion(
  * Verifies `M |= bvSmt2 ==> M' |= liaSmt2`, so `unsat(liaSmt2)` implies `unsat(bvSmt2)`.
  */
 export function checkBvToAufliaTranslation(bvSmt2: string, liaSmt2: string): TheoryTranslationCheckResult {
+  if (bvSmt2.length > MAX_TRANSLATION_CHECK_CHARS || liaSmt2.length > MAX_TRANSLATION_CHECK_CHARS) {
+    return { ok: false, code: "translation-size-limit", message: "translation input exceeds size budget" };
+  }
   const bvParsed = parseSmtScript(bvSmt2);
   if (!bvParsed.ok) return { ok: false, code: "translation-parse-error", message: bvParsed.message };
   const liaParsed = parseSmtScript(liaSmt2);

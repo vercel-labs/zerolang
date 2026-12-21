@@ -200,4 +200,101 @@ test("live Z3 integration: Gate 0-checked LIA fast path discharges unsat proof V
   assert.equal(sinkRef[0]?.status, "sat");
   assert.equal(sinkRef[1]?.role, "original");
   assert.equal(sinkRef[1]?.status, "sat");
+
+  // 3. PR #694 review regression (PRRT_kwDOSejWrM7HLzNe):
+  // Substituting a concat byte beneath a `let` that shadows that byte's free symbol MUST NOT
+  // capture the shadowed symbol or turn a SAT proof VC into a false PROVED.
+  const letCaptureVc = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const x (_ BitVec 8))",
+    "(declare-const t0 (_ BitVec 16))",
+    "(assert (= t0 (concat x #x00)))",
+    "(assert (let ((x #xff)) (= ((_ extract 15 8) t0) #x00)))",
+    "(check-sat)",
+  ].join("\n");
+  const simpCapture = simplifyBvConcatExtracts(letCaptureVc);
+  assert.ok(simpCapture.includes("((_ extract 15 8) t0)"), "must not capture-substitute concat byte under shadowing let");
+  assert.equal(checkConcatExtractSimplification(letCaptureVc, simpCapture).ok, true);
+  // A forged rewrite that performed the capturing substitution MUST fail the independent checker.
+  const forgedCapture = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const x (_ BitVec 8))",
+    "(assert (let ((x #xff)) (= x #x00)))",
+    "(check-sat)",
+  ].join("\n");
+  assert.equal(checkConcatExtractSimplification(letCaptureVc, forgedCapture).ok, false);
+  const resCapture = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_let_capture", kind: "proof", smt2: letCaptureVc, sha256: sha256Smt(letCaptureVc) }],
+    timeoutMs: 5_000,
+    evidenceSink: [],
+  });
+  assert.equal(resCapture.ok, false);
+  assert.equal(resCapture.verdict, "REFUTED");
+
+  // 4. PR #694 review regression (PRRT_kwDOSejWrM7HLzNm):
+  // Range bounds for `(select m x)` inside a `let` that shadows global `m` with a narrower array
+  // MUST NOT leak to top level and constrain the wider global `(select m x)` to falsely prove SAT.
+  const letRangeLeakVc = [
+    "(set-logic QF_ABV)",
+    "(set-option :produce-models false)",
+    "(declare-const x (_ BitVec 64))",
+    "(declare-const mem (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 64)))",
+    "(assert (let ((m mem)) (= (select m x) #x00)))",
+    "(assert (bvugt (select m x) #x00000000000000ff))",
+    "(check-sat)",
+  ].join("\n");
+  const loweredLeak = tryLowerQfBvToQfAuflia(letRangeLeakVc);
+  assert.ok(loweredLeak !== null);
+  assert.ok(!loweredLeak.includes("(< (select m x) M8)"), "must not hoist let-local 8-bit bound onto 64-bit global (select m x)");
+  assert.equal(checkBvToAufliaTranslation(letRangeLeakVc, loweredLeak).ok, true);
+  // A forged LIA script that hoists the 8-bit bound onto global `(select m x)` MUST fail the checker.
+  const forgedLeak = loweredLeak.replace(
+    "(check-sat)",
+    "(assert (and (<= 0 (select m x)) (< (select m x) 256)))\n(check-sat)",
+  );
+  assert.equal(checkBvToAufliaTranslation(letRangeLeakVc, forgedLeak).ok, false);
+  const resLeak = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_let_range_leak", kind: "proof", smt2: letRangeLeakVc, sha256: sha256Smt(letRangeLeakVc) }],
+    timeoutMs: 5_000,
+    evidenceSink: [],
+  });
+  assert.equal(resLeak.ok, false);
+  assert.equal(resLeak.verdict, "REFUTED");
+
+  // 5. PR #694 Security Review regression: deep nested `(bvor ... #x...1)` MUST stay linear via
+  // `(define-fun bvor1 ...)` (never 3^N exponential blowup) and discharge cleanly under live Z3.
+  let deepExpr = "x";
+  for (let d = 0; d < 40; d++) {
+    deepExpr = `(bvor ${deepExpr} #x0000000000000001)`;
+  }
+  const deepBvorVc = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const x (_ BitVec 64))",
+    `(assert (not (= (bvand ${deepExpr} #x0000000000000001) #x0000000000000001)))`,
+    "(check-sat)",
+  ].join("\n");
+  const deepLia = tryLowerQfBvToQfAuflia(deepBvorVc);
+  assert.ok(deepLia !== null, "depth-40 nested bvor-by-1 must lower cleanly");
+  assert.ok(deepLia.length < 4_000, `depth-40 lowered LIA must stay linear, got ${String(deepLia.length)} chars`);
+  assert.ok(deepLia.includes("(define-fun bvor1 "), "must share subterms via bvor1 helper");
+  assert.equal(checkBvToAufliaTranslation(deepBvorVc, deepLia).ok, true);
+  const sinkDeep: SolvedQueryRecord[] = [];
+  const resDeep = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_deep_bvor1", kind: "proof", smt2: deepBvorVc, sha256: sha256Smt(deepBvorVc) }],
+    timeoutMs: 5_000,
+    evidenceSink: sinkDeep,
+  });
+  assert.equal(resDeep.ok, true);
+  assert.equal(resDeep.verdict, "PROVED");
+  assert.equal(sinkDeep[0]?.role, "lia_fastpath");
 });
