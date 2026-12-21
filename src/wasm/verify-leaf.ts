@@ -1477,6 +1477,31 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
   return makeTop();
 }
 
+/**
+ * Narrow `i64.add`. Same cases as `evalI32Add`, except an exact sum that does not
+ * fit in 32 bits is `top`: `i64.add(0xffffffff, 1)` is 2^32, not 0.
+ */
+function evalIndexAdd(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    const sum = a.lo + b.lo;
+    if (sum > U32_MAX) return makeTop();
+    return makeConst(sum);
+  }
+  return evalI32Add(a, b, maxInputBytes);
+}
+
+/**
+ * Narrow `i64.sub`. An exact difference that underflows 32 bits is `top`:
+ * `i64.sub(0, 1)` is 2^64-1, not `0xffffffff`.
+ */
+function evalIndexSub(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
+    if (a.lo < b.lo) return makeTop();
+    return makeConst(a.lo - b.lo);
+  }
+  return evalI32Sub(a, b);
+}
+
 function evalI32Sub(a: AbsVal, b: AbsVal): AbsVal {
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo - b.lo) >>> 0);
@@ -3809,8 +3834,8 @@ const MAX_LOOP_BACK_EDGES = 256;
         const lhs64 = popExpect(VAL_I64, insn);
         if (failure !== null) break;
         let out64: AbsVal = makeTop();
-        if (memory64 && op === 0x7c) out64 = evalI32Add(lhs64, rhs64, profile.maxInputBytes);
-        else if (memory64 && op === 0x7d) out64 = evalI32Sub(lhs64, rhs64);
+        if (memory64 && op === 0x7c) out64 = evalIndexAdd(lhs64, rhs64, profile.maxInputBytes);
+        else if (memory64 && op === 0x7d) out64 = evalIndexSub(lhs64, rhs64);
         push(VAL_I64, out64, insn);
       } else if (op >= 0x8b && op <= 0x91) {
         popExpect(VAL_F32, insn);
@@ -3838,7 +3863,12 @@ const MAX_LOOP_BACK_EDGES = 256;
       } else if (op === 0xac || op === 0xad) {
         const extended = popExpect(VAL_I32, insn);
         if (failure === null) {
-          if (memory64 && op === 0xac && (extended.kind === "int" || extended.kind === "len" || extended.kind === "ptr")) {
+          // 0xad is i64.extend_i32_u: the i64 equals the u32 magnitude.
+          // 0xac is i64.extend_i32_s: a value with bit 31 set becomes 2^64-range, so the
+          // narrow copy is sound only when every value in the range is non-negative.
+          const narrowKind = extended.kind === "int" || extended.kind === "len" || extended.kind === "ptr";
+          const signedSafe = op === 0xac && extended.hi <= 0x7fffffff;
+          if (memory64 && narrowKind && (op === 0xad || signedSafe)) {
             const copied =
               extended.kind === "len"
                 ? makeLen(extended.lo, extended.hi, extended.localIdx, extended.localVersion)

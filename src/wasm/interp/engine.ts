@@ -176,10 +176,13 @@ type RuntimeMemory = {
 };
 
 /**
- * Effective address of a load or store. wasm32 keeps the existing sum of the low
- * address and the low offset, which traps when the sum runs past the memory.
- * memory64 adds the address and offset modulo 2^64. A sum whose high half is
- * nonzero, or whose low half does not contain `width` bytes, is out of bounds.
+ * Effective address of a load or store.
+ *
+ * memory64 adds `addr + memarg.offset` as unbounded unsigned integers. The sum
+ * never wraps modulo 2^64 or 2^32: a nonzero high half, or a low-half sum that
+ * does not contain `width` bytes inside the instantiated memory, is out of bounds.
+ * wasm32 keeps the existing low-half sum, which likewise traps when the access
+ * runs past the memory.
  */
 function effectiveAddress(
   index64: boolean,
@@ -191,11 +194,9 @@ function effectiveAddress(
   memLen: number,
 ): number | null {
   if (index64) {
-    if (width > memLen) return null;
-    i64Add(addrLo >>> 0, addrHi >>> 0, offLo >>> 0, offHi >>> 0);
-    if ((I64_OUT[1] as number) !== 0) return null;
-    const ea = I64_OUT[0] as number;
-    if (ea > memLen - width) return null;
+    if ((addrHi >>> 0) !== 0 || (offHi >>> 0) !== 0) return null;
+    const ea = (addrLo >>> 0) + (offLo >>> 0);
+    if (ea + width > memLen) return null;
     return ea;
   }
   const ea = addrLo + (offLo >>> 0);
@@ -733,6 +734,8 @@ export function instantiateModule(
     if (offVal === null) {
       return { ok: false, error: "invalid-data", detail: `invalid data offset expression`, trap: null };
     }
+    // A nonzero high half is an address at or above 2^32. Instantiated memory is
+    // smaller than that, so the segment is out of bounds even when its length is 0.
     if (memoryIndexType === "i64" && ((offVal.b >>> 0) !== 0)) {
       return {
         ok: false,
@@ -2754,7 +2757,13 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
   if (sub === 8) {
     // memory.init: keep [d, s, n] on the stack and update in-place per chunk so fuel/timeout
     // stops are cleanly resumable without ever popping operands mid-instruction.
-    if (inst.memoryIndexType === "i64" && ((valB[inst.sp - 3] as number) >>> 0) !== 0) {
+    // Dest is the memory index type. Size is i32. A nonzero high half on the
+    // destination is an address at or above 2^32. A nonzero high half on the size
+    // is not a 32-bit length. Either one is out of bounds, including a zero low half.
+    if (
+      inst.memoryIndexType === "i64" &&
+      (((valB[inst.sp - 3] as number) >>> 0) !== 0 || ((valB[inst.sp - 1] as number) >>> 0) !== 0)
+    ) {
       inst.sp -= 3;
       return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
     }

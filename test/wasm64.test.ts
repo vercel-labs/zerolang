@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { runCli } from "./harness.ts";
 import {
   WASM32_LEAF_PROFILE,
+  WASM32_SIMD_PROFILE,
   WASM64_BROWSER_PROFILE,
   WASM64_CORE_TARGET,
   WASM64_LEAF_PROFILE,
@@ -32,6 +33,7 @@ import {
   decodeWasmModule as decodeInterp,
   i64Val,
   instantiateModule,
+  validateWasmModule as validateInterp,
 } from "../src/wasm/interp/index.ts";
 
 const I32 = 0x7f;
@@ -80,6 +82,16 @@ function expectOk<T extends { ok: boolean }>(result: T): asserts result is Extra
     const rec = result as { message?: string; detail?: string; error?: string };
     assert.fail(rec.message ?? rec.detail ?? rec.error ?? "expected success");
   }
+}
+
+type WasmRuntime = {
+  validate(bytes: Uint8Array): boolean;
+  instantiate(bytes: Uint8Array): Promise<{ instance: { exports: Record<string, (...args: never[]) => unknown> } }>;
+  RuntimeError: new () => Error;
+};
+
+function webAssembly(): WasmRuntime {
+  return (globalThis as unknown as { WebAssembly: WasmRuntime }).WebAssembly;
 }
 
 function funcType(params: readonly number[], results: readonly number[]): number[] {
@@ -145,6 +157,14 @@ test("wasm64 profiles require memory64 and wasm32 profiles refuse it", () => {
   );
   assert.equal(fdWrite32.ok, false);
   if (fdWrite32.ok === false) assert.equal(fdWrite32.code, "import-signature-mismatch");
+
+  const wrongModule = validateWasmImportForProfile(
+    { module: "wasi_unstable", name: "fd_write", desc: { kind: "func", typeIndex: 0 } },
+    { params: ["i32", "i64", "i64", "i64"], results: ["i32"] },
+    WASM64_WASI_PROFILE,
+  );
+  assert.equal(wrongModule.ok, false);
+  if (wrongModule.ok === false) assert.match(wrongModule.message, /^wasm64-wasi permits imports only/);
 });
 
 test("the decoder accepts memory64 limits and u64 memarg offsets and refuses shared or huge limits", () => {
@@ -249,48 +269,119 @@ test("validation uses the memory index type for addresses, size, grow, and data 
   );
   const dataOk = validateWasmModuleBytes(i64Data, { profile: WASM64_LEAF_PROFILE });
   assert.equal(dataOk.ok, true, dataOk.message);
+
+  const wideOffset = [...uleb64(1n << 32n)];
+  const i32Mem = section(5, [1, 0x01, 1, 1]);
+  const wasm32Wide = leaf(i32Mem, funcType([], [I32]), [0x00, 0x41, 0x00, 0x28, 0x02, ...wideOffset, 0x0b]);
+  const widePrimary = validateWasmModuleBytes(wasm32Wide, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(widePrimary.ok, false);
+  assert.equal(widePrimary.code, "wasm-invalid-immediate");
+  const wideDecoded = decodeInterp(bytesOf(wasm32Wide));
+  expectOk(wideDecoded);
+  const wideInterp = validateInterp(wideDecoded.module);
+  assert.equal(wideInterp.ok, false);
+  if (wideInterp.ok === false) assert.match(wideInterp.detail, /32-bit index/);
+
+  const V128 = 0x7b;
+  const wasm32SimdWide = leaf(
+    i32Mem,
+    funcType([], [V128]),
+    [0x00, 0x41, 0x00, 0xfd, 0x00, 0x00, ...wideOffset, 0x0b],
+  );
+  const simdPrimary = validateWasmModuleBytes(wasm32SimdWide, { profile: WASM32_SIMD_PROFILE });
+  assert.equal(simdPrimary.ok, false);
+  assert.equal(simdPrimary.code, "wasm-invalid-immediate");
+  const simdDecoded = decodeInterp(bytesOf(wasm32SimdWide));
+  expectOk(simdDecoded);
+  assert.equal(validateInterp(simdDecoded.module).ok, false);
+
+  const wasm64Wide = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x00, 0x28, 0x02, ...wideOffset, 0x0b]);
+  const wasm64WideOk = validateWasmModuleBytes(wasm64Wide, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(wasm64WideOk.ok, true, wasm64WideOk.message);
+
+  const api = webAssembly();
+  assert.equal(api.validate(Uint8Array.from(wasm32Wide)), false);
+  assert.equal(api.validate(Uint8Array.from(wasm32SimdWide)), false);
+  assert.equal(api.validate(Uint8Array.from(wasm64Wide)), true);
 });
 
-test("the interpreter executes memory64 loads, wrapping addresses, size, and grow", () => {
-  const wrap = leaf(
+test("the interpreter traps memory64 address overflow and matches V8", async () => {
+  const data = [1, 0x00, 0x42, 0x00, 0x0b, 1, 0x2a];
+  const inBounds = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x00, 0x2d, 0x00, 0x00, 0x0b], data);
+  const overflow = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x7f, 0x2d, 0x00, 0x01, 0x0b], data);
+  const lowOverflow = leaf(
     memory64(1, 1),
     funcType([], [I32]),
-    [0x00, 0x42, 0x7f, 0x2d, 0x00, 0x01, 0x0b],
-    [1, 0x00, 0x42, 0x00, 0x0b, 1, 0x2a],
+    [0x00, 0x42, ...uleb64(0xffffffffn), 0x2d, 0x00, 0x01, 0x0b],
+    data,
   );
-  const decWrap = decodeInterp(bytesOf(wrap));
-  expectOk(decWrap);
-  const instWrap = instantiateModule(decWrap.module, { limits: null, imports: null, hooks: null });
-  expectOk(instWrap);
-  assert.equal(instWrap.instance.memoryIndexType, "i64");
-  const wrapped = callExport(instWrap.instance, "f", []);
-  assert.equal(wrapped.status, "returned", wrapped.status === "trapped" ? wrapped.detail : "");
-  if (wrapped.status === "returned") {
-    assert.equal(wrapped.values[0]?.a, 0x2a);
-  }
-
   const far = leaf(
     memory64(1, 1),
     funcType([], [I32]),
     [0x00, 0x42, 0x10, 0x2d, 0x00, ...uleb64((1n << 64n) - 16n), 0x0b],
-    [1, 0x00, 0x42, 0x00, 0x0b, 1, 0x2a],
+    data,
   );
-  const decFar = decodeInterp(bytesOf(far));
-  expectOk(decFar);
-  const instFar = instantiateModule(decFar.module, { limits: null, imports: null, hooks: null });
-  expectOk(instFar);
-  const landed = callExport(instFar.instance, "f", []);
-  assert.equal(landed.status, "returned", landed.status === "trapped" ? landed.detail : "");
-  if (landed.status === "returned") assert.equal(landed.values[0]?.a, 0x2a);
 
-  const high = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x00, 0x28, 0x02, ...uleb64(1n << 32n), 0x0b]);
-  const decHigh = decodeInterp(bytesOf(high));
-  expectOk(decHigh);
-  const instHigh = instantiateModule(decHigh.module, { limits: null, imports: null, hooks: null });
-  expectOk(instHigh);
-  const oob = callExport(instHigh.instance, "f", []);
-  assert.equal(oob.status, "trapped");
-  if (oob.status === "trapped") assert.equal(oob.trap, "out-of-bounds-memory-access");
+  function trapKind(bytes: number[]): string {
+    const decoded = decodeInterp(bytesOf(bytes));
+    expectOk(decoded);
+    const inst = instantiateModule(decoded.module, { limits: null, imports: null, hooks: null });
+    expectOk(inst);
+    const result = callExport(inst.instance, "f", []);
+    assert.equal(result.status, "trapped");
+    return result.status === "trapped" ? result.trap : "";
+  }
+
+  const decodedIn = decodeInterp(bytesOf(inBounds));
+  expectOk(decodedIn);
+  const instIn = instantiateModule(decodedIn.module, { limits: null, imports: null, hooks: null });
+  expectOk(instIn);
+  assert.equal(instIn.instance.memoryIndexType, "i64");
+  const loaded = callExport(instIn.instance, "f", []);
+  assert.equal(loaded.status, "returned");
+  if (loaded.status === "returned") assert.equal(loaded.values[0]?.a, 0x2a);
+
+  assert.equal(trapKind(overflow), "out-of-bounds-memory-access");
+  assert.equal(trapKind(lowOverflow), "out-of-bounds-memory-access");
+  assert.equal(trapKind(far), "out-of-bounds-memory-access");
+
+  const api = webAssembly();
+  const v8In = await api.instantiate(Uint8Array.from(inBounds));
+  assert.equal((v8In.instance.exports.f as () => number)(), 0x2a);
+  for (const bytes of [overflow, lowOverflow, far]) {
+    assert.equal(api.validate(Uint8Array.from(bytes)), true);
+    const v8 = await api.instantiate(Uint8Array.from(bytes));
+    assert.throws(() => (v8.instance.exports.f as () => number)(), api.RuntimeError);
+  }
+
+  const fill = (body: readonly number[]) => leaf(memory64(1, 1), funcType([], []), body);
+  const fillZero = fill([0x00, 0x42, 0x00, 0x41, 0x00, 0x42, 0x00, 0xfc, 0x0b, 0x00, 0x0b]);
+  const fillEnd = fill([0x00, 0x42, 0x80, 0x80, 0x04, 0x41, 0x00, 0x42, 0x00, 0xfc, 0x0b, 0x00, 0x0b]);
+  const fillHigh = fill([0x00, 0x42, 0x7f, 0x41, 0x00, 0x42, 0x00, 0xfc, 0x0b, 0x00, 0x0b]);
+  const copyZero = fill([0x00, 0x42, 0x00, 0x42, 0x00, 0x42, 0x00, 0xfc, 0x0a, 0x00, 0x00, 0x0b]);
+  const copyHigh = fill([0x00, 0x42, 0x00, 0x42, 0x7f, 0x42, 0x00, 0xfc, 0x0a, 0x00, 0x00, 0x0b]);
+  const emptyHigh = leaf(memory64(1, 1), funcType([], []), [0x00, 0x0b], [1, 0x00, 0x42, 0x7f, 0x0b, 0]);
+
+  for (const bytes of [fillZero, fillEnd, copyZero]) {
+    const decoded = decodeInterp(bytesOf(bytes));
+    expectOk(decoded);
+    const inst = instantiateModule(decoded.module, { limits: null, imports: null, hooks: null });
+    expectOk(inst);
+    assert.equal(callExport(inst.instance, "f", []).status, "returned");
+    const v8 = await api.instantiate(Uint8Array.from(bytes));
+    assert.doesNotThrow(() => (v8.instance.exports.f as () => void)());
+  }
+  for (const bytes of [fillHigh, copyHigh]) {
+    assert.equal(trapKind(bytes), "out-of-bounds-memory-access");
+    const v8 = await api.instantiate(Uint8Array.from(bytes));
+    assert.throws(() => (v8.instance.exports.f as () => void)(), api.RuntimeError);
+  }
+  const emptyDecoded = decodeInterp(bytesOf(emptyHigh));
+  expectOk(emptyDecoded);
+  const emptyInst = instantiateModule(emptyDecoded.module, { limits: null, imports: null, hooks: null });
+  assert.equal(emptyInst.ok, false);
+  if (emptyInst.ok === false) assert.equal(emptyInst.trap, "out-of-bounds-memory-access");
+  await assert.rejects(api.instantiate(Uint8Array.from(emptyHigh)), api.RuntimeError);
 
   const sized = leaf(memory64(1, 2), funcType([], [I64]), [0x00, 0x3f, 0x00, 0x0b]);
   const decSize = decodeInterp(bytesOf(sized));
@@ -329,13 +420,43 @@ test("the verifier proves narrow memory64 addresses and refuses unproven or disa
   const provenRes = verifyWasmModuleLeaf(proven, { profile: WASM64_LEAF_PROFILE });
   assert.equal(provenRes.ok, true, provenRes.message);
 
-  const extended = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x41, 0x00, 0xac, 0x2d, 0x00, 0x00, 0x0b]);
-  const extendedRes = verifyWasmModuleLeaf(extended, { profile: WASM64_LEAF_PROFILE });
-  assert.equal(extendedRes.ok, true, extendedRes.message);
+  const extendedU = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x41, 0x00, 0xad, 0x2d, 0x00, 0x00, 0x0b]);
+  const extendedURes = verifyWasmModuleLeaf(extendedU, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(extendedURes.ok, true, extendedURes.message);
+
+  const extendedS = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x41, 0x00, 0xac, 0x2d, 0x00, 0x00, 0x0b]);
+  const extendedSRes = verifyWasmModuleLeaf(extendedS, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(extendedSRes.ok, true, extendedSRes.message);
+
+  const signBit = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x41, 0x7f, 0xac, 0x2d, 0x00, 0x00, 0x0b]);
+  const signBitRes = verifyWasmModuleLeaf(signBit, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(signBitRes.ok, false);
+  assert.equal(signBitRes.code, "memory-out-of-bounds");
+  assert.match(signBitRes.message, /unbounded/);
 
   const added = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x01, 0x42, 0x02, 0x7c, 0x2d, 0x00, 0x00, 0x0b]);
   const addedRes = verifyWasmModuleLeaf(added, { profile: WASM64_LEAF_PROFILE });
   assert.equal(addedRes.ok, true, addedRes.message);
+
+  const addOverflow = leaf(
+    memory64(1, 1),
+    funcType([], [I32]),
+    [0x00, 0x42, ...uleb64(0xffffffffn), 0x42, 0x01, 0x7c, 0x2d, 0x00, 0x00, 0x0b],
+  );
+  const addOverflowRes = verifyWasmModuleLeaf(addOverflow, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(addOverflowRes.ok, false);
+  assert.equal(addOverflowRes.code, "memory-out-of-bounds");
+  assert.match(addOverflowRes.message, /unbounded/);
+
+  const subUnder = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x00, 0x42, 0x01, 0x7d, 0x2d, 0x00, 0x00, 0x0b]);
+  const subUnderRes = verifyWasmModuleLeaf(subUnder, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(subUnderRes.ok, false);
+  assert.equal(subUnderRes.code, "memory-out-of-bounds");
+  assert.match(subUnderRes.message, /unbounded/);
+
+  const subOk = leaf(memory64(1, 1), funcType([], [I32]), [0x00, 0x42, 0x05, 0x42, 0x01, 0x7d, 0x2d, 0x00, 0x00, 0x0b]);
+  const subOkRes = verifyWasmModuleLeaf(subOk, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(subOkRes.ok, true, subOkRes.message);
 
   // A bare `(i64, i64)` parameter is the pointer half of the leaf ABI, and a load still
   // needs a proven relation to `len`. The refusal names that relation.

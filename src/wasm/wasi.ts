@@ -289,7 +289,8 @@ export type WasiImportCheck =
   | { ok: false; code: string; message: string };
 
 /**
- * Validates one function import against the `wasm32-wasi` preview1 18-function allowlist.
+ * Validates one function import against the preview1 allowlist for the memory index type.
+ * `i32` uses the wasm32 signatures. `i64` uses the memory64 signatures.
  * Fails closed on any other module name, any unlisted function, or any signature mismatch.
  */
 export function checkWasiImport(
@@ -298,15 +299,15 @@ export function checkWasiImport(
   funcType: WasmFuncType,
   indexType: WasmIndexType = "i32",
 ): WasiImportCheck {
+  const abiName = indexType === "i64" ? "wasm64-wasi" : "wasm32-wasi";
   if (moduleName !== WASI_PREVIEW1_MODULE) {
     return {
       ok: false,
       code: "import-not-allowed",
-      message: `wasm32-wasi permits imports only from ${WASI_PREVIEW1_MODULE}, got ${moduleName}.${fieldName}`,
+      message: `${abiName} permits imports only from ${WASI_PREVIEW1_MODULE}, got ${moduleName}.${fieldName}`,
     };
   }
   const spec = findWasiImport(fieldName, indexType);
-  const abiName = indexType === "i64" ? "wasm64-wasi" : "wasm32-wasi";
   if (spec === null) {
     return {
       ok: false,

@@ -143,7 +143,8 @@ refuses `v128` instructions even under a profile that allows them.
 - `trace` takes a `.wasm` file or the whole module as hex (`--hex`).
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
   source (`--file`), checking the instruction allowlist, bounded loops, direct and indirect calls,
-  reference types, memory sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap bounds. A
+  reference types, memory sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap bounds.
+  On memory64, address addition does not wrap: a sum that overflows 2^64 is out of bounds. A
   whole module read as a body is refused, so a module goes in with `--wasm`.
 - `zero fuzz --wasm <path>` fuzzes a `.wasm` module on the built-in interpreter with deterministic
   seeding, crash shrinking, and `--source` line mapping.

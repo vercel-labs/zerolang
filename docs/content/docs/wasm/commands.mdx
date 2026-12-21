@@ -142,7 +142,8 @@ zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--targe
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
 profile, bounded loops, direct and indirect calls against a call table, reference types, memory
-sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
+sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic.
+On memory64, address addition does not wrap, and a sum that overflows 2^64 is out of bounds. It
 fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |

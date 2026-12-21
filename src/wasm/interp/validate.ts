@@ -379,6 +379,14 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
     ctrl.unreachable = true;
   };
 
+  const rejectWideMemOffset = (insn: WasmInsn): boolean => {
+    if (ctx.addrType === VAL_I32 && (insn.immC >>> 0) !== 0) {
+      failAt("memory offset does not fit in a 32-bit index", insn.byteOffset);
+      return true;
+    }
+    return false;
+  };
+
   const resolveBlockTypes = (immA: number): FuncSig | null => {
     if (immA === -1) return EMPTY_SIG;
     if (immA < -1) return singleResultSig(-immA);
@@ -399,6 +407,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD load`, off);
         return;
       }
+      if (rejectWideMemOffset(insn)) return;
       popExpect(ctx.addrType, off);
       pushVal(VAL_V128);
       return;
@@ -413,6 +422,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for v128.store`, off);
         return;
       }
+      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
       popExpect(ctx.addrType, off);
       return;
@@ -427,6 +437,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD lane load`, off);
         return;
       }
+      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
       popExpect(ctx.addrType, off);
       pushVal(VAL_V128);
@@ -442,6 +453,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD lane store`, off);
         return;
       }
+      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
       popExpect(ctx.addrType, off);
       return;
@@ -917,6 +929,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment ${spec.maxAlign}`, off);
         break;
       }
+      if (rejectWideMemOffset(insn)) break;
       if (spec.isStore) {
         popExpect(spec.valType, off);
         popExpect(ctx.addrType, off);

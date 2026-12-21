@@ -623,6 +623,14 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
     }
   };
 
+  const rejectWideMemOffset = (offsetHi: number, insn: WasmInsn): boolean => {
+    if (ctx.addrType === VAL_I32 && (offsetHi >>> 0) !== 0) {
+      fail("wasm-invalid-immediate", "memory offset does not fit in a 32-bit index", insn);
+      return true;
+    }
+    return false;
+  };
+
   const chargeWork = (units: number, insn: WasmInsn): boolean => {
     ctx.workRemaining -= units;
     if (ctx.workRemaining < 0) {
@@ -729,6 +737,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment ${String(maxAlign)} for ${insn.mnemonic}`, insn);
         return;
       }
+      if (rejectWideMemOffset(insn.imm.offsetHi, insn)) return;
       popExpect(ctx.addrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
       return;
@@ -748,6 +757,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment 4 for v128.store`, insn);
         return;
       }
+      if (rejectWideMemOffset(insn.imm.offsetHi, insn)) return;
       popExpect(VAL_V128, insn);
       popExpect(ctx.addrType, insn);
       return;
@@ -773,6 +783,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-invalid-lane", `lane index ${String(insn.imm.lane)} out of bounds (< ${String(maxLane)}) for ${insn.mnemonic}`, insn);
         return;
       }
+      if (rejectWideMemOffset(insn.imm.offsetHi, insn)) return;
       popExpect(VAL_V128, insn);
       popExpect(ctx.addrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
@@ -799,6 +810,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-invalid-lane", `lane index ${String(insn.imm.lane)} out of bounds (< ${String(maxLane)}) for ${insn.mnemonic}`, insn);
         return;
       }
+      if (rejectWideMemOffset(insn.imm.offsetHi, insn)) return;
       popExpect(VAL_V128, insn);
       popExpect(ctx.addrType, insn);
       return;
@@ -1317,6 +1329,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         );
         break;
       }
+      if (rejectWideMemOffset(insn.imm.offsetHi, insn)) break;
       if (spec.isStore) {
         popExpect(spec.valType, insn);
         popExpect(ctx.addrType, insn);
