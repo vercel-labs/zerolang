@@ -35,7 +35,15 @@ test("moduleRoot reads a module URL whose path holds a space", () => {
     ? "file:///C:/zero%20skills/src/skills/skills.ts"
     : "file:///tmp/zero%20skills/src/skills/skills.ts";
 
-  assert.match(moduleRoot(url), /zero skills$/);
+  assert.equal(moduleRoot(url), process.platform === "win32" ? "C:\\zero skills" : "/tmp/zero skills");
+});
+
+test("moduleRoot skips a build URL that cannot name a local path", () => {
+  const url = process.platform === "win32"
+    ? "file:///home/runner/work/zerolang/src/skills/skills.ts"
+    : "file://build-server/share/zerolang/src/skills/skills.ts";
+
+  assert.equal(moduleRoot(url), null);
 });
 
 test("parseFrontmatter joins a description that continues on indented lines", () => {

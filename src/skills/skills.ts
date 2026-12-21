@@ -159,15 +159,15 @@ export function discoverSkills(directory: string): SkillEntry[] {
 /**
  * The repository root that holds the module at `url`, which sits three directories down. A URL
  * escapes a space as `%20` and a Windows path keeps the slash before its drive letter, so the
- * path comes from `fileURLToPath`, which undoes both.
+ * path comes from `fileURLToPath`, which undoes both. A Windows release built on Linux
+ * has a build URL with no drive letter, so it has no local checkout to search.
  */
-export function moduleRoot(url: string): string {
-  return dirname(dirname(dirname(fileURLToPath(url))));
-}
-
-/** The directory this module was built from, which is the repository root in a checkout. */
-function buildRoot(): string {
-  return moduleRoot(MODULE_URL);
+export function moduleRoot(url: string): string | null {
+  try {
+    return dirname(dirname(dirname(fileURLToPath(url))));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -180,12 +180,10 @@ export function skillsDirCandidates(): string[] {
   const named: string | undefined = process.env.ZEROLANG_SKILLS_DIR;
   if (named !== undefined && named !== "") return [resolve(named)];
   const beside: string = dirname(process.execPath);
-  const candidates: string[] = [
-    join(beside, "skills"),
-    join(beside, "..", "skills"),
-    join(buildRoot(), "skills"),
-    join(homedir(), ".zerolang", "skills"),
-  ];
+  const candidates: string[] = [join(beside, "skills"), join(beside, "..", "skills")];
+  const root = moduleRoot(MODULE_URL);
+  if (root !== null) candidates.push(join(root, "skills"));
+  candidates.push(join(homedir(), ".zerolang", "skills"));
   const unique: string[] = [];
   for (const candidate of candidates) {
     const path: string = resolve(candidate);
