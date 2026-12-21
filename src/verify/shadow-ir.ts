@@ -56,6 +56,17 @@ export function verifyLeafIr(
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
 ): IrVerifyVerdict {
+  if (bytes.length > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      offset: 0,
+      havocCount: 0,
+      exactCount: 0,
+    };
+  }
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {

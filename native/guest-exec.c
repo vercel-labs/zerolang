@@ -1210,8 +1210,8 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       rc = -1;
       break;
     }
-    /* Preserve the guest file's rw permission bits without widening restrictive modes (e.g. 0600)
-     * or granting execute/special bits on exported output. */
+    /* Preserve the more restrictive rw permission bits between the staged file and any
+     * existing destination file, never widening an existing 0600 file or setting exec/special bits. */
     mode_t file_mode = (mode_t)(fst.st_mode & 0666);
     int dfd = openat(dst_fd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, file_mode);
     if (dfd < 0) {
@@ -1220,7 +1220,16 @@ static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint
       rc = -1;
       break;
     }
-    if (fchmod(dfd, file_mode) != 0) {
+    struct stat dst_st;
+    if (fstat(dfd, &dst_st) != 0 || !S_ISREG(dst_st.st_mode)) {
+      close(dfd);
+      close(sfd);
+      snprintf(err_detail, err_size, "destination output entry is not a regular file");
+      rc = -1;
+      break;
+    }
+    mode_t final_mode = (mode_t)((dst_st.st_mode & 0666) & file_mode);
+    if ((dst_st.st_mode & 07777) != final_mode && fchmod(dfd, final_mode) != 0) {
       close(dfd);
       close(sfd);
       unlinkat(dst_fd, name, 0);

@@ -570,6 +570,24 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
     const exportedPath = join(permOut, "secret.bin");
     assert.equal(readFileSync(exportedPath, "utf8"), "s\n");
     assert.equal(statSync(exportedPath).mode & 0o777, 0o600, "exported 0600 file must preserve restrictive mode");
+
+    // 5. Overwriting an existing 0600 destination file with a 0644 staged file must keep 0600.
+    const overwriteReply = runElf({
+      elf: buildCreateModeElf(0o644),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      outputDir: permOut,
+      allowSyscalls: DEFAULT_SYSCALLS,
+      limits: DEFAULT_LIMITS,
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+    });
+    assert.equal(overwriteReply.error, "", overwriteReply.detail);
+    assert.equal(overwriteReply.run.ok, true);
+    assert.equal(statSync(exportedPath).mode & 0o777, 0o600, "overwriting an existing 0600 file must not widen it to 0644");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
