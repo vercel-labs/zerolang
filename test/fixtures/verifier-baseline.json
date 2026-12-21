@@ -338,10 +338,10 @@
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 35
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
@@ -650,10 +650,10 @@
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 21
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },

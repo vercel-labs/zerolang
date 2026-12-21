@@ -406,5 +406,147 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
         ],
       ),
     },
+    {
+      id: "lea_len_minus_k_guarded",
+      category: "transfer",
+      description: "`lea r8, [len - 16]` with proven `lenLo >= 16` never wraps and satisfies `r8 == len - 16` and `r8 + 16 <= len`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun res () (_ BitVec 64) (bvadd len #xfffffffffffffff0))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (bvuge len #x0000000000000010))",
+          "(assert (not (and (= res (bvsub len #x0000000000000010)) (bvule res len) (bvule (bvadd res #x0000000000000010) len))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_lea_len_minus_k_unguarded",
+      category: "negative-control",
+      description: "negative control: `lea r8, [len - 16]` without `lenLo >= 16` wraps past 0 (`len = 0` gives `0xfffffffffffffff0 > len`, must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun res () (_ BitVec 64) (bvadd len #xfffffffffffffff0))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (not (bvule res len)))",
+        ],
+      ),
+    },
+    {
+      id: "and_mask_rounding_pow2",
+      category: "transfer",
+      description: "checked `and x, -align` for `align` in `{16, 32, 64}` preserves `max(0, lo - (align - 1)) <= res <= hi`, `res % align == 0`, and `res <= len`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const lo (_ BitVec 64))",
+          "(declare-const hi (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(declare-const align (_ BitVec 64))",
+          "(define-fun mask () (_ BitVec 64) (bvneg align))",
+          "(define-fun res () (_ BitVec 64) (bvand x mask))",
+          "(define-fun span () (_ BitVec 64) (bvsub align #x0000000000000001))",
+          "(define-fun nextLo () (_ BitVec 64) (ite (bvuge lo span) (bvsub lo span) #x0000000000000000))",
+        ],
+        [
+          `(assert (bvule hi ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule lo x))",
+          "(assert (bvule x hi))",
+          "(assert (bvule x len))",
+          "(assert (or (= align #x0000000000000010) (= align #x0000000000000020) (= align #x0000000000000040)))",
+          "(assert (not (and (bvule nextLo res) (bvule res hi) (= (bvand res span) #x0000000000000000) (bvule res len))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_and_mask_shift_overflow_tz31_32",
+      category: "negative-control",
+      description: "negative control: unchecked 32-bit `1 << 31` (`-2147483648`) yields bogus lower bound above real `x & -2^31 == 0` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(define-fun mask () (_ BitVec 64) #xffffffff80000000)",
+          "(define-fun res () (_ BitVec 64) (bvand x mask))",
+          "(define-fun bogusLo () (_ BitVec 64) #x0000000080000021)",
+        ],
+        [
+          "(assert (bvuge x #x0000000000000020))",
+          "(assert (bvule x #x0000000000000100))",
+          "(assert (bvult res bogusLo))",
+        ],
+      ),
+    },
+    {
+      id: "neg_and_mask_stale_walk",
+      category: "negative-control",
+      description: "negative control: rounding `counter` via `and counter, -16` breaks an exact `off + counter == len` walk relation (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const off (_ BitVec 64))",
+          "(declare-const counter (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun rounded () (_ BitVec 64) (bvand counter #xfffffffffffffff0))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule off len))",
+          "(assert (= (bvadd off counter) len))",
+          "(assert (not (= (bvadd off rounded) len)))",
+        ],
+      ),
+    },
+    {
+      id: "nonzero_width_monotone_widen",
+      category: "assume",
+      description: "width-scoped `nonZeroWidth`: `src[31:0] != 0` implies `src[63:0] != 0` (narrower non-zero implies wider non-zero)",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        ["(declare-const src (_ BitVec 64))"],
+        [
+          "(assert (not (= ((_ extract 31 0) src) #x00000000)))",
+          "(assert (= src #x0000000000000000))",
+        ],
+      ),
+    },
+    {
+      id: "neg_nonzero_width_64_to_32",
+      category: "negative-control",
+      description: "negative control: 64-bit `nonZeroWidth = 64` does NOT imply 32-bit `ecx != 0` (counterexample `rcx = 1 << 32`, must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        ["(declare-const rcx (_ BitVec 64))"],
+        [
+          "(assert (not (= rcx #x0000000000000000)))",
+          "(assert (= ((_ extract 31 0) rcx) #x00000000))",
+        ],
+      ),
+    },
+    {
+      id: "neg_bsf16_preserves_upper48",
+      category: "negative-control",
+      description: "negative control: 16-bit `bsf ax, cx` preserves upper 48 bits of `rax`, so `rax` need not stay in `[0, 15]` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const raxOld (_ BitVec 64))",
+          "(declare-const idx16 (_ BitVec 16))",
+          "(define-fun raxNew () (_ BitVec 64) (concat ((_ extract 63 16) raxOld) idx16))",
+        ],
+        [
+          "(assert (bvule idx16 #x000f))",
+          "(assert (bvugt raxNew #x000000000000000f))",
+        ],
+      ),
+    },
   ];
 }
