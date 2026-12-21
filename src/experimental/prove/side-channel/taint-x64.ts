@@ -16,6 +16,7 @@ import {
   type FlowState,
   type PtrVal,
 } from "../../../verify/domain.ts";
+import { isX64FormCtEligible } from "../../../verify/isa-policy.ts";
 import {
   REG64,
   gprIndex,
@@ -839,6 +840,15 @@ function stepTaintInsn(
     return fail("ct-indirect-branch-unsupported", insn, "constant-time", "jmp_indirect", `indirect jumps inside secret-annotated routines are not yet supported at 0x${insn.offset.toString(16)}`);
   }
 
+  if (!isX64FormCtEligible(insn)) {
+    return fail(
+      "ct-unclassified-insn",
+      insn,
+      "isa-policy",
+      insn.formKey ?? (insn.opClass + ":" + insn.opName),
+      `instruction '${insn.opName}' (${insn.formKey ?? insn.opClass}) is not eligible for constant-time checking at 0x${insn.offset.toString(16)}`,
+    );
+  }
   const latency = lookupX64Latency(insn, model);
   if (latency === null) {
     return fail(

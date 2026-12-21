@@ -16,6 +16,7 @@ import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import { LEAF_PROFILE, REG8_NO_REX, regName, type LeafProfile } from "./isa-profile.ts";
 
@@ -281,7 +282,7 @@ export function leafFlow(
   }
   const steps: FlowStep[] = [];
   for (let i = 0; i < decoded.insns.length; i++) {
-    const insn = decoded.insns[i] as { offset: number; length: number; bytesHex: string; opName: string; branchTarget: number | null };
+    const insn = decoded.insns[i] as DecodedInsn;
     steps.push({
       offset: insn.offset,
       length: insn.length,

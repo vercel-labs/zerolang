@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
@@ -642,6 +643,21 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
   const proofMode: "full" | "functional" | "side-channel" = modeRaw;
 
+  if (!isProveFunctionalSupportedProfile(profile.id) && proofMode !== "side-channel") {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: "ERROR",
+        code: "profile-verify-only",
+        profile: profile.id,
+        scope: profileScope(profile.id),
+        project_and_prove_supported: false,
+        message: `profile ${profile.id} is verify-only and is not supported for --mode ${proofMode} (use --mode side-channel for constant-time checks)`,
+      }),
+    );
+  }
+
   const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
   if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
     return usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1");
@@ -782,28 +798,52 @@ function runProve(args: readonly string[]): ExperimentalResult {
     const codeHashBuf = Buffer.alloc(routineBytes.length);
     for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
     const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
-    return jsonOut(
-      EXIT_OK,
-      JSON.stringify({
-        ok: true,
-        verdict: "SIDE_CHANNEL_PROVED",
-        code: "ok",
-        proof_mode: proofMode,
-        profile: profile.id,
-        code_bytes: routineBytes.length,
-        code_sha256: codeSha,
-        contract_sha256: contractSha256,
-        spec_sha256: specSha256,
-        hints_sha256: hintsSha256,
-        vc_set_sha256: null,
-        solved_query_set_sha256: null,
-        solver: "none",
-        solver_version: null,
-        vcs: [],
-        solved_queries: [] as SolvedQueryRecord[],
-        side_channel: buildSideChannelReceipt("proved"),
-      }),
-    );
+    const scReceipt = buildSideChannelReceipt("proved");
+    const emptyVcs: string[] = [];
+    const emptyQueries: SolvedQueryRecord[] = [];
+    const payload =
+      profileScope(profile.id) === "verify-only"
+        ? JSON.stringify({
+            ok: true,
+            verdict: "SIDE_CHANNEL_PROVED",
+            code: "ok",
+            proof_mode: proofMode,
+            profile: profile.id,
+            scope: "verify-only",
+            project_and_prove_supported: false,
+            code_bytes: routineBytes.length,
+            code_sha256: codeSha,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: null,
+            solved_query_set_sha256: null,
+            solver: "none",
+            solver_version: null,
+            vcs: emptyVcs,
+            solved_queries: emptyQueries,
+            side_channel: scReceipt,
+          })
+        : JSON.stringify({
+            ok: true,
+            verdict: "SIDE_CHANNEL_PROVED",
+            code: "ok",
+            proof_mode: proofMode,
+            profile: profile.id,
+            code_bytes: routineBytes.length,
+            code_sha256: codeSha,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: null,
+            solved_query_set_sha256: null,
+            solver: "none",
+            solver_version: null,
+            vcs: emptyVcs,
+            solved_queries: emptyQueries,
+            side_channel: scReceipt,
+          });
+    return jsonOut(EXIT_OK, payload);
   }
 
   const emitted =
