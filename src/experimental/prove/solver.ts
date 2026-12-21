@@ -28,6 +28,7 @@ import { availableParallelism } from "node:os";
 
 import { tryCheckedLowerQfBvToQfAuflia } from "./lia-translate.ts";
 import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
+import { PersistentZ3Pool } from "./z3-pool.ts";
 
 export type SolverChoice = "none" | "z3" | "bitwuzla" | "portfolio" | "auto";
 export type ActiveSolver = "z3" | "bitwuzla";
@@ -162,6 +163,11 @@ export type SolveVcOptions = {
   nowMs?: () => number;
 };
 
+export type BatchAbortSignal = {
+  aborted: boolean;
+  cancels: Set<() => void>;
+};
+
 export type SolveVcAsyncOptions = {
   solver: ActiveSolver;
   solverMode?: "single" | "portfolio";
@@ -169,6 +175,10 @@ export type SolveVcAsyncOptions = {
   crosscheckSolver?: boolean;
   /** Available CPU cores; side-by-side racing runs only when `parallelism >= 2` (defaults to `os.availableParallelism()`). */
   parallelism?: number;
+  /** Maximum concurrent `qfParts` workers within this VC (defaults to `1`). */
+  partJobs?: number;
+  /** Optional shared cancellation signal to cancel in-flight solver processes when a sibling VC fails. */
+  abortSignal?: BatchAbortSignal;
   disableLiaFastpath?: boolean;
   vc: VcSolveInput;
   timeoutMs: number;
@@ -1240,10 +1250,70 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   };
 }
 
+function createAbortSignal(): BatchAbortSignal {
+  return { aborted: false, cancels: new Set<() => void>() };
+}
+
+function triggerAbort(sig: BatchAbortSignal): void {
+  if (sig.aborted) return;
+  sig.aborted = true;
+  const fns: (() => void)[] = [];
+  for (const fn of sig.cancels) fns.push(fn);
+  sig.cancels.clear();
+  for (let i = 0; i < fns.length; i++) {
+    try {
+      (fns[i] as () => void)();
+    } catch {
+      // Ignore cancel callback errors
+    }
+  }
+}
+
+function wrapStarterWithAbort(base: AsyncQueryStarter, sig: BatchAbortSignal | undefined): AsyncQueryStarter {
+  if (sig === undefined) return base;
+  return (solver: ActiveSolver, smt2: string, remainingMs: number): AsyncSolverHandle => {
+    if (sig.aborted) {
+      return {
+        solver,
+        promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cancelled` }),
+        cancel: () => {},
+      };
+    }
+    const handle = base(solver, smt2, remainingMs);
+    const cancelFn = handle.cancel;
+    sig.cancels.add(cancelFn);
+    const wrappedPromise = handle.promise.then((res) => {
+      sig.cancels.delete(cancelFn);
+      return res;
+    });
+    return {
+      solver: handle.solver,
+      promise: wrappedPromise,
+      cancel: () => {
+        sig.cancels.delete(cancelFn);
+        cancelFn();
+      },
+    };
+  };
+}
+
+function vcWorkWeight(vc: VcSolveInput): number {
+  if (vc.qfParts !== undefined && vc.qfParts.length > 0) {
+    let total = 0;
+    for (let i = 0; i < vc.qfParts.length; i++) {
+      total += (vc.qfParts[i] as string).length;
+    }
+    return total;
+  }
+  if (vc.qfSmt2 !== undefined) return vc.qfSmt2.length;
+  return vc.smt2.length;
+}
+
 /**
  * Asynchronous VC execution supporting side-by-side `z3` + `bitwuzla` portfolio racing
- * (first answer wins) and side-by-side `--crosscheck-solver` two-solver agreement,
- * under one cumulative deadline per original VC and Gate 0's standalone reduction checker.
+ * (first answer wins), side-by-side `--crosscheck-solver` two-solver agreement, and
+ * parallel `qfParts` execution under one cumulative deadline per original VC and Gate 0's
+ * standalone reduction checker.
  */
 export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promise<VcSolveResult> {
   const scope = opts.roleScope ?? "main";
@@ -1252,7 +1322,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   const crosscheckEnabled = opts.crosscheckSolver === true;
   const cores = opts.parallelism !== undefined ? opts.parallelism : availableParallelism();
   const canRace = cores >= 2;
-  const starter: AsyncQueryStarter = opts.startQuery ?? startSmt2Async;
+  const partJobs = opts.partJobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.partJobs))) : 1;
+  const extAbort = opts.abortSignal;
+  const baseStarter: AsyncQueryStarter = opts.startQuery ?? startSmt2Async;
+  const starter: AsyncQueryStarter = wrapStarterWithAbort(baseStarter, extAbort);
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
@@ -1265,7 +1338,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   let solverDisagreement = false;
   let totalWallMs = 0;
 
-  function record(
+  function recordTo(
+    targetList: SolvedQueryRecord[] | null,
     solverUsed: ActiveSolver,
     role: SolvedQueryRole,
     partIndex: number | null,
@@ -1286,10 +1360,14 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       callee_target: calleeTarget,
       detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
     };
-    queries.push(rec);
-    digests.push(qHash);
-    if (opts.evidenceSink !== undefined) {
-      opts.evidenceSink.push(rec);
+    if (targetList !== null) {
+      targetList.push(rec);
+    } else {
+      queries.push(rec);
+      digests.push(qHash);
+      if (opts.evidenceSink !== undefined) {
+        opts.evidenceSink.push(rec);
+      }
     }
     return rec;
   }
@@ -1306,21 +1384,31 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     partIndex: number | null,
     smt2: string,
     reductionChecked: boolean,
+    queryStarter: AsyncQueryStarter = starter,
+    recordSink: SolvedQueryRecord[] | null = null,
+    localAbort?: BatchAbortSignal,
   ): Promise<SmtCheckResult> {
+    if ((extAbort !== undefined && extAbort.aborted) || (localAbort !== undefined && localAbort.aborted)) {
+      return { status: "timeout", ms: 0, detail: "cancelled" };
+    }
     // 0. Speed step 2: Gate 0-checked QF_AUFBV -> QF_AUFLIA fast path for proof VCs (never non_vacuity / refuteSmt2).
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
       const remLia = remainingBudgetMs(deadline, nowFn());
       if (remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
-          const lr = await starter("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS)).promise;
-          record("z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
+          const lr = await queryStarter("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS)).promise;
+          recordTo(recordSink, "z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
           totalWallMs += lr.ms;
           if (lr.status === "unsat") {
             return lr;
           }
         }
       }
+    }
+
+    if ((extAbort !== undefined && extAbort.aborted) || (localAbort !== undefined && localAbort.aborted)) {
+      return { status: "timeout", ms: 0, detail: "cancelled" };
     }
 
     const rem = remainingBudgetMs(deadline, nowFn());
@@ -1330,7 +1418,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
         ms: 0,
         detail: `${opts.solver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted`,
       };
-      record(opts.solver, role, partIndex, smt2, toRes, reductionChecked);
+      recordTo(recordSink, opts.solver, role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
     }
 
@@ -1341,13 +1429,13 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       const primaryRole = role;
       const ccRole = roleFor(scope, "crosscheck");
       if (canRace) {
-        const cc = await crosscheckSolversSideBySide(smt2, rem, starter);
+        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter);
         if (opts.solver === "bitwuzla") {
-          record("bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
-          record("z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
+          recordTo(recordSink, "bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+          recordTo(recordSink, "z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
         } else {
-          record("z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
-          record("bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+          recordTo(recordSink, "z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
+          recordTo(recordSink, "bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
         }
         totalWallMs += cc.combined.ms;
         if (cc.agreed) ccAgreed += 1;
@@ -1360,8 +1448,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       // 1-core sequential crosscheck within the single cumulative deadline
       const firstSolver: ActiveSolver = opts.solver;
       const secondSolver: ActiveSolver = firstSolver === "z3" ? "bitwuzla" : "z3";
-      const r1 = await starter(firstSolver, smt2, rem).promise;
-      record(firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
+      const r1 = await queryStarter(firstSolver, smt2, rem).promise;
+      recordTo(recordSink, firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
       totalWallMs += r1.ms;
       if (r1.status !== "unsat" && r1.status !== "sat") {
         return r1;
@@ -1370,8 +1458,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       const r2: SmtCheckResult =
         rem2 <= 0
           ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted` }
-          : await starter(secondSolver, smt2, rem2).promise;
-      record(secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
+          : await queryStarter(secondSolver, smt2, rem2).promise;
+      recordTo(recordSink, secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
       totalWallMs += r2.ms;
       if (r1.status === r2.status) {
         ccAgreed += 1;
@@ -1395,10 +1483,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
     // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single z3 with zero contention).
     if (solverMode === "portfolio" && bwEligible && canRace) {
-      const race = await raceSolversSideBySide(smt2, rem, starter);
+      const race = await raceSolversSideBySide(smt2, rem, queryStarter);
       for (let i = 0; i < race.attempts.length; i++) {
         const a = race.attempts[i] as SideBySideAttempt;
-        record(a.solver, role, partIndex, smt2, a.result, reductionChecked);
+        recordTo(recordSink, a.solver, role, partIndex, smt2, a.result, reductionChecked);
       }
       totalWallMs += race.result.ms;
       return race.result;
@@ -1409,9 +1497,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     if (crosscheckEnabled && !bwEligible) {
       ccIneligible += 1;
     }
-    const handle = starter(chosen, smt2, rem);
+    const handle = queryStarter(chosen, smt2, rem);
     const res = await handle.promise;
-    record(chosen, role, partIndex, smt2, res, reductionChecked);
+    recordTo(recordSink, chosen, role, partIndex, smt2, res, reductionChecked);
     totalWallMs += res.ms;
     return res;
   }
@@ -1437,22 +1525,83 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
-      for (let p = 0; p < candidateParts.length; p++) {
-        const pr = await solveQueryAsync(
-          roleFor(scope, "reduced_part"),
-          p,
-          candidateParts[p] as string,
-          true,
-        );
-        if (solverDisagreement) {
-          allUnsat = false;
-          disagreementDetail = pr.detail;
-          break;
+      if (partJobs >= 2 && candidateParts.length >= 2) {
+        const partAbort = createAbortSignal();
+        const partStarter = wrapStarterWithAbort(starter, partAbort);
+        const order: number[] = [];
+        for (let p = 0; p < candidateParts.length; p++) order.push(p);
+        order.sort((a, b) => (candidateParts[b] as string).length - (candidateParts[a] as string).length);
+        const perPartRecords: SolvedQueryRecord[][] = [];
+        for (let p = 0; p < candidateParts.length; p++) perPartRecords.push([]);
+        let cursor = 0;
+        const workerCount = Math.min(partJobs, candidateParts.length);
+        const workers: Promise<void>[] = [];
+        for (let w = 0; w < workerCount; w++) {
+          workers.push(
+            (async () => {
+              while (!partAbort.aborted && (extAbort === undefined || !extAbort.aborted)) {
+                const pos = cursor;
+                if (pos >= order.length) break;
+                cursor += 1;
+                const p = order[pos] as number;
+                const pr = await solveQueryAsync(
+                  roleFor(scope, "reduced_part"),
+                  p,
+                  candidateParts[p] as string,
+                  true,
+                  partStarter,
+                  perPartRecords[p] as SolvedQueryRecord[],
+                  partAbort,
+                );
+                if (solverDisagreement) {
+                  allUnsat = false;
+                  if (disagreementDetail.length === 0) disagreementDetail = pr.detail;
+                  triggerAbort(partAbort);
+                  break;
+                }
+                if (pr.status !== "unsat") {
+                  allUnsat = false;
+                  if (pr.status === "sat" && satPart === null) satPart = pr;
+                  triggerAbort(partAbort);
+                  break;
+                }
+              }
+            })(),
+          );
         }
-        if (pr.status !== "unsat") {
-          allUnsat = false;
-          if (pr.status === "sat") satPart = pr;
-          break;
+        await Promise.all(workers);
+        // Merge part evidence in deterministic partIndex order.
+        for (let p = 0; p < perPartRecords.length; p++) {
+          const recs = perPartRecords[p] as SolvedQueryRecord[];
+          for (let r = 0; r < recs.length; r++) {
+            const rec = recs[r] as SolvedQueryRecord;
+            queries.push(rec);
+            digests.push(rec.query_sha256);
+            if (opts.evidenceSink !== undefined) opts.evidenceSink.push(rec);
+          }
+        }
+      } else {
+        for (let p = 0; p < candidateParts.length; p++) {
+          if (extAbort !== undefined && extAbort.aborted) {
+            allUnsat = false;
+            break;
+          }
+          const pr = await solveQueryAsync(
+            roleFor(scope, "reduced_part"),
+            p,
+            candidateParts[p] as string,
+            true,
+          );
+          if (solverDisagreement) {
+            allUnsat = false;
+            disagreementDetail = pr.detail;
+            break;
+          }
+          if (pr.status !== "unsat") {
+            allUnsat = false;
+            if (pr.status === "sat") satPart = pr;
+            break;
+          }
         }
       }
       if (solverDisagreement) {
@@ -1627,6 +1776,10 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   secondarySolver?: ActiveSolver | null;
   crosscheckSolver?: boolean;
   parallelism?: number;
+  /** Maximum concurrent VC / part worker slots (defaults to `1`). */
+  jobs?: number;
+  /** Reuse isolated `(reset)`-framed persistent `z3 -in -smt2` workers (defaults to `true`). */
+  usePersistentZ3?: boolean;
   disableLiaFastpath?: boolean;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
@@ -1636,72 +1789,224 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   startQuery?: AsyncQueryStarter;
   nowMs?: () => number;
 }): Promise<BatchVcOutcome> {
-  const vcResults: BatchVcOutcome["vcResults"] = [];
-  let verdict: BatchVcOutcome["verdict"] = "PROVED";
-  let code = "ok";
   const crosscheckEnabled = opts.crosscheckSolver === true;
-  let agreed = 0;
-  let disagreed = 0;
-  let ineligible = 0;
+  const effectiveJobs = opts.jobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.jobs))) : 1;
+  const wantPersistent =
+    opts.usePersistentZ3 !== false &&
+    opts.startQuery === undefined &&
+    (opts.solver === "z3" || opts.solverMode === "portfolio");
+  const pool = wantPersistent ? new PersistentZ3Pool(effectiveJobs) : null;
+  const batchStarter: AsyncQueryStarter | undefined =
+    opts.startQuery !== undefined
+      ? opts.startQuery
+      : pool !== null
+        ? pool.createStarter(startSmt2Async)
+        : undefined;
 
-  for (let i = 0; i < opts.vcs.length; i++) {
-    const vc = opts.vcs[i] as VcSolveInput;
-    const result = await solveVcWithEvidenceAsync({
-      solver: opts.solver,
-      solverMode: opts.solverMode,
-      secondarySolver: opts.secondarySolver,
-      crosscheckSolver: crosscheckEnabled,
-      parallelism: opts.parallelism,
-      disableLiaFastpath: opts.disableLiaFastpath,
-      vc,
-      timeoutMs: opts.timeoutMs,
-      roleScope: opts.roleScope,
-      calleeTarget: opts.calleeTarget,
-      evidenceSink: opts.evidenceSink,
-      startQuery: opts.startQuery,
-      nowMs: opts.nowMs,
-    });
-    agreed += result.crosscheck.agreed;
-    disagreed += result.crosscheck.disagreed;
-    ineligible += result.crosscheck.ineligible;
-    vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });
+  try {
+    if (effectiveJobs <= 1 || opts.vcs.length <= 1) {
+      const vcResults: BatchVcOutcome["vcResults"] = [];
+      let verdict: BatchVcOutcome["verdict"] = "PROVED";
+      let code = "ok";
+      let agreed = 0;
+      let disagreed = 0;
+      let ineligible = 0;
 
-    if (result.solverDisagreement) {
+      for (let i = 0; i < opts.vcs.length; i++) {
+        const vc = opts.vcs[i] as VcSolveInput;
+        const result = await solveVcWithEvidenceAsync({
+          solver: opts.solver,
+          solverMode: opts.solverMode,
+          secondarySolver: opts.secondarySolver,
+          crosscheckSolver: crosscheckEnabled,
+          parallelism: opts.parallelism,
+          partJobs: effectiveJobs,
+          disableLiaFastpath: opts.disableLiaFastpath,
+          vc,
+          timeoutMs: opts.timeoutMs,
+          roleScope: opts.roleScope,
+          calleeTarget: opts.calleeTarget,
+          evidenceSink: opts.evidenceSink,
+          startQuery: batchStarter,
+          nowMs: opts.nowMs,
+        });
+        agreed += result.crosscheck.agreed;
+        disagreed += result.crosscheck.disagreed;
+        ineligible += result.crosscheck.ineligible;
+        vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });
+
+        if (result.solverDisagreement) {
+          verdict = "ERROR";
+          code = "prove-solver-disagreement";
+          break;
+        }
+
+        if (vc.kind === "non_vacuity") {
+          if (result.status === "unsat") {
+            verdict = "VACUOUS";
+            code = "prove-vacuous";
+            break;
+          }
+          if (result.status !== "sat") {
+            verdict = "UNKNOWN";
+            code = "prove-unknown";
+            break;
+          }
+        } else {
+          if (result.status === "sat") {
+            verdict = "REFUTED";
+            code = "prove-refuted";
+            break;
+          }
+          if (result.status !== "unsat") {
+            verdict = "UNKNOWN";
+            code = "prove-unknown";
+            break;
+          }
+        }
+      }
+
+      return {
+        ok: verdict === "PROVED",
+        verdict,
+        code,
+        crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+        vcResults,
+      };
+    }
+
+    // Multi-worker pool: schedule non_vacuity first, then proof VCs longest-first (LPT),
+    // cancelling sibling VCs immediately on first decisive failure, while emitting results
+    // and evidence in deterministic input VC order.
+    const nonVacIndices: number[] = [];
+    const proofIndices: number[] = [];
+    for (let i = 0; i < opts.vcs.length; i++) {
+      const vc = opts.vcs[i] as VcSolveInput;
+      if (vc.kind === "non_vacuity") nonVacIndices.push(i);
+      else proofIndices.push(i);
+    }
+    proofIndices.sort((a, b) => vcWorkWeight(opts.vcs[b] as VcSolveInput) - vcWorkWeight(opts.vcs[a] as VcSolveInput));
+    const schedule: number[] = [];
+    for (let i = 0; i < nonVacIndices.length; i++) schedule.push(nonVacIndices[i] as number);
+    for (let i = 0; i < proofIndices.length; i++) schedule.push(proofIndices[i] as number);
+
+    const resultsByIdx: (VcSolveResult | null)[] = [];
+    const evidenceByIdx: SolvedQueryRecord[][] = [];
+    for (let i = 0; i < opts.vcs.length; i++) {
+      resultsByIdx.push(null);
+      evidenceByIdx.push([]);
+    }
+
+    const batchAbort = createAbortSignal();
+    const workerCount = Math.min(effectiveJobs, opts.vcs.length);
+    const partJobsPerVc = Math.max(1, Math.floor(effectiveJobs / workerCount));
+    let cursor = 0;
+
+    const workers: Promise<void>[] = [];
+    for (let w = 0; w < workerCount; w++) {
+      workers.push(
+        (async () => {
+          while (!batchAbort.aborted) {
+            const pos = cursor;
+            if (pos >= schedule.length) break;
+            cursor += 1;
+            const origIdx = schedule[pos] as number;
+            const vc = opts.vcs[origIdx] as VcSolveInput;
+            const localSink = evidenceByIdx[origIdx] as SolvedQueryRecord[];
+            const result = await solveVcWithEvidenceAsync({
+              solver: opts.solver,
+              solverMode: opts.solverMode,
+              secondarySolver: opts.secondarySolver,
+              crosscheckSolver: crosscheckEnabled,
+              parallelism: opts.parallelism,
+              partJobs: partJobsPerVc,
+              abortSignal: batchAbort,
+              disableLiaFastpath: opts.disableLiaFastpath,
+              vc,
+              timeoutMs: opts.timeoutMs,
+              roleScope: opts.roleScope,
+              calleeTarget: opts.calleeTarget,
+              evidenceSink: localSink,
+              startQuery: batchStarter,
+              nowMs: opts.nowMs,
+            });
+            resultsByIdx[origIdx] = result;
+
+            let fatal = false;
+            if (result.solverDisagreement) {
+              fatal = true;
+            } else if (vc.kind === "non_vacuity") {
+              if (result.status !== "sat") fatal = true;
+            } else {
+              if (result.status !== "unsat") fatal = true;
+            }
+            if (fatal) {
+              triggerAbort(batchAbort);
+              break;
+            }
+          }
+        })(),
+      );
+    }
+    await Promise.all(workers);
+
+    const vcResults: BatchVcOutcome["vcResults"] = [];
+    let agreed = 0;
+    let disagreed = 0;
+    let ineligible = 0;
+    let hasError = false;
+    let hasVacuous = false;
+    let hasRefuted = false;
+    let hasUnknown = false;
+
+    for (let i = 0; i < opts.vcs.length; i++) {
+      const vc = opts.vcs[i] as VcSolveInput;
+      const res = resultsByIdx[i] as VcSolveResult | null;
+      if (res === null) continue;
+      agreed += res.crosscheck.agreed;
+      disagreed += res.crosscheck.disagreed;
+      ineligible += res.crosscheck.ineligible;
+      vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result: res });
+      const ev = evidenceByIdx[i] as SolvedQueryRecord[];
+      for (let e = 0; e < ev.length; e++) {
+        opts.evidenceSink.push(ev[e] as SolvedQueryRecord);
+      }
+
+      if (res.solverDisagreement) {
+        hasError = true;
+      } else if (vc.kind === "non_vacuity") {
+        if (res.status === "unsat") hasVacuous = true;
+        else if (res.status !== "sat") hasUnknown = true;
+      } else {
+        if (res.status === "sat") hasRefuted = true;
+        else if (res.status !== "unsat") hasUnknown = true;
+      }
+    }
+
+    let verdict: BatchVcOutcome["verdict"] = "PROVED";
+    let code = "ok";
+    if (hasError) {
       verdict = "ERROR";
       code = "prove-solver-disagreement";
-      break;
+    } else if (hasVacuous) {
+      verdict = "VACUOUS";
+      code = "prove-vacuous";
+    } else if (hasRefuted) {
+      verdict = "REFUTED";
+      code = "prove-refuted";
+    } else if (hasUnknown) {
+      verdict = "UNKNOWN";
+      code = "prove-unknown";
     }
 
-    if (vc.kind === "non_vacuity") {
-      if (result.status === "unsat") {
-        verdict = "VACUOUS";
-        code = "prove-vacuous";
-        break;
-      }
-      if (result.status !== "sat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    } else {
-      if (result.status === "sat") {
-        verdict = "REFUTED";
-        code = "prove-refuted";
-        break;
-      }
-      if (result.status !== "unsat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    }
+    return {
+      ok: verdict === "PROVED",
+      verdict,
+      code,
+      crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+      vcResults,
+    };
+  } finally {
+    if (pool !== null) pool.close();
   }
-
-  return {
-    ok: verdict === "PROVED",
-    verdict,
-    code,
-    crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
-    vcResults,
-  };
 }
