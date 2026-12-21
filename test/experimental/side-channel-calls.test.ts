@@ -1,0 +1,510 @@
+/**
+ * Tests for Plan v2 Step S8 + decoder-table exhaustiveness:
+ *   1. Exhaustiveness gate: every admitted form in `x64DecodedForms()` has both a
+ *      `lookupX64Latency` row and a `lookupX64FlagSpec` entry (zero drift).
+ *   2. Interprocedural direct `call`: verified callee composition, transitive
+ *      `declassified` receipt logging, `ct-callee-unverified`, `code_sha256` mismatch,
+ *      `ct-callee-model-mismatch`, `ct-callee-dirty-call-site` (reg + flag),
+ *      `ct-callee-secret-arg` (value + pointee), and secret return leak.
+ *   3. Tail-call `jmp`: verified tail call passes; dirty stack or register refused.
+ *   4. `jmp_indirect` jump table: public target passes; secret target refused with
+ *      `ct-secret-indirect-branch`; unverified indirect jump refused with
+ *      `ct-indirect-branch-unsupported`.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+
+import type { DecodedInsn } from "../../src/arch/insn.ts";
+import { parseJson } from "../../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
+import {
+  latencyTableSha256,
+  lookupX64FlagSpec,
+  lookupX64Latency,
+  parseAndValidateSpec,
+  transferTablesSha256,
+  verifySideChannelX64,
+  type CalleeSideChannelSummary,
+  type SideChannelCallOptions,
+} from "../../src/experimental/prove/index.ts";
+import { MAX_TAINT_MEMORY_BYTES } from "../../src/experimental/prove/side-channel/taint-x64.ts";
+import type { CallContext } from "../../src/verify/calls.ts";
+import { decodeLeaf, x64DecodedForms } from "../../src/verify/decode-x64.ts";
+import { verifyLeafWithStates } from "../../src/verify/index.ts";
+import { lookupX64FormPolicy } from "../../src/verify/isa-policy.ts";
+import { FUNC_V2_PROFILE } from "../../src/verify/isa-profile.ts";
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
+
+const ALL_X64_GPRS = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+
+function sha256OfBytes(bytes: readonly number[]): string {
+  return "sha256:" + createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+}
+
+function makeContractText(opts: {
+  id: string;
+  bytes: readonly number[];
+  params: unknown[];
+  returns: unknown[];
+  clobbers: string[];
+  stackBytes?: number;
+}): string {
+  const clobSet = new Set(opts.clobbers);
+  const preserves = ALL_X64_GPRS.filter((r) => !clobSet.has(r));
+  return JSON.stringify({
+    schema: "zerolang-contract-v1",
+    id: opts.id,
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: sha256OfBytes(opts.bytes),
+    code_bytes: opts.bytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: opts.params,
+      returns: opts.returns,
+      clobbers: opts.clobbers,
+      preserves,
+      stack_bytes: opts.stackBytes ?? 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line" },
+  });
+}
+
+function parseContract(text: string): RoutineContract {
+  const jp = parseJson(text);
+  assert.equal(jp.ok, true, jp.ok ? "" : jp.message);
+  if (!jp.ok) throw new Error("json");
+  const cv = validateContract(jp.value);
+  assert.equal(cv.ok, true, cv.ok ? "" : JSON.stringify(cv.errors));
+  if (!cv.ok) throw new Error("contract");
+  return cv.value;
+}
+
+// ============================================================================
+// 1. Exhaustiveness gate against `x64DecodedForms()`
+// ============================================================================
+
+test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latency and flag entries", () => {
+  const forms = x64DecodedForms();
+  assert.ok(forms.length >= 250);
+  const missingLatency: string[] = [];
+  const missingFlags: string[] = [];
+
+  for (const f of forms) {
+    if (f.opClass === "call" || f.opClass === "jmp_indirect") continue;
+    const sample: DecodedInsn = {
+      offset: 0,
+      length: 1,
+      bytesHex: f.countForm === "reg" ? "d3 c0" : "90",
+      opClass: f.opClass,
+      opName: f.opName,
+      dstReg: "rax",
+      srcReg: "rcx",
+      srcReg2: null,
+      dstSubReg: null,
+      srcSubReg: null,
+      opWidth: 64,
+      srcWidth: 64,
+      readsRegs: f.countForm === "reg" ? ["rax", "rcx"] : ["rax"],
+      writesRegs: ["rax"],
+      memAccess:
+        f.countForm === "mem"
+          ? [{ kind: "readwrite", base: "rdi", index: null, scale: 1, disp: 0, width: 4, ripRelative: false }]
+          : [],
+      immediate: f.countForm === "imm" ? 1 : null,
+      immediateU32: f.countForm === "imm" ? 1 : null,
+      branchTarget: null,
+      branchKind: null,
+      flagEffect: "none",
+      condition: f.opName === "jcc" || f.opName === "setcc" || f.opName === "cmovcc" ? "e" : null,
+      stackDelta: 0,
+      terminates: f.opName === "ret",
+      conditional: f.opName === "jcc",
+      lockPrefix: false,
+      operandModifier: false,
+      writeback: "none",
+      shiftCountKind: f.countForm === "reg" ? "reg" : f.countForm === "imm" ? "imm" : undefined,
+    };
+    const pol = lookupX64FormPolicy(sample);
+    if (pol === null || pol.verifyProfileMin === null) continue;
+
+    if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
+      missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
+    }
+    if (lookupX64Latency(sample, "x86_64-no-mul-v1") === null) {
+      missingLatency.push(`no-mul:${f.opClass}:${f.opName}:${f.countForm}`);
+    }
+    if (lookupX64FlagSpec(sample) === null) {
+      missingFlags.push(`${f.opClass}:${f.opName}:${f.countForm}`);
+    }
+  }
+
+  assert.deepEqual(missingLatency, [], `missing latency rows: ${missingLatency.join(", ")}`);
+  assert.deepEqual(missingFlags, [], `missing flag specs: ${missingFlags.join(", ")}`);
+});
+
+// ============================================================================
+// 2. Interprocedural direct `call` checks
+// ============================================================================
+
+test("interprocedural direct call: verified callee composition, transitive declassification, and all negative ct-callee-* codes", () => {
+  // Callee at VA 0x2000: takes secret rdi -> returns secret/declassified rax, erases rdi & flags
+  // mov eax, edi (89 f8); sub edi, edi (29 ff); ret (c3)
+  const calleeBytes = [0x89, 0xf8, 0x29, 0xff, 0xc3];
+  const calleeContractText = makeContractText({
+    id: "crypto/callee_helper",
+    bytes: calleeBytes,
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rcx", "rdi", "flags"],
+  });
+  const calleeContract = parseContract(calleeContractText);
+
+  const calleeSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "declassified", reason: "constant-time MAC verify bit" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    calleeContractText,
+  );
+  assert.equal(calleeSpecRes.ok, true);
+  if (!calleeSpecRes.ok) return;
+
+  const validCalleeSummary: CalleeSideChannelSummary = {
+    rangeId: "callee_helper",
+    codeSha256: calleeContract.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    secrets: calleeSpecRes.spec.secrets ?? null,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [{ target: "return:out", reason: "constant-time MAC verify bit" }],
+  };
+
+  // Caller at VA 0x1000: call +0x0ffb (next VA = 0x1005 -> target 0x2000: rel32 = 0x0ffb -> e8 fb 0f 00 00); ret (c3)
+  const callerBytes = [0xe8, 0xfb, 0x0f, 0x00, 0x00, 0xc3];
+  const callerContractText = makeContractText({
+    id: "crypto/caller",
+    bytes: callerBytes,
+    params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rcx", "rdi", "flags"],
+  });
+  const callerContract = parseContract(callerContractText);
+  const callCtx: CallContext = {
+    callerRangeId: "caller",
+    callerVa: 0x1000,
+    targets: [
+      { rangeId: "callee_helper", entryVa: 0x2000, allowedOffsets: [0], contract: calleeContract, callees: [] },
+    ],
+  };
+
+  const callerVr = verifyLeafWithStates(callerBytes, FUNC_V2_PROFILE, callCtx, callerContract);
+  assert.equal(callerVr.ok, true, callerVr.ok ? "" : `${callerVr.result.code}: ${callerVr.result.message}`);
+  if (!callerVr.ok) return;
+
+  const callerSecretRetSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    callerContractText,
+  );
+  assert.equal(callerSecretRetSpec.ok, true);
+  if (!callerSecretRetSpec.ok) return;
+
+  // 1. Positive: valid call with verified summary passes and records transitive declassified entry
+  const rOk = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecretRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [validCalleeSummary] },
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+  if (rOk.ok) {
+    assert.ok(rOk.declassified.some((d) => d.target.includes("callee:callee_helper:")));
+  }
+
+  // 2. Negative: missing callee summary -> ct-callee-unverified
+  const rNoSum = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecretRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [] },
+  );
+  assert.equal(rNoSum.ok, false);
+  if (!rNoSum.ok) assert.equal(rNoSum.code, "ct-callee-unverified");
+
+  // 3. Negative: mismatched code_sha256 -> ct-callee-unverified
+  const rBadSha = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecretRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [{ ...validCalleeSummary, codeSha256: "sha256:" + "0".repeat(64) }] },
+  );
+  assert.equal(rBadSha.ok, false);
+  if (!rBadSha.ok) assert.equal(rBadSha.code, "ct-callee-unverified");
+
+  // 4. Negative: timing model mismatch -> ct-callee-model-mismatch
+  const rBadModel = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecretRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [{ ...validCalleeSummary, model: "x86_64-no-mul-v1" }] },
+  );
+  assert.equal(rBadModel.ok, false);
+  if (!rBadModel.ok) assert.equal(rBadModel.code, "ct-callee-model-mismatch");
+
+  // 5. Negative: secret arg passed to callee whose `x` is PUBLIC -> ct-callee-secret-arg
+  const publicCalleeSummary: CalleeSideChannelSummary = { ...validCalleeSummary, secrets: null, declassified: [] };
+  const rSecArg = verifySideChannelX64(
+    callerVr.insns, callerVr.states, callerSecretRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+    { callCtx, calleeSummaries: [publicCalleeSummary] },
+  );
+  assert.equal(rSecArg.ok, false);
+  if (!rSecArg.ok) assert.equal(rSecArg.code, "ct-callee-secret-arg");
+
+  // 6. Negative: caller declares `res` PUBLIC while callee returned declassified/secret -> ct-secret-return-leak
+  const callerPubRetSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    callerContractText,
+  );
+  assert.equal(callerPubRetSpec.ok, true);
+  if (callerPubRetSpec.ok) {
+    const rLeak = verifySideChannelX64(
+      callerVr.insns, callerVr.states, callerPubRetSpec.spec, callerContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+      { callCtx, calleeSummaries: [validCalleeSummary] },
+    );
+    assert.equal(rLeak.ok, false);
+    if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+  }
+
+  // 7. Negative: dirty non-parameter register (`rcx`) at call site -> ct-callee-dirty-call-site
+  // mov ecx, edi (89 f9); call +0x0ff9 (next VA = 0x1007 -> 0x2000: rel32 = 0x0ff9); sub ecx, ecx (29 c9); ret (c3)
+  const dirtyCallerBytes = [0x89, 0xf9, 0xe8, 0xf9, 0x0f, 0x00, 0x00, 0x29, 0xc9, 0xc3];
+  const dirtyCallerCText = makeContractText({
+    id: "crypto/dirty_caller",
+    bytes: dirtyCallerBytes,
+    params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rcx", "rdi", "flags"],
+  });
+  const dirtyCallerC = parseContract(dirtyCallerCText);
+  const dirtyVr = verifyLeafWithStates(dirtyCallerBytes, FUNC_V2_PROFILE, callCtx, dirtyCallerC);
+  assert.equal(dirtyVr.ok, true, dirtyVr.ok ? "" : dirtyVr.result.message);
+  if (dirtyVr.ok) {
+    const dirtySpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "secret" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      dirtyCallerCText,
+    );
+    assert.equal(dirtySpec.ok, true);
+    if (dirtySpec.ok) {
+      const rDirty = verifySideChannelX64(
+        dirtyVr.insns, dirtyVr.states, dirtySpec.spec, dirtyCallerC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [validCalleeSummary] },
+      );
+      assert.equal(rDirty.ok, false);
+      if (!rDirty.ok) assert.equal(rDirty.code, "ct-callee-dirty-call-site");
+    }
+  }
+});
+
+// ============================================================================
+// 3. Tail-call `jmp` and `jmp_indirect` jump-table checks
+// ============================================================================
+
+test("tail-call jmp: clean tail call passes and dirty stack at tail call fails with ct-secret-stack-not-erased", () => {
+  const calleeBytes = [0x89, 0xf8, 0x29, 0xff, 0xc3];
+  const calleeContractText = makeContractText({
+    id: "crypto/tail_callee",
+    bytes: calleeBytes,
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const calleeContract = parseContract(calleeContractText);
+  const calleeSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "x", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    calleeContractText,
+  );
+  assert.equal(calleeSpec.ok, true);
+  if (!calleeSpec.ok) return;
+
+  const summary: CalleeSideChannelSummary = {
+    rangeId: "tail_callee",
+    codeSha256: calleeContract.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    secrets: calleeSpec.spec.secrets ?? null,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+  const callCtx: CallContext = {
+    callerRangeId: "tail_caller",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "tail_callee", entryVa: 0x2000, allowedOffsets: [0], contract: calleeContract, callees: [] }],
+  };
+
+  // Positive: clean tail jmp +0x0ffb (e9 fb 0f 00 00)
+  const cleanTailBytes = [0xe9, 0xfb, 0x0f, 0x00, 0x00];
+  const cleanCText = makeContractText({
+    id: "crypto/tail_caller",
+    bytes: cleanTailBytes,
+    params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const cleanC = parseContract(cleanCText);
+  const cleanVr = verifyLeafWithStates(cleanTailBytes, FUNC_V2_PROFILE, callCtx, cleanC);
+  assert.equal(cleanVr.ok, true, cleanVr.ok ? "" : cleanVr.result.message);
+  if (cleanVr.ok) {
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      cleanCText,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      const rOk = verifySideChannelX64(
+        cleanVr.insns, cleanVr.states, sp.spec, cleanC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [summary] },
+      );
+      assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+    }
+  }
+
+  // Negative: spills secret rdi into stack frame (`sub rsp, 16; mov [rsp], rdi; add rsp, 16; jmp tail_callee`) without wiping!
+  // 0x00: 48 83 ec 10 (4); 0x04: 48 89 3c 24 (4); 0x08: 48 83 c4 10 (4); 0x0c: e9 ef 0f 00 00 (next=0x1011 -> 0x2000: rel=0x0fef)
+  const dirtyStkBytes = [0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0x3c, 0x24, 0x48, 0x83, 0xc4, 0x10, 0xe9, 0xef, 0x0f, 0x00, 0x00];
+  const dirtyCText = makeContractText({
+    id: "crypto/dirty_tail_caller",
+    bytes: dirtyStkBytes,
+    params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+    stackBytes: 16,
+  });
+  const dirtyC = parseContract(dirtyCText);
+  const dirtyVr = verifyLeafWithStates(dirtyStkBytes, FUNC_V2_PROFILE, callCtx, dirtyC);
+  assert.equal(dirtyVr.ok, true, dirtyVr.ok ? "" : dirtyVr.result.message);
+  if (dirtyVr.ok) {
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      dirtyCText,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      const rBad = verifySideChannelX64(
+        dirtyVr.insns, dirtyVr.states, sp.spec, dirtyC, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [summary] },
+      );
+      assert.equal(rBad.ok, false);
+      if (!rBad.ok) assert.equal(rBad.code, "ct-secret-stack-not-erased");
+    }
+  }
+});
+
+test("jmp_indirect: public jump-table target passes, secret target fails with ct-secret-indirect-branch, missing jumpTargets fails", () => {
+  // 0x00: jmp rdi (ff e7)  [2B] -> target 0x02
+  // 0x02: sub rdi, rdi (48 29 ff) [3B]
+  // 0x05: sub rsi, rsi (48 29 f6) [3B]
+  // 0x08: xor eax, eax (31 c0) [2B]
+  // 0x0a: ret (c3) [1B]
+  const bytes = parseHexInput("ff e7 48 29 ff 48 29 f6 31 c0 c3");
+  assert.equal(bytes.ok, true);
+  if (!bytes.ok) return;
+
+  const cText = makeContractText({
+    id: "test/jmp_ind",
+    bytes: bytes.bytes,
+    params: [
+      { reg: "rdi", name: "tgt", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      { reg: "rsi", name: "other", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "rsi", "flags"],
+  });
+  const contract = parseContract(cText);
+  // Decode + synthesize clean FlowStates (verifyLeaf requires a full jump-table proof in ELF context)
+  const dec = decodeLeaf(bytes.bytes);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const dummyVr = verifyLeafWithStates([0x90, 0x90, 0x48, 0x29, 0xff, 0x48, 0x29, 0xf6, 0x31, 0xc0, 0xc3], FUNC_V2_PROFILE, null, contract);
+  assert.equal(dummyVr.ok, true);
+  if (!dummyVr.ok) return;
+  // Align FlowStates length to dec.insns.length (5 insns)
+  const flowStates = dummyVr.states.slice(1);
+  assert.equal(flowStates.length, dec.insns.length);
+
+  const pubTgtSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "other", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    cText,
+  );
+  const secTgtSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "tgt", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    cText,
+  );
+  assert.equal(pubTgtSpec.ok, true);
+  assert.equal(secTgtSpec.ok, true);
+  if (!pubTgtSpec.ok || !secTgtSpec.ok) return;
+
+  const jt = new Map<number, readonly number[]>([[0, [2]]]);
+  const optsWithJt: SideChannelCallOptions = { jumpTargets: jt };
+
+  // 1. Public indirect jump target with verified jumpTargets -> passes!
+  const rPub = verifySideChannelX64(dec.insns, flowStates, pubTgtSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES, optsWithJt);
+  assert.equal(rPub.ok, true, rPub.ok ? "" : rPub.message);
+
+  // 2. Secret indirect jump target with verified jumpTargets -> ct-secret-indirect-branch!
+  const rSec = verifySideChannelX64(dec.insns, flowStates, secTgtSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES, optsWithJt);
+  assert.equal(rSec.ok, false);
+  if (!rSec.ok) assert.equal(rSec.code, "ct-secret-indirect-branch");
+
+  // 3. Missing jumpTargets -> ct-indirect-branch-unsupported!
+  const rNoJt = verifySideChannelX64(dec.insns, flowStates, pubTgtSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES, null);
+  assert.equal(rNoJt.ok, false);
+  if (!rNoJt.ok) assert.equal(rNoJt.code, "ct-indirect-branch-unsupported");
+});

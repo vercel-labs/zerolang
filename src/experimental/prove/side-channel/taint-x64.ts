@@ -7,6 +7,7 @@
  */
 import type { DecodedInsn, MemAccess } from "../../../arch/insn.ts";
 import type { RoutineContract } from "../../../catalog/schema.ts";
+import { resolveCallTarget, type CallTarget } from "../../../verify/calls.ts";
 import { buildCfg } from "../../../verify/cfg.ts";
 import {
   frameAccessRange,
@@ -54,8 +55,10 @@ import {
   VEC_LANE_128,
   VEC_LANE_256,
   VEC_LANE_512,
+  type CalleeSideChannelSummary,
   type CtModelId,
   type DeclassifiedEntry,
+  type SideChannelCallOptions,
   type SideChannelResult,
   type SideChannelViolation,
   type Tier2EraseObligation,
@@ -822,6 +825,192 @@ function writeMemTaint(
 
 type StepOutcome = { ok: true; next: TaintState } | SideChannelViolation;
 
+function findCalleeSummary(
+  summaries: readonly CalleeSideChannelSummary[] | undefined,
+  rangeId: string,
+): CalleeSideChannelSummary | null {
+  if (summaries === undefined) return null;
+  for (let i = 0; i < summaries.length; i++) {
+    const s = summaries[i] as CalleeSideChannelSummary;
+    if (s.rangeId === rangeId) return s;
+  }
+  return null;
+}
+
+function validateCalleeSummary(
+  insn: DecodedInsn,
+  target: CallTarget,
+  summary: CalleeSideChannelSummary | null,
+  model: CtModelId,
+  expectedLatSha: string,
+  expectedTransferSha: string,
+): SideChannelViolation | null {
+  if (summary === null) {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' has no verified side-channel summary at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (!summary.constantTime || summary.secretErasure !== "proved") {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' is not proved constant-time and secret-erasing at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (summary.codeSha256 !== target.contract.code_sha256) {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' summary code_sha256 disagrees with pinned contract at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (
+    summary.model !== model ||
+    summary.latencyTableSha256 !== expectedLatSha ||
+    summary.transferTablesSha256 !== expectedTransferSha
+  ) {
+    return fail(
+      "ct-callee-model-mismatch",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' summary timing model or table digest disagrees with caller model '${model}' at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  return null;
+}
+
+function checkCallSiteAndArgs(
+  pre: TaintState,
+  insn: DecodedInsn,
+  flowState: FlowState,
+  target: CallTarget,
+  summary: CalleeSideChannelSummary,
+  regionsMeta: readonly RegionMeta[],
+  aliasMatrix: readonly (readonly boolean[])[],
+  isTailCall: boolean,
+): SideChannelViolation | null {
+  const calleeParams = target.contract.abi.params;
+  const calleeParamGprs = new Set<number>();
+  for (let i = 0; i < calleeParams.length; i++) {
+    const cp = calleeParams[i] as (typeof calleeParams)[number];
+    const idx = gprIndex(cp.reg);
+    if (idx >= 0) calleeParamGprs.add(idx);
+  }
+  const calleePreserved = new Set<string>(target.contract.abi.preserves);
+
+  // 1. Cleanliness check: non-param, non-preserved GPRs, vectors, masks, and flags must be Public
+  for (let g = 0; g < GPR_COUNT; g++) {
+    const rName = REG64[g] as string;
+    if (calleeParamGprs.has(g)) continue;
+    if (!isTailCall && calleePreserved.has(rName)) continue;
+    if (isTailCall && calleePreserved.has(rName) && flowState.written[g] === false) continue;
+    if ((pre.gpr[g] as number) !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        rName + ":" + formatLaneRange(pre.gpr[g] as number),
+        `non-parameter register '${rName}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  for (let v = 0; v < VEC_COUNT; v++) {
+    if ((pre.vec[v] as number) !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        "zmm" + String(v),
+        `vector register 'zmm${String(v)}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  for (let k = 0; k < KMASK_COUNT; k++) {
+    if ((pre.kmask[k] as number) !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        "k" + String(k),
+        `opmask register 'k${String(k)}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  if (!calleePreserved.has("flags")) {
+    for (let f = 0; f < FLAG_COUNT; f++) {
+      if ((pre.flags[f] as number) !== 0) {
+        return fail(
+          "ct-callee-dirty-call-site",
+          insn,
+          "interprocedural",
+          "flag:" + (FLAG_NAMES[f] as string),
+          `status flag '${FLAG_NAMES[f] as string}' holds secret taint at ${isTailCall ? "tail-call" : "call"} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+        );
+      }
+    }
+  }
+
+  // 2. Argument classification check: secret values or secret pointees require matching callee secret scope
+  const calleeSecParams = summary.secrets !== null ? summary.secrets.params : [];
+  for (let i = 0; i < calleeParams.length; i++) {
+    const cp = calleeParams[i] as (typeof calleeParams)[number];
+    let acceptsValue = false;
+    let acceptsPointee = false;
+    for (let j = 0; j < calleeSecParams.length; j++) {
+      const sp = calleeSecParams[j] as (typeof calleeSecParams)[number];
+      if (sp.name === cp.name) {
+        if (sp.scope === "value" || sp.scope === "both") acceptsValue = true;
+        if (sp.scope === "pointee" || sp.scope === "both") acceptsPointee = true;
+      }
+    }
+    const gIdx = gprIndex(cp.reg);
+    if (gIdx >= 0 && (pre.gpr[gIdx] as number) !== 0 && !acceptsValue) {
+      return fail(
+        "ct-callee-secret-arg",
+        insn,
+        "interprocedural",
+        `${target.rangeId}:${cp.name}`,
+        `secret value in '${cp.reg}' passed to public parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
+      );
+    }
+    if (cp.kind === "ptr" && gIdx >= 0) {
+      const rv = flowState.regs[gIdx];
+      if (rv !== undefined && isPtr(rv)) {
+        const bases = ptrBases(rv);
+        let pointeeSecret = false;
+        for (let b = 0; b < bases.length; b++) {
+          const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
+          if (rIdx >= 0) {
+            const row = aliasMatrix[rIdx] as readonly boolean[];
+            for (let j = 0; j < regionsMeta.length; j++) {
+              if (row[j] === true && (pre.regions[j] as number) !== 0) pointeeSecret = true;
+            }
+          }
+        }
+        if (pointeeSecret && !acceptsPointee) {
+          return fail(
+            "ct-callee-secret-arg",
+            insn,
+            "interprocedural",
+            `${target.rangeId}:*${cp.name}`,
+            `pointer to secret memory passed in '${cp.reg}' to public pointee parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
+          );
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function stepTaintInsn(
   pre: TaintState,
   insn: DecodedInsn,
@@ -832,12 +1021,179 @@ function stepTaintInsn(
   enforceCt: boolean,
   maxStack: number,
   budget: TaintMemBudget,
+  contract: RoutineContract,
+  callOpts: SideChannelCallOptions | null,
+  tailCallOffsets: ReadonlySet<number>,
+  expectedLatSha: string,
+  expectedTransferSha: string,
+  transitiveDeclassified: DeclassifiedEntry[] | null,
 ): StepOutcome {
   if (insn.opClass === "call") {
-    return fail("ct-call-unsupported", insn, "constant-time", "call", `calls inside secret-annotated routines are not yet supported at 0x${insn.offset.toString(16)}`);
+    const callCtx = callOpts?.callCtx ?? null;
+    if (callCtx === null) {
+      return fail("ct-call-unsupported", insn, "constant-time", "call", `calls inside secret-annotated routines require a verified CallContext and calleeSummaries at 0x${insn.offset.toString(16)}`);
+    }
+    const resolved = resolveCallTarget(insn, callCtx, "call", contract);
+    if (!resolved.ok) {
+      return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
+    }
+    const target = resolved.target;
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
+    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    if (sumErr !== null) return sumErr;
+    const validSum = summary as CalleeSideChannelSummary;
+
+    if (enforceCt) {
+      const siteErr = checkCallSiteAndArgs(pre, insn, flowState, target, validSum, regionsMeta, aliasMatrix, false);
+      if (siteErr !== null) return siteErr;
+    }
+
+    const next = cloneTaintState(pre, budget);
+    if (next === null) {
+      return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+    }
+    // Callee guarantees erasure of every clobbered GPR, vector, mask, and flag.
+    for (let i = 0; i < target.contract.abi.clobbers.length; i++) {
+      const cl = target.contract.abi.clobbers[i] as string;
+      if (cl === "flags") {
+        for (let f = 0; f < FLAG_COUNT; f++) next.flags[f] = 0;
+        continue;
+      }
+      const gIdx = gprIndex(cl);
+      if (gIdx >= 0) { next.gpr[gIdx] = 0; continue; }
+      const vIdx = parseVecReg(cl);
+      if (vIdx !== null) { next.vec[vIdx.vecIdx] = 0; continue; }
+      const kIdx = parseKmaskReg(cl);
+      if (kIdx >= 0) { next.kmask[kIdx] = 0; }
+    }
+    // Apply callee return classifications (both "secret" and "declassified" stay Secret in caller!).
+    const calleeSecRets = validSum.secrets !== null ? validSum.secrets.returns : [];
+    for (let i = 0; i < target.contract.abi.returns.length; i++) {
+      const cr = target.contract.abi.returns[i] as (typeof target.contract.abi.returns)[number];
+      let cls: SpecSecretClassification = "public";
+      let reason: string | null = null;
+      for (let j = 0; j < calleeSecRets.length; j++) {
+        const sr = calleeSecRets[j] as (typeof calleeSecRets)[number];
+        if (sr.name === cr.name) { cls = sr.classification; reason = sr.reason; break; }
+      }
+      const gIdx = gprIndex(cr.reg);
+      if (gIdx >= 0) {
+        next.gpr[gIdx] = cls === "public" ? 0 : LANE_FULL64;
+      }
+      if (enforceCt && cls === "declassified" && reason !== null && transitiveDeclassified !== null) {
+        transitiveDeclassified.push({ target: `callee:${target.rangeId}:return:${cr.name}`, reason });
+      }
+    }
+    // Propagate callee secret outputs into caller memory regions & log transitive declassifications.
+    const calleeSecOuts = validSum.secrets !== null ? validSum.secrets.outputs : [];
+    for (let i = 0; i < calleeSecOuts.length; i++) {
+      const co = calleeSecOuts[i] as (typeof calleeSecOuts)[number];
+      for (let p = 0; p < target.contract.abi.params.length; p++) {
+        const cp = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+        if (cp.name === co.ptr) {
+          const gIdx = gprIndex(cp.reg);
+          const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
+          if (rv !== undefined && isPtr(rv)) {
+            const bases = ptrBases(rv);
+            for (let b = 0; b < bases.length; b++) {
+              const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
+              if (rIdx >= 0) {
+                const row = aliasMatrix[rIdx] as readonly boolean[];
+                for (let j = 0; j < regionsMeta.length; j++) {
+                  if (row[j] === true) {
+                    next.regions[j] = 1;
+                    next.regionBytes[j] = null;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (enforceCt && co.classification === "declassified" && co.reason !== null && transitiveDeclassified !== null) {
+        transitiveDeclassified.push({ target: `callee:${target.rangeId}:output:${co.ptr}`, reason: co.reason });
+      }
+    }
+    if (enforceCt && transitiveDeclassified !== null) {
+      for (let i = 0; i < validSum.declassified.length; i++) {
+        const d = validSum.declassified[i] as DeclassifiedEntry;
+        transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
+      }
+    }
+    return { ok: true, next };
   }
+
+  if (insn.opClass === "jmp" && tailCallOffsets.has(insn.offset)) {
+    const callCtx = callOpts?.callCtx ?? null;
+    if (callCtx === null) {
+      return fail("ct-call-unsupported", insn, "constant-time", "tail-call", `tail calls require a verified CallContext and calleeSummaries at 0x${insn.offset.toString(16)}`);
+    }
+    const resolved = resolveCallTarget(insn, callCtx, "tail-call", contract);
+    if (!resolved.ok) {
+      return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
+    }
+    const target = resolved.target;
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
+    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    if (sumErr !== null) return sumErr;
+    const validSum = summary as CalleeSideChannelSummary;
+    if (enforceCt) {
+      const siteErr = checkCallSiteAndArgs(pre, insn, flowState, target, validSum, regionsMeta, aliasMatrix, true);
+      if (siteErr !== null) return siteErr;
+      // Caller's private stack and red zone must be erased before tail-jumping
+      if (pre.stack !== null) {
+        for (let b = 0; b < pre.stack.length; b++) {
+          if ((pre.stack[b] as number) !== 0) {
+            return fail(
+              "ct-secret-stack-not-erased",
+              insn,
+              "secret-erasure",
+              `stack[depth=${String(b + 1)}]`,
+              `stack byte at depth ${String(b + 1)} retains secret taint at tail-call to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+            );
+          }
+        }
+      }
+      if (transitiveDeclassified !== null) {
+        for (let i = 0; i < validSum.declassified.length; i++) {
+          const d = validSum.declassified[i] as DeclassifiedEntry;
+          transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
+        }
+      }
+    }
+    const next = cloneTaintState(pre, budget);
+    if (next === null) {
+      return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+    }
+    return { ok: true, next };
+  }
+
   if (insn.opClass === "jmp_indirect") {
-    return fail("ct-indirect-branch-unsupported", insn, "constant-time", "jmp_indirect", `indirect jumps inside secret-annotated routines are not yet supported at 0x${insn.offset.toString(16)}`);
+    const jt = callOpts?.jumpTargets ?? null;
+    if (jt === null || !jt.has(insn.offset)) {
+      return fail("ct-indirect-branch-unsupported", insn, "constant-time", "jmp_indirect", `indirect jumps require verified jump-table targets at 0x${insn.offset.toString(16)}`);
+    }
+    if (enforceCt) {
+      for (let i = 0; i < insn.memAccess.length; i++) {
+        const m = insn.memAccess[i] as MemAccess;
+        const addrErr = checkMemAddrPublic(pre, insn, m);
+        if (addrErr !== null) return addrErr;
+        if (readMemTaint(pre, flowState, m, regionsMeta, aliasMatrix) !== 0) {
+          return fail("ct-secret-indirect-branch", insn, "constant-time", "jmp_indirect:mem", `indirect jump target loaded from secret memory at 0x${insn.offset.toString(16)}`);
+        }
+      }
+      for (let i = 0; i < insn.readsRegs.length; i++) {
+        const r = insn.readsRegs[i] as string;
+        if (readGprTaint(pre, r) !== 0) {
+          return fail("ct-secret-indirect-branch", insn, "constant-time", "jmp_indirect:" + r, `indirect jump target register '${r}' holds secret taint at 0x${insn.offset.toString(16)}`);
+        }
+      }
+    }
+    const next = cloneTaintState(pre, budget);
+    if (next === null) {
+      return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+    }
+    return { ok: true, next };
   }
 
   if (!isX64FormCtEligible(insn)) {
@@ -1069,8 +1425,8 @@ function stepTaintInsn(
         );
       }
     } else if (insn.opClass === "bmi") {
-      // Control operand is readsRegs[0] (vvvv)
-      const ctrl = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : null;
+      // Control operand from decoder `ctrlReg` (fallback: readsRegs[0])
+      const ctrl = insn.ctrlReg ?? (insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : null);
       if (ctrl === null || readGprTaint(pre, ctrl) !== 0) {
         return fail(
           "ct-secret-var-latency",
@@ -1078,6 +1434,17 @@ function stepTaintInsn(
           "constant-time",
           insn.opName + ":ctrl",
           `BMI instruction '${insn.opName}' uses secret control operand at 0x${insn.offset.toString(16)}`,
+        );
+      }
+    } else if (insn.opName === "vpsllvd") {
+      const cntVec = insn.srcReg2 ?? (insn.readsRegs.length >= 2 ? (insn.readsRegs[1] as string) : null);
+      if (cntVec === null || readAnyRegTaint(pre, cntVec) !== 0) {
+        return fail(
+          "ct-secret-var-latency",
+          insn,
+          "constant-time",
+          "vpsllvd:count",
+          `variable vector shift 'vpsllvd' uses secret count vector at 0x${insn.offset.toString(16)}`,
         );
       }
     }
@@ -1370,6 +1737,7 @@ export function verifySideChannelX64(
   profile: LeafProfile,
   model: CtModelId = "x86_64-doitm-v1",
   maxMemoryBytes: number = MAX_TAINT_MEMORY_BYTES,
+  callOpts: SideChannelCallOptions | null = null,
 ): SideChannelResult {
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
@@ -1464,7 +1832,7 @@ export function verifySideChannelX64(
     }
   }
 
-  // Build CFG and RPO order
+  // Build CFG and RPO order (including tail-call offsets and verified jump-table targets when supplied)
   const indexOf = new Map<number, number>();
   let byteLength = 0;
   for (let i = 0; i < insns.length; i++) {
@@ -1473,12 +1841,44 @@ export function verifySideChannelX64(
     const end = ins.offset + ins.length;
     if (end > byteLength) byteLength = end;
   }
-  const cfgRes = buildCfg(insns, indexOf, byteLength);
+  const tailCallOffsets = new Set<number>();
+  if (callOpts !== null && callOpts.callCtx !== undefined && callOpts.callCtx !== null) {
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i] as DecodedInsn;
+      if (ins.opClass === "jmp" && ins.branchTarget !== null && (ins.branchTarget < 0 || ins.branchTarget >= byteLength)) {
+        tailCallOffsets.add(ins.offset);
+      }
+    }
+  }
+  let cfgJumpTargets: Map<number, number[]> | null = null;
+  if (callOpts !== null && callOpts.jumpTargets !== undefined && callOpts.jumpTargets !== null) {
+    cfgJumpTargets = new Map<number, number[]>();
+    for (const [srcOff, dstOffs] of callOpts.jumpTargets.entries()) {
+      const srcIdx = indexOf.get(srcOff);
+      if (srcIdx === undefined) continue;
+      const dstIndices: number[] = [];
+      for (let d = 0; d < dstOffs.length; d++) {
+        const dstIdx = indexOf.get(dstOffs[d] as number);
+        if (dstIdx !== undefined) dstIndices.push(dstIdx);
+      }
+      cfgJumpTargets.set(srcIdx, dstIndices);
+    }
+  }
+  const cfgRes = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    tailCallOffsets.size > 0 ? tailCallOffsets : null,
+    cfgJumpTargets,
+  );
   if (!cfgRes.ok) {
-    return fail("ct-unmodeled-insn", insns[0] as DecodedInsn, "cfg", cfgRes.violation.code, cfgRes.violation.message);
+    const code = cfgRes.violation.code === "unproven-indirect-jump" ? "ct-indirect-branch-unsupported" : "ct-unmodeled-insn";
+    return fail(code, insns[0] as DecodedInsn, "cfg", cfgRes.violation.code, cfgRes.violation.message);
   }
   const cfg = cfgRes.cfg;
   const { reachable, rpo } = computeRpo(cfg.succ, insns.length);
+  const expectedLatSha = latencyTableSha256(model);
+  const expectedTransferSha = transferTablesSha256();
 
   // Lazy per-instruction taint states: allocate only for reached instructions on demand!
   const inStates: (TaintState | null)[] = new Array<TaintState | null>(insns.length);
@@ -1515,6 +1915,12 @@ export function verifySideChannelX64(
         false,
         maxStack,
         budget,
+        contract,
+        callOpts,
+        tailCallOffsets,
+        expectedLatSha,
+        expectedTransferSha,
+        null,
       );
       if (!stepRes.ok) return stepRes;
       const succs = cfg.succ[idx] as readonly number[];
@@ -1584,7 +1990,23 @@ export function verifySideChannelX64(
     const insn = insns[idx] as DecodedInsn;
     const fState = flowStates[idx] as FlowState;
 
-    const checked = stepTaintInsn(stIn, insn, fState, model, regionsMeta, aliasMatrix, true, maxStack, budget);
+    const checked = stepTaintInsn(
+      stIn,
+      insn,
+      fState,
+      model,
+      regionsMeta,
+      aliasMatrix,
+      true,
+      maxStack,
+      budget,
+      contract,
+      callOpts,
+      tailCallOffsets,
+      expectedLatSha,
+      expectedTransferSha,
+      declassified,
+    );
     if (!checked.ok) return checked;
 
     if (fState.frame.frameAlloc > maxErasedStackDepth) {
