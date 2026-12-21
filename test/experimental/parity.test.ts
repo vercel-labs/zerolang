@@ -56,6 +56,17 @@ const CASES: readonly Case[] = [
     ],
     env: {},
   },
+  {
+    args: [
+      "--experimental=prove", "prove",
+      "--hex", "test/experimental/fixtures/prove/chacha20_qr.hex",
+      "--contract", "test/experimental/fixtures/prove/chacha20_qr.contract.json",
+      "--spec", "test/experimental/fixtures/prove/chacha20_qr.spec.json",
+      "--profile", "zerolang-func-v2",
+      "--mode", "side-channel",
+    ],
+    env: {},
+  },
 ];
 
 type Outcome = { status: number; stdout: string; stderr: string };
