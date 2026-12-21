@@ -180,6 +180,15 @@ type ExecLoc =
   | { kind: "at"; offset: number }
   | { kind: "returned" };
 
+type RecordedMemAccess = {
+  addr: string;
+  width: number;
+  write: boolean;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
 type SymState = {
   regs: Map<string, string>;
   mem: string;
@@ -191,6 +200,7 @@ type SymState = {
   path: string[];
   decls: string[];
   defs: string[];
+  memAccesses: RecordedMemAccess[];
   nextSym: { n: number };
   termBudget: { remaining: number };
 };
@@ -266,6 +276,7 @@ function cloneState(st: SymState): SymState {
     path: st.path.slice(),
     decls: st.decls.slice(),
     defs: st.defs.slice(),
+    memAccesses: st.memAccesses.slice(),
     nextSym: st.nextSym,
     termBudget: st.termBudget,
   };
@@ -291,7 +302,7 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], nextSym, termBudget },
+    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], nextSym, termBudget },
     decls,
   };
 }
@@ -520,7 +531,16 @@ function lowerIrExpr(
       if (expr.width !== 1 && expr.width !== 2 && expr.width !== 4 && expr.width !== 8) return null;
       const addr = calcIrAddr(s, expr.addr);
       if (addr === null) return null;
-      return loadMem(s.mem, bindBv(s, 64, addr), expr.width);
+      const boundAddr = bindBv(s, 64, addr);
+      s.memAccesses.push({
+        addr: boundAddr,
+        width: expr.width,
+        write: false,
+        declCount: s.decls.length,
+        defCount: s.defs.length,
+        pathSnapshot: s.path.slice(),
+      });
+      return loadMem(s.mem, boundAddr, expr.width);
     }
     case "lea": {
       const addr = calcIrAddr(s, expr.addr);
@@ -863,7 +883,16 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
             message: `unmodeled IR store in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
           };
         }
-        s.mem = bindMem(s, storeMem(s.mem, bindBv(s, 64, addr), bindBv(s, stmt.width * 8, val), stmt.width));
+        const boundAddr = bindBv(s, 64, addr);
+        s.memAccesses.push({
+          addr: boundAddr,
+          width: stmt.width,
+          write: true,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        s.mem = bindMem(s, storeMem(s.mem, boundAddr, bindBv(s, stmt.width * 8, val), stmt.width));
         break;
       }
       case "push": {
@@ -873,11 +902,27 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         }
         const newRsp = bindBv(s, 64, "(bvsub " + (s.regs.get("rsp") as string) + " " + bv64Int(8) + ")");
         s.regs.set("rsp", newRsp);
+        s.memAccesses.push({
+          addr: newRsp,
+          width: 8,
+          write: true,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
         s.mem = bindMem(s, storeMem(s.mem, newRsp, val, 8));
         break;
       }
       case "pop": {
         const curRsp = s.regs.get("rsp") as string;
+        s.memAccesses.push({
+          addr: curRsp,
+          width: 8,
+          write: false,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
         const val = loadMem(s.mem, curRsp, 8);
         s.regs.set("rsp", bindBv(s, 64, "(bvadd " + curRsp + " " + bv64Int(8) + ")"));
         if (!writeIrPlace(s, stmt.dst, val)) {
@@ -2120,6 +2165,7 @@ export function emitX64ProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
   eraseOnly: boolean = false,
+  smtOnly: boolean = false,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -2267,11 +2313,15 @@ export function emitX64ProofVcs(
     }
   }
   const privBytes = spec.stackBytes + spec.redZoneBytes;
-  if (privBytes > 0) {
+  const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
+  const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(8) + ")";
+  // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty caller
+  // buffer pointers must never alias this stack + return-address region.
+  if (privBytes > 0 || hasPtrParam) {
     preAsserts.push("(bvuge s0_rsp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_rsp #xffffffffffff0000)");
-    const privLo = "(bvsub s0_rsp " + bv64Int(privBytes) + ")";
-    const retAddrHi = "(bvadd s0_rsp " + bv64Int(8) + ")";
     for (let i = 0; i < spec.params.length; i++) {
       const p = spec.params[i] as SpecParam;
       if (p.kind !== "ptr") continue;
@@ -2293,6 +2343,189 @@ export function emitX64ProofVcs(
         );
       }
     }
+  }
+
+  // Allowed memory spans for per-access bounds obligations under `--smt-only`.
+  const readRegions: { lo: string; hi: string }[] = [];
+  const writeRegions: { lo: string; hi: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind !== "ptr") continue;
+    const regName = paramBindings.get(p.name);
+    if (regName === undefined) continue;
+    const pTerm = readReg(entry.st, regName);
+    if (pTerm === null) continue;
+    let spanTerm: string | null = null;
+    if (p.spanParam !== null) {
+      spanTerm = readSpan64(p.spanParam);
+    } else if (p.fixedSpan !== null) {
+      spanTerm = bv64Int(p.fixedSpan);
+    }
+    if (spanTerm === null) continue;
+    const hi = "(bvadd " + pTerm + " " + spanTerm + ")";
+    if (p.access === "read" || p.access === "readwrite") {
+      readRegions.push({ lo: pTerm, hi });
+    }
+    if (p.access === "write" || p.access === "readwrite") {
+      writeRegions.push({ lo: pTerm, hi });
+    }
+  }
+  if (privBytes > 0) {
+    readRegions.push({ lo: privLo, hi: "s0_rsp" });
+    writeRegions.push({ lo: privLo, hi: "s0_rsp" });
+  }
+
+  function buildSingleMemAccessBoundsGoal(acc: RecordedMemAccess): string {
+    const regions = acc.write ? writeRegions : readRegions;
+    if (regions.length === 0) return "false";
+    const endAddr = "(bvadd " + acc.addr + " " + bv64Int(acc.width) + ")";
+    const noWrap = "(bvuge " + endAddr + " " + acc.addr + ")";
+    const inAny: string[] = [];
+    for (let r = 0; r < regions.length; r++) {
+      const reg = regions[r] as { lo: string; hi: string };
+      inAny.push("(and (bvuge " + acc.addr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
+    }
+    const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
+    return "(and " + noWrap + " " + inRegions + ")";
+  }
+
+  function buildMemBoundsQfPart(
+    header: readonly string[],
+    preInv: string | null,
+    accDefs: readonly string[],
+    pathSnap: readonly string[],
+    boundsGoal: string,
+  ): string[] | null {
+    const isLinearBvClause = (s: string): boolean =>
+      s.indexOf("(forall ") < 0 &&
+      s.indexOf("(exists ") < 0 &&
+      !/\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend)\b/.test(s);
+
+    // Collect definitions indexed by LHS symbol (`(= sym rhs)`) for backward dependency slicing.
+    const defBySym = new Map<string, string>();
+    for (let i = 0; i < accDefs.length; i++) {
+      const d = accDefs[i] as string;
+      if (d.startsWith("(= ")) {
+        const sp = d.indexOf(" ", 3);
+        if (sp > 3) defBySym.set(d.slice(3, sp), d);
+      }
+    }
+
+    const neededDefs = new Set<string>();
+    const queue: string[] = [boundsGoal];
+    const linearPath: string[] = [];
+    for (let i = 0; i < pathSnap.length; i++) {
+      const p = pathSnap[i] as string;
+      // Include a path condition only if all its transitive defs are linear 64-bit BV.
+      const subSeen = new Set<string>();
+      const subQ: string[] = [p];
+      let allLin = isLinearBvClause(p);
+      while (allLin && subQ.length > 0) {
+        const cur = subQ.pop() as string;
+        const toks = cur.match(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g);
+        if (toks === null) continue;
+        for (let t = 0; t < toks.length; t++) {
+          const sym = toks[t] as string;
+          if (subSeen.has(sym)) continue;
+          const d = defBySym.get(sym);
+          if (d !== undefined) {
+            subSeen.add(sym);
+            if (!isLinearBvClause(d)) {
+              allLin = false;
+              break;
+            }
+            subQ.push(d);
+          }
+        }
+      }
+      if (allLin) {
+        linearPath.push(p);
+        queue.push(p);
+      }
+    }
+
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+      const cur = queue.pop() as string;
+      const toks = cur.match(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g);
+      if (toks === null) continue;
+      for (let t = 0; t < toks.length; t++) {
+        const sym = toks[t] as string;
+        if (visited.has(sym)) continue;
+        visited.add(sym);
+        const d = defBySym.get(sym);
+        if (d !== undefined) {
+          neededDefs.add(d);
+          queue.push(d);
+        }
+      }
+    }
+
+    const qLines: string[] = ["(set-logic QF_AUFBV)", "(set-option :produce-models false)"];
+    for (let i = 0; i < header.length; i++) {
+      const h = header[i] as string;
+      if (h.startsWith("(set-logic ") || h.startsWith("(set-option ")) continue;
+      qLines.push(h);
+    }
+    for (let i = 0; i < preAsserts.length; i++) {
+      const parts = splitTopAnds(preAsserts[i] as string);
+      for (let j = 0; j < parts.length; j++) {
+        const c = parts[j] as string;
+        if (c.indexOf("(forall ") < 0 && c.indexOf("(exists ") < 0) qLines.push("(assert " + c + ")");
+      }
+    }
+    if (preInv !== null) {
+      const parts = splitTopAnds(preInv);
+      for (let j = 0; j < parts.length; j++) {
+        const c = parts[j] as string;
+        if (c.indexOf("(forall ") < 0 && c.indexOf("(exists ") < 0) qLines.push("(assert " + c + ")");
+      }
+    }
+    for (let i = 0; i < accDefs.length; i++) {
+      const d = accDefs[i] as string;
+      if (neededDefs.has(d)) qLines.push("(assert " + d + ")");
+    }
+    for (let i = 0; i < linearPath.length; i++) qLines.push("(assert " + (linearPath[i] as string) + ")");
+    qLines.push("(assert (not " + boundsGoal + "))");
+    qLines.push("(check-sat)");
+    return qLines;
+  }
+
+  function emitMemBoundsVcsForExits(
+    vcPrefix: string,
+    extraDecls: readonly string[],
+    preInv: string | null,
+    exits: readonly SymState[],
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    if (!smtOnly) return { ok: true };
+    const seen = new Set<string>();
+    let idx = 0;
+    for (let e = 0; e < exits.length; e++) {
+      const ex = exits[e] as SymState;
+      for (let a = 0; a < ex.memAccesses.length; a++) {
+        const acc = ex.memAccesses[a] as RecordedMemAccess;
+        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
+        const accDecls = ex.decls.slice(0, acc.declCount);
+        const accDefs = ex.defs.slice(0, acc.defCount);
+        const header = [...baseHeader, ...extraDecls, ...accDecls];
+        const bLines: string[] = [...header];
+        for (let k = 0; k < preAsserts.length; k++) bLines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) bLines.push("(assert " + (foldAxioms[k] as string) + ")");
+        if (preInv !== null) bLines.push("(assert " + preInv + ")");
+        for (let k = 0; k < accDefs.length; k++) bLines.push("(assert " + (accDefs[k] as string) + ")");
+        for (let k = 0; k < acc.pathSnapshot.length; k++) bLines.push("(assert " + (acc.pathSnapshot[k] as string) + ")");
+        bLines.push("(assert (not " + boundsGoal + "))");
+        bLines.push("(check-sat)");
+        const bQfPart = buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
+        const bPushed = pushVc("vc_" + vcPrefix + "_mem_bounds_" + String(idx), "proof", bLines, bQfPart !== null ? [bQfPart] : undefined);
+        idx += 1;
+        if (!bPushed.ok) return bPushed;
+      }
+    }
+    return { ok: true };
   }
 
   // Declare guarded fold functions + axioms (`n < count`, `count < 2^64 - 1`)
@@ -2568,6 +2801,8 @@ export function emitX64ProofVcs(
     const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
     if (!pushed.ok) return pushed;
   }
+  const entryBoundsRes = emitMemBoundsVcsForExits("entry", [], null, entryRun.exits);
+  if (!entryBoundsRes.ok) return entryBoundsRes;
 
   // Cutpoint / loop VCs: first symbolically execute all cutpoints to build the cutpoint CFG,
   // compute SCCs, and require strict ranking decrease on EVERY cyclic edge (including multi-cutpoint cycles).
@@ -2676,6 +2911,8 @@ export function emitX64ProofVcs(
         const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
         if (!pushed.ok) return pushed;
       }
+      const loopBoundsRes = emitMemBoundsVcsForExits("loop_" + inv.offset.toString(16), cr.lpDecls, cr.preInv, cr.exits);
+      if (!loopBoundsRes.ok) return loopBoundsRes;
     }
   }
 
