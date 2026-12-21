@@ -2394,8 +2394,8 @@
           "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "opcode-not-allowed",
-          "offset": 65
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2735,8 +2735,8 @@
           "zerolang-leaf-v1": {
             "status": 1,
             "ok": false,
-            "code": "opcode-not-allowed",
-            "offset": 83
+            "code": "capacity-overflow",
+            "offset": 0
           },
           "zerolang-func-v2": {
             "status": 1,

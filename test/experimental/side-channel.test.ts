@@ -1047,6 +1047,62 @@ test("security regression: huge declared fixed span (near 4 GiB) checks coarse r
   assert.equal(Date.now() - t0 < 5000, true, "huge-span coverage check must run in constant time and memory");
 });
 
+test("erasure: read-only secret pointee overlapping a writable param propagates entry taint across allowed aliases", () => {
+  // Minimal routine: xor eax, eax; ret. Touches neither `sec` (rdi, read-only) nor `out` (rsi, writable).
+  const bytes = hexBytes("31 c0 c3");
+  const makeOverlapContract = (disjointPairs: [string, string][]) =>
+    makeContract({
+      bytes,
+      sideEffect: "mem_write",
+      disjointPairs,
+      params: [
+        {
+          reg: "rdi",
+          name: "sec",
+          kind: "ptr",
+          access: "read",
+          regions: ["scratch"],
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "rsi",
+          name: "out",
+          kind: "ptr",
+          access: "readwrite",
+          regions: ["scratch"],
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi"],
+    });
+
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "sec", scope: "pointee" }],
+      outputs: [],
+      erase: { memory: [] },
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+
+  // Without disjoint_pairs, `out` may overlap read-only secret `sec`, so returning without erasing `out` must fail.
+  const rOverlap = checkDirect(bytes, makeOverlapContract([]), spec);
+  assert.equal(rOverlap.ok, false, "writable alias of read-only secret must not pass erasure unchecked");
+  if (!rOverlap.ok) assert.equal(rOverlap.code, "ct-secret-mem-not-erased");
+
+  // Declaring `sec` and `out` disjoint keeps `out` clean and allows the proof.
+  const rDisjoint = checkDirect(bytes, makeOverlapContract([["rdi", "rsi"]]), spec);
+  assert.equal(rDisjoint.ok, true, rDisjoint.ok ? "" : rDisjoint.message);
+});
+
 test("security regression: lazy COW taint buffers stay bounded on large module-profile inputs and enforce aggregate byte budget", () => {
   // 1. Small valid module-profile routine with 6x 4096-byte fixed-span pointer params and 4096 NOPs:
   //    previously allocated 4096 * (4224 + 6*4096) ~= 118 MiB up front (and ~1.8 GiB at 65 KiB);
@@ -1070,6 +1126,13 @@ test("security regression: lazy COW taint buffers stay bounded on large module-p
     bytes: nopBytes,
     profile: "zerolang-module-v1",
     sideEffect: "mem_write",
+    disjointPairs: [
+      ["rdi", "rsi"],
+      ["rdi", "rdx"],
+      ["rdi", "rcx"],
+      ["rdi", "r8"],
+      ["rdi", "r9"],
+    ],
     params,
     returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
     clobbers: ["rax", "flags"],

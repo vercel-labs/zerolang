@@ -1,7 +1,7 @@
 ---
 title: Routine catalog
-description: 40 immutable, SHA-256-sealed x86-64 byte bundles with machine-checked call contracts across core, arena, img, and sys domains
-summary: Audited x86-64 routines stored as immutable byte bundles at version 0.0.0 with RoutineContract and BundleManifest sealing.
+description: 94 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 10 domains
+summary: Audited x86-64 and AArch64 routines stored as immutable byte bundles using code.hex as source, sealed by RoutineContract and BundleManifest digests.
 related:
   - /docs/catalog/contracts
   - /docs/catalog/core-and-arena
@@ -9,16 +9,17 @@ related:
   - /docs/program-format
 ---
 
-The routine catalog holds audited x86-64 machine-code routines as immutable byte bundles under
-`catalog/<domain>/<name>@<version>/`. A program embeds catalog bytes verbatim into read-only `RX`
-ranges instead of re-authoring common primitives. There is no source language, no compiled C stub,
-no linker, and no relocator.
+The routine catalog holds audited `linux-x86_64` and `linux-aarch64` machine-code routines as
+immutable byte bundles under `catalog/<domain>/<name>@<version>/`. A program pins catalog bytes
+verbatim into read-only `RX` ranges with `zero catalog place` instead of re-authoring common
+primitives. There is no source language, no compiled C stub, no linker, and no relocator.
 
 ## Bundle layout and SHA-256 sealing
 
-Every v1 bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and `manifest.json`
-at the item level, and places per-architecture code and metadata under an architecture subfolder
-(`x86_64/`, with `aarch64/` and `wasm32/` beside it). All files are sealed by `manifest.json`:
+Every v1 bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and
+`manifest.json` at the item level, and places per-architecture code and metadata under an
+architecture subfolder (`x86_64/` or `aarch64/`). `code.hex` is the catalog source (no `code.bin`
+artifact is stored). All files are sealed by `manifest.json`:
 
 ```text
 catalog/<domain>/<name>@<version>/
@@ -26,7 +27,7 @@ catalog/<domain>/<name>@<version>/
   tests/public.json      literal test cases
   contract.json          verifier ABI, memory, side-effect, and termination summary
   manifest.json          per-file SHA-256 digests and overall bundle_digest
-  x86_64/
+  <arch>/                x86_64 or aarch64
     code.hex             instruction-framed machine-code hex source
     rodata.hex           optional read-only constant bytes in hex
     convention.md        registers, clobbers, stack bytes, bounds, side-effect class
@@ -73,11 +74,11 @@ same string.
 
     <rect x="10" y="16" width="246" height="132" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
     <text x="24" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">catalog/domain/name@0.0.0/</text>
-    <text x="24" y="60" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">x86_64/code.hex (hex source)</text>
+    <text x="24" y="60" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">&lt;arch&gt;/code.hex (hex source)</text>
     <text x="24" y="78" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">contract.json (ABI + bounds)</text>
-    <text x="24" y="96" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">intent.md + x86_64/convention</text>
+    <text x="24" y="96" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">intent.md + convention.md</text>
     <text x="24" y="114" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">tests/public.json + proof-card</text>
-    <text x="24" y="136" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Optional: x86_64/code.hex, rodata.bin</text>
+    <text x="24" y="136" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Optional: {"<arch>"}/rodata.hex</text>
 
     <line x1="256" y1="82" x2="298" y2="82" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#c-arr)" />
 
@@ -91,49 +92,50 @@ same string.
 
     <rect x="592" y="24" width="258" height="116" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.4" />
     <text x="606" y="46" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">Caller Check (O(1) / call)</text>
-    <text x="606" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">1. Resolve call rel32 to entry_va</text>
+    <text x="606" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">1. Resolve direct call to entry_va</text>
     <text x="606" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">2. Check DAG + preconditions</text>
     <text x="606" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">3. Apply returns &amp; clobbers</text>
     <text x="606" y="124" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">zero verify-leaf --calls</text>
   </svg>
 </Figure>
 
-## Shipped domains and measured verification baseline
+## Shipped domains and verification baseline
 
-The repository ships 40 bundles across four domains, totaling 2,780 bytes of machine code and 287
-public test cases. Every bundle passes `zero catalog validate` and `zero catalog verify`, and
-`verify` runs the public cases it can decide in the isolated guest.
+The repository ships 94 bundles across 10 domains, totaling 16,188 bytes of machine code and 375
+public test cases (83 `linux-x86_64` bundles and 11 `linux-aarch64` bundles). Every bundle passes
+`zero catalog validate`, 90 of 94 verify statically under `zero catalog verify` without exception,
+and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`core/fmt_u64_hex`,
+`geom/bvh_build_sah`, `img/denoise_atrous`, and `rast/clip_tri_frustum`).
 
-| Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
-| --- | --- | --- | --- | --- | --- |
-| [`catalog/core/`](/docs/catalog/core-and-arena) | <Num>19</Num> | <Num>1,517</Num> | <Num>204</Num> | `self_verified` | <Num>10 / 19</Num> |
-| [`catalog/arena/`](/docs/catalog/core-and-arena) | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` | <Num>0 / 3</Num> |
-| `catalog/img/` | <Num>2</Num> | <Num>692</Num> | <Num>11</Num> | `self_verified` | <Num>0 / 2</Num> |
-| [`catalog/sys/`](/docs/catalog/syscalls) | <Num>16</Num> | <Num>448</Num> | <Num>59</Num> | `audited_syscall_primitive` | <Num>0 / 16</Num> |
-| **Total** | <Num>40</Num> | <Num>2,780</Num> | <Num>287</Num> | 24 self-verified, 16 audited | <Num>10 / 40</Num> |
-
-Under default `zerolang-leaf-v1` (`verifyLeaf`), the 14 `self_verified` bundles that do not pass
-standalone verification hit single-buffer leaf limits: 7 use multi-buffer or nested loop shapes
-(`non-monotone-back-edge`), 4 need a writable struct or a second buffer (`illegal-memory-access`), and
-3 exceed the 128-byte v1 cap (`core/fmt_i64_dec` at 143 bytes, `img/fmt_ppm_header` at 150, and
-`img/write_png_stored` at 542). The 16 `sys/*` routines issue `syscall` (`0f 05`), which is refused in
-the leaf profile and audited as `audited_syscall_primitive`.
+| Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
+| --- | --- | ---: | ---: | ---: | --- |
+| [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
+| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>204</Num> | `self_verified` |
+| `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
+| `catalog/img/` | `linux-x86_64` | <Num>7</Num> | <Num>2,386</Num> | <Num>19</Num> | `self_verified` |
+| `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
+| `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
+| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
+| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
+| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
+| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>11</Num> | <Num>132</Num> | <Num>13</Num> | `audited_syscall_primitive` |
+| **Total** | 83 x86-64, 11 AArch64 | <Num>94</Num> | <Num>16,188</Num> | <Num>375</Num> | 64 self-verified, 30 audited |
 
 ## Validating a bundle
 
 <SpecCard title="zero catalog validate" badge="exit 0 on valid bundle" badgeVariant="green">
   <Kv label="Bundle check">`zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`</Kv>
   <Kv label="Contract only">`zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json --json`</Kv>
-  <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with bytes decoded from `x86_64/code.hex`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
+  <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with bytes decoded from `code.hex`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
 </SpecCard>
 
 ## Current limits
 
 - `zero verify-leaf --calls <table.json>` checks direct calls to pinned catalog contracts.
-- `zero catalog place` pins a bundle into a project range, and from then on `create`, `edit`,
-  `write`, and `test` resolve a `call rel32` to that range against the bundle's contract. There is
-  no other way to embed a bundle, and a placed range is never rewritten in place.
-- `zero catalog verify --dir` runs the public cases the leaf ABI can decide; a bundle that needs a
+- `zero catalog place` pins a bundle into a project range, and from then on `verify`, `create`,
+  `edit`, `write`, and `test` re-verify the placement and resolve direct calls to that range against
+  the bundle's contract. A placed range is never rewritten in place.
+- `zero catalog verify --dir` runs the public cases the leaf ABI can decide. A bundle that needs a
   writable buffer, a second pointer, or a file descriptor reports those cases as skipped.
 - Benchmarks charge embedded catalog bytes to executable size and report model-authored bytes
   separately from unchanged catalog bytes.

@@ -1,0 +1,258 @@
+name: Release Build
+
+# Reusable workflow that builds every release binary, runs native and Windows smoke checks,
+# and uploads the resulting artifacts for the caller workflow.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out (empty uses the caller workflow's ref)
+        required: false
+        type: string
+        default: ""
+      retention_days:
+        description: Artifact retention in days
+        required: false
+        type: number
+        default: 7
+
+permissions:
+  contents: read
+
+env:
+  # The Zig version scriptc itself pins for linking cross targets.
+  ZIG_VERSION: "0.16.0"
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native builds run on a runner of the same platform and need no runtime pack.
+          - asset: zero-linux-x64
+            runner: ubuntu-latest
+            target: ""
+            pack: ""
+            smoke_on_host: true
+          - asset: zero-darwin-arm64
+            runner: macos-latest
+            target: ""
+            pack: ""
+            smoke_on_host: true
+          # Cross builds need the target's runtime pack and Zig to link it.
+          - asset: zero-win32-x64.exe
+            runner: ubuntu-latest
+            target: x86_64-pc-windows-msvc
+            pack: runtime-win32-x64-msvc
+            smoke_on_host: false
+          - asset: zero-linux-arm64
+            runner: ubuntu-latest
+            target: aarch64-linux-gnu
+            pack: runtime-linux-arm64-gnu
+            smoke_on_host: false
+          - asset: zero-linux-musl-x64
+            runner: ubuntu-latest
+            target: x86_64-linux-musl
+            pack: runtime-linux-x64-musl
+            smoke_on_host: true
+          - asset: zero-linux-musl-arm64
+            runner: ubuntu-latest
+            target: aarch64-linux-musl
+            pack: runtime-linux-arm64-musl
+            smoke_on_host: false
+          - asset: zero-darwin-x64
+            runner: macos-latest
+            target: x86_64-macos
+            pack: runtime-darwin-x64
+            smoke_on_host: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # scriptc links through clang and lld on Linux, the same pair ci.yml installs.
+      # Installing musl on the linux-musl-x64 job lets the runner execute the musl binary.
+      - name: Install clang and lld
+        if: runner.os == 'Linux'
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          if [ "$ASSET" = "zero-linux-musl-x64" ]; then
+            sudo apt-get install -y --no-install-recommends clang lld musl
+          else
+            sudo apt-get install -y --no-install-recommends clang lld
+          fi
+
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        if: matrix.target != '' || runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        if: matrix.target != '' || runner.os == 'Windows'
+        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build ${{ matrix.asset }}
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+          TARGET: ${{ matrix.target }}
+          PACK: ${{ matrix.pack }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PACK" ]; then
+            scriptc_version="$(node -p "require('./package.json').devDependencies.scriptc")"
+            pnpm add -D "@scriptc/$PACK@$scriptc_version"
+            export SCRIPTC_TARGET="$TARGET"
+          else
+            unset SCRIPTC_TARGET
+          fi
+          # Build the command line directly instead of calling `pnpm run build`, which also
+          # compiles the Linux-only guest helper.
+          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o "dist/$ASSET"
+          if [ -z "$TARGET" ]; then
+            cp "dist/$ASSET" dist/zero
+          fi
+          case "$ASSET" in
+            *.exe) ;;
+            *) chmod 755 "dist/$ASSET" ;;
+          esac
+          test -s "dist/$ASSET"
+          file "dist/$ASSET"
+
+      - name: Smoke ${{ matrix.asset }} on host
+        if: matrix.smoke_on_host
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bin="dist/$ASSET"
+          if [ -z "$TARGET" ]; then
+            dist/zero --version
+          fi
+          "$bin" --version
+          out="$("$bin" verify-leaf --hex "b8 2a 00 00 00 c3" --json)"
+          printf '%s\n' "$out"
+          case "$out" in
+            *'"ok": true'*'"code": "verified"'*) ;;
+            *)
+              echo "::error::${bin} verify-leaf did not report a verified leaf"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+  guest:
+    name: Build guest-exec
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      # guest-exec is x86-64 only: its register capture, its trace and its leaf entry are
+      # written for that ISA, and the v1 target of record is linux-x86_64. A static build runs
+      # on glibc and musl hosts alike.
+      - name: Build guest-exec-linux-x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zig cc -target x86_64-linux-musl -static -std=c11 -O2 -Wall -Wextra -Werror \
+            -o dist/guest-exec-linux-x64 native/guest-exec.c
+          chmod 755 dist/guest-exec-linux-x64
+
+      - name: Run the helper with one leaf
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\xb8\x2a\x00\x00\x00\xc3' > "$RUNNER_TEMP/leaf.bin"
+          out="$(dist/guest-exec-linux-x64 --code "$RUNNER_TEMP/leaf.bin")"
+          printf '%s\n' "$out"
+          case "$out" in
+            *'"outcome":"returned"'*'"result":"0x2a"'*) ;;
+            *)
+              echo "::error::guest-exec did not return the leaf's result"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-exec-linux-x64
+          path: dist/guest-exec-linux-x64
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+  smoke-windows:
+    name: Smoke zero-win32-x64.exe on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zero-win32-x64.exe
+          path: dist
+
+      - name: Smoke zero-win32-x64.exe
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist/zero-win32-x64.exe --version
+          out="$(dist/zero-win32-x64.exe verify-leaf --hex "b8 2a 00 00 00 c3" --json)"
+          printf '%s\n' "$out"
+          case "$out" in
+            *'"ok": true'*'"code": "verified"'*) ;;
+            *)
+              echo "::error::dist/zero-win32-x64.exe verify-leaf did not report a verified leaf"
+              exit 1
+              ;;
+          esac

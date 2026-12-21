@@ -21,18 +21,52 @@ import { defaultProfileForArch } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
+import {
+  guestCompiler,
+  guestEnvironment,
+  toWslPath,
+  wslExecutable,
+  wslGuestRefusal,
+  wslInvocation,
+  wslLaunchDirectory,
+  wslUntrustedHostFailure,
+  WSL_EXECUTABLE,
+} from "./wsl.ts";
 
 /**
  * The `build:guest` script in package.json, as a shell line for the message that tells an
  * operator how to build the helper. The build itself never uses a shell: it creates the
- * directory and then runs clang with an argument vector.
+ * directory and then runs clang with an argument vector. On a Windows host the build runs
+ * in the guest, so the line names the guest's own directory.
  */
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
 
-/** The clang argument vector that builds the helper into `output`, without a shell. */
+/** clang's argument vector for building the helper into `output`, without a shell. */
 function guestBuildArgs(output: string): string[] {
   return ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", output, "native/guest-exec.c"];
+}
+
+/**
+ * The line that builds the helper on this host, for a message that says how to get one. On
+ * Windows the guest compiles it, from the same file with the same flags, in the guest's name
+ * for the repository root.
+ */
+export function guestBuildCommand(): string {
+  if (process.platform !== "win32") return GUEST_BUILD_COMMAND;
+  const args: string[] = guestBuildArgs("dist/guest-exec");
+  let line: string = "cd " + toWslPath(buildRoot()) + " && mkdir -p dist && clang";
+  for (const arg of args) line += " " + arg;
+  return line;
+}
+
+/**
+ * The name the guest opens for a host path. On a Windows host the guest is WSL2, which sees
+ * the same file under `/mnt/<drive>/...`; on every other host the guest sees the path.
+ */
+function guestPath(path: string): string {
+  if (process.platform !== "win32") return path;
+  return toWslPath(path);
 }
 
 export type GuestLimits = {
@@ -275,18 +309,10 @@ export function buildGuest(): Failure {
   const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
   /* A failed build must not leave the staged file behind, so every path out of this
    * function past staging removes it. */
-  const result = spawnSync("clang", guestBuildArgs(staged), {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
-  if (result.error !== undefined) {
+  const built: Failure = process.platform === "win32" ? buildInGuest(root, staged) : buildOnHost(root, staged);
+  if (built.error !== "") {
     rmSync(staged, { force: true });
-    return { error: "guest-build", detail: "clang is not on PATH" };
-  }
-  if (result.status !== 0) {
-    rmSync(staged, { force: true });
-    return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+    return built;
   }
   try {
     renameSync(staged, target);
@@ -294,6 +320,50 @@ export function buildGuest(): Failure {
     rmSync(staged, { force: true });
     return { error: "guest-build", detail: (error as Error).message };
   }
+  return { error: "", detail: "" };
+}
+
+/** The helper's build on the host that runs the guest, as clang's own argument vector. */
+function buildOnHost(root: string, staged: string): Failure {
+  const result = spawnSync("clang", guestBuildArgs(staged), {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  if (result.error !== undefined) return { error: "guest-build", detail: "clang is not on PATH" };
+  if (result.status !== 0) return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+  return { error: "", detail: "" };
+}
+
+/**
+ * The helper's build on a Windows host, which has no Linux compiler of its own: the guest
+ * compiles it, from the same file with the same flags, at the guest's name for the staged
+ * output. clang is tried first and gcc second.
+ */
+function buildInGuest(root: string, staged: string): Failure {
+  const refusal: Failure = wslGuestRefusal();
+  if (refusal.error !== "") return refusal;
+  const compiler: string = guestCompiler();
+  if (compiler === "") {
+    return {
+      error: "guest-build",
+      detail: "the WSL2 distribution has neither clang nor gcc (install one with: sudo apt install clang)",
+    };
+  }
+  const executable: string = wslExecutable(process.env);
+  if (executable === "") return wslUntrustedHostFailure();
+  const argv: string[] = wslInvocation(compiler, guestBuildArgs(toWslPath(staged)), root);
+  const result = spawnSync(executable, argv, {
+    cwd: wslLaunchDirectory(),
+    encoding: "utf8",
+    timeout: 120_000,
+    env: guestEnvironment(process.env),
+    windowsHide: true,
+  });
+  if (result.error !== undefined) {
+    return { error: "guest-build", detail: WSL_EXECUTABLE + " could not be run" };
+  }
+  if (result.status !== 0) return { error: "guest-build", detail: (result.stderr ?? "").trim() };
   return { error: "", detail: "" };
 }
 
@@ -317,7 +387,7 @@ export function missingHelperReply(candidates: readonly string[]): RunReply {
   return {
     run: emptyRun(),
     error: "guest-exec-missing",
-    detail: "no helper at " + candidates.join(" or ") + " (build it with: " + GUEST_BUILD_COMMAND + ")",
+    detail: "no helper at " + candidates.join(" or ") + " (build it with: " + guestBuildCommand() + ")",
     verified: false,
     verification: null,
   };
@@ -338,9 +408,9 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = [
     "--code",
-    codePath,
+    guestPath(codePath),
     "--stdin",
-    stdinPath,
+    guestPath(stdinPath),
     "--timeout-ms",
     String(limits.timeoutMs),
     "--cpu-ms",
@@ -378,11 +448,14 @@ function isArm64Elf(elf: Uint8Array): boolean {
   return readU16Le(elf, 18) === AARCH64_ARCH.elfMachine;
 }
 
+const MAX_GUEST_LEAF_CODE_BYTES = 65536;
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
+  const limits: GuestLimits = clampLimits(req.limits);
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   const archId: string = effectiveLeafArch(req);
@@ -398,7 +471,42 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    verification = verifyLeaf(Array.from(req.code), defaultProfileForArch(arch));
+    const profile = defaultProfileForArch(arch);
+    if (req.code.length > profile.maxLeafBytes) {
+      const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+      const message = "leaf is " + String(req.code.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes);
+      return {
+        run: emptyRun(),
+        error: "unverified",
+        detail: "capacity-overflow: " + message,
+        verified: false,
+        verification: {
+          ok: false,
+          code: "capacity-overflow",
+          message,
+          leaf: {
+            bytes: req.code.length,
+            sha256: "",
+            hex: "",
+            profile: profile.id,
+          },
+          facts: null,
+          instructions: [],
+          oracle: { used: false, name: null, checked: 0 },
+          offset: 0,
+          bytesHex: null,
+          violatedInvariant: "leaf size",
+          waived: [],
+          disagreements: [],
+          sourceTargets: null,
+          sourceLine: null,
+          intendedLabel: null,
+          intendedOffset: null,
+          actualTarget: null,
+        },
+      };
+    }
+    verification = verifyLeaf(Array.from(req.code), profile);
     if (!verification.ok) {
       return {
         run: emptyRun(),
@@ -408,8 +516,15 @@ export function runGuest(req: GuestRequest): RunReply {
         verification,
       };
     }
+  } else if (req.code.length > MAX_GUEST_LEAF_CODE_BYTES) {
+    return {
+      run: emptyRun(),
+      error: "code-too-large",
+      detail: "leaf code exceeds maximum guest limit (" + String(MAX_GUEST_LEAF_CODE_BYTES) + " bytes)",
+      verified: false,
+      verification: null,
+    };
   }
-  const limits: GuestLimits = clampLimits(req.limits);
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
     const emu = runArm64LeafEmu({
@@ -447,6 +562,61 @@ export function helperMaxBuffer(stdoutCap: number, stderrCap: number = DEFAULT_L
   return stdoutCap * 2 + stderrCap * 2 + 32 * 1024 * 1024;
 }
 
+/** One launch of the helper: the command, its argument vector, its directory, and its environment. */
+export type HelperLaunch = {
+  command: string;
+  argv: readonly string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** Non-empty when this host cannot start the helper at all. */
+  refusal: Failure;
+};
+
+/**
+ * How this host starts one run of the helper.
+ *
+ * A host that runs the guest directly starts the helper with an empty environment, so nothing
+ * outside the argument vector can change what runs. A Windows host has no Linux kernel to run
+ * it on, so it starts WSL2 and names the guest's run directory with `--cd`, because the
+ * process's own working directory has to stay a Windows path for `wsl.exe` to start. It also
+ * passes the Windows environment `wsl.exe` itself needs. Paths among the arguments are
+ * already in guest form, because the argument builders did that.
+ */
+export function helperLaunch(binary: string, args: readonly string[], cwd: string): HelperLaunch {
+  if (process.platform !== "win32") {
+    return { command: binary, argv: args, cwd, env: {}, refusal: { error: "", detail: "" } };
+  }
+  const refusal: Failure = wslGuestRefusal();
+  if (refusal.error !== "") return { command: "", argv: [], cwd: "", env: {}, refusal };
+  return windowsHelperLaunch(binary, args, cwd, process.env);
+}
+
+/**
+ * One Windows launch of the helper, from the environment the process was started with.
+ *
+ * The command is the absolute path of `wsl.exe` under the Windows directory, never the bare name,
+ * which Windows resolves from the working directory first: a project that ships its own `wsl.exe`
+ * would otherwise be the program that starts the guest, running as the user and outside the guest
+ * isolation. The environment is the launch allowlist with `WSLENV` cleared, so nothing the host
+ * carries crosses into the helper.
+ */
+export function windowsHelperLaunch(
+  binary: string,
+  args: readonly string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+): HelperLaunch {
+  const executable: string = wslExecutable(env, "win32");
+  if (executable === "") return { command: "", argv: [], cwd: "", env: {}, refusal: wslUntrustedHostFailure() };
+  return {
+    command: executable,
+    argv: wslInvocation(binary, args, cwd),
+    cwd,
+    env: guestEnvironment(env),
+    refusal: { error: "", detail: "" },
+  };
+}
+
 /**
  * One run of the helper, with the bytes and the input in a private directory that is
  * removed afterwards whatever happened. A reply that is not a verdict and not an error
@@ -461,12 +631,22 @@ function spawnHelper(
   stderrCap: number,
 ): RunReply {
   const maxBuffer: number = helperMaxBuffer(stdoutCap, stderrCap);
-  const result = spawnSync(binary, args, {
-    cwd,
+  const launch: HelperLaunch = helperLaunch(binary, args, cwd);
+  if (launch.refusal.error !== "") {
+    return {
+      run: emptyRun(),
+      error: launch.refusal.error,
+      detail: launch.refusal.detail,
+      verified: false,
+      verification: null,
+    };
+  }
+  const result = spawnSync(launch.command, launch.argv, {
+    cwd: launch.cwd,
     encoding: "utf8",
     timeout: timeoutMs + 10_000,
     maxBuffer,
-    env: {},
+    env: launch.env,
   });
   if (result.error !== undefined) {
     return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null };
@@ -528,9 +708,9 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = [
     "--elf",
-    elfPath,
+    guestPath(elfPath),
     "--stdin",
-    stdinPath,
+    guestPath(stdinPath),
     "--timeout-ms",
     String(limits.timeoutMs),
     "--cpu-ms",
@@ -555,9 +735,11 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   for (const value of req.argv) args.push("--argv", value);
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   /* The helper runs in the run's private directory, so a relative path would name
-   * something else there. */
-  if (req.fixtureDir !== null) args.push("--fixture-dir", resolve(req.fixtureDir));
-  if (req.outputDir !== undefined && req.outputDir !== null) args.push("--output-dir", resolve(req.outputDir));
+   * something else there, and on a Windows host the guest opens the converted name. */
+  if (req.fixtureDir !== null) args.push("--fixture-dir", guestPath(resolve(req.fixtureDir)));
+  if (req.outputDir !== undefined && req.outputDir !== null) {
+    args.push("--output-dir", guestPath(resolve(req.outputDir)));
+  }
   return args;
 }
 
@@ -633,6 +815,26 @@ export function runElf(req: ElfRequest): RunReply {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
   const limits: GuestLimits = clampLimits(req.limits);
+  const clampedCode: number = clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+  if (req.elf.length > clampedCode) {
+    return {
+      run: emptyRun(),
+      error: "elf-too-large",
+      detail: "ELF image is " + String(req.elf.length) + " bytes, above --max-code " + String(clampedCode),
+      verified: false,
+      verification: null,
+    };
+  }
+  if (req.stdin.length > clampedInput) {
+    return {
+      run: emptyRun(),
+      error: "input-too-large",
+      detail: "stdin is " + String(req.stdin.length) + " bytes, above --max-input " + String(clampedInput),
+      verified: false,
+      verification: null,
+    };
+  }
   const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
   const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
   if (rssProblem !== null) {
@@ -640,8 +842,7 @@ export function runElf(req: ElfRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (isArm64Elf(req.elf) && (!isNativeArm64Linux() || binary === "")) {
-    const clampedCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
-    const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    const emuMaxCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
     const emu = runArm64ElfEmu({
       elf: req.elf,
       argv: req.argv,
@@ -650,7 +851,7 @@ export function runElf(req: ElfRequest): RunReply {
       outputDir: req.outputDir,
       allowSyscalls: req.allowSyscalls,
       limits,
-      maxCode: clampedCode,
+      maxCode: emuMaxCode,
       maxInput: clampedInput,
       stackBytes: clampedStack,
       requireNamespaces: req.requireNamespaces,

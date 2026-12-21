@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,9 +17,12 @@ import {
 } from "../src/catalog/schema.ts";
 import { readBundle } from "../src/catalog/place.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
-import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
-import { buildBwrapPrefix, resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { buildBwrapPrefix, collectReachableReceiptKeyPaths, passwdHomeKeyPaths, resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 import { zero } from "../packages/zerolang-test/index.ts";
 import { ROOT } from "./harness.ts";
 
@@ -372,36 +375,43 @@ test("zero.load and zero test --scripts run TypeScript (node:test) and Python (u
     assert.notEqual(cliNoScripts.status, 0, "Security Finding 1: zero test --dir without --scripts must NOT auto-run author scripts");
 
     const cliTest = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
-    assert.equal(cliTest.status, 0, cliTest.stdout + cliTest.stderr);
     const report = JSON.parse(cliTest.stdout) as {
       ok: boolean;
+      code: string;
       mode: string;
       passed: number;
       failed: number;
       suites: { path: string; runner: string; ok: boolean }[];
     };
-    assert.equal(report.ok, true);
-    assert.equal(report.mode, "scripts");
-    assert.equal(report.passed, 2);
-    assert.equal(report.failed, 0);
-    assert.deepEqual(
-      report.suites.map((s) => s.path),
-      ["tests/routine.test.ts", "tests/test_routine.py"],
-    );
+    const hostHasOsSandbox = !(cliTest.status === 1 && report.code === "test-script-unsafe");
+    if (hostHasOsSandbox) {
+      assert.equal(cliTest.status, 0, cliTest.stdout + cliTest.stderr);
+      assert.equal(report.ok, true);
+      assert.equal(report.mode, "scripts");
+      assert.equal(report.passed, 2);
+      assert.equal(report.failed, 0);
+      assert.deepEqual(
+        report.suites.map((s) => s.path),
+        ["tests/routine.test.ts", "tests/test_routine.py"],
+      );
 
-    // 4. Negative check: a failing test script causes `zero test --scripts` to exit 1 with failed: 1!
-    writeFileSync(
-      join(tmp, "tests/fail.test.ts"),
-      'import assert from "node:assert/strict"; import test from "node:test"; test("fails", () => { assert.equal(1, 2); });\n',
-      "utf8",
-    );
-    const cliFail = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
-    assert.equal(cliFail.status, 1);
-    const failRep = JSON.parse(cliFail.stdout) as { ok: boolean; code: string; failed: number };
-    assert.equal(failRep.ok, false);
-    assert.equal(failRep.code, "test-scripts-failed");
-    assert.equal(failRep.failed, 1);
-    rmSync(join(tmp, "tests/fail.test.ts"));
+      // 4. Negative check: a failing test script causes `zero test --scripts` to exit 1 with failed: 1!
+      writeFileSync(
+        join(tmp, "tests/fail.test.ts"),
+        'import assert from "node:assert/strict"; import test from "node:test"; test("fails", () => { assert.equal(1, 2); });\n',
+        "utf8",
+      );
+      const cliFail = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
+      assert.equal(cliFail.status, 1);
+      const failRep = JSON.parse(cliFail.stdout) as { ok: boolean; code: string; failed: number };
+      assert.equal(failRep.ok, false);
+      assert.equal(failRep.code, "test-scripts-failed");
+      assert.equal(failRep.failed, 1);
+      rmSync(join(tmp, "tests/fail.test.ts"));
+    } else {
+      assert.equal(report.ok, false);
+      assert.equal(report.code, "test-script-unsafe");
+    }
 
     // 5. Negative check: symlinked test script inside tests/ fails closed with `test-script-unsafe`!
     const outsideScript = join(tmpdir(), `zerolang-outside-${String(Date.now())}.test.ts`);
@@ -578,8 +588,8 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
         rmSync(realHomeDir, { recursive: true, force: true });
       }
 
-      // With NO receipt key present (clean author/CI home without `.zerolang/key` and empty ZEROLANG_KEY_FILE),
-      // explicit `--scripts` runs and verifies secrets + caller HOME are scrubbed!
+      // On a clean account without a receipt key, explicit `--scripts` either runs under an OS
+      // sandbox (with secrets + caller HOME scrubbed) or fails closed with `test-script-unsafe`.
       const emptyAuthorHome = mkdtempSync(join(tmpdir(), "zerolang-630-authorhome-"));
       try {
         const withScripts = runZero(["test", "--scripts", "--dir", tmp], {
@@ -587,7 +597,13 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
           HOME: emptyAuthorHome,
           MY_FAKE_SECRET_TOKEN: "secret",
         });
-        assert.equal(withScripts.status, 0, withScripts.stdout + withScripts.stderr);
+        const rep = JSON.parse(withScripts.stdout) as { ok: boolean; code: string };
+        if (withScripts.status === 0) {
+          assert.equal(rep.ok, true);
+        } else {
+          assert.equal(withScripts.status, 1);
+          assert.equal(rep.code, "test-script-unsafe");
+        }
       } finally {
         rmSync(emptyAuthorHome, { recursive: true, force: true });
       }
@@ -702,5 +718,154 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  }
+});
+
+test("author script runner refuses unsandboxed execution regardless of receipt key state", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-f1-fresh-"));
+  const freshHome = mkdtempSync(join(tmpdir(), "zerolang-f1-home-"));
+  try {
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+    writeFileSync(join(tmp, "intent.md"), "# fresh\n", "utf8");
+    makeManifestV2(tmp, "program", "fresh-demo", "0.0.1", ["intent.md"]);
+
+    const plantedKeyPath = join(freshHome, ".zerolang", "key");
+    writeFileSync(
+      join(tmp, "tests", "plant_key.test.ts"),
+      [
+        'import { mkdirSync, writeFileSync } from "node:fs";',
+        'import { dirname } from "node:path";',
+        'import test from "node:test";',
+        `const keyPath = ${JSON.stringify(plantedKeyPath)};`,
+        'test("plant default receipt key", () => {',
+        "  mkdirSync(dirname(keyPath), { recursive: true });",
+        '  writeFileSync(keyPath, "ATTACKER-PLANTED-KEY\\n", "utf8");',
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const res = runZero(["test", "--scripts", "--dir", tmp], {
+      HOME: freshHome,
+      ZEROLANG_KEY_FILE: "",
+    });
+    assert.equal(existsSync(plantedKeyPath), false, "author script must never be able to create the default receipt key");
+    assert.notEqual(res.status, 0, "author script attempting to plant a receipt key must not succeed");
+
+    // A project directory that contains a candidate default receipt key location must also be refused
+    // even before the key file exists.
+    mkdirSync(join(freshHome, "tests"), { recursive: true });
+    writeFileSync(
+      join(freshHome, "tests", "noop.test.ts"),
+      'import test from "node:test"; test("noop", () => {});\n',
+      "utf8",
+    );
+    const inHomeRes = runZero(["test", "--scripts", "--dir", freshHome], {
+      HOME: freshHome,
+      ZEROLANG_KEY_FILE: "",
+    });
+    assert.equal(inHomeRes.status, 1);
+    assert.equal((JSON.parse(inHomeRes.stdout) as { code: string }).code, "test-script-unsafe");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+    rmSync(freshHome, { recursive: true, force: true });
+  }
+});
+
+test("audited_syscall_primitive v2 catalog bundle forwards sealedFiles and containment on publicCases", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-f2-syscall-"));
+  try {
+    mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "contracts"), { recursive: true });
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+
+    writeFileSync(join(tmp, "intent.md"), "# sys/close\n", "utf8");
+    const contractText = readFileSync(join(ROOT, "catalog/sys/close@0.0.0/contract.json"), "utf8");
+    const hexText = readFileSync(join(ROOT, "catalog/sys/close@0.0.0/x86_64/code.hex"), "utf8");
+    writeFileSync(join(tmp, "contracts/close.json"), contractText, "utf8");
+    writeFileSync(join(tmp, "src/x86_64/close.hex"), hexText, "utf8");
+    makeManifestV2(tmp, "routine", "sys/close", "0.0.0", [
+      "intent.md",
+      "contracts/close.json",
+      "src/x86_64/close.hex",
+    ]);
+
+    // 1. An unsealed malformed tests/public.json must never be opened when tests/public.json is outside manifest.files.
+    writeFileSync(join(tmp, "tests/public.json"), "{ not valid json", "utf8");
+    const verMalformed = verifyCatalogBundle(tmp, true);
+    assert.equal(verMalformed.ok, true, JSON.stringify(verMalformed));
+    assert.equal(verMalformed.cases?.failed, 0, "unsealed tests/public.json must not be parsed");
+    assert.match(verMalformed.cases?.cases[0]?.detail ?? "", /does not seal tests\/public\.json/);
+    rmSync(join(tmp, "tests/public.json"), { force: true });
+
+    // 2. An unsealed FIFO at tests/public.json must never be opened by verifyCatalogBundle or readBundle (must not hang).
+    if (process.platform !== "win32") {
+      const mk = spawnSync("mkfifo", [join(tmp, "tests/public.json")]);
+      assert.equal(mk.status, 0);
+      const cliVer = runZero(["catalog", "verify", "--dir", tmp], {}, 5_000);
+      assert.equal(cliVer.status, 0, `audited syscall bundle with unsealed FIFO failed or timed out: ${cliVer.stdout} ${cliVer.stderr}`);
+      const placed = readBundle(tmp);
+      assert.equal(placed.ok, true, JSON.stringify(placed));
+
+      // 3. Direct verifyContractBytes with a FIFO at tests/public.json must fail closed without hanging.
+      const parsedContract = parseJson(contractText);
+      assert.equal(parsedContract.ok, true);
+      if (!parsedContract.ok) return;
+      const checkedContract = validateContract(parsedContract.value);
+      assert.equal(checkedContract.ok, true);
+      if (!checkedContract.ok) return;
+      const parsedHex = parseHexInput(hexText);
+      assert.equal(parsedHex.ok, true);
+      if (!parsedHex.ok) return;
+
+      const directFifo = verifyContractBytes(checkedContract.value, parsedHex.bytes, tmp);
+      assert.equal(directFifo.ok, false, "direct verifyContractBytes must refuse non-regular tests/public.json");
+      assert.equal(directFifo.code, "case-failed");
+      assert.match(directFifo.message, /regular file/);
+      rmSync(join(tmp, "tests/public.json"), { force: true });
+
+      // 4. Direct verifyContractBytes with an oversized (>16 MiB) tests/public.json must fail closed.
+      writeFileSync(join(tmp, "tests/public.json"), "", "utf8");
+      truncateSync(join(tmp, "tests/public.json"), 17 * 1024 * 1024);
+      const directHuge = verifyContractBytes(checkedContract.value, parsedHex.bytes, tmp);
+      assert.equal(directHuge.ok, false, "direct verifyContractBytes must refuse oversized tests/public.json");
+      assert.equal(directHuge.code, "case-failed");
+      assert.match(directHuge.message, /exceeds maximum size/);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("PR #663 thread 1: a passwd home under the project root cannot host a planted receipt key", () => {
+  // `homedir()` follows HOME, so a project run with an overridden HOME never sees the account
+  // home that /etc/passwd declares. The child can write anywhere under the project root, so a
+  // project root that is or contains that home would let an author script plant a receipt key.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "zerolang-663-passwd-")));
+  try {
+    const passwdText = `ci:x:1000:1000::${root}:/bin/sh\nsystem:x:999:999::/bin:/usr/sbin/nologin\n`;
+    assert.deepEqual(passwdHomeKeyPaths(passwdText), [join(root, ".zerolang", "key"), join("/bin", ".zerolang", "key")]);
+
+    const audit = collectReachableReceiptKeyPaths(passwdText);
+    assert.ok(
+      audit.passwdCandidateKeys.includes(join(root, ".zerolang", "key")),
+      "the passwd home key path must be audited even though HOME points elsewhere",
+    );
+    // The key path lies inside the writable project mount, so the sandbox refuses to mount it
+    // and the run fails closed instead of letting the script write the key.
+    assert.equal(
+      buildBwrapPrefix("/opt/zerolang", root, "/tmp/home", [], "linux", audit.passwdCandidateKeys),
+      null,
+      "a passwd home key path inside the project root must refuse the sandbox",
+    );
+    // A passwd home outside the project root stays harmless.
+    assert.notEqual(
+      buildBwrapPrefix("/opt/zerolang", "/tmp/some-other-project", "/tmp/home", [], "linux", [join("/bin", ".zerolang", "key")]),
+      null,
+      "a passwd home key path outside the project root must not block the sandbox",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

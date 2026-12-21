@@ -55,6 +55,7 @@ export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
 export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
 export const MAX_BSS_BYTES: number = 256 * 1024 * 1024;
+export const MAX_ELF_RANGES: number = 4096;
 
 /** Every image is entered here, at the first byte of the pinned envelope. */
 export const ENVELOPE_VA: number = X86_64_ARCH.envelopeVa;
@@ -1567,7 +1568,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     seg: LoadSegment;
   };
   const spans: Span[] = [];
-  const seenIds: string[] = [];
+  const seenIds = new Set<string>();
   if (envelopeSeg !== null) {
     spans.push({
       id: "envelope",
@@ -1580,31 +1581,31 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       sideEffectClass: null,
       seg: envelopeSeg,
     });
-    seenIds.push("envelope");
+    seenIds.add("envelope");
   }
 
   const authored = options.ranges ?? [];
   const catalog = options.catalog ?? [];
+  if (authored.length > MAX_ELF_RANGES || catalog.length > MAX_ELF_RANGES) {
+    return refuse(
+      "elf-region",
+      "declared range count exceeds the " + String(MAX_ELF_RANGES) + "-range bound",
+      null,
+      "range layout",
+    );
+  }
   /* A range that holds a catalog placement is in the range table, because the receipt
    * records the pin there, and in the catalog list, because that list is what names the
    * contract. It is one range, verified once as the catalog span. The two records have to
    * describe the same slot, or one of them is describing an image the other does not have. */
-  const placed: CatalogRange[] = [];
-  const catalogIds: string[] = [];
+  const placedIds = new Set<string>();
+  const catalogById = new Map<string, CatalogRange>();
   for (const entry of catalog) {
-    if (catalogIds.indexOf(entry.range_id) >= 0) {
+    if (catalogById.has(entry.range_id)) {
       return refuse("elf-region", "range id " + entry.range_id + " is declared twice", null, "range layout");
     }
-    catalogIds.push(entry.range_id);
+    catalogById.set(entry.range_id, entry);
   }
-  const placedRecord = (rangeId: string): CatalogRange | null => {
-    for (const entry of catalog) {
-      if (entry.range_id === rangeId) {
-        return entry;
-      }
-    }
-    return null;
-  };
   /* Each range's allowed edges become a set once, before any instruction is decoded: a
    * membership test per decoded `endbr64` against the list itself costs one comparison per
    * entry, so a list padded with duplicates would multiply the whole decode sweep. An edge
@@ -1615,10 +1616,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const allowedEdgesBySpan = new Map<string, ReadonlySet<number>>();
   let allowedEdgeEntries = 0;
   for (const range of authored) {
-    if (seenIds.indexOf(range.range_id) >= 0) {
+    if (seenIds.has(range.range_id)) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
-    seenIds.push(range.range_id);
+    seenIds.add(range.range_id);
     if (range.capacity <= 0 || range.used_length < 0 || range.used_length > range.capacity) {
       return refuse(
         "elf-region",
@@ -1671,8 +1672,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       spanEdges.add(edge);
     }
     allowedEdgesBySpan.set(range.range_id, spanEdges);
-    const placement = placedRecord(range.range_id);
-    if (placement !== null) {
+    const placement = catalogById.get(range.range_id);
+    if (placement !== undefined) {
       if (
         placement.file_offset !== range.file_offset ||
         placement.capacity !== range.capacity ||
@@ -1688,7 +1689,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         );
       }
       // Verified once, by the catalog pass below, which holds the facts the policy reads.
-      placed.push(placement);
+      placedIds.add(range.range_id);
       continue;
     }
     spans.push({
@@ -1739,10 +1740,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     /* An id the range table also declared is the placement's own entry, which the authored
      * pass above matched and left for this one. Anything else that collides is a second
      * declaration of the same id. */
-    if (seenIds.indexOf(range.range_id) >= 0 && placed.indexOf(range) < 0) {
+    if (seenIds.has(range.range_id) && !placedIds.has(range.range_id)) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
-    seenIds.push(range.range_id);
+    seenIds.add(range.range_id);
     const span: Span = {
       id: range.range_id,
       kind: "catalog",
@@ -1758,6 +1759,16 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     if (isAuditedSyscallBundle(range.verification_mode, range.side_effect_class)) {
       pendingAuditedCatalog.push({ span, range });
     }
+  }
+
+  const declaredSpanCount = envelopeSeg !== null ? spans.length - 1 : spans.length;
+  if (declaredSpanCount > MAX_ELF_RANGES) {
+    return refuse(
+      "elf-region",
+      "declared range count exceeds the " + String(MAX_ELF_RANGES) + "-range bound",
+      null,
+      "range layout",
+    );
   }
 
   if (layout === "standalone") {
@@ -2169,45 +2180,64 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   for (const seg of executable) {
     const segStart = seg.fileOffset;
     const segEnd = seg.fileOffset + seg.fileSize;
-    let at = segStart;
-    while (at < segEnd) {
-      let inSpan = false;
-      for (const span of spans) {
-        if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
-          inSpan = true;
-          break;
-        }
-      }
-      if (inSpan) {
-        at++;
+    // Merge covered intervals in ascending file-offset order (`bySpanOffset` is sorted).
+    const mergedStarts: number[] = [];
+    const mergedEnds: number[] = [];
+    for (let i = 0; i < bySpanOffset.length; i++) {
+      const span = bySpanOffset[i] as Span;
+      if (span.seg !== seg) {
         continue;
       }
-      const start = at;
-      while (at < segEnd) {
-        let stillFree = true;
-        for (const span of spans) {
-          if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
-            stillFree = false;
-            break;
-          }
-        }
-        if (stillFree === false) {
-          break;
-        }
-        at++;
+      const s = span.offset;
+      const e = span.offset + span.capacity;
+      if (mergedStarts.length === 0 || s > (mergedEnds[mergedEnds.length - 1] as number)) {
+        mergedStarts.push(s);
+        mergedEnds.push(e);
+      } else if (e > (mergedEnds[mergedEnds.length - 1] as number)) {
+        mergedEnds[mergedEnds.length - 1] = e;
       }
+    }
+    let cursor = segStart;
+    for (let i = 0; i < mergedStarts.length; i++) {
+      const start = mergedStarts[i] as number;
+      const end = mergedEnds[i] as number;
+      if (start > cursor) {
+        const gapLen = start - cursor;
+        const bytes: number[] = [];
+        for (let j = cursor; j < start; j++) {
+          bytes.push(image[j] as number);
+        }
+        regions.push({
+          range_id: "padding_" + String(paddingIndex),
+          kind: "padding",
+          file_offset: cursor,
+          vaddr: seg.vaddr + (cursor - segStart),
+          capacity: gapLen,
+          used_length: 0,
+          bytes: gapLen,
+          sha256: digest(bytes),
+          audited: false,
+        });
+        paddingIndex++;
+      }
+      if (end > cursor) {
+        cursor = end;
+      }
+    }
+    if (cursor < segEnd) {
+      const gapLen = segEnd - cursor;
       const bytes: number[] = [];
-      for (let i = start; i < at; i++) {
-        bytes.push(image[i] as number);
+      for (let j = cursor; j < segEnd; j++) {
+        bytes.push(image[j] as number);
       }
       regions.push({
         range_id: "padding_" + String(paddingIndex),
         kind: "padding",
-        file_offset: start,
-        vaddr: seg.vaddr + (start - segStart),
-        capacity: at - start,
+        file_offset: cursor,
+        vaddr: seg.vaddr + (cursor - segStart),
+        capacity: gapLen,
         used_length: 0,
-        bytes: at - start,
+        bytes: gapLen,
         sha256: digest(bytes),
         audited: false,
       });

@@ -39,6 +39,12 @@ export type SmtVc = {
   qfSmt2?: string;
   /** Optional sound quantifier-free weakening split parts (all parts `unsat` guarantees `smt2` is `unsat`). */
   qfParts?: string[];
+  /**
+   * Optional sound bounded strengthening (`smt2` plus a small fold-count bound): `sat` here
+   * guarantees `smt2` is `sat`. Reported by the emitted `.smt2` set; the solver does not consult
+   * it, because a `sat` answer on a weakening falls back to the original query.
+   */
+  refuteSmt2?: string;
   sha256: string;
 };
 

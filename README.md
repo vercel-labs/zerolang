@@ -6,7 +6,7 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-The toolchain for agent-written machine code. Programs are authored directly as x86-64 or
+The toolchain for agent-written machine code. Programs are authored directly as x86-64, AArch64, or
 WebAssembly hex bytes, with no source language, compiler, assembler, or linker.
 
 ## Install
@@ -23,15 +23,17 @@ Prebuilt `zero` binaries are attached to every
 | Platform | Asset | Guest helper |
 | --- | --- | --- |
 | Linux, x64 | `zero-linux-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64 | `zero-linux-arm64` | — |
+| Linux, arm64 | `zero-linux-arm64` | none (uses built-in AArch64 emulator) |
 | Linux, x64, musl | `zero-linux-musl-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64, musl | `zero-linux-musl-arm64` | — |
-| macOS, arm64 | `zero-darwin-arm64` | — |
-| macOS, x64 | `zero-darwin-x64` | — |
-| Windows, x64 | `zero-win32-x64.exe` | — |
+| Linux, arm64, musl | `zero-linux-musl-arm64` | none (uses built-in AArch64 emulator) |
+| macOS, arm64 | `zero-darwin-arm64` | none (uses built-in AArch64 emulator) |
+| macOS, x64 | `zero-darwin-x64` | none (uses built-in AArch64 emulator) |
+| Windows, x64 | `zero-win32-x64.exe` | none (uses built-in AArch64 emulator) |
 
-On Linux `x86_64`, place `guest-exec` next to `zero` for `run-leaf`, `trace-leaf`, `run-elf`,
-`fuzz`, and project test execution.
+On Linux `x86_64`, place `guest-exec` next to `zero` for native `run-leaf`, `trace-leaf`, `run-elf`,
+`fuzz`, and project test execution. Linux `aarch64` leaves and static ELF64 images run on the
+built-in AArch64 emulator on every platform when `guest-exec` is absent, and WebAssembly modules run
+on the built-in interpreter on every platform.
 
 ### Build from source
 
@@ -50,48 +52,63 @@ zero --help
 Test and cross-check commands:
 
 ```sh
-pnpm run typecheck       # tsc, no emit
-pnpm run test:node       # the suites against Node
-pnpm run test:strict     # the same suites against dist/zero
-pnpm run test:parity     # fails on any Node vs. dist/zero disagreement
-pnpm test                # all three in sequence
-pnpm run test:crosscheck # Zydis differential tests (requires libzydis-dev)
+pnpm run typecheck           # tsc, no emit
+pnpm run check:experimental  # verify experimental isolation
+pnpm run test:node           # suites against Node
+pnpm run test:strict         # suites against dist/zero
+pnpm run test:parity         # fails on any Node vs. dist/zero disagreement
+pnpm test                    # test:node, test:strict, and test:parity in sequence
+pnpm run test:crosscheck     # Zydis differential tests (requires libzydis-dev)
 ```
 
 ## Quick start
 
+Start from a static PIE ELF64 template, inspect the range, replace bytes, verify the whole project,
+and check the receipt:
+
 ```sh
-$ zero create demo --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
-$ zero observe --project demo --range leaf_sum
-$ zero edit --project demo --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
-$ zero test --project demo
-$ zero receipt --project demo
+zero new demo
+zero observe --project demo --range leaf_main
+zero write --project demo --range leaf_main --leaf-hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+zero verify --project demo
+zero test --project demo
+zero receipt --project demo
 ```
 
-Not implemented in this tree: the pinned ELF64 startup envelope (`envelope_digest` is
-`"none:unpinned"`), whole-program static verification, project-level catalog embedding, and the
-benchmark runner harness.
+For Linux AArch64 (`linux-aarch64`), pass `--target linux-aarch64` or start from the
+`elf64-pie-arm64` template. Leaves and static AArch64 ELF64 images verify, run, trace, and fuzz on
+any host through the built-in AArch64 emulator:
 
-WebAssembly modules are the second target. A `.wasm` module is authored as hex, checked with
-`zero validate-wasm` and `zero verify-wasm-leaf`, and run on the interpreter built into `zero` with
-`zero trace`. The project commands do not take a wasm32 target yet. See
-[WebAssembly modules](https://zerolang.ai/docs/wasm).
+```sh
+zero verify-leaf --target linux-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
+zero run-leaf --target linux-aarch64 --code-hex "e00301aac0035fd6" --stdin-hex "616263"
+zero new demo-arm64 --template elf64-pie-arm64
+zero verify --project demo-arm64
+zero run-elf --elf demo-arm64/app --stdin-hex "616263"
+zero fuzz --project demo-arm64 --iterations 20 --seed 1
+```
+
+For WebAssembly, author a `.wasm` module as hex, pack it, check it with `zero validate-wasm` and
+`zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in interpreter with `zero trace`,
+`zero fuzz --wasm`, and `zero profile --wasm`. Project commands (`new`, `create`, `edit`, `write`,
+`test`) do not take a wasm32 target yet. See [WebAssembly modules](https://zerolang.ai/docs/wasm).
 
 ## Premise
 
-The executable image is the only program artifact, and the [artifact contract](docs/artifact-contract.md)
-specifies how the verifier checks an image before a change is accepted. In zerolang, an author reads
-and writes a program's code directly as x86-64 or WebAssembly hex bytes. No generated code is stored
-alongside authored bytes, and no tool in this repository assembles, synthesizes, relocates, or
-rewrites instructions.
+The executable image is the only program artifact. The [artifact contract](docs/artifact-contract.md)
+and [WebAssembly contract](docs/wasm-contract.md) specify how the verifier checks an image before a
+change is accepted. An author reads and writes a program's code directly as x86-64, AArch64, or
+WebAssembly hex bytes. No generated code is stored alongside authored bytes, and no tool in this
+repository assembles, synthesizes, relocates, or rewrites instructions.
 
 | Property | Current value |
 | --- | --- |
-| Native target | Linux `x86_64`, statically linked PIE ELF64 |
+| Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
 | WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
-| Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
-| CLI commands | 28 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
-| Catalog bundles | 40 (`arena/`: 3, `core/`: 19, `img/`: 2, `sys/`: 16, totaling 2,780 code bytes and 287 public cases) |
+| Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32) |
+| CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
+| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64 and wasm32) |
+| Catalog bundles | 94 across 10 domains (83 x86-64, 11 AArch64, totaling 16,188 code bytes and 375 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
@@ -100,27 +117,34 @@ verification history:
 - `intent.md` records behavior, non-goals, resource limits, and ambiguity rulings.
 - `tests/public.json` holds literal test cases (`stdin_hex`, `stdout`, `exit`, `limits`) with no
   expressions or test framework.
-- `project.json` lists named byte ranges (`file_offset`, `capacity`, `used_length`, `allowed_edges`).
+- `project.json` lists named byte ranges (`file_offset`, `capacity`, `used_length`, `allowed_edges`)
+  and placed catalog ranges.
+- `exceptions.json` records reviewed, byte-pinned verifier exceptions when a project uses them.
 - `revisions/<digest>/` stores immutable accepted images and HMAC-authenticated `receipt.json` files
   keyed outside the project (`~/.zerolang/key` or `ZEROLANG_KEY_FILE`).
 
 ## Program format and byte view
 
-- **Native target:** Linux `x86_64`, ELF64, statically linked, position-independent, no
-  `PT_INTERP`, no dynamic section, `W^X` segments, and a non-executable stack.
+- **Native targets:** Linux `x86_64` and Linux `aarch64`, ELF64, statically linked,
+  position-independent, no `PT_INTERP`, no dynamic section, `W^X` segments, and a non-executable
+  stack. Templates `elf64-pie`, `elf64-pie-cet`, and `elf64-pie-arm64` ship with pinned startup
+  envelopes.
 - **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` modules, specified in
   `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
   capacities (project images are bounded by `MAX_IMAGE_BYTES = 1,048,576`). Unused bytes inside a
-  range must equal `0xCC` trap padding.
-- **Leaf ABI (`zerolang-leaf-v1`):** `rdi` holds a read-only input buffer pointer
-  (`0 <= rsi <= 4096`), `rsi` holds its byte length, and `rax` carries the returned `int64_t`.
-- **In-place edits:** `zero edit` performs one equal-length byte replacement at a declared offset
-  after checking the expected bytes and the authenticated base revision.
+  range hold trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64, `0x00` on wasm32).
+- **Leaf ABIs:** on `linux-x86_64`, `rdi` holds the read-only input buffer pointer
+  (`0 <= rsi <= 4096`), `rsi` holds its byte length, and `rax` returns `int64_t`. On `linux-aarch64`,
+  `x0` holds the input buffer pointer, `x1` holds its byte length, and `x0` returns `int64_t`.
+- **In-place edits and writes:** `zero edit` performs one equal-length byte replacement at a
+  declared offset after checking the expected bytes and the authenticated base revision. `zero write`
+  replaces a whole range and refills slack.
 
 Hex input is instruction-framed: one instruction per line, prefixed with its byte offset, with
-optional read-only annotations after `;` (`; name:` labels, `; data:` and `; code:` span markers,
-and author comments). The verifier parses only the hex bytes and discards everything after `;`.
+optional read-only annotations after `;` or `#` (`; name:` labels, `; data:` and `; code:` span
+markers, `word-order: le32` declarations, and author comments). The verifier parses only the hex
+bytes and discards comments.
 
 ```text
 0000: 31 c0          ; xor eax, eax
@@ -143,77 +167,100 @@ This 25-byte leaf (10 instructions) sums the unsigned bytes of its input. It gua
 
 The verifier fails closed on any fact it cannot prove:
 
-- **Dual in-process decoding:** every used byte is decoded by `src/verify/decode-x64.ts` and an
-  independent second decoder (`src/verify/oracle-x64.ts`) compiled into the same binary. Any
-  disagreement on instruction boundaries, lengths, opcode classes, or registers rejects the
-  candidate with `decoder-disagreement`.
-- **Allowlist:** decoding is separate from policy. The decoder reports instruction facts, and
-  `leafProfileVerdict` checks each decoded instruction against the frozen `zerolang-leaf-v1`
-  allowlist of 20 scalar opcode classes (`mov`, `movzx`, `movsx`, `lea`, `alu`, `imul`, `incdec`,
-  `unary`, `shift`, `cmp`, `test`, `setcc`, `cmovcc`, `jmp`, `jcc`, `call`, `push`, `pop`, `ret`,
-  `nop`). Other encodings are refused by name, including `syscall`, `sysenter`, `int`, `hlt`, `ud2`,
-  `rdtsc`, `xchg`, one-operand `mul`/`div`/`idiv`, `cdq`/`cqo`/`cwd`, caller-saved `push`/`pop`,
-  indirect branches, SIMD/VEX/EVEX, `lock`, `rep`, overlapping instructions, and unreachable
-  trailing bytes.
-- **CFG, loop, and memory proofs:** builds a reducible CFG with dominators, runs forward abstract
-  interpretation preserving branch length guards, certifies five-condition loop termination
-  (count-up loops, pointer-walk countdown loops, and loops that count down to zero on `jnz` or
-  `jne`), enforces balanced `rsp` and callee-saved registers, and checks all reads and writes
-  against the input buffer and stack bounds.
-- **Direct call contracts:** `zero verify-leaf --calls <table.json>` resolves `call rel32` against
-  pinned target addresses, proves call-graph acyclicity, checks `RoutineContract` preconditions, and
-  applies postconditions in O(1) without re-analyzing the callee.
-- **External CI oracle:** `scripts/third-decoder/` and `native/xoracle/xoracle.c` cross-check
-  decoded encodings against Zydis across the repository corpus and up to 10,000,000 fuzzed inputs.
+- **Dual in-process decoding:** every used byte is decoded by two independent decoders compiled into
+  the same binary (`builtin-x64` for x86-64, `builtin-arm64` for AArch64, and `builtin-wasm32` for
+  WebAssembly). Any disagreement on instruction boundaries, lengths, opcode classes, or registers
+  rejects the candidate with `decoder-disagreement`.
+- **ISA profiles and allowlists:** decoding is separate from policy. x86-64 ships `zerolang-leaf-v1`,
+  `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
+  `zerolang-avx512-v1`. AArch64 ships `zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1` (with
+  platform register `x18` always refused). WebAssembly ships `zerolang-wasm32-leaf-v1`,
+  `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, and `zerolang-wasm32-browser-v1`.
+- **CFG, loop, memory, and call proofs:** builds a reducible CFG with dominators, runs forward
+  abstract interpretation preserving branch length guards, certifies bounded loop termination,
+  checks constant jump tables, verifies declared bounded recursion, enforces stack and callee-saved
+  register invariants, and checks reads and writes against declared regions and stack bounds. On
+  WebAssembly, `verify-wasm-leaf` also checks reference types, memory sub-regions, WASI memory
+  effects, indirect calls, and `memory.grow`.
+- **Whole-project verification and auditing:** `zero verify --project <dir>` checks the ELF64
+  container (x86-64 and AArch64, including `W^X`, NX stack, guard gaps, CET IBT/SHSTK, and AArch64
+  BTI/PAC), verifies every authored and placed catalog range, audits `exceptions.json`, and
+  optionally lints `--source`. `zero audit` audits `exceptions.json` and inline `@unsafe` markers
+  against live image bytes. `zero infer-contract` infers and verifies a `zerolang-contract-v1`
+  signature from machine-code bytes.
+- **Direct call contracts:** `zero verify-leaf --calls <table.json>` and placed catalog bundles
+  (`zero catalog place`) resolve direct calls against pinned contracts, check preconditions, and
+  apply postconditions in O(1).
+- **External CI oracles:** Zydis cross-checks x86-64 encodings across the corpus and fuzzed inputs.
+  `wasm-tools`, Wasmtime, and V8 cross-check WebAssembly decoding and interpreter lockstep in CI.
 
-## Isolated execution, crash triage, and profiling
+## Isolated execution, emulation, fuzzing, and profiling
 
-On Linux `x86_64`, `native/guest-exec.c` runs candidate bytes in a disposable guest isolated with
-user, pid, net, mnt, ipc, and uts namespaces, Landlock filesystem rules, `seccomp-bpf` allowlists,
-`W^X` mappings, guard pages, external wall/CPU/RSS limits, and `ptrace` host verdicts:
+On Linux `x86_64`, `guest-exec` runs candidate bytes in a disposable guest isolated with user, pid,
+net, mnt, ipc, and uts namespaces, Landlock filesystem rules, `seccomp-bpf` allowlists, `W^X`
+mappings, guard pages, external wall/CPU/RSS limits, and `ptrace` host verdicts. On Linux `aarch64`,
+a source-built `guest-exec` runs arm64 guests natively. On every other host (or when `guest-exec` is
+absent), `zero` runs `linux-aarch64` leaves and static `EM_AARCH64` ELF64 images (including static
+PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
 
-- `zero run-leaf` verifies a leaf and executes it against `--stdin` or `--stdin-hex`.
+- `zero run-leaf` verifies a leaf (`linux-x86_64` or `linux-aarch64`) and executes it against
+  `--stdin` or `--stdin-hex`.
 - `zero trace-leaf` records register values before every instruction and compares `--predict` traces
   to report the first divergent step or register.
 - `--break-offset` and `--watch-addr` arm up to four hardware breakpoint and watchpoint slots on
   `run-leaf`, `trace-leaf`, and `run-elf`. Every stop is reported in `hwHits` with its slot,
   address, image offset, and mapped source line.
-- `zero run-elf` maps a static ELF64 executable at the exact virtual addresses in its program
-  headers with `--argv`, read-only `--fixture-dir`, and `--allow-syscalls` (`elf-static` 29-syscall
-  profile or an explicit list). Because no whole-program static verifier is implemented, `run-elf`
-  always reports `"verified": false`.
-- `zero fuzz` runs one whole program per case, each time with different generated bytes on `stdin`.
-  The case sequence replays from `--seed`, the input that reaches each distinct fault is shrunk to
-  the shortest one that reaches it, and the report maps the faulting instruction to its image
-  offset and to the line, label, and author comment of `--source`. A source may skip ahead with its
-  rulers, as `xxd -r` writes a file with zeros in the gap.
+- `zero run-elf` runs a static ELF64 executable (`x86_64` via `guest-exec`, `aarch64` via native
+  `guest-exec` or the built-in emulator) with `--argv`, read-only `--fixture-dir`, read-write
+  `--output-dir`, and `--allow-syscalls`. `run-elf` does not invoke static verification on its own,
+  so its report carries `"verified": false`. Verify an image statically with `zero verify-elf` or
+  `zero verify`.
+- `zero fuzz` runs a native ELF (`--elf`), a project (`--project`), or a WebAssembly module
+  (`--wasm`) on deterministic seeded inputs, shrinks each fault to the shortest crashing input, and
+  maps faulting instructions to `--source`.
 - **Crash triage:** every fault reports `regions`, an address-derived `faultClass`
   (`null-near-deref`, `input-oob-past-end`, `input-write-readonly`, `stack-guard-overflow`,
-  `code-write-wx`, or `unmapped`), up to 64 bytes of `stackDump` from `rsp`, and with `--source`
-  maps the faulting instruction pointer to its hex file, line number, label, and author comment.
-- **Profiling:** `zero profile` reads a `perf script` recording made outside zerolang using
-  `--file <hex>`, `--perf-input <path>`, optional `--load-va` for recordings taken at another load
-  address, and `--top` for the hot-line count. It maps instruction pointers to hex lines, labels,
-  and author comments, counts samples outside the image as unmapped, and refuses invalid or empty
-  recordings with `perf-bad-ip` or `perf-empty`.
+  `code-write-wx`, or `unmapped`), up to 64 bytes of `stackDump`, and with `--source` maps the
+  faulting instruction pointer to its hex file, line number, label, and author comment.
+- **Profiling:** `zero profile` maps `perf script` samples to native hex lines, labels, and author
+  comments (`--file`, `--perf-input`, `--load-va`, `--top`), and `zero profile --wasm` profiles a
+  WebAssembly module directly on the built-in interpreter.
+
+## Experimental commands
+
+Two opt-in experimental features ship behind `--experimental=<name>` (or `ZERO_EXPERIMENTAL=<name>`).
+Experimental commands may change or be removed without a major release:
+
+- `--experimental=hex-index`: read-only `zero index`, `zero search`, and `zero slice` over `.hex`
+  files across `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` filtering on check
+  commands. See `docs/experimental/hex-index.md`.
+- `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
+  functional-correctness proving (`zero prove`) for `linux-x86_64` and `wasm32` routines. See
+  `docs/experimental/prove.md`.
 
 ## Routine catalog
 
-`catalog/` holds 40 immutable, SHA-256-sealed byte bundles:
+`catalog/` holds 94 immutable, SHA-256-sealed byte bundles using `code.hex` as source across 10
+domains (83 `linux-x86_64`, 11 `linux-aarch64`). Of the 94 bundles, 90 verify statically without
+exception and 4 are pinned in `catalog/exceptions.json`:
 
-| Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
-| --- | ---: | ---: | ---: | --- | ---: |
-| `catalog/core/` | 19 | 1,517 | 204 | `self_verified` | 10 / 19 |
-| `catalog/arena/` | 3 | 123 | 13 | `self_verified` | 0 / 3 |
-| `catalog/img/` | 2 | 692 | 11 | `self_verified` | 0 / 2 |
-| `catalog/sys/` | 16 | 448 | 59 | `audited_syscall_primitive` | 0 / 16 |
-| **Total** | **40** | **2,780** | **287** | 24 self-verified, 16 audited | **10 / 40** |
+| Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
+| --- | --- | ---: | ---: | ---: | --- |
+| `catalog/arena/` | `linux-x86_64` | 3 | 123 | 13 | `self_verified` |
+| `catalog/core/` | `linux-x86_64` | 22 | 1,742 | 204 | `self_verified` |
+| `catalog/geom/` | `linux-x86_64` | 6 | 3,886 | 13 | `self_verified` |
+| `catalog/img/` | `linux-x86_64` | 7 | 2,386 | 19 | `self_verified` |
+| `catalog/math/` | `linux-x86_64` | 11 | 1,227 | 30 | `self_verified` |
+| `catalog/rast/` | `linux-x86_64` | 3 | 1,155 | 6 | `self_verified` |
+| `catalog/rng/` | `linux-x86_64` | 4 | 832 | 5 | `self_verified` |
+| `catalog/shade/` | `linux-x86_64` | 8 | 4,117 | 13 | `self_verified` |
+| `catalog/sys/` | `linux-x86_64` | 19 | 588 | 59 | `audited_syscall_primitive` |
+| `catalog/sys-arm64/` | `linux-aarch64` | 11 | 132 | 13 | `audited_syscall_primitive` |
+| **Total** | 83 x86-64, 11 AArch64 | **94** | **16,188** | **375** | 64 self-verified, 30 audited |
 
-Validate any bundle or contract with `zero catalog validate --dir catalog/core/<name>@<version> --json`,
-and verify one against its contract with `zero catalog verify --dir catalog/core/<name>@<version> --json`.
-The 14 `self_verified` bundles that do not pass default `zerolang-leaf-v1` require multi-region,
-writable-struct, or >128 B contract profiles. The 16 `sys/` bundles are audited raw syscall
-wrappers.
+Validate any bundle with `zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`, verify
+it against its contract with `zero catalog verify --dir catalog/core/find_byte@0.0.0 --json`, and
+pin it into a project range with `zero catalog place`.
 
 ## Safety
 

@@ -75,8 +75,9 @@ Any key file inside a project directory is ignored.
 | `intent_digest`, `tests_digest` | SHA-256 digests of `intent.md` and `tests/public.json` |
 | `parent_digest` | Digest of the prior accepted revision, or `null` for revision 1 |
 | `verifier` | `{ name, version, profile }` applied at acceptance |
-| `target`, `abi` | `"linux-x86_64"` and `"zerolang-leaf-v1"` |
-| `envelope_digest` | Pinned envelope digest (`"none:unpinned"` in current raw-range projects) |
+| `target`, `abi` | `"linux-x86_64"` / `"zerolang-leaf-v1"` or `"linux-aarch64"` / `"zerolang-leaf-arm64-v1"` |
+| `envelope_digest` | SHA-256 of the pinned startup envelope for template ELF64 projects, or `"none:unpinned"` for raw-range projects |
+| `exceptions_digest` | Optional SHA-256 of `exceptions.json` when the project carries reviewed exceptions (omitted when absent) |
 | `results` | `{ public: CaseResult[], hidden: CaseResult[] }` |
 | `ranges` | Exact `RangeRecord` list (`range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, `digest`, `allowed_edges`) |
 

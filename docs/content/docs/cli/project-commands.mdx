@@ -35,7 +35,8 @@ template chosen for you: the first project needs no flag beyond its directory.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--template <name>` | no | The template to start from. Without it, the build's first template, `elf64-pie` |
+| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-cet`, or `elf64-pie-arm64`). Defaults to `elf64-pie` |
+| `--target <id>` | no | Target architecture (`linux-x86_64` or `linux-aarch64`) |
 | `--leaf <hex>` | no | Starter bytes to use instead of the template's |
 | `--intent-file <path>` | no | Copied into `intent.md` instead of the template's |
 | `--tests-file <path>` | no | Copied into `tests/public.json` instead of the template's, and run before publication |
@@ -50,10 +51,10 @@ $ zero new count-lines
   "project": "count-lines",
   "revision": "sha256:…",
   "ranges": 1,
-  "bytes": 4224,
+  "bytes": 8192,
   "template": "elf64-pie",
   "range_id": "leaf_main",
-  "range_offset": 4096,
+  "range_offset": 4352,
   "range_capacity": 128,
   "used_length": 4,
   "starter_hex": "48 89 f0 c3",
@@ -75,6 +76,8 @@ half-made project.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default) or `linux-aarch64` |
+| `--abi <id>` | no | ABI profile (`zerolang-leaf-v1` or `zerolang-leaf-arm64-v1`) |
 | `--range <id:offset:capacity>` | yes, unless `--template` | One named range, repeatable. `offset + capacity` must stay inside the image cap, and capacity may not exceed the profile's slot |
 | `--leaf "<hex>"` | yes, unless the template names a starter leaf | The bytes for the first range. Other ranges start empty and filled with `0xCC` |
 | `--template <name>` | no | A starting image. It places its own range, so it may not be combined with `--range` |
@@ -110,13 +113,16 @@ first starts empty: its bytes are `0xCC` across its whole capacity, and `used_le
 $ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
 ```
 
-With `--template`, the project starts from a hand-authored image instead of trap padding: the
-template copies its container bytes to the front of `app`, places its range at a fixed offset, and
-takes its starter leaf, intent, and cases. This build has one template.
+With `--template`, the project starts from a hand-authored static PIE ELF64 image with a pinned
+startup envelope: the template copies its container and envelope bytes to `app`, places `leaf_main`
+at a fixed offset, and writes its starter leaf, intent, tests, and default `tests/fuzz.json`. This
+build ships three native templates:
 
-| Template | Range | What it is |
-| --- | --- | --- |
-| `elf64-pie` | `leaf_main` at offset 4096, capacity 128 | A static PIE ELF64 image: an ELF header and two program headers in a read-only page at `0x400000`, and one read-execute code segment at `0x401000` where the range sits. The entry point is the range's first byte. |
+| Template | Target | Range | What it is |
+| --- | --- | --- | --- |
+| `elf64-pie` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Static PIE ELF64 image with the 147-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
+| `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
+| `elf64-pie-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Linux AArch64 static PIE ELF64 image with the 160-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
 
 ```sh
 $ zero create image --template elf64-pie
@@ -128,10 +134,10 @@ $ zero create image --template elf64-pie
   "project": "image",
   "revision": "sha256:…",
   "ranges": 1,
-  "bytes": 4224,
+  "bytes": 8192,
   "template": "elf64-pie",
   "range_id": "leaf_main",
-  "range_offset": 4096,
+  "range_offset": 4352,
   "range_capacity": 128,
   "used_length": 4,
   "starter_hex": "48 89 f0 c3",
@@ -143,11 +149,12 @@ $ zero create image --template elf64-pie
 A template start reports the starter it placed, the slot it sits in, and the command that replaces
 it. A project created from explicit `--range` tokens reports `template` and `next` as `null`.
 
-The template's container is fixed bytes, so a write to `leaf_main` never rewrites the header or the
-program headers. The skeleton deliberately carries no envelope: nothing in the image reads stdin,
-prints, or exits yet, and `zero run-elf` refuses it as `elf-dynamic-base` because the helper maps only
-an image that names its own load address. The range, its verification, and its receipt work the same
-way they do in a plain image.
+The template's container and startup envelope are fixed bytes, so a write to `leaf_main` never
+rewrites the headers or the envelope. The receipt pins the envelope digest (`envelope_digest`), and
+`zero verify` and `zero verify-elf` check both the container and the envelope. For `elf64-pie-arm64`,
+`zero run-elf` and `zero fuzz` run the static PIE image directly on the built-in AArch64 emulator.
+For x86-64 `ET_DYN` images, `guest-exec` maps fixed-address `ET_EXEC` images and refuses `ET_DYN`
+with `elf-dynamic-base` (the leaf range still executes via `zero test` and `zero run-leaf`).
 
 An unknown template name, `--range` passed beside `--template`, or a missing `--leaf` for a project
 with no template is a usage error: exit 2 with a `usage` code on `stderr`.
@@ -321,7 +328,7 @@ A refused edit publishes nothing. The image is replaced in one rename, and a sym
 ## `zero write`
 
 Replaces one range's bytes and sets the length the range uses, in one verified revision. An edit
-stays inside the length a range already declares; a write is the command that declares it.
+stays inside the length a range already declares, while a write declares a new length.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -349,10 +356,10 @@ $ zero write --project pair --range leaf_b --leaf-hex "31 c0 c3"
 
 A write makes one range move and nothing else:
 
-- the leaf's bytes become `app[file_offset .. file_offset + leaf.length)`;
-- every byte from the leaf's end to the range's fixed capacity becomes `0xCC`;
+- the leaf's bytes become `app[file_offset .. file_offset + leaf.length)`.
+- every byte from the leaf's end to the range's fixed capacity becomes trap padding (`0xCC` on x86-64, `00 00 20 d4` on AArch64).
 - every byte outside the range is byte-identical to the accepted revision, otherwise
-  `outside-span-changed`;
+  `outside-span-changed`.
 - `used_length` in `project.json` becomes the leaf's length, so the table and the receipt that
   records it describe the same range. The table is replaced by a rename, and put back when
   publication refuses.
@@ -378,7 +385,7 @@ Before it writes, a write checks, in this order:
 - no `receipt.json` in the project root, which would be a receipt the author wrote
 - the evaluator's key exists, and the project and the range exist
 - a `--leaf-file` names a regular file, read non-blocking, no larger than <Num>1048576</Num>
-  bytes, otherwise `leaf-file-too-large`, which its size alone decides; the read stops once the
+  bytes, otherwise `leaf-file-too-large`, which its size alone decides. The read stops once the
   file holds more bytes than the range's capacity, which is `capacity-overflow`
 - the leaf is no larger than the range's capacity, and the image reaches the range's end
 - `app` still equals the current revision, otherwise `stale-base`
@@ -395,12 +402,18 @@ Before it writes, a write checks, in this order:
 ## `zero test`
 
 Checks the project against its authenticated revision, verifies every range, and runs the public
-cases.
+cases, or runs script test suites inside a `zerolang-manifest-v2` directory with `--scripts`.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--project <dir>` | yes | The project directory |
+| `--project <dir>` | yes (unless `--scripts`) | The project directory |
 | `--range <id>` | no | The range whose leaf runs against the cases. Without it, the first range |
+| `--scripts` | no | Run `tests/*.test.ts` and `tests/test_*.py` suites for a `zerolang-manifest-v2` package or program |
+| `--dir <path>` | with `--scripts` | Directory holding the `zerolang-manifest-v2` package |
+
+When `--scripts` is passed, `zero test` refuses with `test-script-unsafe` if an evaluator receipt
+key is reachable without OS filesystem isolation (unset `ZEROLANG_KEY_FILE` and run outside the
+evaluator account, or enable filesystem sandboxing).
 
 ```sh
 $ zero test --project sum-bytes
@@ -516,5 +529,6 @@ project root is refused by `edit` and `receipt` as `receipt-untrusted`. When the
 a command that needs one fails with `key-missing`, and a key that cannot be written fails with
 `key-unavailable`.
 
-Project commands pin no envelope, so the receipt records `envelope_digest` as `none:unpinned`, and
-they pass no call table to the verifier, so a range cannot call another range.
+Template ELF64 projects pin their startup envelope digest in `envelope_digest`. Raw-range projects
+without an ELF64 header record `"none:unpinned"`. To call a catalog routine from a project range,
+pin the bundle into another range with `zero catalog place`.

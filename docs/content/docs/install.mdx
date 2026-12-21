@@ -7,8 +7,8 @@ related:
   - /docs/cli
 ---
 
-Install a prebuilt `zero` release binary (`0.14.0`) to run directly, or build from source to modify
-the repository and run the test, parity, and Zydis cross-check suites.
+Install a prebuilt `zero` release binary (`0.14.1`) to run directly, or build from source to modify
+the repository and run the test, parity, and cross-check suites.
 
 ## Install a release binary
 
@@ -23,7 +23,7 @@ static `guest-exec` helper and installs it next to `zero`.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
-| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.14.0`). |
+| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.14.1`). |
 | `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin`. |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
 | `ZEROLANG_REPO` | `vercel-labs/zerolang` | Overrides the GitHub repository slug. |
@@ -34,15 +34,15 @@ static `guest-exec` helper and installs it next to `zero`.
 Every release publishes seven `zero` binaries, the static Linux `x86_64` guest helper, and
 `CHECKSUMS.txt`.
 
-| Platform | Binary asset | Guest helper asset | Supported commands |
+| Platform | Binary asset | Guest helper asset | Supported execution |
 | --- | --- | --- | --- |
-| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 20 commands (verifier, profile, catalog, offsets, project, guest runner, lsp) |
-| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 20 commands (`guest-exec` is statically linked) |
-| Linux `arm64` (glibc) | `zero-linux-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
-| Linux `arm64` (musl) | `zero-linux-musl-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
-| macOS `arm64` | `zero-darwin-arm64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |
-| macOS `x64` | `zero-darwin-x64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |
-| Windows `x64` | `zero-win32-x64.exe` | — | Verifier, profile, catalog, and project metadata commands. Download directly from [Releases](https://github.com/vercel-labs/zerolang/releases) |
+| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 32 commands: native x86-64 via `guest-exec`, AArch64 via built-in emulator, WebAssembly via built-in interpreter |
+| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 32 commands (`guest-exec` is statically linked) |
+| Linux `arm64` (glibc) | `zero-linux-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator, or native `guest-exec` when built from source) |
+| Linux `arm64` (musl) | `zero-linux-musl-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator, or native `guest-exec` when built from source) |
+| macOS `arm64` | `zero-darwin-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator). No native x86-64 Linux guest execution |
+| macOS `x64` | `zero-darwin-x64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator). No native x86-64 Linux guest execution |
+| Windows `x64` | `zero-win32-x64.exe` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator), plus x86-64 Linux guest execution through WSL2 when a Linux `guest-exec` sits beside the binary. Download directly from [Releases](https://github.com/vercel-labs/zerolang/releases) |
 
 Manual download and verification on Linux `x86_64`:
 
@@ -59,6 +59,10 @@ On macOS, verify digests with `shasum -a 256 --check CHECKSUMS.txt --ignore-miss
 resolves `guest-exec` relative to its own executable directory and never searches the current
 working directory.
 
+On Windows, the guest commands need WSL2 and a Linux `guest-exec` in that same directory as
+`zero.exe`. The release's `guest-exec-linux-x64`, renamed to `guest-exec`, is that helper. A host
+without WSL2 is refused with `wsl-missing` rather than run without a guest.
+
 ## Build from source
 
 ### Requirements
@@ -69,6 +73,7 @@ working directory.
 | `pnpm` | `11.29.0` (`packageManager`) | Workspace dependency installation and scripts |
 | `clang` and `lld` | Debian/Ubuntu: `apt-get install clang lld` | Compiles `native/guest-exec.c` and links `scriptc --strict` output |
 | Zydis (optional) | Debian/Ubuntu: `libzydis-dev`, macOS: `brew install zydis` | Required only for `test:crosscheck` and `crosscheck:*` third-decoder fuzzing |
+| Z3 (optional) | `z3` on `PATH` | Required only for `test:prove` and live SMT solving with `--experimental=prove` |
 
 ### Compile and verify
 
@@ -90,12 +95,11 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.14.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.14.1","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.14.0 (linux-x86_64)` and exits `0`, where the
-value in parentheses is the platform the binary runs on. Place both
-binaries on `PATH`:
+Without `--json`, `zero --version` prints `zero 0.14.1 (linux-x86_64)` and exits `0`, where the
+value in parentheses is the host platform the binary runs on. Place both binaries on `PATH`:
 
 ```sh
 install -m 0755 dist/zero ~/.local/bin/zero
@@ -104,24 +108,29 @@ install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
 
 ## Test and cross-check commands
 
-| Command | Suites or inputs | What it runs |
-| --- | ---: | --- |
-| `pnpm run typecheck` | — | `tsc -p tsconfig.json` (no emit) |
-| `pnpm run test:node` | <Num>16</Num> | All 16 suites in `test/*.test.ts` under Node 24 |
-| `pnpm run test:strict` | <Num>16</Num> | Rebuilds `dist/zero` and runs all 16 suites against the compiled binary |
-| `pnpm run test:parity` | <Num>2</Num> | `test/parity.ts` and `test/parity-cli.ts`, failing on any Node vs. `dist/zero` disagreement |
-| `pnpm test` | <Num>16</Num> | Runs `test:node`, `test:strict`, and `test:parity` in sequence |
-| `pnpm run test:verify` | <Num>1</Num> | Rebuilds and runs `test/verify.test.ts` under both Node and `dist/zero` |
-| `pnpm run test:crosscheck` | <Num>1</Num> | Zydis third-decoder differential suite (`test/third-decoder.test.ts`) |
-| `pnpm run crosscheck:corpus` | repo corpus | Compares every leaf in the repository against Zydis |
-| `pnpm run crosscheck:fuzz` | <Num>200,000</Num> | Checks 200,000 generated encodings against Zydis (`crosscheck:fuzz:long` runs 10,000,000) |
+| Command | What it runs |
+| --- | --- |
+| `pnpm run typecheck` | `tsc -p tsconfig.json` (no emit) |
+| `pnpm run check:experimental` | Verifies experimental modules stay isolated from the stable CLI surface |
+| `pnpm run test:node` | All suites in `test/*.test.ts` and `test/experimental/*.test.ts` under Node 24 |
+| `pnpm run test:strict` | Rebuilds `dist/zero` and runs all suites against the compiled binary |
+| `pnpm run test:parity` | `test/parity.ts` and `test/parity-cli.ts`, failing on any Node vs. `dist/zero` disagreement |
+| `pnpm test` | Runs `test:node`, `test:strict`, and `test:parity` in sequence |
+| `pnpm run test:verify` | Rebuilds and runs `test/verify.test.ts` under both Node and `dist/zero` |
+| `pnpm run test:prove` | Runs live Z3 proofs under both Node and `dist/zero` (requires `z3`) |
+| `pnpm run test:crosscheck` | Zydis third-decoder differential suite (`test/third-decoder.test.ts`) |
+| `pnpm run crosscheck:corpus` | Compares every x86-64 leaf in the repository against Zydis |
+| `pnpm run crosscheck:fuzz` | Checks 200,000 generated x86-64 encodings against Zydis (`crosscheck:fuzz:long` runs 10,000,000) |
+| `pnpm run test:wasm-crosscheck` | Cross-checks wasm32 decoders against `wasm-tools` |
+| `pnpm run lockstep:wasm` | Lockstep checks the WebAssembly interpreter against Wasmtime and V8 |
 
 ## Refusal conditions and limits
 
 - `install.sh` exits `1` on any SHA-256 mismatch, missing `CHECKSUMS.txt` entry, unsupported OS or
   architecture, or failed `guest-exec` download on Linux `x86_64`.
-- Setting `ZEROLANG_REF` builds and installs `dist/zero` only. To run guest commands from a source
-  build on Linux `x86_64`, install `dist/guest-exec` next to `zero`.
-- Guest execution (`run-leaf`, `trace-leaf`, `run-elf`, and running public test cases in `create`,
-  `edit`, or `test`) requires Linux `x86_64` with `guest-exec` next to `zero`. No guest helper is
-  built for Linux `arm64`, macOS, or Windows.
+- Setting `ZEROLANG_REF` builds and installs `dist/zero` only. To run native Linux x86-64 guest
+  commands from a source build, install `dist/guest-exec` next to `zero`.
+- Native Linux x86-64 guest execution requires Linux `x86_64` with `guest-exec` next to `zero`.
+  Prebuilt releases do not attach a `guest-exec-linux-arm64` binary. Linux `aarch64` execution uses
+  the built-in AArch64 emulator on every platform unless `guest-exec` is compiled from source on a
+  Linux `aarch64` host.

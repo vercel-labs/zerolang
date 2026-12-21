@@ -513,8 +513,23 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const bad = checkAllowedKeys(obj, ["op", "name"], "flag");
     if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
     const name = asString(objGet(obj, "name"));
-    if (name !== "cf" && name !== "zf" && name !== "sf" && name !== "of") {
-      return { ok: false, code: "hints-invalid", message: "flag.name must be one of cf, zf, sf, of" };
+    if (
+      name !== "cf" &&
+      name !== "zf" &&
+      name !== "sf" &&
+      name !== "of" &&
+      name !== "nf" &&
+      name !== "vf" &&
+      name !== "n" &&
+      name !== "z" &&
+      name !== "c" &&
+      name !== "v"
+    ) {
+      return {
+        ok: false,
+        code: "hints-invalid",
+        message: "flag.name must be one of cf, zf, sf, of (x86-64) or n, z, c, v, nf, zf, cf, vf (aarch64)",
+      };
     }
     return { ok: true, expr: { op: "flag", name }, sort: "bool" };
   }
@@ -1511,11 +1526,11 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
-  if (lowering !== "x64-ir-v1" && lowering !== "wasm32-v1") {
+  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1") {
     return {
       ok: false,
       code: "receipt-invalid",
-      message: `proof receipt v2 'lowering' must be 'x64-ir-v1' or 'wasm32-v1'`,
+      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', or 'wasm32-v1'`,
     };
   }
   const rawIrSchema = objGet(root, "ir_schema");
@@ -1527,11 +1542,11 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
       message: `proof receipt v2 with lowering 'x64-ir-v1' requires ir_schema 'zerolang-ir-x64-v1'`,
     };
   }
-  if (lowering === "wasm32-v1" && irSchema !== null) {
+  if ((lowering === "arm64-v1" || lowering === "wasm32-v1") && irSchema !== null) {
     return {
       ok: false,
       code: "receipt-invalid",
-      message: `proof receipt v2 with lowering 'wasm32-v1' requires ir_schema null`,
+      message: `proof receipt v2 with lowering '${lowering}' requires ir_schema null`,
     };
   }
   return {

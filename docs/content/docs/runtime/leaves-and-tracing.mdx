@@ -29,9 +29,11 @@ Right-aligning the input buffer against `input-guard` ensures that reading even 
 
 ## Instruction tracing and `--predict` diffing
 
-`zero trace-leaf` single-steps the guest under `ptrace` up to `--max-steps` (default `4096`) and
-records ten registers before each instruction executes: `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8`,
-`r9`, `r10`, `r11`, and `rflags` (all as 64-bit hex strings).
+`zero trace-leaf` single-steps the guest under `ptrace` (or the built-in AArch64 emulator for
+`--target linux-aarch64`) up to `--max-steps` (default `4096`) and records the registers before each
+instruction executes: `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8`, `r9`, `r10`, `r11`, and `rflags` on
+`linux-x86_64`, or `x0` through `x7`, `sp`, and `nzcv` on `linux-aarch64` (all as 64-bit hex
+strings).
 
 Passing `--predict <file.json>` compares an author's predicted trace against the actual execution
 (`src/host/trace-diff.ts`). A prediction file is either a JSON array or `{"steps": [...]}`. Each
