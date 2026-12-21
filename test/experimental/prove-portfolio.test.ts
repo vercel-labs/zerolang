@@ -156,6 +156,10 @@ test("raceSolversSideBySide: first decisive answer wins and immediately cancels 
     assert.equal(race.result.status, "unsat");
     assert.equal(race.loserCancelled, true);
     assert.deepEqual(cancelled, ["z3"]);
+    assert.equal(race.attempts.length, 2);
+    assert.equal(race.attempts[0]?.solver, "bitwuzla");
+    assert.equal(race.attempts[1]?.solver, "z3");
+    assert.equal(race.attempts[1]?.result.status, "timeout");
   }
 
   // 2. z3 finishes in 10ms while bitwuzla would take 500ms -> z3 wins and bitwuzla is cancelled immediately
@@ -170,6 +174,38 @@ test("raceSolversSideBySide: first decisive answer wins and immediately cancels 
     assert.equal(race.result.status, "unsat");
     assert.equal(race.loserCancelled, true);
     assert.deepEqual(cancelled, ["bitwuzla"]);
+    assert.equal(race.attempts.length, 2);
+    assert.equal(race.attempts[0]?.solver, "z3");
+    assert.equal(race.attempts[1]?.solver, "bitwuzla");
+    assert.equal(race.attempts[1]?.result.status, "timeout");
+  }
+
+  // 2b. PR #684 review regression (PRRT_kwDOSejWrM7G-sIo): batch evidence sink records BOTH winner and cancelled sibling
+  {
+    const cancelled: ActiveSolver[] = [];
+    const sink: SolvedQueryRecord[] = [];
+    const vc: VcSolveInput = { name: "vc_race_ev", kind: "proof", smt2: smt, sha256: sha256Smt(smt) };
+    const out = await solveVcBatchWithEvidenceAsync({
+      solver: "z3",
+      solverMode: "portfolio",
+      secondarySolver: "bitwuzla",
+      parallelism: 4,
+      vcs: [vc],
+      timeoutMs: 5000,
+      evidenceSink: sink,
+      startQuery: (solver) =>
+        solver === "bitwuzla"
+          ? delayedHandle("bitwuzla", 10, { status: "unsat", ms: 10, detail: "unsat" }, cancelled)
+          : delayedHandle("z3", 500, { status: "unsat", ms: 500, detail: "unsat" }, cancelled),
+    });
+    assert.equal(out.ok, true);
+    assert.equal(sink.length, 2);
+    assert.equal(sink[0]?.solver, "bitwuzla");
+    assert.equal(sink[0]?.status, "unsat");
+    assert.equal(sink[1]?.solver, "z3");
+    assert.equal(sink[1]?.status, "timeout");
+    assert.equal(out.vcResults[0]?.result.solvedQueryDigests.length, 2);
+    assert.notEqual(computeQuerySetDigest(sink), computeQuerySetDigest([sink[0] as SolvedQueryRecord]));
   }
 
   // 3. First exit is non-decisive (`unknown`) -> sibling continues and wins with `unsat`

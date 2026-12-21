@@ -680,6 +680,16 @@ export async function raceSolversSideBySide(
         decided = true;
         const otherStillRunning = finishedCount < 2;
         other.cancel();
+        if (otherStillRunning) {
+          attempts.push({
+            solver: other.solver,
+            result: {
+              status: "timeout",
+              ms: res.ms,
+              detail: `${other.solver} cancelled after ${mine.solver} decided`,
+            },
+          });
+        }
         resolve({
           winner: mine.solver,
           result: res,
