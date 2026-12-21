@@ -26,6 +26,11 @@ export {
   type ProofCacheReceipt,
 } from "./cache.ts";
 export { PROVE_FEATURE } from "./cli.ts";
+export {
+  isPersistentZ3Safe,
+  PersistentZ3Pool,
+  type PersistentZ3PoolStats,
+} from "./z3-pool.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
 export {

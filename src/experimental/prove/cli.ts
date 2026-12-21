@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
@@ -506,6 +507,8 @@ type PreparedProve =
       cacheDir: string;
       cacheMaxBytes: number;
       cacheKey: string;
+      jobs: number;
+      usePersistentZ3: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
     };
 
@@ -759,6 +762,17 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
     timeoutMs = clampSolverTimeout(parsedT);
   }
+
+  const jobsRaw = flagValue(flags, "jobs");
+  let jobs = Math.min(Math.max(1, availableParallelism()), 8);
+  if (jobsRaw !== null) {
+    const parsedJ = Number(jobsRaw);
+    if (!Number.isInteger(parsedJ) || parsedJ < 1 || parsedJ > 32) {
+      return { kind: "done", result: usageError("--jobs must be an integer in [1, 32]") };
+    }
+    jobs = parsedJ;
+  }
+  const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
 
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
@@ -1279,6 +1293,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
     cacheDir,
     cacheMaxBytes,
     cacheKey,
+    jobs,
+    usePersistentZ3,
     buildSideChannelReceipt,
   };
 }
@@ -1417,6 +1433,8 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     solverMode: prep.plan.mode,
     secondarySolver: prep.plan.secondary,
     crosscheckSolver: prep.crosscheckSolver,
+    jobs: prep.jobs,
+    usePersistentZ3: prep.usePersistentZ3,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     roleScope: "main",
