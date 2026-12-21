@@ -331,6 +331,11 @@ function flagValues(args: Args, name: string): string[] {
   return out;
 }
 
+/** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
+function ignoreClosedPipe(stream: NodeJS.WriteStream): void { // scriptc-allow SC6107 — the stream typings leave on("error") untyped
+  stream.on("error", () => {});
+}
+
 function emit(text: string): void {
   process.stdout.write(text + "\n");
 }
@@ -3338,6 +3343,12 @@ export function runCli(argv: readonly string[]): number {
   const command = args.length > 0 ? (args[0] as string) : "";
   const wantsJson = args.indexOf("--json") >= 0;
   const parsed = parseArgs(args.slice(1));
+
+  /* A consumer that closes the pipe early (`zero skills | head -1`) makes the next write fail
+   * with EPIPE. That is the consumer's choice, not a failure of this command, so the error is
+   * absorbed. The language server keeps the default: it writes its protocol to fd 1 with
+   * writeSync and must see that descriptor's errors itself. */
+  if (command !== "lsp") ignoreClosedPipe(process.stdout);
 
   if (command === "") {
     process.stderr.write(NAME + ": no command given\n\n" + USAGE + "\n");

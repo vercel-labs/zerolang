@@ -1005,7 +1005,10 @@ function sigactionHandlerProblem(
       if (mem.base === "rbp" && mem.index !== null) {
         return "rt_sigaction sa_handler slot may be rewritten through an indexed frame address";
       }
-      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rsp" && mem.base !== "rip") {
+      if (mem.base === "rsp") {
+        return "rt_sigaction sa_handler slot may be rewritten through the stack pointer";
+      }
+      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rip") {
         return "rt_sigaction sa_handler slot may be rewritten through an unknown base register";
       }
     }

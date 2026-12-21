@@ -1721,6 +1721,54 @@ test("verify-elf refuses a signal handler that could enter an approved syscall s
   const ignored = verifyLeafHex(leafHexAt(1));
   assert.equal(ignored.ok, true, ignored.message);
   assert.equal(ignored.code, "verified");
+
+  // Every other way to name the handler is refused rather than assumed safe.
+  const tailOnly = tail;
+  const variants: { name: string; leafHex: string; message: RegExp }[] = [
+    {
+      name: "act pointer from another register",
+      leafHex: "4889c6" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act struct loaded from memory",
+      leafHex: "488b75e8" + tailOnly,
+      message: /signal handler/,
+    },
+    {
+      name: "act pointer set before the call's basic block",
+      leafHex:
+        "48c745f001000000" + "31c0" + "0f05" + "488d75f0" + "b80d000000" + "31ff" + "31d2" +
+        "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler written at another width",
+      leafHex: "488d75f0" + "c745f001000000" + "b80d000000" + "31ff" + "31d2" + "0f05" +
+        "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through the stack pointer",
+      leafHex:
+        "488d75f0" + "48c745f001000000" + "50" + "48c7042402000000" + "58" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+    {
+      name: "sa_handler slot rewritten through an indexed frame address",
+      leafHex:
+        "488d75f0" + "31c9" + "48c745f001000000" + "48c7440df000000000" + "b80d000000" +
+        "31ff" + "31d2" + "0f05" + "b8e7000000" + "31ff" + "0f05" + "ebfe",
+      message: /sa_handler/,
+    },
+  ];
+  for (const variant of variants) {
+    const refused = verifyLeafHex(variant.leafHex);
+    assert.equal(refused.ok, false, `${variant.name} must be refused`);
+    assert.equal(refused.code, "elf-syscall", variant.name);
+    assert.match(refused.message, variant.message, variant.name);
+  }
 });
 
 test("verify-elf allowed_syscalls fails closed on undeclared, dynamic, partial, branch-bypassed, clobbered, hidden, indirect, and sysenter cases", () => {
