@@ -62,9 +62,34 @@ import {
 
 const MAX_RPO_PASSES = 64;
 const MAX_FIXED_REGION_BYTES = 4096;
+/** Aggregate byte cap across all allocated taint buffers in one verification run (16 MiB). */
+export const MAX_TAINT_MEMORY_BYTES = 16 * 1024 * 1024;
 const GPR_COUNT = 16;
 const VEC_COUNT = 32;
 const KMASK_COUNT = 8;
+
+type TaintMemBudget = {
+  used: number;
+  limit: number;
+  exceeded: boolean;
+};
+
+function allocTrackedU8(budget: TaintMemBudget, len: number): Uint8Array | null {
+  if (len <= 0) return new Uint8Array(0);
+  if (budget.used + len > budget.limit) {
+    budget.exceeded = true;
+    return null;
+  }
+  budget.used += len;
+  return new Uint8Array(len);
+}
+
+function cloneTrackedU8(budget: TaintMemBudget, src: Uint8Array): Uint8Array | null {
+  const out = allocTrackedU8(budget, src.length);
+  if (out === null) return null;
+  out.set(src);
+  return out;
+}
 
 type SubRegSpec = {
   gprIdx: number;
@@ -158,65 +183,113 @@ type TaintState = {
   vec: Uint8Array;
   kmask: Uint8Array;
   flags: Uint8Array;
-  stack: Uint8Array;
+  /** Lazily allocated COW stack taint map (`null` means every stack byte is public/0). */
+  stack: Uint8Array | null;
   regions: Uint8Array;
-  regionBytes: Uint8Array[];
+  /** Lazily allocated COW per-byte taint maps (`null` means every byte equals `regions[i]`). */
+  regionBytes: (Uint8Array | null)[];
   regionHasBytes: boolean[];
 };
 
-function allocTaintState(maxStack: number, regionsMeta: readonly RegionMeta[]): TaintState {
-  const regionBytes: Uint8Array[] = [];
+const FIXED_HEADER_BYTES = GPR_COUNT + VEC_COUNT + KMASK_COUNT + FLAG_COUNT;
+
+function allocTaintState(regionsMeta: readonly RegionMeta[], budget: TaintMemBudget): TaintState | null {
+  const hdrBytes = FIXED_HEADER_BYTES + regionsMeta.length;
+  if (budget.used + hdrBytes > budget.limit) {
+    budget.exceeded = true;
+    return null;
+  }
+  budget.used += hdrBytes;
+  const regionBytes: (Uint8Array | null)[] = [];
   const regionHasBytes: boolean[] = [];
   for (let i = 0; i < regionsMeta.length; i++) {
     const m = regionsMeta[i] as RegionMeta;
-    if (m.fixedSpan !== null && m.fixedSpan <= MAX_FIXED_REGION_BYTES) {
-      regionBytes.push(new Uint8Array(m.fixedSpan));
-      regionHasBytes.push(true);
-    } else {
-      regionBytes.push(new Uint8Array(0));
-      regionHasBytes.push(false);
-    }
+    regionBytes.push(null);
+    regionHasBytes.push(m.fixedSpan !== null && m.fixedSpan <= MAX_FIXED_REGION_BYTES);
   }
   return {
     gpr: new Uint8Array(GPR_COUNT),
     vec: new Uint8Array(VEC_COUNT),
     kmask: new Uint8Array(KMASK_COUNT),
     flags: new Uint8Array(FLAG_COUNT),
-    stack: new Uint8Array(maxStack),
+    stack: null,
     regions: new Uint8Array(regionsMeta.length),
     regionBytes,
     regionHasBytes,
   };
 }
 
-function cloneU8(src: Uint8Array): Uint8Array {
-  const out = new Uint8Array(src.length);
-  for (let i = 0; i < src.length; i++) {
-    out[i] = src[i] as number;
+function cloneTaintState(src: TaintState, budget: TaintMemBudget): TaintState | null {
+  const hdrBytes = FIXED_HEADER_BYTES + src.regions.length;
+  if (budget.used + hdrBytes > budget.limit) {
+    budget.exceeded = true;
+    return null;
   }
-  return out;
-}
-
-function cloneTaintState(src: TaintState): TaintState {
-  const rb: Uint8Array[] = [];
+  budget.used += hdrBytes;
+  const gpr = new Uint8Array(src.gpr.length); gpr.set(src.gpr);
+  const vec = new Uint8Array(src.vec.length); vec.set(src.vec);
+  const kmask = new Uint8Array(src.kmask.length); kmask.set(src.kmask);
+  const flags = new Uint8Array(src.flags.length); flags.set(src.flags);
+  const regions = new Uint8Array(src.regions.length); regions.set(src.regions);
+  // Copy-on-write sharing for stack and per-byte region arrays: zero copies until mutated!
+  const rb: (Uint8Array | null)[] = [];
   const rhb: boolean[] = [];
   for (let i = 0; i < src.regionBytes.length; i++) {
-    rb.push(cloneU8(src.regionBytes[i] as Uint8Array));
+    rb.push(src.regionBytes[i] ?? null);
     rhb.push(src.regionHasBytes[i] === true);
   }
   return {
-    gpr: cloneU8(src.gpr),
-    vec: cloneU8(src.vec),
-    kmask: cloneU8(src.kmask),
-    flags: cloneU8(src.flags),
-    stack: cloneU8(src.stack),
-    regions: cloneU8(src.regions),
+    gpr,
+    vec,
+    kmask,
+    flags,
+    stack: src.stack,
+    regions,
     regionBytes: rb,
     regionHasBytes: rhb,
   };
 }
 
-function joinTaintInto(dst: TaintState, src: TaintState): boolean {
+function ensureWritableStack(st: TaintState, maxStack: number, budget: TaintMemBudget): Uint8Array | null {
+  if (maxStack <= 0) return null;
+  if (st.stack === null) {
+    const arr = allocTrackedU8(budget, maxStack);
+    if (arr === null) return null;
+    st.stack = arr;
+    return arr;
+  }
+  const copy = cloneTrackedU8(budget, st.stack);
+  if (copy === null) return null;
+  st.stack = copy;
+  return copy;
+}
+
+function ensureWritableRegionBytes(
+  st: TaintState,
+  rIdx: number,
+  fixedSpan: number,
+  budget: TaintMemBudget,
+): Uint8Array | null {
+  const existing = st.regionBytes[rIdx] ?? null;
+  if (existing === null) {
+    const arr = allocTrackedU8(budget, fixedSpan);
+    if (arr === null) return null;
+    if ((st.regions[rIdx] as number) !== 0) arr.fill(1);
+    st.regionBytes[rIdx] = arr;
+    return arr;
+  }
+  const copy = cloneTrackedU8(budget, existing);
+  if (copy === null) return null;
+  st.regionBytes[rIdx] = copy;
+  return copy;
+}
+
+function joinTaintInto(
+  dst: TaintState,
+  src: TaintState,
+  regionsMeta: readonly RegionMeta[],
+  budget: TaintMemBudget,
+): boolean {
   let changed = false;
   for (let i = 0; i < dst.gpr.length; i++) {
     const n = (dst.gpr[i] as number) | (src.gpr[i] as number);
@@ -234,22 +307,94 @@ function joinTaintInto(dst: TaintState, src: TaintState): boolean {
     const n = (dst.flags[i] as number) | (src.flags[i] as number);
     if (n !== dst.flags[i]) { dst.flags[i] = n; changed = true; }
   }
-  for (let i = 0; i < dst.stack.length; i++) {
-    const n = (dst.stack[i] as number) | (src.stack[i] as number);
-    if (n !== dst.stack[i]) { dst.stack[i] = n; changed = true; }
+  if (src.stack !== null && dst.stack !== src.stack) {
+    if (dst.stack === null) {
+      // Check if src.stack has any non-zero byte; if so, share COW reference directly!
+      let anyDirty = false;
+      for (let i = 0; i < src.stack.length; i++) {
+        if ((src.stack[i] as number) !== 0) { anyDirty = true; break; }
+      }
+      if (anyDirty) {
+        dst.stack = src.stack;
+        changed = true;
+      }
+    } else {
+      let needsWrite = false;
+      for (let i = 0; i < dst.stack.length; i++) {
+        if (((dst.stack[i] as number) | (src.stack[i] as number)) !== (dst.stack[i] as number)) {
+          needsWrite = true;
+          break;
+        }
+      }
+      if (needsWrite) {
+        const merged = cloneTrackedU8(budget, dst.stack);
+        if (merged === null) return false;
+        for (let i = 0; i < merged.length; i++) {
+          merged[i] = (merged[i] as number) | (src.stack[i] as number);
+        }
+        dst.stack = merged;
+        changed = true;
+      }
+    }
   }
+  // Remember the destination's own summary for each region before the join overwrites it: the
+  // byte-level merge below must not mistake a bit this join just added for one the destination
+  // already carried, or a public region joined with a partly tainted one would be treated as
+  // uniformly tainted and every untouched byte would come out secret-tainted.
+  const dstUniformBefore: number[] = new Array<number>(dst.regions.length);
   for (let i = 0; i < dst.regions.length; i++) {
-    const n = (dst.regions[i] as number) | (src.regions[i] as number);
+    const before = dst.regions[i] as number;
+    dstUniformBefore[i] = before;
+    const n = before | (src.regions[i] as number);
     if (n !== dst.regions[i]) { dst.regions[i] = n; changed = true; }
   }
   for (let i = 0; i < dst.regionBytes.length; i++) {
-    if (dst.regionHasBytes[i] === true && src.regionHasBytes[i] === true) {
-      const da = dst.regionBytes[i] as Uint8Array;
-      const sa = src.regionBytes[i] as Uint8Array;
-      for (let j = 0; j < da.length; j++) {
-        const n = (da[j] as number) | (sa[j] as number);
-        if (n !== da[j]) { da[j] = n; changed = true; }
+    if (dst.regionHasBytes[i] !== true || src.regionHasBytes[i] !== true) continue;
+    const da = dst.regionBytes[i] ?? null;
+    const sa = src.regionBytes[i] ?? null;
+    const span = (regionsMeta[i] as RegionMeta).fixedSpan ?? 0;
+    const dUniform = dstUniformBefore[i] as number;
+    const sUniform = src.regions[i] as number;
+    if (da === sa) {
+      // Both null (uniform) or same shared COW buffer: if both null, dst.regions[i] already joined above!
+      continue;
+    }
+    if (da === null && sa !== null) {
+      if (dUniform === 1) {
+        // dst is already uniformly all-1 (top) -> subsumes sa!
+        continue;
       }
+      // dst was uniformly 0, sa has specific bytes -> adopt COW reference directly!
+      dst.regionBytes[i] = sa;
+      changed = true;
+      continue;
+    }
+    if (da !== null && sa === null) {
+      if (sUniform === 0) continue;
+      // src is uniformly all-1 -> dst becomes uniformly all-1 (drop dense buffer!).
+      dst.regionBytes[i] = null;
+      dst.regions[i] = 1;
+      changed = true;
+      continue;
+    }
+    // Both da and sa are distinct non-null buffers: COW merge only if any bit flips.
+    const dBuf = da as Uint8Array;
+    const sBuf = sa as Uint8Array;
+    let needsWrite = false;
+    for (let j = 0; j < dBuf.length && j < span; j++) {
+      if (((dBuf[j] as number) | (sBuf[j] as number)) !== (dBuf[j] as number)) {
+        needsWrite = true;
+        break;
+      }
+    }
+    if (needsWrite) {
+      const merged = cloneTrackedU8(budget, dBuf);
+      if (merged === null) return false;
+      for (let j = 0; j < merged.length; j++) {
+        merged[j] = (merged[j] as number) | (sBuf[j] as number);
+      }
+      dst.regionBytes[i] = merged;
+      changed = true;
     }
   }
   return changed;
@@ -451,6 +596,22 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
 }
 
 function checkMemAddrPublic(st: TaintState, insn: DecodedInsn, access: MemAccess): SideChannelViolation | null {
+  // AVX-512 masked memory operations suppress memory faults and cache-line touches per opmask lane,
+  // so a secret-tainted opmask register (k0-k7) leaks secrets through memory access footprint. That
+  // leak does not depend on where the bytes live, so the mask check runs before the RIP-relative
+  // exemption below: a masked load from pinned constant data still leaks its mask.
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const rr = insn.readsRegs[i] as string;
+    if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
+      return fail(
+        "ct-secret-mem-addr",
+        insn,
+        "constant-time",
+        "opmask:" + rr,
+        `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
+      );
+    }
+  }
   if (access.ripRelative) return null;
   if (access.base !== null && readGprTaint(st, access.base) !== 0) {
     return fail(
@@ -497,6 +658,7 @@ function readMemTaint(
   if (access.base === null) return 1;
   const normBase = normalizeReg(access.base);
   if (normBase === "rsp") {
+    if (st.stack === null) return 0;
     const range = frameAccessRange(flowState.frame, access.disp, access.width);
     for (let d = range.lo; d <= range.hi; d++) {
       if (d >= 1 && d <= st.stack.length && (st.stack[d - 1] as number) !== 0) {
@@ -515,9 +677,11 @@ function readMemTaint(
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
     if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
-      const byteArr = st.regionBytes[rIdx] as Uint8Array;
+      const byteArr = st.regionBytes[rIdx] ?? null;
+      const meta = regionsMeta[rIdx] as RegionMeta;
+      const span = meta.fixedSpan ?? 0;
       const off = resolveAccessOffset(flowState, val, access);
-      if (off !== null && off + access.width <= byteArr.length) {
+      if (off !== null && off + access.width <= span) {
         let otherAliasSecret = false;
         const row = aliasMatrix[rIdx] as readonly boolean[];
         for (let j = 0; j < regionsMeta.length; j++) {
@@ -527,6 +691,7 @@ function readMemTaint(
           }
         }
         if (!otherAliasSecret) {
+          if (byteArr === null) return (st.regions[rIdx] as number) !== 0 ? 1 : 0;
           for (let b = off; b < off + access.width; b++) {
             if ((byteArr[b] as number) !== 0) return 1;
           }
@@ -556,15 +721,28 @@ function writeMemTaint(
   taint: number,
   regionsMeta: readonly RegionMeta[],
   aliasMatrix: readonly (readonly boolean[])[],
+  maxStack: number,
+  budget: TaintMemBudget,
 ): void {
   if (access.ripRelative || access.base === null) return;
   const normBase = normalizeReg(access.base);
   if (normBase === "rsp") {
+    if (taint === 0 && st.stack === null) return;
     const range = frameAccessRange(flowState.frame, access.disp, access.width);
-    for (let d = range.lo; d <= range.hi; d++) {
-      if (d >= 1 && d <= st.stack.length) {
-        st.stack[d - 1] = taint;
+    const lo = range.lo < 1 ? 1 : range.lo;
+    const hi = range.hi > maxStack ? maxStack : range.hi;
+    if (lo > hi) return;
+    if (st.stack !== null) {
+      let changes = false;
+      for (let d = lo; d <= hi; d++) {
+        if ((st.stack[d - 1] as number) !== taint) { changes = true; break; }
       }
+      if (!changes) return;
+    }
+    const stk = ensureWritableStack(st, maxStack, budget);
+    if (stk === null) return;
+    for (let d = lo; d <= hi; d++) {
+      stk[d - 1] = taint;
     }
     return;
   }
@@ -581,15 +759,28 @@ function writeMemTaint(
       const row = aliasMatrix[rIdx] as readonly boolean[];
       for (let j = 0; j < regionsMeta.length; j++) {
         if (row[j] !== true) continue;
-        st.regions[j] = 1;
-        if (st.regionHasBytes[j] === true) {
-          const byteArr = st.regionBytes[j] as Uint8Array;
+        const jMeta = regionsMeta[j] as RegionMeta;
+        const jSpan = jMeta.fixedSpan ?? 0;
+        const prevRegionTaint = st.regions[j] as number;
+        const prevBuf = st.regionBytes[j] ?? null;
+        if (st.regionHasBytes[j] === true && jSpan > 0) {
           const off = bases.length === 1 && j === rIdx ? resolveAccessOffset(flowState, val, access) : null;
-          if (off !== null && off + access.width <= byteArr.length) {
+          if (off !== null && off + access.width <= jSpan) {
+            if (prevBuf === null && prevRegionTaint === 1) {
+              // Already uniformly tainted across full span.
+              continue;
+            }
+            const byteArr = ensureWritableRegionBytes(st, j, jSpan, budget);
+            if (byteArr === null) return;
             for (let b = off; b < off + access.width; b++) byteArr[b] = 1;
+            st.regions[j] = 1;
           } else {
-            for (let b = 0; b < byteArr.length; b++) byteArr[b] = 1;
+            // Whole region tainted -> uniform 1 (drop dense buffer!).
+            st.regionBytes[j] = null;
+            st.regions[j] = 1;
           }
+        } else {
+          st.regions[j] = 1;
         }
       }
     }
@@ -600,9 +791,10 @@ function writeMemTaint(
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
     if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
-      const byteArr = st.regionBytes[rIdx] as Uint8Array;
+      const span = (regionsMeta[rIdx] as RegionMeta).fixedSpan ?? 0;
+      if ((st.regions[rIdx] as number) === 0 && (st.regionBytes[rIdx] ?? null) === null) return;
       const off = resolveAccessOffset(flowState, val, access);
-      if (off !== null && off + access.width <= byteArr.length) {
+      if (off !== null && off + access.width <= span) {
         let otherAliasSecret = false;
         const row = aliasMatrix[rIdx] as readonly boolean[];
         for (let j = 0; j < regionsMeta.length; j++) {
@@ -612,12 +804,15 @@ function writeMemTaint(
           }
         }
         if (!otherAliasSecret) {
+          const byteArr = ensureWritableRegionBytes(st, rIdx, span, budget);
+          if (byteArr === null) return;
           for (let b = off; b < off + access.width; b++) byteArr[b] = 0;
           let any = 0;
           for (let b = 0; b < byteArr.length; b++) {
             if ((byteArr[b] as number) !== 0) { any = 1; break; }
           }
           st.regions[rIdx] = any;
+          if (any === 0) st.regionBytes[rIdx] = null;
         }
       }
     }
@@ -634,6 +829,8 @@ function stepTaintInsn(
   regionsMeta: readonly RegionMeta[],
   aliasMatrix: readonly (readonly boolean[])[],
   enforceCt: boolean,
+  maxStack: number,
+  budget: TaintMemBudget,
 ): StepOutcome {
   if (insn.opClass === "call") {
     return fail("ct-call-unsupported", insn, "constant-time", "call", `calls inside secret-annotated routines are not yet supported at 0x${insn.offset.toString(16)}`);
@@ -684,7 +881,16 @@ function stepTaintInsn(
     }
   }
 
-  const next = cloneTaintState(pre);
+  const next = cloneTaintState(pre, budget);
+  if (next === null) {
+    return fail(
+      "ct-analysis-budget",
+      insn,
+      "taint-memory",
+      "bytes:" + String(budget.used),
+      `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`,
+    );
+  }
 
   // Special control-flow / no-op instructions
   if (insn.opName === "nop" || insn.opName === "endbr64" || insn.opName === "jmp" || insn.opName === "jcc" || insn.opName === "ret") {
@@ -703,8 +909,14 @@ function stepTaintInsn(
     }
     const t = readAnyRegTaint(pre, reg);
     const newRspOffset = flowState.frame.rspOffset + 8;
-    for (let d = newRspOffset - 7; d <= newRspOffset; d++) {
-      if (d >= 1 && d <= next.stack.length) next.stack[d - 1] = t;
+    const lo = Math.max(1, newRspOffset - 7);
+    const hi = Math.min(maxStack, newRspOffset);
+    if (lo <= hi && (t !== 0 || next.stack !== null)) {
+      const stk = ensureWritableStack(next, maxStack, budget);
+      if (stk === null) {
+        return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+      }
+      for (let d = lo; d <= hi; d++) stk[d - 1] = t;
     }
     return { ok: true, next };
   }
@@ -713,11 +925,13 @@ function stepTaintInsn(
       return fail("ct-unmodeled-insn", insn, "taint-transfer", "pop", `pop missing dstReg at 0x${insn.offset.toString(16)}`);
     }
     let t = 0;
-    const oldRspOffset = flowState.frame.rspOffset;
-    for (let d = oldRspOffset - 7; d <= oldRspOffset; d++) {
-      if (d >= 1 && d <= pre.stack.length && (pre.stack[d - 1] as number) !== 0) {
-        t = 1;
-        break;
+    if (pre.stack !== null) {
+      const oldRspOffset = flowState.frame.rspOffset;
+      for (let d = oldRspOffset - 7; d <= oldRspOffset; d++) {
+        if (d >= 1 && d <= pre.stack.length && (pre.stack[d - 1] as number) !== 0) {
+          t = 1;
+          break;
+        }
       }
     }
     writeGprTaint(next, insn.dstReg, t);
@@ -738,7 +952,10 @@ function stepTaintInsn(
         return fail("ct-secret-var-latency", insn, "constant-time", "xchg-mem", `memory xchg on secret operand at 0x${insn.offset.toString(16)}`);
       }
       writeGprTaint(next, regName, tMem);
-      writeMemTaint(next, flowState, m, tReg, regionsMeta, aliasMatrix);
+      writeMemTaint(next, flowState, m, tReg, regionsMeta, aliasMatrix, maxStack, budget);
+      if (budget.exceeded) {
+        return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+      }
       return { ok: true, next };
     }
     if (insn.dstReg !== null && insn.srcReg !== null) {
@@ -966,6 +1183,11 @@ function stepTaintInsn(
         }
       }
     }
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const wr = insn.writesRegs[i] as string;
+      const wkr = parseKmaskReg(wr);
+      if (wkr >= 0) next.kmask[wkr] = tIn;
+    }
     let hasOpmaskRead = false;
     for (let i = 0; i < insn.readsRegs.length; i++) {
       if (parseKmaskReg(insn.readsRegs[i] as string) >= 0) {
@@ -978,7 +1200,10 @@ function stepTaintInsn(
       if (m.kind === "write" || m.kind === "readwrite") {
         // Masked EVEX stores write only selected lanes, so a public masked store must not strong-clear memory.
         if (tIn !== 0 || !hasOpmaskRead) {
-          writeMemTaint(next, flowState, m, tIn, regionsMeta, aliasMatrix);
+          writeMemTaint(next, flowState, m, tIn, regionsMeta, aliasMatrix, maxStack, budget);
+          if (budget.exceeded) {
+            return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+          }
         }
       }
     }
@@ -1134,6 +1359,7 @@ export function verifySideChannelX64(
   hints: ProofHints | null,
   profile: LeafProfile,
   model: CtModelId = "x86_64-doitm-v1",
+  maxMemoryBytes: number = MAX_TAINT_MEMORY_BYTES,
 ): SideChannelResult {
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
@@ -1144,7 +1370,14 @@ export function verifySideChannelX64(
   }
 
   const entryFlow = flowStates[0] as FlowState;
-  const maxStack = profile.maxFrameBytes + profile.redZoneBytes;
+  const profileMaxStack = profile.maxFrameBytes + profile.redZoneBytes;
+  let observedMaxStack = profile.redZoneBytes;
+  for (let i = 0; i < flowStates.length; i++) {
+    const d = (flowStates[i] as FlowState).frame.frameAlloc + profile.redZoneBytes;
+    if (d > observedMaxStack) observedMaxStack = d;
+  }
+  const maxStack = observedMaxStack < profileMaxStack ? observedMaxStack : profileMaxStack;
+  const budget: TaintMemBudget = { used: 0, limit: maxMemoryBytes, exceeded: false };
 
   // Map every pointer parameter to its exact unique FlowState region base from entryFlow.
   const regionsMeta: RegionMeta[] = [];
@@ -1180,8 +1413,11 @@ export function verifySideChannelX64(
     aliasMatrix.push(row);
   }
 
-  // Initialize entry taint state
-  const entryTaint = allocTaintState(maxStack, regionsMeta);
+  // Initialize entry taint state (lazy COW buffers; uniform secret pointee needs no byte buffer!)
+  const entryTaint = allocTaintState(regionsMeta, budget);
+  if (entryTaint === null) {
+    return fail("ct-analysis-budget", insns[0] as DecodedInsn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+  }
   for (let i = 0; i < secrets.params.length; i++) {
     const sp = secrets.params[i] as (typeof secrets.params)[number];
     let param: SpecParam | null = null;
@@ -1207,11 +1443,9 @@ export function verifySideChannelX64(
       if (rIdx < 0) {
         return fail("ct-unmapped-secret-region", null, "entry-binding", sp.name, `secret pointee parameter '${sp.name}' has no entry region in FlowState`);
       }
+      // Uniformly tainted across full span (`regionBytes[rIdx] === null` represents uniform `regions[rIdx]`).
       entryTaint.regions[rIdx] = 1;
-      if (entryTaint.regionHasBytes[rIdx] === true) {
-        const byteArr = entryTaint.regionBytes[rIdx] as Uint8Array;
-        for (let b = 0; b < byteArr.length; b++) byteArr[b] = 1;
-      }
+      entryTaint.regionBytes[rIdx] = null;
     }
   }
 
@@ -1231,12 +1465,10 @@ export function verifySideChannelX64(
   const cfg = cfgRes.cfg;
   const { reachable, rpo } = computeRpo(cfg.succ, insns.length);
 
-  const inStates: TaintState[] = [];
-  const hasInState: boolean[] = [];
-  for (let i = 0; i < insns.length; i++) {
-    inStates.push(i === 0 ? entryTaint : allocTaintState(maxStack, regionsMeta));
-    hasInState.push(i === 0);
-  }
+  // Lazy per-instruction taint states: allocate only for reached instructions on demand!
+  const inStates: (TaintState | null)[] = new Array<TaintState | null>(insns.length);
+  for (let i = 0; i < insns.length; i++) inStates[i] = null;
+  inStates[0] = entryTaint;
 
   const maxSteps = Math.min(1_000_000, Math.max(4096, insns.length * MAX_RPO_PASSES));
   let totalSteps = 0;
@@ -1246,8 +1478,8 @@ export function verifySideChannelX64(
     let changed = false;
     for (let ri = 0; ri < rpo.length; ri++) {
       const idx = rpo[ri] as number;
-      if (hasInState[idx] !== true) continue;
-      const stIn = inStates[idx] as TaintState;
+      const stIn = inStates[idx] ?? null;
+      if (stIn === null) continue;
       totalSteps += 1;
       if (totalSteps > maxSteps) {
         return fail(
@@ -1266,17 +1498,27 @@ export function verifySideChannelX64(
         regionsMeta,
         aliasMatrix,
         false,
+        maxStack,
+        budget,
       );
       if (!stepRes.ok) return stepRes;
       const succs = cfg.succ[idx] as readonly number[];
       for (let s = 0; s < succs.length; s++) {
         const succ = succs[s] as number;
-        if (hasInState[succ] !== true) {
-          inStates[succ] = cloneTaintState(stepRes.next);
-          hasInState[succ] = true;
+        const succState = inStates[succ] ?? null;
+        if (succState === null) {
+          const cloned = cloneTaintState(stepRes.next, budget);
+          if (cloned === null) {
+            return fail("ct-analysis-budget", insns[idx] as DecodedInsn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+          }
+          inStates[succ] = cloned;
           changed = true;
-        } else if (joinTaintInto(inStates[succ] as TaintState, stepRes.next)) {
-          changed = true;
+        } else {
+          const joined = joinTaintInto(succState, stepRes.next, regionsMeta, budget);
+          if (budget.exceeded) {
+            return fail("ct-analysis-budget", insns[idx] as DecodedInsn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+          }
+          if (joined) changed = true;
         }
       }
     }
@@ -1322,12 +1564,12 @@ export function verifySideChannelX64(
 
   for (let idx = 0; idx < insns.length; idx++) {
     if (!reachable[idx]) continue;
-    if (hasInState[idx] !== true) continue;
-    const stIn = inStates[idx] as TaintState;
+    const stIn = inStates[idx] ?? null;
+    if (stIn === null) continue;
     const insn = insns[idx] as DecodedInsn;
     const fState = flowStates[idx] as FlowState;
 
-    const checked = stepTaintInsn(stIn, insn, fState, model, regionsMeta, aliasMatrix, true);
+    const checked = stepTaintInsn(stIn, insn, fState, model, regionsMeta, aliasMatrix, true, maxStack, budget);
     if (!checked.ok) return checked;
 
     if (fState.frame.frameAlloc > maxErasedStackDepth) {
@@ -1448,12 +1690,14 @@ export function verifySideChannelX64(
       // 5. Check private stack and red-zone bytes (report exact lowest tainted [lo, hi] depth range)
       let firstDirty = -1;
       let lastDirty = -1;
-      for (let d = 1; d <= stIn.stack.length; d++) {
-        if ((stIn.stack[d - 1] as number) !== 0) {
-          if (firstDirty < 0) firstDirty = d;
-          lastDirty = d;
-        } else if (firstDirty >= 0) {
-          break;
+      if (stIn.stack !== null) {
+        for (let d = 1; d <= stIn.stack.length; d++) {
+          if ((stIn.stack[d - 1] as number) !== 0) {
+            if (firstDirty < 0) firstDirty = d;
+            lastDirty = d;
+          } else if (firstDirty >= 0) {
+            break;
+          }
         }
       }
       if (firstDirty >= 0) {
@@ -1472,9 +1716,11 @@ export function verifySideChannelX64(
         if (!meta.writable) continue;
         if ((stIn.regions[r] as number) === 0) continue;
         if (stIn.regionHasBytes[r] === true) {
-          const byteArr = stIn.regionBytes[r] as Uint8Array;
-          for (let b = 0; b < byteArr.length; b++) {
-            if ((byteArr[b] as number) !== 0 && !byteCoveredBySpans(meta.paramName, b, secrets.outputs, secrets.erase.memory)) {
+          const byteArr = stIn.regionBytes[r] ?? null;
+          const span = meta.fixedSpan ?? 0;
+          for (let b = 0; b < span; b++) {
+            const isTainted = byteArr === null ? true : (byteArr[b] as number) !== 0;
+            if (isTainted && !byteCoveredBySpans(meta.paramName, b, secrets.outputs, secrets.erase.memory)) {
               return fail(
                 "ct-secret-mem-not-erased",
                 insn,

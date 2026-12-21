@@ -2478,6 +2478,31 @@ function checkMemAccesses(
   return null;
 }
 
+/** An AVX-512 opmask register (`k0`-`k7`). */
+function isKmaskReg(reg: string): boolean {
+  return /^k[0-7]$/.test(reg);
+}
+
+/**
+ * Whether an instruction writes an AVX-512 opmask.
+ *
+ * `write`: the destination is a `k` register (kmov into k, the kand/kor/kxor/kxnor/knot/kadd/
+ * kshift/kunpck family, EVEX compares into k).
+ * `read`: the opmask is only read — ktest/kortest write flags, and a kmov whose destination is a
+ * GPR or memory only reads the mask.
+ * `unknown`: a mask-producing opcode whose destination the decoder could not name, which the
+ * caller must refuse rather than assume harmless.
+ */
+function maskWriteVerdict(insn: DecodedInsn, arch: ArchDescriptor): "write" | "read" | "unknown" {
+  for (const written of insn.writesRegs) {
+    if (isKmaskReg(archNormalizeReg(arch, written))) return "write";
+  }
+  if (/^k(ortest|test)/.test(insn.opName)) return "read";
+  if (insn.dstReg !== null && !isKmaskReg(insn.dstReg)) return "read";
+  if (insn.opClass === "kmask" || insn.opClass === "evex_cmp") return "unknown";
+  return "read";
+}
+
 function checkClobbers(
   insn: DecodedInsn,
   state: CatState,
@@ -2490,6 +2515,12 @@ function checkClobbers(
   ) {
     return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
   }
+  // A masked opcode whose destination the decoder cannot name could still clobber a promised
+  // mask register, so refuse rather than assume the write set is complete.
+  const preservesAnyMask = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+  if (preservesAnyMask && maskWriteVerdict(insn, arch) === "unknown") {
+    return `cannot prove ${insn.opName} leaves the preserved AVX-512 mask registers unchanged`;
+  }
   for (const written of insn.writesRegs) {
     const canon = archNormalizeReg(arch, written);
     if (canon === "flags") {
@@ -2501,6 +2532,19 @@ function checkClobbers(
     if (arch.vectorRegs.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which is not declared in abi.clobbers`;
+      }
+      continue;
+    }
+    if (isKmaskReg(canon)) {
+      if (contract.abi.preserves.indexOf(canon) >= 0) {
+        return `writes ${canon}, which contract declares in abi.preserves`;
+      }
+      const anyMaskPreserved = contract.abi.preserves.some((reg) => isKmaskReg(reg));
+      if (anyMaskPreserved && contract.abi.clobbers.indexOf(canon) < 0) {
+        return `writes ${canon}, which the contract does not declare in abi.clobbers`;
       }
       if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(canon) < 0) {
         return `writes ${canon}, which is not declared in abi.clobbers`;

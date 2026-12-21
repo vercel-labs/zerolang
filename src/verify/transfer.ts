@@ -62,6 +62,15 @@ import { type LeafProfile } from "./isa-profile.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
+export type StepInsnFn = (
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  callTargets?: ReadonlyMap<number, CallTarget> | null,
+  callerContract?: RoutineContract | null,
+  walkHints?: WalkHintTable | null,
+) => Transition;
+
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
     ok: false,
@@ -1601,7 +1610,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
  * read from the instruction, never inferred from how the interval happened to change:
  * two different values can share one interval.
  */
-function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescriptor): number | null {
+export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescriptor): number | null {
   if (insn.dstReg === null || archGprIndex(arch, insn.dstReg) !== regIdx) {
     return null;
   }
@@ -1662,7 +1671,7 @@ function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescriptor): n
  * for every write that has to drop a relation, including one that overflowed its own
  * tracked range on the way.
  */
-function exactStepApplied(
+export function exactStepApplied(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn | null,
@@ -1694,7 +1703,7 @@ function exactStepApplied(
  * account for drops the relation, so the load that depended on it is refused rather
  * than accepted on a fact that no longer holds.
  */
-function syncWalks(
+export function syncWalks(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn | null,
@@ -1724,7 +1733,7 @@ function syncWalks(
 }
 
 /** Bitmask of the GPR indices 0..31 named in `regs`. */
-function regMask(regs: readonly string[], arch: ArchDescriptor): number {
+export function regMask(regs: readonly string[], arch: ArchDescriptor): number {
   let mask = 0;
   for (const name of regs) {
     const idx = archGprIndex(arch, name);
@@ -2030,7 +2039,7 @@ function syncValueWalks(
  *      (`lenScale = 0, sum = c + coeff * n`) or equal to `L` with `coeff > 0`
  *      (`lenScale = coeff, sum = c`).
  */
-function establishWalks(
+export function establishWalks(
   state: FlowState,
   profile: LeafProfile,
   arch: ArchDescriptor,
@@ -2825,6 +2834,7 @@ export function solveFlow(
   loopCaps: ReadonlyMap<number, readonly RegCap[]> | null = null,
   tailCallOffsets: ReadonlySet<number> | null = null,
   callerContract: RoutineContract | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3009,7 +3019,7 @@ export function solveFlow(
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = applyInsn(state, insn, profile, callTargets, callerContract, walkHints);
+    const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }
@@ -3091,6 +3101,7 @@ export function solveFlow(
       tailCallOffsets,
       callerContract,
       walkHints,
+      stepInsn,
     );
     return { ok: true, states: narrowed };
   }
@@ -3165,6 +3176,7 @@ function narrowFlow(
   tailCallOffsets: ReadonlySet<number> | null,
   callerContract: RoutineContract | null,
   walkHints: WalkHintTable | null = null,
+  stepInsn: StepInsnFn = applyInsn,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
@@ -3176,7 +3188,7 @@ function narrowFlow(
 
     let stepOk = true;
     for (let i = 0; i < cfg.n; i++) {
-      const applied = applyInsn(
+      const applied = stepInsn(
         current[i] as FlowState,
         insns[i] as DecodedInsn,
         profile,
@@ -3235,7 +3247,7 @@ function narrowFlow(
       }
       const st = cand[idx] ?? (current[idx] as FlowState);
       cand[idx] = st;
-      const applied = applyInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints);
+      const applied = stepInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints);
       if (applied.ok === false) {
         stepOk = false;
         break;
@@ -3272,7 +3284,7 @@ function narrowFlow(
     }
     let sound = true;
     for (let i = 0; i < cfg.n; i++) {
-      const applied = applyInsn(
+      const applied = stepInsn(
         finalized[i] as FlowState,
         insns[i] as DecodedInsn,
         profile,
