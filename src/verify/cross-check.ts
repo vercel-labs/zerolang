@@ -155,8 +155,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
-  { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld"] },
-  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsllvd"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld"] },
+  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsrldq", "vpsllvd"] },
   { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
   { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
   { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
@@ -262,6 +262,9 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   }
   if (insn.srcReg2 !== null) {
     names.push(insn.srcReg2);
+  }
+  if (insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7) {
+    names.push("k" + String(insn.evexMask));
   }
   if (insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "pushfq" && insn.opName !== "popfq") {
     for (const access of insn.memAccess) {
@@ -418,6 +421,17 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "operands",
         ours: decodedOperandRegisters(mine).join(","),
         oracle: `${operandProblem}; oracle operands: ${theirs.operands}`,
+      });
+      continue;
+    }
+    const ourZeroing = mine.evexZeroing === true;
+    const theirZeroing = theirs.operands.indexOf("{z}") >= 0;
+    if (ourZeroing !== theirZeroing) {
+      out.push({
+        offset: mine.offset,
+        field: "operands",
+        ours: ourZeroing ? "{z}" : "merging",
+        oracle: theirZeroing ? "{z}" : "merging",
       });
       continue;
     }

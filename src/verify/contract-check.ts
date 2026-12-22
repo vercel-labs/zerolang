@@ -554,7 +554,7 @@ function canonicalContractReg(arch: ArchDescriptor, written: string): string {
   if (arch.id === "linux-x86_64" && (reg.startsWith("ymm") || reg.startsWith("zmm"))) {
     const suffix = reg.slice(3);
     const num = Number(suffix);
-    if (Number.isInteger(num) && num >= 0 && num < 16) {
+    if (Number.isInteger(num) && num >= 0 && num < 32) {
       return "xmm" + String(num);
     }
   }
@@ -586,7 +586,7 @@ function checkOneWrittenReg(
     }
     return null;
   }
-  if (arch.vectorRegs.indexOf(reg) >= 0) {
+  if (arch.vectorRegs.indexOf(reg) >= 0 || arch.vectorRegsExt.indexOf(reg) >= 0) {
     if (contract.abi.preserves.indexOf(reg) >= 0) {
       return refuse(
         "preserved-register",
@@ -1133,7 +1133,8 @@ export function checkTailCallContractCompat(
         `tail call to ${calleeContract.id}@${calleeContract.version} writes ${written}, which the caller contract declares in abi.preserves`,
       );
     }
-    if (arch.vectorRegs.indexOf(archNormalizeReg(arch, written)) >= 0) {
+    const normWritten = canonicalContractReg(arch, written);
+    if (arch.vectorRegs.indexOf(normWritten) >= 0 || arch.vectorRegsExt.indexOf(normWritten) >= 0) {
       if (callerContract.schema === "zerolang-contract-v2" && callerContract.abi.clobbers.indexOf(written) < 0) {
         return refuse(
           "undeclared-write",

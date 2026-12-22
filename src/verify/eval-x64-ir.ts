@@ -19,9 +19,12 @@ import {
   type IrAddr,
   type IrExpr,
   type IrFlagSpec,
+  type IrMaskExpr,
+  type IrMaskWidth,
   type IrRegPlace,
   type IrStmt,
   type IrVecExpr,
+  type IrVecWidth,
   type LiftedInsn,
   type U64Word,
 } from "./ir-x64.ts";
@@ -40,6 +43,10 @@ export type X64ConcreteState = {
   regs: U64Word[];
   /** 16 256-bit vector registers (`ymm0`..`ymm15`), 8 × unsigned 32-bit LE words each (`16 * 8 = 128`). */
   ymm: Uint32Array;
+  /** Optional 32 512-bit vector registers (`zmm0`..`zmm31`), 16 × unsigned 32-bit LE words each (`32 * 16 = 512`). */
+  zmm?: Uint32Array;
+  /** Optional 8 64-bit AVX-512 opmask registers (`k0`..`k7`). */
+  k?: U64Word[];
   flags: X64Flags;
   /** Flat linear memory window mapped at `[memBase, memBase + mem.length)`. */
   mem: Uint8Array;
@@ -51,6 +58,32 @@ export type X64ConcreteState = {
   /** Concrete target address when `jmp_indirect` executes. */
   indirectTarget: U64Word | null;
 };
+
+function createZeroKregs(): U64Word[] {
+  const k: U64Word[] = [];
+  for (let i = 0; i < 8; i++) k.push(u64Zero());
+  return k;
+}
+
+function ensureZmmAndK(s: X64ConcreteState): { zmm: Uint32Array; k: U64Word[] } {
+  let zmm = s.zmm;
+  if (zmm === undefined) {
+    zmm = new Uint32Array(32 * 16);
+    for (let r = 0; r < 16; r++) {
+      for (let w = 0; w < 8; w++) zmm[r * 16 + w] = s.ymm[r * 8 + w] as number;
+    }
+    s.zmm = zmm;
+  } else {
+    // Callers that only mutated `ymm[0..127]` stay synchronized when `zmm` was previously untouched;
+    // when callers directly populate `zmm`, they set both or pass `zmm`.
+  }
+  let k = s.k;
+  if (k === undefined) {
+    k = createZeroKregs();
+    s.k = k;
+  }
+  return { zmm, k };
+}
 
 export type EvalStepResult =
   | { ok: true; state: X64ConcreteState }
@@ -68,6 +101,8 @@ export function createConcreteState(
   return {
     regs,
     ymm: new Uint32Array(16 * 8),
+    zmm: new Uint32Array(32 * 16),
+    k: createZeroKregs(),
     flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false },
     mem: new Uint8Array(memBytes),
     memBase: { lo: memBase.lo >>> 0, hi: memBase.hi >>> 0 },
@@ -85,11 +120,39 @@ export function cloneConcreteState(s: X64ConcreteState): X64ConcreteState {
   }
   const ymm = new Uint32Array(16 * 8);
   ymm.set(s.ymm);
+  const zmm = new Uint32Array(32 * 16);
+  if (s.zmm !== undefined) {
+    zmm.set(s.zmm);
+    // Preserve low-256 writes from callers that only populated `s.ymm` without touching `s.zmm`.
+    let zmmAnyNonZero = false;
+    for (let i = 0; i < 512; i++) {
+      if (s.zmm[i] !== 0) {
+        zmmAnyNonZero = true;
+        break;
+      }
+    }
+    if (!zmmAnyNonZero) {
+      for (let r = 0; r < 16; r++) {
+        for (let w = 0; w < 8; w++) zmm[r * 16 + w] = ymm[r * 8 + w] as number;
+      }
+    }
+  } else {
+    for (let r = 0; r < 16; r++) {
+      for (let w = 0; w < 8; w++) zmm[r * 16 + w] = ymm[r * 8 + w] as number;
+    }
+  }
+  const k: U64Word[] = [];
+  for (let i = 0; i < 8; i++) {
+    const src = s.k !== undefined && i < s.k.length ? (s.k[i] as U64Word) : u64Zero();
+    k.push({ lo: src.lo >>> 0, hi: src.hi >>> 0 });
+  }
   const mem = new Uint8Array(s.mem.length);
   mem.set(s.mem);
   return {
     regs,
     ymm,
+    zmm,
+    k,
     flags: { ...s.flags },
     mem,
     memBase: { lo: s.memBase.lo, hi: s.memBase.hi },
@@ -473,6 +536,31 @@ function evalExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrE
       }
       return u64FromLoHi(mask, 0);
     }
+    case "maskToGpr": {
+      const m = evalMaskExpr(state, tmps, expr.mask);
+      if (m === null) return null;
+      const masked = maskWordToBits(m, expr.bits);
+      return u64MaskWidth(masked, expr.gprWidth);
+    }
+    case "bzhi": {
+      const src = evalExpr(state, tmps, expr.src);
+      const idx = evalExpr(state, tmps, expr.index);
+      if (src === null || idx === null) return null;
+      return evalBzhi(src, idx.lo & 0xff, expr.width);
+    }
+    case "popcnt": {
+      const v = evalExpr(state, tmps, expr.x);
+      if (v === null) return null;
+      const pop32 = (u: number): number => {
+        let x = u >>> 0;
+        x = x - ((x >>> 1) & 0x55555555);
+        x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+        return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+      };
+      if (expr.width === 16) return u64FromLoHi(pop32(v.lo & 0xffff), 0);
+      if (expr.width === 32) return u64FromLoHi(pop32(v.lo), 0);
+      return u64FromLoHi(pop32(v.lo) + pop32(v.hi), 0);
+    }
     case "bitscan": {
       const x = evalExpr(state, tmps, expr.x);
       const fb = evalExpr(state, tmps, expr.fallback);
@@ -525,10 +613,51 @@ function bsrWidth(x: U64Word, width: 16 | 32 | 64): number {
   return 0;
 }
 
+function evalBzhi(src: U64Word, indexByte: number, width: 32 | 64): U64Word {
+  const m = u64MaskWidth(src, width);
+  if (indexByte >= width) return m;
+  if (indexByte === 0) return u64Zero();
+  if (width === 32) {
+    const keep = ((1 << indexByte) - 1) >>> 0;
+    return { lo: (m.lo & keep) >>> 0, hi: 0 };
+  }
+  if (indexByte < 32) {
+    const keepLo = ((1 << indexByte) - 1) >>> 0;
+    return { lo: (m.lo & keepLo) >>> 0, hi: 0 };
+  }
+  if (indexByte === 32) return { lo: m.lo >>> 0, hi: 0 };
+  const keepHi = ((1 << (indexByte - 32)) - 1) >>> 0;
+  return { lo: m.lo >>> 0, hi: (m.hi & keepHi) >>> 0 };
+}
+
+function maskBitOf(m: U64Word, i: number): boolean {
+  if (i < 32) return ((m.lo >>> i) & 1) !== 0;
+  if (i < 64) return ((m.hi >>> (i - 32)) & 1) !== 0;
+  return false;
+}
+
+function maskWordToBits(m: U64Word, bits: IrMaskWidth): U64Word {
+  if (bits === 8) return { lo: m.lo & 0xff, hi: 0 };
+  if (bits === 16) return { lo: m.lo & 0xffff, hi: 0 };
+  if (bits === 32) return { lo: m.lo >>> 0, hi: 0 };
+  return { lo: m.lo >>> 0, hi: m.hi >>> 0 };
+}
+
+function maskAllOnes(bits: IrMaskWidth): U64Word {
+  if (bits === 8) return { lo: 0xff, hi: 0 };
+  if (bits === 16) return { lo: 0xffff, hi: 0 };
+  if (bits === 32) return { lo: 0xffffffff, hi: 0 };
+  return { lo: 0xffffffff, hi: 0xffffffff };
+}
+
+function vecWordCount(w: IrVecWidth): number {
+  return w === 512 ? 16 : w === 256 ? 8 : 4;
+}
+
 function vecRegIndex(name: string): number {
-  if (!name.startsWith("xmm") && !name.startsWith("ymm")) return -1;
+  if (!name.startsWith("xmm") && !name.startsWith("ymm") && !name.startsWith("zmm")) return -1;
   const n = Number.parseInt(name.slice(3), 10);
-  return Number.isInteger(n) && n >= 0 && n < 16 ? n : -1;
+  return Number.isInteger(n) && n >= 0 && n < 32 ? n : -1;
 }
 
 function vecByte(w: Uint32Array, idx: number): number {
@@ -578,17 +707,67 @@ function mulU32xU32To64(a: number, b: number): U64Word {
   return { lo, hi };
 }
 
-function loadMemVec(state: X64ConcreteState, addr: U64Word, bytes: 4 | 8 | 16 | 32): Uint32Array | null {
+function loadMemVec(
+  state: X64ConcreteState,
+  addr: U64Word,
+  bytes: 4 | 8 | 16 | 32 | 64,
+  maskReg?: number,
+  elemBits?: 8 | 16 | 32 | 64,
+): Uint32Array | null {
+  const out = new Uint32Array(16);
+  if (maskReg !== undefined && maskReg >= 1 && maskReg <= 7) {
+    const { k } = ensureZmmAndK(state);
+    const mv = k[maskReg] as U64Word;
+    const elemBytes = (elemBits ?? 8) / 8;
+    const nLanes = bytes / elemBytes;
+    for (let lane = 0; lane < nLanes; lane++) {
+      if (!maskBitOf(mv, lane)) continue;
+      const laneAddr = addU64(addr, u64FromLoHi(lane * elemBytes, 0));
+      const off = memOffsetInWindow(state, laneAddr, elemBytes);
+      if (off === null) return null;
+      for (let b = 0; b < elemBytes; b++) {
+        setVecByte(out, lane * elemBytes + b, state.mem[off + b] as number);
+      }
+    }
+    return out;
+  }
   const off = memOffsetInWindow(state, addr, bytes);
   if (off === null) return null;
-  const out = new Uint32Array(8);
   for (let i = 0; i < bytes; i++) {
     setVecByte(out, i, state.mem[off + i] as number);
   }
   return out;
 }
 
-function storeMemVec(state: X64ConcreteState, addr: U64Word, bytes: 4 | 8 | 16 | 32, vec: Uint32Array): boolean {
+function storeMemVec(
+  state: X64ConcreteState,
+  addr: U64Word,
+  bytes: 4 | 8 | 16 | 32 | 64,
+  vec: Uint32Array,
+  maskReg?: number,
+  elemBits?: 8 | 16 | 32 | 64,
+): boolean {
+  if (maskReg !== undefined && maskReg >= 1 && maskReg <= 7) {
+    const { k } = ensureZmmAndK(state);
+    const mv = k[maskReg] as U64Word;
+    const elemBytes = (elemBits ?? 8) / 8;
+    const nLanes = bytes / elemBytes;
+    // Validate all active lanes before mutating any memory byte (atomic fault semantics).
+    for (let lane = 0; lane < nLanes; lane++) {
+      if (!maskBitOf(mv, lane)) continue;
+      const laneAddr = addU64(addr, u64FromLoHi(lane * elemBytes, 0));
+      if (memOffsetInWindow(state, laneAddr, elemBytes) === null) return false;
+    }
+    for (let lane = 0; lane < nLanes; lane++) {
+      if (!maskBitOf(mv, lane)) continue;
+      const laneAddr = addU64(addr, u64FromLoHi(lane * elemBytes, 0));
+      const off = memOffsetInWindow(state, laneAddr, elemBytes)!;
+      for (let b = 0; b < elemBytes; b++) {
+        state.mem[off + b] = vecByte(vec, lane * elemBytes + b);
+      }
+    }
+    return true;
+  }
   const off = memOffsetInWindow(state, addr, bytes);
   if (off === null) return false;
   for (let i = 0; i < bytes; i++) {
@@ -605,7 +784,7 @@ function evalVecShift(
   cntLo: number,
   cntHi: number,
 ): Uint32Array {
-  const out = new Uint32Array(8);
+  const out = new Uint32Array(16);
   const sat = cntHi !== 0 || cntLo >= laneBits;
   const c = sat ? laneBits : cntLo;
   if (laneBits === 16) {
@@ -668,21 +847,22 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
     case "vecReg": {
       const idx = vecRegIndex(expr.reg);
       if (idx < 0) return null;
-      const out = new Uint32Array(8);
-      const base = idx * 8;
-      const words = expr.width === 256 ? 8 : 4;
-      for (let i = 0; i < words; i++) out[i] = state.ymm[base + i]!;
+      const { zmm } = ensureZmmAndK(state);
+      const out = new Uint32Array(16);
+      const base = idx * 16;
+      const words = vecWordCount(expr.width);
+      for (let i = 0; i < words; i++) out[i] = zmm[base + i]!;
       return out;
     }
     case "vecLoad": {
       const ea = evalAddr(state, expr.addr);
       if (ea === null) return null;
-      return loadMemVec(state, ea, expr.bytes);
+      return loadMemVec(state, ea, expr.bytes, expr.maskReg, expr.elemBits);
     }
     case "vecFromGpr": {
       const v = evalExpr(state, tmps, expr.expr);
       if (v === null) return null;
-      const out = new Uint32Array(8);
+      const out = new Uint32Array(16);
       out[0] = v.lo >>> 0;
       if (expr.bits === 64) out[1] = v.hi >>> 0;
       return out;
@@ -690,12 +870,12 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
     case "vecImmOp": {
       const a = evalVecExpr(state, tmps, expr.a);
       if (a === null) return null;
-      const words = expr.width === 256 ? 8 : 4;
+      const words = vecWordCount(expr.width);
       const imm = expr.imm & 0xff;
       if (expr.op === "shl_imm") return evalVecShift("shl", expr.laneBits as 16 | 32 | 64, words, a, imm, 0);
       if (expr.op === "shr_imm") return evalVecShift("shr", expr.laneBits as 16 | 32 | 64, words, a, imm, 0);
       if (expr.op === "sar_imm") return evalVecShift("sar", expr.laneBits as 16 | 32 | 64, words, a, imm, 0);
-      const out = new Uint32Array(8);
+      const out = new Uint32Array(16);
       if (expr.op === "shl_bytes" || expr.op === "shr_bytes") {
         const lanes = words / 4;
         for (let lane = 0; lane < lanes; lane++) {
@@ -802,8 +982,8 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
     case "vecBroadcast": {
       const a = evalVecExpr(state, tmps, expr.a);
       if (a === null) return null;
-      const words = expr.width === 256 ? 8 : 4;
-      const out = new Uint32Array(8);
+      const words = vecWordCount(expr.width);
+      const out = new Uint32Array(16);
       if (expr.laneBits === 128) {
         for (let i = 0; i < words; i++) out[i] = a[i & 3]!;
         return out;
@@ -831,10 +1011,42 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
       }
       return out;
     }
+    case "vecBroadcastGpr": {
+      const v = evalExpr(state, tmps, expr.val);
+      if (v === null) return null;
+      const words = vecWordCount(expr.width);
+      const out = new Uint32Array(16);
+      if (expr.laneBits === 8) {
+        const b = v.lo & 0xff;
+        const w = (b | (b << 8) | (b << 16) | (b << 24)) >>> 0;
+        for (let i = 0; i < words; i++) out[i] = w;
+        return out;
+      }
+      if (expr.laneBits === 32) {
+        const w = v.lo >>> 0;
+        for (let i = 0; i < words; i++) out[i] = w;
+        return out;
+      }
+      for (let i = 0; i < words; i += 2) {
+        out[i] = v.lo >>> 0;
+        out[i + 1] = v.hi >>> 0;
+      }
+      return out;
+    }
+    case "vecZxwd": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const words = vecWordCount(expr.width);
+      const out = new Uint32Array(16);
+      for (let i = 0; i < words; i++) {
+        out[i] = vecU16(a, i);
+      }
+      return out;
+    }
     case "vecExtract128": {
       const a = evalVecExpr(state, tmps, expr.a);
       if (a === null) return null;
-      const out = new Uint32Array(8);
+      const out = new Uint32Array(16);
       const base = expr.high ? 4 : 0;
       for (let i = 0; i < 4; i++) out[i] = a[base + i]!;
       return out;
@@ -843,9 +1055,9 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
       const a = evalVecExpr(state, tmps, expr.a);
       const b = evalVecExpr(state, tmps, expr.b);
       if (a === null || b === null) return null;
-      const words = expr.width === 256 ? 8 : 4;
+      const words = vecWordCount(expr.width);
       const bytes = words * 4;
-      const out = new Uint32Array(8);
+      const out = new Uint32Array(16);
       switch (expr.op) {
         case "and":
           for (let i = 0; i < words; i++) out[i] = (a[i]! & b[i]!) >>> 0;
@@ -1002,6 +1214,30 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
             const prod = mulU32xU32To64(a[i * 2]!, b[i * 2]!);
             out[i * 2] = prod.lo;
             out[i * 2 + 1] = prod.hi;
+          }
+          return out;
+        }
+        case "mull": {
+          for (let i = 0; i < words; i++) {
+            out[i] = Math.imul(a[i]!, b[i]!) >>> 0;
+          }
+          return out;
+        }
+        case "pshufb": {
+          const lanes128 = words / 4;
+          for (let lane = 0; lane < lanes128; lane++) {
+            const base = lane * 16;
+            for (let i = 0; i < 16; i++) {
+              const ctrl = vecByte(b, base + i);
+              setVecByte(out, base + i, (ctrl & 0x80) !== 0 ? 0 : vecByte(a, base + (ctrl & 0x0f)));
+            }
+          }
+          return out;
+        }
+        case "shl_var": {
+          for (let i = 0; i < words; i++) {
+            const cnt = b[i]! >>> 0;
+            out[i] = cnt >= 32 ? 0 : ((a[i]! << cnt) >>> 0);
           }
           return out;
         }
@@ -1228,6 +1464,137 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
   }
 }
 
+function evalCmpImm8Pred(imm: number, a: number, b: number, signed: boolean): boolean {
+  const av = signed ? s8(a) : (a & 0xff);
+  const bv = signed ? s8(b) : (b & 0xff);
+  switch (imm & 7) {
+    case 0: return av === bv;
+    case 1: return av < bv;
+    case 2: return av <= bv;
+    case 3: return false;
+    case 4: return av !== bv;
+    case 5: return av >= bv;
+    case 6: return av > bv;
+    default: return true;
+  }
+}
+
+function evalMaskExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrMaskExpr): U64Word | null {
+  switch (expr.kind) {
+    case "maskReg": {
+      const { k } = ensureZmmAndK(state);
+      const v = k[expr.reg & 7] as U64Word;
+      return { lo: v.lo >>> 0, hi: v.hi >>> 0 };
+    }
+    case "maskLoad": {
+      const ea = evalAddr(state, expr.addr);
+      if (ea === null) return null;
+      return loadMemWord(state, ea, expr.bytes);
+    }
+    case "maskFromGpr": {
+      const v = evalExpr(state, tmps, expr.expr);
+      if (v === null) return null;
+      return maskWordToBits(v, expr.bits);
+    }
+    case "maskBinOp": {
+      const a = evalMaskExpr(state, tmps, expr.a);
+      const b = evalMaskExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      let r: U64Word;
+      if (expr.op === "or") r = { lo: (a.lo | b.lo) >>> 0, hi: (a.hi | b.hi) >>> 0 };
+      else if (expr.op === "and") r = { lo: (a.lo & b.lo) >>> 0, hi: (a.hi & b.hi) >>> 0 };
+      else if (expr.op === "andn") r = { lo: ((~a.lo) & b.lo) >>> 0, hi: ((~a.hi) & b.hi) >>> 0 };
+      else if (expr.op === "xor") r = { lo: (a.lo ^ b.lo) >>> 0, hi: (a.hi ^ b.hi) >>> 0 };
+      else r = { lo: (~(a.lo ^ b.lo)) >>> 0, hi: (~(a.hi ^ b.hi)) >>> 0 };
+      return maskWordToBits(r, expr.bits);
+    }
+    case "maskNot": {
+      const a = evalMaskExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      return maskWordToBits({ lo: (~a.lo) >>> 0, hi: (~a.hi) >>> 0 }, expr.bits);
+    }
+    case "maskShift": {
+      const a = evalMaskExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const ma = maskWordToBits(a, expr.bits);
+      const sh = expr.imm & 0xff;
+      if (sh === 0) return ma;
+      if (sh >= expr.bits) return u64Zero();
+      if (expr.dir === "shl") {
+        let r: U64Word;
+        if (sh < 32) {
+          r = { lo: (ma.lo << sh) >>> 0, hi: ((ma.hi << sh) | (ma.lo >>> (32 - sh))) >>> 0 };
+        } else {
+          r = { lo: 0, hi: (ma.lo << (sh - 32)) >>> 0 };
+        }
+        return maskWordToBits(r, expr.bits);
+      }
+      let r: U64Word;
+      if (sh < 32) {
+        r = { lo: ((ma.lo >>> sh) | (ma.hi << (32 - sh))) >>> 0, hi: (ma.hi >>> sh) >>> 0 };
+      } else {
+        r = { lo: (ma.hi >>> (sh - 32)) >>> 0, hi: 0 };
+      }
+      return maskWordToBits(r, expr.bits);
+    }
+    case "maskFromVecCmp": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      const b = evalVecExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      const hasMask = expr.maskReg !== undefined && expr.maskReg >= 1 && expr.maskReg <= 7;
+      const { k } = ensureZmmAndK(state);
+      const mv = hasMask ? (k[expr.maskReg as number] as U64Word) : null;
+      const nLanes = expr.width / expr.laneBits;
+      let lo = 0;
+      let hi = 0;
+      for (let i = 0; i < nLanes; i++) {
+        if (mv !== null && !maskBitOf(mv, i)) continue;
+        let hit = false;
+        if (expr.laneBits === 8) {
+          const av = vecByte(a, i);
+          const bv = vecByte(b, i);
+          if (expr.op === "eq") hit = av === bv;
+          else if (expr.op === "gt") hit = s8(av) > s8(bv);
+          else if (expr.op === "cmpb") hit = evalCmpImm8Pred(expr.imm ?? 0, av, bv, true);
+          else if (expr.op === "cmpub") hit = evalCmpImm8Pred(expr.imm ?? 0, av, bv, false);
+          else if (expr.op === "testm") hit = (av & bv) !== 0;
+          else hit = (av & bv) === 0;
+        } else if (expr.laneBits === 32) {
+          const av = a[i]! >>> 0;
+          const bv = b[i]! >>> 0;
+          hit = expr.op === "testm" ? (av & bv) !== 0 : (av & bv) === 0;
+        } else {
+          const aLo = a[i * 2]! >>> 0;
+          const aHi = a[i * 2 + 1]! >>> 0;
+          const bLo = b[i * 2]! >>> 0;
+          const bHi = b[i * 2 + 1]! >>> 0;
+          const anySet = ((aLo & bLo) | (aHi & bHi)) !== 0;
+          hit = expr.op === "testm" ? anySet : !anySet;
+        }
+        if (hit) {
+          if (i < 32) lo = (lo | (1 << i)) >>> 0;
+          else hi = (hi | (1 << (i - 32))) >>> 0;
+        }
+      }
+      return { lo, hi };
+    }
+    case "maskFromVecMsb": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const bytes = expr.width / 8;
+      let lo = 0;
+      let hi = 0;
+      for (let i = 0; i < bytes; i++) {
+        if ((vecByte(a, i) & 0x80) !== 0) {
+          if (i < 32) lo = (lo | (1 << i)) >>> 0;
+          else hi = (hi | (1 << (i - 32))) >>> 0;
+        }
+      }
+      return { lo, hi };
+    }
+  }
+}
+
 function unsignedLess(a: U64Word, b: U64Word, width: RegisterWidth): boolean {
   const ma = u64MaskWidth(a, width);
   const mb = u64MaskWidth(b, width);
@@ -1407,6 +1774,40 @@ function applyFlags(state: X64ConcreteState, tmps: Map<number, U64Word>, spec: I
     state.flags.pf = false;
     return true;
   }
+  if (spec.kind === "kortest") {
+    const a = evalMaskExpr(state, tmps, spec.a);
+    const b = evalMaskExpr(state, tmps, spec.b);
+    if (a === null || b === null) return false;
+    const orVal = maskWordToBits({ lo: (a.lo | b.lo) >>> 0, hi: (a.hi | b.hi) >>> 0 }, spec.bits);
+    const ones = maskAllOnes(spec.bits);
+    state.flags.zf = orVal.lo === 0 && orVal.hi === 0;
+    state.flags.cf = orVal.lo === ones.lo && orVal.hi === ones.hi;
+    state.flags.of = false;
+    state.flags.sf = false;
+    state.flags.pf = false;
+    return true;
+  }
+  if (spec.kind === "bzhi") {
+    const idx = evalExpr(state, tmps, spec.index);
+    const res = evalExpr(state, tmps, spec.result);
+    if (idx === null || res === null) return false;
+    const mRes = u64MaskWidth(res, spec.width);
+    state.flags.cf = (idx.lo & 0xff) >= spec.width;
+    state.flags.zf = isZeroWidth(mRes, spec.width);
+    state.flags.sf = signBit(mRes, spec.width);
+    state.flags.of = false;
+    return true;
+  }
+  if (spec.kind === "popcnt") {
+    const s = evalExpr(state, tmps, spec.src);
+    if (s === null) return false;
+    state.flags.zf = isZeroWidth(u64MaskWidth(s, spec.width), spec.width);
+    state.flags.cf = false;
+    state.flags.sf = false;
+    state.flags.of = false;
+    state.flags.pf = false;
+    return true;
+  }
   if (spec.kind === "imul") {
     const l = evalExpr(state, tmps, spec.lhs);
     const r = evalExpr(state, tmps, spec.rhs);
@@ -1499,18 +1900,57 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
         if (v === null || idx < 0) {
           return { ok: false, code: "ir-eval-fault", message: `failed to write vector register ${stmt.reg} at offset ${String(lifted.offset)}` };
         }
-        const base = idx * 8;
-        const words = stmt.width === 256 ? 8 : 4;
-        for (let k = 0; k < words; k++) next.ymm[base + k] = v[k]!;
-        if (stmt.width === 128 && !stmt.preserveUpper128) {
-          for (let k = 4; k < 8; k++) next.ymm[base + k] = 0;
+        const { zmm, k: kregs } = ensureZmmAndK(next);
+        const base = idx * 16;
+        const words = vecWordCount(stmt.width);
+        const hasMask = stmt.maskReg !== undefined && stmt.maskReg >= 1 && stmt.maskReg <= 7;
+        if (hasMask) {
+          const mv = kregs[stmt.maskReg as number] as U64Word;
+          const elemBits = stmt.elemBits ?? 8;
+          const elemBytes = elemBits / 8;
+          const nLanes = stmt.width / elemBits;
+          const merged = new Uint32Array(16);
+          if (stmt.zeroing !== true) {
+            for (let w = 0; w < words; w++) merged[w] = zmm[base + w]!;
+          }
+          for (let lane = 0; lane < nLanes; lane++) {
+            if (!maskBitOf(mv, lane)) continue;
+            for (let b = 0; b < elemBytes; b++) {
+              setVecByte(merged, lane * elemBytes + b, vecByte(v, lane * elemBytes + b));
+            }
+          }
+          for (let w = 0; w < words; w++) zmm[base + w] = merged[w]!;
+          for (let w = words; w < 16; w++) zmm[base + w] = 0;
+        } else {
+          for (let w = 0; w < words; w++) zmm[base + w] = v[w]!;
+          if (stmt.width === 128 && !stmt.preserveUpper128) {
+            for (let w = 4; w < 16; w++) zmm[base + w] = 0;
+          } else if (stmt.width === 256) {
+            for (let w = 8; w < 16; w++) zmm[base + w] = 0;
+          }
+        }
+        if (idx < 16) {
+          for (let w = 0; w < 8; w++) next.ymm[idx * 8 + w] = zmm[base + w]!;
         }
         break;
       }
+      case "writeMask": {
+        const mv = evalMaskExpr(next, tmps, stmt.value);
+        if (mv === null) {
+          return { ok: false, code: "ir-eval-fault", message: `failed to write opmask k${String(stmt.reg)} at offset ${String(lifted.offset)}` };
+        }
+        const { k: kregs } = ensureZmmAndK(next);
+        kregs[stmt.reg & 7] = { lo: mv.lo >>> 0, hi: mv.hi >>> 0 };
+        break;
+      }
       case "vzeroUpper": {
+        // Intel SDM Vol. 2C: `vzeroupper` zeroes bits 511:128 of zmm0..zmm15 ONLY; zmm16..zmm31 are untouched!
+        const { zmm } = ensureZmmAndK(next);
         for (let r = 0; r < 16; r++) {
-          const base = r * 8;
-          for (let k = 4; k < 8; k++) next.ymm[base + k] = 0;
+          const zBase = r * 16;
+          for (let w = 4; w < 16; w++) zmm[zBase + w] = 0;
+          const yBase = r * 8;
+          for (let w = 4; w < 8; w++) next.ymm[yBase + w] = 0;
         }
         break;
       }
@@ -1525,8 +1965,16 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
       case "storeVec": {
         const ea = evalAddr(next, stmt.addr);
         const v = evalVecExpr(next, tmps, stmt.value);
-        if (ea === null || v === null || !storeMemVec(next, ea, stmt.bytes, v)) {
+        if (ea === null || v === null || !storeMemVec(next, ea, stmt.bytes, v, stmt.maskReg, stmt.elemBits)) {
           return { ok: false, code: "ir-eval-fault", message: `out-of-bounds vector memory store (${String(stmt.bytes)} B) at offset ${String(lifted.offset)}` };
+        }
+        break;
+      }
+      case "storeMask": {
+        const ea = evalAddr(next, stmt.addr);
+        const mv = evalMaskExpr(next, tmps, stmt.value);
+        if (ea === null || mv === null || !storeMemWord(next, ea, stmt.bytes, mv)) {
+          return { ok: false, code: "ir-eval-fault", message: `out-of-bounds opmask memory store (${String(stmt.bytes)} B) at offset ${String(lifted.offset)}` };
         }
         break;
       }

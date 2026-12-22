@@ -53,9 +53,9 @@ test("per-form policy table and capability partial order behave deterministicall
   assert.equal(profileAdmits("zerolang-leaf-arm64-v1", "zerolang-neon-arm64-v1"), false);
   assert.equal(profileAdmits("zerolang-avx2-v1", "zerolang-neon-arm64-v1"), false);
 
-  assert.equal(profileScope("zerolang-avx512-v1"), "verify-only");
-  assert.equal(isProjectSupportedProfile("zerolang-avx512-v1"), false);
-  assert.equal(isProveFunctionalSupportedProfile("zerolang-avx512-v1"), false);
+  assert.equal(profileScope("zerolang-avx512-v1"), "full");
+  assert.equal(isProjectSupportedProfile("zerolang-avx512-v1"), true);
+  assert.equal(isProveFunctionalSupportedProfile("zerolang-avx512-v1"), true);
   assert.equal(profileScope("zerolang-avx2-v1"), "full");
   assert.equal(isProjectSupportedProfile("zerolang-avx2-v1"), true);
   assert.equal(isProveFunctionalSupportedProfile("zerolang-avx2-v1"), true);
@@ -151,23 +151,23 @@ test("unimplemented opcodes fail with non-overridable undecodable while decoded 
   assert.equal(avxUnderSimd.requiredProfile, "zerolang-avx2-v1");
 });
 
-test("zerolang-avx512-v1 verify-only policy works for verify-leaf and refuses projects, create, and functional prove", () => {
+test("zerolang-avx512-v1 full scope works for verify-leaf, projects, create, and functional prove", () => {
   // kxorw k1, k1, k1; ret
   const avx512Leaf = verifyLeaf(hexBytes("c5 f4 47 c9 c3"), AVX512_PROFILE);
   assert.equal(avx512Leaf.ok, true, `${avx512Leaf.code}: ${avx512Leaf.message}`);
-  assert.equal(avx512Leaf.scope, "verify-only");
-  assert.equal(avx512Leaf.project_and_prove_supported, false);
+  assert.equal(avx512Leaf.scope, undefined);
+  assert.equal(avx512Leaf.project_and_prove_supported, undefined);
 
-  // rangeBoundsFor refuses zerolang-avx512-v1 with profile-verify-only
+  // rangeBoundsFor supports zerolang-avx512-v1 with full profile bounds
   const bounds = rangeBoundsFor("linux-x86_64", "zerolang-avx512-v1");
-  assert.equal(bounds.ok, false);
-  if (!bounds.ok) {
-    assert.equal(bounds.code, "profile-verify-only");
+  assert.equal(bounds.ok, true);
+  if (bounds.ok) {
+    assert.equal(bounds.profileId, "zerolang-avx512-v1");
   }
 
   const tmp = mkdtempSync(join(tmpdir(), "zl-isa-policy-"));
   try {
-    // zero create --abi zerolang-avx512-v1 refuses with profile-verify-only
+    // zero create --abi zerolang-avx512-v1 creates a valid project
     const createDir = join(tmp, "proj-create");
     const createRes = runCli([
       "create",
@@ -175,37 +175,21 @@ test("zerolang-avx512-v1 verify-only policy works for verify-leaf and refuses pr
       "--target", "linux-x86_64",
       "--abi", "zerolang-avx512-v1",
       "--range", "r0:0:64",
+      "--leaf", "c5 f4 47 c9 31 c0 c3",
       "--json",
     ]);
-    assert.equal(createRes.status, 1, createRes.stdout + createRes.stderr);
-    const createJson = JSON.parse(createRes.stdout) as { ok: boolean; code: string };
-    assert.equal(createJson.ok, false);
-    assert.equal(createJson.code, "profile-verify-only");
+    assert.equal(createRes.status, 0, createRes.stdout + createRes.stderr);
+    const createJson = JSON.parse(createRes.stdout) as { ok: boolean };
+    assert.equal(createJson.ok, true);
 
-    // loadProject on a hand-crafted project.json with abi: zerolang-avx512-v1 refuses with profile-verify-only
-    const handDir = join(tmp, "proj-hand");
-    mkdirSync(join(handDir, "tests"), { recursive: true });
-    writeFileSync(join(handDir, "intent.md"), "test\n");
-    writeFileSync(join(handDir, "tests", "public.json"), "[]\n");
-    writeFileSync(
-      join(handDir, "project.json"),
-      JSON.stringify({
-        schema: "zerolang-project-v1",
-        target: "linux-x86_64",
-        abi: "zerolang-avx512-v1",
-        ranges: [{ range_id: "r0", file_offset: 0, capacity: 64 }],
-      }),
-    );
-    const loaded = loadProject(handDir);
-    assert.equal(loaded.ok, false);
-    if (!loaded.ok) {
-      assert.equal(loaded.code, "profile-verify-only");
-    }
+    // loadProject on the created zerolang-avx512-v1 project loads cleanly
+    const loaded = loadProject(createDir);
+    assert.equal(loaded.ok, true);
 
-    // zero --experimental=prove prove --profile zerolang-avx512-v1 --mode functional refuses with profile-verify-only
+    // zero --experimental=prove prove --profile zerolang-avx512-v1 --mode functional emits VCs cleanly
     const hexPath = join(tmp, "leaf.hex");
     const specPath = join(tmp, "spec.json");
-    writeFileSync(hexPath, "c5 f4 47 c9 c3\n");
+    writeFileSync(hexPath, "c5 f4 47 c9 31 c0 c3\n");
     writeFileSync(
       specPath,
       JSON.stringify({
@@ -225,17 +209,10 @@ test("zerolang-avx512-v1 verify-only policy works for verify-leaf and refuses pr
       "--mode", "functional",
       "--solver", "none",
     ]);
-    assert.equal(proveRes.status, 1, proveRes.stdout + proveRes.stderr);
-    const proveJson = JSON.parse(proveRes.stdout) as {
-      ok: boolean;
-      code: string;
-      scope: string;
-      project_and_prove_supported: boolean;
-    };
-    assert.equal(proveJson.ok, false);
-    assert.equal(proveJson.code, "profile-verify-only");
-    assert.equal(proveJson.scope, "verify-only");
-    assert.equal(proveJson.project_and_prove_supported, false);
+    assert.equal(proveRes.status, 0, proveRes.stdout + proveRes.stderr);
+    const proveJson = JSON.parse(proveRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(proveJson.ok, true);
+    assert.equal(proveJson.verdict, "EMITTED");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
