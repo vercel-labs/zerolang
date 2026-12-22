@@ -1543,6 +1543,15 @@ export function step(inst: WasmInstance): StepResult {
         // if
         inst.sp -= 1;
         const cond = inst.valA[inst.sp] as number;
+        if (inst.hooks !== null && inst.hooks.onBranch !== undefined && inst.hooks.onBranch !== null) {
+          inst.hooks.onBranch({
+            funcIndex: frame.funcIndex,
+            pc: execPc,
+            byteOffset: insn.byteOffset,
+            opcode: 0x04,
+            arm: cond !== 0 ? 1 : 0,
+          });
+        }
         if (cond !== 0) {
           frame.labels.push({
             kind: 0,
@@ -1589,6 +1598,15 @@ export function step(inst: WasmInstance): StepResult {
         // br_if
         inst.sp -= 1;
         const cond = inst.valA[inst.sp] as number;
+        if (inst.hooks !== null && inst.hooks.onBranch !== undefined && inst.hooks.onBranch !== null) {
+          inst.hooks.onBranch({
+            funcIndex: frame.funcIndex,
+            pc: execPc,
+            byteOffset: insn.byteOffset,
+            opcode: 0x0d,
+            arm: cond !== 0 ? 1 : 0,
+          });
+        }
         if (cond !== 0) {
           returnedVals = doBranch(inst, frame, insn.immA);
         } else {
@@ -1602,7 +1620,17 @@ export function step(inst: WasmInstance): StepResult {
         inst.sp -= 1;
         const idx = inst.valA[inst.sp] as number;
         const tbl = insn.brTable as Uint32Array;
-        const depth = idx < tbl.length - 1 ? (tbl[idx] as number) : (tbl[tbl.length - 1] as number);
+        const arm = idx < tbl.length - 1 ? idx : tbl.length - 1;
+        if (inst.hooks !== null && inst.hooks.onBranch !== undefined && inst.hooks.onBranch !== null) {
+          inst.hooks.onBranch({
+            funcIndex: frame.funcIndex,
+            pc: execPc,
+            byteOffset: insn.byteOffset,
+            opcode: 0x0e,
+            arm,
+          });
+        }
+        const depth = tbl[arm] as number;
         returnedVals = doBranch(inst, frame, depth);
         break;
       }
@@ -1734,6 +1762,15 @@ export function step(inst: WasmInstance): StepResult {
         // select t*
         inst.sp -= 1;
         const c = inst.valA[inst.sp] as number;
+        if (inst.hooks !== null && inst.hooks.onBranch !== undefined && inst.hooks.onBranch !== null) {
+          inst.hooks.onBranch({
+            funcIndex: frame.funcIndex,
+            pc: execPc,
+            byteOffset: insn.byteOffset,
+            opcode: op,
+            arm: c !== 0 ? 1 : 0,
+          });
+        }
         const bIdx = inst.sp - 1;
         const aIdx = inst.sp - 2;
         if (c === 0) {

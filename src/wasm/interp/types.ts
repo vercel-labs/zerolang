@@ -196,8 +196,17 @@ export type MemoryAccessEvent = {
   stepIndex: number;
 };
 
+export type BranchEvent = {
+  funcIndex: number;
+  pc: number;
+  byteOffset: number;
+  opcode: number;
+  /** Executed branch arm index (0=fallthrough/else/false, 1=taken/then/true, 0..N for br_table). */
+  arm: number;
+};
+
 /**
- * Optional hooks invoked by the stepping loop for trace, profiling, and
+ * Optional hooks invoked by the stepping loop for trace, profiling, coverage, and
  * external debuggers. Leave null or fields null for zero-overhead execution.
  */
 export type DebugHooks = {
@@ -205,6 +214,7 @@ export type DebugHooks = {
   onCall: ((ev: CallEvent) => void) | null;
   onReturn: ((ev: ReturnEvent) => void) | null;
   onMemoryAccess: ((ev: MemoryAccessEvent) => void) | null;
+  onBranch?: ((ev: BranchEvent) => void) | null;
 };
 
 export type RuntimeLimits = {

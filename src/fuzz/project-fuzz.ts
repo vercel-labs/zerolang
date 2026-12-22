@@ -42,6 +42,7 @@ import type { GuestCoverage } from "../host/protocol.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { makeWasmDebugHooks } from "../coverage/wasm-collect.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
@@ -362,7 +363,7 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
   }
 
   const wantCoverage = options.coverage === true;
-  if (wantCoverage && !isElfCoverageBackendAvailable(project.file.target)) {
+  if (wantCoverage && !isWasmTarget(project.file.target) && !isElfCoverageBackendAvailable(project.file.target)) {
     return {
       kind: "refusal",
       code: "cov-backend-unavailable",
@@ -403,6 +404,28 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
         : rawMemBytes > WASM_DEFAULT_LIMITS.maxMemoryBytes
           ? WASM_DEFAULT_LIMITS.maxMemoryBytes
           : rawMemBytes;
+
+    let wasmCovAcc: CoverageAccumulator | null = null;
+    let wasmCovMap = null;
+    let wasmCovExclDigest: string | null = null;
+    let wasmCovTruncated = false;
+    if (wantCoverage) {
+      const mapRes = buildProjectCoverageMap(project);
+      if (mapRes.ok === false) {
+        return { kind: "refusal", code: mapRes.code, detail: mapRes.message, status: 1 };
+      }
+      wasmCovMap = mapRes.map;
+      const projectExclPath = join(project.dir, "coverage-exclusions.json");
+      if (existsSync(projectExclPath)) {
+        const exclRes = loadAndValidateExclusions(projectExclPath, mapRes.map);
+        if (exclRes.ok === false) {
+          return { kind: "refusal", code: exclRes.code, detail: exclRes.message, status: 1 };
+        }
+        wasmCovExclDigest = exclRes.exclusions.digest;
+      }
+      wasmCovAcc = new CoverageAccumulator(mapRes.map);
+    }
+
     const res = runWasmFuzz({
       wasmBytes,
       filePath: join(project.dir, "app"),
@@ -412,23 +435,99 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
       maxInput,
       timeoutMs: wasmTimeoutMs,
       maxMemoryBytes: wasmMaxMemoryBytes,
+      coverageHooksFactory:
+        wasmCovAcc !== null && wasmCovMap !== null
+          ? () => {
+              wasmCovAcc.beginCase();
+              return makeWasmDebugHooks(wasmCovAcc, wasmCovMap);
+            }
+          : null,
+      onCaseComplete:
+        wasmCovAcc !== null
+          ? (outcome: string) => {
+              if (outcome === "returned") {
+                wasmCovAcc.commitCase("fuzz");
+              } else {
+                wasmCovAcc.discardCase();
+                if (outcome === "out-of-fuel" || outcome === "timeout") {
+                  wasmCovTruncated = true;
+                }
+              }
+            }
+          : null,
     });
     if (res.kind === "refusal") {
       return { kind: "refusal", code: res.code, detail: res.detail, status: res.status };
     }
+    let coverageFile: string | undefined = undefined;
+    let coverageRunId: string | undefined = undefined;
+    if (wasmCovAcc !== null) {
+      const keyRes = openEvaluatorKey();
+      if (keyRes.ok === false) {
+        return { kind: "refusal", code: keyRes.code, detail: keyRes.message, status: 1 };
+      }
+      const covRaw = wasmCovAcc.finalize({
+        provenance: "direct",
+        sliceOffset: 0,
+        sliceLength: wasmBytes.length,
+        wasmFuncIndex: null,
+        exclusionsDigest: wasmCovExclDigest,
+        manifest: {
+          tests_digest: testsDigest(project),
+          expected_cases: iterations,
+          completed_cases: wasmCovAcc.committedCases,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: res.report.ok && !wasmCovTruncated,
+          complete: res.report.ok && !wasmCovTruncated && wasmCovAcc.committedCases === iterations,
+          truncated: wasmCovTruncated,
+          tool_version: "0.15.0",
+          backend: "wasm-interp-fuzz",
+        },
+        evaluatorKey: keyRes.key,
+      });
+      const outDir =
+        options.coverageDir !== undefined && options.coverageDir !== null
+          ? options.coverageDir
+          : join(project.dir, ".zero-coverage");
+      const rootBound =
+        options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+      try {
+        coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
+      } catch (err) {
+        const msg: string = err instanceof Error ? err.message : String(err);
+        return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };
+      }
+      coverageRunId = covRaw.run_id;
+    }
     return {
       kind: "report",
-      report: {
-        ok: res.report.ok,
-        code: res.report.code,
-        project: project.dir,
-        target: project.file.target,
-        mode: "wasm-interp",
-        derived_syscalls: [],
-        allow_syscalls: null,
-        exception_coverage: { total: exceptionTargets.length, executed: 0, hits: exceptionTargets },
-        fuzz: res.report,
-      },
+      report:
+        coverageFile !== undefined
+          ? {
+              ok: res.report.ok,
+              code: res.report.code,
+              project: project.dir,
+              target: project.file.target,
+              mode: "wasm-interp",
+              derived_syscalls: [],
+              allow_syscalls: null,
+              exception_coverage: { total: exceptionTargets.length, executed: 0, hits: exceptionTargets },
+              fuzz: res.report,
+              coverage_file: coverageFile,
+              coverage_run_id: coverageRunId,
+            }
+          : {
+              ok: res.report.ok,
+              code: res.report.code,
+              project: project.dir,
+              target: project.file.target,
+              mode: "wasm-interp",
+              derived_syscalls: [],
+              allow_syscalls: null,
+              exception_coverage: { total: exceptionTargets.length, executed: 0, hits: exceptionTargets },
+              fuzz: res.report,
+            },
     };
   }
 

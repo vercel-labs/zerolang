@@ -559,6 +559,9 @@ export type ProjectMapOptions = {
  * (via `verifyLeaf`) and checks every placed catalog bundle digest before mapping.
  */
 export function buildProjectCoverageMap(project: Project, options: ProjectMapOptions = {}): CoverageMapResult {
+  if (isWasmTarget(project.file.target)) {
+    return buildWasmCoverageMap(Uint8Array.from(project.app), project.file.target, project.dir, options.sourceMap ?? null);
+  }
   const arch = archById(project.file.target);
   if (arch === null) {
     return {
@@ -891,6 +894,20 @@ export function buildWasmCoverageMap(
           line_block_id: 0,
           mnemonic: pi.mnemonic,
           arms,
+        });
+      } else if (pi.opcode === 0x1b || pi.opcode === 0x1c) {
+        mappedBranches.push({
+          image_offset: pi.offset,
+          range_id: routineName,
+          offset: pi.offset - pBody.instructionsOffset,
+          line: lineNo,
+          block_id: 0,
+          line_block_id: 0,
+          mnemonic: pi.mnemonic,
+          arms: [
+            { arm: 0, kind: "else", target_offset: null },
+            { arm: 1, kind: "then", target_offset: null },
+          ],
         });
       }
     }

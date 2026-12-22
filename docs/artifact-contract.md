@@ -1203,11 +1203,14 @@ refused as `cov-empty-target`.
 - `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
   renders an annotated hex listing marking uncovered executable lines with `#####`,
   non-executable lines with `-`, and inline branch taken/fallthrough counts.
-- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|json -o <path> [--listing-dir <dir>]`
-  writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
-  in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
-  IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
-  `BRDA` line) or `zerolang-coverage-v1` JSON.
+- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|cobertura|json -o <path> [--listing-dir <dir>]`
+  writes an LCOV 2.0 tracefile (`TN:tested`), a Cobertura (`coverage-04.dtd`) XML file, or
+  `zerolang-coverage-v1` JSON.
+- `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
+  verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
+  call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,
+  `onCall`, `onBranch`), and `zero fuzz --project <wasm-proj> --coverage` collects sealed fuzz
+  counters on WebAssembly targets.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
