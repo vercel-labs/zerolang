@@ -3257,6 +3257,45 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (canonShared.budget.exceeded) return false;
           if (sexprEquals(expCanon, sg.canonExpr)) { negOk = true; break; }
         }
+        if (!negOk) {
+          // Also accept exhaustive `(g1)` BV range split on `sk`:
+          // `(=> (= sk k) (=> (not F) (not B[v := sk])))` for `0 <= k < W` and `(=> (bvuge sk W) ...)`.
+          const eqVals = new Set<number>();
+          const geVals: number[] = [];
+          for (let i = 0; i < provedSkolemGoals.length; i++) {
+            const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
+            if (sg.skSort !== qEx.varSorts[0]) continue;
+            if (!isList(sg.expr) || sg.expr.items.length !== 3 || !isAtom(sg.expr.items[0], "=>")) continue;
+            const cond = sg.expr.items[1] as SExpr;
+            const body = sg.expr.items[2] as SExpr;
+            if (!isList(cond) || cond.items.length !== 3 || !isAtom(cond.items[1], sg.skName)) continue;
+            const rhs = cond.items[2] as SExpr;
+            if (rhs.kind !== "atom" || !rhs.text.startsWith("#x")) continue;
+            const val = Number.parseInt(rhs.text.slice(2), 16);
+            if (!Number.isSafeInteger(val) || val < 0 || val > 64) continue;
+            const skSortEnv = new Map<string, SortSig>(origSortEnv);
+            skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
+            const skSubst = new Map<string, SExpr>([[qEx.vars[0] as string, { kind: "atom", text: sg.skName }]]);
+            const expectedImp: SExpr = {
+              kind: "list",
+              items: [{ kind: "atom", text: "=>" }, notF, { kind: "list", items: [{ kind: "atom", text: "not" }, substSexprVars(qEx.body, skSubst, new Set<string>())] }],
+            };
+            const expCanon = canonicalizeExpr(expectedImp, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+            const bodyCanon = canonicalizeExpr(body, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+            if (canonShared.budget.exceeded) return false;
+            if (!sexprEquals(expCanon, bodyCanon)) continue;
+            if (isAtom(cond.items[0], "=") && val < 64) eqVals.add(val);
+            else if (isAtom(cond.items[0], "bvuge") && val >= 1 && val <= 64) geVals.push(val);
+          }
+          for (let wi = 0; wi < geVals.length; wi++) {
+            const w = geVals[wi] as number;
+            let all = true;
+            for (let k = 0; k < w; k++) {
+              if (!eqVals.has(k)) { all = false; break; }
+            }
+            if (all) { negOk = true; break; }
+          }
+        }
         if (negOk) {
           if (isAtom(fExpr, "false") || isConjunctProved(notF)) return true;
           const fCanon = canonOrig(fExpr);
@@ -3296,6 +3335,57 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
             const skMap = new Map<string, string>([[sg.skName, sg.skSort]]);
             if (checkExPosGoal(sg.expr, sg.canonExpr, skMap)) return true;
+          }
+          // Exhaustive non-zero bitmask split (`(g3)`) on `(=> F (exists ...))`:
+          // `(=> (= M #x0..0) (=> F body_0))` + `(=> (= ((_ extract k k) M) #b1) (=> F body_k))` for all `0 <= k < W`.
+          const byMaskEx = new Map<string, { zeroWidth: number | null; bits: Set<number> }>();
+          const getMaskEx = (mk: string): { zeroWidth: number | null; bits: Set<number> } => {
+            let e = byMaskEx.get(mk);
+            if (e === undefined) { e = { zeroWidth: null, bits: new Set<number>() }; byMaskEx.set(mk, e); }
+            return e;
+          };
+          for (let i = 0; i < provedPlainGoals.length; i++) {
+            const pg = provedPlainGoals[i] as { expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> };
+            if (!isList(pg.expr) || pg.expr.items.length !== 3 || !isAtom(pg.expr.items[0], "=>")) continue;
+            const cond = pg.expr.items[1] as SExpr;
+            const body = pg.expr.items[2] as SExpr;
+            if (!isList(cond) || cond.items.length !== 3 || !isAtom(cond.items[0], "=")) continue;
+            if (!checkExPosGoal(body, body, pg.witnessSorts)) continue;
+            const lhs = cond.items[1] as SExpr;
+            const rhs = cond.items[2] as SExpr;
+            if (rhs.kind === "atom" && /^#x0+$/.test(rhs.text)) {
+              const w = (rhs.text.length - 2) * 4;
+              if (w === 16 || w === 32 || w === 64) {
+                const sortEnvW = new Map<string, SortSig>(origSortEnv);
+                for (const [wn, ws] of pg.witnessSorts.entries()) sortEnvW.set(wn, { paramSorts: [], retSort: ws });
+                if (inferSmtSort(lhs, sortEnvW, emptyLocals) === "(_ BitVec " + String(w) + ")") {
+                  getMaskEx(sexprKey(lhs)).zeroWidth = w;
+                }
+              }
+            } else if (rhs.kind === "atom" && rhs.text === "#b1" && isList(lhs) && lhs.items.length === 2) {
+              const op = lhs.items[0] as SExpr;
+              const mExpr = lhs.items[1] as SExpr;
+              if (
+                isList(op) && op.items.length === 4 &&
+                isAtom(op.items[0], "_") && isAtom(op.items[1], "extract") &&
+                (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom"
+              ) {
+                const hiStr = (op.items[2] as { kind: "atom"; text: string }).text;
+                const loStr = (op.items[3] as { kind: "atom"; text: string }).text;
+                if (hiStr === loStr && /^\d+$/.test(hiStr)) {
+                  const bit = Number(hiStr);
+                  if (bit >= 0 && bit < 64) getMaskEx(sexprKey(mExpr)).bits.add(bit);
+                }
+              }
+            }
+          }
+          for (const ent of byMaskEx.values()) {
+            if (ent.zeroWidth === null) continue;
+            let allBits = true;
+            for (let k = 0; k < ent.zeroWidth; k++) {
+              if (!ent.bits.has(k)) { allBits = false; break; }
+            }
+            if (allBits) return true;
           }
         }
       }
@@ -3343,6 +3433,243 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           sortEnvW.set(wn, { paramSorts: [], retSort: ws });
         }
         if (matchesExistsWeakening(req, pg.expr, allowedW, sortEnvW)) return true;
+      }
+    }
+
+    // (g1) Exhaustive BV range case split on a plain goal `req`:
+    // If parts prove `(=> (= X k) req)` for every `0 <= k < W` and `(=> (bvuge X W) req)`
+    // for the same bitvector term `X` and `1 <= W <= 64`, then `req` holds unconditionally.
+    {
+      const parseBvHexConst = (e: SExpr): { val: number; bits: number } | null => {
+        if (e.kind !== "atom" || !e.text.startsWith("#x")) return null;
+        const hex = e.text.slice(2);
+        if (hex.length === 0 || hex.length > 16 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+        const val = Number.parseInt(hex, 16);
+        if (!Number.isSafeInteger(val) || val < 0) return null;
+        return { val, bits: hex.length * 4 };
+      };
+      const eqByTerm = new Map<string, { bits: number; vals: Set<number> }>();
+      const geByTerm = new Map<string, { bits: number; vals: number[] }>();
+      for (let i = 0; i < provedPlainGoals.length; i++) {
+        const pg = provedPlainGoals[i] as { expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> };
+        const g = pg.expr;
+        if (!isList(g) || g.items.length !== 3 || !isAtom(g.items[0], "=>")) continue;
+        const conseq = g.items[2] as SExpr;
+        if (!sexprEquals(conseq, req)) {
+          const conseqCanon = canonOrig(conseq);
+          if (canonShared.budget.exceeded) return false;
+          if (!sexprEquals(conseqCanon, reqCanon)) continue;
+        }
+        const cond = g.items[1] as SExpr;
+        if (!isList(cond) || cond.items.length !== 3) continue;
+        if (isAtom(cond.items[0], "=")) {
+          const lhs = cond.items[1] as SExpr;
+          const rhs = cond.items[2] as SExpr;
+          const cR = parseBvHexConst(rhs);
+          if (cR !== null && cR.val < 64) {
+            const xKey = sexprKey(lhs);
+            let ent = eqByTerm.get(xKey);
+            if (ent === undefined) { ent = { bits: cR.bits, vals: new Set<number>() }; eqByTerm.set(xKey, ent); }
+            if (ent.bits === cR.bits) ent.vals.add(cR.val);
+          }
+        } else if (isAtom(cond.items[0], "bvuge")) {
+          const lhs = cond.items[1] as SExpr;
+          const rhs = cond.items[2] as SExpr;
+          const cR = parseBvHexConst(rhs);
+          if (cR !== null && cR.val >= 1 && cR.val <= 64) {
+            const xKey = sexprKey(lhs);
+            let ent = geByTerm.get(xKey);
+            if (ent === undefined) { ent = { bits: cR.bits, vals: [] }; geByTerm.set(xKey, ent); }
+            if (ent.bits === cR.bits) ent.vals.push(cR.val);
+          }
+        }
+      }
+      for (const [xKey, geEnt] of geByTerm.entries()) {
+        const eqEnt = eqByTerm.get(xKey);
+        if (eqEnt === undefined || eqEnt.bits !== geEnt.bits) continue;
+        for (let wIdx = 0; wIdx < geEnt.vals.length; wIdx++) {
+          const w = geEnt.vals[wIdx] as number;
+          let allCovered = true;
+          for (let k = 0; k < w; k++) {
+            if (!eqEnt.vals.has(k)) { allCovered = false; break; }
+          }
+          if (allCovered) return true;
+        }
+      }
+    }
+
+    // (g2) Exhaustive 64-bit interval partition for Skolemized `forall ((v (_ BitVec 64))) Body`:
+    // For fixed 64-bit expressions `(A, B)` and `1 <= W <= 64`, if parts prove:
+    //   `(=> (bvult A B) Body[v:=sk])`
+    //   `(=> (= A (bvadd B k)) Body[v:=sk])` for all `0 <= k < W` (or `(= A B)` for `k = 0`)
+    //   `(=> (and (bvuge A B) (bvuge (bvsub A B) W)) Body[v:=sk])`
+    // then `Body[v:=sk]` holds for all 64-bit `sk`, discharging the `forall`.
+    if (fa !== null && fa.vars.length === 1 && fa.varSorts[0] === "(_ BitVec 64)") {
+      const parseBv64Const = (e: SExpr): number | null => {
+        if (e.kind !== "atom" || !e.text.startsWith("#x") || e.text.length !== 18) return null;
+        const val = Number.parseInt(e.text.slice(2), 16);
+        return Number.isSafeInteger(val) && val >= 0 && val <= 64 ? val : null;
+      };
+      type IntPart = { hasLt: boolean; eqs: Set<number>; ges: number[] };
+      const byPair = new Map<string, IntPart>();
+      const getPart = (aKey: string, bKey: string): IntPart => {
+        const pk = aKey + "\u0000" + bKey;
+        let ent = byPair.get(pk);
+        if (ent === undefined) { ent = { hasLt: false, eqs: new Set<number>(), ges: [] }; byPair.set(pk, ent); }
+        return ent;
+      };
+      for (let i = 0; i < provedSkolemGoals.length; i++) {
+        const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
+        if (sg.skSort !== "(_ BitVec 64)") continue;
+        const g = sg.expr;
+        if (!isList(g) || g.items.length !== 3 || !isAtom(g.items[0], "=>")) continue;
+        const conseq = g.items[2] as SExpr;
+        const skSortEnv = new Map<string, SortSig>(origSortEnv);
+        skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
+        const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
+        const instBody = substSexprVars(fa.body, skSubst, new Set<string>());
+        const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+        if (canonShared.budget.exceeded) return false;
+        const conseqCanon = canonicalizeExpr(conseq, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+        if (canonShared.budget.exceeded) return false;
+        if (!sexprEquals(instCanon, conseqCanon)) continue;
+        const cond = g.items[1] as SExpr;
+        if (!isList(cond) || cond.items.length !== 3) continue;
+        const skMap = new Map<string, SExpr>([[sg.skName, { kind: "atom", text: "__SK__" }]]);
+        if (isAtom(cond.items[0], "bvult")) {
+          const aNorm = substSexprVars(cond.items[1] as SExpr, skMap, new Set<string>());
+          const bNorm = substSexprVars(cond.items[2] as SExpr, skMap, new Set<string>());
+          getPart(sexprKey(aNorm), sexprKey(bNorm)).hasLt = true;
+        } else if (isAtom(cond.items[0], "=")) {
+          const aNorm = substSexprVars(cond.items[1] as SExpr, skMap, new Set<string>());
+          const rhs = cond.items[2] as SExpr;
+          if (isList(rhs) && rhs.items.length === 3 && isAtom(rhs.items[0], "bvadd")) {
+            const k = parseBv64Const(rhs.items[2] as SExpr);
+            if (k !== null && k < 64) {
+              const bNorm = substSexprVars(rhs.items[1] as SExpr, skMap, new Set<string>());
+              getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(k);
+            }
+          } else {
+            const bNorm = substSexprVars(rhs, skMap, new Set<string>());
+            getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(0);
+          }
+        } else if (isAtom(cond.items[0], "and")) {
+          const c1 = cond.items[1] as SExpr;
+          const c2 = cond.items[2] as SExpr;
+          const c2Sub = isList(c2) && c2.items.length === 3 ? (c2.items[1] as SExpr) : null;
+          if (
+            isList(c1) && c1.items.length === 3 && isAtom(c1.items[0], "bvuge") &&
+            isList(c2) && c2.items.length === 3 && isAtom(c2.items[0], "bvuge") &&
+            c2Sub !== null && isList(c2Sub) && c2Sub.items.length === 3 &&
+            isAtom(c2Sub.items[0], "bvsub")
+          ) {
+            const subItems = c2Sub.items;
+            const w = parseBv64Const(c2.items[2] as SExpr);
+            if (
+              w !== null && w >= 1 && w <= 64 &&
+              sexprEquals(c1.items[1] as SExpr, subItems[1] as SExpr) &&
+              sexprEquals(c1.items[2] as SExpr, subItems[2] as SExpr)
+            ) {
+              const aNorm = substSexprVars(c1.items[1] as SExpr, skMap, new Set<string>());
+              const bNorm = substSexprVars(c1.items[2] as SExpr, skMap, new Set<string>());
+              getPart(sexprKey(aNorm), sexprKey(bNorm)).ges.push(w);
+            }
+          }
+        }
+      }
+      for (const ent of byPair.values()) {
+        if (!ent.hasLt) continue;
+        for (let wIdx = 0; wIdx < ent.ges.length; wIdx++) {
+          const w = ent.ges[wIdx] as number;
+          let allCovered = true;
+          for (let k = 0; k < w; k++) {
+            if (!ent.eqs.has(k)) { allCovered = false; break; }
+          }
+          if (allCovered) return true;
+        }
+      }
+    }
+
+    // (g3) Exhaustive non-zero bitvector mask split on a plain or existentially-weakened goal `req`:
+    // If parts prove `(=> (= M #x0..0) req_0)` (where `M` has width `W` in {16, 32, 64}) AND
+    // `(=> (= ((_ extract k k) M) #b1) req_k)` for every bit `0 <= k < W`, where each `req_i`
+    // matches `req` directly or via sound `matchesExistsWeakening`, then `req` holds unconditionally
+    // because `M = 0 \/ exists k in [0, W). bit_k(M) = 1` is a bitvector tautology.
+    {
+      const byMask = new Map<string, { zeroWidth: number | null; bits: Set<number> }>();
+      const getMask = (k: string): { zeroWidth: number | null; bits: Set<number> } => {
+        let e = byMask.get(k);
+        if (e === undefined) {
+          e = { zeroWidth: null, bits: new Set<number>() };
+          byMask.set(k, e);
+        }
+        return e;
+      };
+      for (let pi = 0; pi < provedPlainGoals.length; pi++) {
+        const pg = provedPlainGoals[pi] as { expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> };
+        if (!isList(pg.expr) || pg.expr.items.length !== 3 || !isAtom(pg.expr.items[0], "=>")) continue;
+        const cond = pg.expr.items[1] as SExpr;
+        const body = pg.expr.items[2] as SExpr;
+        if (!isList(cond) || cond.items.length !== 3 || !isAtom(cond.items[0], "=")) continue;
+        const bodyCanon =
+          isList(pg.canonExpr) && pg.canonExpr.items.length === 3 && isAtom(pg.canonExpr.items[0], "=>")
+            ? (pg.canonExpr.items[2] as SExpr)
+            : body;
+        const allowedW = new Set<string>(origDeclNames);
+        const sortEnvW = new Map<string, SortSig>(origSortEnv);
+        for (const [wn, ws] of pg.witnessSorts.entries()) {
+          allowedW.add(wn);
+          sortEnvW.set(wn, { paramSorts: [], retSort: ws });
+        }
+        const bodyMatches =
+          sexprEquals(body, req) ||
+          sexprEquals(bodyCanon, reqCanon) ||
+          matchesExistsWeakening(req, body, allowedW, sortEnvW);
+        if (!bodyMatches) continue;
+        const lhs = cond.items[1] as SExpr;
+        const rhs = cond.items[2] as SExpr;
+        // Case 1: `(= M #x0000...0)`
+        if (rhs.kind === "atom" && /^#x0+$/.test(rhs.text)) {
+          const w = (rhs.text.length - 2) * 4;
+          if (w === 16 || w === 32 || w === 64) {
+            const mKey = sexprKey(lhs);
+            const mSort = inferSmtSort(lhs, sortEnvW, emptyLocals);
+            if (mSort === "(_ BitVec " + String(w) + ")") {
+              getMask(mKey).zeroWidth = w;
+            }
+          }
+          continue;
+        }
+        // Case 2: `(= ((_ extract k k) M) #b1)`
+        if (
+          rhs.kind === "atom" && rhs.text === "#b1" &&
+          isList(lhs) && lhs.items.length === 2
+        ) {
+          const op = lhs.items[0] as SExpr;
+          const mExpr = lhs.items[1] as SExpr;
+          if (
+            isList(op) && op.items.length === 4 &&
+            isAtom(op.items[0], "_") && isAtom(op.items[1], "extract") &&
+            (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom"
+          ) {
+            const hiStr = (op.items[2] as { kind: "atom"; text: string }).text;
+            const loStr = (op.items[3] as { kind: "atom"; text: string }).text;
+            if (hiStr === loStr && /^\d+$/.test(hiStr)) {
+              const bit = Number(hiStr);
+              if (bit >= 0 && bit < 64) {
+                getMask(sexprKey(mExpr)).bits.add(bit);
+              }
+            }
+          }
+        }
+      }
+      for (const ent of byMask.values()) {
+        if (ent.zeroWidth === null) continue;
+        let allBits = true;
+        for (let k = 0; k < ent.zeroWidth; k++) {
+          if (!ent.bits.has(k)) { allBits = false; break; }
+        }
+        if (allBits) return true;
       }
     }
 
