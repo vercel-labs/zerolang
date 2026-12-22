@@ -1420,7 +1420,10 @@ function decodeVectorLayout(
     if (st.vvvv !== 0 || st.pp !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no sources`);
     }
-    return readableInsn(offset, cur, opClass, { opName: name, opWidth: ll });
+    // `vzeroupper` keeps each low 128-bit half and zeroes bits 255:128 of all 16 ymm registers.
+    const zeroed: string[] = [];
+    for (let v = 0; v < 16; v++) zeroed.push("ymm" + String(v));
+    return readableInsn(offset, cur, opClass, { opName: name, opWidth: ll, writesRegs: zeroed });
   }
 
   if (layout === "vec3") {

@@ -4,9 +4,11 @@
  * Every decoded x86-64 instruction lifts into one of two explicit tiers:
  *   - `exact`: full bit-accurate micro-operation semantics (registers, sub-register
  *     partial writes and 32-bit zero-extension, memory loads/stores, arithmetic/bitwise/
- *     shift/multiply/sign-extend/zero-extend, flags, condition codes, stack, and control flow).
- *   - `havoc`: explicit over-approximation for unmodeled instructions (such as SSE float
- *     ops, AVX/VEX/EVEX vector ops, syscall, cpuid, bit-scan, atomic, and string ops).
+ *     shift/multiply/sign-extend/zero-extend, flags, condition codes, stack, control flow,
+ *     and scalar bit-scan plus SSE2/AVX2 integer vector lanes).
+ *   - `havoc`: explicit over-approximation for unmodeled instructions (such as SSE/AVX
+ *     float ops, AVX-512/EVEX vector ops, VEX BMI and shuffle forms outside the AVX2
+ *     integer set, syscall, cpuid, atomic, and string ops).
  *     Every read, memory access, and written destination (`havocReg`, `havocMem`, `havocFlags`)
  *     remains explicit in the IR statements so nothing is silently dropped.
  *
@@ -152,7 +154,11 @@ export type IrVecExpr =
   | { kind: "vecLoad"; addr: IrAddr; bytes: 4 | 8 | 16 | 32 }
   | { kind: "vecFromGpr"; expr: IrExpr; bits: 32 | 64 }
   | { kind: "vecBinOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; b: IrVecExpr }
-  | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number };
+  | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number }
+  /** Replicates lane 0 of `a` (`laneBits` wide) into every lane of `width`; `laneBits: 128` duplicates the low 128 bits. */
+  | { kind: "vecBroadcast"; width: IrVecWidth; laneBits: 8 | 16 | 32 | 64 | 128; a: IrVecExpr }
+  /** Takes the low (`high: false`) or high (`high: true`) 128 bits of a 256-bit vector. */
+  | { kind: "vecExtract128"; a: IrVecExpr; high: boolean };
 
 export type IrExpr =
   | { kind: "const"; width: RegisterWidth; value: U64Word }
@@ -185,6 +191,7 @@ export type IrStmt =
   | { kind: "let"; id: number; width: RegisterWidth; expr: IrExpr }
   | { kind: "writeReg"; place: IrRegPlace; value: IrExpr }
   | { kind: "writeVec"; reg: string; width: IrVecWidth; preserveUpper128: boolean; value: IrVecExpr }
+  | { kind: "vzeroUpper" }
   | { kind: "store"; addr: IrAddr; width: number; value: IrExpr }
   | { kind: "storeVec"; addr: IrAddr; bytes: 4 | 8 | 16 | 32; value: IrVecExpr }
   | { kind: "setFlags"; spec: IrFlagSpec }

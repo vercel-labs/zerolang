@@ -511,24 +511,33 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     ctEligible: true,
   });
 
-  // VEX AVX2 and BMI forms admitted under zerolang-avx2-v1
-  const avx2Havoc: FormPolicyEntry = {
+  // VEX AVX2 integer forms and the upper-lane zeroing move promoted to the exact tier
+  // under zerolang-avx2-v1 (x86-64-v3). VEX.128 destinations zero bits 255:128.
+  const avx2Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   };
   addForms(m, "vex", [
     "vpand", "vpandn", "vpor", "vpxor",
     "vpcmpeqb", "vpcmpgtb",
     "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw",
-    "vpshufb", "vpsrlw", "vpsrldq", "vpmovmskb",
+    "vpsrlw", "vpsrldq", "vpmovmskb",
     "vmovd", "vmovq", "vmovdqa", "vmovdqu",
     "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
     "vextracti128",
-    "bzhi", "bextr", "blsr", "shlx",
-  ], ["reg", "mem"], avx2Havoc);
-  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Havoc);
+  ], ["reg", "mem"], avx2Exact);
+  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Exact);
+
+  // VEX shuffle and BMI forms stay in the havoc tier.
+  const avx2Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "vex", ["vpshufb", "bzhi", "bextr", "blsr", "shlx"], ["reg", "mem"], avx2Havoc);
 
   // AVX-512 verify-only forms: VEX-encoded kmask AND EVEX forms both require x86-64-v4
   const avx512VerifyOnly: FormPolicyEntry = {

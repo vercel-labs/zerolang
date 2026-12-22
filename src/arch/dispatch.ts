@@ -224,9 +224,10 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "shufps", "sqrtps", "sqrtss", "subps", "subss", "ucomiss", "unpckhps", "unpcklps",
   "xorps",
   // AVX2 and AVX-512 forms.
-  "vextracti128", "vmovd", "vmovdqu", "vmovdqu8", "vmovdqu64", "vpaddb", "vpaddq",
-  "vpand", "vpbroadcastb", "vpbroadcasti128", "vpcmpeqb", "vpcmpgtb", "vpcmpneqb",
-  "vpmovmskb", "vpor", "vpsadbw", "vpshufb", "vpsrldq", "vpsrlw", "vpsubb",
+  "vbroadcasti128", "vextracti128", "vmovd", "vmovdqa", "vmovdqu", "vmovdqu8", "vmovdqu64", "vmovq",
+  "vpaddb", "vpaddq", "vpand", "vpandn", "vpbroadcastb", "vpbroadcastd", "vpbroadcasti128",
+  "vpbroadcastq", "vpcmpeqb", "vpcmpgtb", "vpcmpneqb", "vpmaxub", "vpminub", "vpmovmskb", "vpor",
+  "vpsadbw", "vpshufb", "vpsrldq", "vpsrlw", "vpsubb",
   "vpxor", "vzeroupper", "bzhi", "bextr",
   // Conditional forms.
   "jcc", "setcc", "cmovcc",

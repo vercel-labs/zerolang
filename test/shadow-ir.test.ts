@@ -335,7 +335,7 @@ test("shadow mode: 0 diffs across ELF64 examples and targeted x86-64/ARM64 featu
     { id: "x64/clobber-rbx", hex: "31 db c3", profile: LEAF_PROFILE },
     { id: "x64/sse2-havoc-pxor", hex: "66 0f ef c0 31 c0 c3", profile: SIMD_PROFILE },
     { id: "x64/sse2-refused-leaf", hex: "66 0f ef c0 31 c0 c3", profile: LEAF_PROFILE },
-    { id: "x64/avx2-havoc-vpxor", hex: "c5 fd ef c0 31 c0 c3", profile: AVX2_PROFILE },
+    { id: "x64/avx2-vpxor", hex: "c5 fd ef c0 31 c0 c3", profile: AVX2_PROFILE },
     { id: "x64/oob-load", hex: "8a 07 c3", profile: LEAF_PROFILE },
     { id: "arm64/mov-ret", hex: "00 00 80 d2 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },
     { id: "arm64/stp-ldp-frame", hex: "fd 7b bf a9 fd 7b c1 a8 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },
