@@ -2326,12 +2326,17 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
             releasePermit();
             return { status: "timeout", ms: 0, detail: `${solver} cancelled` };
           }
-          const afterWaitMs = Math.max(0, queuedDeadlineMs - nowFn());
-          if (afterWaitMs <= 0) {
-            releasePermit();
-            return { status: "timeout", ms: 0, detail: `${solver} timeout while queued` };
+          const hasRlimit = rlimit !== undefined && rlimit !== null;
+          let dispatchMs = remainingMs;
+          if (!hasRlimit) {
+            const afterWaitMs = Math.max(0, queuedDeadlineMs - nowFn());
+            if (afterWaitMs <= 0) {
+              releasePermit();
+              return { status: "timeout", ms: 0, detail: `${solver} timeout while queued` };
+            }
+            dispatchMs = afterWaitMs;
           }
-          const h = baseBatchStarter(solver, smt2, afterWaitMs, rlimit);
+          const h = baseBatchStarter(solver, smt2, dispatchMs, rlimit);
           innerCancel = h.cancel;
           try {
             return await h.promise;

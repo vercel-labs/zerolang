@@ -487,3 +487,64 @@ test("live CLI --jobs 1 vs --jobs 4 vs --no-persistent-z3 parity and flag valida
   const rBad99 = runZeroCli([...baseArgs, "--jobs", "99"]);
   assert.equal(rBad99.status, 2);
 });
+
+test("waveStarter exempts rlimit step-budget queries from wall-clock queue expiration while enforcing it without rlimit", async () => {
+  const mkVc = (name: string) => {
+    const smt2 = [
+      "(set-logic QF_BV)",
+      "(declare-const x (_ BitVec 64))",
+      "(assert (not (= x x)))",
+      "(check-sat)",
+    ].join("\n");
+    return {
+      name,
+      kind: "proof" as const,
+      smt2,
+      sha256: `sha256:${name}`,
+      qfParts: [smt2, smt2, smt2],
+    };
+  };
+  const runWithClock = async (rlimit: number | null) => {
+    let now = 10_000;
+    let dispatched = 0;
+    const seenRlimits: (number | null | undefined)[] = [];
+    const starter: AsyncQueryStarter = (solver, _smt2, _remMs, rl) => {
+      dispatched += 1;
+      seenRlimits.push(rl);
+      return {
+        solver,
+        promise: new Promise((resolve) => {
+          setTimeout(() => {
+            // Advance synthetic wall clock well past the 1_000 ms timeout while siblings wait for a permit.
+            now += 5_000;
+            resolve({ status: "unsat", ms: 1, detail: "unsat", steps: 7 });
+          }, 15);
+        }),
+        cancel: () => {},
+      };
+    };
+    const out = await solveVcBatchWithEvidenceAsync({
+      vcs: [mkVc("vc_a"), mkVc("vc_b")],
+      solver: "z3",
+      timeoutMs: 1_000,
+      rlimit,
+      jobs: 2,
+      disableLiaFastpath: true,
+      evidenceSink: [],
+      startQuery: starter,
+      nowMs: () => now,
+    });
+    return { out, dispatched, seenRlimits };
+  };
+
+  // With rlimit set, queued queries must NOT expire against wall-clock timeoutMs.
+  const withRlimit = await runWithClock(500_000);
+  assert.equal(withRlimit.out.verdict, "PROVED");
+  assert.equal(withRlimit.dispatched, 6);
+  for (const rl of withRlimit.seenRlimits) assert.equal(rl, 500_000);
+
+  // Without rlimit, wall-clock timeoutMs applies and queued queries expire once the clock passes the deadline.
+  const withoutRlimit = await runWithClock(null);
+  assert.equal(withoutRlimit.out.verdict, "UNKNOWN");
+  assert.ok(withoutRlimit.dispatched < 6, `expected queued parts to time out without rlimit, got ${String(withoutRlimit.dispatched)} dispatches`);
+});

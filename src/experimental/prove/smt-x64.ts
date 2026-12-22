@@ -4539,7 +4539,12 @@ function buildSingleScalarQuantQfParts(
       for (let h = 0; h < hypForalls.length; h++) sliceRoots.push((hypForalls[h] as { body: string }).body);
     }
     if (effectivePreInvQf !== null) sliceRoots.push(effectivePreInvQf);
-    const { sliced: activeDefs, usedSyms } = sliceDefsFor(sliceRoots);
+    const { sliced: slicedDefs, usedSyms } = sliceDefsFor(sliceRoots);
+    const isPureScalarNoVec =
+      simdLoadSym === null &&
+      bsfSym === null &&
+      defs.every((d) => d.indexOf("xmm") < 0 && d.indexOf("ymm") < 0 && d.indexOf("zmm") < 0 && d.indexOf("_k") < 0);
+    const activeDefs = isPureScalarNoVec && sgHasSelect && preInv === null ? defs : slicedDefs;
     const sgSelectAddrs: string[] = [];
     const sgSelectSeen = new Set<string>();
     collectSelectAddrs(activeDefs, sgSelectAddrs, sgSelectSeen, 96);
@@ -4607,7 +4612,7 @@ function buildSingleScalarQuantQfParts(
             for (let w = 0; w < witnesses.length && w < 16; w++) {
               lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, witnesses[w] as string) + ")");
             }
-            if (primaryPtr !== null) {
+            if (!usesSk && primaryPtr !== null) {
               const goalAddrs: string[] = [];
               collectSelectAddrs([sg], goalAddrs, new Set<string>(), 16);
               for (let a = 0; a < goalAddrs.length; a++) {
@@ -4619,17 +4624,19 @@ function buildSingleScalarQuantQfParts(
             }
             // Also extract exact unrolled index `J` from `(and (bvule #x0000000000000000 <J>) (bvult <J> ...))`
             // so bodies reading `p[J + off1]` / `p[J + off2]` instantiate `hypForalls` at `J` directly.
-            const unrollPfx = "(and (bvule #x0000000000000000 ";
-            const uIdx = sg.indexOf(unrollPfx);
-            if (uIdx >= 0) {
-              const jStart = uIdx + unrollPfx.length;
-              const jEnd = sg.charCodeAt(jStart) === 0x28
-                ? findMatchingParenSmt(sg, jStart) + 1
-                : sg.indexOf(")", jStart);
-              if (jEnd > jStart) {
-                const jTerm = sg.slice(jStart, jEnd).trim();
-                if (jTerm.length > 0) {
-                  lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, jTerm) + ")");
+            if (!usesSk) {
+              const unrollPfx = "(and (bvule #x0000000000000000 ";
+              const uIdx = sg.indexOf(unrollPfx);
+              if (uIdx >= 0) {
+                const jStart = uIdx + unrollPfx.length;
+                const jEnd = sg.charCodeAt(jStart) === 0x28
+                  ? findMatchingParenSmt(sg, jStart) + 1
+                  : sg.indexOf(")", jStart);
+                if (jEnd > jStart) {
+                  const jTerm = sg.slice(jStart, jEnd).trim();
+                  if (jTerm.length > 0) {
+                    lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, jTerm) + ")");
+                  }
                 }
               }
             }
@@ -4649,9 +4656,17 @@ function buildSingleScalarQuantQfParts(
           if (!hf.varName.startsWith("fa_") || !isSplit) {
             lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, sk) + ")");
             if (primaryPtr !== null) {
-              lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvadd " + primaryPtr + " " + sk + ")") + ")");
-              if (!hf.varName.startsWith("fa_")) {
-                lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvsub " + sk + " " + primaryPtr + ")") + ")");
+              const skIsOffset =
+                !hf.varName.startsWith("fa_") &&
+                sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0 &&
+                hf.body.indexOf("(bvadd " + primaryPtr + " " + hf.varName + ")") >= 0;
+              if (!skIsOffset) {
+                lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvadd " + primaryPtr + " " + sk + ")") + ")");
+                if (!hf.varName.startsWith("fa_")) {
+                  lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvsub " + sk + " " + primaryPtr + ")") + ")");
+                }
+              }
+              if (hf.varName.startsWith("sc_")) {
                 // For `sc_*` relative-offset `forall`s `(select mem (bvadd base sc_N))`, instantiate `sc_N = (p + sk) - base`.
                 const mRelBase = hf.body.match(new RegExp("\\(bvadd ([A-Za-z_][A-Za-z0-9_]*) " + hf.varName + "\\)"));
                 if (mRelBase !== null && (mRelBase[1] as string) !== primaryPtr) {
