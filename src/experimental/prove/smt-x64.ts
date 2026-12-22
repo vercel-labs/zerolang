@@ -6283,7 +6283,7 @@ export function emitX64ProofVcs(
             const raw = ex.regs.get(g);
             if (raw === undefined) { okAll = false; break; }
             const exp = expandEntryTerm(raw, ex.defs);
-            if (exp === null || exp.indexOf("bvmul") >= 0) { okAll = false; break; }
+            if (exp === null) { okAll = false; break; }
             if (agreed === null) agreed = exp;
             else if (agreed !== exp) { okAll = false; break; }
           }
@@ -6300,7 +6300,7 @@ export function emitX64ProofVcs(
               const raw = ex.vecs !== null ? ex.vecs.get(vr) : undefined;
               if (raw === undefined) { okAll = false; break; }
               const exp = expandEntryTerm(raw, ex.defs);
-              if (exp === null || exp.indexOf("bvmul") >= 0) { okAll = false; break; }
+              if (exp === null) { okAll = false; break; }
               if (agreed === null) agreed = exp;
               else if (agreed !== exp) { okAll = false; break; }
             }
