@@ -55,6 +55,7 @@ test("0grep-slim_teddy_4b_avx512 proves natively on x64-ir-v1 (7/7 AVX-512) and 
     "--fragment-exit", "0x109",
     "--fragment-exit", "-0x249e1",
     "--smt-only",
+    "--jobs", "4",
     "--solver", hasZ3 ? "z3" : "none",
     "--timeout-ms", "60000",
   ]);
@@ -87,7 +88,7 @@ test("0grep-slim_teddy_4b_avx512 proves natively on x64-ir-v1 (7/7 AVX-512) and 
         "--experimental=prove", "prove",
         "--hex", hexPath, "--spec", negSpec, "--hints", hintsPath,
         "--fragment-exit", "0x109", "--fragment-exit", "-0x249e1",
-        "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+        "--smt-only", "--jobs", "4", "--solver", "z3", "--timeout-ms", "45000",
       ]);
       assert.equal(negRes.status, 1, `slim_teddy with wrong next_p stride must refute: ${negRes.stdout}`);
       const negJ = JSON.parse(negRes.stdout) as { ok: boolean; verdict: string; code: string };

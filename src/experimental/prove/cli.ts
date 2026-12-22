@@ -118,6 +118,39 @@ function flagValue(flags: readonly Flag[], name: string): string | null {
   return null;
 }
 
+function flagValues(flags: readonly Flag[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i] as Flag;
+    if (f.name === name && f.value !== null) out.push(f.value);
+  }
+  return out;
+}
+
+function parseSignedOffsetStr(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  let neg = false;
+  let body = s;
+  if (body.startsWith("-")) {
+    neg = true;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+  let val: number;
+  if (body.startsWith("0x") || body.startsWith("0X")) {
+    const hex = body.slice(2);
+    if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    val = parseInt(hex, 16);
+  } else {
+    if (!/^\d+$/.test(body)) return null;
+    val = Number(body);
+  }
+  if (!Number.isSafeInteger(val)) return null;
+  return neg ? -val : val;
+}
+
 function usageError(message: string): ExperimentalResult {
   return {
     status: EXIT_USAGE,
@@ -822,11 +855,20 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const smtOnlyGate = flags.some((f) => f.name === "smt-only");
-  if (smtOnlyGate && targetRaw !== "linux-x86_64") {
-    return donePrep(usageError("--smt-only is only supported for --target linux-x86_64"));
+  const fragmentExitRaws = flagValues(flags, "fragment-exit");
+  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64") {
+    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64"));
   }
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
     return donePrep(usageError("--smt-only may not be combined with --contract or --profile"));
+  }
+  const fragmentExits: number[] = [];
+  for (let i = 0; i < fragmentExitRaws.length; i++) {
+    const off = parseSignedOffsetStr(fragmentExitRaws[i] as string);
+    if (off === null) {
+      return donePrep(usageError(`invalid --fragment-exit offset '${fragmentExitRaws[i] as string}'`));
+    }
+    fragmentExits.push(off);
   }
 
   const modeRaw = flagValue(flags, "mode") ?? "full";
@@ -1291,7 +1333,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
       : target === "linux-aarch64"
         ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
-        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);
+        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -1411,7 +1453,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     specSha256,
     hintsSha256,
     contractSha256,
-    fragmentExits: [],
+    fragmentExits,
     callees: [],
     vcSetSha256: emitted.vcSetSha256,
     lowering,

@@ -39,11 +39,17 @@ export type HintInvariant = {
   ranking: SpecExpr | null;
 };
 
+export type RetExprBinding = {
+  result: string;
+  expr: SpecExpr;
+};
+
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
   target: ProofTarget;
   regBindings: RegBinding[];
   retBindings: RetBinding[];
+  retExprs?: RetExprBinding[];
   invariants: HintInvariant[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
@@ -61,7 +67,7 @@ export type HintsParseResult =
   | { ok: false; code: string; message: string };
 
 const ALLOWED_ROOT_KEYS: readonly string[] = [
-  "schema", "target", "reg_bindings", "ret_bindings", "invariants", "auto_frame", "forall_stride",
+  "schema", "target", "reg_bindings", "ret_bindings", "ret_exprs", "invariants", "auto_frame", "forall_stride",
 ];
 
 const ALLOWED_INV_KEYS: readonly string[] = [
@@ -80,6 +86,60 @@ const VALID_X64_REGS: readonly string[] = [
 ];
 
 const VALID_X64_FLAGS: readonly string[] = ["cf", "zf", "sf", "of"];
+
+export type ExtendedParamLoc =
+  | { kind: "vec_lane0"; vecIdx: number; minBits: 128 | 256 | 512; key: string }
+  | { kind: "vec_splat8"; vecIdx: number; minBits: 128 | 256 | 512; key: string }
+  | { kind: "vec_lut16"; vecIdx: number; minBits: 512; key: string }
+  | { kind: "stack_u8"; disp: number; key: string };
+
+function parseVecRegInfo(raw: string): { idx: number; minBits: 128 | 256 | 512 } | null {
+  let minBits: 128 | 256 | 512;
+  let maxIdx: number;
+  if (raw.startsWith("xmm")) {
+    minBits = 128;
+    maxIdx = 31;
+  } else if (raw.startsWith("ymm")) {
+    minBits = 256;
+    maxIdx = 31;
+  } else if (raw.startsWith("zmm")) {
+    minBits = 512;
+    maxIdx = 31;
+  } else {
+    return null;
+  }
+  const numStr = raw.slice(3);
+  if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+  const idx = Number(numStr);
+  if (!Number.isInteger(idx) || idx < 0 || idx > maxIdx) return null;
+  return { idx, minBits };
+}
+
+export function parseExtendedParamLoc(raw: string): ExtendedParamLoc | null {
+  if (raw.startsWith("stack:+")) {
+    const numStr = raw.slice(7);
+    if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+    const disp = Number(numStr);
+    if (!Number.isInteger(disp) || disp < 0 || disp > 4096) return null;
+    return { kind: "stack_u8", disp, key: "stack:" + String(disp) };
+  }
+  const colon = raw.indexOf(":");
+  if (colon <= 0) return null;
+  const regPart = raw.slice(0, colon);
+  const mode = raw.slice(colon + 1);
+  const vInfo = parseVecRegInfo(regPart);
+  if (vInfo === null) return null;
+  if (mode === "lane0" && regPart.startsWith("xmm")) {
+    return { kind: "vec_lane0", vecIdx: vInfo.idx, minBits: vInfo.minBits, key: "vec:" + String(vInfo.idx) };
+  }
+  if (mode === "splat8") {
+    return { kind: "vec_splat8", vecIdx: vInfo.idx, minBits: vInfo.minBits, key: "vec:" + String(vInfo.idx) };
+  }
+  if (mode === "lut16" && regPart.startsWith("zmm")) {
+    return { kind: "vec_lut16", vecIdx: vInfo.idx, minBits: 512, key: "vec:" + String(vInfo.idx) };
+  }
+  return null;
+}
 
 export function isValidX64Reg(name: string): boolean {
   return VALID_X64_REGS.indexOf(name) >= 0;
@@ -557,7 +617,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           ? isValidWasmLocal(rval) || isValidWasmHexAddr(rval)
           : target === "linux-aarch64"
             ? isValidArm64Reg(rval)
-            : isValidX64Reg(rval));
+            : isValidX64Reg(rval) || (parsed.minus === null && parseExtendedParamLoc(rval) !== null));
       if (!validLoc || rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }
@@ -616,53 +676,95 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
         seenParamBase.set(base, pname);
       } else {
-        const base = canonicalX64RegBase(rval);
-        if (base === null) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
-        }
-        const prev = seenParamBase.get(base);
-        if (prev !== undefined) {
-          return {
-            ok: false,
-            code: "hints-duplicate-reg",
-            message: `reg_bindings maps both '${prev}' and '${pname}' to architectural register '${base}'`,
-          };
-        }
-        for (let j = 0; j < spec.params.length; j++) {
-          const sp = spec.params[j] as RoutineSpec["params"][number];
-          if (sp.name !== pname) continue;
-          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
-          if (sp.abiReg !== undefined && parsed.minus !== null) {
+        const extLoc = parseExtendedParamLoc(rval);
+        if (extLoc !== null) {
+          const prev = seenParamBase.get(extLoc.key);
+          if (prev !== undefined) {
             return {
               ok: false,
-              code: "hints-contract-mismatch",
-              message: `reg_bindings['${pname}']: 'minus_reg' cannot be applied to a parameter the contract pins to '${sp.abiReg}'`,
+              code: "hints-duplicate-reg",
+              message: `reg_bindings maps both '${prev}' and '${pname}' to location '${extLoc.key}'`,
             };
           }
-          if (sp.abiReg !== undefined) {
-            const cBase = canonicalX64RegBase(sp.abiReg);
-            const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
-            if (expectedReg !== null && rval !== expectedReg) {
+          for (let j = 0; j < spec.params.length; j++) {
+            const sp = spec.params[j] as RoutineSpec["params"][number];
+            if (sp.name !== pname) continue;
+            if (sp.abiReg !== undefined) {
               return {
                 ok: false,
                 code: "hints-contract-mismatch",
-                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
               };
             }
+            if (extLoc.kind === "vec_lut16") {
+              if (sp.kind !== "ptr" || sp.fixedSpan !== 16) {
+                return {
+                  ok: false,
+                  code: "hints-reg-sort-mismatch",
+                  message: `reg_bindings['${pname}']: '${rval}' requires a pointer parameter with fixed_span 16`,
+                };
+              }
+            } else {
+              if (sp.kind !== "int" || sp.sort !== "u8") {
+                return {
+                  ok: false,
+                  code: "hints-reg-sort-mismatch",
+                  message: `reg_bindings['${pname}']: '${rval}' requires a u8 integer parameter`,
+                };
+              }
+            }
+            break;
           }
-          const sortCheck = validateX64LocForSort(rval, pSort, false);
-          if (!sortCheck.ok) {
+          seenParamBase.set(extLoc.key, pname);
+        } else {
+          const base = canonicalX64RegBase(rval);
+          if (base === null) {
+            return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+          }
+          const prev = seenParamBase.get(base);
+          if (prev !== undefined) {
             return {
               ok: false,
-              code: "hints-reg-sort-mismatch",
-              message: `reg_bindings['${pname}']: ${sortCheck.message}`,
+              code: "hints-duplicate-reg",
+              message: `reg_bindings maps both '${prev}' and '${pname}' to architectural register '${base}'`,
             };
           }
-          break;
-        }
-        seenParamBase.set(base, pname);
-        if (parsed.minus !== null) {
-          deltaEdges.set(base, canonicalX64RegBase(parsed.minus) as string);
+          for (let j = 0; j < spec.params.length; j++) {
+            const sp = spec.params[j] as RoutineSpec["params"][number];
+            if (sp.name !== pname) continue;
+            const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+            if (sp.abiReg !== undefined && parsed.minus !== null) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `reg_bindings['${pname}']: 'minus_reg' cannot be applied to a parameter the contract pins to '${sp.abiReg}'`,
+              };
+            }
+            if (sp.abiReg !== undefined) {
+              const cBase = canonicalX64RegBase(sp.abiReg);
+              const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
+              if (expectedReg !== null && rval !== expectedReg) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+                };
+              }
+            }
+            const sortCheck = validateX64LocForSort(rval, pSort, false);
+            if (!sortCheck.ok) {
+              return {
+                ok: false,
+                code: "hints-reg-sort-mismatch",
+                message: `reg_bindings['${pname}']: ${sortCheck.message}`,
+              };
+            }
+            break;
+          }
+          seenParamBase.set(base, pname);
+          if (parsed.minus !== null) {
+            deltaEdges.set(base, canonicalX64RegBase(parsed.minus) as string);
+          }
         }
       }
       regBindings.push(parsed.minus === null ? { param: pname, reg: rval } : { param: pname, reg: rval, minusReg: parsed.minus });
@@ -812,12 +914,49 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     }
   }
 
+  const retExprs: RetExprBinding[] = [];
+  const rawRetExprs = objGet(root, "ret_exprs");
+  if (rawRetExprs !== null) {
+    if (target !== "linux-x86_64") {
+      return { ok: false, code: "hints-invalid", message: "ret_exprs is only supported for linux-x86_64" };
+    }
+    if (spec.contractId !== null) {
+      return { ok: false, code: "hints-contract-mismatch", message: "ret_exprs is forbidden on contract-backed routines" };
+    }
+    const reObj = asObj(rawRetExprs);
+    if (reObj === null) {
+      return { ok: false, code: "hints-invalid", message: "ret_exprs must be an object" };
+    }
+    for (let i = 0; i < reObj.keys.length; i++) {
+      const rname = reObj.keys[i] as string;
+      if (!hasReturn(spec, rname)) {
+        return { ok: false, code: "hints-unknown-result", message: `ret_exprs names undeclared result '${rname}'` };
+      }
+      if (retBindings.some((rb) => rb.result === rname)) {
+        return { ok: false, code: "hints-duplicate-reg", message: `result '${rname}' cannot appear in both ret_bindings and ret_exprs` };
+      }
+      let expectedSort: SpecSort | null = null;
+      for (let j = 0; j < spec.returns.length; j++) {
+        const sr = spec.returns[j] as RoutineSpec["returns"][number];
+        if (sr.name !== rname) continue;
+        if (sr.abiReg !== undefined) {
+          return { ok: false, code: "hints-contract-mismatch", message: `ret_exprs['${rname}'] conflicts with contract register '${sr.abiReg}'` };
+        }
+        expectedSort = sr.sort;
+        break;
+      }
+      const parsedExpr = parseExprForHints(reObj.values[i] as JsonValue, spec, expectedSort ?? "u64");
+      if (!parsedExpr.ok) return parsedExpr;
+      retExprs.push({ result: rname, expr: parsedExpr.expr });
+    }
+  }
+
   let forallStride: number | null = null;
   const rawStride = objGet(root, "forall_stride");
   if (rawStride !== null) {
     const n = rawStride.kind === "num" ? rawStride.value : null;
-    if (n === null || !Number.isInteger(n) || n < 1 || n > 64) {
-      return { ok: false, code: "hints-invalid", message: "forall_stride must be an integer in [1, 64]" };
+    if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
+      return { ok: false, code: "hints-invalid", message: "forall_stride must be an integer in [1, 256]" };
     }
     if (target !== "linux-x86_64") {
       return { ok: false, code: "hints-invalid", message: "forall_stride is only supported for linux-x86_64" };
@@ -890,8 +1029,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       const rawUnroll = objGet(item, "unroll");
       if (rawUnroll !== null) {
         const n = rawUnroll.kind === "num" ? rawUnroll.value : null;
-        if (n === null || !Number.isInteger(n) || n < 1 || n > 64) {
-          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll must be an integer in [1, 64]` };
+        if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
+          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll must be an integer in [1, 256]` };
         }
         if (target !== "linux-x86_64") {
           return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll is only supported for linux-x86_64` };
@@ -918,6 +1057,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       target,
       regBindings,
       retBindings,
+      ...(retExprs.length > 0 ? { retExprs } : {}),
       invariants,
       autoFrame,
       ...(forallStride === null ? {} : { forallStride }),

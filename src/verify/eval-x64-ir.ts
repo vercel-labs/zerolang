@@ -2054,6 +2054,37 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
       case "ret":
         next.halted = true;
         break;
+      case "repneScasb": {
+        const rdiIdx = gprIndex("rdi");
+        const rcxIdx = gprIndex("rcx");
+        const raxIdx = gprIndex("rax");
+        const al = (next.regs[raxIdx] as U64Word).lo & 0xff;
+        let curRdi = next.regs[rdiIdx] as U64Word;
+        let curRcx = next.regs[rcxIdx] as U64Word;
+        let iters = 0;
+        while ((curRcx.lo !== 0 || curRcx.hi !== 0) && iters < 65536) {
+          const byteWord = loadMemWord(next, curRdi, 1);
+          if (byteWord === null) {
+            return { ok: false, code: "ir-eval-fault", message: `out-of-bounds read in repne scasb at offset ${String(lifted.offset)}` };
+          }
+          const b = byteWord.lo & 0xff;
+          const diff = (al - b) & 0xff;
+          next.flags.zf = diff === 0;
+          next.flags.cf = al < b;
+          next.flags.sf = (diff & 0x80) !== 0;
+          next.flags.of = (((al ^ b) & (al ^ diff)) & 0x80) !== 0;
+          curRdi = addU64(curRdi, u64FromLoHi(1, 0));
+          curRcx = subU64(curRcx, u64FromLoHi(1, 0));
+          iters += 1;
+          if (diff === 0) break;
+        }
+        if ((curRcx.lo !== 0 || curRcx.hi !== 0) && !next.flags.zf) {
+          return { ok: false, code: "ir-eval-fault", message: `repne scasb exceeded 65536 concrete iterations at offset ${String(lifted.offset)}` };
+        }
+        next.regs[rdiIdx] = curRdi;
+        next.regs[rcxIdx] = curRcx;
+        break;
+      }
       case "nop":
         break;
       case "touch":

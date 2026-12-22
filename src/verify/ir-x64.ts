@@ -275,6 +275,7 @@ export type IrStmt =
   | { kind: "jcc"; cc: string; target: number; fallthrough: number }
   | { kind: "call"; target: number; returnOffset: number }
   | { kind: "ret" }
+  | { kind: "repneScasb" }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
   | { kind: "havocReg"; place: IrRegPlace; reason: string }

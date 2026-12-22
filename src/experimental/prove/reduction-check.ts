@@ -2081,9 +2081,9 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       }
       if ((directOrig || allowExpandedDirectGoal) && expandedOrig) {
         provedCanonGoalKeys.add(gcKey);
-        provedPlainGoals.push({ expr: gExpr, canonExpr: gCanonExpr, witnessSorts });
+        provedPlainGoals.push({ expr: gExpanded, canonExpr: gCanonExpr, witnessSorts });
       } else if (witnessSorts.size > 0 && expandedWithWits) {
-        provedPlainGoals.push({ expr: gExpr, canonExpr: gCanonExpr, witnessSorts });
+        provedPlainGoals.push({ expr: gExpanded, canonExpr: gCanonExpr, witnessSorts });
       }
       const cjs: SExpr[] = [];
       flattenAndConjuncts(gExpr, cjs);
@@ -2102,10 +2102,10 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           recordLemmaAndLeibniz(ej, cj);
           if (directOrig || allowExpandedDirectGoal) {
             provedCanonGoalKeys.add(sexprKey(cj));
-            provedPlainGoals.push({ expr: cjs[i] ?? cj, canonExpr: cj, witnessSorts });
+            provedPlainGoals.push({ expr: ej, canonExpr: cj, witnessSorts });
           }
         } else if (witnessSorts.size > 0 && allSymbolsInScope(ej, allowedWithWits)) {
-          provedPlainGoals.push({ expr: cjs[i] ?? cj, canonExpr: cj, witnessSorts });
+          provedPlainGoals.push({ expr: ej, canonExpr: cj, witnessSorts });
         }
       }
     } else if (skolems.length >= 1) {
@@ -2117,7 +2117,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           provedSkolemGoals.push({
             skName: sk.name,
             skSort: sk.sort,
-            expr: gExpr,
+            expr: gExpanded,
             canonExpr: gCanonExpr,
             usedFreshDefs: false,
           });
@@ -3355,11 +3355,9 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             const rhs = cond.items[2] as SExpr;
             if (rhs.kind === "atom" && /^#x0+$/.test(rhs.text)) {
               const w = (rhs.text.length - 2) * 4;
-              if (w === 16 || w === 32 || w === 64) {
-                const sortEnvW = new Map<string, SortSig>(origSortEnv);
-                for (const [wn, ws] of pg.witnessSorts.entries()) sortEnvW.set(wn, { paramSorts: [], retSort: ws });
-                if (inferSmtSort(lhs, sortEnvW, emptyLocals) === "(_ BitVec " + String(w) + ")") {
-                  getMaskEx(sexprKey(lhs)).zeroWidth = w;
+              if ((w === 16 || w === 32 || w === 64) && allSymbolsInScope(lhs, origDeclNames)) {
+                if (inferSmtSort(lhs, origSortEnv, emptyLocals) === "(_ BitVec " + String(w) + ")") {
+                  getMaskEx(sexprKey(lhs) + "\u0000" + String(w)).zeroWidth = w;
                 }
               }
             } else if (rhs.kind === "atom" && rhs.text === "#b1" && isList(lhs) && lhs.items.length === 2) {
@@ -3368,13 +3366,16 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               if (
                 isList(op) && op.items.length === 4 &&
                 isAtom(op.items[0], "_") && isAtom(op.items[1], "extract") &&
-                (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom"
+                (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom" &&
+                allSymbolsInScope(mExpr, origDeclNames)
               ) {
                 const hiStr = (op.items[2] as { kind: "atom"; text: string }).text;
                 const loStr = (op.items[3] as { kind: "atom"; text: string }).text;
-                if (hiStr === loStr && /^\d+$/.test(hiStr)) {
+                const mSort = inferSmtSort(mExpr, origSortEnv, emptyLocals);
+                const mW = mSort === "(_ BitVec 16)" ? 16 : mSort === "(_ BitVec 32)" ? 32 : mSort === "(_ BitVec 64)" ? 64 : null;
+                if (mW !== null && hiStr === loStr && /^\d+$/.test(hiStr)) {
                   const bit = Number(hiStr);
-                  if (bit >= 0 && bit < 64) getMaskEx(sexprKey(mExpr)).bits.add(bit);
+                  if (bit >= 0 && bit < mW) getMaskEx(sexprKey(mExpr) + "\u0000" + String(mW)).bits.add(bit);
                 }
               }
             }
@@ -3466,7 +3467,13 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           const lhs = cond.items[1] as SExpr;
           const rhs = cond.items[2] as SExpr;
           const cR = parseBvHexConst(rhs);
-          if (cR !== null && cR.val < 64) {
+          if (
+            cR !== null &&
+            cR.val < 64 &&
+            allSymbolsInScope(lhs, origDeclNames) &&
+            allSymbolsInScope(conseq, origDeclNames) &&
+            inferSmtSort(lhs, origSortEnv, emptyLocals) === "(_ BitVec " + String(cR.bits) + ")"
+          ) {
             const xKey = sexprKey(lhs);
             let ent = eqByTerm.get(xKey);
             if (ent === undefined) { ent = { bits: cR.bits, vals: new Set<number>() }; eqByTerm.set(xKey, ent); }
@@ -3476,7 +3483,14 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           const lhs = cond.items[1] as SExpr;
           const rhs = cond.items[2] as SExpr;
           const cR = parseBvHexConst(rhs);
-          if (cR !== null && cR.val >= 1 && cR.val <= 64) {
+          if (
+            cR !== null &&
+            cR.val >= 1 &&
+            cR.val <= 64 &&
+            allSymbolsInScope(lhs, origDeclNames) &&
+            allSymbolsInScope(conseq, origDeclNames) &&
+            inferSmtSort(lhs, origSortEnv, emptyLocals) === "(_ BitVec " + String(cR.bits) + ")"
+          ) {
             const xKey = sexprKey(lhs);
             let ent = geByTerm.get(xKey);
             if (ent === undefined) { ent = { bits: cR.bits, vals: [] }; geByTerm.set(xKey, ent); }
@@ -3535,21 +3549,30 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         if (!sexprEquals(instCanon, conseqCanon)) continue;
         const cond = g.items[1] as SExpr;
         if (!isList(cond) || cond.items.length !== 3) continue;
+        const origAndSk = new Set<string>(origDeclNames);
+        origAndSk.add(sg.skName);
+        if (!allSymbolsInScope(cond, origAndSk) || !allSymbolsInScope(conseq, origAndSk)) continue;
         const skMap = new Map<string, SExpr>([[sg.skName, { kind: "atom", text: "__SK__" }]]);
         if (isAtom(cond.items[0], "bvult")) {
-          const aNorm = substSexprVars(cond.items[1] as SExpr, skMap, new Set<string>());
-          const bNorm = substSexprVars(cond.items[2] as SExpr, skMap, new Set<string>());
+          const aExpr = cond.items[1] as SExpr;
+          const bExpr = cond.items[2] as SExpr;
+          if (inferSmtSort(aExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)" || inferSmtSort(bExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)") continue;
+          const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
+          const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
           getPart(sexprKey(aNorm), sexprKey(bNorm)).hasLt = true;
         } else if (isAtom(cond.items[0], "=")) {
-          const aNorm = substSexprVars(cond.items[1] as SExpr, skMap, new Set<string>());
+          const aExpr = cond.items[1] as SExpr;
+          if (inferSmtSort(aExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)") continue;
+          const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
           const rhs = cond.items[2] as SExpr;
           if (isList(rhs) && rhs.items.length === 3 && isAtom(rhs.items[0], "bvadd")) {
             const k = parseBv64Const(rhs.items[2] as SExpr);
-            if (k !== null && k < 64) {
-              const bNorm = substSexprVars(rhs.items[1] as SExpr, skMap, new Set<string>());
+            const bExpr = rhs.items[1] as SExpr;
+            if (k !== null && k < 64 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
+              const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
               getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(k);
             }
-          } else {
+          } else if (inferSmtSort(rhs, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
             const bNorm = substSexprVars(rhs, skMap, new Set<string>());
             getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(0);
           }
@@ -3565,13 +3588,17 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           ) {
             const subItems = c2Sub.items;
             const w = parseBv64Const(c2.items[2] as SExpr);
+            const aExpr = c1.items[1] as SExpr;
+            const bExpr = c1.items[2] as SExpr;
             if (
               w !== null && w >= 1 && w <= 64 &&
-              sexprEquals(c1.items[1] as SExpr, subItems[1] as SExpr) &&
-              sexprEquals(c1.items[2] as SExpr, subItems[2] as SExpr)
+              sexprEquals(aExpr, subItems[1] as SExpr) &&
+              sexprEquals(bExpr, subItems[2] as SExpr) &&
+              inferSmtSort(aExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)" &&
+              inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)"
             ) {
-              const aNorm = substSexprVars(c1.items[1] as SExpr, skMap, new Set<string>());
-              const bNorm = substSexprVars(c1.items[2] as SExpr, skMap, new Set<string>());
+              const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
+              const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
               getPart(sexprKey(aNorm), sexprKey(bNorm)).ges.push(w);
             }
           }
@@ -3628,19 +3655,18 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         if (!bodyMatches) continue;
         const lhs = cond.items[1] as SExpr;
         const rhs = cond.items[2] as SExpr;
-        // Case 1: `(= M #x0000...0)`
+        // Case 1: `(= M #x0000...0)` — `M` MUST use only original VC symbols (never part-local aliases or existential witnesses).
         if (rhs.kind === "atom" && /^#x0+$/.test(rhs.text)) {
           const w = (rhs.text.length - 2) * 4;
-          if (w === 16 || w === 32 || w === 64) {
-            const mKey = sexprKey(lhs);
-            const mSort = inferSmtSort(lhs, sortEnvW, emptyLocals);
+          if ((w === 16 || w === 32 || w === 64) && allSymbolsInScope(lhs, origDeclNames)) {
+            const mSort = inferSmtSort(lhs, origSortEnv, emptyLocals);
             if (mSort === "(_ BitVec " + String(w) + ")") {
-              getMask(mKey).zeroWidth = w;
+              getMask(sexprKey(lhs) + "\u0000" + String(w)).zeroWidth = w;
             }
           }
           continue;
         }
-        // Case 2: `(= ((_ extract k k) M) #b1)`
+        // Case 2: `(= ((_ extract k k) M) #b1)` — `M` MUST use only original VC symbols and match width `mW`.
         if (
           rhs.kind === "atom" && rhs.text === "#b1" &&
           isList(lhs) && lhs.items.length === 2
@@ -3650,14 +3676,17 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (
             isList(op) && op.items.length === 4 &&
             isAtom(op.items[0], "_") && isAtom(op.items[1], "extract") &&
-            (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom"
+            (op.items[2] as SExpr).kind === "atom" && (op.items[3] as SExpr).kind === "atom" &&
+            allSymbolsInScope(mExpr, origDeclNames)
           ) {
             const hiStr = (op.items[2] as { kind: "atom"; text: string }).text;
             const loStr = (op.items[3] as { kind: "atom"; text: string }).text;
-            if (hiStr === loStr && /^\d+$/.test(hiStr)) {
+            const mSort = inferSmtSort(mExpr, origSortEnv, emptyLocals);
+            const mW = mSort === "(_ BitVec 16)" ? 16 : mSort === "(_ BitVec 32)" ? 32 : mSort === "(_ BitVec 64)" ? 64 : null;
+            if (mW !== null && hiStr === loStr && /^\d+$/.test(hiStr)) {
               const bit = Number(hiStr);
-              if (bit >= 0 && bit < 64) {
-                getMask(sexprKey(mExpr)).bits.add(bit);
+              if (bit >= 0 && bit < mW) {
+                getMask(sexprKey(mExpr) + "\u0000" + String(mW)).bits.add(bit);
               }
             }
           }

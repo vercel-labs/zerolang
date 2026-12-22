@@ -30,7 +30,17 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, parseExtendedParamLoc, subRegForSort, validateX64LocForSort, type ExtendedParamLoc, type HintInvariant, type ProofHints } from "./hints.ts";
+import {
+  MAX_CUTPOINTS,
+  canonicalX64RegBase,
+  findDeltaRegCycle,
+  parseExtendedParamLoc,
+  subRegForSort,
+  validateX64LocForSort,
+  type ExtendedParamLoc,
+  type HintInvariant,
+  type ProofHints,
+} from "./hints.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -1081,7 +1091,13 @@ function lowerVecExpr(
       const src = bindBv(s, 128, aRaw);
       const width = expr.width;
       if (expr.laneBits === 128) {
-        return bindBv(s, width, width === 256 ? "(concat " + src + " " + src + ")" : src);
+        const expr128 =
+          width === 512
+            ? "(concat (concat " + src + " " + src + ") (concat " + src + " " + src + "))"
+            : width === 256
+              ? "(concat " + src + " " + src + ")"
+              : src;
+        return bindBv(s, width, expr128);
       }
       const laneBits = expr.laneBits;
       const lane = "((_ extract " + String(laneBits - 1) + " 0) " + src + ")";
@@ -2366,6 +2382,7 @@ type LowerCtx = {
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
+  hasInvariants?: boolean;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -2871,6 +2888,52 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const lo = lowerExprChecked(expr.lo, ctx);
       const hi = lowerExprChecked(expr.hi, ctx);
       if (lo === null || hi === null) return null;
+      // On vector routines (`ctx.curState.vecs !== null`), unroll finite constant-bound
+      // quantifiers of length <= 64 (up to a 512-bit ZMM lane count) into pure QF_ABV so
+      // Z3 bit-blasts 16B/32B/64B SIMD equality/search specs directly instead of timing out
+      // in MBQI. Keep multi-LUT `exists` (e.g. 4-byte `vpshufb` Teddy LUTs) quantified so
+      // `buildVpshufbLutChainedParts` can decompose them into per-lane micro-lemmas.
+      const isMultiLutExists =
+        expr.quant === "exists" &&
+        ctx.spec.params.filter((p) => p.kind === "ptr" && p.fixedSpan === 16).length >= 2;
+      if (
+        !isMultiLutExists &&
+        !(expr.quant === "exists" && ctx.hasInvariants === true) &&
+        ctx.curState.vecs !== null &&
+        expr.lo.op === "lit" &&
+        expr.hi.op === "lit" &&
+        expr.lo.value.bit64 === 0 &&
+        expr.lo.value.hi === 0 &&
+        expr.hi.value.bit64 === 0 &&
+        expr.hi.value.hi === 0
+      ) {
+        const loN = expr.lo.value.lo >>> 0;
+        const hiN = expr.hi.value.lo >>> 0;
+        if (hiN >= loN && hiN - loN <= 64) {
+          if (hiN === loN) {
+            return { term: expr.quant === "forall" ? "true" : "false", safe: andSafe([lo.safe, hi.safe]) };
+          }
+          const prev = ctx.vars.get(expr.varName);
+          const terms: string[] = [];
+          const safes: string[] = [lo.safe, hi.safe];
+          for (let k = loN; k < hiN; k++) {
+            ctx.vars.set(expr.varName, bv64Int(k));
+            const b = lowerExprChecked(expr.body, ctx);
+            if (b === null) {
+              if (prev === undefined) ctx.vars.delete(expr.varName);
+              else ctx.vars.set(expr.varName, prev);
+              return null;
+            }
+            terms.push(b.term);
+            safes.push(b.safe);
+          }
+          if (prev === undefined) ctx.vars.delete(expr.varName);
+          else ctx.vars.set(expr.varName, prev);
+          const op = expr.quant === "forall" ? "and" : "or";
+          const combined = terms.length === 1 ? (terms[0] as string) : "(" + op + " " + terms.join(" ") + ")";
+          return { term: combined, safe: andSafe(safes) };
+        }
+      }
       const qv = "qv_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const prev = ctx.vars.get(expr.varName);
@@ -3229,6 +3292,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
   // `len = r12 - rdi` / `index = rdi - p`: a delta is a 64-bit offset, so it needs a u64
   // parameter or result, and its subtrahend must be a plain register binding.
+  const deltaEdges = new Map<string, string>();
   for (const [paramName, minusReg] of hintParamMinus) {
     const sp = findParam(spec, paramName);
     if (sp === null) {
@@ -3253,14 +3317,24 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       return { ok: false, code: "prove-binding-error", message: `no register binding for '${paramName}'` };
     }
     const regBase = canonicalX64RegBase(reg);
+    const minusCheck = validateX64LocForSort(minusReg, "u64", false);
     const minusBase = canonicalX64RegBase(minusReg);
-    if (minusBase === null || (regBase !== null && regBase === minusBase)) {
+    if (!minusCheck.ok || regBase === null || minusBase === null || regBase === minusBase) {
       return {
         ok: false,
         code: "prove-invalid-bindings",
-        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct architectural register`,
+        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct 64-bit architectural register`,
       };
     }
+    deltaEdges.set(regBase, minusBase);
+  }
+  const cycleReg = findDeltaRegCycle(deltaEdges);
+  if (cycleReg !== null) {
+    return {
+      ok: false,
+      code: "prove-invalid-bindings",
+      message: `cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+    };
   }
   for (const [resultName, minusParam] of hintRetMinus) {
     const sr = findResult(spec, resultName);
@@ -5711,6 +5785,7 @@ export function emitX64ProofVcs(
     foldFnNames,
     nextQuantId,
     termBudget,
+    hasInvariants: hints !== null && hints.invariants.length > 0,
   };
   const foldAxioms: string[] = [];
   const foldNonVacuityAxioms: string[] = [];

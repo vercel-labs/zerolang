@@ -952,6 +952,16 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           if (retViolation !== null) return { ok: false, violation: retViolation };
           break;
         }
+        case "repneScasb": {
+          const rdiI = archGprIndex(arch, "rdi");
+          const rcxI = archGprIndex(arch, "rcx");
+          if (rdiI >= 0) next.regs[rdiI] = topVal();
+          if (rcxI >= 0) next.regs[rcxI] = topVal();
+          writtenRegs.push("rdi", "rcx");
+          flagsUpdated = true;
+          newFlags = null;
+          break;
+        }
         case "nop":
           break;
       }

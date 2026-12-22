@@ -1,0 +1,2 @@
+# 0grep find_lf_sse2 (0x3c520..0x3c567, 71 B)
+50 51 b9 0a 0a 0a 0a 66 0f 6e f1 66 0f 70 f6 00 48 8d 4f 10 4c 39 e1 77 16 f3 0f 6f 3f 66 0f 74 fe 66 0f d7 c7 85 c0 75 15 48 83 c7 10 eb e1 4c 39 e7 73 10 80 3f 0a 74 0b 48 ff c7 eb f1 0f bc c0 48 01 c7 59 58 c3
