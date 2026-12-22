@@ -602,6 +602,76 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
         `${bcastHex} with k1=1 must SIGSEGV on PROT_NONE`,
       );
     }
+
+    // 1f. Real Xeon: partially masked `vbroadcasti32x4 zmm0{k1}{z}, [rdi]` suppresses faults per source dword!
+    // At `0x407000 - 4`, only dword 0 is mapped (dwords 1..3 lie in PROT_NONE):
+    //   k1=0x1111 (lanes 0,4,8,12 -> dword 0 only) succeeds; k1=0x0002 (lane 1 -> dword 1) faults with SIGSEGV.
+    // At `0x407000 - 8`, dwords 0..1 are mapped (dwords 2..3 lie in PROT_NONE):
+    //   k1=0x3333 (dwords 0,1 only) succeeds; k1=0x0004 (lane 2 -> dword 2) faults with SIGSEGV.
+    const kD0Only = Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x1111 : 0, hi: 0 }));
+    const kD1 = Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x0002 : 0, hi: 0 }));
+    const kD01Only = Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x3333 : 0, hi: 0 }));
+    const kD2 = Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x0004 : 0, hi: 0 }));
+    const pRegs4 = bRegs.map((w) => ({ lo: w.lo, hi: w.hi }));
+    pRegs4[7] = { lo: 0x407000 - 4, hi: 0 };
+    assert.equal(
+      runAvx512FaultCheckOnRealCpu("62 f2 7d c9 5a 07", { regs: pRegs4, zmm, k: kD0Only, flags: defaultFlags(), mem }).status,
+      0,
+      "vbroadcasti32x4 with k1=0x1111 at GUARD3_VA-4 must suppress faults on unused dwords 1..3",
+    );
+    assert.equal(
+      runAvx512FaultCheckOnRealCpu("62 f2 7d c9 5a 07", { regs: pRegs4, zmm, k: kD1, flags: defaultFlags(), mem }).signal,
+      "SIGSEGV",
+      "vbroadcasti32x4 with k1=0x0002 at GUARD3_VA-4 must SIGSEGV on unmapped dword 1",
+    );
+    const pRegs8 = bRegs.map((w) => ({ lo: w.lo, hi: w.hi }));
+    pRegs8[7] = { lo: 0x407000 - 8, hi: 0 };
+    assert.equal(
+      runAvx512FaultCheckOnRealCpu("62 f2 7d c9 5a 07", { regs: pRegs8, zmm, k: kD01Only, flags: defaultFlags(), mem }).status,
+      0,
+      "vbroadcasti32x4 with k1=0x3333 at GUARD3_VA-8 must suppress faults on unused dwords 2..3",
+    );
+    assert.equal(
+      runAvx512FaultCheckOnRealCpu("62 f2 7d c9 5a 07", { regs: pRegs8, zmm, k: kD2, flags: defaultFlags(), mem }).signal,
+      "SIGSEGV",
+      "vbroadcasti32x4 with k1=0x0004 at GUARD3_VA-8 must SIGSEGV on unmapped dword 2",
+    );
+  }
+
+  // 1g. Concrete `evalX64Ir` matches real Xeon per-dword fault suppression on `vbroadcasti32x4`:
+  // 4-byte mapped window `[memBase..memBase+4)`: k1=0x1111 succeeds and replicates dword 0 into lanes 0,4,8,12;
+  // k1=0x0002 faults cleanly.
+  {
+    const decBcast = decodeLeaf(hexBytes("62 f2 7d c9 5a 07"));
+    assert.equal(decBcast.ok, true);
+    if (!decBcast.ok) return;
+    const liftedBcast = liftAndCheckX64(decBcast.insns);
+    assert.equal(liftedBcast.ok, true);
+    if (!liftedBcast.ok) return;
+    const tinyMem = new Uint8Array([0x78, 0x56, 0x34, 0x12]);
+    const evalRegs = Array.from({ length: 16 }, () => ({ lo: 0, hi: 0 }));
+    evalRegs[7] = { lo: CPU_SCRATCH_BASE_LO, hi: 0 };
+    const stOk = makeConcreteFromCase(
+      { regs: evalRegs, zmm: new Uint32Array(512), k: Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x1111 : 0, hi: 0 })), flags: defaultFlags(), mem: tinyMem },
+      CPU_SCRATCH_BASE_LO,
+    );
+    stOk.mem = tinyMem;
+    const stepOk = evalX64Ir(liftedBcast.lifted[0]!, stOk);
+    assert.equal(stepOk.ok, true, "evalX64Ir: vbroadcasti32x4 k1=0x1111 on 4B window must succeed");
+    if (stepOk.ok) {
+      assert.equal(stepOk.state.zmm![0], 0x12345678);
+      assert.equal(stepOk.state.zmm![4], 0x12345678);
+      assert.equal(stepOk.state.zmm![8], 0x12345678);
+      assert.equal(stepOk.state.zmm![12], 0x12345678);
+      assert.equal(stepOk.state.zmm![1], 0);
+    }
+    const stBad = makeConcreteFromCase(
+      { regs: evalRegs, zmm: new Uint32Array(512), k: Array.from({ length: 8 }, (_, i) => ({ lo: i === 1 ? 0x0002 : 0, hi: 0 })), flags: defaultFlags(), mem: tinyMem },
+      CPU_SCRATCH_BASE_LO,
+    );
+    stBad.mem = tinyMem;
+    const stepBad = evalX64Ir(liftedBcast.lifted[0]!, stBad);
+    assert.equal(stepBad.ok, false, "evalX64Ir: vbroadcasti32x4 k1=0x0002 on 4B window must fault");
   }
 
   // 2a. --smt-only VC check for masked memory broadcast fault suppression:
@@ -621,6 +691,25 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
   const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null);
   assert.equal(vcBcastOne.ok, true);
   for (const vc of vcBcastOne.vcs) assertValidSmt2(vc.smt2, vc.name);
+
+  // 2b. --smt-only per-dword fault suppression for partially masked `vbroadcasti32x4` on a 4-byte buffer:
+  // `mov eax, 0x1111; kmovq k1, rax; vbroadcasti32x4 zmm0{k1}{z}, [rdi]; vzeroupper; xor eax, eax; ret` -> PROVES!
+  // `mov eax, 0x0002; kmovq k1, rax; vbroadcasti32x4 zmm0{k1}{z}, [rdi]; vzeroupper; xor eax, eax; ret` -> REFUTED!
+  const bcastPartialOkHex = "b8 11 11 00 00 c4 e1 fb 92 c8 62 f2 7d c9 5a 07 c5 f8 77 31 c0 c3";
+  const bcastPartialOobHex = "b8 02 00 00 00 c4 e1 fb 92 c8 62 f2 7d c9 5a 07 c5 f8 77 31 c0 c3";
+  const { spec: spec4 } = makeContractAndSpec(
+    "test/bcast_partial4",
+    [ptrParam("rdi", "buf", "read", 4)],
+    [u64Param("rax", "out")],
+    [],
+    [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  );
+  const vcBcastPartialOk = emitX64ProofVcs(hexBytes(bcastPartialOkHex), spec4, null);
+  assert.equal(vcBcastPartialOk.ok, true, vcBcastPartialOk.ok ? "" : vcBcastPartialOk.message);
+  for (const vc of vcBcastPartialOk.vcs) assertValidSmt2(vc.smt2, vc.name);
+  const vcBcastPartialOob = emitX64ProofVcs(hexBytes(bcastPartialOobHex), spec4, null);
+  assert.equal(vcBcastPartialOob.ok, true);
+  for (const vc of vcBcastPartialOob.vcs) assertValidSmt2(vc.smt2, vc.name);
 
   // 2. --smt-only VC emission + syntax check + live Z3 proof of masked tail load on a 16-byte buffer
   const tailOkHex = "b8 ff ff 00 00 c4 e1 fb 92 c8 62 f1 7f c9 6f 07 c5 f8 77 31 c0 c3";
@@ -670,6 +759,14 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
       vcBcastOne.vcs.some((vc) => vc.kind === "proof" && z3Status(vc.smt2) === "sat"),
       true,
       "masked memory broadcast with k1=1 on 0-byte buffer must be refuted by Z3",
+    );
+    for (const vc of vcBcastPartialOk.vcs) {
+      if (vc.kind === "proof") assert.equal(z3Status(vc.smt2), "unsat", `bcast partial k1=0x1111 VC ${vc.name} failed`);
+    }
+    assert.equal(
+      vcBcastPartialOob.vcs.some((vc) => vc.kind === "proof" && z3Status(vc.smt2) === "sat"),
+      true,
+      "vbroadcasti32x4 with k1=0x0002 on 4-byte buffer must be refuted by Z3",
     );
     for (const vc of vcOk.vcs) {
       if (vc.kind === "proof") assert.equal(z3Status(vc.smt2), "unsat", `VC ${vc.name} failed`);

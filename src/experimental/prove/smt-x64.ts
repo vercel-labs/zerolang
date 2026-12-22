@@ -880,7 +880,23 @@ function lowerVecExpr(
         maskExpr = s.kregs[expr.maskReg as number] as string;
         elemBytes = (expr.elemBits ?? 8) / 8;
       }
-      const broadcastMaskBits = hasMask ? expr.broadcastMaskBits : undefined;
+      let broadcastMaskBits = hasMask ? expr.broadcastMaskBits : undefined;
+      // Multi-element masked broadcast (e.g. `vbroadcasti32x4`: 4 source dwords replicated across
+      // 8 or 16 destination dwords): hardware suppresses faults per source dword `d` whenever no
+      // destination lane `j ≡ d (mod srcLanes)` is active. Fold the destination mask in `srcLanes`-bit
+      // strides so per-lane load and bounds emission match hardware exactly.
+      if (maskExpr !== undefined && elemBytes !== undefined && broadcastMaskBits !== undefined) {
+        const srcLanes = expr.bytes / elemBytes;
+        if (srcLanes > 1 && broadcastMaskBits >= srcLanes && broadcastMaskBits % srcLanes === 0) {
+          let folded = "((_ extract " + String(srcLanes - 1) + " 0) " + maskExpr + ")";
+          for (let base = srcLanes; base < broadcastMaskBits; base += srcLanes) {
+            const hi = base + srcLanes - 1;
+            folded = "(bvor " + folded + " ((_ extract " + String(hi) + " " + String(base) + ") " + maskExpr + "))";
+          }
+          maskExpr = bindBv(s, 64, "((_ zero_extend " + String(64 - srcLanes) + ") " + folded + ")");
+          broadcastMaskBits = undefined;
+        }
+      }
       s.memAccesses.push({
         addr: boundAddr,
         width: expr.bytes,

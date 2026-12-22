@@ -720,18 +720,23 @@ function loadMemVec(
     const { k } = ensureZmmAndK(state);
     const mv = k[maskReg] as U64Word;
     if (broadcastMaskBits !== undefined) {
-      let anyOn = false;
-      for (let i = 0; i < broadcastMaskBits; i++) {
-        if (maskBitOf(mv, i)) {
-          anyOn = true;
-          break;
+      const elemBytes = (elemBits ?? 8) / 8;
+      const srcLanes = bytes / elemBytes;
+      for (let lane = 0; lane < srcLanes; lane++) {
+        let laneOn = false;
+        for (let i = lane; i < broadcastMaskBits; i += srcLanes) {
+          if (maskBitOf(mv, i)) {
+            laneOn = true;
+            break;
+          }
         }
-      }
-      if (!anyOn) return out;
-      const off = memOffsetInWindow(state, addr, bytes);
-      if (off === null) return null;
-      for (let i = 0; i < bytes; i++) {
-        setVecByte(out, i, state.mem[off + i] as number);
+        if (!laneOn) continue;
+        const laneAddr = addU64(addr, u64FromLoHi(lane * elemBytes, 0));
+        const off = memOffsetInWindow(state, laneAddr, elemBytes);
+        if (off === null) return null;
+        for (let b = 0; b < elemBytes; b++) {
+          setVecByte(out, lane * elemBytes + b, state.mem[off + b] as number);
+        }
       }
       return out;
     }
