@@ -2044,17 +2044,18 @@ function guardCertifiesLocal(
   maxInputBytes: number,
   maxLoopUpperBound64: number,
   entryLocals: readonly AbsVal[] | null,
+  isTopExitGuard: boolean,
   insn: WasmInsn,
 ): { ok: true } | { ok: false; wrapFailure: Failure | null } {
   const is64 = vWidth === 64;
-  // On i64 countdown loops, require a statically bounded initial value for `v` (<= max(maxInputBytes, memBytes))
-  // so an unconstrained 2^64-step countdown fails closed.
-  const entryBounded64 = (): boolean => {
-    if (!is64) return true;
-    if (entryLocals === null) return false;
-    const ev = entryLocals[v];
-    return ev !== undefined && (ev.kind === "int" || ev.kind === "len") && ev.hi <= maxLoopUpperBound64;
-  };
+  const ev = entryLocals !== null ? entryLocals[v] : undefined;
+  // On i64 loops, ALWAYS require a statically known, bounded initial counter value on entry
+  // (`0 <= ev.lo <= ev.hi <= maxLoopUpperBound64`). Reject whenever the start is unknown (`top`).
+  if (is64) {
+    if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len") || ev.hi > maxLoopUpperBound64) {
+      return { ok: false, wrapFailure: null };
+    }
+  }
 
   if (guardCmp === null && directCondLocal === v) {
     if (is64) {
@@ -2085,7 +2086,18 @@ function guardCertifiesLocal(
   // Handle `i32.eqz(v)` / `i64.eqz(v)` negated (i.e. `v != 0`) for step -1.
   if (guardCmp.op === 0x45) {
     if (guardCmp.lhsLocal === v && guardNegated && sign === -1 && maxStep === 1) {
-      if (!entryBounded64()) return { ok: false, wrapFailure: null };
+      if (is64 && !isTopExitGuard && ev!.lo < 1) {
+        return {
+          ok: false,
+          wrapFailure: {
+            code: "loop-wrap-unsafe",
+            message: `bottom-tested i64 countdown on local ${String(v)} can start at 0 and wrap to 2^64-1`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            invariant: "bounded-loops",
+          },
+        };
+      }
       return { ok: true };
     }
     return { ok: false, wrapFailure: null };
@@ -2129,10 +2141,20 @@ function guardCertifiesLocal(
       : boundIsLen
         ? maxInputBytes + boundOffset
         : null;
-  if (boundMaxKnown === null && boundLocal >= 0 && entryLocals !== null) {
+  let boundMinKnown: number | null = boundConst !== null ? boundConst : null;
+  if (boundMinKnown === null && boundIsLen) {
+    const lv = entryLocals !== null && lenLocalIdx >= 0 ? entryLocals[lenLocalIdx] : undefined;
+    boundMinKnown = (lv !== undefined && lv.kind === "len" ? lv.lo : 0) + boundOffset;
+  }
+  if (boundLocal >= 0 && entryLocals !== null) {
     const bv = entryLocals[boundLocal];
-    if (bv !== undefined && (bv.kind === "int" || bv.kind === "len") && bv.hi <= (is64 ? SAFE_U64_MAX : U32_MAX) - boundOffset) {
-      boundMaxKnown = bv.hi + boundOffset;
+    if (bv !== undefined && (bv.kind === "int" || bv.kind === "len")) {
+      if (boundMaxKnown === null && bv.hi <= (is64 ? SAFE_U64_MAX : U32_MAX) - boundOffset) {
+        boundMaxKnown = bv.hi + boundOffset;
+      }
+      if (boundMinKnown === null) {
+        boundMinKnown = bv.lo + boundOffset;
+      }
     }
   }
   if (boundOffset > 0 && boundMaxKnown === null) {
@@ -2142,11 +2164,33 @@ function guardCertifiesLocal(
   const wrapMax = is64 ? SAFE_U64_MAX : U32_MAX;
   const signedMax = is64 ? SAFE_U64_MAX : I32_MAX;
 
+  const startAtMostLimit64 = (strict: boolean): boolean => {
+    const slack = strict ? 1 : 0;
+    if (boundMinKnown !== null && ev!.hi + slack <= boundMinKnown) return true;
+    if (boundIsLen && ev!.maxMinusLen !== null && ev!.maxMinusLen + slack <= boundOffset) return true;
+    if (!strict && boundIsLen && ev!.hi === 0 && boundOffset >= 0) return true;
+    return false;
+  };
+
   if (sign > 0) {
-    // On i64 loops, ALWAYS require a statically bounded upper limit <= max(maxInputBytes, memBytes)
-    // so an unconstrained 2^64-step loop fails closed.
-    if (is64 && (boundMaxKnown === null || boundMaxKnown > maxLoopUpperBound64)) {
-      return { ok: false, wrapFailure: null };
+    // On i64 loops, require a statically bounded upper limit <= max(maxInputBytes, memBytes)
+    // and ensure the initial counter is on the correct side of the limit without wrapping.
+    if (is64) {
+      if (boundMaxKnown === null || boundMaxKnown > maxLoopUpperBound64) {
+        return { ok: false, wrapFailure: null };
+      }
+      if (ev!.hi > boundMaxKnown || ev!.hi > wrapMax - maxStep - vOffset) {
+        return {
+          ok: false,
+          wrapFailure: {
+            code: "loop-wrap-unsafe",
+            message: `ascending i64 loop on local ${String(v)} starts at ${String(ev!.hi)} past upper limit ${String(boundMaxKnown)}`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            invariant: "bounded-loops",
+          },
+        };
+      }
     }
     if (normOp === 0x49) {
       if (!is64 && maxStep === 1 && vOffset === 0) return { ok: true };
@@ -2190,14 +2234,40 @@ function guardCertifiesLocal(
       };
     }
     if (normOp === 0x47 && maxStep === 1 && vOffset === 0 && boundMaxKnown !== null && boundMaxKnown <= (is64 ? maxLoopUpperBound64 : maxInputBytes)) {
+      if (is64 && !startAtMostLimit64(!isTopExitGuard)) {
+        return {
+          ok: false,
+          wrapFailure: {
+            code: "loop-wrap-unsafe",
+            message: `ascending i64 != loop on local ${String(v)} is not proven to start ${isTopExitGuard ? "<=" : "<"} its limit`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            invariant: "bounded-loops",
+          },
+        };
+      }
       return { ok: true };
     }
     return { ok: false, wrapFailure: null };
   }
 
   // sign < 0
-  if (!entryBounded64()) {
-    return { ok: false, wrapFailure: null };
+  if (is64 && !isTopExitGuard) {
+    // Bottom-tested countdown executes `v -= maxStep` before checking the guard:
+    // require `ev.lo >= maxStep` (and `ev.lo >= boundConst + maxStep` for `!=`) so entry never wraps to 2^64-1.
+    const minStart = boundConst !== null && normOp === 0x47 ? boundConst + maxStep : maxStep;
+    if (ev!.lo < minStart) {
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `bottom-tested i64 countdown on local ${String(v)} (start lower bound ${String(ev!.lo)}) can underflow past 0 and wrap to 2^64-1`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
   }
   if (normOp === 0x4b) {
     if (maxStep === 1) return { ok: true };
@@ -2229,8 +2299,6 @@ function guardCertifiesLocal(
   if (normOp === 0x4a || normOp === 0x4e) {
     if (boundConst !== null) {
       if (is64) {
-        // Tracked i64 `boundConst` is non-negative (`0 <= boundConst <= SAFE_U64_MAX`),
-        // so `v >s boundConst` / `v >=s boundConst` with `boundConst >= maxStep` never underflows.
         if (normOp === 0x4a && (maxStep === 1 || boundConst >= maxStep - 1)) return { ok: true };
         if (normOp === 0x4e && boundConst >= maxStep) return { ok: true };
       } else {
@@ -2410,6 +2478,11 @@ function certifyWasmLoops(
         }
       }
 
+      let firstUpdatePc = loop.endPc;
+      for (let u = 0; u < updates.length; u++) {
+        if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
+      }
+
       const hasUnconditionalUpdateBefore = (pc: number): boolean => {
         for (let u = 0; u < updates.length; u++) {
           const upd = updates[u]!;
@@ -2431,7 +2504,7 @@ function certifyWasmLoops(
           break;
         }
 
-        // First try the back edge's own guard (`br_if` or enclosing `if`).
+        // First try the back edge's own guard (`br_if` or enclosing `if`, bottom-tested after update).
         const direct = guardCertifiesLocal(
           v,
           vWidth,
@@ -2446,6 +2519,7 @@ function certifyWasmLoops(
           maxInputBytes,
           maxLoopUpperBound64,
           entrySnap,
+          false,
           be.insn,
         );
         if (direct.ok) continue;
@@ -2457,6 +2531,7 @@ function certifyWasmLoops(
 
         // For an unconditional `br` back edge, also accept a dominating top-of-loop exit guard
         // (`block $exit; loop $L; <exit-cond>; br_if $exit; ...; v += k; br $L; end; end`).
+        // An exit guard is truly top-tested ONLY when it executes before `firstUpdatePc`.
         if (be.kind === "br") {
           let exitCertified = false;
           for (let ei = 0; ei < loop.exitGuards.length; ei++) {
@@ -2476,6 +2551,7 @@ function certifyWasmLoops(
               maxInputBytes,
               maxLoopUpperBound64,
               entrySnap,
+              eg.pc < firstUpdatePc,
               be.insn,
             );
             if (egRes.ok) {
@@ -2495,10 +2571,6 @@ function certifyWasmLoops(
 
       if (allBackEdgesGuarded) {
         certified = true;
-        let firstUpdatePc = loop.endPc;
-        for (let u = 0; u < updates.length; u++) {
-          if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
-        }
         certifiedOut.set(li, { localIdx: v, width: vWidth, sign, totalStep, firstUpdatePc });
       }
     });

@@ -223,6 +223,172 @@ test("wasm64 static verifier certifies bounded i64 loops and refuses unconstrain
   const badDec = verifyWasmModuleLeaf(Array.from(unboundedDec), { profile: WASM64_LEAF_PROFILE });
   assert.equal(badDec.ok, false);
   assert.equal(badDec.code, "unbounded-loop");
+
+  // Negative 3: bottom-tested i64 countdown starting at 0 wraps to 2^64-1 (~2^64 iterations) -> refused!
+  const bottomZeroCountdown = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "bad_cd0",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]], // local 2 starts at 0
+        body: [
+          0x03, 0x40,
+            0x20, 2, ...i64Const(1n), 0x7d, 0x22, 2, // 0 - 1 -> 2^64-1!
+            ...i64Const(0n), 0x56, 0x0d, 0, // v >u 0
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  const badCd0 = verifyWasmModuleLeaf(Array.from(bottomZeroCountdown), { profile: WASM64_LEAF_PROFILE });
+  assert.equal(badCd0.ok, false);
+  assert.equal(badCd0.code, "loop-wrap-unsafe");
+
+  // Negative 4: bottom-tested i64 countdown from `len` without `len > 0` guard -> wraps when len==0 -> refused!
+  const bottomLenCountdown = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "bad_cd_len",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]],
+        body: [
+          0x20, 1, 0x21, 2,
+          0x03, 0x40,
+            0x20, 2, ...i64Const(1n), 0x7d, 0x22, 2,
+            ...i64Const(0n), 0x52, 0x0d, 0, // v != 0
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  const badCdLen = verifyWasmModuleLeaf(Array.from(bottomLenCountdown), { profile: WASM64_LEAF_PROFILE });
+  assert.equal(badCdLen.ok, false);
+  assert.equal(badCdLen.code, "loop-wrap-unsafe");
+
+  // Negative 5: ascending i64 `!=` loop starting past limit (top-tested: 10 != 5 -> ~2^64 iterations) -> refused!
+  const ascNePastTop = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "bad_ne_top",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]],
+        body: [
+          ...i64Const(10n), 0x21, 2,
+          0x02, 0x40,
+            0x03, 0x40,
+              0x20, 2, ...i64Const(5n), 0x51, 0x0d, 1, // if v == 5 break (never reached from 10!)
+              0x20, 2, ...i64Const(1n), 0x7c, 0x21, 2,
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  const badNeTop = verifyWasmModuleLeaf(Array.from(ascNePastTop), { profile: WASM64_LEAF_PROFILE });
+  assert.equal(badNeTop.ok, false);
+  assert.equal(badNeTop.code, "loop-wrap-unsafe");
+
+  // Negative 6: bottom-tested ascending i64 `!=` loop starting AT limit (5 -> 6 != 5 -> ~2^64 iterations) -> refused!
+  const ascNeAtBottom = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "bad_ne_bot",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]],
+        body: [
+          ...i64Const(5n), 0x21, 2,
+          0x03, 0x40,
+            0x20, 2, ...i64Const(1n), 0x7c, 0x22, 2,
+            ...i64Const(5n), 0x52, 0x0d, 0, // v != 5
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  const badNeBot = verifyWasmModuleLeaf(Array.from(ascNeAtBottom), { profile: WASM64_LEAF_PROFILE });
+  assert.equal(badNeBot.ok, false);
+  assert.equal(badNeBot.code, "loop-wrap-unsafe");
+
+  // Negative 7: ascending i64 loop with unknown starting counter (`param 2`) -> refused!
+  const unknownStartAsc = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "bad_unk_start",
+        params: [T_I64, T_I64, T_I64],
+        results: [T_I64],
+        body: [
+          0x03, 0x40,
+            0x20, 2, ...i64Const(1n), 0x7c, 0x22, 2,
+            ...i64Const(10n), 0x54, 0x0d, 0, // param2 (unknown!) <u 10
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  const badUnkStart = verifyWasmModuleLeaf(Array.from(unknownStartAsc), { profile: WASM64_LEAF_PROFILE });
+  assert.equal(badUnkStart.ok, false);
+  assert.equal(badUnkStart.code, "unbounded-loop");
+
+  // Positive 3: bottom-tested i64 countdown with proven `start >= 1` (`start = 5`) AND
+  //             top-tested ascending `!=` with proven `start <= limit` (`0 <= len`) both verify!
+  const safeBottomCountdown = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "ok_cd5",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]],
+        body: [
+          ...i64Const(5n), 0x21, 2,
+          0x03, 0x40,
+            0x20, 2, ...i64Const(1n), 0x7d, 0x22, 2,
+            ...i64Const(0n), 0x56, 0x0d, 0,
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(Array.from(safeBottomCountdown), { profile: WASM64_LEAF_PROFILE }).ok, true);
+
+  const safeTopNe = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    funcs: [
+      {
+        name: "ok_ne_top",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        locals: [[1, T_I64]],
+        body: [
+          0x02, 0x40,
+            0x03, 0x40,
+              0x20, 2, 0x20, 1, 0x51, 0x0d, 1, // if i == len break (i starts at 0 <= len)
+              0x20, 2, ...i64Const(1n), 0x7c, 0x21, 2,
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          0x20, 2,
+        ],
+      },
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(Array.from(safeTopNe), { profile: WASM64_LEAF_PROFILE }).ok, true);
 });
 
 test("wasm64 entry-only ABI precondition, active data bounds, 64-bit CLI sub-regions, templates, and scoped verify-wasm-leaf", () => {

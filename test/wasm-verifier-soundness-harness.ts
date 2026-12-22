@@ -1579,9 +1579,10 @@ export function generateWasm64FuzzCandidates(seed: number): WasmFuzzCandidate[] 
     });
   }
 
-  // Family 2: Bounded i64 loops (do-while, while, countdown from len, SIMD 16-byte stride, unbounded mutants)
-  for (let i = 0; i < 24; i++) {
-    const kind = i % 4;
+  // Family 2: Bounded i64 loops (do-while, while, countdown from len, SIMD 16-byte stride,
+  //           unbounded mutants, bottom-tested countdown from 0, and ascending != past limit)
+  for (let i = 0; i < 30; i++) {
+    const kind = i % 6;
     let body: number[];
     if (kind === 0) {
       // Sound: i64 do-while summing bytes across [ptr, ptr + len)
@@ -1600,7 +1601,7 @@ export function generateWasm64FuzzCandidates(seed: number): WasmFuzzCandidate[] 
         0x20, 0x03,
       ];
     } else if (kind === 1) {
-      // Sound: i64 countdown from len
+      // Sound: i64 top-tested countdown from len
       body = [
         0x20, 0x01, 0x21, 0x02, // n = len
         0x02, 0x40, // block $exit
@@ -1616,8 +1617,8 @@ export function generateWasm64FuzzCandidates(seed: number): WasmFuzzCandidate[] 
     } else if (kind === 2) {
       // Unsound mutant: infinite / missing step loop
       body = [0x03, 0x40, 0x20, 0x02, 0x20, 0x01, 0x54, 0x0d, 0x00, 0x0b, ...i64ConstBytes(0n)];
-    } else {
-      // Unsound mutant: step +2 with <u len but NO ptr+idx+1 guard -> 1-byte OOB on odd len or wrap!
+    } else if (kind === 3) {
+      // Unsound mutant: i64.load (8 bytes) inside byte-stepped loop -> OOB
       body = [
         0x20, 0x01, 0x50, 0x04, 0x40, ...i64ConstBytes(0n), 0x0f, 0x0b,
         0x03, 0x40,
@@ -1626,6 +1627,27 @@ export function generateWasm64FuzzCandidates(seed: number): WasmFuzzCandidate[] 
           0x20, 0x01, 0x54, 0x0d, 0x00,
         0x0b,
         ...i64ConstBytes(0n),
+      ];
+    } else if (kind === 4) {
+      // Unsound mutant (security finding #1): bottom-tested i64 countdown starting at 0 -> wraps to 2^64-1 (~2^64 iterations!)
+      body = [
+        0x03, 0x40,
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7d, 0x22, 0x02, // local 2 starts at 0 -> wraps to 2^64-1
+          ...i64ConstBytes(0n), 0x56, // v >u 0
+          0x0d, 0x00,
+        0x0b,
+        0x20, 0x02,
+      ];
+    } else {
+      // Unsound mutant (security finding #2): ascending i64 != loop starting past its limit (10 != 5 -> ~2^64 iterations!)
+      body = [
+        ...i64ConstBytes(10n), 0x21, 0x02,
+        0x03, 0x40,
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7c, 0x22, 0x02,
+          ...i64ConstBytes(5n), 0x52, // v != 5
+          0x0d, 0x00,
+        0x0b,
+        0x20, 0x02,
       ];
     }
     out.push({
