@@ -81,3 +81,8 @@ callee-saved registers (`x19`–`x29`), and clobber `x0`, `x8`, and `flags`:
   `sys/exit`.
 - Every `sys/*` and `sys-arm64/*` bundle is validated by `zero catalog validate` and verified by
   `zero catalog verify`.
+- A transfer from project code into a catalog span must land on the span's first byte. `verify-elf`
+  refuses an entry at any later offset, even one that starts an instruction, because the audited
+  syscall path begins at offset 0 and any other entry runs it with registers the audit did not
+  describe. A catalog span whose bytes do not match its bundle is checked as project code instead,
+  and a placement that cannot be resolved or matched reports the placement's own error.

@@ -37,6 +37,12 @@ module is checked against the WebAssembly Core and SIMD rules alone, with a <Num
 module cap and SIMD allowed. A module larger than the cap is refused as `module-too-large` before
 it is decoded.
 
+Decoding is bounded as well, so a declared length cannot make the reader reserve memory it will
+refuse: <Num>16777216</Num> bytes for a module slice, <Num>50000</Num> locals in a function,
+<Num>262144</Num> locals and <Num>1000000</Num> instructions in a module, <Num>4096</Num> nested
+control blocks, and <Num>10000</Num> element segments with <Num>1000000</Num> items. A module past
+one of these limits is refused as `wasm-decode-limit` at the offset the decoder stopped on.
+
 The report says where the first refusal landed and what the decoder saw:
 
 ```json

@@ -1,6 +1,6 @@
 ---
 title: Proving routines (experimental)
-description: Experimental SMT functional-correctness and x86-64 side-channel proofs behind --experimental=prove
+description: Experimental SMT functional-correctness and side-channel proofs for x86-64, AArch64, and wasm32 behind --experimental=prove
 summary: Opt-in workflow for checking, formatting, evaluating, and SMT-proving zerolang-spec-v1 routine specifications on linux-x86_64, linux-aarch64, and wasm32.
 related:
   - /docs/verifier
@@ -18,8 +18,8 @@ related:
 
 `--experimental=prove` adds four read-only commands for formal routine specifications
 (`zerolang-spec-v1`) and SMT-LIB2 functional-correctness proofs over authored machine code on
-`linux-x86_64`, `linux-aarch64`, and `wasm32`, plus constant-time and secret-erasure checks on
-`linux-x86_64`.
+`linux-x86_64`, `linux-aarch64`, and `wasm32`, plus constant-time and secret-erasure proofs on all
+three targets.
 
 Enable the feature by passing `--experimental=prove` before or after the subcommand, or by setting
 `ZERO_EXPERIMENTAL=prove`. Every JSON report produced by these commands includes
@@ -52,7 +52,7 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--offset <n\|0xhex>` | <Num>0</Num> | Byte start offset inside `--hex` on native targets |
 | `--length <n\|0xhex>` | end of image | Byte length of the routine slice inside `--hex` on native targets |
 | `--spec <path>` | required unless `--dir` | Path to a `zerolang-spec-v1` JSON file |
-| `--contract <path>` | none | Optional `zerolang-contract-v1` file (required for x86-64 side-channel proofs, disallowed with `--smt-only` and `wasm32`) |
+| `--contract <path>` | none | Optional `zerolang-contract-v1` file. Required for `linux-x86_64` and `linux-aarch64` side-channel proofs, and disallowed with `--smt-only` |
 | `--hints <path>` | none | Optional per-architecture `zerolang-proof-hints-v1` file |
 | `--dir <path>` | none | Auto-discover `hex`, `spec`, `contract`, and `hints` inside a bundle or project root |
 | `--arch <arch>` | derived from `--target` | Architecture directory name for `--dir` discovery (`x86_64`, `aarch64`, `wasm32`) |
@@ -60,10 +60,16 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--profile <id>` | `zerolang-func-v2` (x86-64), contract profile or `zerolang-leaf-arm64-v1` (aarch64) | Static verifier profile (disallowed with `--smt-only`) |
 | `--smt-only` | off | Skip `verifyLeafWithStates` on `linux-x86_64` and prove memory bounds in SMT |
 | `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
-| `--ct-model <id>` | `x86_64-doitm-v1` | x86-64 constant-time latency model: `x86_64-doitm-v1` or `x86_64-no-mul-v1` |
+| `--ct-model <id>` | `x86_64-doitm-v1` | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, and `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32` |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
+| `--jobs <n>` | number of CPUs, at most <Num>8</Num> | Solver queries in flight at once, from `1` to `32` |
+| `--cache-dir <dir>` | `$XDG_CACHE_HOME/zerolang/prove`, or `~/.cache/zerolang/prove` | Directory outside the repository that holds proof results |
+| `--cache-max-mb <n>` | <Num>100</Num> | Size cap for the proof cache, from `1` to `10240` MiB |
+| `--no-cache` | off | Read no cached result and write none |
+| `--clear-cache` | off | Delete the cache entries and print the removed entries and freed bytes, then exit without proving |
+| `--no-persistent-z3` | off | Start a fresh `z3` process for each query instead of reusing one |
 | `--emit-smt2 <dir>` | none | Write each `<vc_name>.smt2` file into an existing non-symlink directory |
 
 ## What a spec is
@@ -116,9 +122,11 @@ concrete machine locations and supplies loop cutpoints:
 4. **Run `zero --experimental=prove prove`.** The command executes these stages in order:
    - On native targets without `--smt-only`, `verifyLeafWithStates` verifies the routine under
      `--profile`. Any failure stops with `VERIFY_FAILED`.
-   - On `linux-x86_64`, when `spec.json` declares `secrets` and `--mode` is not `functional`, the
+   - On any target, when `spec.json` declares `secrets` and `--mode` is not `functional`, the
      side-channel taint verifier checks constant-time execution and secret erasure on every `ret`
-     and collects any `secrets.erase.memory` spans as SMT postconditions.
+     and collects any `secrets.erase.memory` spans as SMT postconditions. The model comes from
+     `--ct-model`, and `linux-x86_64` and `linux-aarch64` side-channel proofs also need
+     `--contract`.
    - The target emitter decodes and symbolically executes the routine over flat byte-addressed
      memory, emitting one `vc_non_vacuity` query (which must return `sat`) and `proof` VCs for
      every exit path, loop invariant preservation, strict ranking decrease, postcondition, and
@@ -126,7 +134,7 @@ concrete machine locations and supplies loop cutpoints:
    - The solver runner discharges each VC under the selected solver plan and writes a
      `zerolang-proof-receipt-v2` JSON report binding `code_sha256`, `contract_sha256`,
      `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solved_query_set_sha256`, `solver`,
-     `solver_mode`, `crosscheck`, and `side_channel`.
+     `solver_mode`, `crosscheck`, `cache`, and `side_channel`.
 
 ## Worked example: `check_timeout` in `examples/pingpong`
 
@@ -300,6 +308,26 @@ falls back directly to the original VC within the same deadline.
 | `--solver auto` (default) | Uses `portfolio` when both `z3` and `bitwuzla` are on `PATH` and at least 2 CPU cores are available. Otherwise uses `z3`, then `bitwuzla` |
 | `--crosscheck-solver` | Requires both `z3` and `bitwuzla` on `PATH` and cannot be combined with `--solver none`. Runs both solvers on every bitwuzla-eligible query. Any `sat` versus `unsat` disagreement fails closed immediately with `verdict: "ERROR"` and code `prove-solver-disagreement`. Any unconfirmed `timeout`, `unknown`, or `error` blocks `PROVED`. The receipt records `crosscheck: { enabled, agreed, disagreed, ineligible }` |
 
+## Proof cache and parallel queries
+
+`zero prove` keeps solved results in a cache outside the repository and runs queries on a pool of
+solver processes.
+
+- The cache directory defaults to `$XDG_CACHE_HOME/zerolang/prove`, or `~/.cache/zerolang/prove`, or
+  `%LOCALAPPDATA%\zerolang\prove` on Windows. `--cache-dir` names another directory.
+- An entry is keyed on every input that can change a verdict: the target, profile, proof mode, CT
+  model, the routine bytes and slice, the spec, contract, and hints digests, the VC set, the
+  lowering and IR schema, the solver plan, the timeout, and the prover, semantics, and checker
+  versions. A hit returns the recorded verdict and query results without starting a solver.
+- Entries are capped at 1 MiB each and at 100 MiB in total by default. `--cache-max-mb` sets the
+  total, and the least recently used entries are evicted first, with the entry just written kept.
+- `--no-cache` reads and writes nothing. `--clear-cache` deletes every entry, prints
+  `removed_entries` and `freed_bytes`, and exits without proving.
+- The receipt records `cache: { enabled, hit, key }`. `key` is `null` when caching is off.
+- `--jobs <n>` sets how many queries run at once, from 1 to 32. The default is the CPU count, at
+  most 8. Results come back in a deterministic order whatever the scheduling, and a query that
+  decides the verdict cancels its siblings.
+
 ## Independent proof checks (`cvc5`/`carcara` and Lean 4 `bv_decide`)
 
 Independent proof checking is implemented in `src/experimental/prove/independent-check.ts` and
@@ -351,7 +379,7 @@ node scripts/independent-proof-spike.ts [--json] [--timeout-ms <n>] [--rare-file
 | `VACUOUS` | <Num>1</Num> | `prove-vacuous` | `vc_non_vacuity` returned `unsat`, meaning the preconditions or contract assumptions contradict each other and would prove anything trivially |
 | `UNKNOWN` | <Num>1</Num> | `prove-unknown` | The solver returned `unknown`, `timeout`, or `error` on a VC, or a `--crosscheck-solver` run was not confirmed |
 | `VERIFY_FAILED` | <Num>1</Num> | `prove-verify-failed` | `verifyLeafWithStates` (or the `--smt-only` decode and forbidden-op gate) rejected the routine before VC emission. Includes `verify_code` and `offset` |
-| `SIDE_CHANNEL_FAILED` | <Num>1</Num> | `ct-*` | The x86-64 constant-time or secret-erasure taint verifier found a violation (`ct-secret-branch`, `ct-secret-mem-addr`, `ct-secret-var-latency`, `ct-secret-return-leak`, `ct-secret-reg-not-erased`, `ct-secret-flag-not-erased`, `ct-secret-stack-not-erased`, `ct-secret-mem-not-erased`, `ct-call-unsupported`, `ct-indirect-branch-unsupported`, `ct-unclassified-insn`, `ct-unmodeled-insn`, `ct-analysis-budget`) |
+| `SIDE_CHANNEL_FAILED` | <Num>1</Num> | `ct-*` | The constant-time or secret-erasure taint verifier found a violation (`ct-secret-branch`, `ct-secret-indirect-branch`, `ct-secret-mem-addr`, `ct-secret-var-latency`, `ct-secret-return-leak`, `ct-secret-reg-not-erased`, `ct-secret-flag-not-erased`, `ct-secret-stack-not-erased`, `ct-secret-mem-not-erased`, `ct-call-unsupported`, `ct-indirect-branch-unsupported`, `ct-unclassified-insn`, `ct-unmodeled-insn`, `ct-analysis-budget`) |
 | `UNMODELED` | <Num>1</Num> | `prove-unmodeled-insn` | The routine contains an instruction that the target's SMT lowering does not model |
 | `ERROR` | <Num>1</Num> | varies | Configuration, solver, or lowering failure (`solver-not-found`, `prove-solver-disagreement`, `profile-verify-only`, `prove-no-secrets-declared`, `prove-contract-required`, `prove-unsupported-target`, missing loop invariant or ranking measure, or term/VC budget exceeded) |
 
@@ -372,9 +400,9 @@ malformed:
 
 | Target | Lowering | Default profile | Vector / SIMD in functional proofs | `--contract` | Side-channel proofs |
 | --- | --- | --- | --- | --- | --- |
-| `linux-x86_64` | `x64-ir-v1` (`zerolang-ir-x64-v1`) | `zerolang-func-v2` (or `--smt-only`) | Scalar GPR only (no x86-64 SIMD functional proofs) | Supported (except `--smt-only`) | Supported (requires `--contract` and `secrets` in `spec.json`) |
-| `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | Integer 128-bit NEON lanes (`zerolang-neon-arm64-v1`), no floating point | Supported | Not supported (`prove-unsupported-target`) |
-| `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Not supported (`prove-unsupported-target`) |
+| `linux-x86_64` | `x64-ir-v1` (`zerolang-ir-x64-v1`) | `zerolang-func-v2` (or `--smt-only`) | SSE2 integer (`zerolang-simd-v1`) and AVX2 integer (`zerolang-avx2-v1`) at 128 and 256 bits | Supported (except `--smt-only`) | Supported (requires `--contract` and `secrets` in `spec.json`) |
+| `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | Integer 128-bit NEON lanes (`zerolang-neon-arm64-v1`), no floating point | Supported | Supported (requires `--contract`, `secrets`, and `--ct-model aarch64-dit-v1`) |
+| `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`; no `--contract` is needed) |
 
 - **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
@@ -391,22 +419,32 @@ malformed:
 
 ## Current limits
 
-- **Unmodeled x86-64 vector and floating-point forms:** `linux-x86_64` models SSE2 integer, AVX2
-  integer + BMI1/BMI2 (`bzhi`) + `popcnt`, and AVX-512 EVEX integer + `k0`–`k7` opmask forms
-  (128/256/512-bit, unmasked, merging `{k1}`, and zeroing `{k1}{z}` with per-lane masked memory
-  fault suppression) across `zerolang-simd-v1`, `zerolang-avx2-v1`, and `zerolang-avx512-v1`.
-  Floating-point, gather/scatter (`vpgather*`), compress/expand, and other unmodeled vector
-  instructions lift to `havoc` tier in `src/verify/lift-x64.ts` and are refused with `UNMODELED`
-  (`prove-unmodeled-insn`) under functional proving.
-- **Side-channel verification is partial:**
-  - Supported only on `--target linux-x86_64`. Both `linux-aarch64` and `wasm32` refuse with
-    `prove-unsupported-target` when `secrets` is declared and `--mode` is not `functional`.
-  - Requires `--contract <path>` and a `secrets` block in `spec.json`.
-  - Direct `call` (`ct-call-unsupported`) and indirect jumps (`ct-indirect-branch-unsupported`)
-    inside secret-annotated routines are refused.
-  - Constant-time checks assume the selected CPU timing model (`x86_64-doitm-v1` or
-    `x86_64-no-mul-v1`). Receipts record `"cpu_timing_mode_attested": false` because `zero` does
-    not attest host hardware MSR state.
+- **Modeled x86-64 vector forms:** `linux-x86_64` models SSE2 integer (`zerolang-simd-v1`) and
+  AVX2 VEX integer forms at 128 and 256 bits (`zerolang-avx2-v1`: three-operand bitwise, compare,
+  add and subtract, min and max, `vpsadbw`, immediate shifts, `vpmovmskb`, aligned and unaligned
+  moves, broadcast, 128-bit lane extraction, and `vzeroupper`). Floating point, AVX-512 EVEX, and
+  VEX shuffle and BMI forms lift to `havoc` tier in `src/verify/lift-x64.ts` and are refused with
+  `UNMODELED` (`prove-unmodeled-insn`) under functional proving. `zerolang-avx512-v1` is
+  verify-only, and a functional proof under it is refused with `profile-verify-only`; a side-channel
+  proof accepts it.
+- **Side-channel proofs cover three targets:** `linux-x86_64`, `linux-aarch64`, and `wasm32` check
+  constant-time execution and secret erasure when `spec.json` declares `secrets` and `--mode` is not
+  `functional`.
+  - `linux-x86_64` and `linux-aarch64` require `--contract <path>`. On `wasm32` no contract is
+    required, and the spec and hints carry the bindings.
+  - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default) or
+    `x86_64-no-mul-v1`, `aarch64-dit-v1`, or `wasm32-ct-v1` and `wasm32-ct-strict-v1`. A model from
+    another target is a usage error.
+  - Each proof covers one routine slice, and a `zero prove` run supplies no call-target context or
+    callee summaries. A call in a secret-annotated routine is refused as `ct-call-unsupported`, and
+    on `linux-x86_64` an indirect jump without verified jump-table targets is refused as
+    `ct-indirect-branch-unsupported`. On `linux-x86_64` and `linux-aarch64` the static leaf verifier
+    runs first, and it refuses a direct `call` because a standalone leaf has no call-target table,
+    so such a routine stops at `VERIFY_FAILED`.
+  - Constant-time checks assume the selected timing model. Receipts record
+    `"cpu_timing_mode_attested": false` because `zero` does not attest host hardware MSR state. A
+    `wasm32` receipt also records `"host_jit_erasure_unverified": true`, because a host JIT decides
+    where the module's values live.
   - The taint fixpoint enforces a 16 MiB aggregate taint-buffer cap and a 64-pass RPO convergence
     cap (`ct-analysis-budget`).
 - **Unmodeled instructions fail closed:**

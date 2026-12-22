@@ -28,6 +28,7 @@ on the built-in interpreter.
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
+| `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
 | `zero catalog place` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Pins a bundle's bytes into a project range and publishes a revision that records it |
@@ -42,6 +43,7 @@ on the built-in interpreter.
 | `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
 | `zero new` | | [Project commands](/docs/cli/project-commands) | Starts a project from a template and reports the starter and the next command |
 | `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
+| `zero project-abi` | | [Project commands](/docs/cli/project-commands) | Rewrites a raw-range project's `abi` to another ISA profile |
 | `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit` | | [Project commands](/docs/cli/project-commands) | Replaces bytes in place, verifies, and publishes a revision |
 | `zero write` | | [Project commands](/docs/cli/project-commands) | Replaces a range's bytes, sets its used length, and refills its slack |
@@ -115,6 +117,36 @@ Without `--json`, `zero --version` prints one line, `zero 0.14.4 (linux-x86_64)`
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
 
+## `zero host-features`
+
+Read-only. Prints the host platform and architecture, which probe named the CPU features, the ISA
+levels the host supports, and every ISA profile with whether this host can verify and run it.
+
+```sh
+$ zero host-features --json
+```
+
+The report holds:
+
+| Field | Meaning |
+| --- | --- |
+| `platform`, `arch` | The host the binary runs on, such as `linux` and `x64` |
+| `guest_exec_available` | Whether `guest-exec` is found beside the binary |
+| `probe_source` | `guest-exec` when the helper answered `--probe-features`, `proc-cpuinfo` when the binary read `/proc/cpuinfo` instead, or `none` when neither answered |
+| `supported_isa_levels` | The ISA levels the host supports, from `x86-64-v1` through `x86-64-v4`, or `armv8-a` on Linux AArch64 |
+| `features` | The CPU feature names the probe reported, sorted |
+| `profiles` | One row per ISA profile, with `profile`, `target`, `required_isa`, `scope`, `can_verify`, `can_run`, `runtime`, and `missing_features` |
+
+`can_verify` is true for every profile, because verification is static. `can_run` is true only when
+the host holds the features the profile needs and a guest can run the code. `scope` is `full`, or
+`verify-only` for `zerolang-avx512-v1`. `runtime` is `native-guest-exec`, `arm64-emulator`,
+`unavailable-cpu`, or `missing-guest-exec`. For an x86-64 profile this host cannot run,
+`missing_features` names what it lacks, such as `avx512f`, or `linux-x86_64-host` on another
+platform. Both AArch64 profiles report `can_run: true` on every host, because the built-in emulator
+runs them.
+
+Without `--json`, the command prints the same facts as one line per profile.
+
 ## Flag index
 
 Every command accepts `--json`, whether or not it changes anything. `--version` and `--help` are
@@ -122,7 +154,7 @@ commands in the first position, not flags that a command takes after its name.
 
 | Flag | Commands |
 | --- | --- |
-| `--abi` | `create` |
+| `--abi` | `create`, `project-abi` |
 | `--all` | `skills get` |
 | `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--allow-syscalls` | `run-elf`, `fuzz` |
@@ -193,7 +225,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
-| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
+| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |
 | `--require-padded` | `validate-wasm` |
