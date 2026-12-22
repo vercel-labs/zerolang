@@ -32,6 +32,7 @@ import { runProjectLeafCasesWithCoverage } from "./collect.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
+import { writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
@@ -250,9 +251,10 @@ function runMergeSubcommand(args: readonly string[]): number {
   }
 
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", null);
   } catch (err) {
-    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+    const msg: string = err instanceof Error ? err.message : String(err);
+    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
   }
 
   emit(

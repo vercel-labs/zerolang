@@ -4,7 +4,7 @@
  * one-step `zero coverage --project`.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -394,5 +394,87 @@ test("regression: empty suite refused in one-step coverage, fresh --require-seal
     const wasmFuzz = runCli(["fuzz", "--project", wasmDir, "--iterations", "2", "--coverage"]);
     assert.equal(wasmFuzz.status, 2);
     assert.equal((JSON.parse(wasmFuzz.stderr) as { error: string }).error, "cov-backend-unavailable");
+  });
+});
+
+test("security regression: test/fuzz/merge coverage writers refuse preplanted default filename symlinks, ancestor symlinks, and leaf symlinks", () => {
+  withTempKey((work) => {
+    const projDir = join(work, "arm64-sec");
+    const testsPath = join(work, "sec-tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "one_nl", stdin_hex: "610a", stdout: "1\n", exit: 0 }] }),
+      "utf8",
+    );
+    const created = runCli([
+      "new",
+      projDir,
+      "--template",
+      "elf64-pie-arm64",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+      "--tests-file",
+      testsPath,
+    ]);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+
+    // Run once into a clean dir to learn the deterministic default filename (<run_id_hex16>.covraw.json)
+    const probeDir = join(work, "probe-cov");
+    const first = runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", probeDir]);
+    assert.equal(first.status, 0, first.stderr || first.stdout);
+    const defaultName = readdirSync(probeDir).find((f) => f.endsWith(".covraw.json"));
+    assert.ok(defaultName !== undefined);
+
+    // 1. Preplanted symlink at the predictable default filename inside <project>/.zero-coverage
+    const victim1 = join(work, "victim-default.txt");
+    writeFileSync(victim1, "UNTOUCHED-DEFAULT\n", "utf8");
+    const defaultDir = join(projDir, ".zero-coverage");
+    mkdirSync(defaultDir, { recursive: true });
+    symlinkSync(victim1, join(defaultDir, defaultName));
+    const preplantedTest = runCli(["test", "--project", projDir, "--coverage"]);
+    assert.equal(preplantedTest.status, 1);
+    assert.equal((JSON.parse(preplantedTest.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(victim1, "utf8"), "UNTOUCHED-DEFAULT\n");
+
+    // 2. Symlinked ancestor directory on <project>/.zero-coverage for BOTH test --coverage and fuzz --coverage
+    rmSync(defaultDir, { recursive: true, force: true });
+    const outsideDir = join(work, "outside-dir");
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, defaultDir);
+    const ancTest = runCli(["test", "--project", projDir, "--coverage"]);
+    assert.equal(ancTest.status, 1);
+    assert.equal((JSON.parse(ancTest.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readdirSync(outsideDir).length, 0);
+
+    const ancFuzz = runCli(["fuzz", "--project", projDir, "--iterations", "2", "--seed", "1", "--coverage"]);
+    assert.equal(ancFuzz.status, 1);
+    const ancFuzzJson = JSON.parse(ancFuzz.stdout || ancFuzz.stderr) as { code?: string; error?: string };
+    assert.equal(ancFuzzJson.code ?? ancFuzzJson.error, "cov-write-failed");
+    assert.equal(readdirSync(outsideDir).length, 0);
+
+    // Nested directory beneath a symlinked ancestor on --coverage-dir
+    const symParent = join(work, "sym-parent");
+    symlinkSync(outsideDir, symParent);
+    const nestedAncTest = runCli([
+      "test",
+      "--project",
+      projDir,
+      "--coverage",
+      "--coverage-dir",
+      join(symParent, "nested", "cov"),
+    ]);
+    assert.equal(nestedAncTest.status, 1);
+    assert.equal((JSON.parse(nestedAncTest.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readdirSync(outsideDir).length, 0);
+
+    // 3. Leaf symlink on zero coverage merge -o <symlink>
+    const victim2 = join(work, "victim-merge.txt");
+    writeFileSync(victim2, "UNTOUCHED-MERGE\n", "utf8");
+    const mergeLink = join(work, "merge-out.json");
+    symlinkSync(victim2, mergeLink);
+    const symMerge = runCli(["coverage", "merge", "--project", projDir, "--counters", probeDir, "-o", mergeLink]);
+    assert.equal(symMerge.status, 1);
+    assert.equal((JSON.parse(symMerge.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(victim2, "utf8"), "UNTOUCHED-MERGE\n");
   });
 });

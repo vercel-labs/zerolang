@@ -627,7 +627,14 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
       : join(project.dir, ".zero-coverage");
-    coverageFile = writeCovRawToDir(outDir, covRaw);
+    const rootBound =
+      options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+    try {
+      coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };
+    }
     coverageRunId = covRaw.run_id;
   }
 

@@ -2527,7 +2527,15 @@ function testCommand(args: Args): number {
       return EXIT_REFUSED_HOST;
     }
     const outDir = coverageDirFlag !== null ? coverageDirFlag : join(project.dir, ".zero-coverage");
-    const covPath = writeCovRawToDir(outDir, covRan.covraw);
+    const rootBound = coverageDirFlag !== null ? null : project.dir;
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",

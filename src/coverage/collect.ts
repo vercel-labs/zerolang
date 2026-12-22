@@ -6,7 +6,6 @@
  * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
  * limit-stopped runs are discarded and never pollute coverage counts.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
@@ -16,6 +15,7 @@ import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
 import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
+import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -249,12 +249,15 @@ export class CoverageAccumulator {
  * Writes a `CovRawFile` to `dir` using a deterministic content-derived filename
  * (`<run_id_hex16>.covraw.json`, avoiding PID-namespace collisions).
  */
-export function writeCovRawToDir(dir: string, file: CovRawFile): string {
-  mkdirSync(dir, { recursive: true });
+export function writeCovRawToDir(
+  dir: string,
+  file: CovRawFile,
+  rootDir: string | null = null,
+): string {
+  const safeDir = ensureSafeDirNoSymlink(dir, rootDir);
   const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
-  const outPath = join(dir, hex + ".covraw.json");
-  writeFileSync(outPath, serializeCovRawFile(file) + "\n", "utf8");
-  return outPath;
+  const outPath = join(safeDir, hex + ".covraw.json");
+  return writeFileSafeNoFollow(outPath, serializeCovRawFile(file) + "\n", safeDir);
 }
 
 function expectedLeafResult(testCase: TestCase): number | null {
