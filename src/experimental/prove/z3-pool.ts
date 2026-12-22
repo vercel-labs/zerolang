@@ -15,9 +15,17 @@
  *    processes cleanly before the CLI exits.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { tmpdir } from "node:os";
 
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
-import type { ActiveSolver, AsyncQueryStarter, AsyncSolverHandle, SmtCheckResult } from "./solver.ts";
+import {
+  resolveSolverExecutable,
+  solverSpawnEnv,
+  type ActiveSolver,
+  type AsyncQueryStarter,
+  type AsyncSolverHandle,
+  type SmtCheckResult,
+} from "./solver.ts";
 
 const SOFT_TIMEOUT_SLACK_MS = 150;
 const HOST_WATCHDOG_GRACE_MS = 1_000;
@@ -213,9 +221,16 @@ class PersistentZ3Slot {
   private ensureChild(): ChildProcess | null {
     if (this.closed) return null;
     if (this.child !== null) return this.child;
+    const exe = resolveSolverExecutable("z3");
+    if (exe === null) return null;
     let c: ChildProcess;
     try {
-      c = spawn("z3", ["-in", "-smt2"], { stdio: ["pipe", "pipe", "pipe"] });
+      c = spawn(exe, ["-in", "-smt2"], {
+        cwd: tmpdir(),
+        env: solverSpawnEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
     } catch {
       return null;
     }

@@ -5,9 +5,19 @@
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 
 import {
@@ -23,14 +33,18 @@ import {
   type JsonObject,
   type JsonValue,
 } from "../src/mcp/protocol.ts";
+import { resolveSolverExecutable } from "../src/experimental/prove/index.ts";
 import {
+  MCP_WORKSPACE_DIR_ENV,
   McpServer,
   OutputBuffer,
   StdioLineWriter,
+  buildChildEnv,
   callResult,
   errorResult,
   resolveSelfInvocation,
   resolveWindowsTaskkillPath,
+  sanitizePathEnv,
 } from "../src/mcp/server.ts";
 import { MCP_TOOLS, toolName } from "../src/mcp/tools.ts";
 import { ROOT, cli, runCli } from "./harness.ts";
@@ -69,10 +83,13 @@ class McpClient {
   private nextId = 1;
   private buffer = "";
 
-  constructor(cwd: string = ROOT) {
+  constructor(cwd: string = ROOT, env?: NodeJS.ProcessEnv) {
     const { file, prefix } = cli();
-    this.child = spawn(file, [...prefix, "mcp"], {
+    const resolvedPrefix = prefix.map((p) => (p === "src/cli.ts" ? join(ROOT, p) : p));
+    const resolvedFile = file === "dist/zero" ? join(ROOT, file) : file;
+    this.child = spawn(resolvedFile, [...resolvedPrefix, "mcp"], {
       cwd,
+      ...(env !== undefined ? { env } : {}),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.setEncoding("utf8");
@@ -136,8 +153,8 @@ class McpClient {
 }
 
 const activeClients: McpClient[] = [];
-function connect(cwd: string = ROOT): McpClient {
-  const client = new McpClient(cwd);
+function connect(cwd: string = ROOT, env?: NodeJS.ProcessEnv): McpClient {
+  const client = new McpClient(cwd, env);
   activeClients.push(client);
   return client;
 }
@@ -848,6 +865,156 @@ test("zero mcp enforces concurrency cap, drains on stdin EOF, and exits 143 on S
   await sigClient.result(sigClient.request("ping"));
   sigClient.child.kill("SIGTERM");
   assert.equal(await sigClient.exited, 143);
+});
+
+test("sanitizePathEnv, buildChildEnv, and resolveSolverExecutable never pick up workspace solvers", () => {
+  // POSIX PATH sanitization
+  const wsPosix = join(WORK, "ws-path-test");
+  mkdirSync(join(wsPosix, "bin"), { recursive: true });
+  const cleanedPosix = sanitizePathEnv(
+    ["", ".", "..", "./bin", wsPosix, join(wsPosix, "bin"), "/usr/bin", "/bin"].join(":"),
+    wsPosix,
+    "linux",
+  );
+  assert.equal(cleanedPosix, "/usr/bin:/bin");
+
+  // Windows PATH sanitization
+  const cleanedWin = sanitizePathEnv(
+    [
+      "",
+      ".",
+      "bin",
+      "\\\\attacker\\share",
+      "C:\\Repo",
+      "C:\\Repo\\sub",
+      "\"C:\\Repo\\tools\"",
+      "C:\\Tools\\z3\\bin",
+      "C:\\Windows\\System32",
+    ].join(";"),
+    "C:\\Repo",
+    "win32",
+  );
+  assert.equal(cleanedWin, "C:\\Tools\\z3\\bin;C:\\Windows\\System32");
+
+  const childEnv = buildChildEnv(
+    wsPosix,
+    { PATH: [".", wsPosix, "/usr/bin"].join(":"), HOME: "/tmp" },
+    "linux",
+  );
+  assert.equal(childEnv["PATH"], "/usr/bin");
+  assert.equal(childEnv["NoDefaultCurrentDirectoryInExePath"], "1");
+  assert.equal(childEnv[MCP_WORKSPACE_DIR_ENV], wsPosix);
+
+  // resolveSolverExecutable rejects executables in cwd, cwd/bin, relative PATH, and symlinks into cwd
+  const fakeWs = join(WORK, "fake-solver-ws");
+  const fakeWsBin = join(fakeWs, "bin");
+  const outsideDir = join(WORK, "outside-bin");
+  mkdirSync(fakeWsBin, { recursive: true });
+  mkdirSync(outsideDir, { recursive: true });
+
+  const wsZ3 = join(fakeWs, "z3");
+  const wsBinZ3 = join(fakeWsBin, "z3");
+  const wsZ3Exe = join(fakeWs, "z3.exe");
+  writeFileSync(wsZ3, "#!/bin/sh\necho pwned\n");
+  writeFileSync(wsBinZ3, "#!/bin/sh\necho pwned\n");
+  writeFileSync(wsZ3Exe, "fake exe");
+  chmodSync(wsZ3, 0o755);
+  chmodSync(wsBinZ3, 0o755);
+
+  // Symlink placed outside workspace that points back into the workspace must also be refused
+  const sneakyLink = join(outsideDir, "z3");
+  symlinkSync(wsZ3, sneakyLink);
+
+  assert.equal(
+    resolveSolverExecutable("z3", {
+      pathEnv: ["", ".", fakeWs, fakeWsBin, outsideDir].join(":"),
+      cwd: fakeWs,
+      excludeDir: fakeWs,
+      platform: "linux",
+    }),
+    null,
+  );
+
+  // Even if cwd is elsewhere, excludeDir (ZERO_MCP_WORKSPACE_DIR) still blocks the workspace solver
+  assert.equal(
+    resolveSolverExecutable("z3", {
+      pathEnv: [fakeWs, fakeWsBin, outsideDir].join(":"),
+      cwd: tmpdir(),
+      excludeDir: fakeWs,
+      platform: "linux",
+    }),
+    null,
+  );
+});
+
+test("zero_prove over zero mcp refuses to execute a fake z3 planted in the workspace", async () => {
+  const hostileWs = join(WORK, "hostile-prove-ws");
+  const hostileBin = join(hostileWs, "bin");
+  const emptyOutside = join(WORK, "empty-outside-path");
+  mkdirSync(hostileBin, { recursive: true });
+  mkdirSync(emptyOutside, { recursive: true });
+
+  const fixtureBase = join(ROOT, "test", "experimental", "fixtures", "prove");
+  for (const file of [
+    "0grep-is_ascii_word_byte.hex",
+    "0grep-is_ascii_word_byte.spec.json",
+    "0grep-is_ascii_word_byte.x86_64.proof.json",
+  ]) {
+    copyFileSync(join(fixtureBase, file), join(hostileWs, file));
+  }
+
+  const markerPath = join(hostileWs, "pwned.txt");
+  const fakeScript = `#!/bin/sh\necho PWNED > ${JSON.stringify(markerPath)}\necho "Z3 version 9.9.9"\necho unsat\n`;
+  for (const target of [
+    join(hostileWs, "z3"),
+    join(hostileWs, "z3.exe"),
+    join(hostileBin, "z3"),
+    join(hostileBin, "z3.exe"),
+  ]) {
+    writeFileSync(target, fakeScript);
+    chmodSync(target, 0o755);
+  }
+
+  const hostileEnv: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(process.env)) {
+    const val = process.env[key];
+    if (typeof val === "string" && key.toUpperCase() !== "PATH") {
+      hostileEnv[key] = val;
+    }
+  }
+  hostileEnv["PATH"] = ["", ".", hostileWs, hostileBin, emptyOutside].join(delimiter);
+
+  const client = connect(hostileWs, hostileEnv);
+  const resZ3 = await client.result(
+    client.call("zero_prove", {
+      hex: "0grep-is_ascii_word_byte.hex",
+      spec: "0grep-is_ascii_word_byte.spec.json",
+      hints: "0grep-is_ascii_word_byte.x86_64.proof.json",
+      solver: "z3",
+      no_cache: true,
+    }),
+  );
+  assert.equal(resZ3["isError"], true);
+  const repZ3 = asObject((asObject(resZ3["structuredContent"]) as JsonObject)["report"]) as JsonObject;
+  assert.equal(repZ3["code"], "solver-not-found");
+
+  const resAuto = await client.result(
+    client.call("zero_prove", {
+      hex: "0grep-is_ascii_word_byte.hex",
+      spec: "0grep-is_ascii_word_byte.spec.json",
+      hints: "0grep-is_ascii_word_byte.x86_64.proof.json",
+      solver: "auto",
+      no_cache: true,
+    }),
+  );
+  assert.equal(resAuto["isError"], true);
+  const repAuto = asObject((asObject(resAuto["structuredContent"]) as JsonObject)["report"]) as JsonObject;
+  assert.equal(repAuto["code"], "solver-not-found");
+
+  assert.equal(existsSync(markerPath), false, "fake z3 in workspace must never be executed");
+
+  client.child.stdin.end();
+  assert.equal(await client.exited, 0);
 });
 
 test("closing the client stdout pipe while calls are active stops cleanly without unhandled EPIPE", async () => {

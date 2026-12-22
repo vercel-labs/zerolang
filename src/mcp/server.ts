@@ -6,7 +6,8 @@
  * limits, and process-group cleanup on cancellation or shutdown.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { writeSync } from "node:fs";
+import { realpathSync, writeSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
   INTERNAL_ERROR,
@@ -68,6 +69,98 @@ export type McpServerOptions = {
   readonly callTimeoutMs?: number;
   readonly outputDrainMs?: number;
 };
+
+export const MCP_WORKSPACE_DIR_ENV = "ZERO_MCP_WORKSPACE_DIR";
+
+function safeRealpath(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+function normalizeDirCompare(pathText: string, isWin: boolean): string {
+  const unified = isWin ? pathText.replaceAll("/", "\\").toLowerCase() : pathText;
+  let end = unified.length;
+  const minLen = isWin && /^[a-z]:\\/.test(unified) ? 3 : 1;
+  while (end > minLen && (unified.charAt(end - 1) === "\\" || unified.charAt(end - 1) === "/")) {
+    end -= 1;
+  }
+  return unified.slice(0, end);
+}
+
+function isSameOrInsideDir(candidate: string, parentDir: string, isWin: boolean): boolean {
+  const cand = normalizeDirCompare(candidate, isWin);
+  const parent = normalizeDirCompare(parentDir, isWin);
+  if (cand === parent) return true;
+  const sep = isWin ? "\\" : "/";
+  const prefix = parent.endsWith(sep) ? parent : parent + sep;
+  return cand.startsWith(prefix);
+}
+
+/**
+ * Filters a `PATH` string to retain only strict absolute directories outside `workspaceDir`.
+ * Drops empty entries, relative paths, UNC paths, and any entry equal to or inside the workspace.
+ */
+export function sanitizePathEnv(
+  pathValue: string,
+  workspaceDir: string,
+  platform: string = process.platform,
+): string {
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
+  const wsAbs = isWin ? workspaceDir : resolve(workspaceDir);
+  const wsReal = safeRealpath(wsAbs);
+  const entries = pathValue.split(sep);
+  const kept: string[] = [];
+
+  for (let i = 0; i < entries.length; i += 1) {
+    let dir = (entries[i] as string).trim();
+    if (isWin && dir.startsWith('"') && dir.endsWith('"') && dir.length >= 2) {
+      dir = dir.slice(1, dir.length - 1).trim();
+    }
+    const isAbs = isWin ? /^[A-Za-z]:[\\/]/.test(dir) : dir.startsWith("/");
+    if (isAbs === false) {
+      continue;
+    }
+    const dirReal = safeRealpath(dir);
+    if (isSameOrInsideDir(dir, wsAbs, isWin) || isSameOrInsideDir(dirReal, wsReal, isWin)) {
+      continue;
+    }
+    kept.push(dir);
+  }
+  return kept.join(sep);
+}
+
+/**
+ * Builds the environment passed to child `zero` processes spawned by `zero mcp`:
+ * sanitizes `PATH` entries against the workspace directory, sets `ZERO_MCP_WORKSPACE_DIR`,
+ * and sets `NoDefaultCurrentDirectoryInExePath=1` so Windows never searches cwd for helpers.
+ */
+export function buildChildEnv(
+  workspaceDir: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  platform: string = process.platform,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const keys = Object.keys(baseEnv);
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i] as string;
+    const val = baseEnv[key];
+    if (typeof val !== "string") {
+      continue;
+    }
+    if (key.toUpperCase() === "PATH") {
+      out[key] = sanitizePathEnv(val, workspaceDir, platform);
+    } else {
+      out[key] = val;
+    }
+  }
+  out["NoDefaultCurrentDirectoryInExePath"] = "1";
+  out[MCP_WORKSPACE_DIR_ENV] = workspaceDir;
+  return out;
+}
 
 /**
  * Resolves how to spawn this same `zero` CLI under both Node 24 (`node src/cli.ts ...`)
@@ -489,6 +582,7 @@ export class McpServer {
       try {
         child = spawn(invocation.file, invocation.args, {
           cwd: this.cwd,
+          env: buildChildEnv(this.cwd),
           stdio: ["ignore", "pipe", "pipe"],
           detached: process.platform !== "win32",
           windowsHide: true,
