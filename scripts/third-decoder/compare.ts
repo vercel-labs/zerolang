@@ -130,7 +130,13 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
       }
     }
     if (insn.srcReg !== null) {
-      out.push(registerOperand(insn.srcReg, insn.srcWidth));
+      const src1Width =
+        insn.srcReg.startsWith("zmm")
+          ? 512
+          : insn.srcReg.startsWith("ymm")
+            ? 256
+            : insn.srcWidth;
+      out.push(registerOperand(insn.srcReg, src1Width));
       if (insn.srcReg2 !== null) {
         out.push(registerOperand(insn.srcReg2, insn.srcWidth));
       } else if (insn.memAccess.length > 0) {
@@ -145,6 +151,15 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
       if (insn.srcReg2 !== null) {
         out.push(registerOperand(insn.srcReg2, insn.srcWidth));
       }
+    }
+  } else if (insn.opName === "vptest") {
+    if (insn.srcReg !== null) {
+      out.push(registerOperand(insn.srcReg, insn.opWidth));
+    }
+    if (insn.srcReg2 !== null) {
+      out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+    } else if (insn.memAccess.length > 0) {
+      out.push(memoryOperand(insn.memAccess[0] as MemAccess));
     }
   } else if (insn.memAccess.length > 0) {
     out.push(memoryOperand(insn.memAccess[0] as MemAccess));

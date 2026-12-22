@@ -250,6 +250,11 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
     }
     return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
   }
+  if (insn.opName === "blsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.dstReg !== null) {
+    const idx = regIndex(insn.dstReg);
+    if (idx < 0) return null;
+    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
+  }
   if (insn.opName === "bsf" || insn.opName === "bsr") {
     // `bsf` and `bsr` set ZF = 1 iff the source operand is zero, never from the destination
     // bit index (which can be 0 when bit 0 is set and ZF is clear). Track the source
@@ -1484,6 +1489,30 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if ((op === "tzcnt" || op === "lzcnt") && insn.dstReg !== null) {
+    const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+    let provenNonZero = false;
+    if (insn.memAccess.length === 0 && insn.srcReg !== null) {
+      const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
+      provenNonZero = srcNz !== undefined && srcNz <= w;
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, provenNonZero ? w - 1 : w, null, null));
+    return null;
+  }
+
+  if (op === "blsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.dstReg !== null) {
+    const maxW = insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED;
+    let val: RegVal = topVal();
+    if (insn.memAccess.length === 0 && insn.srcReg !== null) {
+      const sv = readSub(state, insn.srcReg, insn.srcSubReg);
+      if (isInt(sv) && sv.lo >= 0 && sv.hi <= maxW) {
+        val = intVal(0, sv.lo >= 1 ? sv.hi - 1 : sv.hi, null, null);
+      }
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, val);
+    return null;
+  }
+
   if ((op === "bsf" || op === "bsr") && insn.dstReg !== null) {
     let provenNonZero = false;
     let w: NonZeroWidth = 64;
@@ -1640,9 +1669,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  if (op === "pmovmskb") {
+  if (op === "pmovmskb" || op === "vpmovmskb") {
     if (insn.dstReg !== null) {
-      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 65535, null, null));
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 0xffffffff : 65535, null, null));
     }
     return null;
   }
@@ -2357,7 +2386,9 @@ export function applyInsn(
     }
   }
 
-  if (insn.flagEffect === "clobber") {
+  if (insn.opName === "blsr") {
+    next.flags = flagFactFor(insn, arch);
+  } else if (insn.flagEffect === "clobber") {
     next.flags = null;
   } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
     next.flags = flagFactFor(insn, arch);

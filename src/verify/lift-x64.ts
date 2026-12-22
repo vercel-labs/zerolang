@@ -292,22 +292,93 @@ function avx2VecBinSpec(opName: string): Sse2BinSpec | null {
     case "vpor": return { op: "or", laneBits: 64 };
     case "vpxor": return { op: "xor", laneBits: 64 };
     case "vpaddb": return { op: "add", laneBits: 8 };
+    case "vpaddw": return { op: "add", laneBits: 16 };
+    case "vpaddd": return { op: "add", laneBits: 32 };
     case "vpaddq": return { op: "add", laneBits: 64 };
     case "vpsubb": return { op: "sub", laneBits: 8 };
+    case "vpsubw": return { op: "sub", laneBits: 16 };
+    case "vpsubd": return { op: "sub", laneBits: 32 };
+    case "vpsubq": return { op: "sub", laneBits: 64 };
+    case "vpaddusb": return { op: "addus", laneBits: 8 };
+    case "vpaddusw": return { op: "addus", laneBits: 16 };
+    case "vpsubusb": return { op: "subus", laneBits: 8 };
+    case "vpsubusw": return { op: "subus", laneBits: 16 };
+    case "vpaddsb": return { op: "adds", laneBits: 8 };
+    case "vpaddsw": return { op: "adds", laneBits: 16 };
+    case "vpsubsb": return { op: "subs", laneBits: 8 };
+    case "vpsubsw": return { op: "subs", laneBits: 16 };
     case "vpminub": return { op: "minu", laneBits: 8 };
+    case "vpminuw": return { op: "minu", laneBits: 16 };
+    case "vpminud": return { op: "minu", laneBits: 32 };
+    case "vpminsb": return { op: "mins", laneBits: 8 };
+    case "vpminsw": return { op: "mins", laneBits: 16 };
+    case "vpminsd": return { op: "mins", laneBits: 32 };
     case "vpmaxub": return { op: "maxu", laneBits: 8 };
+    case "vpmaxuw": return { op: "maxu", laneBits: 16 };
+    case "vpmaxud": return { op: "maxu", laneBits: 32 };
+    case "vpmaxsb": return { op: "maxs", laneBits: 8 };
+    case "vpmaxsw": return { op: "maxs", laneBits: 16 };
+    case "vpmaxsd": return { op: "maxs", laneBits: 32 };
+    case "vpmullw": return { op: "mullw", laneBits: 16 };
+    case "vpmulld": return { op: "mull", laneBits: 32 };
+    case "vpmuludq": return { op: "muludq", laneBits: 64 };
     case "vpsadbw": return { op: "sadbw", laneBits: 8 };
     case "vpcmpeqb": return { op: "cmpeq", laneBits: 8 };
+    case "vpcmpeqw": return { op: "cmpeq", laneBits: 16 };
+    case "vpcmpeqd": return { op: "cmpeq", laneBits: 32 };
+    case "vpcmpeqq": return { op: "cmpeq", laneBits: 64 };
     case "vpcmpgtb": return { op: "cmpgt", laneBits: 8 };
+    case "vpcmpgtw": return { op: "cmpgt", laneBits: 16 };
+    case "vpcmpgtd": return { op: "cmpgt", laneBits: 32 };
+    case "vpcmpgtq": return { op: "cmpgt", laneBits: 64 };
+    case "vpshufb": return { op: "pshufb", laneBits: 8 };
+    case "vpunpcklbw": return { op: "punpckl", laneBits: 8 };
+    case "vpunpcklwd": return { op: "punpckl", laneBits: 16 };
+    case "vpunpckldq": return { op: "punpckl", laneBits: 32 };
+    case "vpunpcklqdq": return { op: "punpckl", laneBits: 64 };
+    case "vpunpckhbw": return { op: "punpckh", laneBits: 8 };
+    case "vpunpckhwd": return { op: "punpckh", laneBits: 16 };
+    case "vpunpckhdq": return { op: "punpckh", laneBits: 32 };
+    case "vpunpckhqdq": return { op: "punpckh", laneBits: 64 };
+    case "vpacksswb": return { op: "packss", laneBits: 16 };
+    case "vpackuswb": return { op: "packus", laneBits: 16 };
+    case "vpackssdw": return { op: "packss", laneBits: 32 };
+    case "vpackusdw": return { op: "packusdw", laneBits: 32 };
+    case "vpermd": return { op: "permd", laneBits: 32 };
+    case "vpsllw": return { op: "shl_low64", laneBits: 16 };
+    case "vpslld": return { op: "shl_low64", laneBits: 32 };
+    case "vpsllq": return { op: "shl_low64", laneBits: 64 };
+    case "vpsrlw": return { op: "shr_low64", laneBits: 16 };
+    case "vpsrld": return { op: "shr_low64", laneBits: 32 };
+    case "vpsrlq": return { op: "shr_low64", laneBits: 64 };
+    case "vpsraw": return { op: "sar_low64", laneBits: 16 };
+    case "vpsrad": return { op: "sar_low64", laneBits: 32 };
+    case "vpsllvd": return { op: "sllv", laneBits: 32 };
+    case "vpsllvq": return { op: "sllv", laneBits: 64 };
+    case "vpsrlvd": return { op: "srlv", laneBits: 32 };
+    case "vpsrlvq": return { op: "srlv", laneBits: 64 };
+    case "vpsravd": return { op: "srav", laneBits: 32 };
     default: return null;
   }
 }
 
-/** The lane width of the VEX immediate shifts this lifter models exactly. */
+/** The lane width of the VEX immediate shifts and shuffles this lifter models exactly. */
 function avx2ImmSpec(opName: string): Sse2BinSpec | null {
   switch (opName) {
+    case "vpsllw": return { op: "shl_imm", laneBits: 16 };
+    case "vpslld": return { op: "shl_imm", laneBits: 32 };
+    case "vpsllq": return { op: "shl_imm", laneBits: 64 };
     case "vpsrlw": return { op: "shr_imm", laneBits: 16 };
+    case "vpsrld": return { op: "shr_imm", laneBits: 32 };
+    case "vpsrlq": return { op: "shr_imm", laneBits: 64 };
+    case "vpsraw": return { op: "sar_imm", laneBits: 16 };
+    case "vpsrad": return { op: "sar_imm", laneBits: 32 };
+    case "vpslldq": return { op: "shl_bytes", laneBits: 8 };
     case "vpsrldq": return { op: "shr_bytes", laneBits: 8 };
+    case "vpshufd": return { op: "pshufd", laneBits: 32 };
+    case "vpshuflw": return { op: "pshuflw", laneBits: 16 };
+    case "vpshufhw": return { op: "pshufhw", laneBits: 16 };
+    case "vpermq": return { op: "permq", laneBits: 64 };
     default: return null;
   }
 }
@@ -315,8 +386,12 @@ function avx2ImmSpec(opName: string): Sse2BinSpec | null {
 function liftSse2OrBitscan(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
   const mem = insn.memAccess.length > 0 ? (insn.memAccess[0] as MemAccess) : null;
 
-  // 16/32/64-bit `bsf` and `bsr`
-  if (insn.opClass === "bitscan" && (insn.opName === "bsf" || insn.opName === "bsr") && insn.dstReg !== null) {
+  // 16/32/64-bit `bsf`, `bsr`, `tzcnt`, and `lzcnt`
+  if (
+    insn.opClass === "bitscan" &&
+    (insn.opName === "bsf" || insn.opName === "bsr" || insn.opName === "tzcnt" || insn.opName === "lzcnt") &&
+    insn.dstReg !== null
+  ) {
     if (insn.opWidth !== 16 && insn.opWidth !== 32 && insn.opWidth !== 64) return null;
     const bw: 16 | 32 | 64 = insn.opWidth;
     const dst = makePlace(insn.dstReg, bw, insn.dstSubReg);
@@ -327,6 +402,24 @@ function liftSse2OrBitscan(insn: DecodedInsn, nextOffset: number): LiftedInsn | 
           ? { kind: "load", addr: memToAddr(mem, nextOffset), width: mem.width }
           : null;
     if (src === null) return null;
+    const isCount = insn.opName === "tzcnt" || insn.opName === "lzcnt";
+    if (isCount) {
+      return makeExact(insn, [
+        { kind: "let", id: 0, width: bw, expr: src },
+        {
+          kind: "writeReg",
+          place: dst,
+          value: {
+            kind: "bitscan",
+            dir: insn.opName,
+            width: bw,
+            x: { kind: "tmp", id: 0, width: bw },
+            fallback: { kind: "const", width: bw, value: u64FromLoHi(bw, 0) },
+          },
+        },
+        { kind: "setFlags", spec: { kind: "bitscan", op: insn.opName, width: bw, src: { kind: "tmp", id: 0, width: bw } } },
+      ]);
+    }
     return makeExact(insn, [
       { kind: "let", id: 0, width: bw, expr: src },
       { kind: "let", id: 1, width: bw, expr: { kind: "reg", place: dst } },
@@ -341,7 +434,7 @@ function liftSse2OrBitscan(insn: DecodedInsn, nextOffset: number): LiftedInsn | 
           fallback: { kind: "tmp", id: 1, width: bw },
         },
       },
-      { kind: "setFlags", spec: { kind: "bitscan", width: bw, src: { kind: "tmp", id: 0, width: bw } } },
+      { kind: "setFlags", spec: { kind: "bitscan", op: insn.opName, width: bw, src: { kind: "tmp", id: 0, width: bw } } },
     ]);
   }
 
@@ -602,20 +695,88 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
     return null;
   }
 
-  // Three-operand AVX2 integer forms: `op dst, vvvv, xmm|ymm/m256`.
+  // BMI1 exact integer forms: `blsr`, `blsmsk`, `blsi`, and `andn` (32/64-bit).
+  if (insn.opClass === "bmi" && insn.dstReg !== null && (insn.opWidth === 32 || insn.opWidth === 64)) {
+    const bw: 32 | 64 = insn.opWidth;
+    const dst = makePlace(insn.dstReg, bw, bw === 32 ? "low32" : "full64");
+    if (insn.opName === "blsr" || insn.opName === "blsmsk" || insn.opName === "blsi") {
+      const src: IrExpr | null =
+        insn.srcReg !== null && mem === null
+          ? { kind: "reg", place: makePlace(insn.srcReg, bw, bw === 32 ? "low32" : "full64") }
+          : mem !== null && insn.srcReg === null
+            ? { kind: "load", addr: memToAddr(mem, nextOffset), width: bw / 8 }
+            : null;
+      if (src === null) return null;
+      const op: "blsr" | "blsmsk" | "blsi" = insn.opName;
+      return makeExact(insn, [
+        { kind: "let", id: 0, width: bw, expr: src },
+        { kind: "let", id: 1, width: bw, expr: { kind: "bmiUnary", op, width: bw, x: { kind: "tmp", id: 0, width: bw } } },
+        { kind: "writeReg", place: dst, value: { kind: "tmp", id: 1, width: bw } },
+        { kind: "setFlags", spec: { kind: "bmiUnary", op, width: bw, src: { kind: "tmp", id: 0, width: bw }, result: { kind: "tmp", id: 1, width: bw } } },
+      ]);
+    }
+    if (insn.opName === "andn" && insn.srcReg !== null) {
+      const src1: IrExpr = { kind: "reg", place: makePlace(insn.srcReg, bw, bw === 32 ? "low32" : "full64") };
+      const src2: IrExpr | null =
+        insn.srcReg2 !== null && mem === null
+          ? { kind: "reg", place: makePlace(insn.srcReg2, bw, bw === 32 ? "low32" : "full64") }
+          : mem !== null && insn.srcReg2 === null
+            ? { kind: "load", addr: memToAddr(mem, nextOffset), width: bw / 8 }
+            : null;
+      if (src2 === null) return null;
+      return makeExact(insn, [
+        {
+          kind: "let",
+          id: 0,
+          width: bw,
+          expr: { kind: "binop", op: "and", width: bw, a: { kind: "unop", op: "not", width: bw, x: src1 }, b: src2 },
+        },
+        { kind: "writeReg", place: dst, value: { kind: "tmp", id: 0, width: bw } },
+        { kind: "setFlags", spec: { kind: "andn", width: bw, result: { kind: "tmp", id: 0, width: bw } } },
+      ]);
+    }
+  }
+
+  // `vptest xmm|ymm, xmm|ymm/m`
+  if (insn.opClass === "avx_cmp" && insn.opName === "vptest" && isVecName(insn.srcReg)) {
+    const width = vecWidthOf(insn.opWidth);
+    if (width === null) return null;
+    const rhs: IrVecExpr | null =
+      mem !== null && mem.kind === "read"
+        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: width === 128 ? 16 : 32 }
+        : isVecName(insn.srcReg2)
+          ? { kind: "vecReg", reg: insn.srcReg2 as string, width }
+          : null;
+    if (rhs === null) return null;
+    return makeExact(insn, [
+      {
+        kind: "setFlags",
+        spec: { kind: "vptest", width, a: { kind: "vecReg", reg: insn.srcReg as string, width }, b: rhs },
+      },
+    ]);
+  }
+
+  // Three-operand AVX2 integer forms (bitwise, arith, cmp, shuffle, variable shifts, and xmm/m128 count shifts).
   if (
-    (insn.opClass === "avx_bitwise" || insn.opClass === "avx_arith" || insn.opClass === "avx_cmp") &&
+    (insn.opClass === "avx_bitwise" ||
+      insn.opClass === "avx_arith" ||
+      insn.opClass === "avx_cmp" ||
+      insn.opClass === "avx_shuffle" ||
+      insn.opClass === "avx_shift") &&
+    insn.immediate === null &&
     isVecName(insn.dstReg) &&
     isVecName(insn.srcReg)
   ) {
     const width = vecWidthOf(insn.opWidth);
     const spec = avx2VecBinSpec(insn.opName);
     if (width === null || spec === null) return null;
+    const isCnt128 = spec.op === "shl_low64" || spec.op === "shr_low64" || spec.op === "sar_low64";
+    const rhsWidth: 128 | 256 = isCnt128 ? 128 : width;
     const rhs: IrVecExpr | null =
       mem !== null && mem.kind === "read"
-        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: width === 128 ? 16 : 32 }
+        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: rhsWidth === 128 ? 16 : 32 }
         : isVecName(insn.srcReg2)
-          ? { kind: "vecReg", reg: insn.srcReg2 as string, width }
+          ? { kind: "vecReg", reg: insn.srcReg2 as string, width: rhsWidth }
           : null;
     if (rhs === null) return null;
     return makeExact(insn, [
@@ -636,11 +797,61 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
     ]);
   }
 
-  // VEX immediate shifts: `vpsrlw dst, src, imm` and `vpsrldq dst, src, imm`.
-  if (insn.opClass === "avx_shift" && insn.immediate !== null && isVecName(insn.dstReg) && isVecName(insn.srcReg)) {
+  // Three-operand + imm8 AVX2 forms: `vpalignr`, `vperm2i128`, `vinserti128`.
+  if (
+    insn.opClass === "avx_shuffle" &&
+    insn.immediate !== null &&
+    isVecName(insn.dstReg) &&
+    isVecName(insn.srcReg) &&
+    (insn.opName === "vpalignr" || insn.opName === "vperm2i128" || insn.opName === "vinserti128")
+  ) {
+    const width = vecWidthOf(insn.opWidth);
+    if (width === null) return null;
+    const isInsert = insn.opName === "vinserti128";
+    const rhsWidth: 128 | 256 = isInsert ? 128 : width;
+    const rhs: IrVecExpr | null =
+      mem !== null && mem.kind === "read"
+        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: rhsWidth === 128 ? 16 : 32 }
+        : isVecName(insn.srcReg2)
+          ? { kind: "vecReg", reg: insn.srcReg2 as string, width: rhsWidth }
+          : null;
+    if (rhs === null) return null;
+    const binImmOp: "palignr" | "perm2i128" | "inserti128" =
+      insn.opName === "vpalignr" ? "palignr" : insn.opName === "vperm2i128" ? "perm2i128" : "inserti128";
+    return makeExact(insn, [
+      {
+        kind: "writeVec",
+        reg: insn.dstReg as string,
+        width,
+        preserveUpper128: false,
+        value: {
+          kind: "vecBinImmOp",
+          op: binImmOp,
+          width,
+          a: { kind: "vecReg", reg: insn.srcReg as string, width },
+          b: rhs,
+          imm: insn.immediate & 0xff,
+        },
+      },
+    ]);
+  }
+
+  // Two-operand + imm8 AVX2 shuffles & shifts: `vpsll*/vpsrl*/vpsra*/vpshuf*/vpermq`.
+  if (
+    (insn.opClass === "avx_shift" || insn.opClass === "avx_shuffle") &&
+    insn.immediate !== null &&
+    isVecName(insn.dstReg)
+  ) {
     const width = vecWidthOf(insn.opWidth);
     const spec = avx2ImmSpec(insn.opName);
     if (width === null || spec === null) return null;
+    const src: IrVecExpr | null =
+      mem !== null && mem.kind === "read"
+        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: width === 128 ? 16 : 32 }
+        : isVecName(insn.srcReg)
+          ? { kind: "vecReg", reg: insn.srcReg as string, width }
+          : null;
+    if (src === null) return null;
     return makeExact(insn, [
       {
         kind: "writeVec",
@@ -652,7 +863,7 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
           op: spec.op,
           width,
           laneBits: spec.laneBits,
-          a: { kind: "vecReg", reg: insn.srcReg as string, width },
+          a: src,
           imm: insn.immediate & 0xff,
         },
       },
@@ -682,7 +893,15 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
       ]);
     }
     const laneBits: 8 | 16 | 32 | 64 | null =
-      insn.opName === "vpbroadcastb" ? 8 : insn.opName === "vpbroadcastd" ? 32 : insn.opName === "vpbroadcastq" ? 64 : null;
+      insn.opName === "vpbroadcastb"
+        ? 8
+        : insn.opName === "vpbroadcastw"
+          ? 16
+          : insn.opName === "vpbroadcastd"
+            ? 32
+            : insn.opName === "vpbroadcastq"
+              ? 64
+              : null;
     if (laneBits === null) return null;
     const elemBytes = laneBits / 8;
     let src: IrVecExpr | null = null;
@@ -690,7 +909,7 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
       const load: IrExpr = { kind: "load", addr: memToAddr(mem, nextOffset), width: elemBytes };
       src = {
         kind: "vecFromGpr",
-        expr: laneBits === 8 ? { kind: "zext", fromWidth: 8, toWidth: 32, x: load } : load,
+        expr: laneBits === 8 || laneBits === 16 ? { kind: "zext", fromWidth: laneBits, toWidth: 32, x: load } : load,
         bits: laneBits === 64 ? 64 : 32,
       };
     } else if (isVecName(insn.srcReg)) {
@@ -1259,6 +1478,10 @@ function collectVecExprSemantics(expr: IrVecExpr, reads: string[], mems: MemAcce
     case "vecImmOp":
       collectVecExprSemantics(expr.a, reads, mems, leaWidthBytes);
       return;
+    case "vecBinImmOp":
+      collectVecExprSemantics(expr.a, reads, mems, leaWidthBytes);
+      collectVecExprSemantics(expr.b, reads, mems, leaWidthBytes);
+      return;
     case "vecBroadcast":
     case "vecExtract128":
       collectVecExprSemantics(expr.a, reads, mems, leaWidthBytes);
@@ -1306,6 +1529,9 @@ function collectExprSemantics(expr: IrExpr, reads: string[], mems: MemAccess[], 
       collectExprSemantics(expr.x, reads, mems, leaWidthBytes);
       collectExprSemantics(expr.fallback, reads, mems, leaWidthBytes);
       return;
+    case "bmiUnary":
+      collectExprSemantics(expr.x, reads, mems, leaWidthBytes);
+      return;
   }
 }
 
@@ -1315,11 +1541,15 @@ function flagEffectOfSpec(spec: IrFlagSpec): FlagEffect {
     case "cmp": return "cmp";
     case "test": return "test";
     case "incdec": return "zero_only";
-    case "bitscan": return "zero_only";
+    case "bitscan":
+      return spec.op === "tzcnt" || spec.op === "lzcnt" ? "clobber" : "zero_only";
     case "alu":
       return spec.op === "and" || spec.op === "or" || spec.op === "xor" ? "zero_only" : "clobber";
     case "shift":
     case "imul":
+    case "bmiUnary":
+    case "andn":
+    case "vptest":
     case "setFlag":
       return "clobber";
   }
@@ -1402,6 +1632,14 @@ export function deriveDecodedSemantics(lifted: LiftedInsn): DerivedDecodedSemant
           collectExprSemantics(stmt.spec.result, readsRegs, memAccess, leaWidthBytes);
         } else if (stmt.spec.kind === "bitscan") {
           collectExprSemantics(stmt.spec.src, readsRegs, memAccess, leaWidthBytes);
+        } else if (stmt.spec.kind === "bmiUnary") {
+          collectExprSemantics(stmt.spec.src, readsRegs, memAccess, leaWidthBytes);
+          collectExprSemantics(stmt.spec.result, readsRegs, memAccess, leaWidthBytes);
+        } else if (stmt.spec.kind === "andn") {
+          collectExprSemantics(stmt.spec.result, readsRegs, memAccess, leaWidthBytes);
+        } else if (stmt.spec.kind === "vptest") {
+          collectVecExprSemantics(stmt.spec.a, readsRegs, memAccess, leaWidthBytes);
+          collectVecExprSemantics(stmt.spec.b, readsRegs, memAccess, leaWidthBytes);
         }
         flagEffect = mergeFlagEffect(flagEffect, flagEffectOfSpec(stmt.spec));
         break;
@@ -1816,6 +2054,25 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "bitscan/bsr_r32_r32",
   "bitscan/bsr_r64_r64",
   "bitscan/bsr_r64_m64",
+  // BMI1 + LZCNT (x86-64-v3)
+  "bitscan/tzcnt_r16_r16",
+  "bitscan/tzcnt_r32_r32",
+  "bitscan/tzcnt_r64_r64",
+  "bitscan/tzcnt_r64_m64",
+  "bitscan/lzcnt_r16_r16",
+  "bitscan/lzcnt_r32_r32",
+  "bitscan/lzcnt_r64_r64",
+  "bitscan/lzcnt_r64_m64",
+  "bmi/blsr_r32_r32",
+  "bmi/blsr_r64_r64",
+  "bmi/blsr_r64_m64",
+  "bmi/blsi_r32_r32",
+  "bmi/blsi_r64_r64",
+  "bmi/blsmsk_r32_r32",
+  "bmi/blsmsk_r64_r64",
+  "bmi/andn_r32_r32_r32",
+  "bmi/andn_r64_r64_r64",
+  "bmi/andn_r64_r64_m64",
   // SSE2 integer moves and bridges
   "sse2/movdqa_xmm_xmm",
   "sse2/movdqa_xmm_m128",
@@ -2003,6 +2260,89 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "avx2/vextracti128_xmm_ymm_imm",
   "avx2/vextracti128_m128_ymm_imm",
   "avx2/vzeroupper",
+  // Phase 4 AVX2 extended integer, shuffle, permute, shift, broadcast, and vptest forms
+  "avx2/vpaddw_ymm_ymm_ymm",
+  "avx2/vpaddd_ymm_ymm_ymm",
+  "avx2/vpsubw_ymm_ymm_ymm",
+  "avx2/vpsubd_ymm_ymm_ymm",
+  "avx2/vpsubq_ymm_ymm_ymm",
+  "avx2/vpaddusb_ymm_ymm_ymm",
+  "avx2/vpaddusw_ymm_ymm_ymm",
+  "avx2/vpsubusb_ymm_ymm_ymm",
+  "avx2/vpsubusw_ymm_ymm_ymm",
+  "avx2/vpaddsb_ymm_ymm_ymm",
+  "avx2/vpaddsw_ymm_ymm_ymm",
+  "avx2/vpsubsb_ymm_ymm_ymm",
+  "avx2/vpsubsw_ymm_ymm_ymm",
+  "avx2/vpminuw_ymm_ymm_ymm",
+  "avx2/vpminud_ymm_ymm_ymm",
+  "avx2/vpminsb_ymm_ymm_ymm",
+  "avx2/vpminsw_ymm_ymm_ymm",
+  "avx2/vpminsd_ymm_ymm_ymm",
+  "avx2/vpmaxuw_ymm_ymm_ymm",
+  "avx2/vpmaxud_ymm_ymm_ymm",
+  "avx2/vpmaxsb_ymm_ymm_ymm",
+  "avx2/vpmaxsw_ymm_ymm_ymm",
+  "avx2/vpmaxsd_ymm_ymm_ymm",
+  "avx2/vpmullw_ymm_ymm_ymm",
+  "avx2/vpmulld_ymm_ymm_ymm",
+  "avx2/vpmuludq_ymm_ymm_ymm",
+  "avx2/vpcmpeqw_ymm_ymm_ymm",
+  "avx2/vpcmpeqd_ymm_ymm_ymm",
+  "avx2/vpcmpeqq_ymm_ymm_ymm",
+  "avx2/vpcmpgtw_ymm_ymm_ymm",
+  "avx2/vpcmpgtd_ymm_ymm_ymm",
+  "avx2/vpcmpgtq_ymm_ymm_ymm",
+  "avx2/vptest_xmm_xmm",
+  "avx2/vptest_ymm_ymm",
+  "avx2/vptest_ymm_m256",
+  "avx2/vpshufb_xmm_xmm_xmm",
+  "avx2/vpshufb_ymm_ymm_ymm",
+  "avx2/vpshufb_ymm_ymm_m256",
+  "avx2/vpshufd_ymm_ymm_imm",
+  "avx2/vpshuflw_ymm_ymm_imm",
+  "avx2/vpshufhw_ymm_ymm_imm",
+  "avx2/vpalignr_ymm_ymm_ymm_imm",
+  "avx2/vpunpcklbw_ymm_ymm_ymm",
+  "avx2/vpunpckhbw_ymm_ymm_ymm",
+  "avx2/vpunpcklwd_ymm_ymm_ymm",
+  "avx2/vpunpckhwd_ymm_ymm_ymm",
+  "avx2/vpunpckldq_ymm_ymm_ymm",
+  "avx2/vpunpckhdq_ymm_ymm_ymm",
+  "avx2/vpunpcklqdq_ymm_ymm_ymm",
+  "avx2/vpunpckhqdq_ymm_ymm_ymm",
+  "avx2/vpacksswb_ymm_ymm_ymm",
+  "avx2/vpackuswb_ymm_ymm_ymm",
+  "avx2/vpackssdw_ymm_ymm_ymm",
+  "avx2/vpackusdw_ymm_ymm_ymm",
+  "avx2/vpermq_ymm_ymm_imm",
+  "avx2/vpermd_ymm_ymm_ymm",
+  "avx2/vperm2i128_ymm_ymm_ymm_imm",
+  "avx2/vinserti128_ymm_ymm_xmm_imm",
+  "avx2/vinserti128_ymm_ymm_m128_imm",
+  "avx2/vpbroadcastw_ymm_xmm",
+  "avx2/vpbroadcastw_ymm_m16",
+  "avx2/vpsllw_ymm_ymm_imm",
+  "avx2/vpslld_ymm_ymm_imm",
+  "avx2/vpsllq_ymm_ymm_imm",
+  "avx2/vpsrld_ymm_ymm_imm",
+  "avx2/vpsrlq_ymm_ymm_imm",
+  "avx2/vpsraw_ymm_ymm_imm",
+  "avx2/vpsrad_ymm_ymm_imm",
+  "avx2/vpslldq_ymm_ymm_imm",
+  "avx2/vpsllw_ymm_ymm_xmm",
+  "avx2/vpslld_ymm_ymm_xmm",
+  "avx2/vpsllq_ymm_ymm_xmm",
+  "avx2/vpsrlw_ymm_ymm_xmm",
+  "avx2/vpsrld_ymm_ymm_xmm",
+  "avx2/vpsrlq_ymm_ymm_xmm",
+  "avx2/vpsraw_ymm_ymm_xmm",
+  "avx2/vpsrad_ymm_ymm_xmm",
+  "avx2/vpsllvd_ymm_ymm_ymm",
+  "avx2/vpsllvq_ymm_ymm_ymm",
+  "avx2/vpsrlvd_ymm_ymm_ymm",
+  "avx2/vpsrlvq_ymm_ymm_ymm",
+  "avx2/vpsravd_ymm_ymm_ymm",
 ];
 
 /** Classifies any `exact`-tier decoded/lifted instruction into its canonical form ID in `EXACT_X64_FORM_IDS`. */
@@ -2089,7 +2429,10 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
     }
     return hasMem ? "imul/2op_r_m" : `imul/2op_r${String(w)}_r${String(w)}`;
   }
-  if (insn.opClass === "bitscan" && (insn.opName === "bsf" || insn.opName === "bsr")) {
+  if (
+    insn.opClass === "bitscan" &&
+    (insn.opName === "bsf" || insn.opName === "bsr" || insn.opName === "tzcnt" || insn.opName === "lzcnt")
+  ) {
     return hasMem ? `bitscan/${insn.opName}_r64_m64` : `bitscan/${insn.opName}_r${String(w)}_r${String(w)}`;
   }
   if (insn.opClass === "sse_bitmask" && insn.opName === "pmovmskb") {
@@ -2157,21 +2500,58 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
       return isXmmName(insn.dstReg) ? `avx2/${op}_xmm_${gpr}` : `avx2/${op}_${gpr}_xmm`;
     }
   }
+  if (insn.opClass === "bmi") {
+    const rw = insn.opWidth === 64 ? "r64" : "r32";
+    const mw = insn.opWidth === 64 ? "m64" : "m32";
+    if (insn.opName === "andn") {
+      return `bmi/andn_${rw}_${rw}_${hasMem ? mw : rw}`;
+    }
+    if (insn.opName === "blsr" || insn.opName === "blsi" || insn.opName === "blsmsk") {
+      return `bmi/${insn.opName}_${rw}_${hasMem ? mw : rw}`;
+    }
+  }
+  if (insn.opClass === "avx_cmp" && insn.opName === "vptest") {
+    const vw = insn.opWidth === 256 ? "ymm" : "xmm";
+    const mw = insn.opWidth === 256 ? "m256" : "m128";
+    return `avx2/vptest_${vw}_${hasMem ? mw : vw}`;
+  }
   if (insn.opClass === "avx_bitwise" || insn.opClass === "avx_arith" || insn.opClass === "avx_cmp") {
     const vw = insn.opWidth === 256 ? "ymm" : "xmm";
     const mw = insn.opWidth === 256 ? "m256" : "m128";
     return `avx2/${insn.opName}_${vw}_${vw}_${hasMem ? mw : vw}`;
   }
-  if (insn.opClass === "avx_shift" && insn.immediate !== null) {
+  if (insn.opClass === "avx_shuffle") {
     const vw = insn.opWidth === 256 ? "ymm" : "xmm";
-    return `avx2/${insn.opName}_${vw}_${vw}_imm`;
+    const mw = insn.opWidth === 256 ? "m256" : "m128";
+    if (insn.opName === "vinserti128") {
+      return `avx2/vinserti128_ymm_ymm_${hasMem ? "m128" : "xmm"}_imm`;
+    }
+    if (insn.opName === "vpalignr" || insn.opName === "vperm2i128") {
+      return `avx2/${insn.opName}_${vw}_${vw}_${hasMem ? mw : vw}_imm`;
+    }
+    if (insn.immediate !== null) {
+      return `avx2/${insn.opName}_${vw}_${hasMem ? mw : vw}_imm`;
+    }
+    return `avx2/${insn.opName}_${vw}_${vw}_${hasMem ? mw : vw}`;
+  }
+  if (insn.opClass === "avx_shift") {
+    const vw = insn.opWidth === 256 ? "ymm" : "xmm";
+    const mw = insn.opWidth === 256 ? "m256" : "m128";
+    if (insn.immediate !== null) {
+      return `avx2/${insn.opName}_${vw}_${vw}_imm`;
+    }
+    if (insn.opName === "vpsllvd" || insn.opName === "vpsllvq" || insn.opName === "vpsrlvd" || insn.opName === "vpsrlvq" || insn.opName === "vpsravd") {
+      return `avx2/${insn.opName}_${vw}_${vw}_${hasMem ? mw : vw}`;
+    }
+    return `avx2/${insn.opName}_${vw}_${vw}_${hasMem ? "m128" : "xmm"}`;
   }
   if (insn.opClass === "avx_broadcast") {
     if (insn.opName === "vbroadcasti128") {
       return "avx2/vbroadcasti128_ymm_m128";
     }
     const vw = insn.opWidth === 256 ? "ymm" : "xmm";
-    const memw = insn.opName === "vpbroadcastb" ? "m8" : insn.opName === "vpbroadcastd" ? "m32" : "m64";
+    const memw =
+      insn.opName === "vpbroadcastb" ? "m8" : insn.opName === "vpbroadcastw" ? "m16" : insn.opName === "vpbroadcastd" ? "m32" : "m64";
     return hasMem ? `avx2/${insn.opName}_${vw}_${memw}` : `avx2/${insn.opName}_${vw}_xmm`;
   }
   if (insn.opClass === "avx_extract") {

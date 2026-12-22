@@ -2177,12 +2177,12 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
 
   // 2. Havoc-tier instructions MUST be refused fail-closed by the prover (`prove-unmodeled-insn`):
   //    - SSE float `addps xmm0, xmm1; mov rax, rdi; ret`
-  //    - AVX2 `vpshufb ymm0, ymm1, ymm2; mov rax, rdi; ret` (shuffle stays havoc)
+  //    - AVX2 `vpmaddubsw ymm0, ymm1, ymm2; mov rax, rdi; ret` (multiply-add-horizontal stays havoc)
   //    - `syscall; ret`
   //    AVX2 integer forms lift exact, so `vpxor ymm0, ymm0, ymm0` below must emit and solve.
   const havocCases: { name: string; bytes: number[] }[] = [
     { name: "sse fp addps", bytes: [0x0f, 0x58, 0xc1, 0x48, 0x89, 0xf8, 0xc3] },
-    { name: "avx2 vpshufb", bytes: [0xc4, 0xe2, 0x75, 0x00, 0xc2, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "avx2 vpmaddubsw", bytes: [0xc4, 0xe2, 0x75, 0x04, 0xc2, 0x48, 0x89, 0xf8, 0xc3] },
     { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
   ];
   for (const hc of havocCases) {

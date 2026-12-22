@@ -31,13 +31,15 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   spans are additionally discharged as SMT postcondition VCs asserting zeroed post-execution
   bytes. On x86-64 it defaults `--profile` from `contract.isa_profile` when `--contract` is
   supplied (otherwise `zerolang-func-v2`), decodes with `decodeLeaf`, and lowers scalar integer,
-  16/32/64-bit `bsf`/`bsr`, SSE2 integer vector instructions (`zerolang-simd-v1`), and AVX2
-  (VEX) integer forms at 128 and 256 bits (`zerolang-avx2-v1`: three-operand bitwise, compare,
-  add/subtract, min/max, `vpsadbw`, immediate shifts, `vpmovmskb`, aligned and unaligned moves,
-  broadcast, 128-bit lane extraction, and `vzeroupper`) through the two-tier IR
-  (`zerolang-ir-x64-v1`) with decoder semantic-field cross-checking, refusing `havoc`-tier
-  instructions fail-closed (SSE/AVX floating point, AVX-512, and VEX shuffle/BMI forms stay
-  `havoc`). Per-architecture `proof.json` hints support vector
+  16/32/64-bit `bsf`/`bsr`/`tzcnt`/`lzcnt`, BMI1 `blsr`/`blsmsk`/`blsi`/`andn`, SSE2 integer vector
+  instructions (`zerolang-simd-v1`), and AVX2 (VEX) integer forms at 128 and 256 bits
+  (`zerolang-avx2-v1`: bitwise, compare, `vptest`, modular and saturating arithmetic, min/max,
+  multiplies, shuffles, packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`,
+  immediate/register/variable shifts, `vpmovmskb`, aligned and unaligned moves, broadcasts, and
+  `vzeroupper`) through the two-tier IR (`zerolang-ir-x64-v1`) with decoder semantic-field
+  cross-checking, refusing `havoc`-tier instructions fail-closed (SSE/AVX floating point, AVX-512,
+  and unmodeled VEX forms such as `vpmaddubsw`, `bzhi`, `bextr`, and `shlx` stay `havoc`).
+  Per-architecture `proof.json` hints support vector
   predicates (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`) and opt-in fixed-point
   loop auto-framing (`"auto_frame": true`, default `false`). For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
   (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
