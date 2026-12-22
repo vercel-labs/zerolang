@@ -561,6 +561,7 @@ function irExprWidth(expr: IrExpr): number {
     case "vecMovemask":
       return 32;
     case "bitscan":
+    case "bmiUnary":
       return expr.width;
   }
 }
@@ -599,11 +600,18 @@ function storeMemBytesLe(mem: string, addr: string, val: string, bytes: number):
   return m;
 }
 
-function smtBitscanIndex(dir: "bsf" | "bsr", w: 16 | 32 | 64, x: string): string {
-  if (dir === "bsf") {
-    let acc = bvLit(0, w);
+function smtBitscanIndex(dir: "bsf" | "bsr" | "tzcnt" | "lzcnt", w: 16 | 32 | 64, x: string): string {
+  if (dir === "bsf" || dir === "tzcnt") {
+    let acc = bvLit(dir === "tzcnt" ? w : 0, w);
     for (let i = w - 1; i >= 0; i--) {
       acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bvLit(i, w) + " " + acc + ")";
+    }
+    return acc;
+  }
+  if (dir === "lzcnt") {
+    let acc = bvLit(w, w);
+    for (let i = 0; i < w; i++) {
+      acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bvLit(w - 1 - i, w) + " " + acc + ")";
     }
     return acc;
   }
@@ -702,6 +710,8 @@ function vecExprNeedsYmm256(expr: IrVecExpr): boolean {
       return expr.width === 256 || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
     case "vecImmOp":
       return expr.width === 256 || vecExprNeedsYmm256(expr.a);
+    case "vecBinImmOp":
+      return expr.width === 256 || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
     case "vecBroadcast":
       return expr.width === 256 || vecExprNeedsYmm256(expr.a);
     case "vecExtract128":
@@ -800,6 +810,54 @@ function lowerVecExpr(
         }
         return bindBv(s, expr.width, concatMsbToLsb(parts));
       }
+      if (expr.op === "permq") {
+        const parts: string[] = [];
+        for (let i = 3; i >= 0; i--) {
+          const sel = (imm >>> (i * 2)) & 3;
+          parts.push(extractLane(a, 64, sel));
+        }
+        return bindBv(s, 256, concatMsbToLsb(parts));
+      }
+      return null;
+    }
+    case "vecBinImmOp": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, expr.b);
+      if (aRaw === null || bRaw === null) return null;
+      const w = expr.width;
+      const a = bindBv(s, w, aRaw);
+      const b = bindBv(s, expr.op === "inserti128" ? 128 : w, bRaw);
+      const imm = expr.imm & 0xff;
+      if (expr.op === "palignr") {
+        const chunks = w / 128;
+        const parts: string[] = [];
+        const zero8 = bvLit(0, 8);
+        for (let c = chunks - 1; c >= 0; c--) {
+          const base = c * 16;
+          for (let i = 15; i >= 0; i--) {
+            const idx = i + imm;
+            if (idx < 16) parts.push(extractLane(b, 8, base + idx));
+            else if (idx < 32) parts.push(extractLane(a, 8, base + (idx - 16)));
+            else parts.push(zero8);
+          }
+        }
+        return bindBv(s, w, concatMsbToLsb(parts));
+      }
+      if (expr.op === "perm2i128") {
+        const zero128 = "(_ bv0 128)";
+        const pick = (sel: number): string => {
+          if ((sel & 8) !== 0) return zero128;
+          const src = (sel & 2) === 0 ? a : b;
+          return (sel & 1) === 0 ? "((_ extract 127 0) " + src + ")" : "((_ extract 255 128) " + src + ")";
+        };
+        return bindBv(s, 256, "(concat " + pick((imm >>> 4) & 0x0f) + " " + pick(imm & 0x0f) + ")");
+      }
+      if (expr.op === "inserti128") {
+        if ((imm & 1) === 0) {
+          return bindBv(s, 256, "(concat ((_ extract 255 128) " + a + ") " + b + ")");
+        }
+        return bindBv(s, 256, "(concat " + b + " ((_ extract 127 0) " + a + "))");
+      }
       return null;
     }
     case "vecBroadcast": {
@@ -829,7 +887,9 @@ function lowerVecExpr(
       if (aRaw === null || bRaw === null) return null;
       const w = expr.width;
       const a = bindBv(s, w, aRaw);
-      const b = bindBv(s, w, bRaw);
+      const bWidth =
+        expr.op === "shl_low64" || expr.op === "shr_low64" || expr.op === "sar_low64" ? 128 : w;
+      const b = bindBv(s, bWidth, bRaw);
       const lb = expr.laneBits;
       const nLanes = w / lb;
       switch (expr.op) {
@@ -895,10 +955,11 @@ function lowerVecExpr(
           }
           return bindBv(s, w, concatMsbToLsb(parts));
         }
-        case "mullw": {
+        case "mullw":
+        case "mull": {
           const parts: string[] = [];
           for (let i = nLanes - 1; i >= 0; i--) {
-            parts.push("(bvmul " + extractLane(a, 16, i) + " " + extractLane(b, 16, i) + ")");
+            parts.push("(bvmul " + extractLane(a, lb, i) + " " + extractLane(b, lb, i) + ")");
           }
           return bindBv(s, w, concatMsbToLsb(parts));
         }
@@ -929,7 +990,8 @@ function lowerVecExpr(
         }
         case "cmpeq":
         case "cmpgt": {
-          const ones = bvLit(lb === 8 ? 0xff : lb === 16 ? 0xffff : 0xffffffff, lb);
+          const ones =
+            lb === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(lb === 8 ? 0xff : lb === 16 ? 0xffff : 0xffffffff, lb);
           const zero = bvLit(0, lb);
           const parts: string[] = [];
           for (let i = nLanes - 1; i >= 0; i--) {
@@ -937,6 +999,73 @@ function lowerVecExpr(
             const bl = extractLane(b, lb, i);
             const cond = expr.op === "cmpeq" ? "(= " + al + " " + bl + ")" : "(bvsgt " + al + " " + bl + ")";
             parts.push("(ite " + cond + " " + ones + " " + zero + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "pshufb": {
+          const chunks = w / 128;
+          const parts: string[] = [];
+          const zero8 = bvLit(0, 8);
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * 16;
+            const srcBytes: string[] = [];
+            for (let j = 0; j < 16; j++) srcBytes.push(extractLane(a, 8, base + j));
+            for (let i = 15; i >= 0; i--) {
+              const ctrl = bindBv(s, 8, extractLane(b, 8, base + i));
+              const sel = "((_ extract 3 0) " + ctrl + ")";
+              let lut = srcBytes[15] as string;
+              for (let j = 14; j >= 0; j--) {
+                lut = "(ite (= " + sel + " #x" + j.toString(16) + ") " + (srcBytes[j] as string) + " " + lut + ")";
+              }
+              parts.push("(ite (= ((_ extract 7 7) " + ctrl + ") #b1) " + zero8 + " " + lut + ")");
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "permd": {
+          const srcDwords: string[] = [];
+          for (let j = 0; j < 8; j++) srcDwords.push(extractLane(b, 32, j));
+          const parts: string[] = [];
+          for (let i = 7; i >= 0; i--) {
+            const sel = bindBv(s, 3, "((_ extract 2 0) " + extractLane(a, 32, i) + ")");
+            let lut = srcDwords[7] as string;
+            for (let j = 6; j >= 0; j--) {
+              lut = "(ite (= " + sel + " #b" + j.toString(2).padStart(3, "0") + ") " + (srcDwords[j] as string) + " " + lut + ")";
+            }
+            parts.push(lut);
+          }
+          return bindBv(s, 256, concatMsbToLsb(parts));
+        }
+        case "packusdw": {
+          const chunks = w / 128;
+          const parts: string[] = [];
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * 4;
+            for (let i = 3; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(b, 32, base + i), 32, 16, 0, 65535));
+            }
+            for (let i = 3; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(a, 32, base + i), 32, 16, 0, 65535));
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "sllv":
+        case "srlv":
+        case "srav": {
+          const bvShiftOp = expr.op === "sllv" ? "bvshl" : expr.op === "srlv" ? "bvlshr" : "bvashr";
+          const zeroLane = bvLit(0, lb);
+          const allOnes = lb === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(0xffffffff, lb);
+          const lim = bvLit(lb, lb);
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const al = bindBv(s, lb, extractLane(a, lb, i));
+            const cnt = bindBv(s, lb, extractLane(b, lb, i));
+            const satVal =
+              expr.op === "srav"
+                ? "(ite (= ((_ extract " + String(lb - 1) + " " + String(lb - 1) + ") " + al + ") #b1) " + allOnes + " " + zeroLane + ")"
+                : zeroLane;
+            parts.push("(ite (bvuge " + cnt + " " + lim + ") " + satVal + " (" + bvShiftOp + " " + al + " " + cnt + "))");
           }
           return bindBv(s, w, concatMsbToLsb(parts));
         }
@@ -1124,6 +1253,15 @@ function lowerIrExpr(
       const x = bindBv(s, expr.width, xRaw);
       return bindBv(s, expr.width, smtBitscanIndex(expr.dir, expr.width, x));
     }
+    case "bmiUnary": {
+      const xRaw = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (xRaw === null) return null;
+      const x = bindBv(s, expr.width, xRaw);
+      const one = bvLit(1, expr.width);
+      if (expr.op === "blsr") return bindBv(s, expr.width, "(bvand " + x + " (bvsub " + x + " " + one + "))");
+      if (expr.op === "blsmsk") return bindBv(s, expr.width, "(bvxor " + x + " (bvsub " + x + " " + one + "))");
+      return bindBv(s, expr.width, "(bvand " + x + " (bvneg " + x + "))");
+    }
   }
 }
 
@@ -1159,10 +1297,55 @@ function applyIrFlagSpec(
     case "bitscan": {
       const src = lowerIrExpr(s, preFlags, tmps, spec.src);
       if (src === null) return false;
-      s.zf = bindBool(s, "(= " + src + " " + bvLit(0, spec.width) + ")");
+      const zero = bvLit(0, spec.width);
+      if (spec.op === "tzcnt" || spec.op === "lzcnt") {
+        const cnt = bindBv(s, spec.width, smtBitscanIndex(spec.op, spec.width, src));
+        s.cf = bindBool(s, "(= " + src + " " + zero + ")");
+        s.zf = bindBool(s, "(= " + cnt + " " + zero + ")");
+        s.sf = freshUndefBool(s);
+        s.of = freshUndefBool(s);
+        return true;
+      }
+      s.zf = bindBool(s, "(= " + src + " " + zero + ")");
       s.cf = freshUndefBool(s);
       s.sf = freshUndefBool(s);
       s.of = freshUndefBool(s);
+      return true;
+    }
+    case "bmiUnary": {
+      const src = lowerIrExpr(s, preFlags, tmps, spec.src);
+      const res = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (src === null || res === null) return false;
+      const zero = bvLit(0, spec.width);
+      const msb = String(spec.width - 1);
+      s.zf = spec.op === "blsmsk" ? "false" : bindBool(s, "(= " + res + " " + zero + ")");
+      s.sf = bindBool(s, "(= ((_ extract " + msb + " " + msb + ") " + res + ") #b1)");
+      s.cf = spec.op === "blsi" ? bindBool(s, "(not (= " + src + " " + zero + "))") : bindBool(s, "(= " + src + " " + zero + ")");
+      s.of = "false";
+      return true;
+    }
+    case "andn": {
+      const res = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (res === null) return false;
+      const zero = bvLit(0, spec.width);
+      const msb = String(spec.width - 1);
+      s.zf = bindBool(s, "(= " + res + " " + zero + ")");
+      s.sf = bindBool(s, "(= ((_ extract " + msb + " " + msb + ") " + res + ") #b1)");
+      s.cf = "false";
+      s.of = "false";
+      return true;
+    }
+    case "vptest": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, spec.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, spec.b);
+      if (aRaw === null || bRaw === null) return false;
+      const a = bindBv(s, spec.width, aRaw);
+      const b = bindBv(s, spec.width, bRaw);
+      const zero = "(_ bv0 " + String(spec.width) + ")";
+      s.zf = bindBool(s, "(= (bvand " + a + " " + b + ") " + zero + ")");
+      s.cf = bindBool(s, "(= (bvand (bvnot " + a + ") " + b + ") " + zero + ")");
+      s.sf = "false";
+      s.of = "false";
       return true;
     }
     case "imul": {
@@ -1391,7 +1574,7 @@ function stepIrInsn(
         break;
       }
       case "writeReg": {
-        if (stmt.value.kind === "bitscan") {
+        if (stmt.value.kind === "bitscan" && (stmt.value.dir === "bsf" || stmt.value.dir === "bsr")) {
           const xRaw = lowerIrExpr(s, st, tmps, stmt.value.x);
           const idxRaw = lowerIrExpr(s, st, tmps, stmt.value);
           if (xRaw === null || idxRaw === null) {
@@ -3245,6 +3428,10 @@ export function emitX64ProofVcs(
         if (st.kind === "havocReg" && st.place.reg === "rsp") rspWritten = true;
         if (st.kind === "push" || st.kind === "pop" || st.kind === "call") rspWritten = true;
         if (st.kind === "store" || st.kind === "storeVec" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
+        if (st.kind === "setFlags" && st.spec.kind === "vptest") {
+          usesVector = true;
+          if (st.spec.width === 256) needsYmm256 = true;
+        }
         if (st.kind === "writeVec" || st.kind === "storeVec" || st.kind === "vzeroUpper") {
           usesVector = true;
           if (st.kind === "writeVec" && st.width === 256) needsYmm256 = true;
