@@ -4,10 +4,17 @@
  * one-step `zero coverage --project`.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import {
+  isTrustedEvaluatorRootPath,
+  normalizeDarwinSystemPath,
+  openSafeDirFd,
+  writeFileInSafeDirFd,
+} from "../src/coverage/safe-io.ts";
 
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
@@ -476,5 +483,36 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
     assert.equal(symMerge.status, 1);
     assert.equal((JSON.parse(symMerge.stdout) as { code: string }).code, "cov-write-failed");
     assert.equal(readFileSync(victim2, "utf8"), "UNTOUCHED-MERGE\n");
+
+    // 4. Live TOCTOU race test: swap parent directory for a symlink AFTER openSafeDirFd
+    if (process.platform === "linux") {
+      const raceRoot = join(work, "race-root");
+      const raceSub = join(raceRoot, "sub");
+      const raceMoved = join(raceRoot, "sub-moved");
+      const raceVictim = join(work, "race-victim");
+      mkdirSync(raceSub, { recursive: true });
+      mkdirSync(raceVictim, { recursive: true });
+      const handle = openSafeDirFd(raceSub, raceRoot);
+      try {
+        renameSync(raceSub, raceMoved);
+        symlinkSync(raceVictim, raceSub);
+        writeFileInSafeDirFd(handle, "anchored.covraw.json", "{\"safe\":true}\n");
+      } finally {
+        if (handle.fd >= 0) closeSync(handle.fd);
+      }
+      assert.equal(readFileSync(join(raceMoved, "anchored.covraw.json"), "utf8"), "{\"safe\":true}\n");
+      assert.equal(readdirSync(raceVictim).length, 0);
+    }
+
+    // 5. Concurrent directory creation (EEXIST), macOS aliases, and non-Linux trusted-root fail-closed check
+    const sharedDir = join(work, "parallel-dir", "leaf");
+    const h1 = openSafeDirFd(sharedDir, work);
+    const h2 = openSafeDirFd(sharedDir, work);
+    if (h1.fd >= 0) closeSync(h1.fd);
+    if (h2.fd >= 0) closeSync(h2.fd);
+    assert.equal(normalizeDarwinSystemPath("/tmp/a/b", "darwin"), "/private/tmp/a/b");
+    assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), true);
+    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp"]), false);
   });
 });

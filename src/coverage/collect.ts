@@ -6,7 +6,7 @@
  * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
  * limit-stopped runs are discarded and never pollute coverage counts.
  */
-import { join } from "node:path";
+import { closeSync } from "node:fs";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { isArm64EmuBackend, runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -15,7 +15,7 @@ import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
 import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
-import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "./safe-io.ts";
+import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -254,10 +254,19 @@ export function writeCovRawToDir(
   file: CovRawFile,
   rootDir: string | null = null,
 ): string {
-  const safeDir = ensureSafeDirNoSymlink(dir, rootDir);
-  const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
-  const outPath = join(safeDir, hex + ".covraw.json");
-  return writeFileSafeNoFollow(outPath, serializeCovRawFile(file) + "\n", safeDir);
+  const handle = openSafeDirFd(dir, rootDir);
+  try {
+    const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
+    return writeFileInSafeDirFd(handle, hex + ".covraw.json", serializeCovRawFile(file) + "\n");
+  } finally {
+    if (handle.fd >= 0) {
+      try {
+        closeSync(handle.fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
 }
 
 function expectedLeafResult(testCase: TestCase): number | null {
