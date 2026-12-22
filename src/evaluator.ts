@@ -64,7 +64,7 @@ import {
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.14.3";
+const VERSION: string = "0.14.4";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";

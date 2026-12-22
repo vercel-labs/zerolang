@@ -1,6 +1,6 @@
 {
   "name": "zerolang",
-  "version": "0.14.3",
+  "version": "0.14.4",
   "private": true,
   "description": "The toolchain for agent-written machine code",
   "license": "Apache-2.0",

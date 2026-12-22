@@ -135,10 +135,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.3";
+export const VERSION = "0.14.4";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.3";
+export const VERIFIER_VERSION = "0.14.4";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
