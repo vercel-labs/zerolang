@@ -264,9 +264,10 @@ function runMergeSubcommand(args: readonly string[]): number {
   }
 
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", null);
   } catch (err) {
-    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+    const msg: string = err instanceof Error ? err.message : String(err);
+    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
   }
 
   emit(
@@ -596,6 +597,14 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
   if (exclusionsPolicyPath !== null && effectiveExclPath === null) {
     return refuse("cov-exclusion-policy-mismatch", "--exclusions-policy supplied but no coverage-exclusions.json found");
   }
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return refuse(
+      "cov-exclusion-drift",
+      "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    );
+  }
   if (effectiveExclPath !== null) {
     const exclRes = loadAndValidateExclusions(effectiveExclPath, baseMap, {
       policyPath: exclusionsPolicyPath,
@@ -747,6 +756,17 @@ function loadProjectCountersContext(input: {
       message: "--exclusions-policy supplied but no coverage-exclusions.json found",
     };
   }
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return {
+      ok: false,
+      status: EXIT_REJECTED,
+      code: "cov-exclusion-drift",
+      message:
+        "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    };
+  }
   if (effectiveExclPath !== null) {
     const exclRes = loadAndValidateExclusions(effectiveExclPath, baseMap, {
       policyPath: input.exclusionsPolicyPath,
@@ -755,6 +775,17 @@ function loadProjectCountersContext(input: {
       return { ok: false, status: EXIT_REJECTED, code: exclRes.code, message: exclRes.message };
     }
     exclusions = exclRes.exclusions;
+    if (
+      mergedRes.merged.subject.exclusions_digest !== null &&
+      mergedRes.merged.subject.exclusions_digest !== exclusions.digest
+    ) {
+      return {
+        ok: false,
+        status: EXIT_REJECTED,
+        code: "cov-exclusion-drift",
+        message: "exclusions digest disagrees with sealed counter subject exclusions_digest",
+      };
+    }
     const execCheck = checkExcludedNotExecuted(exclusions, mergedRes.merged, input.requirePassingTestsOnly);
     if (execCheck.ok === false) {
       return { ok: false, status: EXIT_REJECTED, code: execCheck.code, message: execCheck.message };
@@ -1002,9 +1033,10 @@ function runExportSubcommand(args: readonly string[]): number {
       exclusions: ctx.exclusions,
     });
     try {
-      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", null);
     } catch (err) {
-      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
     return EXIT_OK;

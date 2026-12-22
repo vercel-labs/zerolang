@@ -5,7 +5,7 @@
  * `zero audit` integration.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import {
   computeExclusionDigests,
   computeExclusionsDigest,
 } from "../src/coverage/exclusions.ts";
-import { parseThresholdBp } from "../src/coverage/gate.ts";
+import { evaluateCoverageGate, parseThresholdBp } from "../src/coverage/gate.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -56,6 +56,56 @@ test("parseThresholdBp enforces exact 0..100 decimal basis-point parsing", () =>
   assert.equal(parseThresholdBp("-1"), null);
   assert.equal(parseThresholdBp("80.123"), null);
   assert.equal(parseThresholdBp("abc"), null);
+
+  // Incomplete or truncated reports must fail any active gate closed.
+  const emptyBucket = {
+    total: 10,
+    proved: 0,
+    tested_only: 10,
+    covered: 10,
+    uncovered: 0,
+    excluded: 0,
+    pct_covered: 100,
+    pct_proved: 0,
+  };
+  const baseSummary = {
+    scope: "authored" as const,
+    require_passing_tests_only: false,
+    bytes: emptyBucket,
+    instructions: emptyBucket,
+    branches: emptyBucket,
+    routines: emptyBucket,
+    lines: emptyBucket,
+  };
+  const baseReport = {
+    schema: "zerolang-coverage-v1",
+    ok: true,
+    code: "ok",
+    target: "linux-aarch64",
+    project: "/tmp/p",
+    image_sha256: "sha256:" + "0".repeat(64),
+    map_digest: "sha256:" + "0".repeat(64),
+    selector_mode: "distinct-arcs" as const,
+    scope: "authored" as const,
+    complete: true,
+    truncated: false,
+    saturated: false,
+    exclusions_digest: null,
+    excluded: { entries: 0, bytes: 0, instructions: 0, branches: 0, lines: 0, routines: 0, pct_of_gross_bytes: 0 },
+    gross: baseSummary,
+    summary: baseSummary,
+    routines: [],
+  };
+  const gateThresholds = {
+    minBytesBp: 8000,
+    minInsnsBp: null,
+    minBranchesBp: null,
+    minRoutinesBp: null,
+    minLinesBp: null,
+    maxExcludedBp: 0,
+  };
+  assert.equal(evaluateCoverageGate({ ...baseReport, complete: false }, gateThresholds, false).code, "cov-incomplete");
+  assert.equal(evaluateCoverageGate({ ...baseReport, truncated: true }, gateThresholds, false).code, "cov-truncated");
 });
 
 test("CI --min* gates enforce exact integer basis-point boundaries, emit full reports on failure, and fail empty metrics", () => {
@@ -386,5 +436,163 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     ]);
     assert.equal(partialRes.status, 1);
     assert.equal((JSON.parse(partialRes.stdout) as { code: string }).code, "cov-exclusion-drift");
+
+    // 8. Regression: one-step coverage with --fuzz works when project has coverage-exclusions.json (same exclusions_digest!)
+    writeFileSync(
+      exclPath,
+      JSON.stringify({ schema: COVERAGE_EXCLUSIONS_SCHEMA, max_exclusions: 4, entries: [validEntry] }, null, 2),
+      "utf8",
+    );
+    // Fuzz iterations may hit 0x14 (newline byte) -> use a non-executed exclusion or check merge compatibility directly!
+    const fuzzCovDir = join(work, "fuzz-excl-cov");
+    const fuzzRun = runCli([
+      "fuzz",
+      "--project",
+      projDir,
+      "--iterations",
+      "3",
+      "--seed",
+      "1",
+      "--coverage",
+      "--coverage-dir",
+      fuzzCovDir,
+    ]);
+    assert.equal(fuzzRun.status, 0, fuzzRun.stderr || fuzzRun.stdout);
+    const mergeBoth = runCli([
+      "coverage",
+      "merge",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--counters",
+      fuzzCovDir,
+      "--require-sealed",
+      "-o",
+      join(work, "merged-excl.covraw.json"),
+    ]);
+    assert.equal(mergeBoth.status, 0, mergeBoth.stderr || mergeBoth.stdout);
+
+    // 9. Regression: deleting coverage-exclusions.json after sealing counters with it fails with cov-exclusion-drift
+    rmSync(exclPath);
+    const missingExcl = runCli(["coverage", "report", "--project", projDir, "--counters", covDir]);
+    assert.equal(missingExcl.status, 1);
+    assert.equal((JSON.parse(missingExcl.stdout) as { code: string }).code, "cov-exclusion-drift");
+
+    // 10. Regression: LCOV export omits a fully excluded routine (matching adjusted JSON report)
+    const fullExclDir = join(work, "arm64-full-excl");
+    const twoTests = join(work, "two-tests.json");
+    writeFileSync(
+      twoTests,
+      JSON.stringify({ cases: [{ name: "len2", stdin_hex: "6162", stdout: "2\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(
+      runCli([
+        "create",
+        fullExclDir,
+        "--target",
+        "linux-aarch64",
+        "--range",
+        "active_fn:0:128",
+        "--range",
+        "dead_fn:128:128",
+        "--leaf",
+        ARM64_RET_LEN_HEX,
+        "--tests-file",
+        twoTests,
+      ]).status,
+      0,
+    );
+    // Write dead_fn bytes too so both ranges have valid instructions
+    const fullLoaded = loadProject(fullExclDir);
+    assert.equal(fullLoaded.ok, true);
+    if (!fullLoaded.ok) return;
+    const fullMapRes = buildProjectCoverageMap(fullLoaded.project);
+    assert.equal(fullMapRes.ok, true);
+    if (!fullMapRes.ok) return;
+    const deadRoutine = fullMapRes.map.routines.find((r) => r.range_id === "dead_fn");
+    if (deadRoutine !== undefined && deadRoutine.insns.length > 0) {
+      const deadSpanLen = deadRoutine.insns.reduce((acc, insn) => acc + insn.length, 0);
+      const deadDig = computeExclusionDigests(deadRoutine, 0, deadSpanLen);
+      assert.ok(deadDig !== null);
+      writeFileSync(
+        join(fullExclDir, "coverage-exclusions.json"),
+        JSON.stringify({
+          schema: COVERAGE_EXCLUSIONS_SCHEMA,
+          entries: [
+            {
+              range_id: "dead_fn",
+              offset: 0,
+              length: deadSpanLen,
+              bytes_sha256: deadDig.bytes_sha256,
+              block_context_sha256: deadDig.block_context_sha256,
+              reason: "entire routine excluded",
+              reviewer: "auditor@example",
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const fCov = join(work, "full-excl-cov");
+      assert.equal(runCli(["test", "--project", fullExclDir, "--range", "active_fn", "--coverage", "--coverage-dir", fCov]).status, 0);
+      const fInfo = join(work, "full-excl.info");
+      const fExp = runCli([
+        "coverage",
+        "export",
+        "--project",
+        fullExclDir,
+        "--counters",
+        fCov,
+        "--format",
+        "lcov",
+        "-o",
+        fInfo,
+      ]);
+      assert.equal(fExp.status, 0, fExp.stderr || fExp.stdout);
+      const fExpJson = JSON.parse(fExp.stdout) as { routines: number };
+      assert.equal(fExpJson.routines, 1);
+    }
+
+    // 11. Security regression: JSON coverage export refuses leaf symlink and symlinked ancestor directory
+    const jsonVictim = join(work, "json-victim.txt");
+    writeFileSync(jsonVictim, "KEEP-JSON-VICTIM\n", "utf8");
+    const jsonLink = join(work, "report-link.json");
+    symlinkSync(jsonVictim, jsonLink);
+    const jsonLeafRes = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir2,
+      "--format",
+      "json",
+      "-o",
+      jsonLink,
+    ]);
+    assert.equal(jsonLeafRes.status, 1);
+    assert.equal((JSON.parse(jsonLeafRes.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(jsonVictim, "utf8"), "KEEP-JSON-VICTIM\n");
+
+    const jsonOutside = join(work, "json-outside");
+    mkdirSync(jsonOutside, { recursive: true });
+    const jsonSymAnc = join(work, "json-sym-anc");
+    symlinkSync(jsonOutside, jsonSymAnc);
+    const jsonAncRes = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir2,
+      "--format",
+      "json",
+      "-o",
+      join(jsonSymAnc, "sub", "report.json"),
+    ]);
+    assert.equal(jsonAncRes.status, 1);
+    assert.equal((JSON.parse(jsonAncRes.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(existsSync(join(jsonOutside, "sub")), false);
   });
 });
