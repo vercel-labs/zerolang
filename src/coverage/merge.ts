@@ -46,13 +46,6 @@ function subjectsEqual(a: CoverageSubject, b: CoverageSubject): boolean {
   );
 }
 
-function isSubset(sub: readonly string[], sup: ReadonlySet<string>): boolean {
-  for (let i = 0; i < sub.length; i++) {
-    if (!sup.has(sub[i] as string)) return false;
-  }
-  return true;
-}
-
 function hasAnyOverlap(items: readonly string[], set: ReadonlySet<string>): boolean {
   for (let i = 0; i < items.length; i++) {
     if (set.has(items[i] as string)) return true;
@@ -159,6 +152,8 @@ export function mergeCovRawFiles(
   });
 
   const absorbedIds = new Set<string>();
+  const absorbedRunIds = new Set<string>();
+  const absorbedByLineage = new Map<string, string>();
   const entryMap = new Map<string, CovRawEntryCount>();
   const insnMap = new Map<number, CovRawInsnCount>();
   const branchMap = new Map<string, CovRawBranchCount>();
@@ -178,7 +173,28 @@ export function mergeCovRawFiles(
 
   for (let i = 0; i < ordered.length; i++) {
     const f = ordered[i] as CovRawFile;
-    if (isSubset(f.constituent_run_ids, absorbedIds)) {
+    const sortedLineage: string[] = [];
+    for (let k = 0; k < f.constituent_run_ids.length; k++) {
+      sortedLineage.push(f.constituent_run_ids[k] as string);
+    }
+    sortedLineage.sort();
+    const lineageKey = sortedLineage.join(",");
+
+    if (absorbedRunIds.has(f.run_id)) {
+      deduped += 1;
+      continue;
+    }
+    const existingForLineage = absorbedByLineage.get(lineageKey);
+    if (existingForLineage !== undefined) {
+      return {
+        ok: false,
+        code: "cov-merge-conflict",
+        message: "counter file " + f.run_id + " shares identical constituent lineage with conflicting payload " + existingForLineage,
+      };
+    }
+    // A verified single-constituent leaf whose content-addressed run_id is already absorbed
+    // inside a previously merged file is provably identical and deduplicates cleanly.
+    if (f.constituent_run_ids.length === 1 && f.constituent_run_ids[0] === f.run_id && absorbedIds.has(f.run_id)) {
       deduped += 1;
       continue;
     }
@@ -186,10 +202,12 @@ export function mergeCovRawFiles(
       return {
         ok: false,
         code: "cov-merge-conflict",
-        message: "counter file " + f.run_id + " partially overlaps already merged constituent runs",
+        message: "counter file " + f.run_id + " overlaps already merged constituent runs with unverified or conflicting payload",
       };
     }
 
+    absorbedRunIds.add(f.run_id);
+    absorbedByLineage.set(lineageKey, f.run_id);
     for (let k = 0; k < f.constituent_run_ids.length; k++) {
       absorbedIds.add(f.constituent_run_ids[k] as string);
     }

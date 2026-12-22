@@ -493,3 +493,124 @@ test("CLI zero coverage merge works end-to-end on project counter files and refu
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("non-ELF projects with catalog calls pass coverage mapping and stale catalog digests are refused", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-cov1-cat-"));
+  const keyFile = join(work, "eval.key");
+  const prevKey = process.env[KEY_PATH_ENV];
+  process.env[KEY_PATH_ENV] = keyFile;
+  try {
+    const projDir = join(work, "cat-proj");
+    const callerHex = "ba 0a 00 00 00 e8 76 00 00 00 c3";
+    const c1 = runCli([
+      "create",
+      projDir,
+      "--range",
+      "caller:4096:128",
+      "--range",
+      "memchr_slot:4224:128",
+      "--leaf",
+      "31 c0 c3",
+    ]);
+    assert.equal(c1.status, 0, c1.stderr || c1.stdout);
+
+    const placed = runCli([
+      "catalog",
+      "place",
+      "--project",
+      projDir,
+      "--range",
+      "memchr_slot",
+      "--bundle",
+      join(ROOT, "catalog/core/memchr@0.0.0"),
+    ]);
+    assert.equal(placed.status, 0, placed.stderr || placed.stdout);
+
+    const wrote = runCli([
+      "write",
+      "--project",
+      projDir,
+      "--range",
+      "caller",
+      "--leaf-hex",
+      callerHex,
+    ]);
+    assert.equal(wrote.status, 0, wrote.stderr || wrote.stdout);
+
+    const loaded = loadProject(projDir);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
+    const mapped = buildProjectCoverageMap(loaded.project);
+    assert.equal(mapped.ok, true, mapped.ok ? "" : mapped.code + ": " + mapped.message);
+    if (!mapped.ok) return;
+    assert.equal(mapped.map.routines.length, 2);
+    assert.equal(mapped.map.routines[0]!.scope, "authored");
+    assert.equal(mapped.map.routines[1]!.scope, "catalog");
+
+    // Stale catalog bundle_digest in project.json must be refused
+    const projFilePath = join(projDir, "project.json");
+    const projText = readFileSync(projFilePath, "utf8");
+    const mutated = projText.replace(
+      loaded.project.file.ranges[1]!.catalog!.bundle_digest,
+      "sha256:" + "0".repeat(64),
+    );
+    writeFileSync(projFilePath, mutated, "utf8");
+    const reloaded = loadProject(projDir);
+    assert.equal(reloaded.ok, true);
+    if (!reloaded.ok) return;
+    const staleMap = buildProjectCoverageMap(reloaded.project);
+    assert.equal(staleMap.ok, false);
+    if (!staleMap.ok) assert.equal(staleMap.code, "catalog-digest-mismatch");
+  } finally {
+    if (prevKey === undefined) delete process.env[KEY_PATH_ENV];
+    else process.env[KEY_PATH_ENV] = prevKey;
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("mergeCovRawFiles refuses counter files with identical constituent lineage but conflicting payloads", () => {
+  const built = buildLeafCoverageMap(hexBytes(LEAF_CLAMP_HEX), "linux-x86_64", "leaf_clamp");
+  assert.equal(built.ok, true);
+  if (!built.ok) return;
+  const subject = makeSubject(built.map);
+
+  const idA = "sha256:" + "a".repeat(64);
+  const idB = "sha256:" + "b".repeat(64);
+
+  const merged1 = buildCovRawFile({
+    provenance: "direct",
+    subject,
+    manifest: makeManifest({ expected_cases: 2, completed_cases: 2 }),
+    entries: [{ range_id: "leaf_clamp", test_entries: 2, fuzz_entries: 0 }],
+    insns: [{ image_offset: 0, test_hits: 2, fuzz_hits: 0 }],
+    branches: [],
+    constituentRunIds: [idA, idB],
+  });
+  const merged2Conflicting = buildCovRawFile({
+    provenance: "direct",
+    subject,
+    manifest: makeManifest({ expected_cases: 2, completed_cases: 2 }),
+    entries: [{ range_id: "leaf_clamp", test_entries: 9, fuzz_entries: 0 }],
+    insns: [{ image_offset: 0, test_hits: 9, fuzz_hits: 0 }],
+    branches: [],
+    constituentRunIds: [idA, idB],
+  });
+
+  const res = mergeCovRawFiles([merged1, merged2Conflicting], { map: built.map });
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.code, "cov-merge-conflict");
+
+  // Single-constituent file claiming a different constituent_run_ids[0] than its run_id is rejected on parse
+  const forgedLeaf = buildCovRawFile({
+    provenance: "direct",
+    subject,
+    manifest: makeManifest(),
+    entries: [],
+    insns: [{ image_offset: 0, test_hits: 7, fuzz_hits: 0 }],
+    branches: [],
+    constituentRunIds: [idA],
+  });
+  const forgedParse = parseCovRawJson(serializeCovRawFile(forgedLeaf), built.map);
+  assert.equal(forgedParse.ok, false);
+  if (!forgedParse.ok) assert.equal(forgedParse.code, "cov-merge-conflict");
+});

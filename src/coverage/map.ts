@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
-import { resolveBundle } from "../catalog/place.ts";
+import { placedRangeProblem, placementTargets, resolveBundle } from "../catalog/place.ts";
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { buildCfg } from "../verify/cfg.ts";
@@ -597,12 +597,20 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       return { ok: false, code: "project-invalid", message: verdict.message, offset: null };
     }
   } else {
+    const placed = placementTargets(project.app, project.file.ranges);
+    if (placed.ok === false) {
+      return { ok: false, code: placed.code, message: placed.message, offset: null };
+    }
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i] as RangeSpec;
       if (range.catalog !== undefined) continue;
       const bytes = usedBytes(project.app, range);
       if (bytes.length === 0) continue;
-      const res = verifyLeaf(bytes, profile);
+      const res = verifyLeaf(bytes, profile, {
+        callerRangeId: range.range_id,
+        callerVa: range.file_offset,
+        targets: placed.targets,
+      });
       if (res.ok === false) {
         return {
           ok: false,
@@ -631,6 +639,15 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       const resolved = resolveBundle(range.catalog);
       if (resolved.ok === false) {
         return { ok: false, code: resolved.code, message: resolved.message, offset: range.file_offset };
+      }
+      const pinProblem = placedRangeProblem(project.app, range, resolved);
+      if (pinProblem !== null) {
+        return {
+          ok: false,
+          code: pinProblem.code,
+          message: pinProblem.message,
+          offset: range.file_offset,
+        };
       }
       if (!bytesEqual(bytes, resolved.bytes)) {
         return {

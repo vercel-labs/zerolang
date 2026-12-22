@@ -717,6 +717,13 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
       message: "run_id does not match canonical counter payload content",
     };
   }
+  if (constituent_run_ids.length === 1 && constituent_run_ids[0] !== run_id) {
+    return {
+      ok: false,
+      code: "cov-merge-conflict",
+      message: "single-constituent counter file run_id does not match constituent_run_ids[0]",
+    };
+  }
 
   const sealRaw = objGet(root, "seal");
   let seal: CovRawSeal | null = null;
