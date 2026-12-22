@@ -30,7 +30,7 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, findDeltaRegCycle, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -3114,6 +3114,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
   // `len = r12 - rdi` / `index = rdi - p`: a delta is a 64-bit offset, so it needs a u64
   // parameter or result, and its subtrahend must be a plain register binding.
+  const deltaEdges = new Map<string, string>();
   for (const [paramName, minusReg] of hintParamMinus) {
     const sp = findParam(spec, paramName);
     if (sp === null) {
@@ -3138,14 +3139,24 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       return { ok: false, code: "prove-binding-error", message: `no register binding for '${paramName}'` };
     }
     const regBase = canonicalX64RegBase(reg);
+    const minusCheck = validateX64LocForSort(minusReg, "u64", false);
     const minusBase = canonicalX64RegBase(minusReg);
-    if (minusBase === null || (regBase !== null && regBase === minusBase)) {
+    if (!minusCheck.ok || regBase === null || minusBase === null || regBase === minusBase) {
       return {
         ok: false,
         code: "prove-invalid-bindings",
-        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct architectural register`,
+        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct 64-bit architectural register`,
       };
     }
+    deltaEdges.set(regBase, minusBase);
+  }
+  const cycleReg = findDeltaRegCycle(deltaEdges);
+  if (cycleReg !== null) {
+    return {
+      ok: false,
+      code: "prove-invalid-bindings",
+      message: `cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+    };
   }
   for (const [resultName, minusParam] of hintRetMinus) {
     const sr = findResult(spec, resultName);
@@ -4442,10 +4453,8 @@ export function emitX64ProofVcs(
     const fnName = "fold_" + String(i);
     foldFnNames.set(f.name, fnName);
     baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
-    const cntReg = paramBindings.get(f.count);
-    const ptrReg = paramBindings.get(f.ptr);
-    const cntTerm = cntReg !== undefined ? readReg(entry.st, cntReg) : null;
-    const ptrTerm = ptrReg !== undefined ? readReg(entry.st, ptrReg) : null;
+    const cntTerm = readSpan64(f.count);
+    const ptrTerm = paramDelta.has(f.ptr) ? null : paramTerm(f.ptr);
     if (cntTerm === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
     }
@@ -4471,8 +4480,7 @@ export function emitX64ProofVcs(
     const stepIdx = "fn_" + String(i);
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     const ptr2Name = f.ptr2 ?? null;
-    const ptr2Reg = ptr2Name !== null ? paramBindings.get(ptr2Name) : undefined;
-    const ptr2Term = ptr2Reg !== undefined ? readReg(entry.st, ptr2Reg) : null;
+    const ptr2Term = ptr2Name !== null ? (paramDelta.has(ptr2Name) ? null : paramTerm(ptr2Name)) : null;
     if (ptr2Name !== null && ptr2Term === null) {
       return { ok: false, code: "prove-lower-error", message: `fold '${f.name}' references unbound ptr2 '${ptr2Name}'` };
     }

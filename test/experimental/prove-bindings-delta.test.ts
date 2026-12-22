@@ -11,12 +11,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT, runCli } from "../harness.ts";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
-import { parseAndValidateSpec } from "../../src/experimental/prove/index.ts";
+import { emitArm64ProofVcs, emitWasm32ProofVcs, parseAndValidateSpec } from "../../src/experimental/prove/index.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 
 const FIXTURES = resolve(ROOT, "test/experimental/fixtures/prove");
@@ -212,4 +213,383 @@ test("delta bindings: emitX64ProofVcs itself refuses a delta on a contract-pinne
   const emitted = emitX64ProofVcs(hexBytes(readFixture("bindings-delta.hex")), pinned as typeof spec, hints, false, true);
   assert.equal(emitted.ok, false, "a pinned result must not be redefined as a difference");
   assert.equal((emitted as { code: string }).code, "prove-invalid-bindings");
+});
+
+test("delta bindings: a contract-pinned parameter refuses minus_reg in parseProofHints", () => {
+  const spec = specOf("bindings-delta.spec.json");
+  const pinned = {
+    ...spec,
+    params: spec.params.map((p) => (p.name === "len" ? { ...p, abiReg: "rsi" } : p)),
+  };
+  const hints = JSON.parse(readFixture("bindings-delta.x86_64.proof.json")) as Record<string, unknown>;
+  hints["reg_bindings"] = { p: "rdi", len: { reg: "rsi", minus_reg: "rdi" } };
+  const parsed = parseProofHints(JSON.stringify(hints), pinned as typeof spec);
+  assert.equal(parsed.ok, false, "a pinned parameter must not be redefined as a difference");
+  assert.equal((parsed as { code: string }).code, "hints-contract-mismatch");
+});
+
+test("delta bindings: sub-64-bit minus_reg is refused by both parseProofHints and emitX64ProofVcs", () => {
+  const spec = specOf("bindings-delta.spec.json");
+  for (const subReg of ["edi", "dil"]) {
+    const hints = JSON.parse(readFixture("bindings-delta.x86_64.proof.json")) as Record<string, unknown>;
+    hints["reg_bindings"] = { p: "rdi", len: { reg: "r12", minus_reg: subReg } };
+    const parsed = parseProofHints(JSON.stringify(hints), spec);
+    assert.equal(parsed.ok, false, `sub-64-bit minus_reg '${subReg}' must be refused by parseProofHints`);
+    assert.equal((parsed as { code: string }).code, "hints-invalid-reg");
+  }
+
+  const emitted = emitX64ProofVcs(
+    hexBytes(readFixture("bindings-delta.hex")),
+    spec,
+    {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      regBindings: [
+        { param: "p", reg: "rdi" },
+        { param: "len", reg: "r12", minusReg: "edi" },
+      ],
+      retBindings: [{ result: "index", loc: "rdi", minusParam: "p" }],
+      invariants: [],
+    },
+    false,
+    true,
+  );
+  assert.equal(emitted.ok, false, "sub-64-bit minusReg must be refused by emitX64ProofVcs");
+  assert.equal((emitted as { code: string }).code, "prove-invalid-bindings");
+});
+
+test("delta bindings: emitArm64ProofVcs and emitWasm32ProofVcs refuse programmatic minusReg and minusParam", () => {
+  const scalarSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "int", sort: "u64" },
+        { name: "b", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "a" } }],
+    }),
+    null,
+  );
+  assert.equal(scalarSpecRes.ok, true, scalarSpecRes.ok ? "" : `${scalarSpecRes.code}: ${scalarSpecRes.message}`);
+  const scalarSpec = (scalarSpecRes as { ok: true; spec: Parameters<typeof emitArm64ProofVcs>[1] }).spec;
+
+  // ARM64: `ret` (0xd65f03c0 LE)
+  const arm64Ret = [0xc0, 0x03, 0x5f, 0xd6];
+  const armBase = emitArm64ProofVcs(arm64Ret, scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-aarch64",
+    regBindings: [
+      { param: "a", reg: "x0" },
+      { param: "b", reg: "x1" },
+    ],
+    retBindings: [{ result: "r", loc: "x0" }],
+    invariants: [],
+  });
+  assert.equal(armBase.ok, true, armBase.ok ? "" : `${armBase.code}: ${armBase.message}`);
+
+  const armMinusReg = emitArm64ProofVcs(arm64Ret, scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-aarch64",
+    regBindings: [
+      { param: "a", reg: "x0" },
+      { param: "b", reg: "x1", minusReg: "x0" },
+    ],
+    retBindings: [{ result: "r", loc: "x0" }],
+    invariants: [],
+  });
+  assert.equal(armMinusReg.ok, false, "ARM64 prover must fail closed on programmatic minusReg");
+  assert.equal((armMinusReg as { code: string }).code, "prove-invalid-bindings");
+
+  const armMinusParam = emitArm64ProofVcs(arm64Ret, scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-aarch64",
+    regBindings: [
+      { param: "a", reg: "x0" },
+      { param: "b", reg: "x1" },
+    ],
+    retBindings: [{ result: "r", loc: "x0", minusParam: "a" }],
+    invariants: [],
+  });
+  assert.equal(armMinusParam.ok, false, "ARM64 prover must fail closed on programmatic minusParam");
+  assert.equal((armMinusParam as { code: string }).code, "prove-invalid-bindings");
+
+  // Wasm32: (func (export "f") (param i64 i64) (result i64) (local.get 0))
+  const wasmId = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x07, 0x01, 0x60, 0x02, 0x7e, 0x7e, 0x01, 0x7e,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const wasmBase = emitWasm32ProofVcs(wasmId, "f", scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    regBindings: [
+      { param: "a", reg: "local0" },
+      { param: "b", reg: "local1" },
+    ],
+    retBindings: [{ result: "r", loc: "ret0" }],
+    invariants: [],
+  });
+  assert.equal(wasmBase.ok, true, wasmBase.ok ? "" : `${wasmBase.code}: ${wasmBase.message}`);
+
+  const wasmMinusReg = emitWasm32ProofVcs(wasmId, "f", scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    regBindings: [
+      { param: "a", reg: "local0" },
+      { param: "b", reg: "local1", minusReg: "local0" },
+    ],
+    retBindings: [{ result: "r", loc: "ret0" }],
+    invariants: [],
+  });
+  assert.equal(wasmMinusReg.ok, false, "wasm32 prover must fail closed on programmatic minusReg");
+  assert.equal((wasmMinusReg as { code: string }).code, "prove-invalid-bindings");
+
+  const wasmMinusParam = emitWasm32ProofVcs(wasmId, "f", scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    regBindings: [
+      { param: "a", reg: "local0" },
+      { param: "b", reg: "local1" },
+    ],
+    retBindings: [{ result: "r", loc: "ret0", minusParam: "a" }],
+    invariants: [],
+  });
+  assert.equal(wasmMinusParam.ok, false, "wasm32 prover must fail closed on programmatic minusParam");
+  assert.equal((wasmMinusParam as { code: string }).code, "prove-invalid-bindings");
+});
+
+test("delta bindings: fold counts apply minus_reg and refute a routine that fails at raw reg == UINT64_MAX", () => {
+  const specText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+      { name: "len", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "out", sort: "u64" }],
+    folds: [
+      {
+        name: "sum",
+        ptr: "p",
+        count: "len",
+        elem: "u8",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: {
+          op: "add",
+          a: { op: "acc" },
+          b: { op: "zext", target: "u64", x: { op: "elem" } },
+        },
+      },
+    ],
+    requires: [
+      { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } },
+    ],
+    ensures: [
+      { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "sum", index: { op: "param", name: "len" } } },
+    ],
+  });
+  const hintsText = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    reg_bindings: {
+      p: "rdi",
+      len: { reg: "r12", minus_reg: "rdi" },
+    },
+    ret_bindings: { out: "rax" },
+    invariants: [],
+  });
+
+  const parsedSpec = parseAndValidateSpec(specText, null);
+  assert.equal(parsedSpec.ok, true, parsedSpec.ok ? "" : `${parsedSpec.code}: ${parsedSpec.message}`);
+  const spec = (parsedSpec as { ok: true; spec: Parameters<typeof parseProofHints>[1] }).spec;
+  const parsedHints = parseProofHints(hintsText, spec);
+  assert.equal(parsedHints.ok, true, parsedHints.ok ? "" : `${parsedHints.code}: ${parsedHints.message}`);
+  const hints = (parsedHints as { ok: true; hints: NonNullable<Parameters<typeof emitX64ProofVcs>[2]> }).hints;
+
+  // Wrong routine: returns 1 when r12 == UINT64_MAX (valid when rdi == r12 == UINT64_MAX, len == 0), 0 otherwise.
+  //   31 c0          xor eax, eax
+  //   49 83 fc ff    cmp r12, -1
+  //   0f 94 c0       sete al
+  //   c3             ret
+  const wrongHex = "0000: 31 c0 49 83 fc ff 0f 94 c0 c3\n";
+  // Correct routine: xor eax, eax; ret
+  const rightHex = "0000: 31 c0 c3\n";
+
+  const emitted = emitX64ProofVcs(hexBytes(wrongHex), spec, hints, false, true);
+  assert.equal(emitted.ok, true, emitted.ok ? "" : `${emitted.code}: ${emitted.message}`);
+  const vcs = (emitted as { ok: true; vcs: { name: string; smt2: string }[] }).vcs;
+  const entry = vcs.find((v) => v.name === "vc_entry_0_ret");
+  assert.ok(entry !== undefined);
+  assert.match(
+    entry.smt2,
+    /\(assert \(bvult \(bvsub s0_r12 s0_rdi\) #xffffffffffffffff\)\)/,
+    "fold count bound must use the logical delta (r12 - rdi), not raw r12",
+  );
+  assert.doesNotMatch(
+    entry.smt2,
+    /\(assert \(bvult s0_r12 #xffffffffffffffff\)\)/,
+    "fold count bound must not constrain the raw register r12",
+  );
+
+  if (HAS_Z3) {
+    const dir = mkdtempSync(join(tmpdir(), "zero-delta-fold-"));
+    try {
+      const specPath = join(dir, "spec.json");
+      const hintsPath = join(dir, "hints.json");
+      const wrongPath = join(dir, "wrong.hex");
+      const rightPath = join(dir, "right.hex");
+      writeFileSync(specPath, specText, "utf8");
+      writeFileSync(hintsPath, hintsText, "utf8");
+      writeFileSync(wrongPath, wrongHex, "utf8");
+      writeFileSync(rightPath, rightHex, "utf8");
+
+      const badRun = runCli([
+        "--experimental=prove", "prove",
+        "--smt-only", "--target", "linux-x86_64",
+        "--hex", wrongPath,
+        "--spec", specPath,
+        "--hints", hintsPath,
+        "--timeout-ms", "20000",
+      ]);
+      assert.notEqual(badRun.status, 0, "wrong routine must not prove");
+      const badRec = JSON.parse(badRun.stdout) as { ok: boolean; verdict: string };
+      assert.equal(badRec.ok, false);
+      assert.equal(badRec.verdict, "REFUTED");
+
+      const okRun = runCli([
+        "--experimental=prove", "prove",
+        "--smt-only", "--target", "linux-x86_64",
+        "--hex", rightPath,
+        "--spec", specPath,
+        "--hints", hintsPath,
+        "--timeout-ms", "20000",
+      ]);
+      assert.equal(okRun.status, 0, okRun.stdout + okRun.stderr);
+      const okRec = JSON.parse(okRun.stdout) as { ok: boolean; verdict: string };
+      assert.equal(okRec.ok, true);
+      assert.equal(okRec.verdict, "PROVED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("delta bindings: cyclic minus_reg graphs are refused by both parseProofHints and emitX64ProofVcs", () => {
+  const parsedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "int", sort: "u64" },
+        { name: "b", kind: "int", sort: "u64" },
+        { name: "c", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(parsedSpec.ok, true, parsedSpec.ok ? "" : `${parsedSpec.code}: ${parsedSpec.message}`);
+  const spec = (parsedSpec as { ok: true; spec: Parameters<typeof parseProofHints>[1] }).spec;
+  const zeroRetBytes = [0x31, 0xc0, 0xc3];
+
+  const cyclicCases: {
+    name: string;
+    jsonRegBindings: Record<string, unknown>;
+    apiRegBindings: { param: string; reg: string; minusReg?: string }[];
+  }[] = [
+    {
+      name: "2-cycle (a = rdi - rsi, b = rsi - rdi)",
+      jsonRegBindings: {
+        a: { reg: "rdi", minus_reg: "rsi" },
+        b: { reg: "rsi", minus_reg: "rdi" },
+        c: "rdx",
+      },
+      apiRegBindings: [
+        { param: "a", reg: "rdi", minusReg: "rsi" },
+        { param: "b", reg: "rsi", minusReg: "rdi" },
+        { param: "c", reg: "rdx" },
+      ],
+    },
+    {
+      name: "3-cycle (a = rdi - rsi, b = rsi - rdx, c = rdx - rdi)",
+      jsonRegBindings: {
+        a: { reg: "rdi", minus_reg: "rsi" },
+        b: { reg: "rsi", minus_reg: "rdx" },
+        c: { reg: "rdx", minus_reg: "rdi" },
+      },
+      apiRegBindings: [
+        { param: "a", reg: "rdi", minusReg: "rsi" },
+        { param: "b", reg: "rsi", minusReg: "rdx" },
+        { param: "c", reg: "rdx", minusReg: "rdi" },
+      ],
+    },
+    {
+      name: "node leading into a 2-cycle (a = rcx - rdi, b = rdi - rsi, c = rsi - rdi)",
+      jsonRegBindings: {
+        a: { reg: "rcx", minus_reg: "rdi" },
+        b: { reg: "rdi", minus_reg: "rsi" },
+        c: { reg: "rsi", minus_reg: "rdi" },
+      },
+      apiRegBindings: [
+        { param: "a", reg: "rcx", minusReg: "rdi" },
+        { param: "b", reg: "rdi", minusReg: "rsi" },
+        { param: "c", reg: "rsi", minusReg: "rdi" },
+      ],
+    },
+  ];
+
+  for (const tc of cyclicCases) {
+    const parsed = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: tc.jsonRegBindings,
+        ret_bindings: { out: "rax" },
+        invariants: [],
+      }),
+      spec,
+    );
+    assert.equal(parsed.ok, false, `${tc.name}: parseProofHints must refuse cyclic minus_reg`);
+    assert.equal((parsed as { code: string }).code, "hints-invalid-reg");
+
+    const emitted = emitX64ProofVcs(
+      zeroRetBytes,
+      spec,
+      {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        regBindings: tc.apiRegBindings,
+        retBindings: [{ result: "out", loc: "rax" }],
+        invariants: [],
+      },
+      false,
+      true,
+    );
+    assert.equal(emitted.ok, false, `${tc.name}: emitX64ProofVcs must refuse cyclic minusReg`);
+    assert.equal((emitted as { code: string }).code, "prove-invalid-bindings");
+  }
+
+  // An acyclic chain (a = rdi, b = r12 - rdi, c = r13 - r12) keeps all parameters independent.
+  const chainParsed = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: {
+        a: "rdi",
+        b: { reg: "r12", minus_reg: "rdi" },
+        c: { reg: "r13", minus_reg: "r12" },
+      },
+      ret_bindings: { out: "rax" },
+      invariants: [],
+    }),
+    spec,
+  );
+  assert.equal(chainParsed.ok, true, chainParsed.ok ? "" : `${chainParsed.code}: ${chainParsed.message}`);
+  const chainHints = (chainParsed as { ok: true; hints: NonNullable<Parameters<typeof emitX64ProofVcs>[2]> }).hints;
+  const chainEmitted = emitX64ProofVcs(zeroRetBytes, spec, chainHints, false, true);
+  assert.equal(chainEmitted.ok, true, chainEmitted.ok ? "" : `${chainEmitted.code}: ${chainEmitted.message}`);
 });

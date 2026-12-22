@@ -2803,10 +2803,24 @@ function buildBindings(
     }
     for (let i = 0; i < hints.regBindings.length; i++) {
       const b = hints.regBindings[i] as (typeof hints.regBindings)[number];
+      if (b.minusReg !== undefined && b.minusReg !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `param '${b.param}': 'minus_reg' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintParamMap.set(b.param, b.reg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const b = hints.retBindings[i] as (typeof hints.retBindings)[number];
+      if (b.minusParam !== undefined && b.minusParam !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${b.result}': 'minus_param' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintRetMap.set(b.result, b.loc);
     }
   }

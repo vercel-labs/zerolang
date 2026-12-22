@@ -1740,10 +1740,24 @@ export function buildWasmBindings(
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
+      if (rb.minusReg !== undefined && rb.minusReg !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `parameter '${rb.param}': 'minus_reg' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintParamMap.set(rb.param, rb.reg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const rb = hints.retBindings[i] as ProofHints["retBindings"][number];
+      if (rb.minusParam !== undefined && rb.minusParam !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${rb.result}': 'minus_param' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintRetMap.set(rb.result, rb.loc);
     }
   }

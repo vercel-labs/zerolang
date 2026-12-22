@@ -179,6 +179,24 @@ export function validateX64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
+/**
+ * Finds any directed cycle in a register delta-binding graph (`reg -> minus_reg`).
+ * Since each parameter binds a distinct architectural register, every node has out-degree <= 1;
+ * a cycle constrains independent parameters to sum to zero mod 2^64.
+ */
+export function findDeltaRegCycle(edges: Map<string, string>): string | null {
+  for (const [startBase] of edges) {
+    const visited = new Set<string>();
+    let cur: string | undefined = startBase;
+    while (cur !== undefined) {
+      if (visited.has(cur)) return cur;
+      visited.add(cur);
+      cur = edges.get(cur);
+    }
+  }
+  return null;
+}
+
 export function isValidArm64Flag(name: string): boolean {
   return (
     name === "n" ||
@@ -497,6 +515,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       return { ok: false, code: "hints-invalid", message: "reg_bindings must be an object" };
     }
     const seenParamBase = new Map<string, string>();
+    const deltaEdges = new Map<string, string>();
     for (let i = 0; i < rb.keys.length; i++) {
       const pname = rb.keys[i] as string;
       const parsed = parseBindingValue(rb.values[i] as JsonValue, "minus_reg", "reg");
@@ -513,8 +532,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
         const regBase = canonicalX64RegBase(rval);
         const minusBase = canonicalX64RegBase(parsed.minus);
-        if (!isValidX64Reg(parsed.minus) || regBase === null || minusBase === null) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must be a valid x86-64 GPR` };
+        if (!validateX64LocForSort(parsed.minus, "u64", false).ok || regBase === null || minusBase === null) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must be a valid 64-bit x86-64 GPR` };
         }
         if (regBase === minusBase) {
           return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must differ from 'reg'` };
@@ -613,6 +632,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           const sp = spec.params[j] as RoutineSpec["params"][number];
           if (sp.name !== pname) continue;
           const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          if (sp.abiReg !== undefined && parsed.minus !== null) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `reg_bindings['${pname}']: 'minus_reg' cannot be applied to a parameter the contract pins to '${sp.abiReg}'`,
+            };
+          }
           if (sp.abiReg !== undefined) {
             const cBase = canonicalX64RegBase(sp.abiReg);
             const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
@@ -635,8 +661,19 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           break;
         }
         seenParamBase.set(base, pname);
+        if (parsed.minus !== null) {
+          deltaEdges.set(base, canonicalX64RegBase(parsed.minus) as string);
+        }
       }
       regBindings.push(parsed.minus === null ? { param: pname, reg: rval } : { param: pname, reg: rval, minusReg: parsed.minus });
+    }
+    const cycleReg = findDeltaRegCycle(deltaEdges);
+    if (cycleReg !== null) {
+      return {
+        ok: false,
+        code: "hints-invalid-reg",
+        message: `reg_bindings: cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+      };
     }
   }
 
