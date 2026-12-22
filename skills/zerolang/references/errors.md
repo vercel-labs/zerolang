@@ -49,6 +49,8 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `branch-target-mismatch` | Branch bytes disagree with `; label:` or offset comment | Recompute displacement or run `zero offset propose` |
 | `ruler-mismatch` | Line prefix (`0008:`) disagrees with byte offset | Run `zero fmt --file <path> [--target <id>]` |
 | `opcode-not-allowed` | Instruction outside active profile (`syscall`/`svc`, `x18`, SIMD in scalar leaf, indirect jump) | Use allowed ops, switch `--profile`, or place a catalog bundle |
+| `elf-isa-note-missing` / `elf-missing-cpu-gate` | ELF uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions without the matching `GNU_PROPERTY` bit or pinned CPUID/XGETBV envelope | Start from `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, or `elf64-pie-avx512-cet` |
+| `cpu-feature-missing` | Host CPU lacks an ISA feature required by the verified routine | Check `zero host-features --json` or target a lower ISA profile |
 | `stack-imbalance` | Unbalanced `rsp`/`sp`, unaligned AArch64 `sp`, or clobbered callee-saved reg | Restore callee-saved regs and `rsp`/`sp` before every `ret` |
 | `stale-base` / `receipt-untrusted` | Project file edited by hand | Use `zero write`, `zero edit`, or `zero rollback` |
 | `criteria-frozen` | `--intent-file` or `--tests-file` passed after first authored `write` | Omit criteria flags on subsequent writes |

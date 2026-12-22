@@ -105,15 +105,15 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.14.4","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.15.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.14.4","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.14.4 (linux-x86_64)`, where the value
+Without `--json`, `zero --version` prints one line, `zero 0.15.0 (linux-x86_64)`, where the value
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
 
@@ -138,8 +138,8 @@ The report holds:
 | `profiles` | One row per ISA profile, with `profile`, `target`, `required_isa`, `scope`, `can_verify`, `can_run`, `runtime`, and `missing_features` |
 
 `can_verify` is true for every profile, because verification is static. `can_run` is true only when
-the host holds the features the profile needs and a guest can run the code. `scope` is `full`, or
-`verify-only` for `zerolang-avx512-v1`. `runtime` is `native-guest-exec`, `arm64-emulator`,
+the host holds the features the profile needs and a guest can run the code. `scope` is `full` for
+every shipped profile, including `zerolang-avx512-v1`. `runtime` is `native-guest-exec`, `arm64-emulator`,
 `unavailable-cpu`, or `missing-guest-exec`. For an x86-64 profile this host cannot run,
 `missing_features` names what it lacks, such as `avx512f`, or `linux-x86_64-host` on another
 platform. Both AArch64 profiles report `can_run: true` on every host, because the built-in emulator

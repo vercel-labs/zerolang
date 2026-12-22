@@ -47,7 +47,9 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 
 - `abi.clobbers` and `abi.preserves` must partition all general-purpose registers (plus `flags`)
   with no overlap and no missing register. `rsp` and callee-saved registers (`rbx`, `rbp`,
-  `r12`–`r15`) may never appear in `abi.clobbers`.
+  `r12`–`r15`) may never appear in `abi.clobbers`. On `linux-aarch64` under a vector profile
+  (`zerolang-neon-arm64-v1`), AAPCS64 callee-saved SIMD registers `v8` through `v15` must appear in
+  `abi.preserves` and may never appear in `abi.clobbers`.
 - A `self_verified` routine may not declare a `syscall:*` `side_effect_class`.
 - An `audited_syscall_primitive` routine on `linux-x86_64` must include `rcx` and `r11` in
   `abi.clobbers` because the x86-64 `syscall` instruction overwrites both. On `linux-aarch64`,

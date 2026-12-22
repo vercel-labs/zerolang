@@ -22,8 +22,8 @@ zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no
 
 ```sh
 # Verified leaf execution and register tracing (space-separated flags only)
-zero run-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 616263
-zero trace-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
+zero run-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 616263
+zero trace-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
 
 # Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
 zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
@@ -65,14 +65,42 @@ zero --experimental=hex-index slice --file prog.hex --routine main
 zero --experimental=hex-index lint --file prog.hex --scope main
 
 # prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
-#        (linux-x86_64, linux-aarch64, wasm32)
+#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 Core/SIMD128)
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
 zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
-zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
+zero --experimental=prove prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
+zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
+zero --experimental=prove spec-check --spec add.spec.json --target wasm32
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
+zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
 ```
 
 Parallelism and caching: `--jobs <1..32>` sets solver queries in flight, and solved results are
 cached outside the repository (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`,
-`--cache-max-mb`, and `--clear-cache`. A receipt records `cache: { enabled, hit, key }`.
+`--cache-max-mb`, and `--clear-cache`. A receipt records `cache: { enabled, hit, key }`, and x86-64
+side-channel receipts under `x86_64-doitm-v1` also bind `doitm_list_revision` (`2024-03`).
+
+Note on targets and specs: `prove` and `spec-*` take `--target wasm32` (not `wasm32-core`,
+`wasm32-wasi`, or `wasm32-browser`). Each entry in `params` requires `"kind": "int" | "ptr"`, and
+parameter references use `"op": "param"` (not `"var"`, which binds quantifiers). Minimal
+`zerolang-spec-v1` example for `add(u32, u32) -> u32`:
+
+```json
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "a", "kind": "int", "sort": "u32" },
+    { "name": "b", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "sum", "sort": "u32" }],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "sum" },
+      "b": { "op": "add", "a": { "op": "param", "name": "a" }, "b": { "op": "param", "name": "b" } }
+    }
+  ]
+}
+```

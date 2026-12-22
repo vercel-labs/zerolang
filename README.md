@@ -108,7 +108,7 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32) |
 | CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
 | Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, and wasm32, with functional and side-channel proofs) |
-| Catalog bundles | 94 across 10 domains (83 x86-64, 11 AArch64, totaling 16,188 code bytes and 375 public cases) |
+| Catalog bundles | 95 across 10 domains (83 x86-64, 12 AArch64, totaling 16,272 code bytes and 383 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
@@ -127,8 +127,9 @@ verification history:
 
 - **Native targets:** Linux `x86_64` and Linux `aarch64`, ELF64, statically linked,
   position-independent, no `PT_INTERP`, no dynamic section, `W^X` segments, and a non-executable
-  stack. Templates `elf64-pie`, `elf64-pie-simd`, `elf64-pie-cet`, and `elf64-pie-arm64` ship with
-  pinned startup envelopes.
+  stack. Templates `elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`,
+  `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, and
+  `elf64-pie-neon-arm64` ship with pinned startup envelopes.
 - **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` modules, specified in
   `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
@@ -249,15 +250,16 @@ Experimental commands may change or be removed without a major release:
   files across `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` filtering on check
   commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
-  functional-correctness proving (`zero prove`) for `linux-x86_64`, `linux-aarch64`, and `wasm32`
-  routines, with constant-time and secret-erasure proofs on all three targets. Proofs run on a
-  solver pool behind `--jobs` and cache solved results outside the repository. See
-  `docs/experimental/prove.md`.
+  functional-correctness proving (`zero prove`) for `linux-x86_64` (scalar, SSE2, AVX2 + BMI1 +
+  `bzhi` + `popcnt`, and AVX-512 EVEX integer + opmask), `linux-aarch64` (scalar and ARMv8.0-A NEON
+  integer), and `wasm32` (Core, Bulk, and SIMD128) routines, with constant-time and secret-erasure
+  proofs across scalar and SIMD code on all three targets. Proofs run on a solver pool behind
+  `--jobs` and cache solved results outside the repository. See `docs/experimental/prove.md`.
 
 ## Routine catalog
 
-`catalog/` holds 94 immutable, SHA-256-sealed byte bundles using `code.hex` as source across 10
-domains (83 `linux-x86_64`, 11 `linux-aarch64`). Of the 94 bundles, 90 verify statically without
+`catalog/` holds 95 immutable, SHA-256-sealed byte bundles using `code.hex` as source across 10
+domains (83 `linux-x86_64`, 12 `linux-aarch64`). Of the 95 bundles, 91 verify statically without
 exception and 4 are pinned in `catalog/exceptions.json`:
 
 | Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
@@ -265,14 +267,14 @@ exception and 4 are pinned in `catalog/exceptions.json`:
 | `catalog/arena/` | `linux-x86_64` | 3 | 123 | 13 | `self_verified` |
 | `catalog/core/` | `linux-x86_64` | 22 | 1,742 | 204 | `self_verified` |
 | `catalog/geom/` | `linux-x86_64` | 6 | 3,886 | 13 | `self_verified` |
-| `catalog/img/` | `linux-x86_64` | 7 | 2,386 | 19 | `self_verified` |
+| `catalog/img/` | `linux-x86_64`, `linux-aarch64` | 8 | 2,470 | 27 | `self_verified` |
 | `catalog/math/` | `linux-x86_64` | 11 | 1,227 | 30 | `self_verified` |
 | `catalog/rast/` | `linux-x86_64` | 3 | 1,155 | 6 | `self_verified` |
 | `catalog/rng/` | `linux-x86_64` | 4 | 832 | 5 | `self_verified` |
 | `catalog/shade/` | `linux-x86_64` | 8 | 4,117 | 13 | `self_verified` |
 | `catalog/sys/` | `linux-x86_64` | 19 | 588 | 59 | `audited_syscall_primitive` |
 | `catalog/sys-arm64/` | `linux-aarch64` | 11 | 132 | 13 | `audited_syscall_primitive` |
-| **Total** | 83 x86-64, 11 AArch64 | **94** | **16,188** | **375** | 64 self-verified, 30 audited |
+| **Total** | 83 x86-64, 12 AArch64 | **95** | **16,272** | **383** | 65 self-verified, 30 audited |
 
 Validate any bundle with `zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`, verify
 it against its contract with `zero catalog verify --dir catalog/core/find_byte@0.0.0 --json`, and
