@@ -163,9 +163,14 @@ This build implements:
   the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
   step counts, and `--source` line mapping.
 
-This build does not yet wire `wasm64-*` into the hex tools (`fmt`, `lint`, `lint-offsets`,
-`offset propose`, `hex-index`), static verifier (`verify-wasm-leaf`, `verify --project`), or
-prover (`--experimental=prove`); each refuses `wasm64` inputs fail-closed.
+- Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index`
+  `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` / `validate-wasm`) for both
+  `wasm32-*` and `wasm64-*`, decoding 64-bit Memory64 limits and `memarg` offsets when targeting
+  `wasm64-*` while refusing them under `wasm32-*`.
+
+This build does not yet wire `wasm64-*` into the static verifier (`verify-wasm-leaf`, scoped
+`verify-wasm-leaf`, `verify --project`) or prover (`--experimental=prove`); each refuses
+`wasm64` inputs fail-closed.
 
 This build does not yet wire any wasm target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project

@@ -233,6 +233,7 @@ export function offsetCommand(args: OffsetArgs): number {
     targetFlag !== null &&
     archById(targetFlag) === null &&
     targetFlag !== "wasm32" &&
+    targetFlag !== "wasm64" &&
     !isWasmTarget(targetFlag)
   ) {
     return usageError(`unknown target "${targetFlag}"`);
@@ -240,16 +241,20 @@ export function offsetCommand(args: OffsetArgs): number {
   if (targetFlag !== null && projectTarget !== null) {
     const matchesProject =
       targetFlag === projectTarget ||
-      (targetFlag === "wasm32" && isWasm32Target(projectTarget));
+      (targetFlag === "wasm32" && isWasm32Target(projectTarget)) ||
+      (targetFlag === "wasm64" && isWasm64Target(projectTarget));
     if (!matchesProject) {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
   const effectiveTarget = targetFlag ?? projectTarget;
-  if (effectiveTarget !== null && isWasm64Target(effectiveTarget)) {
-    return refuse("target-not-implemented", `wasm64 offset proposal is not yet implemented for target ${effectiveTarget}`, null);
-  }
-  if (effectiveTarget === "wasm32" || (effectiveTarget !== null && isWasmTarget(effectiveTarget))) {
+  const isWasm64 =
+    effectiveTarget === "wasm64" || (effectiveTarget !== null && isWasm64Target(effectiveTarget));
+  if (
+    effectiveTarget === "wasm32" ||
+    isWasm64 ||
+    (effectiveTarget !== null && isWasmTarget(effectiveTarget))
+  ) {
     const wasmProp = proposeWasmOffsets(
       window.bytes,
       at - window.window_offset,
@@ -267,7 +272,7 @@ export function offsetCommand(args: OffsetArgs): number {
         wasmProp.diff +
           "\n" +
           plural(wasmProp.shifted_instructions.length, "shifted instruction", "shifted instructions") +
-          ", 0 byte-displacement relocations (wasm32 structured branches)",
+          `, 0 byte-displacement relocations (${isWasm64 ? "wasm64" : "wasm32"} structured branches)`,
       );
     }
     return EXIT_OK;

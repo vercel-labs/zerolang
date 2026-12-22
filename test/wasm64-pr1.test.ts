@@ -17,11 +17,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildWasm64CorpusModule } from "../scripts/wasm-third-decoder/corpus.ts";
-import { resolveHexIndexTarget } from "../src/experimental/hex-index/parse.ts";
 import { emitWasm32ProofVcs, parseAndValidateSpec, verifySideChannelWasm32 } from "../src/experimental/prove/index.ts";
 import { PROJECT_SCHEMA } from "../src/project/project.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
-import { proposeWasmOffsets } from "../src/wasm/hex-tools.ts";
 import {
   WASM32_BROWSER_PROFILE,
   WASM32_LEAF_PROFILE,
@@ -472,37 +470,21 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
     2,
   );
 
-  // 4. Hex tools direct API + CLI (`fmt`, `lint`, `lint-offsets`, `offset propose`).
-  const propApi = proposeWasmOffsets([0x01, 0x0b], 0, [0x01], [0x01, 0x01], "wasm64-core");
-  assert.equal(propApi.ok, false);
-  if (!propApi.ok) assert.equal(propApi.code, "target-not-implemented");
+  // 3. Scoped verify-wasm-leaf stays gated until PR 4.
+  const scopedVerify = runCli([
+    "--experimental=hex-index",
+    "verify-wasm-leaf",
+    "--scope",
+    "0x0..0x4",
+    "--target",
+    "wasm64-core",
+    "--wasm",
+    wasmPath,
+  ]);
+  assert.equal(scopedVerify.status, 1);
+  assert.equal(json(scopedVerify).code, "target-not-implemented");
 
-  for (const args of [
-    ["fmt", "--target", "wasm64-core", "--file", hexPath, "--check"],
-    ["lint", "--target", "wasm64-core", "--file", hexPath],
-    ["lint-offsets", "--target", "wasm64-core", "--file", hexPath],
-    ["offset", "propose", "--target", "wasm64-core", "--file", hexPath, "--at", "0", "--expected", "00", "--new", "00"],
-  ]) {
-    const r = runCli(args);
-    assert.equal(r.status, 1, args.join(" "));
-    assert.equal(json(r).code, "target-not-implemented", args.join(" "));
-  }
-
-  // 5. hex-index target resolution + scoped checks.
-  assert.equal(resolveHexIndexTarget("wasm64-core"), null);
-  assert.equal(resolveHexIndexTarget("wasm64-browser"), null);
-  for (const args of [
-    ["--experimental=hex-index", "lint", "--scope", "lines:1-1", "--target", "wasm64-core", "--file", hexPath],
-    ["--experimental=hex-index", "lint-offsets", "--scope", "lines:1-1", "--target", "wasm64-core", "--file", hexPath],
-    ["--experimental=hex-index", "verify-wasm-leaf", "--scope", "0x0..0x4", "--target", "wasm64-core", "--wasm", wasmPath],
-    ["--experimental=hex-index", "validate-wasm", "--scope", "0x0..0x4", "--target", "wasm64-browser", "--wasm", wasmPath],
-  ]) {
-    const r = runCli(args);
-    assert.equal(r.status, 1, args.join(" "));
-    assert.equal(json(r).code, "target-not-implemented", args.join(" "));
-  }
-
-  // 6. Project verify direct API + `zero create --target wasm64-*` CLI.
+  // 4. Project verify direct API + `zero create --target wasm64-*` CLI.
   const projDir = join(dir, "proj64");
   const projCreate = runCli([
     "create",

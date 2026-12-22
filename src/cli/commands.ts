@@ -1635,18 +1635,10 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-x86_64" &&
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
+    target !== "wasm64" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
-  }
-  if (target !== null && isWasm64Target(target)) {
-    emit(JSON.stringify({
-      ok: false,
-      code: "target-not-implemented",
-      message: `wasm64 offset checking is not yet implemented for target ${target}`,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
   }
   let text: string;
   try {
@@ -1665,9 +1657,10 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);

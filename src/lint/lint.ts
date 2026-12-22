@@ -548,19 +548,10 @@ export function runLint(argv: readonly string[]): number {
     target !== "linux-x86_64" &&
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
+    target !== "wasm64" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
-  }
-
-  if (target !== null && isWasm64Target(target)) {
-    emit(JSON.stringify({
-      ok: false,
-      code: "target-not-implemented",
-      message: `wasm64 linting is not yet implemented for target ${target}`,
-      file,
-    }, null, 2));
-    return EXIT_REFUSED;
   }
 
   let text: string;
@@ -582,9 +573,10 @@ export function runLint(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base)
+    ? lintWasmSource(parsed.map, base, true, isWasm64)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
