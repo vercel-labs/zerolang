@@ -55,8 +55,8 @@ export type McpToolSpec = {
 
 const LAYOUT_VALUES: readonly string[] = ["envelope", "standalone"];
 const HARDENING_POLICY_VALUES: readonly string[] = ["optional", "required"];
-const PROVE_TARGET_VALUES: readonly string[] = ["linux-x86_64", "linux-aarch64", "wasm32"];
-const PROVE_ARCH_VALUES: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const PROVE_TARGET_VALUES: readonly string[] = ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64"];
+const PROVE_ARCH_VALUES: readonly string[] = ["x86_64", "aarch64", "wasm32", "wasm64"];
 const PROVE_MODE_VALUES: readonly string[] = ["full", "functional", "side-channel"];
 const PROVE_CT_MODEL_VALUES: readonly string[] = [
   "x86_64-doitm-v1",
@@ -64,6 +64,8 @@ const PROVE_CT_MODEL_VALUES: readonly string[] = [
   "aarch64-dit-v1",
   "wasm32-ct-v1",
   "wasm32-ct-strict-v1",
+  "wasm64-ct-v1",
+  "wasm64-ct-strict-v1",
 ];
 const PROVE_SOLVER_VALUES: readonly string[] = ["auto", "none", "z3", "bitwuzla", "portfolio"];
 const FULL_TARGET_VALUES: readonly string[] = [
@@ -84,6 +86,9 @@ const HEX_INDEX_TARGET_VALUES: readonly string[] = [
   "wasm32-core",
   "wasm32-wasi",
   "wasm32-browser",
+  "wasm64",
+  "wasm64-core",
+  "wasm64-browser",
 ];
 
 /** The seven tools `zero mcp` exposes, in declaration order. */
@@ -184,7 +189,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
     argv: ["prove"],
     experimental: "prove",
     description:
-      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, or wasm32 machine code (backed by --experimental=prove).",
+      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, wasm32, or wasm64 machine code (backed by --experimental=prove).",
     options: [
       {
         flag: "target",
@@ -203,13 +208,13 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "wasm",
         prop: "wasm",
         kind: "string",
-        description: "Path to a binary .wasm module for target wasm32",
+        description: "Path to a binary .wasm module for target wasm32 or wasm64",
       },
       {
         flag: "func",
         prop: "func",
         kind: "string",
-        description: "Exported function name or index (required for target wasm32)",
+        description: "Exported function name or index (required for target wasm32 or wasm64)",
       },
       {
         flag: "offset",
@@ -528,7 +533,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "reg",
         prop: "reg",
         kind: "string",
-        description: "Match instructions reading or writing a canonical register (or local.<n> / global.<n> on wasm32)",
+        description: "Match instructions reading or writing a canonical register (or local.<n> / global.<n> on wasm32 and wasm64)",
       },
       {
         flag: "syscall",

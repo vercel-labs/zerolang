@@ -489,6 +489,25 @@ test("every option of every tool has a valid sample accepted by toolArgv", () =>
   }
 });
 
+test("wasm64 targets, arch, and constant-time models match the CLI", () => {
+  const prove = requireTool("zero_prove");
+  for (const ctModel of ["wasm64-ct-v1", "wasm64-ct-strict-v1"]) {
+    assert.deepEqual(
+      toolArgv(prove, { target: "wasm64", arch: "wasm64", ct_model: ctModel }),
+      ["--experimental=prove", "prove", "--target=wasm64", "--arch=wasm64", "--ct-model=" + ctModel],
+    );
+  }
+  for (const name of ["zero_hex_index_search", "zero_hex_index_slice"]) {
+    const tool = requireTool(name);
+    for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
+      assert.ok(toolArgv(tool, { file: "a.hex", target }).includes("--target=" + target));
+    }
+    assert.throws(() => toolArgv(tool, { file: "a.hex", target: "wasm64-wasi" }), /target must be one of/);
+  }
+  assert.throws(() => toolArgv(prove, { target: "wasm64-core" }), /target must be one of/);
+  assert.throws(() => toolArgv(prove, { ct_model: "wasm64-ct-v2" }), /ct_model must be one of/);
+});
+
 // ---------------------------------------------------------------------------
 // Live CLI contract check (runs against Node 24 and ZERO_BIN=dist/zero)
 // ---------------------------------------------------------------------------
