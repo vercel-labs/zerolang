@@ -522,11 +522,24 @@ function interpretSolverExit(
         ? (nonEmpty[0] as string) + "\n" + stderrTrim
         : stdout;
     const stats = parseBitwuzlaStatsOutput(combinedStats);
-    if (stats.verdict === "unsat") {
-      return { status: "unsat", ms, detail: "unsat", steps: stats.steps };
-    }
-    if (stats.verdict === "sat") {
-      return { status: "sat", ms, detail: "sat", steps: stats.steps };
+    if (stats.verdict === "unsat" || stats.verdict === "sat") {
+      if (stats.steps === null) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla did not report step count under rlimit (${String(rlimit)})`,
+          steps: null,
+        };
+      }
+      if (stats.steps > rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla rlimit (${String(rlimit)}) exceeded at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      return { status: stats.verdict, ms, detail: stats.verdict, steps: stats.steps };
     }
     if (stats.verdict === "timeout") {
       return { status: "timeout", ms, detail: "timeout", steps: stats.steps };

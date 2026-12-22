@@ -294,5 +294,16 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
       jb1.vcs.map((v) => ({ name: v.name, status: v.status, steps: v.steps })),
       jb2.vcs.map((v) => ({ name: v.name, status: v.status, steps: v.steps })),
     );
+
+    // Tiny rlimit on Bitwuzla must also fail closed when reported steps exceed rlimit
+    const bTiny = runCli([...wordArgs, "--solver", "bitwuzla", "--rlimit", "10", "--jobs", "1"]);
+    assert.equal(bTiny.status, 1);
+    const jbTiny = JSON.parse(bTiny.stdout) as { verdict: string; code: string; vcs: { detail?: string }[] };
+    assert.equal(jbTiny.verdict, "UNKNOWN");
+    assert.equal(jbTiny.code, "prove-unknown");
+    assert.ok(
+      jbTiny.vcs.some((v) => typeof v.detail === "string" && v.detail.includes("rlimit")),
+      `expected bitwuzla rlimit exceeded detail, got ${JSON.stringify(jbTiny.vcs)}`,
+    );
   }
 });
