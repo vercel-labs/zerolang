@@ -1,6 +1,6 @@
 ---
 name: zerolang
-description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI across linux-x86_64, linux-aarch64, and wasm32. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
+description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI across linux-x86_64, linux-aarch64, wasm32, and wasm64. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
 ---
 
 # zerolang
@@ -32,13 +32,13 @@ zero receipt --project demo
 
 - Default target is `linux-x86_64` (native `guest-exec` on Linux x86-64).
 - `linux-aarch64` runs on the built-in AArch64 emulator on every host without `guest-exec`.
-- `wasm32-*` runs on the built-in WebAssembly interpreter on every host.
+- `wasm32-*` and `wasm64-*` run on the built-in WebAssembly interpreter on every host.
 
 ## Reference files
 
 Locate this skill directory with `zero skills path zerolang`, then read only the topic needed:
 
-- [references/targets.md](references/targets.md): x86-64, AArch64, and wasm32 ABIs, profiles, word order, and verified starter examples.
+- [references/targets.md](references/targets.md): x86-64, AArch64, wasm32, and wasm64 ABIs, profiles, word order, and verified starter examples.
 - [references/errors.md](references/errors.md): reading refusal JSON (`code`, `offset`, `violatedInvariant`, `source`), fixes, and common mistakes.
 - [references/projects.md](references/projects.md): project layout, templates, `write` vs `edit` vs `offset propose`, `observe --flow`, `verify`, `audit`, `exceptions.json`, `rollback`.
 - [references/catalog.md](references/catalog.md): `code.hex` bundles, `validate`, `verify`, `place`, `call rel32`, `--calls`, `infer-contract`.

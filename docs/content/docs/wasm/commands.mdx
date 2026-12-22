@@ -102,7 +102,7 @@ that export with the `--arg` values in order.
 | `--max-steps <n>` | <Num>1024</Num> | Recorded steps before `traceTruncated`, up to <Num>65536</Num> |
 | `--fuel <n>` | <Num>10000000</Num> | Instructions the run may execute before it stops |
 | `--timeout-ms <n>` | <Num>5000</Num> | Wall-clock limit |
-| `--max-memory <n>` | <Num>67108864</Num> | Linear memory ceiling in bytes |
+| `--max-memory <n>` | <Num>67108864</Num> | Linear memory ceiling in bytes (64 MiB default, hard cap <Num>4294967296</Num> bytes / 4 GiB) |
 | `--max-depth <n>` | <Num>1024</Num> | Call depth before `call-depth-exceeded` |
 | `--stack-top <n>` | <Num>16</Num> | Operand-stack entries reported per frame in `state` |
 | `--break-offset <n>` | none | Stop before the instruction at that module byte offset |
@@ -147,21 +147,22 @@ zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--targe
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
-profile, bounded loops, direct and indirect calls against a call table, reference types, memory
-sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
-fails closed on a fact it cannot prove.
+profile, bounded `i32` and `i64` loops, direct and indirect calls against a call table, reference
+types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
+(`wasm32-wasi`), `memory.grow`, overflow-free address arithmetic, and entry-only leaf ABI
+preconditions. It fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
 | `--file <path>` | none | One function body as a framed hex source, and no module around it |
 | `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
-| `--target <id>` | `wasm32-core` | The target whose default profile applies |
-| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name |
+| `--target <id>` | `wasm32-core` | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser` |
+| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name (such as `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, or `zerolang-wasm64-browser-v1`) |
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
-| `--params <types>` | `i32,i32` | Body mode only: parameter types, comma-separated or `none` |
-| `--results <types>` | `i32` | Body mode only: result types |
-| `--memory-pages <n>` | profile ceiling | Body mode only: the memory the proof may assume |
+| `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
+| `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
+| `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |
 | `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
 
 `--hex` and `--file` are a function body, not a module: the bytes start with the local declarations

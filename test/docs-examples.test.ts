@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { resolveSolver } from "../src/experimental/prove/index.ts";
-import { i32Val } from "../src/wasm/interp/types.ts";
+import { i32Val, i64Val } from "../src/wasm/interp/types.ts";
 import {
   WASM32_LEAF_PROFILE,
+  WASM64_LEAF_PROFILE,
   traceWasmModule,
   validateWasmModuleBytes,
   verifyWasmModuleLeaf,
@@ -302,6 +303,67 @@ test(
       assert.equal(refutedReceipt.ok, false);
       assert.equal(refutedReceipt.verdict, "REFUTED");
       assert.equal(refutedReceipt.code, "prove-refuted");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "the documented Memory64 example validates, verifies, traces, proves under wasm64, and fails closed unprofiled",
+  { skip: resolveSolver("z3").ok ? false : "z3 is not on PATH" },
+  () => {
+    const add64Lines = fencedBlock("add64.hex");
+    const spec64Lines = fencedBlock("add64.spec.json");
+    assert.notEqual(add64Lines, null, "the page has no add64.hex block");
+    assert.notEqual(spec64Lines, null, "the page has no add64.spec.json block");
+
+    const add64Frames = framedLines(add64Lines as string[]);
+    const add64Bytes = add64Frames.flatMap((frame) => frame.bytes);
+    assert.equal(add64Bytes.length, 47, "the documented add64.hex is not 47 bytes");
+
+    const pageText = readFileSync(WASM_PAGE, "utf8");
+    const add64Hash = "sha256:" + createHash("sha256").update(Buffer.from(add64Bytes)).digest("hex");
+    assert.ok(pageText.includes(add64Hash), "the page does not print the exact sha256 of add64.wasm: " + add64Hash);
+
+    // Unprofiled validate-wasm refuses Memory64 fail-closed.
+    const unprofiled = validateWasmModuleBytes(add64Bytes);
+    assert.equal(unprofiled.ok, false);
+    assert.equal(unprofiled.code, "wasm-invalid-limits");
+
+    const validated = validateWasmModuleBytes(add64Bytes, { profile: WASM64_LEAF_PROFILE });
+    assert.equal(validated.ok, true, "add64.wasm did not validate: " + validated.code);
+    const verified = verifyWasmModuleLeaf(add64Bytes, { profile: WASM64_LEAF_PROFILE });
+    assert.equal(verified.ok, true, "add64.wasm did not verify: " + verified.code);
+
+    const traced = traceWasmModule(new Uint8Array(add64Bytes), {
+      exportName: "add",
+      args: [i64Val(2, 0), i64Val(40, 0)],
+    });
+    assert.equal(traced.ok, true);
+    assert.equal((traced.values[0] as { dec: string }).dec, "42");
+
+    const dir = mkdtempSync(join(tmpdir(), "zerolang-docs-wasm64-"));
+    try {
+      const hexPath = join(dir, "add64.hex");
+      const wasmPath = join(dir, "add64.wasm");
+      const specPath = join(dir, "add64.spec.json");
+      writeFileSync(hexPath, (add64Lines as string[]).join("\n") + "\n", "utf8");
+      writeFileSync(wasmPath, Buffer.from(add64Bytes));
+      writeFileSync(specPath, (spec64Lines as string[]).join("\n") + "\n", "utf8");
+
+      assert.equal(runCli(["fmt", "--target", "wasm64-core", "--file", hexPath, "--check"]).status, 0);
+      assert.equal(runCli(["lint", "--target", "wasm64-core", "--file", hexPath]).status, 0);
+
+      const proved = runCli([
+        "--experimental=prove", "prove", "--target", "wasm64", "--wasm", wasmPath,
+        "--func", "add", "--spec", specPath,
+      ]);
+      assert.equal(proved.status, 0, "add64.wasm did not prove: " + proved.stdout + proved.stderr);
+      const receipt = JSON.parse(proved.stdout) as { ok: boolean; verdict: string; lowering: string };
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.verdict, "PROVED");
+      assert.equal(receipt.lowering, "wasm64-v1");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

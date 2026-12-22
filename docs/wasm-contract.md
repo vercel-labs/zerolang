@@ -146,10 +146,12 @@ This build implements:
   independent decoder with a disagreement refused. `zero validate-wasm` reports the module facts
   and the first refusal, including `--require-padded` and a target or profile (Memory64 requires
   an explicit `--target wasm64-*` or `wasm64` profile).
-- The static verifier for wasm32 functions: the profile's instruction allowlist, bounded loops,
-  direct calls against a call table, reference types, memory sub-regions, WASI memory effects,
-  indirect calls, `memory.grow`, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module, a
-  framed hex source, or one function body as hex.
+- The static verifier for `wasm32-*` and `wasm64-*` functions (`zero verify-wasm-leaf`), checking
+  the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
+  reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
+  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
+  preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
+  `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
 - The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
   wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
   `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
@@ -157,32 +159,21 @@ This build implements:
   a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
   bytes differ from the module's at the first differing offset with `source-image-mismatch`, and
   a source longer than the module with `source-length-mismatch`, before the module runs.
-- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
-  `--target`.
 - `zero fuzz --wasm` and `zero profile --wasm`, which fuzz and profile `.wasm` modules directly on
   the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
   step counts, and `--source` line mapping.
-
-- Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index`
-  `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` / `validate-wasm` / `verify-wasm-leaf`)
-  for both `wasm32-*` and `wasm64-*`, decoding 64-bit Memory64 limits and `memarg` offsets when
-  targeting `wasm64-*` while refusing them under `wasm32-*`.
-- Static leaf and module verification (`zero verify-wasm-leaf`) and hand-authored padded-slot
-  templates (`wasm64-core`, `wasm64-core-simd`, `wasm64-browser`) for `wasm64-*`, with 64-bit
-  abstract bounds, overflow-free subtraction memory checks, statically bounded `i64` loops,
-  active data segment checks, 64-bit sub-regions, and entry-only `(ptr: i64, len: i64) -> i64`
-  ABI preconditions.
-
-- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm64`)
+- Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `pack`, and
+  `--experimental=hex-index` `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` /
+  `validate-wasm` / `verify-wasm-leaf`) for both `wasm32-*` and `wasm64-*`, decoding 64-bit
+  Memory64 limits and `memarg` offsets when targeting `wasm64-*` while refusing them under
+  `wasm32-*`.
+- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
   lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
   provenance, and `host_jit_erasure_unverified: true` receipts (`lowering: "wasm64-v1"`).
 
-This build does not yet wire `wasm64-*` into project creation/verification (`create`, `verify --project`);
-each refuses `wasm64` inputs fail-closed.
-
-This build does not yet wire any wasm target into the project commands. `zero new --template
-wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project
-whose `target` is a wasm target refuse with exit code `1` and code `target-not-implemented`,
-because publishing a revision needs a whole-project verifier and the wasm verifier checks a module
-from its bytes.
+This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
+`wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,
+and `zero test` on a project whose `target` is a wasm target refuse with exit code `1` and code
+`target-not-implemented`, because publishing a revision needs a whole-project verifier and the wasm
+verifier checks a module from its bytes.
