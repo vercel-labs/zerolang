@@ -840,6 +840,49 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
   return true;
 }
 
+/**
+ * Returns true only when an audited catalog syscall primitive provably preserves the hardware
+ * return address established by a direct `call` / `bl` at offset 0. Unlike `isPureReturnSafeBody`,
+ * audited primitives are permitted to execute their audited `syscall` / `svc #0` instructions,
+ * but they must never invoke another function, emit a non-standard `ret`, overwrite `x30`
+ * (AArch64), or switch to a caller-populated child stack (`syscall:clone`).
+ */
+function isAuditedReturnSafeBody(
+  insns: readonly DecodedInsn[],
+  span: SyscallSpan,
+  arch: ArchDescriptor,
+): boolean {
+  if (span.side_effect_class === "syscall:clone") {
+    return false;
+  }
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.branchKind === "call") {
+      return false;
+    }
+    if (isReturnInsn(insn)) {
+      if (arch.id === "linux-x86_64") {
+        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
+          return false;
+        }
+      } else if (arch.id === "linux-aarch64") {
+        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (arch.id === "linux-aarch64") {
+      if (writesRegister(arch, "x30", insn)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function isIndirectControlFlow(insn: DecodedInsn): boolean {
   if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
     return true;
@@ -1271,6 +1314,15 @@ function analyzeAuthoredSyscalls(
           hasEntryPoint.has(item.span.span_id) === false;
       } else {
         if (isTrustedSpan(item.span)) {
+          if (isAuditedReturnSafeBody(item.insns, item.span, arch) === false) {
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "uncontrolled return at offset " + String(item.span.file_offset + item.firstRetOffset) +
+                " in " + item.span.kind + " " + item.span.span_id +
+                " could enter a catalog or envelope syscall site at an interior offset",
+            };
+          }
           continue;
         }
         /* A digest-verified catalog placement keeps its bundle's own returns: the bytes are
