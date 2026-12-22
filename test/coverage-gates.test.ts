@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
+import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
 
 import {
   COVERAGE_EXCLUSIONS_POLICY_SCHEMA,
@@ -617,5 +617,7 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     }
     assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
     assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), true);
+    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp"]), false);
   });
 });

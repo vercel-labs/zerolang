@@ -4,18 +4,19 @@
  * and JSON reports).
  *
  * Guarantees:
- * - Walks every ancestor segment from `/` (or from `rootDir` when supplied) opening each
- *   directory with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`, so symlinks and non-directories
- *   are rejected atomically by the kernel (`ELOOP` / `ENOTDIR`) with no TOCTOU gap.
- * - On Linux, traverses relative to each open directory descriptor via `/proc/self/fd/<fd>/<seg>`
- *   and performs temp-file creation (`O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`), leaf symlink
- *   rejection, and atomic rename directly through `/proc/self/fd/<dirFd>/<name>`, anchoring
- *   the entire write to the pinned kernel directory inode even if an ancestor directory is
- *   swapped for a symlink concurrently.
- * - Handles concurrent directory creation (`EEXIST`) safely by re-opening with
- *   `O_DIRECTORY | O_NOFOLLOW`.
- * - Normalizes macOS depth-1 system aliases (`/tmp`, `/var`, `/etc` -> `/private/*`) before
- *   containment checks so exports under `/tmp` or `/var` work cleanly on macOS.
+ * - On Linux (`/proc/self/fd` available): walks every ancestor segment from `/` (or from
+ *   `rootDir` when supplied) opening each directory with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`
+ *   through `/proc/self/fd/<curFd>/<seg>`, creates missing directories via `/proc/self/fd/<curFd>/<seg>`
+ *   (handling concurrent `EEXIST` and re-opening with `O_DIRECTORY | O_NOFOLLOW`), reads the
+ *   display label directly from `readlinkSync("/proc/self/fd/<dirFd>")`, and performs leaf symlink
+ *   rejection, temp-file creation (`O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`), atomic rename,
+ *   and cleanup exclusively through `/proc/self/fd/<dirFd>/<name>`. Zero checked absolute paths
+ *   are ever reused after validation.
+ * - On platforms without `/proc/self/fd` (e.g. macOS): fails closed unless the target lies
+ *   strictly inside a trusted evaluator-owned output root (`tmpdir()`, `~/.zerolang/coverage`,
+ *   or `ZERO_COVERAGE_TRUSTED_DIR`), with every segment below that root verified symlink-free,
+ *   owned by the current UID, non-group/world-writable, and `(dev, ino)`-pinned to an open
+ *   `O_DIRECTORY | O_NOFOLLOW` directory descriptor.
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -25,12 +26,14 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   type Stats,
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, parse, resolve, sep } from "node:path";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -43,7 +46,7 @@ const EXCLUSIVE_WRITE_FLAGS: number =
 export type SafeDirHandle = {
   /** Open `O_DIRECTORY | O_NOFOLLOW` descriptor pinning the directory inode (`-1` on Windows). */
   fd: number;
-  /** Canonical real path of the directory. */
+  /** Canonical display path of the directory (never re-traversed on Linux). */
   realPath: string;
 };
 
@@ -74,6 +77,36 @@ function isWithinRoot(candidate: string, root: string): boolean {
   return candidate.startsWith(prefix);
 }
 
+/** Returns the trusted evaluator-owned output roots allowed on non-Linux hosts without `/proc/self/fd`. */
+export function trustedEvaluatorOutputRoots(platform: string = process.platform): string[] {
+  const roots: string[] = [];
+  roots.push(normalizeDarwinSystemPath(resolve(tmpdir()), platform));
+  roots.push(normalizeDarwinSystemPath(resolve(join(homedir(), ".zerolang", "coverage")), platform));
+  const extra = process.env["ZERO_COVERAGE_TRUSTED_DIR"];
+  if (extra !== undefined && extra.trim().length > 0) {
+    roots.push(normalizeDarwinSystemPath(resolve(extra.trim()), platform));
+  }
+  return roots;
+}
+
+/**
+ * Returns true when `candidatePath` lies strictly inside one of the trusted evaluator-owned
+ * output roots (used to fail closed on platforms lacking Linux `/proc/self/fd` fd-anchoring).
+ */
+export function isTrustedEvaluatorRootPath(
+  candidatePath: string,
+  platform: string = process.platform,
+  roots: readonly string[] | null = null,
+): boolean {
+  const norm = normalizeDarwinSystemPath(resolve(candidatePath), platform);
+  const allowed = roots !== null ? roots : trustedEvaluatorOutputRoots(platform);
+  for (let i = 0; i < allowed.length; i++) {
+    const r = normalizeDarwinSystemPath(resolve(allowed[i] as string), platform);
+    if (isWithinRoot(norm, r)) return true;
+  }
+  return false;
+}
+
 function splitPathSegments(absPath: string): { rootPart: string; parts: string[] } {
   const parsed = parse(absPath);
   const rootPart = parsed.root;
@@ -100,9 +133,8 @@ function closeQuietly(fd: number): void {
 
 /**
  * Walks `parts` step by step on Linux relative to `startFd` using `/proc/self/fd/<curFd>/<seg>`
- * with `O_DIRECTORY | O_NOFOLLOW`. When `createMissing` is true, creates absent directories
- * one segment at a time (handling concurrent `EEXIST`) and immediately re-opens them with
- * `O_DIRECTORY | O_NOFOLLOW`. Always takes ownership of `startFd` and closes intermediate fds.
+ * with `O_DIRECTORY | O_NOFOLLOW`. Creates missing directories one segment at a time (handling
+ * concurrent `EEXIST`) and immediately re-opens them with `O_DIRECTORY | O_NOFOLLOW`.
  */
 function walkLinuxDirFd(startFd: number, parts: readonly string[], createMissing: boolean): number {
   let curFd = startFd;
@@ -120,13 +152,13 @@ function walkLinuxDirFd(startFd: number, parts: readonly string[], createMissing
         const msg: string = (err as Error).message;
         if (createMissing && msg.indexOf("ENOENT") >= 0) {
           try {
-            mkdirSync(nextAt);
+            mkdirSync(nextAt, 0o700);
           } catch (mkErr) {
             if ((mkErr as Error).message.indexOf("EEXIST") < 0) {
               throw mkErr;
             }
           }
-          // Always re-open with O_DIRECTORY | O_NOFOLLOW so a symlink planted in the race fails closed.
+          // Always re-open with O_DIRECTORY | O_NOFOLLOW so any symlink planted in the race fails closed.
           nextFd = openSync(nextAt, DIR_OPEN_FLAGS);
         } else if (msg.indexOf("ELOOP") >= 0 || msg.indexOf("ENOTDIR") >= 0) {
           throw new Error("refusing symlink or non-directory ancestor segment '" + seg + "': " + msg);
@@ -146,9 +178,8 @@ function walkLinuxDirFd(startFd: number, parts: readonly string[], createMissing
 
 /**
  * Walks every path segment of `dirPath`, opening each ancestor with `O_DIRECTORY | O_NOFOLLOW`
- * (anchored to directory fds on Linux via `/proc/self/fd/<fd>/<seg>`), creating missing leaf
- * directories safely under concurrency (`EEXIST`), enforcing `rootDir` containment when
- * supplied, and returning an open directory handle pinning the target inode.
+ * (anchored strictly to directory fds on Linux via `/proc/self/fd/<fd>/<seg>`, and failing
+ * closed on non-Linux hosts outside trusted evaluator-owned output roots).
  */
 export function openSafeDirFd(dirPath: string, rootDir: string | null = null): SafeDirHandle {
   const normDir = normalizeDarwinSystemPath(resolve(dirPath));
@@ -162,7 +193,10 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
       const rootSplit = splitPathSegments(normRoot);
       const slashFd: number = openSync(rootSplit.rootPart, DIR_ROOT_OPEN_FLAGS);
       const rootFd: number = walkLinuxDirFd(slashFd, rootSplit.parts, false);
-      const relTail: string = normDir === normRoot ? "" : normDir.slice(normRoot.endsWith(sep) ? normRoot.length : normRoot.length + 1);
+      const relTail: string =
+        normDir === normRoot
+          ? ""
+          : normDir.slice(normRoot.endsWith(sep) ? normRoot.length : normRoot.length + 1);
       const relParts: string[] = [];
       if (relTail.length > 0) {
         const rawRel = relTail.split(sep);
@@ -172,18 +206,34 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
         }
       }
       const finalFd: number = walkLinuxDirFd(rootFd, relParts, true);
-      const realPath: string = realpathSync("/proc/self/fd/" + String(finalFd));
+      const realPath: string = readlinkSync("/proc/self/fd/" + String(finalFd));
       return { fd: finalFd, realPath };
     }
     const dirSplit = splitPathSegments(normDir);
     const slashFd: number = openSync(dirSplit.rootPart, DIR_ROOT_OPEN_FLAGS);
     const finalFd: number = walkLinuxDirFd(slashFd, dirSplit.parts, true);
-    const realPath: string = realpathSync("/proc/self/fd/" + String(finalFd));
+    const realPath: string = readlinkSync("/proc/self/fd/" + String(finalFd));
     return { fd: finalFd, realPath };
   }
 
-  // Non-Linux POSIX (macOS) and Windows path: validate every ancestor segment with lstatSync +
-  // O_DIRECTORY | O_NOFOLLOW open and handle concurrent EEXIST creation.
+  // Non-Linux hosts lack `/proc/self/fd` fd-relative openat/renameat in Node's `node:fs`.
+  // Fail closed unless writing strictly inside a trusted evaluator-owned output root.
+  const trustedRoots = trustedEvaluatorOutputRoots();
+  let matchedTrustedRoot: string | null = null;
+  for (let i = 0; i < trustedRoots.length; i++) {
+    const tr = trustedRoots[i] as string;
+    if (isWithinRoot(normDir, tr)) {
+      matchedTrustedRoot = tr;
+      break;
+    }
+  }
+  if (matchedTrustedRoot === null) {
+    throw new Error(
+      "refusing coverage write outside trusted evaluator-owned output directory on platform without /proc/self/fd: " +
+        dirPath,
+    );
+  }
+
   let realRoot: string | null = null;
   if (rootDir !== null) {
     const normRoot: string = normalizeDarwinSystemPath(resolve(rootDir));
@@ -198,6 +248,7 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
   }
 
   const split = splitPathSegments(normDir);
+  const myUid: number = typeof process.getuid === "function" ? process.getuid() : -1;
   let cur: string = split.rootPart;
   for (let i = 0; i < split.parts.length; i++) {
     const seg = split.parts[i] as string;
@@ -207,9 +258,14 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
       if (st.isSymbolicLink() || !st.isDirectory()) {
         throw new Error("refusing symlink or non-directory ancestor: " + cur);
       }
+      if (myUid >= 0 && cur !== matchedTrustedRoot && isWithinRoot(cur, matchedTrustedRoot)) {
+        if (st.uid !== myUid || (st.mode & 0o022) !== 0) {
+          throw new Error("refusing shared or untrusted output directory ancestor: " + cur);
+        }
+      }
     } else {
       try {
-        mkdirSync(cur);
+        mkdirSync(cur, 0o700);
       } catch (mkErr) {
         if ((mkErr as Error).message.indexOf("EEXIST") < 0) {
           throw mkErr;
@@ -241,8 +297,8 @@ export function ensureSafeDirNoSymlink(dirPath: string, rootDir: string | null =
 
 /**
  * Writes UTF-8 `content` to `fileName` directly inside an already-pinned `SafeDirHandle`.
- * On Linux, every syscall operates through `/proc/self/fd/<dirFd>/<name>` so no ancestor
- * path string is ever re-traversed after `openSafeDirFd`.
+ * On Linux, every syscall operates exclusively through `/proc/self/fd/<dirFd>/<name>` so
+ * zero ancestor path strings are ever re-traversed after `openSafeDirFd`.
  */
 export function writeFileInSafeDirFd(
   dir: SafeDirHandle,
@@ -260,13 +316,13 @@ export function writeFileInSafeDirFd(
     throw new Error("invalid output filename: " + fileName);
   }
 
-  const opBase = process.platform === "linux" && dir.fd >= 0
-    ? "/proc/self/fd/" + String(dir.fd)
-    : dir.realPath;
+  const opBase =
+    process.platform === "linux" && dir.fd >= 0
+      ? "/proc/self/fd/" + String(dir.fd)
+      : dir.realPath;
   const destAt = opBase + "/" + fileName;
   const returnPath = join(dir.realPath, fileName);
 
-  // On non-Linux POSIX, confirm dir.realPath still points to the same (dev, ino) as dir.fd.
   if (process.platform !== "linux" && dir.fd >= 0) {
     const fdStat = fstatSync(dir.fd);
     const pathStat = lstatSync(dir.realPath);
