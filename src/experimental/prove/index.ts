@@ -111,7 +111,7 @@ export {
   tryCheckedLowerQfBvToQfAuflia,
   tryLowerQfBvToQfAuflia,
 } from "./lia-translate.ts";
-export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+export { emitWasm32ProofVcs, emitWasm64ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
   clampSolverRlimit,
@@ -181,6 +181,9 @@ export {
   transferTablesWasm32Sha256,
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm64,
+  type Wasm64CtModelId,
+  type WasmCtModelId,
   verifySideChannelX64,
   type Arm64CtModelId,
   type Arm64LatencyRow,

@@ -237,7 +237,9 @@
                 "x86_64-no-mul-v1",
                 "aarch64-dit-v1",
                 "wasm32-ct-v1",
-                "wasm32-ct-strict-v1"
+                "wasm32-ct-strict-v1",
+                "wasm64-ct-v1",
+                "wasm64-ct-strict-v1"
               ]
             },
             "assumed_cpu_feature": { "type": "string" },
@@ -304,7 +306,7 @@
         "schema": { "const": "zerolang-proof-receipt-v2" },
         "lowering": {
           "type": "string",
-          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1"]
+          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1", "wasm64-v1"]
         },
         "ir_schema": {
           "oneOf": [
@@ -328,7 +330,7 @@
         },
         "target": {
           "type": "string",
-          "enum": ["linux-x86_64", "linux-aarch64", "wasm32"]
+          "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64"]
         },
         "code": { "type": "string", "minLength": 1 },
         "proof_mode": {

@@ -9,7 +9,9 @@ export type CtModelId =
   | "x86_64-no-mul-v1"
   | "aarch64-dit-v1"
   | "wasm32-ct-v1"
-  | "wasm32-ct-strict-v1";
+  | "wasm32-ct-strict-v1"
+  | "wasm64-ct-v1"
+  | "wasm64-ct-strict-v1";
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 

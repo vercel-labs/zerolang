@@ -173,8 +173,13 @@ This build implements:
   active data segment checks, 64-bit sub-regions, and entry-only `(ptr: i64, len: i64) -> i64`
   ABI preconditions.
 
-This build does not yet wire `wasm64-*` into project creation/verification (`create`, `verify --project`)
-or the prover (`--experimental=prove --target wasm64`); each refuses `wasm64` inputs fail-closed.
+- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm64`)
+  with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
+  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
+  provenance, and `host_jit_erasure_unverified: true` receipts (`lowering: "wasm64-v1"`).
+
+This build does not yet wire `wasm64-*` into project creation/verification (`create`, `verify --project`);
+each refuses `wasm64` inputs fail-closed.
 
 This build does not yet wire any wasm target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project

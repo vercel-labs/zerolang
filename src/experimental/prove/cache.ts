@@ -54,7 +54,7 @@ export type ProofCacheCalleeRef = {
 };
 
 export type ProofCacheKeyInputs = {
-  target: "linux-x86_64" | "linux-aarch64" | "wasm32";
+  target: "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64";
   profileId: string;
   proofMode: "full" | "functional" | "side-channel";
   smtOnly?: boolean;
