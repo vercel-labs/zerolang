@@ -38,7 +38,13 @@ import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-pr
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+  type WasmValue,
+  type WatchKind,
+} from "./wasm/interp/index.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
 import {
   DEFAULT_TRACE_MAX_STEPS,
@@ -965,7 +971,9 @@ function traceWasmCommand(args: readonly string[]): number {
       const v = takeVal();
       if (v === null) return usageError("trace: --max-memory requires an integer");
       const n = parseNonNegativeInt(v);
-      if (n === null) return usageError(`trace: invalid --max-memory "${v}"`);
+      if (n === null || n > WASM_HARD_MAX_MEMORY_BYTES) {
+        return usageError(`trace: invalid --max-memory "${v}" (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`);
+      }
       maxMemoryBytes = n;
     } else if (flag === "--max-depth") {
       const v = takeVal();

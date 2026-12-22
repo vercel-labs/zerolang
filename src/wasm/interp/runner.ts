@@ -17,6 +17,7 @@ import {
   VAL_I32,
   VAL_I64,
   VAL_V128,
+  WASM_HARD_MAX_MEMORY_BYTES,
   addBreakpointAtOffset,
   addWatchpoint,
   decodeWasmModule,
@@ -215,6 +216,16 @@ function main(argv: readonly string[]): number {
     } else if (flag === "--max-memory" && i + 1 < argv.length) {
       i += 1;
       maxMemoryBytes = Number.parseInt(argv[i] as string, 10);
+      if (!Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 0 || maxMemoryBytes > WASM_HARD_MAX_MEMORY_BYTES) {
+        process.stderr.write(
+          JSON.stringify({
+            ok: false,
+            error: "usage",
+            detail: `invalid --max-memory ${argv[i]} (must be 0..${String(WASM_HARD_MAX_MEMORY_BYTES)})`,
+          }) + "\n",
+        );
+        return 2;
+      }
     } else if (flag === "--max-depth" && i + 1 < argv.length) {
       i += 1;
       maxCallDepth = Number.parseInt(argv[i] as string, 10);

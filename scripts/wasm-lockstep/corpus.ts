@@ -23,6 +23,7 @@ import {
   i32Const,
   i64Const,
   simdOp,
+  uleb64,
   v128ConstBytes,
   v128ConstU32,
   type BuilderFunc,
@@ -787,11 +788,179 @@ function makeTrapCases(): CorpusCase[] {
   return cases;
 }
 
+function makeMemory64Cases(): CorpusCase[] {
+  const cases: CorpusCase[] = [];
+
+  // 1. Core Memory64 operations: active i64 data, scalar load/store, memory.size, memory.grow,
+  //    bulk memory.fill [i64, i32, i64], memory.copy [i64, i64, i64] forward & backward overlap,
+  //    memory.init [i64, i32, i32], SIMD v128.load/store/load8_lane.
+  const m64Mod = buildWasm({
+    memory: { min: 1, max: 2, memory64: true },
+    emitDataCount: true,
+    data: [
+      { mode: "active", offsetExpr: i64Const(16n), bytes: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] },
+      { mode: "passive", bytes: [0xaa, 0xbb, 0xcc, 0xdd] },
+    ],
+    funcs: [
+      {
+        name: "load_active",
+        params: [T_I64],
+        results: [T_I64],
+        body: [0x20, 0, 0x29, 0x00, 0x00], // i64.load align=0 offset=0
+      },
+      {
+        name: "store_load",
+        params: [T_I64, T_I64],
+        results: [T_I64],
+        body: [
+          0x20, 0, 0x20, 1, 0x37, 0x00, 0x08, // i64.store offset=8
+          0x20, 0, 0x29, 0x00, 0x08,          // i64.load offset=8
+        ],
+      },
+      {
+        name: "size_and_grow",
+        params: [T_I64],
+        results: [T_I64],
+        // returns (old_size << 32) | (grow(delta) & 0xffffffff), or grow result directly when negative
+        body: [
+          0x20, 0, 0x40, 0x00, // memory.grow 0
+        ],
+      },
+      {
+        name: "size_after_grow",
+        params: [],
+        results: [T_I64],
+        body: [
+          ...i64Const(1n), 0x40, 0x00, 0x1a, // grow(1) -> drop
+          0x3f, 0x00,                        // memory.size -> 2
+        ],
+      },
+      {
+        name: "grow_fail_hi",
+        params: [],
+        results: [T_I64],
+        // grow(2^32) must fail and return -1 (i64)
+        body: [...i64Const(0x1_0000_0000n), 0x40, 0x00],
+      },
+      {
+        name: "bulk_fill_copy_init",
+        params: [],
+        results: [T_I64],
+        body: [
+          // memory.fill(d=64, v=0x5a, n=8)
+          ...i64Const(64n), ...i32Const(0x5a), ...i64Const(8n), ...fcOp(11, 0),
+          // memory.init(seg=1, d=66, s=0, n=4) -> overwrites bytes 66..69 with aa bb cc dd
+          ...i64Const(66n), ...i32Const(0), ...i32Const(4), ...fcOp(8, 1, 0),
+          // backward overlapping copy: dst=68, src=66, n=4 -> bytes 68..71 become aa bb cc dd
+          ...i64Const(68n), ...i64Const(66n), ...i64Const(4n), ...fcOp(10, 0, 0),
+          // load 8 bytes from 64 -> 5a 5a aa bb aa bb cc dd
+          ...i64Const(64n), 0x29, 0x00, 0x00,
+        ],
+      },
+      {
+        name: "simd_m64",
+        ...v128ToI64Pair([
+          ...i64Const(128n),
+          ...v128ConstU32(0x04030201, 0x08070605, 0x0c0b0a09, 0x100f0e0d),
+          ...simdOp(11, 0, 0), // v128.store align=0 offset=0
+          ...i64Const(16n),    // addr for v128.load8_lane
+          ...i64Const(128n),
+          ...simdOp(0, 0, 0),  // v128.load align=0 offset=0 -> vec
+          ...simdOp(84, 0, 0, 0), // v128.load8_lane(addr=16n, vec, lane=0) from active data byte 0x11
+        ]),
+      },
+      // Trap cases on Memory64:
+      {
+        name: "trap_wrap_u64",
+        params: [T_I64],
+        results: [T_I32],
+        // addr = 2^64 - 1 (-1n), offset = 1 -> MUST trap, never wrap!
+        body: [0x20, 0, 0x2d, 0x00, 0x01],
+      },
+      {
+        name: "trap_big_offset",
+        params: [T_I64],
+        results: [T_I64],
+        // memarg.offset = 2^32 (0x1_0000_0000)
+        body: [0x20, 0, 0x29, 0x00, ...uleb64(0x1_0000_0000n)],
+      },
+      {
+        name: "trap_hi_addr",
+        params: [T_I64],
+        results: [T_I32],
+        // called with 0x1_0000_0000n (lo=0, hi=1) -> MUST trap, never truncate to 0!
+        body: [0x20, 0, 0x2d, 0x00, 0x00],
+      },
+      {
+        name: "trap_simd_hi_addr",
+        params: [T_I64],
+        results: [T_I64],
+        body: [0x20, 0, ...simdOp(0, 0, 0), ...simdOp(29, 0)],
+      },
+      {
+        name: "trap_fill_n_2p32",
+        params: [],
+        results: [],
+        body: [...i64Const(0n), ...i32Const(0x11), ...i64Const(0x1_0000_0000n), ...fcOp(11, 0)],
+      },
+      {
+        name: "trap_fill_d_2p32",
+        params: [],
+        results: [],
+        body: [...i64Const(0x1_0000_0000n), ...i32Const(0x11), ...i64Const(0n), ...fcOp(11, 0)],
+      },
+      {
+        name: "trap_fill_zero_past_end",
+        params: [],
+        results: [],
+        body: [...i64Const(65537n), ...i32Const(0), ...i64Const(0n), ...fcOp(11, 0)],
+      },
+    ],
+  });
+
+  cases.push(
+    { id: "m64/load-active", category: "core", wasm: m64Mod, exportName: "load_active", args: [{ type: "i64", value: 16n }], expectTrap: false },
+    { id: "m64/store-load", category: "core", wasm: m64Mod, exportName: "store_load", args: [{ type: "i64", value: 256n }, { type: "i64", value: 0x0123456789abcdefn }], expectTrap: false },
+    { id: "m64/grow-ok", category: "core", wasm: m64Mod, exportName: "size_and_grow", args: [{ type: "i64", value: 1n }], expectTrap: false },
+    { id: "m64/grow-past-max", category: "core", wasm: m64Mod, exportName: "size_and_grow", args: [{ type: "i64", value: 2n }], expectTrap: false },
+    { id: "m64/size-after-grow", category: "core", wasm: m64Mod, exportName: "size_after_grow", args: [], expectTrap: false },
+    { id: "m64/grow-fail-2p32", category: "core", wasm: m64Mod, exportName: "grow_fail_hi", args: [], expectTrap: false },
+    { id: "m64/bulk-fill-copy-init", category: "core", wasm: m64Mod, exportName: "bulk_fill_copy_init", args: [], expectTrap: false },
+    { id: "m64/simd-load-store-lane", category: "simd", wasm: m64Mod, exportName: "simd_m64", args: [], expectTrap: false },
+    { id: "trap/m64-wrap-u64", category: "trap", wasm: m64Mod, exportName: "trap_wrap_u64", args: [{ type: "i64", value: -1n }], expectTrap: true },
+    { id: "trap/m64-big-offset", category: "trap", wasm: m64Mod, exportName: "trap_big_offset", args: [{ type: "i64", value: 0n }], expectTrap: true },
+    { id: "trap/m64-hi-addr", category: "trap", wasm: m64Mod, exportName: "trap_hi_addr", args: [{ type: "i64", value: 0x1_0000_0000n }], expectTrap: true },
+    { id: "trap/m64-simd-hi-addr", category: "trap", wasm: m64Mod, exportName: "trap_simd_hi_addr", args: [{ type: "i64", value: 0x1_0000_0000n }], expectTrap: true },
+    { id: "trap/m64-fill-n-2p32", category: "trap", wasm: m64Mod, exportName: "trap_fill_n_2p32", args: [], expectTrap: true },
+    { id: "trap/m64-fill-d-2p32", category: "trap", wasm: m64Mod, exportName: "trap_fill_d_2p32", args: [], expectTrap: true },
+    { id: "trap/m64-fill-zero-past-end", category: "trap", wasm: m64Mod, exportName: "trap_fill_zero_past_end", args: [], expectTrap: true },
+  );
+
+  // Active data segment with i64 offset = 2^32 (hi=1, lo=0) MUST trap at instantiation!
+  const oobData64 = buildWasm({
+    memory: { min: 1, max: 1, memory64: true },
+    data: [{ mode: "active", offsetExpr: i64Const(0x1_0000_0000n), bytes: [0x41] }],
+    funcs: [{ name: "noop", params: [], results: [], body: [] }],
+  });
+  cases.push({
+    id: "trap/m64-instantiate-data-2p32",
+    category: "trap",
+    wasm: oobData64,
+    exportName: "noop",
+    args: [],
+    expectTrap: true,
+    instantiateTrap: true,
+  });
+
+  return cases;
+}
+
 export function buildLockstepCorpus(): CorpusCase[] {
   return [
     ...makeCoreNumericCases(),
     ...makeSimdCases(),
     ...makeNanCases(),
     ...makeTrapCases(),
+    ...makeMemory64Cases(),
   ];
 }

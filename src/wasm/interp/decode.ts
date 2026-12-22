@@ -21,6 +21,8 @@ import {
   type WasmInsn as SharedWasmInsn,
 } from "../decode.ts";
 import {
+  WASM64_SPEC_MAX_PAGES_HI,
+  WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   valTypeCode,
   type WasmExport,
@@ -81,10 +83,12 @@ export type WasmInsn = {
   length: number;
   opcode: number;
   subOpcode: number;
-  /** Primary immediate (index, i32, i64 lo, f32 bits, f64 lo, memarg offset). */
+  /** Primary immediate (index, i32, i64 lo, f32 bits, f64 lo, memarg offset lo). */
   immA: number;
   /** Secondary immediate (i64 hi, f64 hi, memarg align, tableIdx, laneIdx, dstMem/Table). */
   immB: number;
+  /** Tertiary immediate (high 32 bits of 64-bit memarg offset; 0 for wasm32). */
+  immC: number;
   /** Matching `end` instruction pc for `block`/`loop`/`if`/`else`. */
   endPc: number;
   /** Matching `else` instruction pc for `if` (-1 when none). */
@@ -128,6 +132,8 @@ export type WasmModule = {
   funcTypeIndices: number[];
   tables: WasmTableType[];
   memories: WasmMemoryType[];
+  /** True when memory 0 (imported or defined) uses 64-bit Memory64 addressing. */
+  memory0Is64: boolean;
   globals: WasmGlobalDef[];
   exports: WasmExport[];
   startFunc: number | null;
@@ -143,14 +149,52 @@ export type DecodeResult =
 
 type LowerFail = { ok: false; error: string; offset: number };
 
-function checkLimits(limits: WasmLimits, maxAllowed: number): LowerFail | null {
+function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  const ah = aHi >>> 0;
+  const bh = bHi >>> 0;
+  if (ah !== bh) return ah > bh;
+  return (aLo >>> 0) > (bLo >>> 0);
+}
+
+function checkTableLimits(limits: WasmLimits): LowerFail | null {
   if (limits.memory64 === true || (limits.minHi ?? 0) > 0 || (limits.maxHi ?? 0) > 0) {
-    return { ok: false, error: "memory64 is not yet supported in the built-in interpreter", offset: 0 };
+    return { ok: false, error: "table64 limits are not supported", offset: 0 };
   }
-  if (limits.min > maxAllowed) {
-    return { ok: false, error: `limits min ${String(limits.min)} exceeds maximum ${String(maxAllowed)}`, offset: 0 };
+  if (limits.min > 0xffffffff) {
+    return { ok: false, error: `limits min ${String(limits.min)} exceeds maximum ${String(0xffffffff)}`, offset: 0 };
   }
-  if (limits.max !== null && (limits.max > maxAllowed || limits.max < limits.min)) {
+  if (limits.max !== null && (limits.max > 0xffffffff || limits.max < limits.min)) {
+    return { ok: false, error: `invalid limits range [${String(limits.min)}, ${String(limits.max)}]`, offset: 0 };
+  }
+  return null;
+}
+
+function checkMemoryLimits(limits: WasmLimits): LowerFail | null {
+  if (limits.memory64 === true) {
+    const minLo = limits.min >>> 0;
+    const minHi = (limits.minHi ?? 0) >>> 0;
+    if (u64Gt(minLo, minHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI)) {
+      return { ok: false, error: "memory64 limits min exceeds 2^48 pages", offset: 0 };
+    }
+    if (limits.max !== null) {
+      const maxLo = limits.max >>> 0;
+      const maxHi = (limits.maxHi ?? 0) >>> 0;
+      if (
+        u64Gt(maxLo, maxHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI) ||
+        u64Gt(minLo, minHi, maxLo, maxHi)
+      ) {
+        return { ok: false, error: "invalid memory64 limits range", offset: 0 };
+      }
+    }
+    return null;
+  }
+  if ((limits.minHi ?? 0) > 0 || (limits.maxHi ?? 0) > 0) {
+    return { ok: false, error: "invalid memory32 high limit word", offset: 0 };
+  }
+  if (limits.min > 65536) {
+    return { ok: false, error: `limits min ${String(limits.min)} exceeds maximum 65536`, offset: 0 };
+  }
+  if (limits.max !== null && (limits.max > 65536 || limits.max < limits.min)) {
     return { ok: false, error: `invalid limits range [${String(limits.min)}, ${String(limits.max)}]`, offset: 0 };
   }
   return null;
@@ -221,6 +265,7 @@ function makeInsn(byteOffset: number, length: number, opcode: number, subOpcode:
     subOpcode,
     immA: 0,
     immB: 0,
+    immC: 0,
     endPc: -1,
     elsePc: -1,
     paramArity: 0,
@@ -388,11 +433,9 @@ function lowerFuncBody(
     } else if (op >= 0x20 && op <= 0x26 && imm.kind === "u32") {
       insn.immA = imm.value;
     } else if (op >= 0x28 && op <= 0x3e && imm.kind === "memarg") {
-      if (imm.offsetHi !== 0) {
-        return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
-      }
-      insn.immA = imm.offset;
-      insn.immB = imm.align;
+      insn.immA = imm.offset >>> 0;
+      insn.immB = imm.align >>> 0;
+      insn.immC = imm.offsetHi >>> 0;
     } else if ((op === 0x3f || op === 0x40) && imm.kind === "mem_zero") {
       insn.immA = 0;
     } else if (op === 0x41 && imm.kind === "i32") {
@@ -434,17 +477,13 @@ function lowerFuncBody(
       }
     } else if (op === 0xfd) {
       if (imm.kind === "memarg") {
-        if (imm.offsetHi !== 0) {
-          return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
-        }
-        insn.immA = imm.offset;
-        insn.immB = imm.align;
+        insn.immA = imm.offset >>> 0;
+        insn.immB = imm.align >>> 0;
+        insn.immC = imm.offsetHi >>> 0;
       } else if (imm.kind === "memarg_lane") {
-        if (imm.offsetHi !== 0) {
-          return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
-        }
-        insn.immA = imm.offset;
-        insn.immB = imm.align;
+        insn.immA = imm.offset >>> 0;
+        insn.immB = imm.align >>> 0;
+        insn.immC = imm.offsetHi >>> 0;
         insn.paramArity = imm.lane;
       } else if (imm.kind === "v128") {
         insn.bytes16 = toBytes16(imm.bytes);
@@ -514,6 +553,7 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   let importedTableCount = 0;
   let importedMemCount = 0;
   let importedGlobalCount = 0;
+  let memory0Is64 = false;
 
   for (let i = 0; i < decoded.imports.length; i++) {
     const imp = decoded.imports[i]!;
@@ -523,15 +563,16 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
       }
       importedFuncCount += 1;
     } else if (imp.desc.kind === "table") {
-      const bad = checkLimits(imp.desc.tableType.limits, 0xffffffff);
+      const bad = checkTableLimits(imp.desc.tableType.limits);
       if (bad !== null) return bad;
       importedTableCount += 1;
     } else if (imp.desc.kind === "memory") {
       if (importedMemCount >= 1) {
-        return { ok: false, error: "multiple memories are not supported in wasm32 core", offset: 0 };
+        return { ok: false, error: "multiple memories are not supported in wasm core", offset: 0 };
       }
-      const bad = checkLimits(imp.desc.memoryType.limits, 65536);
+      const bad = checkMemoryLimits(imp.desc.memoryType.limits);
       if (bad !== null) return bad;
+      memory0Is64 = imp.desc.memoryType.limits.memory64 === true;
       importedMemCount += 1;
     } else {
       importedGlobalCount += 1;
@@ -546,16 +587,19 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   }
 
   for (let i = 0; i < decoded.tables.length; i++) {
-    const bad = checkLimits(decoded.tables[i]!.limits, 0xffffffff);
+    const bad = checkTableLimits(decoded.tables[i]!.limits);
     if (bad !== null) return bad;
   }
 
   if (importedMemCount + decoded.memories.length > 1) {
-    return { ok: false, error: "multiple memories are not supported in wasm32 core", offset: 0 };
+    return { ok: false, error: "multiple memories are not supported in wasm core", offset: 0 };
   }
   for (let i = 0; i < decoded.memories.length; i++) {
-    const bad = checkLimits(decoded.memories[i]!.limits, 65536);
+    const bad = checkMemoryLimits(decoded.memories[i]!.limits);
     if (bad !== null) return bad;
+    if (importedMemCount === 0 && i === 0) {
+      memory0Is64 = decoded.memories[i]!.limits.memory64 === true;
+    }
   }
 
   const globals: WasmGlobalDef[] = [];
@@ -676,6 +720,7 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
       funcTypeIndices: decoded.functions,
       tables: decoded.tables,
       memories: decoded.memories,
+      memory0Is64,
       globals,
       exports: decoded.exports,
       startFunc: decoded.start,
@@ -687,10 +732,11 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   };
 }
 
-/** Decode a WebAssembly binary module (Core + Fixed-Width SIMD) via the unified decoder. */
+/** Decode a WebAssembly binary module (Core + Fixed-Width SIMD + Memory64) via the unified decoder. */
 export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
   const decoded = decodePrimaryWasmModule(bytes, {
     simd: true,
+    memory64: true,
     skipBytesHex: true,
     enforceResourceLimits: true,
   });
