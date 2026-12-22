@@ -88,6 +88,13 @@ function hexByte(b: number): string {
   return (b & 0xff).toString(16).padStart(2, "0");
 }
 
+function formatU64(lo: number, hi: number): string {
+  if ((hi >>> 0) === 0) {
+    return String(lo >>> 0);
+  }
+  return "0x" + hex32(hi) + hex32(lo);
+}
+
 /** Formats a structured `WasmImmediate` into the canonical operand string `oracle.ts` renders. */
 export function formatWasmImmediate(imm: WasmImmediate): string {
   switch (imm.kind) {
@@ -108,9 +115,9 @@ export function formatWasmImmediate(imm: WasmImmediate): string {
     case "select_typed":
       return `types=[${imm.valTypes.join(",")}]`;
     case "memarg":
-      return `align=${String(imm.align)} offset=${String(imm.offset)}`;
+      return `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)}`;
     case "memarg_lane":
-      return `align=${String(imm.align)} offset=${String(imm.offset)} lane=${String(imm.lane)}`;
+      return `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)} lane=${String(imm.lane)}`;
     case "mem_zero":
       return "mem=0";
     case "mem_copy":
@@ -148,8 +155,18 @@ function formatExpr(insns: readonly WasmInsn[]): string {
   return parts.join(";");
 }
 
-function formatLimits(lim: WasmLimits): string {
+function formatTableLimits(lim: WasmLimits): string {
   return lim.max === null ? `${String(lim.min)}..unbounded` : `${String(lim.min)}..${String(lim.max)}`;
+}
+
+function formatMemoryLimits(lim: WasmLimits): string {
+  const prefix = lim.memory64 === true ? "i64:" : "i32:";
+  const minText = formatU64(lim.min, lim.minHi ?? 0);
+  if (lim.max === null) {
+    return `${prefix}${minText}..unbounded`;
+  }
+  const maxText = formatU64(lim.max, lim.maxHi ?? 0);
+  return `${prefix}${minText}..${maxText}`;
 }
 
 function formatFuncType(ft: WasmFuncType): string {
@@ -159,13 +176,13 @@ function formatFuncType(ft: WasmFuncType): string {
 function formatImport(imp: WasmImport): string {
   const d = imp.desc;
   if (d.kind === "func") return `func:${imp.module}.${imp.name}:type=${String(d.typeIndex)}`;
-  if (d.kind === "table") return `table:${imp.module}.${imp.name}:${d.tableType.elemType}:${formatLimits(d.tableType.limits)}`;
-  if (d.kind === "memory") return `memory:${imp.module}.${imp.name}:${formatLimits(d.memoryType.limits)}`;
+  if (d.kind === "table") return `table:${imp.module}.${imp.name}:${d.tableType.elemType}:${formatTableLimits(d.tableType.limits)}`;
+  if (d.kind === "memory") return `memory:${imp.module}.${imp.name}:${formatMemoryLimits(d.memoryType.limits)}`;
   return `global:${imp.module}.${imp.name}:${d.globalType.mutable ? "mut" : "const"}:${d.globalType.valType}`;
 }
 
 function formatTable(t: WasmTableType): string {
-  return `${t.elemType}:${formatLimits(t.limits)}`;
+  return `${t.elemType}:${formatTableLimits(t.limits)}`;
 }
 
 function formatGlobal(g: WasmDecodedGlobal): string {
@@ -293,7 +310,7 @@ export function compareWasmModules(
     oracle.functionTypeIndices.map((f) => String(f)),
   );
   compareStringLists(out, "table", ours.tables.map(formatTable), oracle.tableSummaries);
-  compareStringLists(out, "memory", ours.memories.map((m) => formatLimits(m.limits)), oracle.memorySummaries);
+  compareStringLists(out, "memory", ours.memories.map((m) => formatMemoryLimits(m.limits)), oracle.memorySummaries);
   compareStringLists(out, "global", ours.globals.map(formatGlobal), oracle.globalSummaries);
   compareStringLists(out, "export", ours.exports.map(formatExport), oracle.exportSummaries);
 

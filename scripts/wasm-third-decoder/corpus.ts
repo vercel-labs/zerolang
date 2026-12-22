@@ -40,6 +40,7 @@ export type WasmCorpusItem = {
   kind: "module" | "instructions";
   bytes: number[];
   validate: boolean;
+  memory64?: boolean;
 };
 
 const RESERVED_FD = new Set<number>([
@@ -180,6 +181,56 @@ export function buildPaddedSlotCorpusModule(): number[] {
   ];
 }
 
+/** Builds a valid Memory64 (wasm64) module exercising u64 limits, >4 GiB memarg offset, SIMD, bulk fill, and i64 data offset. */
+export function buildWasm64CorpusModule(): number[] {
+  const sec = (id: number, payload: readonly number[]): number[] => [id, ...padded(payload.length), ...payload];
+  const utf8 = (s: string): number[] => {
+    const b = Array.from(Buffer.from(s, "utf8"));
+    return [...uleb(b.length), ...b];
+  };
+  // Type 0: (i64) -> (i64), Type 1: (i64, i32, i64) -> ()
+  const typeP = [
+    0x02,
+    0x60, 0x01, 0x7e, 0x01, 0x7e,
+    0x60, 0x03, 0x7e, 0x7f, 0x7e, 0x00,
+  ];
+  const funcP = [0x02, 0x00, 0x01];
+  // Memory 0: flags=0x05 (memory64 + max), min=1, max=16
+  const memP = [0x01, 0x05, 0x01, 0x10];
+  const expP = [0x02, ...utf8("memory"), 0x02, 0x00, ...utf8("load64"), 0x00, 0x00];
+  // Func 0: local.get 0; i64.load align=0 offset=0x1_0000_0000 (80 80 80 80 10); drop; memory.size 0; end
+  const body0 = [
+    0x00,
+    0x20, 0x00,
+    0x29, 0x00, 0x80, 0x80, 0x80, 0x80, 0x10,
+    0x1a,
+    0x3f, 0x00,
+    WASM_END_BYTE,
+  ];
+  // Func 1: local.get 0; local.get 1; local.get 2; memory.fill 0; end
+  const body1 = [
+    0x00,
+    0x20, 0x00,
+    0x20, 0x01,
+    0x20, 0x02,
+    0xfc, 0x0b, 0x00,
+    WASM_END_BYTE,
+  ];
+  const codeP = [0x02, ...padded(body0.length), ...body0, ...padded(body1.length), ...body1];
+  // Active data segment at i64.const 16
+  const dataP = [0x01, 0x00, 0x42, 0x10, WASM_END_BYTE, 0x03, 0x41, 0x42, 0x43];
+  return [
+    ...WASM_MAGIC,
+    ...WASM_VERSION,
+    ...sec(1, typeP),
+    ...sec(3, funcP),
+    ...sec(5, memP),
+    ...sec(7, expP),
+    ...sec(10, codeP),
+    ...sec(11, dataP),
+  ];
+}
+
 /** Collects `.wasm` files from the tree, templates if present, and built-in Core+SIMD corpus items. */
 export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
   const items: WasmCorpusItem[] = [];
@@ -214,6 +265,7 @@ export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
     { source: "builtin:core-opcodes", kind: "instructions", bytes: buildCoreOpcodeCorpus(), validate: false },
     { source: "builtin:simd-opcodes", kind: "instructions", bytes: buildSimdOpcodeCorpus(), validate: false },
     { source: "builtin:padded-slots-module", kind: "module", bytes: buildPaddedSlotCorpusModule(), validate: true },
+    { source: "builtin:wasm64-module", kind: "module", bytes: buildWasm64CorpusModule(), validate: true, memory64: true },
   );
   return items;
 }
@@ -241,7 +293,8 @@ export async function runWasmCorpusCheck(
 
   for (const item of items) {
     if (item.kind === "module") {
-      const primary = decodeWasmModule(item.bytes);
+      const decOpts = { memory64: item.memory64 === true };
+      const primary = decodeWasmModule(item.bytes, decOpts);
       if (primary.ok === false) {
         disagreements.push({
           source: item.source,
@@ -253,7 +306,7 @@ export async function runWasmCorpusCheck(
         });
         continue;
       }
-      const inProc = crossCheckWasmModule(item.bytes, primary.module);
+      const inProc = crossCheckWasmModule(item.bytes, primary.module, decOpts);
       if (inProc.ok === false) {
         disagreements.push({
           source: item.source,

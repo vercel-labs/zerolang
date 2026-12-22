@@ -98,11 +98,17 @@ export function normalizeWasmToolsOperands(imm: WasmImmediate, rest: string): st
     }
     case "memarg": {
       const m = /^memarg:MemArg\s*\{\s*align:\s*([0-9]+),[^}]*offset:\s*([0-9]+),/.exec(rest);
-      return m === null ? null : `align=${m[1] as string} offset=${m[2] as string}`;
+      if (m === null) return null;
+      const offDec = m[2] as string;
+      const offNorm = BigInt(offDec) > 0xffffffffn ? (unsignedU64DecimalToHex(offDec) ?? offDec) : offDec;
+      return `align=${m[1] as string} offset=${offNorm}`;
     }
     case "memarg_lane": {
       const m = /^memarg:MemArg\s*\{\s*align:\s*([0-9]+),[^}]*offset:\s*([0-9]+),[^}]*\}\s+lane:([0-9]+)$/.exec(rest);
-      return m === null ? null : `align=${m[1] as string} offset=${m[2] as string} lane=${m[3] as string}`;
+      if (m === null) return null;
+      const offDec = m[2] as string;
+      const offNorm = BigInt(offDec) > 0xffffffffn ? (unsignedU64DecimalToHex(offDec) ?? offDec) : offDec;
+      return `align=${m[1] as string} offset=${offNorm} lane=${m[3] as string}`;
     }
     case "mem_zero": {
       const m = /^mem:([0-9]+)$/.exec(rest);

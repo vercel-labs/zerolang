@@ -239,10 +239,14 @@ export function limitsFromProfile(
   fuel: number = DEFAULT_LIMITS.fuel,
   timeoutMs: number = DEFAULT_LIMITS.timeoutMs,
 ): RuntimeLimits {
+  const maxMemoryBytes =
+    profile.memory.addressType === "i64"
+      ? DEFAULT_LIMITS.maxMemoryBytes
+      : profile.memory.maxPages * WASM_PAGE_BYTES;
   return {
     fuel,
     timeoutMs,
-    maxMemoryBytes: profile.memory.maxPages * WASM_PAGE_BYTES,
+    maxMemoryBytes,
     maxCallDepth: profile.maxCallDepth,
     maxValueStack: profile.maxStackDepth,
     maxTableElements: DEFAULT_LIMITS.maxTableElements,

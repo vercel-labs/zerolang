@@ -11,6 +11,7 @@
  * TypeScript interpreter, while Wasmtime, V8, and `wasm-tools` serve as CI references only.
  */
 import {
+  WASM64_BROWSER_MAX_MEMORY_PAGES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
   WASM_DEFAULT_MAX_MEMORY_PAGES,
@@ -50,6 +51,7 @@ export const WASM32_LEAF_PROFILE: WasmProfile = {
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
   simd: false,
   memory: {
+    addressType: "i32",
     maxPages: 1,
     requireExplicitMax: true,
     allowMemoryGrow: false,
@@ -80,6 +82,7 @@ export const WASM32_SIMD_PROFILE: WasmProfile = {
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
   simd: true,
   memory: {
+    addressType: "i32",
     maxPages: 16,
     requireExplicitMax: true,
     allowMemoryGrow: false,
@@ -110,6 +113,7 @@ export const WASM32_WASI_PROFILE: WasmProfile = {
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
   simd: true,
   memory: {
+    addressType: "i32",
     maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: true,
@@ -140,7 +144,101 @@ export const WASM32_BROWSER_PROFILE: WasmProfile = {
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
   simd: true,
   memory: {
+    addressType: "i32",
     maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "browser-none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_LEAF_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-leaf-v1",
+  target: "wasm64-core",
+  abi: "zerolang-wasm64-leaf-v1",
+  maxSlotBytes: WASM_CORE_LEAF_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 64,
+  maxCallDepth: 16,
+  maxLocals: 64,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: false,
+  memory: {
+    addressType: "i64",
+    maxPages: 1,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_SIMD_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-simd-v1",
+  target: "wasm64-core",
+  abi: "zerolang-wasm64-simd-v1",
+  maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    addressType: "i64",
+    maxPages: 16,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_BROWSER_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-browser-v1",
+  target: "wasm64-browser",
+  abi: "zerolang-wasm64-browser-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    addressType: "i64",
+    maxPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
     maxMemories: 1,
@@ -160,6 +258,9 @@ export const WASM_PROFILES: readonly WasmProfile[] = [
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
   WASM32_BROWSER_PROFILE,
+  WASM64_LEAF_PROFILE,
+  WASM64_SIMD_PROFILE,
+  WASM64_BROWSER_PROFILE,
 ];
 
 export const WASM32_CORE_TARGET: WasmTargetDescriptor = {
@@ -207,20 +308,52 @@ export const WASM32_BROWSER_TARGET: WasmTargetDescriptor = {
   runtime: "ts-interpreter",
 };
 
+export const WASM64_CORE_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-core",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-leaf-v1",
+  profiles: ["zerolang-wasm64-leaf-v1", "zerolang-wasm64-simd-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: 16,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_BROWSER_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-browser",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-browser-v1",
+  profiles: ["zerolang-wasm64-browser-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
 export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
   WASM32_CORE_TARGET,
   WASM32_WASI_TARGET,
   WASM32_BROWSER_TARGET,
+  WASM64_CORE_TARGET,
+  WASM64_BROWSER_TARGET,
 ];
 
 /**
  * Self-contained plug-in record for a shared architecture registry (`ArchDescriptor`).
- * Keeping this adapter inside `src/wasm/` lets the wasm32 targets register beside
+ * Keeping this adapter inside `src/wasm/` lets the wasm targets register beside
  * `linux-x86_64` and `linux-arm64` without duplicating target constants.
  */
 export type WasmArchEntry = {
   target: WasmTargetId;
-  arch: "wasm32";
+  arch: "wasm32" | "wasm64";
   container: "wasm";
   trapByte: number;
   defaultAbi: WasmProfileId;
@@ -260,6 +393,26 @@ export const WASM_ARCH_ENTRIES: readonly WasmArchEntry[] = [
     profiles: [WASM32_BROWSER_PROFILE],
     runtime: "ts-interpreter",
   },
+  {
+    target: "wasm64-core",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-leaf-v1",
+    maxLeafBytes: WASM_CORE_LEAF_MAX_BYTES,
+    profiles: [WASM64_LEAF_PROFILE, WASM64_SIMD_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-browser",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-browser-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM64_BROWSER_PROFILE],
+    runtime: "ts-interpreter",
+  },
 ];
 
 export function isWasmTarget(target: string): target is WasmTargetId {
@@ -269,6 +422,18 @@ export function isWasmTarget(target: string): target is WasmTargetId {
     }
   }
   return false;
+}
+
+export function isWasm64Target(target: string): boolean {
+  return target === "wasm64-core" || target === "wasm64-browser";
+}
+
+export function isWasm32Target(target: string): boolean {
+  return target === "wasm32-core" || target === "wasm32-wasi" || target === "wasm32-browser";
+}
+
+export function isWasm64Profile(profile: WasmProfile): boolean {
+  return profile.memory.addressType === "i64";
 }
 
 export function wasmTargetById(target: string): WasmTargetDescriptor | null {
@@ -339,12 +504,33 @@ export type WasmPolicyCheck =
   | { ok: false; code: string; message: string };
 
 /**
- * Validates linear memory limits against a wasm32 profile's bounded-memory policy.
- * Fails closed on negative or non-integer page counts, missing explicit `max` when
- * required, `min > max`, or `max > profile.memory.maxPages`.
+ * Validates linear memory limits against a wasm32 or wasm64 profile's bounded-memory policy.
+ * Fails closed on address-type mismatch, negative or non-integer page counts, missing explicit
+ * `max` when required, `min > max` (full 64-bit), or `max > profile.memory.maxPages`.
  */
 export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfile): WasmPolicyCheck {
-  if (Number.isInteger(limits.min) === false || limits.min < 0) {
+  const isMem64 = limits.memory64 === true;
+  if (isMem64 && profile.memory.addressType === "i32") {
+    return {
+      ok: false,
+      code: "wasm-invalid-limits",
+      message: `profile ${profile.id} requires 32-bit linear memory; memory64 limits are disallowed`,
+    };
+  }
+  if (!isMem64 && profile.memory.addressType === "i64") {
+    return {
+      ok: false,
+      code: "memory-address-type-mismatch",
+      message: `profile ${profile.id} requires 64-bit linear memory (memory64 flags 0x05)`,
+    };
+  }
+  const minHi = limits.minHi ?? 0;
+  if (
+    Number.isInteger(limits.min) === false ||
+    limits.min < 0 ||
+    Number.isInteger(minHi) === false ||
+    minHi < 0
+  ) {
     return {
       ok: false,
       code: "memory-limit-invalid",
@@ -359,30 +545,36 @@ export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfil
         message: `profile ${profile.id} requires an explicit memory max limit (<= ${String(profile.memory.maxPages)} pages)`,
       };
     }
-    if (limits.min > profile.memory.maxPages) {
+    if (minHi > 0 || limits.min > profile.memory.maxPages) {
       return {
         ok: false,
         code: "memory-limit-exceeded",
-        message: `memory min ${String(limits.min)} exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
+        message: `memory min exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
       };
     }
     return { ok: true };
   }
-  if (Number.isInteger(limits.max) === false || limits.max < 0) {
+  const maxHi = limits.maxHi ?? 0;
+  if (
+    Number.isInteger(limits.max) === false ||
+    limits.max < 0 ||
+    Number.isInteger(maxHi) === false ||
+    maxHi < 0
+  ) {
     return {
       ok: false,
       code: "memory-limit-invalid",
       message: `memory max pages must be a non-negative integer, got ${String(limits.max)}`,
     };
   }
-  if (limits.min > limits.max) {
+  if (minHi > maxHi || (minHi === maxHi && limits.min > limits.max)) {
     return {
       ok: false,
       code: "memory-limit-invalid",
       message: `memory min (${String(limits.min)}) exceeds memory max (${String(limits.max)})`,
     };
   }
-  if (limits.max > profile.memory.maxPages) {
+  if (maxHi > 0 || limits.max > profile.memory.maxPages) {
     return {
       ok: false,
       code: "memory-limit-exceeded",
