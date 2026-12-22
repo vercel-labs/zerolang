@@ -992,7 +992,7 @@ export class Arm64SyscallEnv {
 
     // clock_gettime (113)
     if (nr === 113) {
-      const nowMs: number = Date.now();
+      const nowMs: number = Date.now() + this.blockedMs;
       const sec: number = Math.floor(nowMs / 1000);
       const nsec: number = (nowMs % 1000) * 1000000;
       const buf = new Uint8Array(16);

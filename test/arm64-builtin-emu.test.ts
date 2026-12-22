@@ -992,6 +992,23 @@ test("arm64 emulator handles futex wait/wake and prctl PR_SET_NO_NEW_PRIVS", () 
   assert.equal(rFwBadTs.status, 0, rFwBadTs.stdout + rFwBadTs.stderr);
   assert.equal((JSON.parse(rFwBadTs.stdout) as { exit: number }).exit, 234);
 
+  // 3f. Finite matching FUTEX_WAIT (1s under 5s timeout) advances clock_gettime by >= 1s
+  const FUTEX_WAIT_ADVANCES_CLOCK =
+    "ffc300d1 e9008052 e90300b9 200080d2 e1430091 280e80d2 010000d4 ea0b40f9 " +
+    "290080d2 e91300f9 ff1700f9 e0030091 010080d2 e20080d2 e3830091 480c80d2 " +
+    "010000d4 200080d2 e1430091 280e80d2 010000d4 eb0b40f9 60010acb c80b80d2 010000d4";
+  const fwClkPath = join(scratch, "futex-wait-clock.elf");
+  writeFileSync(fwClkPath, arm64Elf({ codeHex: FUTEX_WAIT_ADVANCES_CLOCK }));
+  const rFwClk = runCli([
+    "run-elf", "--unverified", "--elf", fwClkPath,
+    "--allow-syscalls", "clock_gettime,futex,exit_group",
+    "--timeout-ms", "5000", "--json",
+  ]);
+  assert.equal(rFwClk.status, 0, rFwClk.stdout + rFwClk.stderr);
+  const jFwClk = JSON.parse(rFwClk.stdout) as { ok: boolean; exit: number };
+  assert.equal(jFwClk.ok, true);
+  assert.ok(jFwClk.exit >= 1 && jFwClk.exit <= 3, `expected clock_gettime delta >= 1s, got ${String(jFwClk.exit)}`);
+
   // 4. prctl(PR_SET_NO_NEW_PRIVS=38, 1, 0, 0, 0) -> 0 when allowed, seccomp when undeclared
   const PRCTL_NNP =
     "c00480d2 210080d2 020080d2 030080d2 040080d2 e81480d2 010000d4 c80b80d2 010000d4";
