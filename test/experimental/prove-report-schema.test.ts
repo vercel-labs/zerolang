@@ -476,6 +476,32 @@ test("frozen JSON Schema and validateProveReportV2 accept all live CLI report va
         const badExtra = JSON.stringify({ ...provedObj, undocumented_field: 123 });
         assert.notEqual(validateAgainstSchema(schema, schema, JSON.parse(badExtra), "bad_extra"), null);
         assert.equal(validateProveReportV2(badExtra).ok, false);
+
+        // 5. Missing any required frozen v2 field MUST fail closed in both JSON Schema and validateProveReportV2
+        const requiredV2Keys = [
+          "schema", "lowering", "ir_schema", "ok", "verdict", "target", "code", "proof_mode",
+          "profile", "code_bytes", "insn_count", "code_sha256", "code_va", "rodata_va",
+          "rodata_offset", "rodata_bytes", "rodata_sha256", "elf_segment_align",
+          "contract_sha256", "spec_sha256", "hints_sha256", "vc_set_sha256",
+          "solved_query_set_sha256", "solver", "solver_version", "solver_mode",
+          "secondary_solver", "secondary_solver_version", "crosscheck", "counterexample",
+          "vcs", "solved_queries", "side_channel",
+        ];
+        for (const reqKey of requiredV2Keys) {
+          const copy: Record<string, unknown> = { ...provedObj };
+          delete copy[reqKey];
+          const raw = JSON.stringify(copy);
+          assert.notEqual(
+            validateAgainstSchema(schema, schema, copy, `missing_${reqKey}`),
+            null,
+            `JSON schema should reject receipt missing '${reqKey}'`,
+          );
+          assert.equal(
+            validateProveReportV2(raw).ok,
+            false,
+            `validateProveReportV2 should reject receipt missing '${reqKey}'`,
+          );
+        }
       } finally {
         rmSync(smtOutDir, { recursive: true, force: true });
       }
