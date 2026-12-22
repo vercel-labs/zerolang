@@ -94,10 +94,10 @@ const capabilities = [
   },
   {
     area: "Current limits",
-    commands: "wasm32 projects, benchmark runner",
+    commands: "wasm projects, benchmark runner",
     state: "Not implemented",
     detail:
-      "Project commands (new, create, edit, write, test) do not take a wasm32 target yet, and the automated benchmark runner harness is not in this tree.",
+      "Project commands (new, create, edit, write, test) do not take a wasm32 or wasm64 target yet, and the automated benchmark runner harness is not in this tree.",
   },
 ] as const;
 

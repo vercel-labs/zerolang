@@ -34,7 +34,8 @@ zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex 
 zero run-elf --elf prog.elf --project demo --stdin-hex 616263
 zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
 
-# Profiling (native perf script or built-in wasm interpreter)
+# Tracing and profiling (native perf script or built-in wasm32/wasm64 interpreter)
+zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40 [--max-memory <bytes>]
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
 zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
@@ -58,14 +59,14 @@ Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required).
 commands may change or be removed without a major release.
 
 ```sh
-# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32)
+# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32, wasm64)
 zero --experimental=hex-index index --file prog.hex [--target <id>]
 zero --experimental=hex-index search --file prog.hex --mnemonic call
 zero --experimental=hex-index slice --file prog.hex --routine main
 zero --experimental=hex-index lint --file prog.hex --scope main
 
 # prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
-#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 Core/SIMD128)
+#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 and wasm64 Core/SIMD128)
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
 zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
@@ -74,6 +75,9 @@ zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --prof
 zero --experimental=prove spec-check --spec add.spec.json --target wasm32
 zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
 zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
+zero --experimental=prove spec-check --spec add64.spec.json --target wasm64
+zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
+zero --experimental=prove prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
 ```
 
 Parallelism and caching: `--jobs <1..32>` sets solver queries in flight, and solved results are
@@ -81,21 +85,26 @@ cached outside the repository (default `~/.cache/zerolang/prove`) with `--no-cac
 `--cache-max-mb`, and `--clear-cache`. A receipt records `cache: { enabled, hit, key }`, and x86-64
 side-channel receipts under `x86_64-doitm-v1` also bind `doitm_list_revision` (`2024-03`).
 
-Note on targets and specs: `prove` and `spec-*` take `--target wasm32` (not `wasm32-core`,
-`wasm32-wasi`, or `wasm32-browser`). Each entry in `params` requires `"kind": "int" | "ptr"`, and
-parameter references use `"op": "param"` (not `"var"`, which binds quantifiers). Minimal
-`zerolang-spec-v1` example for `add(u32, u32) -> u32`:
+Note on targets and specs: `prove` and `spec-*` take `--target wasm32` or `--target wasm64` (not
+`wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`). For `wasm64`
+side-channel proofs use `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1` (receipts record
+`host_jit_erasure_unverified: true`). Each entry in `params` requires `"kind": "int" | "ptr"`;
+integer sorts in `zerolang-spec-v1` are unsigned (`u8`, `u32`, `u64` — use `u64` for WebAssembly
+`i64`), parameter references use `"op": "param"` (not `"var"`, which binds quantifiers), arithmetic
+uses `"add"` / `"sub"` / `"mul"`, and memory framing uses `{ "op": "mem_unchanged_all" }` or
+`frame_outside`. Minimal `zerolang-spec-v1` example for `add(i64, i64) -> i64`:
 
 ```json
 {
   "schema": "zerolang-spec-v1",
   "params": [
-    { "name": "a", "kind": "int", "sort": "u32" },
-    { "name": "b", "kind": "int", "sort": "u32" }
+    { "name": "a", "kind": "int", "sort": "u64" },
+    { "name": "b", "kind": "int", "sort": "u64" }
   ],
-  "returns": [{ "name": "sum", "sort": "u32" }],
+  "returns": [{ "name": "sum", "sort": "u64" }],
   "requires": [],
   "ensures": [
+    { "op": "mem_unchanged_all" },
     {
       "op": "eq",
       "a": { "op": "result", "name": "sum" },

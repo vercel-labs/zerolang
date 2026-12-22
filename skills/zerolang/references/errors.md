@@ -54,6 +54,9 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `stack-imbalance` | Unbalanced `rsp`/`sp`, unaligned AArch64 `sp`, or clobbered callee-saved reg | Restore callee-saved regs and `rsp`/`sp` before every `ret` |
 | `stale-base` / `receipt-untrusted` | Project file edited by hand | Use `zero write`, `zero edit`, or `zero rollback` |
 | `criteria-frozen` | `--intent-file` or `--tests-file` passed after first authored `write` | Omit criteria flags on subsequent writes |
+| `wasm-invalid-limits` | Unprofiled `validate-wasm` (or `--target wasm32-*`) saw Memory64 limits `0x05`, or unsupported `table64`/shared limits | Pass `--target wasm64-core` or `--target wasm64-browser` (or a `wasm64` profile) for Memory64 modules |
+| `memory-address-type-mismatch` | A `memory32` module (`flags=0x01`) was checked under `--target wasm64-*` | Use `flags=0x05` Memory64 limits and `i64` addresses, or switch to `--target wasm32-*` |
+| `memory-cap` | Module initial memory exceeds interpreter `--max-memory` (64 MiB default, 4 GiB hard ceiling) | Reduce initial pages or pass `--max-memory <bytes>` up to `4294967296` |
 
 ## Common mistakes
 

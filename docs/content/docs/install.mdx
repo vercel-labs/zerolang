@@ -122,7 +122,7 @@ install -m 0755 dist/guest-exec ~/.local/bin/guest-exec   # Linux only
 | `pnpm run test:crosscheck` | Zydis third-decoder differential suite (`test/third-decoder.test.ts`) |
 | `pnpm run crosscheck:corpus` | Compares every x86-64 leaf in the repository against Zydis |
 | `pnpm run crosscheck:fuzz` | Checks 200,000 generated x86-64 encodings against Zydis (`crosscheck:fuzz:long` runs 10,000,000) |
-| `pnpm run test:wasm-crosscheck` | Cross-checks wasm32 decoders against `wasm-tools` |
+| `pnpm run test:wasm-crosscheck` | Cross-checks `wasm32` and `wasm64` decoders against `wasm-tools` |
 | `pnpm run lockstep:wasm` | Lockstep checks the WebAssembly interpreter against Wasmtime and V8 |
 
 ## Refusal conditions and limits

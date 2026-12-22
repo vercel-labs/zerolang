@@ -1,6 +1,6 @@
 # Experimental: hex-index
 
-`hex-index` provides read-only indexing, search, slicing, and scoped check output for `.hex` source files across `linux-x86_64`, `linux-aarch64`, and `wasm32`.
+`hex-index` provides read-only indexing, search, slicing, and scoped check output for `.hex` source files across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
 
 No command in `hex-index` writes, modifies, or moves bytes. Every command decodes code spans through both the primary decoder and the cross-check decoder and refuses input it cannot decode or prove.
 
@@ -20,7 +20,8 @@ Use `--target <id>` to select the target architecture. The default target is `li
 | --- | --- |
 | x86-64 Linux | `linux-x86_64`, `x86-64`, `x86_64` |
 | AArch64 Linux | `linux-aarch64`, `arm64`, `aarch64` |
-| WebAssembly | `wasm32`, `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
+| WebAssembly (32-bit) | `wasm32`, `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
+| WebAssembly (Memory64) | `wasm64`, `wasm64-core`, `wasm64-browser` |
 
 Unknown targets exit with status `2`. If an ELF64 header at offset `0` declares an `e_machine` value that disagrees with `--target`, the command fails with `target-mismatch` and exits with status `1`.
 

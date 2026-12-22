@@ -88,10 +88,11 @@ zero run-elf --elf demo-arm64/app --project demo-arm64 --stdin-hex "616263"
 zero fuzz --project demo-arm64 --iterations 20 --seed 1
 ```
 
-For WebAssembly, author a `.wasm` module as hex, pack it, check it with `zero validate-wasm` and
-`zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in interpreter with `zero trace`,
-`zero fuzz --wasm`, and `zero profile --wasm`. Project commands (`new`, `create`, `edit`, `write`,
-`test`) do not take a wasm32 target yet. See [WebAssembly modules](https://zerolang.ai/docs/wasm).
+For WebAssembly (`wasm32-*` and `wasm64-*`), author a `.wasm` module as hex, pack it, check it with
+`zero validate-wasm` and `zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in
+interpreter with `zero trace`, `zero fuzz --wasm`, and `zero profile --wasm`. Project commands
+(`new`, `create`, `edit`, `write`, `test`) do not take a `wasm32-*` or `wasm64-*` target yet. See
+[WebAssembly modules](https://zerolang.ai/docs/wasm).
 
 ## Premise
 
@@ -104,10 +105,10 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Property | Current value |
 | --- | --- |
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
-| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` (plus `wasm64-core`, `wasm64-browser` for dual decoding and `validate-wasm`) |
-| Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32) |
+| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser` |
+| Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64) |
 | CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
-| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, and wasm32, with functional and side-channel proofs) |
+| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, wasm32, and wasm64, with functional and side-channel proofs) |
 | Catalog bundles | 95 across 10 domains (83 x86-64, 12 AArch64, totaling 16,272 code bytes and 383 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
@@ -130,11 +131,13 @@ verification history:
   stack. Templates `elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`,
   `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, and
   `elf64-pie-neon-arm64` ship with pinned startup envelopes.
-- **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` modules, specified in
-  `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
+- **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, and
+  `wasm64-browser` modules, specified in `docs/wasm-contract.md` and described in
+  [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
   capacities (project images are bounded by `MAX_IMAGE_BYTES = 1,048,576`). Unused bytes inside a
-  range hold trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64, `0x00` on wasm32).
+  range hold trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64, `0x00` on
+  WebAssembly).
 - **Leaf ABIs:** on `linux-x86_64`, `rdi` holds the read-only input buffer pointer
   (`0 <= rsi <= 4096`), `rsi` holds its byte length, and `rax` returns `int64_t`. On `linux-aarch64`,
   `x0` holds the input buffer pointer, `x1` holds its byte length, and `x0` returns `int64_t`.
@@ -176,9 +179,8 @@ The verifier fails closed on any fact it cannot prove:
   `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
   `zerolang-avx512-v1`. AArch64 ships `zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1` (with
   platform register `x18` always refused). WebAssembly ships `zerolang-wasm32-leaf-v1`,
-  `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, and `zerolang-wasm32-browser-v1` (plus
-  `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, and `zerolang-wasm64-browser-v1` for dual
-  decoding and `validate-wasm`).
+  `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1`,
+  `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, and `zerolang-wasm64-browser-v1`.
 - **CFG, loop, memory, and call proofs:** builds a reducible CFG with dominators, runs forward
   abstract interpretation preserving branch length guards, certifies bounded loop termination,
   checks constant jump tables, verifies declared bounded recursion, enforces stack and callee-saved
@@ -249,14 +251,15 @@ Two opt-in experimental features ship behind `--experimental=<name>` (or `ZERO_E
 Experimental commands may change or be removed without a major release:
 
 - `--experimental=hex-index`: read-only `zero index`, `zero search`, and `zero slice` over `.hex`
-  files across `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` filtering on check
-  commands. See `docs/experimental/hex-index.md`.
+  files across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`, plus `--scope` filtering on
+  check commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
   functional-correctness proving (`zero prove`) for `linux-x86_64` (scalar, SSE2, AVX2 + BMI1 +
   `bzhi` + `popcnt`, and AVX-512 EVEX integer + opmask), `linux-aarch64` (scalar and ARMv8.0-A NEON
-  integer), and `wasm32` (Core, Bulk, and SIMD128) routines, with constant-time and secret-erasure
-  proofs across scalar and SIMD code on all three targets. Proofs run on a solver pool behind
-  `--jobs` and cache solved results outside the repository. See `docs/experimental/prove.md`.
+  integer), `wasm32` (Core, Bulk, and SIMD128), and `wasm64` (Memory64 Core, Bulk, and SIMD128)
+  routines, with constant-time and secret-erasure proofs across scalar and SIMD code on all four
+  targets. Proofs run on a solver pool behind `--jobs` and cache solved results outside the
+  repository. See `docs/experimental/prove.md`.
 
 ## Routine catalog
 

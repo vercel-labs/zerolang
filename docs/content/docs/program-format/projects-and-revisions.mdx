@@ -34,7 +34,7 @@ program/
   intent.md                 freeform prose intent
   spec.json                 optional portable functional spec (or specs/<name>.spec.json)
   contracts/                optional routine contracts
-  src/<arch>/<name>.hex     instruction-framed hex source (x86_64, aarch64, wasm32)
+  src/<arch>/<name>.hex     instruction-framed hex source (x86_64, aarch64, wasm32, wasm64)
   proof/<arch>/             optional per-architecture proof hints
   tests/                    public.json cases and/or *.test.ts, test_*.py scripts
 ```
@@ -44,8 +44,8 @@ program/
 `capacity`, `used_length`, `allowed_edges`), the bundle each placed range pins
 (`catalog_ranges`), and the target and `abi` the verifier applies. A native ELF target may also
 declare `allowed_syscalls`, a list of up to 128 unique canonical Linux syscall names; a
-`wasm32-*` target that names that list is refused as `project-invalid`, as is an unknown or
-duplicate name. A `wasm32` project may declare `memory_subregions`. `zero write`,
+`wasm32-*` or `wasm64-*` target that names that list is refused as `project-invalid`, as is an unknown or
+duplicate name. A `wasm32` or `wasm64` project may declare `memory_subregions`. `zero write`,
 `zero rollback`, and `zero catalog place` keep these fields, and `zero project-abi` rewrites
 `abi` for a raw-range project. `zero edit`, `zero write`, `zero test`, and
 `zero receipt` compare `project.json`'s ranges against the active authenticated receipt's
