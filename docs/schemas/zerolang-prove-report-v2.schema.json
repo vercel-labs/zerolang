@@ -23,6 +23,48 @@
         { "type": "null" }
       ]
     },
+    "nullable_hmac_sha256": {
+      "oneOf": [
+        { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "proof_subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_sha256", "slice_offset", "slice_length", "wasm_func_index", "fragment_exits"],
+      "properties": {
+        "image_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "slice_offset": { "type": "integer", "minimum": 0 },
+        "slice_length": { "type": "integer", "minimum": 1 },
+        "wasm_func_index": { "$ref": "#/$defs/nullable_int" },
+        "fragment_exits": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "proof_path_arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_offset", "arm"],
+      "properties": {
+        "image_offset": { "type": "integer", "minimum": 0 },
+        "arm": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "proof_path_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "feasible_insns", "feasible_arms", "infeasible_arms", "unknown_arms"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["routine-only", "entry-witness"] },
+        "feasible_insns": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "feasible_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } },
+        "infeasible_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } },
+        "unknown_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } }
+      }
+    },
     "nullable_int": {
       "oneOf": [
         { "type": "integer", "minimum": 0 },
@@ -366,6 +408,8 @@
           "type": "string",
           "enum": ["none", "single", "portfolio"]
         },
+        "solver_binary_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "solver_trusted": { "type": "boolean" },
         "secondary_solver": {
           "oneOf": [
             { "$ref": "#/$defs/active_solver" },
@@ -401,6 +445,9 @@
           "items": { "$ref": "#/$defs/solved_query_record" }
         },
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
+        "subject": { "$ref": "#/$defs/proof_subject" },
+        "path_coverage": { "$ref": "#/$defs/proof_path_coverage" },
+        "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
         "experimental": { "const": "prove" }
       }
     },

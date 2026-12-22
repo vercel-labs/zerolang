@@ -1124,6 +1124,10 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `rodata_bytes`: declared byte length of `rodata`, or `null`.
 - `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
+- `subject`: `{ image_sha256, slice_offset, slice_length, wasm_func_index, fragment_exits }` binding the proved bytes uniformly across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
+- `path_coverage`: `{ mode: "routine-only" | "entry-witness", feasible_insns, feasible_arms, infeasible_arms, unknown_arms }`. Per-arm credit requires entry-reachable witnesses from the declared entry under `requires` (never cutpoint over-approximation SAT), and `infeasible_arms` requires an unweakened UNSAT proof.
+- `solver_binary_sha256` and `solver_trusted`: SHA-256 digest of the solver binary; `solver_trusted` is `true` only when resolved via absolute path and pinned SHA-256 from evaluator-owned `ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`, and `false` for bare `PATH` lookups.
+- `seal`: evaluator HMAC-SHA256 (`hmac-sha256:<64 hex>`) binding receipt fields including `subject`, `path_coverage`, `solver_binary_sha256`, `solver_trusted`, and `rlimit`, or `null` when unsealed.
 
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is
