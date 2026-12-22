@@ -329,18 +329,18 @@ function findRipLeaBackwards(
     if (insn.opClass === "call" || insn.opClass === "ret" || insn.opClass === "jmp" || insn.opClass === "jmp_indirect") {
       return null;
     }
-    if (
-      arch.id === "linux-aarch64" &&
-      insn.opClass === "adr" &&
-      insn.opName === "adr" &&
-      insn.dstReg !== null &&
-      isFull64Def(insn) &&
-      archNormalizeReg(arch, insn.dstReg) === reg &&
-      insn.immediate !== null
-    ) {
-      return { leaIndex: i, va: codeVa + insn.offset + insn.immediate };
-    }
-    if (
+    if (arch.id === "linux-aarch64") {
+      if (
+        insn.opClass === "adr" &&
+        insn.opName === "adr" &&
+        insn.dstReg !== null &&
+        isFull64Def(insn) &&
+        archNormalizeReg(arch, insn.dstReg) === reg &&
+        insn.immediate !== null
+      ) {
+        return { leaIndex: i, va: codeVa + insn.offset + insn.immediate };
+      }
+    } else if (
       insn.opName === "lea" &&
       insn.dstReg !== null &&
       isFull64Def(insn) &&
@@ -439,6 +439,20 @@ function matchTableLoad(
   };
 }
 
+function parseArm64WordFromHex(bytesHex: string): number | null {
+  const parts = bytesHex.trim().split(/\s+/);
+  if (parts.length !== 4) return null;
+  let word = 0;
+  for (let i = 0; i < 4; i++) {
+    const p = parts[i] as string;
+    if (p.length !== 2) return null;
+    const b = parseInt(p, 16);
+    if (Number.isNaN(b) || b < 0 || b > 255) return null;
+    word = (word | (b << (i * 8))) >>> 0;
+  }
+  return word;
+}
+
 function matchDispatch(
   arch: ArchDescriptor,
   insns: readonly DecodedInsn[],
@@ -506,24 +520,36 @@ function matchDispatch(
       return null;
     }
 
-    // Form C: `add targetReg, otherReg` (x86-64 2-op or AArch64 3-op `add targetReg, regA, regB`) or
-    // `lea targetReg, [regA + regB]` where one summand is `baseReg` and the other is `offReg`.
+    // Form C: `add targetReg, otherReg` (x86-64 2-op), plain AArch64 3-op `add Xd, Xn, Xm`
+    // (exact unshifted 64-bit register encoding, no shift/extend modifier, never xzr/sp), or
+    // x86-64 `lea targetReg, [regA + regB]` where one summand is `baseReg` and the other is `offReg`.
     let regA: string | null = null;
     let regB: string | null = null;
-    if (
-      arch.id === "linux-aarch64" &&
-      insn.opName === "add" &&
-      isFull64Def(insn) &&
-      insn.dstReg !== null &&
-      insn.srcReg !== null &&
-      insn.srcReg2 !== null &&
-      insn.srcSubReg === "full64" &&
-      insn.memAccess.length === 0 &&
-      (insn.src2Modifier === null || insn.src2Modifier === undefined) &&
-      archNormalizeReg(arch, insn.dstReg) === targetReg
-    ) {
-      regA = archNormalizeReg(arch, insn.srcReg);
-      regB = archNormalizeReg(arch, insn.srcReg2);
+    if (arch.id === "linux-aarch64") {
+      if (
+        insn.opName === "add" &&
+        isFull64Def(insn) &&
+        insn.dstReg !== null &&
+        insn.srcReg !== null &&
+        insn.srcReg2 !== null &&
+        insn.srcSubReg === "full64" &&
+        insn.memAccess.length === 0 &&
+        (insn.src2Modifier === null || insn.src2Modifier === undefined) &&
+        insn.immediate === null &&
+        insn.length === 4 &&
+        archNormalizeReg(arch, insn.dstReg) === targetReg
+      ) {
+        const word = parseArm64WordFromHex(insn.bytesHex);
+        if (word !== null) {
+          const rd = word & 0x1f;
+          const rn = (word >>> 5) & 0x1f;
+          const rm = (word >>> 16) & 0x1f;
+          if (((word & 0xffe0fc00) >>> 0) === 0x8b000000 && rd !== 31 && rn !== 31 && rm !== 31) {
+            regA = archNormalizeReg(arch, insn.srcReg);
+            regB = archNormalizeReg(arch, insn.srcReg2);
+          }
+        }
+      }
     } else if (
       insn.opName === "add" &&
       isFull64Def(insn) &&

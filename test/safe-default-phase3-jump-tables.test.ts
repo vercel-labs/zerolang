@@ -666,4 +666,22 @@ test("arm64 negative: uncertified br/adr, missing ctx, unbounded index, bad roda
   const x18Res = verifyLeaf(brX18, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
   assert.equal(x18Res.ok, false);
   assert.equal(x18Res.code, "opcode-not-allowed");
+
+  // 8. Shifted, extended, or xzr AArch64 ADD dispatch forms must NEVER fall through to x86-64
+  // 2-operand ADD matching and must fail closed with `unproven-indirect-jump`.
+  const badAddCases: readonly { label: string; word: number }[] = [
+    { label: "add x4, x3, x4, lsl #1", word: 0x8b040464 },
+    { label: "add x4, x3, x4, lsr #1", word: 0x8b440464 },
+    { label: "add x4, x3, x9, lsl #1 (third operand ignored by 2-op fallback)", word: 0x8b090464 },
+    { label: "add x4, x3, w4, uxtw #2 (extended register)", word: 0x8b244864 },
+    { label: "add x4, x3, xzr", word: 0x8b1f0064 },
+  ];
+  for (const bc of badAddCases) {
+    const mutated = code.slice();
+    const wBytes = le32(bc.word);
+    for (let k = 0; k < 4; k++) mutated[0x10 + k] = wBytes[k]!;
+    const res = verifyLeaf(mutated, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+    assert.equal(res.ok, false, `${bc.label} must fail closed`);
+    assert.equal(res.code, "unproven-indirect-jump", `${bc.label}: got ${res.code}: ${res.message}`);
+  }
 });
