@@ -1625,11 +1625,11 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
-  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1") {
+  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1" && lowering !== "wasm64-v1") {
     return {
       ok: false,
       code: "receipt-invalid",
-      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', or 'wasm32-v1'`,
+      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', 'wasm32-v1', or 'wasm64-v1'`,
     };
   }
   const rawIrSchema = objGet(root, "ir_schema");
@@ -1641,7 +1641,7 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
       message: `proof receipt v2 with lowering 'x64-ir-v1' requires ir_schema 'zerolang-ir-x64-v1'`,
     };
   }
-  if ((lowering === "arm64-v1" || lowering === "wasm32-v1") && irSchema !== null) {
+  if ((lowering === "arm64-v1" || lowering === "wasm32-v1" || lowering === "wasm64-v1") && irSchema !== null) {
     return {
       ok: false,
       code: "receipt-invalid",
@@ -1751,6 +1751,8 @@ const VALID_CT_MODELS = new Set<string>([
   "aarch64-dit-v1",
   "wasm32-ct-v1",
   "wasm32-ct-strict-v1",
+  "wasm64-ct-v1",
+  "wasm64-ct-strict-v1",
 ]);
 
 /**
@@ -1797,7 +1799,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (okVal === null || verdict === null || code === null || code.length === 0 || profile === null || profile.length === 0) {
     return { ok: false, code: "receipt-invalid", message: "missing required boolean/string report fields" };
   }
-  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32") {
+  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32" && target !== "wasm64") {
     return { ok: false, code: "receipt-invalid", message: `invalid target '${String(target)}'` };
   }
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {

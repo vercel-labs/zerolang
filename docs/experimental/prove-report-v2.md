@@ -23,11 +23,11 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `schema` | `"zerolang-proof-receipt-v2"` | Frozen receipt schema version |
-| `lowering` | `"x64-ir-v1" \| "arm64-v1" \| "wasm32-v1"` | Target SMT lowering version |
-| `ir_schema` | `"zerolang-ir-x64-v1" \| null` | IR schema identifier (`"zerolang-ir-x64-v1"` on `x64-ir-v1`, `null` on `arm64-v1` and `wasm32-v1`) |
+| `lowering` | `"x64-ir-v1" \| "arm64-v1" \| "wasm32-v1" \| "wasm64-v1"` | Target SMT lowering version |
+| `ir_schema` | `"zerolang-ir-x64-v1" \| null` | IR schema identifier (`"zerolang-ir-x64-v1"` on `x64-ir-v1`, `null` on `arm64-v1`, `wasm32-v1`, and `wasm64-v1`) |
 | `ok` | `boolean` | `true` iff `verdict` is `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, or `EMITTED` |
 | `verdict` | string | One of `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `EMITTED`, `REFUTED`, `VACUOUS`, `UNKNOWN`, `ERROR` |
-| `target` | `"linux-x86_64" \| "linux-aarch64" \| "wasm32"` | Target architecture |
+| `target` | `"linux-x86_64" \| "linux-aarch64" \| "wasm32" \| "wasm64"` | Target architecture |
 | `code` | string | `"ok"` on success, or stable failure code (`prove-refuted`, `prove-vacuous`, `prove-unknown`, `prove-solver-disagreement`) |
 | `proof_mode` | `"full" \| "functional" \| "side-channel"` | Proof mode selected via `--mode` |
 | `profile` | string | Static verifier profile ID or `"smt-only"` |

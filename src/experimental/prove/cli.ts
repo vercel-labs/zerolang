@@ -23,7 +23,7 @@ import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts"
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
-import { WASM32_SIMD_PROFILE } from "../../wasm/targets.ts";
+import { WASM32_SIMD_PROFILE, WASM64_BROWSER_PROFILE } from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
@@ -46,6 +46,7 @@ import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm64,
   verifySideChannelX64,
   type Arm64CtModelId,
   type CtModelId,
@@ -53,9 +54,10 @@ import {
   type SideChannelReceipt,
   type SideChannelSuccess,
   type Wasm32CtModelId,
+  type Wasm64CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
+import { emitWasm32ProofVcs, emitWasm64ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
@@ -270,10 +272,10 @@ function parseOptionalTargetFlag(
 ): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
   const raw = flagValue(flags, "target");
   if (raw === null) return { ok: true, target: null };
-  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32") {
+  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32" || raw === "wasm64") {
     return { ok: true, target: raw };
   }
-  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'") };
+  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'") };
 }
 
 function loadSpecFromFlags(
@@ -619,21 +621,22 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheEnabled = !noCacheFlag;
 
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
-    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'"));
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'"));
   }
   const target: ProofTarget = targetRaw;
+  const isWasmTarget = target === "wasm32" || target === "wasm64";
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
-  if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
-    return donePrep(usageError("wasm32 prove requires --func <export-name-or-index>"));
+  if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
+    return donePrep(usageError(`${target} prove requires --func <export-name-or-index>`));
   }
 
   let hexPath: string | null = null;
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+  if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -650,7 +653,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       hintsPath: flagValue(flags, "hints"),
       arch:
         flagValue(flags, "arch") ??
-        (target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
+        (target === "wasm64" ? "wasm64" : target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
@@ -688,7 +691,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (!cValid.ok) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" })));
     }
-    if (target === "wasm32" || cValid.value.target !== target) {
+    if (isWasmTarget || cValid.value.target !== target) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -746,7 +749,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let routineBytes: number[] = [];
   let sliceOffset = 0;
   let linkedImageSha256: string | null = null;
-  if (targetRaw === "wasm32") {
+  if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
@@ -895,28 +898,39 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const defaultCtModel: CtModelId =
-    target === "wasm32"
-      ? "wasm32-ct-v1"
-      : target === "linux-aarch64"
-        ? "aarch64-dit-v1"
-        : "x86_64-doitm-v1";
+    target === "wasm64"
+      ? "wasm64-ct-v1"
+      : target === "wasm32"
+        ? "wasm32-ct-v1"
+        : target === "linux-aarch64"
+          ? "aarch64-dit-v1"
+          : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
   if (
     ctModelRaw !== "x86_64-doitm-v1" &&
     ctModelRaw !== "x86_64-no-mul-v1" &&
     ctModelRaw !== "aarch64-dit-v1" &&
     ctModelRaw !== "wasm32-ct-v1" &&
-    ctModelRaw !== "wasm32-ct-strict-v1"
+    ctModelRaw !== "wasm32-ct-strict-v1" &&
+    ctModelRaw !== "wasm64-ct-v1" &&
+    ctModelRaw !== "wasm64-ct-strict-v1"
   ) {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1, wasm64-ct-v1, wasm64-ct-strict-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
-  const isWasmModel = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
-  if (target === "wasm32" && !isWasmModel) {
+  const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
+  const isWasm64Model = ctModel === "wasm64-ct-v1" || ctModel === "wasm64-ct-strict-v1";
+  if (target === "wasm32" && !isWasm32Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
   }
-  if (target !== "wasm32" && isWasmModel) {
+  if (target !== "wasm32" && isWasm32Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
+  if (target === "wasm64" && !isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm64 (use wasm64-ct-v1 or wasm64-ct-strict-v1)`));
+  }
+  if (target !== "wasm64" && isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64`));
   }
   if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
@@ -943,7 +957,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
+    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -951,7 +965,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, and wasm32, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, wasm32, and wasm64, got '${targetRaw}'`,
           }),
         ),
       );
@@ -972,9 +986,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let sideChannelOk: SideChannelSuccess | null = null;
-  if (targetRaw === "wasm32") {
+  if (isWasmTarget) {
     if (hasSecrets && proofMode !== "functional") {
-      const decWasm = decodeWasmModule(routineBytes, { simd: true });
+      const isWasm64 = target === "wasm64";
+      const wasmLeafProfile = isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE;
+      const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
       let resolvedWasmSelector: string | number = funcSelector as string;
       if (decWasm.ok) {
         const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
@@ -987,7 +1003,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
                 verdict: "ERROR",
                 code: "prove-func-not-found",
                 proof_mode: proofMode,
-                profile: WASM32_SIMD_PROFILE.id,
+                profile: wasmLeafProfile.id,
                 message: resFunc.message,
               }),
             ),
@@ -996,7 +1012,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         resolvedWasmSelector = resFunc.funcIndex;
       }
       const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
-        profile: WASM32_SIMD_PROFILE,
+        profile: wasmLeafProfile,
         funcSelector: resolvedWasmSelector,
       });
       if (!wasmLeafCheck.ok) {
@@ -1008,7 +1024,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               verdict: "VERIFY_FAILED",
               code: "prove-verify-failed",
               verify_code: wasmLeafCheck.code,
-              profile: WASM32_SIMD_PROFILE.id,
+              profile: wasmLeafProfile.id,
               offset: wasmLeafCheck.offset,
               bytes_hex: wasmLeafCheck.bytesHex,
               violated_invariant: wasmLeafCheck.violatedInvariant,
@@ -1017,13 +1033,21 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ),
         );
       }
-      const scRes = verifySideChannelWasm32(
-        routineBytes,
-        funcSelector as string,
-        parsedSpec.spec,
-        hints,
-        ctModel as Wasm32CtModelId,
-      );
+      const scRes = isWasm64
+        ? verifySideChannelWasm64(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm64CtModelId,
+          )
+        : verifySideChannelWasm32(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm32CtModelId,
+          );
       if (!scRes.ok) {
         return donePrep(
           jsonOut(
@@ -1033,7 +1057,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               verdict: "SIDE_CHANNEL_FAILED",
               code: scRes.code,
               proof_mode: proofMode,
-              profile: WASM32_SIMD_PROFILE.id,
+              profile: wasmLeafProfile.id,
               contract_sha256: contractSha256,
               offset: scRes.offset,
               bytes_hex: scRes.bytesHex,
@@ -1329,11 +1353,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const emitted =
-    target === "wasm32"
-      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
-      : target === "linux-aarch64"
-        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
-        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
+    target === "wasm64"
+      ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      : target === "wasm32"
+        ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        : target === "linux-aarch64"
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -1368,13 +1394,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const lowering =
-    target === "wasm32"
-      ? "wasm32-v1"
-      : target === "linux-aarch64"
-        ? (emitted.lowering ?? "arm64-v1")
-        : (emitted.lowering ?? "x64-ir-v1");
+    target === "wasm64"
+      ? "wasm64-v1"
+      : target === "wasm32"
+        ? "wasm32-v1"
+        : target === "linux-aarch64"
+          ? (emitted.lowering ?? "arm64-v1")
+          : (emitted.lowering ?? "x64-ir-v1");
   const irSchema =
-    target === "wasm32"
+    isWasmTarget
       ? null
       : target === "linux-aarch64"
         ? (emitted.irSchema ?? null)
@@ -1449,7 +1477,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     sliceOffset,
     sliceLength: routineBytes.length,
     linkedImageSha256,
-    wasmFuncIndex: target === "wasm32" ? (emitted.wasmFuncIndex ?? null) : null,
+    wasmFuncIndex: isWasmTarget ? (emitted.wasmFuncIndex ?? null) : null,
     specSha256,
     hintsSha256,
     contractSha256,
@@ -1725,7 +1753,7 @@ export const PROVE_FEATURE: ExperimentalFeature = {
     },
     {
       name: "prove",
-      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, wasm32, or wasm64 code",
       run: runProve,
       runAsync: runProveAsync,
     },

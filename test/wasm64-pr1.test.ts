@@ -426,7 +426,7 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
   const hexPath = join(dir, "m64.hex");
   writeFileSync(hexPath, "0000: 00 20 01 0f ; starter\n", "utf8");
 
-  // 1. Prover direct APIs (functional + side-channel) + CLI (stays gated until PR 5).
+  // 1. wasm32 prover direct APIs still refuse wasm64 modules fail-closed (use --target wasm64 / emitWasm64ProofVcs).
   const specParsed = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -451,8 +451,8 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
     assert.equal(scRes.ok, false);
   }
   assert.equal(
-    runCli(["--experimental=prove", "prove", "--target", "wasm64", "--wasm", wasmPath, "--func", "load64", "--spec", hexPath]).status,
-    2,
+    runCli(["--experimental=prove", "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", "load64", "--spec", hexPath]).status,
+    1,
   );
 
   // 2. Project verify direct API + `zero create --target wasm64-*` CLI.
