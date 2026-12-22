@@ -15,11 +15,12 @@ import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
-import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
@@ -859,8 +860,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const smtOnlyGate = flags.some((f) => f.name === "smt-only");
   const fragmentExitRaws = flagValues(flags, "fragment-exit");
-  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64") {
-    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64"));
+  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") {
+    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64 and linux-aarch64"));
   }
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
     return donePrep(usageError("--smt-only may not be combined with --contract or --profile"));
@@ -1149,6 +1150,104 @@ function prepareProve(args: readonly string[]): PreparedProve {
         }
         sideChannelOk = scRes;
       }
+    } else if (targetRaw === "linux-aarch64") {
+      if (routineBytes.length === 0 || routineBytes.length > 65536) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "capacity-overflow",
+              profile: "smt-only",
+              message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
+            }),
+          ),
+        );
+      }
+      const decCheck = decodeArm64Leaf(routineBytes);
+      if (!decCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "decode-error",
+              profile: "smt-only",
+              offset: decCheck.offset,
+              message: decCheck.message,
+            }),
+          ),
+        );
+      }
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        const refsX18 =
+          (di.dstReg !== null && arm64NormalizeReg(di.dstReg) === "x18") ||
+          (di.srcReg !== null && arm64NormalizeReg(di.srcReg) === "x18") ||
+          di.readsRegs.some((r) => arm64NormalizeReg(r) === "x18") ||
+          di.writesRegs.some((r) => arm64NormalizeReg(r) === "x18");
+        if (refsX18) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} references forbidden platform register x18 under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (
+          di.opClass === "syscall" ||
+          di.opClass === "atomic" ||
+          di.opClass === "sysreg" ||
+          di.opClass === "adr" ||
+          di.opClass === "jmp_indirect"
+        ) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} is forbidden under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (di.opClass === "ret") {
+          const named = di.srcReg !== null && di.srcReg !== "" ? di.srcReg : (di.readsRegs[0] ?? "x30");
+          if (arm64NormalizeReg(named) !== "x30") {
+            return donePrep(
+              jsonOut(
+                EXIT_REFUSED,
+                JSON.stringify({
+                  ok: false,
+                  verdict: "VERIFY_FAILED",
+                  code: "prove-verify-failed",
+                  verify_code: "opcode-not-allowed",
+                  profile: "smt-only",
+                  offset: di.offset,
+                  message: `ret ${named}: only ret via x30 is allowed under --smt-only`,
+                }),
+              ),
+            );
+          }
+        }
+      }
     } else {
       const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
       if (routineBytes.length === 0 || routineBytes.length > 65536) {
@@ -1358,7 +1457,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       : target === "wasm32"
         ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
         : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits)
           : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
     return donePrep(

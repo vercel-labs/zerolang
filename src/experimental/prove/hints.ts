@@ -394,10 +394,18 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
     }
     return null;
   }
-  if (expr.op === "reg") {
+  if (expr.op === "reg" || expr.op === "entry_reg") {
     if (target === "linux-aarch64") {
       const check = validateArm64LocForSort(expr.name, expr.sort, false);
       if (!check.ok) return check.message;
+    } else if (target === "linux-x86_64" && expr.op === "entry_reg") {
+      const isVecByte = expr.sort === "u8" && /^xmm\d+_b\d+$/.test(expr.name);
+      if (!isVecByte) {
+        const check = validateX64LocForSort(expr.name, expr.sort, false);
+        if (!check.ok) return check.message;
+      }
+    } else if ((target === "wasm32" || target === "wasm64") && expr.op === "entry_reg") {
+      return `entry_reg is not valid for target ${target}`;
     }
     return null;
   }
@@ -587,13 +595,17 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         return { ok: false, code: "hints-unknown-param", message: `reg_bindings names undeclared param '${pname}'` };
       }
       if (parsed.minus !== null) {
-        if (target !== "linux-x86_64") {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' is only supported for linux-x86_64` };
+        if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' is only supported for linux-x86_64 and linux-aarch64` };
         }
-        const regBase = canonicalX64RegBase(rval);
-        const minusBase = canonicalX64RegBase(parsed.minus);
-        if (!validateX64LocForSort(parsed.minus, "u64", false).ok || regBase === null || minusBase === null) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must be a valid 64-bit x86-64 GPR` };
+        const regBase = target === "linux-aarch64" ? canonicalArm64RegBase(rval) : canonicalX64RegBase(rval);
+        const minusBase = target === "linux-aarch64" ? canonicalArm64RegBase(parsed.minus) : canonicalX64RegBase(parsed.minus);
+        const minusValid =
+          target === "linux-aarch64"
+            ? validateArm64LocForSort(parsed.minus, "u64", false).ok
+            : validateX64LocForSort(parsed.minus, "u64", false).ok;
+        if (!minusValid || regBase === null || minusBase === null) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must be a valid 64-bit ${target} GPR` };
         }
         if (regBase === minusBase) {
           return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must differ from 'reg'` };
@@ -653,6 +665,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           const sp = spec.params[j] as RoutineSpec["params"][number];
           if (sp.name !== pname) continue;
           const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          if (sp.abiReg !== undefined && parsed.minus !== null) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `reg_bindings['${pname}']: 'minus_reg' cannot be applied to a parameter the contract pins to '${sp.abiReg}'`,
+            };
+          }
           if (sp.abiReg !== undefined) {
             const cBase = canonicalArm64RegBase(sp.abiReg);
             const expectedReg = cBase !== null ? arm64SubRegForSort(cBase, pSort) : null;
@@ -675,6 +694,9 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           break;
         }
         seenParamBase.set(base, pname);
+        if (parsed.minus !== null) {
+          deltaEdges.set(base, canonicalArm64RegBase(parsed.minus) as string);
+        }
       } else {
         const extLoc = parseExtendedParamLoc(rval);
         if (extLoc !== null) {
@@ -798,10 +820,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         return { ok: false, code: "hints-unknown-result", message: `ret_bindings names undeclared result '${rname}'` };
       }
       if (parsedRet.minus !== null) {
-        if (target !== "linux-x86_64") {
-          return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' is only supported for linux-x86_64` };
+        if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+          return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' is only supported for linux-x86_64 and linux-aarch64` };
         }
-        if (isValidX64Flag(lval)) {
+        if ((target === "linux-x86_64" && isValidX64Flag(lval)) || (target === "linux-aarch64" && isValidArm64Flag(lval))) {
           return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' cannot be applied to a flag` };
         }
         if (!hasParam(spec, parsedRet.minus)) {
@@ -885,6 +907,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         for (let j = 0; j < spec.returns.length; j++) {
           const sr = spec.returns[j] as RoutineSpec["returns"][number];
           if (sr.name !== rname) continue;
+          if (sr.abiReg !== undefined && parsedRet.minus !== null) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `ret_bindings['${rname}']: 'minus_param' cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+            };
+          }
           if (sr.abiReg !== undefined) {
             const cBase = canonicalArm64RegBase(sr.abiReg);
             const expectedLoc = cBase !== null ? arm64SubRegForSort(cBase, sr.sort) : null;
@@ -917,8 +946,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   const retExprs: RetExprBinding[] = [];
   const rawRetExprs = objGet(root, "ret_exprs");
   if (rawRetExprs !== null) {
-    if (target !== "linux-x86_64") {
-      return { ok: false, code: "hints-invalid", message: "ret_exprs is only supported for linux-x86_64" };
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return { ok: false, code: "hints-invalid", message: "ret_exprs is only supported for linux-x86_64 and linux-aarch64" };
     }
     if (spec.contractId !== null) {
       return { ok: false, code: "hints-contract-mismatch", message: "ret_exprs is forbidden on contract-backed routines" };
@@ -947,6 +976,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       }
       const parsedExpr = parseExprForHints(reObj.values[i] as JsonValue, spec, expectedSort ?? "u64");
       if (!parsedExpr.ok) return parsedExpr;
+      const exprRefErr = validateHintExprMachineRefs(parsedExpr.expr, target);
+      if (exprRefErr !== null) {
+        return { ok: false, code: "hints-invalid", message: `ret_exprs['${rname}']: ${exprRefErr}` };
+      }
       retExprs.push({ result: rname, expr: parsedExpr.expr });
     }
   }
@@ -958,8 +991,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
       return { ok: false, code: "hints-invalid", message: "forall_stride must be an integer in [1, 256]" };
     }
-    if (target !== "linux-x86_64") {
-      return { ok: false, code: "hints-invalid", message: "forall_stride is only supported for linux-x86_64" };
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return { ok: false, code: "hints-invalid", message: "forall_stride is only supported for linux-x86_64 and linux-aarch64" };
     }
     forallStride = n;
   }
@@ -1032,8 +1065,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
           return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll must be an integer in [1, 256]` };
         }
-        if (target !== "linux-x86_64") {
-          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll is only supported for linux-x86_64` };
+        if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll is only supported for linux-x86_64 and linux-aarch64` };
         }
         unroll = n;
       }
