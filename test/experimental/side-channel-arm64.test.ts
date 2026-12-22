@@ -351,7 +351,7 @@ test("AArch64 erasure: operandModifier eor, movk partial preserve, ccmp flags, A
   assert.equal(rMod.ok, false);
   if (!rMod.ok) {
     assert.equal(rMod.code, "ct-secret-reg-not-erased");
-    assert.equal(rMod.detail, "x1");
+    assert.equal(rMod.detail, "x1:bits[0..63]");
   }
 
   // 2. Unshifted `eor x1, x1, x1` (0xca010021) IS self-clearing -> passes!
@@ -363,7 +363,7 @@ test("AArch64 erasure: operandModifier eor, movk partial preserve, ccmp flags, A
   assert.equal(rMovk.ok, false);
   if (!rMovk.ok) {
     assert.equal(rMovk.code, "ct-secret-reg-not-erased");
-    assert.equal(rMovk.detail, "x1");
+    assert.equal(rMovk.detail, "x1:bits[0..63]");
   }
 
   // 4. `ccmp xzr, xzr, #0, eq` reads secret Z flag -> keeps NZCV secret!
@@ -575,4 +575,109 @@ test("AArch64 ldp without writeback propagates taint when a destination overlaps
     cOpts,
   );
   assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
+
+test("AArch64 saturating NEON ops taint sticky FPSR.QC on secret operands and allow public operands", () => {
+  const params = [
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    { reg: "x2", name: "pub", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params, clobbers: ["x0", "x1", "x2", "flags"], isaProfile: "zerolang-neon-arm64-v1" };
+
+  // Negative 1: secret in v0 via dup v0.2d, x1; sqadd v0.16b, v0.16b, v1.16b (0x4e210c00);
+  // even after wiping v0 (movi v0.2d, #0) and x1, sticky FPSR.QC remains tainted -> ct-secret-flag-not-erased
+  const rSqadd = checkArm64Direct(
+    [0x6f00e401, 0x4e080c20, 0x4e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rSqadd.ok, false);
+  if (!rSqadd.ok) {
+    assert.equal(rSqadd.code, "ct-secret-flag-not-erased");
+    assert.equal(rSqadd.detail, "fpsr.qc");
+  }
+
+  // Negative 2: uqadd v0.16b, v0.16b, v1.16b (0x6e210c00) on secret -> ct-secret-flag-not-erased (fpsr.qc)
+  const rUqadd = checkArm64Direct(
+    [0x6f00e401, 0x4e080c20, 0x6e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rUqadd.ok, false);
+  if (!rUqadd.ok) {
+    assert.equal(rUqadd.code, "ct-secret-flag-not-erased");
+    assert.equal(rUqadd.detail, "fpsr.qc");
+  }
+
+  // Positive: sqadd on public operands (dup v0.2d, x2 = 0x4e080c40), secret x1 erased -> passes
+  const rPub = checkArm64Direct(
+    [0x6f00e401, 0x4e080c40, 0x4e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rPub.ok, true, rPub.ok ? "" : rPub.message);
+});
+
+test("AArch64 return-register exemption covers only declared return width and rejects secret upper bits", () => {
+  const sParam = [
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "secret" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const retI32 = [{ reg: "x0", name: "r", kind: "int", width: 32, signed: true, min: -128, max: 127 }];
+
+  // Negative 1: 64-bit mov x0, x1 leaves secret bits in x0[32..63] above declared 32-bit return -> ct-secret-reg-not-erased
+  const rWide = checkArm64Direct(
+    [0xaa0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: sParam, returns: retI32, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rWide.ok, false);
+  if (!rWide.ok) {
+    assert.equal(rWide.code, "ct-secret-reg-not-erased");
+    assert.equal(rWide.detail, "x0:bits[32..63]");
+  }
+
+  // Positive 1: 32-bit mov w0, w1 architecturally zeroes x0[32..63] -> passes
+  const rNarrow32 = checkArm64Direct(
+    [0x2a0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: sParam, returns: retI32, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rNarrow32.ok, true, rNarrow32.ok ? "" : rNarrow32.message);
+
+  // Negative 2: 32-bit mov w0, w1 leaves secret bits in x0[8..31] above declared 8-bit return -> ct-secret-reg-not-erased
+  const u8Param = [{ reg: "x1", name: "s", kind: "int", width: 8, signed: false, min: 0, max: 255 }];
+  const retU8 = [{ reg: "x0", name: "r", kind: "int", width: 8, signed: false, min: 0, max: 255 }];
+  const rWide8 = checkArm64Direct(
+    [0x2a0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rWide8.ok, false);
+  if (!rWide8.ok) {
+    assert.equal(rWide8.code, "ct-secret-reg-not-erased");
+    assert.equal(rWide8.detail, "x0:bits[8..31]");
+  }
+
+  // Positive 2: and w0, w1, #0xff zeroes bits[8..63] for 8-bit return -> passes
+  const rNarrow8 = checkArm64Direct(
+    [0x12001c20, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rNarrow8.ok, true, rNarrow8.ok ? "" : rNarrow8.message);
 });

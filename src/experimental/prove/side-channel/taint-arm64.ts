@@ -67,12 +67,18 @@ const NUM_GPRS = 31;
 const NUM_VECS = 32;
 const VEC_LANES = 2;
 
+const GPR_LANE_LOW8 = 0x1;   // bits[0..7]
+const GPR_LANE_LOW16 = 0x3;  // bits[0..15]
+const GPR_LANE_LOW32 = 0x7;  // bits[0..31]
+const GPR_LANE_FULL64 = 0xf; // bits[0..63]
+
 const EMPTY_U8 = new Uint8Array(0);
 
 type Arm64TaintState = {
   gpr: Uint8Array;
   vec: Uint8Array;
   flags: Uint8Array;
+  fpsrQc: number;
   stack: Uint8Array;
   stackDirty: boolean;
   regions: Uint8Array;
@@ -131,6 +137,7 @@ function allocZeroState(
     gpr: allocU8(NUM_GPRS, budget),
     vec: allocU8(NUM_VECS * VEC_LANES, budget),
     flags: allocU8(ARM64_FLAG_COUNT, budget),
+    fpsrQc: 0,
     stack: EMPTY_U8,
     stackDirty: false,
     regions: allocU8(regionsMeta.length, budget),
@@ -153,6 +160,7 @@ function cloneState(src: Arm64TaintState, budget: ByteBudget): Arm64TaintState {
     gpr: cloneU8(src.gpr, budget),
     vec: cloneU8(src.vec, budget),
     flags: cloneU8(src.flags, budget),
+    fpsrQc: src.fpsrQc,
     stack: src.stack,
     stackDirty: false,
     regions: cloneU8(src.regions, budget),
@@ -211,6 +219,8 @@ function joinStateInto(
     const n = (dst.flags[i] as number) | (src.flags[i] as number);
     if (n !== dst.flags[i]) { dst.flags[i] = n; changed = true; }
   }
+  const nQc = dst.fpsrQc | src.fpsrQc;
+  if (nQc !== dst.fpsrQc) { dst.fpsrQc = nQc; changed = true; }
   if (src.stack.length > 0) {
     if (dst.stack.length === 0) {
       dst.stack = src.stack;
@@ -329,10 +339,72 @@ function parseArm64Vec(reg: string, opWidth: number): VecParsed | null {
   return { idx: n, is128: false };
 }
 
+function widthToArm64GprLanes(width: number): number {
+  if (width <= 8) return GPR_LANE_LOW8;
+  if (width <= 16) return GPR_LANE_LOW16;
+  if (width <= 32) return GPR_LANE_LOW32;
+  return GPR_LANE_FULL64;
+}
+
+function sortWidthBits(sort: string | undefined): number {
+  if (sort === "bool" || sort === "u8" || sort === "i8") return 8;
+  if (sort === "u16" || sort === "i16") return 16;
+  if (sort === "u32" || sort === "i32") return 32;
+  return 64;
+}
+
+function formatArm64GprLanes(mask: number): string {
+  if ((mask & GPR_LANE_FULL64) === GPR_LANE_FULL64) return "bits[0..63]";
+  if ((mask & GPR_LANE_FULL64) === 0x8) return "bits[32..63]";
+  if ((mask & GPR_LANE_FULL64) === GPR_LANE_LOW32) return "bits[0..31]";
+  if ((mask & GPR_LANE_FULL64) === 0x6) return "bits[8..31]";
+  if ((mask & GPR_LANE_FULL64) === 0xe) return "bits[8..63]";
+  if ((mask & GPR_LANE_FULL64) === 0xc) return "bits[16..63]";
+  if ((mask & GPR_LANE_FULL64) === 0x4) return "bits[16..31]";
+  if ((mask & GPR_LANE_FULL64) === GPR_LANE_LOW16) return "bits[0..15]";
+  if ((mask & GPR_LANE_FULL64) === GPR_LANE_LOW8) return "bits[0..7]";
+  return "lanes:0x" + (mask & GPR_LANE_FULL64).toString(16);
+}
+
+function isArm64SaturatingOp(opName: string): boolean {
+  return (
+    opName.startsWith("sq") ||
+    opName.startsWith("uq") ||
+    opName.startsWith("suq") ||
+    opName.startsWith("usq")
+  );
+}
+
+function arm64WriteLanesForInsn(insn: DecodedInsn, reg: string): number {
+  const op = insn.opName;
+  if (op === "ldrb" || op === "ldurb" || op === "uxtb" || op === "cset") return GPR_LANE_LOW8;
+  if (op === "ldrh" || op === "ldurh" || op === "uxth") return GPR_LANE_LOW16;
+  if (op === "uxtw") return GPR_LANE_LOW32;
+  if ((op === "and" || op === "ands") && insn.immediate !== null && insn.immediate >= 0) {
+    if (insn.immediate <= 0xff) return GPR_LANE_LOW8;
+    if (insn.immediate <= 0xffff) return GPR_LANE_LOW16;
+    if (insn.immediate <= 0xffffffff) return GPR_LANE_LOW32;
+  }
+  const r = reg.toLowerCase();
+  if (r.startsWith("w") || insn.opWidth <= 32) return GPR_LANE_LOW32;
+  return GPR_LANE_FULL64;
+}
+
 function readRegTaint(st: Arm64TaintState, reg: string, opWidth: number): number {
   const g = parseArm64Gpr(reg);
   if (g === -2 || g === -3) return 0;
-  if (g >= 0) return st.gpr[g] as number;
+  if (g >= 0) {
+    const r = reg.toLowerCase();
+    const mask =
+      opWidth <= 8
+        ? GPR_LANE_LOW8
+        : opWidth <= 16
+          ? GPR_LANE_LOW16
+          : r.startsWith("w") || opWidth <= 32
+            ? GPR_LANE_LOW32
+            : GPR_LANE_FULL64;
+    return ((st.gpr[g] as number) & mask) !== 0 ? 1 : 0;
+  }
   const v = parseArm64Vec(reg, opWidth);
   if (v !== null) {
     const lo = st.vec[v.idx * VEC_LANES] as number;
@@ -348,11 +420,22 @@ function writeRegTaint(
   opWidth: number,
   taint: number,
   partialPreserve: boolean,
+  explicitLanes?: number,
 ): void {
   const g = parseArm64Gpr(reg);
   if (g === -2 || g === -3) return;
   if (g >= 0) {
-    st.gpr[g] = partialPreserve ? ((st.gpr[g] as number) | (taint & 1)) : (taint & 1);
+    const r = reg.toLowerCase();
+    const is32 = r.startsWith("w") || opWidth <= 32;
+    const dstMask = explicitLanes !== undefined ? explicitLanes : is32 ? GPR_LANE_LOW32 : GPR_LANE_FULL64;
+    const newBits = (taint & 1) !== 0 ? dstMask : 0;
+    if (partialPreserve) {
+      // On AArch64, even partial writes to wN architecturally zero bits[32..63].
+      const kept = is32 ? ((st.gpr[g] as number) & GPR_LANE_LOW32) : (st.gpr[g] as number);
+      st.gpr[g] = kept | newBits;
+    } else {
+      st.gpr[g] = newBits;
+    }
     return;
   }
   const v = parseArm64Vec(reg, opWidth);
@@ -890,7 +973,7 @@ function stepArm64Insn(
       if (insn.memAccess.length > 0 && addrRegSet.has(wr.toLowerCase()) && wr.toLowerCase() !== (insn.dstReg ?? "").toLowerCase()) {
         continue;
       }
-      writeRegTaint(next, wr, insn.opWidth, tOut, partial);
+      writeRegTaint(next, wr, insn.opWidth, tOut, partial, arm64WriteLanesForInsn(insn, wr));
     }
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
@@ -901,6 +984,11 @@ function stepArm64Insn(
         }
       }
     }
+  }
+
+  // Sticky FPSR.QC saturation bit on NEON saturating ops
+  if (isArm64SaturatingOp(op) && tOut !== 0) {
+    next.fpsrQc = 1;
   }
 
   // Flag updates
@@ -1114,17 +1202,6 @@ export function verifySideChannelArm64(
     if (v !== null && v.idx >= 8 && v.idx <= 15) preservedVecLo64.add(v.idx);
   }
 
-  // Return registers from contract.abi.returns
-  const returnGprs = new Set<number>();
-  const returnVecs = new Set<number>();
-  for (let i = 0; i < contract.abi.returns.length; i++) {
-    const cr = contract.abi.returns[i] as (typeof contract.abi.returns)[number];
-    const g = parseArm64Gpr(cr.reg);
-    if (g >= 0) returnGprs.add(g);
-    const v = parseArm64Vec(cr.reg, 128);
-    if (v !== null) returnVecs.add(v.idx);
-  }
-
   const tier2Obligations: Tier2EraseObligation[] = [];
   for (let i = 0; i < secrets.erase.memory.length; i++) {
     const em = secrets.erase.memory[i] as SpecSecretEraseMemory;
@@ -1155,44 +1232,89 @@ export function verifySideChannelArm64(
     if (insn.opName === "ret" || insn.opName === "retaa" || insn.opName === "retab") {
       const st = checked.state;
 
-      // 1. Return registers classification
+      // 1. Return registers classification and declared return-lane exemption
+      const allowedRetGprLanes = new Uint8Array(NUM_GPRS);
+      const allowedRetVecMask = new Uint8Array(NUM_VECS);
       for (let r = 0; r < contract.abi.returns.length; r++) {
         const cr = contract.abi.returns[r] as (typeof contract.abi.returns)[number];
-        const retName = r < spec.returns.length ? (spec.returns[r] as SpecResult).name : cr.name;
+        let specRet: SpecResult | null = null;
+        for (let srIdx = 0; srIdx < spec.returns.length; srIdx++) {
+          if ((spec.returns[srIdx] as SpecResult).name === cr.name) {
+            specRet = spec.returns[srIdx] as SpecResult;
+            break;
+          }
+        }
+        if (specRet === null && r < spec.returns.length) {
+          specRet = spec.returns[r] as SpecResult;
+        }
+        const retName = specRet !== null ? specRet.name : cr.name;
         const cls = lookupReturnClassification(secrets, retName).classification;
-        const retTaint = readRegTaint(st, cr.reg, 128);
-        if (cls === "public" && retTaint !== 0) {
-          return fail("ct-secret-return-leak", insn, "secret-erasure", cr.reg, `public return '${retName}' (${cr.reg}) holds secret taint on return at offset 0x${insn.offset.toString(16)}`);
+        const crWidth = cr.kind === "int" ? cr.width : cr.kind === "f32" ? 32 : cr.kind === "vec4f" ? 128 : 64;
+        const gIdx = parseArm64Gpr(cr.reg);
+        if (gIdx >= 0) {
+          const declaredWidth = Math.min(crWidth, sortWidthBits(specRet?.sort));
+          const retLanes = widthToArm64GprLanes(declaredWidth);
+          if (cls === "public") {
+            if (((st.gpr[gIdx] as number) & retLanes) !== 0) {
+              return fail("ct-secret-return-leak", insn, "secret-erasure", cr.reg, `public return '${retName}' (${cr.reg}) holds secret taint on return at offset 0x${insn.offset.toString(16)}`);
+            }
+          } else {
+            allowedRetGprLanes[gIdx] = (allowedRetGprLanes[gIdx] as number) | retLanes;
+          }
+          continue;
+        }
+        const vParsed = parseArm64Vec(cr.reg, crWidth);
+        if (vParsed !== null) {
+          const vMask = vParsed.is128 ? 3 : 1;
+          const lo = st.vec[vParsed.idx * VEC_LANES] as number;
+          const hi = vParsed.is128 ? (st.vec[vParsed.idx * VEC_LANES + 1] as number) : 0;
+          if (cls === "public") {
+            if ((lo | hi) !== 0) {
+              return fail("ct-secret-return-leak", insn, "secret-erasure", cr.reg, `public return '${retName}' (${cr.reg}) holds secret taint on return at offset 0x${insn.offset.toString(16)}`);
+            }
+          } else {
+            allowedRetVecMask[vParsed.idx] = (allowedRetVecMask[vParsed.idx] as number) | vMask;
+          }
         }
       }
 
-      // 2. Non-return, non-preserved GPRs x0..x30 must be Public
+      // 2. All 31 GPRs x0..x30: exempt untouched preserved GPRs and ONLY declared return lanes
       for (let g = 0; g < NUM_GPRS; g++) {
-        if (returnGprs.has(g) || preservedGprs.has(g)) continue;
-        if ((st.gpr[g] as number) !== 0) {
-          return fail("ct-secret-reg-not-erased", insn, "secret-erasure", "x" + String(g), `register x${String(g)} retains secret taint on return at offset 0x${insn.offset.toString(16)}`);
+        if (preservedGprs.has(g) && fs.written[g] === false) continue;
+        const disallowed = (st.gpr[g] as number) & (~(allowedRetGprLanes[g] as number) & GPR_LANE_FULL64);
+        if (disallowed !== 0) {
+          return fail(
+            "ct-secret-reg-not-erased",
+            insn,
+            "secret-erasure",
+            `x${String(g)}:${formatArm64GprLanes(disallowed)}`,
+            `register x${String(g)} retains secret taint in ${formatArm64GprLanes(disallowed)} on return at offset 0x${insn.offset.toString(16)}`,
+          );
         }
       }
 
-      // 3. NEON vectors v0..v31: low 64 bits (unless preserved d8..d15 or return) + high 64 bits (ALWAYS erased unless return!)
+      // 3. NEON vectors v0..v31: low 64 bits (unless preserved d8..d15 or allowed return lane) + high 64 bits (ALWAYS erased unless allowed 128-bit return!)
       for (let v = 0; v < NUM_VECS; v++) {
-        if (returnVecs.has(v)) continue;
+        const allowMask = allowedRetVecMask[v] as number;
         const lo = st.vec[v * VEC_LANES] as number;
         const hi = st.vec[v * VEC_LANES + 1] as number;
-        if (lo !== 0 && !preservedVecLo64.has(v)) {
+        if (lo !== 0 && !preservedVecLo64.has(v) && (allowMask & 1) === 0) {
           return fail("ct-secret-reg-not-erased", insn, "secret-erasure", `v${String(v)}:bits[0..63]`, `vector register v${String(v)} low 64 bits retain secret taint on return at offset 0x${insn.offset.toString(16)}`);
         }
-        if (hi !== 0) {
+        if (hi !== 0 && (allowMask & 2) === 0) {
           return fail("ct-secret-reg-not-erased", insn, "secret-erasure", `v${String(v)}:bits[64..127]`, `vector register v${String(v)} upper 64 bits (caller-saved under AAPCS64) retain secret taint on return at offset 0x${insn.offset.toString(16)}`);
         }
       }
 
-      // 4. All 4 NZCV PSTATE flags must be Public
+      // 4. All 4 NZCV PSTATE flags and sticky FPSR.QC saturation bit must be Public
       for (let f = 0; f < ARM64_FLAG_COUNT; f++) {
         if ((st.flags[f] as number) !== 0) {
           const fname = ARM64_FLAG_NAMES[f] as string;
           return fail("ct-secret-flag-not-erased", insn, "secret-erasure", fname, `PSTATE flag '${fname}' retains secret taint on return at offset 0x${insn.offset.toString(16)}`);
         }
+      }
+      if (st.fpsrQc !== 0) {
+        return fail("ct-secret-flag-not-erased", insn, "secret-erasure", "fpsr.qc", `sticky saturation flag 'FPSR.QC' retains secret taint on return at offset 0x${insn.offset.toString(16)}`);
       }
 
       // 5. All stack frame bytes must be Public
