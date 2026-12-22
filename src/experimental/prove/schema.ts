@@ -508,6 +508,23 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     return { ok: true, expr: { op: "reg", name, sort }, sort };
   }
 
+  if (op === "entry_reg") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'entry_reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "name", "sort"], "entry_reg");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null || name.length === 0) return { ok: false, code: "hints-invalid", message: "entry_reg.name must be a register string" };
+    const rawSortVal = objGet(obj, "sort");
+    const rawSort = rawSortVal === null ? null : asString(rawSortVal);
+    if (rawSortVal !== null && rawSort !== "u8" && rawSort !== "u32" && rawSort !== "u64") {
+      return { ok: false, code: "hints-invalid", message: "entry_reg.sort must be u8, u32, or u64" };
+    }
+    const sort: "u8" | "u32" | "u64" = rawSort === "u8" ? "u8" : rawSort === "u32" ? "u32" : "u64";
+    return { ok: true, expr: { op: "entry_reg", name, sort }, sort };
+  }
+
   if (op === "vec_broadcast_eq") {
     if (env.allowMachineRefs !== true) {
       return { ok: false, code: "spec-invalid", message: "op 'vec_broadcast_eq' is allowed only in per-arch proof.json, never in portable spec.json" };

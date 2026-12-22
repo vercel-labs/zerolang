@@ -1,0 +1,4 @@
+# Delta-binding toy: `ret` only. The spec speaks in offsets (p, len) -> index, while this ABI
+# passes the end pointer in r12 and returns a pointer in rdi, so the hints bind
+# `len = r12 - rdi` and `index = rdi - p`. index is 0 because rdi never moves.
+0000: c3                        ; ret

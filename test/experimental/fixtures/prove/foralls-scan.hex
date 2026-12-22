@@ -1,0 +1,9 @@
+# Synthetic LF scanner shaped like the 0grep SIMD kernels: a loop over a cursor with an
+# absolute-address invariant and a postcondition quantifier, so a wrong exit path is refuted.
+0000: 4c 39 e7                  ; cmp rdi,r12
+0003: 73 0a                     ; jcc ->+0xf,ae
+0005: 80 3f 0a                  ; cmp [rdi],0xa
+0008: 74 05                     ; jcc ->+0xf,e
+000a: 48 ff c7                  ; inc rdi
+000d: eb f1                     ; jmp ->+0x0
+000f: c3                        ; ret

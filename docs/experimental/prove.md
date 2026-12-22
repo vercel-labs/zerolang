@@ -31,17 +31,29 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   spans are additionally discharged as SMT postcondition VCs asserting zeroed post-execution
   bytes. On x86-64 it defaults `--profile` from `contract.isa_profile` when `--contract` is
   supplied (otherwise `zerolang-func-v2`), decodes with `decodeLeaf`, and lowers scalar integer,
-  16/32/64-bit `bsf`/`bsr`/`tzcnt`/`lzcnt`, BMI1 `blsr`/`blsmsk`/`blsi`/`andn`, SSE2 integer vector
-  instructions (`zerolang-simd-v1`), and AVX2 (VEX) integer forms at 128 and 256 bits
-  (`zerolang-avx2-v1`: bitwise, compare, `vptest`, modular and saturating arithmetic, min/max,
-  multiplies, shuffles, packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`,
-  immediate/register/variable shifts, `vpmovmskb`, aligned and unaligned moves, broadcasts, and
-  `vzeroupper`) through the two-tier IR (`zerolang-ir-x64-v1`) with decoder semantic-field
-  cross-checking, refusing `havoc`-tier instructions fail-closed (SSE/AVX floating point, AVX-512,
-  and unmodeled VEX forms such as `vpmaddubsw`, `bzhi`, `bextr`, and `shlx` stay `havoc`).
-  Per-architecture `proof.json` hints support vector
+  16/32/64-bit `bsf`/`bsr`, SSE2 integer vector instructions (`zerolang-simd-v1`), and AVX2
+  (VEX) integer forms at 128 and 256 bits (`zerolang-avx2-v1`: three-operand bitwise, compare,
+  add/subtract, min/max, `vpsadbw`, immediate shifts, `vpmovmskb`, aligned and unaligned moves,
+  broadcast, 128-bit lane extraction, and `vzeroupper`) through the two-tier IR
+  (`zerolang-ir-x64-v1`) with decoder semantic-field cross-checking, refusing `havoc`-tier
+  instructions fail-closed (SSE/AVX floating point, AVX-512, and VEX shuffle/BMI forms stay
+  `havoc`). Per-architecture `proof.json` hints support vector
   predicates (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`) and opt-in fixed-point
-  loop auto-framing (`"auto_frame": true`, default `false`). For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
+  loop auto-framing (`"auto_frame": true`, default `false`). `reg_bindings` and `ret_bindings`
+  normally name one register each, and may instead carry a subtractive delta so a kernel whose ABI
+  passes an end pointer and returns a pointer can still prove a spec written in offsets:
+  `"len": {"reg": "r12", "minus_reg": "rdi"}` binds `len = r12 - rdi` at entry, and
+  `"index": {"reg": "rdi", "minus_param": "p"}` binds `index = rdi - p` at return. Deltas need a
+  `u64` parameter or result (never a flag, and never the subtrahend of a pointer parameter
+  binding), a distinct subtrahend register, and `linux-x86_64`. Hint invariants may also mention
+  `entry_reg` (`{"op": "entry_reg", "name": "rsp", "sort": "u64"}`), a register's value at routine
+  entry, so a routine that pushes its own frame before its loop can pin that frame at the
+  cutpoint (`rsp == entry.rsp - 16`); `entry_reg` and the vector predicates are refused in
+  portable `spec.json`. `forall_stride` (root, x86-64 only) and a per-invariant `unroll` discharge
+  a goal `forall j < hi` as `forall j < hi - stride` plus the `stride` instances in
+  `[hi - stride, hi)`, which turns the block a loop just consumed into concrete byte facts
+  instead of a case split at a symbolic index; the prefix is clamped when `hi < stride`, and the
+  instances carry their own range guards, so the rewritten goal still implies the original. For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
   (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
   `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models exact AArch64 32-bit
   `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and integer NEON lanes.

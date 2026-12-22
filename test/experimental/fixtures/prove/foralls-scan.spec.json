@@ -1,0 +1,112 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "p",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "index",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "index"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "result",
+        "name": "index"
+      },
+      "body": {
+        "op": "ne",
+        "a": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "p",
+          "off": {
+            "op": "var",
+            "name": "j"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 10
+        }
+      }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "ult",
+        "a": {
+          "op": "result",
+          "name": "index"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "p",
+          "off": {
+            "op": "result",
+            "name": "index"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 10
+        }
+      },
+      "else": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "index"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    }
+  ]
+}

@@ -1212,6 +1212,9 @@ function readLocalAs(locals: readonly StackVal[], locName: string, targetSort: S
 
 function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
   switch (expr.op) {
+    case "entry_reg":
+      // `entry_reg` is an x86-64 hints-only reference; wasm hints never carry one.
+      return "u64";
     case "param": {
       const p = findParam(spec, expr.name);
       return p !== null && p.kind === "int" ? p.sort : "u64";
@@ -1322,6 +1325,9 @@ function lowerWasmExpr(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
 
 function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
   switch (expr.op) {
+    case "entry_reg":
+      // Fail closed: only the x86-64 prover models entry-register references.
+      return null;
     case "param": {
       const p = findParam(ctx.spec, expr.name);
       const binding = ctx.paramBindings.get(expr.name);

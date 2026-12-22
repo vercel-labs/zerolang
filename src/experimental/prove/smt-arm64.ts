@@ -2210,6 +2210,9 @@ function smtSortOf(s: SpecSort): string {
 function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
   const spec = ctx.spec;
   switch (expr.op) {
+    case "entry_reg":
+      // `entry_reg` is an x86-64 hints-only reference; AArch64 hints never carry one.
+      return "u64";
     case "param": {
       const p = findParam(spec, expr.name);
       return p !== null && p.kind === "int" ? p.sort : "u64";
@@ -2344,6 +2347,9 @@ function lowerExprChecked(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
 
 function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
   switch (expr.op) {
+    case "entry_reg":
+      // Fail closed: only the x86-64 prover models entry-register references.
+      return null;
     case "param": {
       const t = readParamTerm(ctx.entryState, ctx.spec, ctx.paramBindings, expr.name);
       return t === null ? null : { term: t, safe: "true" };
