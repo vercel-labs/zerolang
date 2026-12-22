@@ -15,15 +15,16 @@ import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
-import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
-import { WASM32_SIMD_PROFILE } from "../../wasm/targets.ts";
+import { WASM32_SIMD_PROFILE, WASM64_BROWSER_PROFILE } from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
@@ -46,6 +47,7 @@ import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm64,
   verifySideChannelX64,
   type Arm64CtModelId,
   type CtModelId,
@@ -53,16 +55,11 @@ import {
   type SideChannelReceipt,
   type SideChannelSuccess,
   type Wasm32CtModelId,
+  type Wasm64CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
-import {
-  collectCalleeClobberRegs,
-  decodeReachableX64,
-  emitCalleeSummaryEntailmentVcs,
-  emitX64ProofVcs,
-  type CalleeExpectedInputBinding,
-} from "./smt-x64.ts";
+import { emitWasm32ProofVcs, emitWasm64ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
+import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
   clampSolverTimeout,
@@ -82,16 +79,7 @@ import {
   type VcSolveInput,
 } from "./solver.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
-import {
-  DEFAULT_QUANTIFIER_CAP,
-  MAX_QUANTIFIER_CAP,
-  PROOF_RECEIPT_SCHEMA,
-  type RoutineSpec,
-  type SpecExpr,
-  type SpecFold,
-  type SpecParam,
-  type SpecSort,
-} from "./types.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -934,10 +922,10 @@ function parseOptionalTargetFlag(
 ): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
   const raw = flagValue(flags, "target");
   if (raw === null) return { ok: true, target: null };
-  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32") {
+  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32" || raw === "wasm64") {
     return { ok: true, target: raw };
   }
-  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'") };
+  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'") };
 }
 
 function loadSpecFromFlags(
@@ -1212,6 +1200,7 @@ type PreparedProve =
       hintsSha256: string | null;
       vcSetSha256: string;
       vcs: readonly VcSolveInput[];
+      calleeEvidence: readonly SolvedQueryRecord[];
       plan: Extract<ResolvedSolverPlan, { ok: true }>;
       crosscheckSolver: boolean;
       timeoutMs: number;
@@ -1283,21 +1272,22 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheEnabled = !noCacheFlag;
 
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
-    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'"));
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'"));
   }
   const target: ProofTarget = targetRaw;
+  const isWasmTarget = target === "wasm32" || target === "wasm64";
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
-  if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
-    return donePrep(usageError("wasm32 prove requires --func <export-name-or-index>"));
+  if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
+    return donePrep(usageError(`${target} prove requires --func <export-name-or-index>`));
   }
 
   let hexPath: string | null = null;
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+  if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -1314,7 +1304,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       hintsPath: flagValue(flags, "hints"),
       arch:
         flagValue(flags, "arch") ??
-        (target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
+        (target === "wasm64" ? "wasm64" : target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
@@ -1352,7 +1342,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (!cValid.ok) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" })));
     }
-    if (target === "wasm32" || cValid.value.target !== target) {
+    if (isWasmTarget || cValid.value.target !== target) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -1408,10 +1398,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let routineBytes: number[] = [];
-  let imageBytes: number[] = [];
+  let imageBytes: readonly number[] = [];
   let sliceOffset = 0;
   let linkedImageSha256: string | null = null;
-  if (targetRaw === "wasm32") {
+  if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
@@ -1522,8 +1512,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const smtOnlyGate = flags.some((f) => f.name === "smt-only");
   const fragmentExitRaws = flagValues(flags, "fragment-exit");
-  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64") {
-    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64"));
+  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") {
+    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64 and linux-aarch64"));
   }
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
     return donePrep(usageError("--smt-only may not be combined with --contract or --profile"));
@@ -1561,28 +1551,39 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const defaultCtModel: CtModelId =
-    target === "wasm32"
-      ? "wasm32-ct-v1"
-      : target === "linux-aarch64"
-        ? "aarch64-dit-v1"
-        : "x86_64-doitm-v1";
+    target === "wasm64"
+      ? "wasm64-ct-v1"
+      : target === "wasm32"
+        ? "wasm32-ct-v1"
+        : target === "linux-aarch64"
+          ? "aarch64-dit-v1"
+          : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
   if (
     ctModelRaw !== "x86_64-doitm-v1" &&
     ctModelRaw !== "x86_64-no-mul-v1" &&
     ctModelRaw !== "aarch64-dit-v1" &&
     ctModelRaw !== "wasm32-ct-v1" &&
-    ctModelRaw !== "wasm32-ct-strict-v1"
+    ctModelRaw !== "wasm32-ct-strict-v1" &&
+    ctModelRaw !== "wasm64-ct-v1" &&
+    ctModelRaw !== "wasm64-ct-strict-v1"
   ) {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1, wasm64-ct-v1, wasm64-ct-strict-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
-  const isWasmModel = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
-  if (target === "wasm32" && !isWasmModel) {
+  const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
+  const isWasm64Model = ctModel === "wasm64-ct-v1" || ctModel === "wasm64-ct-strict-v1";
+  if (target === "wasm32" && !isWasm32Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
   }
-  if (target !== "wasm32" && isWasmModel) {
+  if (target !== "wasm32" && isWasm32Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
+  if (target === "wasm64" && !isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm64 (use wasm64-ct-v1 or wasm64-ct-strict-v1)`));
+  }
+  if (target !== "wasm64" && isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64`));
   }
   if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
@@ -1609,7 +1610,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
+    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -1617,7 +1618,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, and wasm32, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, wasm32, and wasm64, got '${targetRaw}'`,
           }),
         ),
       );
@@ -1638,9 +1639,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let sideChannelOk: SideChannelSuccess | null = null;
-  if (targetRaw === "wasm32") {
+  if (isWasmTarget) {
     if (hasSecrets && proofMode !== "functional") {
-      const decWasm = decodeWasmModule(routineBytes, { simd: true });
+      const isWasm64 = target === "wasm64";
+      const wasmLeafProfile = isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE;
+      const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
       let resolvedWasmSelector: string | number = funcSelector as string;
       if (decWasm.ok) {
         const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
@@ -1653,7 +1656,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
                 verdict: "ERROR",
                 code: "prove-func-not-found",
                 proof_mode: proofMode,
-                profile: WASM32_SIMD_PROFILE.id,
+                profile: wasmLeafProfile.id,
                 message: resFunc.message,
               }),
             ),
@@ -1662,7 +1665,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         resolvedWasmSelector = resFunc.funcIndex;
       }
       const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
-        profile: WASM32_SIMD_PROFILE,
+        profile: wasmLeafProfile,
         funcSelector: resolvedWasmSelector,
       });
       if (!wasmLeafCheck.ok) {
@@ -1674,7 +1677,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               verdict: "VERIFY_FAILED",
               code: "prove-verify-failed",
               verify_code: wasmLeafCheck.code,
-              profile: WASM32_SIMD_PROFILE.id,
+              profile: wasmLeafProfile.id,
               offset: wasmLeafCheck.offset,
               bytes_hex: wasmLeafCheck.bytesHex,
               violated_invariant: wasmLeafCheck.violatedInvariant,
@@ -1683,13 +1686,21 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ),
         );
       }
-      const scRes = verifySideChannelWasm32(
-        routineBytes,
-        funcSelector as string,
-        parsedSpec.spec,
-        hints,
-        ctModel as Wasm32CtModelId,
-      );
+      const scRes = isWasm64
+        ? verifySideChannelWasm64(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm64CtModelId,
+          )
+        : verifySideChannelWasm32(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm32CtModelId,
+          );
       if (!scRes.ok) {
         return donePrep(
           jsonOut(
@@ -1699,7 +1710,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               verdict: "SIDE_CHANNEL_FAILED",
               code: scRes.code,
               proof_mode: proofMode,
-              profile: WASM32_SIMD_PROFILE.id,
+              profile: wasmLeafProfile.id,
               contract_sha256: contractSha256,
               offset: scRes.offset,
               bytes_hex: scRes.bytesHex,
@@ -1791,6 +1802,104 @@ function prepareProve(args: readonly string[]): PreparedProve {
         }
         sideChannelOk = scRes;
       }
+    } else if (targetRaw === "linux-aarch64") {
+      if (routineBytes.length === 0 || routineBytes.length > 65536) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "capacity-overflow",
+              profile: "smt-only",
+              message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
+            }),
+          ),
+        );
+      }
+      const decCheck = decodeArm64Leaf(routineBytes);
+      if (!decCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "decode-error",
+              profile: "smt-only",
+              offset: decCheck.offset,
+              message: decCheck.message,
+            }),
+          ),
+        );
+      }
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        const refsX18 =
+          (di.dstReg !== null && arm64NormalizeReg(di.dstReg) === "x18") ||
+          (di.srcReg !== null && arm64NormalizeReg(di.srcReg) === "x18") ||
+          di.readsRegs.some((r) => arm64NormalizeReg(r) === "x18") ||
+          di.writesRegs.some((r) => arm64NormalizeReg(r) === "x18");
+        if (refsX18) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} references forbidden platform register x18 under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (
+          di.opClass === "syscall" ||
+          di.opClass === "atomic" ||
+          di.opClass === "sysreg" ||
+          di.opClass === "adr" ||
+          di.opClass === "jmp_indirect"
+        ) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} is forbidden under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (di.opClass === "ret") {
+          const named = di.srcReg !== null && di.srcReg !== "" ? di.srcReg : (di.readsRegs[0] ?? "x30");
+          if (arm64NormalizeReg(named) !== "x30") {
+            return donePrep(
+              jsonOut(
+                EXIT_REFUSED,
+                JSON.stringify({
+                  ok: false,
+                  verdict: "VERIFY_FAILED",
+                  code: "prove-verify-failed",
+                  verify_code: "opcode-not-allowed",
+                  profile: "smt-only",
+                  offset: di.offset,
+                  message: `ret ${named}: only ret via x30 is allowed under --smt-only`,
+                }),
+              ),
+            );
+          }
+        }
+      }
     } else {
       const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
       if (routineBytes.length === 0 || routineBytes.length > 65536) {
@@ -1808,7 +1917,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ),
         );
       }
-      const decCheck = decodeReachableX64(routineBytes);
+      const decCheck = decodeLeaf(routineBytes);
       if (!decCheck.ok) {
         return donePrep(
           jsonOut(
@@ -2047,11 +2156,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const emitted =
-    target === "wasm32"
-      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
-      : target === "linux-aarch64"
-        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
-        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
+    target === "wasm64"
+      ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      : target === "wasm32"
+        ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        : target === "linux-aarch64"
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -2086,13 +2197,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const lowering =
-    target === "wasm32"
-      ? "wasm32-v1"
-      : target === "linux-aarch64"
-        ? (emitted.lowering ?? "arm64-v1")
-        : (emitted.lowering ?? "x64-ir-v1");
+    target === "wasm64"
+      ? "wasm64-v1"
+      : target === "wasm32"
+        ? "wasm32-v1"
+        : target === "linux-aarch64"
+          ? (emitted.lowering ?? "arm64-v1")
+          : (emitted.lowering ?? "x64-ir-v1");
   const irSchema =
-    target === "wasm32"
+    isWasmTarget
       ? null
       : target === "linux-aarch64"
         ? (emitted.irSchema ?? null)
@@ -2167,14 +2280,22 @@ function prepareProve(args: readonly string[]): PreparedProve {
     sliceOffset,
     sliceLength: routineBytes.length,
     linkedImageSha256,
-    wasmFuncIndex: target === "wasm32" ? (emitted.wasmFuncIndex ?? null) : null,
+    wasmFuncIndex: isWasmTarget ? (emitted.wasmFuncIndex ?? null) : null,
     specSha256,
     hintsSha256,
     contractSha256,
     fragmentExits,
     callees: [
-      ...calleeArgs.map((s) => ({ targetOffset: 0, edgeKind: "call" as const, calleeKey: s })),
-      ...calleeTailArgs.map((s) => ({ targetOffset: 0, edgeKind: "tail_jmp" as const, calleeKey: s })),
+      ...calleeArgs.map((arg) => ({
+        targetOffset: 0,
+        edgeKind: "call" as const,
+        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+      })),
+      ...calleeTailArgs.map((arg) => ({
+        targetOffset: 0,
+        edgeKind: "tail_jmp" as const,
+        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+      })),
     ],
     vcSetSha256: emitted.vcSetSha256,
     lowering,
@@ -2265,6 +2386,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     hintsSha256,
     vcSetSha256: emitted.vcSetSha256,
     vcs: emitted.vcs,
+    calleeEvidence,
     plan,
     crosscheckSolver,
     timeoutMs,
@@ -2391,7 +2513,7 @@ function formatProveBatch(
 function runProve(args: readonly string[]): ExperimentalResult {
   const prep = prepareProve(args);
   if (prep.kind === "done") return prep.result;
-  const solvedQueries: SolvedQueryRecord[] = [];
+  const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = solveVcBatchWithEvidence({
     solver: prep.plan.primary,
     vcs: prep.vcs,
@@ -2407,7 +2529,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
   const prep = prepareProve(args);
   if (prep.kind === "done") return prep.result;
-  const solvedQueries: SolvedQueryRecord[] = [];
+  const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = await solveVcBatchWithEvidenceAsync({
     solver: prep.plan.primary,
     solverMode: prep.plan.mode,
@@ -2446,7 +2568,7 @@ export const PROVE_FEATURE: ExperimentalFeature = {
     },
     {
       name: "prove",
-      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, wasm32, or wasm64 code",
       run: runProve,
       runAsync: runProveAsync,
     },

@@ -8735,6 +8735,12 @@ export function emitX64ProofVcs(
             if (base !== null) gprs.add(base);
             const v = canonicalVecReg(st.place.reg);
             if (v !== null) vecs.add(v);
+          } else if (st.kind === "divU64") {
+            gprs.add("rax");
+            gprs.add("rdx");
+          } else if (st.kind === "repneScasb") {
+            gprs.add("rdi");
+            gprs.add("rcx");
           }
         }
       }

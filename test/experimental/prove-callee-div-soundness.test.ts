@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { emitCalleeSummaryEntailmentVcs } from "../../src/experimental/prove/smt-x64.ts";
-import { resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import { computeQuerySetDigest, resolveSolver, runSmt2, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
 import { cli } from "../harness.ts";
 import { spawnSync } from "node:child_process";
 
@@ -415,9 +415,108 @@ test("Finding 1: stateful callee frame_outside substitutes callee params with ca
       "--json",
     ]);
     assert.equal(goodRes.status, 0, `expected true caller spec (span=16) to prove: ${goodRes.stdout} ${goodRes.stderr}`);
-    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
+    const goodJson = JSON.parse(goodRes.stdout) as {
+      ok: boolean;
+      verdict: string;
+      solved_query_set_sha256: string | null;
+      solved_queries: SolvedQueryRecord[];
+    };
     assert.equal(goodJson.ok, true);
     assert.equal(goodJson.verdict, "PROVED");
+    assert.ok(
+      goodJson.solved_queries.some((q) => q.role.startsWith("callee_") && q.role !== "callee_entailment" && q.callee_target === "-4"),
+      "successful callee proof receipt must retain callee query records",
+    );
+    assert.ok(
+      goodJson.solved_queries.some((q) => q.role === "callee_entailment" && q.callee_target === "-4"),
+      "successful callee proof receipt must retain callee_entailment query records",
+    );
+    assert.equal(
+      goodJson.solved_query_set_sha256,
+      computeQuerySetDigest(goodJson.solved_queries),
+      "solved_query_set_sha256 must digest all callee, entailment, and main query records",
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Review regression: divU64 before a loop cutpoint with auto_frame: true does not falsely preserve rax", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-div-autoframe-"));
+  try {
+    // Routine (19 bytes):
+    //   00: 31 d2       xor edx, edx     ; rdx = 0 (rax untouched before div)
+    //   02: 48 f7 f1    div rcx          ; rax = s0_rax / rcx, rdx = s0_rax % rcx
+    //   05: 45 31 c0    xor r8d, r8d     ; r8 = 0
+    //   08: 4c 39 c6    cmp rsi, r8      ; loop cutpoint 0x08
+    //   0b: 74 05       je 0x12
+    //   0d: 49 ff c0    inc r8
+    //   10: eb f6       jmp 0x08
+    //   12: c3          ret
+    const hexPath = join(tmpDir, "div_autoframe.hex");
+    writeFileSync(hexPath, "31 d2 48 f7 f1 45 31 c0 4c 39 c6 74 05 49 ff c0 eb f6 c3\n", "utf8");
+    const specPath = join(tmpDir, "div_autoframe.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "x", kind: "int", sort: "u64" },
+          { name: "d", kind: "int", sort: "u64" },
+          { name: "n", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "q", sort: "u64" }],
+        requires: [
+          { op: "ne", a: { op: "param", name: "d" }, b: { op: "lit", sort: "u64", v: 0 } },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "q" }, b: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "param", name: "d" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const hintsPath = join(tmpDir, "div_autoframe.proof.json");
+    writeFileSync(
+      hintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        auto_frame: true,
+        reg_bindings: { x: "rax", d: "rcx", n: "rsi" },
+        ret_bindings: { q: "rax" },
+        invariants: [
+          {
+            label: "loop",
+            offset: "0x08",
+            expr: {
+              op: "and",
+              args: [
+                { op: "ule", a: { op: "reg", name: "r8", sort: "u64" }, b: { op: "param", name: "n" } },
+                { op: "eq", a: { op: "reg", name: "rax", sort: "u64" }, b: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "param", name: "d" } } },
+              ],
+            },
+            ranking: { op: "sub", a: { op: "param", name: "n" }, b: { op: "reg", name: "r8", sort: "u64" } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const res = runZero([
+      "--experimental=prove", "prove",
+      "--hex", hexPath,
+      "--spec", specPath,
+      "--hints", hintsPath,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "15000",
+      "--json",
+    ]);
+    assert.equal(res.status, 0, `expected divU64 before cutpoint with auto_frame: true to prove: ${res.stdout} ${res.stderr}`);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, "PROVED");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
