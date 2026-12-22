@@ -162,6 +162,7 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (m === "b") return "jmp";
   if (m === "bl") return "call";
   if (m === "ret" || m === "retaa" || m === "retab") return "ret";
+  if (m === "br") return "jmp_indirect";
   if (m === "nop") return "nop";
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";

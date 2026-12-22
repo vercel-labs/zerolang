@@ -1435,6 +1435,14 @@ export function evalArm64Ir(lifted: LiftedArm64Insn, state: Arm64ConcreteState):
       case "branch":
         nextPc = stmt.target;
         break;
+      case "branchIndirect": {
+        const targetWord = readArm64RegPlace(next, stmt.reg);
+        if (targetWord === null) {
+          return { ok: false, code: "ir-eval-fault", message: `failed to read branch target at offset ${String(lifted.offset)}` };
+        }
+        nextPc = targetWord.hi * 4294967296 + targetWord.lo;
+        break;
+      }
       case "branchCond":
         nextPc = evalArm64Condition(stmt.cc, next.flags) ? stmt.target : stmt.fallthrough;
         break;

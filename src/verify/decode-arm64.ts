@@ -846,12 +846,23 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
           terminates: true,
         });
       }
-      if ((opc === 0 || opc === 1) && op2 === 31 && op3 === 0 && op4 === 0) {
+      if (opc === 0 && op2 === 31 && op3 === 0 && op4 === 0) {
+        const reg = arm64GprName(rn, true, false);
+        return makeInsn(offset, bytes, "jmp_indirect", "br", {
+          srcReg: reg,
+          readsRegs: [reg],
+          opWidth: 64,
+          srcSubReg: "full64",
+          branchKind: "jmp",
+          terminates: true,
+        });
+      }
+      if (opc === 1 && op2 === 31 && op3 === 0 && op4 === 0) {
         return fail(
           "opcode-not-allowed",
           offset,
           bytes,
-          `${opc === 0 ? "br" : "blr"}: indirect branches and calls are not allowed`,
+          "blr: indirect branches and calls are not allowed",
         );
       }
       if (opc === 4 || opc === 5) {

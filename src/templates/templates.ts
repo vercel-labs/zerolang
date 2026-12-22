@@ -755,6 +755,109 @@ const ELF64_ARM64_NEON_HEADER = ELF64_ARM64_HEADER.replace(
 );
 
 /**
+ * The first 0x178 bytes of the BTI/PAC-hardened Linux AArch64 static PIE ELF64 image
+ * (`elf64-pie-bti-arm64`), with 64 KiB guard gaps between PT_LOAD segments and a
+ * `PT_GNU_PROPERTY` note declaring `GNU_PROPERTY_AARCH64_FEATURE_1_BTI | PAC`:
+ *
+ *   PH0  PT_LOAD, R         : file 0x0000..0x0178 at vaddr 0x00000
+ *   gap  unmapped           : vaddr 0x10000..0x20000 (64 KiB guard gap)
+ *   PH1  PT_LOAD, RX        : file 0x1000..0x1400 at vaddr 0x20000 (e_entry = 0x20000)
+ *   gap  unmapped           : vaddr 0x30000..0x40000 (64 KiB guard gap)
+ *   PH2  PT_LOAD, RW        : file 0x2000 (filesz 0, memsz 0x2000) at vaddr 0x40000
+ *   PH3  PT_GNU_STACK, RW   : non-executable stack
+ *   PH4  PT_GNU_PROPERTY, R : file 0x0158..0x0178 at vaddr 0x00158 (BTI | PAC)
+ */
+const ELF64_ARM64_BTI_HEADER = [
+  "0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; magic, class 2, LSB, current",
+  "0010: 03 00 b7 00 01 00 00 00 00 00 02 00 00 00 00 00  ; ET_DYN, aarch64, entry 0x20000",
+  "0020: 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; phoff 0x40, no sections",
+  "0030: 00 00 00 00 40 00 38 00 05 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 5",
+  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PH0: PT_LOAD, R, offset 0",
+  "0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; vaddr 0x0, paddr 0x0",
+  "0060: 78 01 00 00 00 00 00 00 78 01 00 00 00 00 00 00  ; filesz 0x178, memsz 0x178",
+  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000 | PH1: PT_LOAD, RX",
+  "0080: 00 10 00 00 00 00 00 00 00 00 02 00 00 00 00 00  ; offset 0x1000, vaddr 0x20000",
+  "0090: 00 00 02 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x20000, filesz 0x400",
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000",
+  "00b0: 01 00 00 00 06 00 00 00 00 20 00 00 00 00 00 00  ; PH2: PT_LOAD, RW, offset 0x2000",
+  "00c0: 00 00 04 00 00 00 00 00 00 00 04 00 00 00 00 00  ; vaddr 0x40000, paddr 0x40000",
+  "00d0: 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; filesz 0x0, memsz 0x2000",
+  "00e0: 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00  ; align 0x1000 | PH3: PT_GNU_STACK, RW",
+  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; offset 0, vaddr 0",
+  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; paddr 0, filesz 0",
+  "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
+  "0120: 53 e5 74 64 04 00 00 00 58 01 00 00 00 00 00 00  ; PH4: PT_GNU_PROPERTY, R, offset 0x158",
+  "0130: 58 01 00 00 00 00 00 00 58 01 00 00 00 00 00 00  ; vaddr 0x158, paddr 0x158",
+  "0140: 20 00 00 00 00 00 00 00 20 00 00 00 00 00 00 00  ; filesz 0x20, memsz 0x20",
+  "0150: 08 00 00 00 00 00 00 00 04 00 00 00 10 00 00 00  ; align 8 | note namesz 4, descsz 16",
+  "0160: 05 00 00 00 47 4e 55 00 00 00 00 c0 04 00 00 00  ; type 5, GNU\\0, AARCH64_FEATURE_1_AND, len 4",
+  "0170: 03 00 00 00 00 00 00 00                          ; BTI | PAC, 4-byte pad",
+].join("\n");
+
+const ELF64_ARM64_NEON_BTI_HEADER = ELF64_ARM64_BTI_HEADER.replace(
+  "0090: 00 00 02 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x20000, filesz 0x400",
+  "0090: 00 00 02 00 00 00 00 00 00 10 00 00 00 00 00 00  ; paddr 0x20000, filesz 0x1000",
+).replace(
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000",
+  "00a0: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x1000, align 0x1000",
+);
+
+const ELF64_ARM64_BTI_LEAF = [
+  "0000: 5f 24 03 d5      ; bti c",
+  "0004: e0 03 01 aa      ; mov x0, x1  ; x0 = len",
+  "0008: c0 03 5f d6      ; ret",
+].join("\n");
+
+/**
+ * The pinned BTI/PAC-hardened v1 Linux AArch64 static PIE startup envelope (164 bytes at vaddr
+ * `0x20000`), authored instruction by instruction. Matches `ARM64_PIE_BTI_ENVELOPE_HEX` and
+ * `ARM64_PIE_BTI_ENVELOPE_SHA256` in `src/verify/elf.ts`.
+ */
+const ELF64_ARM64_PIE_BTI_ENVELOPE = [
+  "0000: 5f 24 03 d5 ; bti c",
+  "0004: 00 00 80 d2 ; movz x0, #0",
+  "0008: c1 ff 0f 10 ; adr x1, +0x1fff8 ; stdin buf at vaddr 0x40000",
+  "000c: 02 00 82 d2 ; movz x2, #4096",
+  "0010: e8 07 80 d2 ; movz x8, #63 ; __NR_read",
+  "0014: 01 00 00 d4 ; svc #0",
+  "0018: e1 03 00 aa ; mov x1, x0",
+  "001c: 1f 00 00 f1 ; cmp x0, #0",
+  "0020: 4a 00 00 54 ; b.ge +8",
+  "0024: 01 00 80 d2 ; movz x1, #0",
+  "0028: c0 fe 0f 10 ; adr x0, +0x1ffd8 ; stdin buf at vaddr 0x40000",
+  "002c: 35 00 00 94 ; bl +0xd4 ; leaf_main at vaddr 0x20100",
+  "0030: f3 03 00 aa ; mov x19, x0",
+  "0034: 14 00 80 d2 ; movz x20, #0",
+  "0038: 7f 02 00 f1 ; cmp x19, #0",
+  "003c: 6a 00 00 54 ; b.ge +12",
+  "0040: f3 03 13 cb ; neg x19, x19",
+  "0044: 34 00 80 d2 ; movz x20, #1",
+  "0048: d5 bd 10 10 ; adr x21, +0x217b8 ; out end at vaddr 0x41800",
+  "004c: 49 01 80 52 ; movz w9, #0x0a",
+  "0050: a9 02 00 39 ; strb w9, [x21]",
+  "0054: f6 03 15 aa ; mov x22, x21",
+  "0058: 4a 01 80 d2 ; movz x10, #10",
+  "005c: 6b 0a ca 9a ; udiv x11, x19, x10",
+  "0060: 6c cd 0a 9b ; msub x12, x11, x10, x19",
+  "0064: 8c c1 00 11 ; add w12, w12, #0x30",
+  "0068: ac fe 1f 38 ; strb w12, [x21, #-1]!",
+  "006c: f3 03 0b aa ; mov x19, x11",
+  "0070: 73 ff ff b5 ; cbnz x19, -20",
+  "0074: 74 00 00 b4 ; cbz x20, +12",
+  "0078: a9 05 80 52 ; movz w9, #0x2d",
+  "007c: a9 fe 1f 38 ; strb w9, [x21, #-1]!",
+  "0080: 20 00 80 d2 ; movz x0, #1",
+  "0084: e1 03 15 aa ; mov x1, x21",
+  "0088: c2 02 15 cb ; sub x2, x22, x21",
+  "008c: 42 04 00 91 ; add x2, x2, #1",
+  "0090: 08 08 80 d2 ; movz x8, #64 ; __NR_write",
+  "0094: 01 00 00 d4 ; svc #0",
+  "0098: 00 00 80 d2 ; movz x0, #0",
+  "009c: c8 0b 80 d2 ; movz x8, #94 ; __NR_exit_group",
+  "00a0: 01 00 00 d4 ; svc #0",
+].join("\n");
+
+/**
  * The pinned v1 Linux AArch64 static PIE startup envelope (160 bytes), authored instruction
  * by instruction. Matches `ARM64_PIE_ENVELOPE_HEX` and `ARM64_PIE_ENVELOPE_SHA256` in
  * `src/verify/elf.ts`.
@@ -961,6 +1064,42 @@ export const TEMPLATES: readonly Template[] = [
     image_size: 0x2000,
     leaf_hex: ELF64_ARM64_LEAF,
     starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-bti-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a BTI/PAC-hardened Linux AArch64 static PIE ELF64 image with PT_GNU_PROPERTY (BTI+PAC), bti c entry, and 64 KiB segment guard gaps",
+    abi: "zerolang-leaf-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 128,
+    header_hex: ELF64_ARM64_BTI_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_BTI_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_BTI_LEAF,
+    starter: "lands on bti c and returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-neon-bti-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a BTI/PAC-hardened Linux AArch64 static PIE ELF64 image under zerolang-neon-arm64-v1 with PT_GNU_PROPERTY (BTI+PAC), bti c entry, 64 KiB guard gaps, and 3,840 bytes for leaf_main",
+    abi: "zerolang-neon-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 3840,
+    header_hex: ELF64_ARM64_NEON_BTI_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_BTI_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_BTI_LEAF,
+    starter: "lands on bti c and returns the input length",
     intent: ELF64_INTENT,
     tests: ELF64_TESTS,
     fuzz: ELF64_FUZZ,

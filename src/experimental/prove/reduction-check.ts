@@ -51,7 +51,7 @@ export type ReductionCheckResult =
 const MAX_SEXPR_DEPTH = 512;
 const MAX_SEXPR_NODES = 250_000;
 const MAX_CANON_DEPTH = 512;
-const MAX_CANON_STEPS = 4_000_000;
+const MAX_CANON_STEPS = 40_000_000;
 const MAX_CANON_TREE_NODES = 65_536;
 const MAX_CANON_INTERNED_NODES = 1_000_000;
 const MAX_CANON_LIN_TERMS = 1024;
@@ -3522,7 +3522,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       const parseBv64Const = (e: SExpr): number | null => {
         if (e.kind !== "atom" || !e.text.startsWith("#x") || e.text.length !== 18) return null;
         const val = Number.parseInt(e.text.slice(2), 16);
-        return Number.isSafeInteger(val) && val >= 0 && val <= 64 ? val : null;
+        return Number.isSafeInteger(val) && val >= 0 && val <= 128 ? val : null;
       };
       type IntPart = { hasLt: boolean; eqs: Set<number>; ges: number[] };
       const byPair = new Map<string, IntPart>();
@@ -3612,7 +3612,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (isList(rhs) && rhs.items.length === 3 && isAtom(rhs.items[0], "bvadd")) {
             const k = parseBv64Const(rhs.items[2] as SExpr);
             const bExpr = rhs.items[1] as SExpr;
-            if (k !== null && k < 64 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
+            if (k !== null && k < 128 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
               getPart(aKey, keyWithSkolem(bExpr, sg.skName, emptyBound)).eqs.add(k);
             }
           } else if (inferSmtSort(rhs, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
@@ -3633,7 +3633,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             const aExpr = c1.items[1] as SExpr;
             const bExpr = c1.items[2] as SExpr;
             if (
-              w !== null && w >= 1 && w <= 64 &&
+              w !== null && w >= 1 && w <= 128 &&
               sexprEquals(aExpr, subItems[1] as SExpr) &&
               sexprEquals(bExpr, subItems[2] as SExpr) &&
               inferSmtSort(aExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)" &&

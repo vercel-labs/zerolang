@@ -1846,6 +1846,12 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     return liftHavoc(insn, `unmodeled:incdec/${insn.opName}`);
   }
 
+  // `div` (`div r64`): exact-tier 128-bit/64-bit unsigned division `rdx:rax / r64` -> `rax = q, rdx = r`.
+  if (insn.opClass === "div" && insn.opName === "div" && w === 64 && insn.srcReg !== null && mem === null) {
+    const srcPlace = makePlace(insn.srcReg, 64, "full64");
+    return makeExact(insn, [{ kind: "divU64", divisor: { kind: "reg", place: srcPlace } }]);
+  }
+
   // `unary`: `neg`, `not` (exact); `mul`, `div`, `idiv`, 1-op `imul` (havoc)
   if (insn.opClass === "unary") {
     if (insn.opName === "not") {
@@ -2327,6 +2333,14 @@ export function deriveDecodedSemantics(lifted: LiftedInsn): DerivedDecodedSemant
         addUnique(readsRegs, "rax");
         addUnique(writesRegs, "rdi");
         addUnique(writesRegs, "rcx");
+        flagEffect = mergeFlagEffect(flagEffect, "clobber");
+        break;
+      case "divU64":
+        collectExprSemantics(stmt.divisor, readsRegs, memAccess, leaWidthBytes);
+        addUnique(readsRegs, "rax");
+        addUnique(readsRegs, "rdx");
+        addUnique(writesRegs, "rax");
+        addUnique(writesRegs, "rdx");
         flagEffect = mergeFlagEffect(flagEffect, "clobber");
         break;
       case "nop":

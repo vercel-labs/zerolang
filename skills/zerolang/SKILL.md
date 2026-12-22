@@ -16,7 +16,7 @@ Never hand-edit `app`, `project.json`, or `receipt.json`.
 zero --version --json
 zero --help
 zero host-features --json
-zero new demo [--template elf64-pie|elf64-pie-simd|elf64-pie-avx2|elf64-pie-avx2-cet|elf64-pie-avx512|elf64-pie-avx512-cet|elf64-pie-cet|elf64-pie-arm64|elf64-pie-neon-arm64]
+zero new demo [--template elf64-pie|elf64-pie-simd|elf64-pie-avx2|elf64-pie-avx2-cet|elf64-pie-avx512|elf64-pie-avx512-cet|elf64-pie-cet|elf64-pie-arm64|elf64-pie-neon-arm64|elf64-pie-bti-arm64|elf64-pie-neon-bti-arm64]
 zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex
 zero fmt [--target <id>] --file leaf.hex --check
 zero lint [--target <id>] --file leaf.hex

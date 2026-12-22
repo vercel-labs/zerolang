@@ -2,9 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { extractElfRoRegions, type JumpTableContext } from "../src/verify/jump-tables.ts";
+import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
+import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { runCli } from "./harness.ts";
 
@@ -475,5 +479,209 @@ test("negative: partial-width LEA/MOVZX, abs64 in static PIE, and deep bound-sca
     });
     assert.equal(res.ok, false, "deep bound-scan chain exceeding scan cap must fail closed");
     assert.equal(res.code, "jump-table-unbounded");
+  }
+});
+
+function arm64Words(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    out.push(...le32((words[i] as number) >>> 0));
+  }
+  return out;
+}
+
+function arm64AdrWord(rd: number, disp: number): number {
+  const immlo = disp & 3;
+  const immhi = (disp >> 2) & 0x7ffff;
+  return (0x10000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+}
+
+function buildArm64Rel32Switch(codeVa: number, tableVa: number, cmpLimit: number = 4): {
+  code: number[];
+  roBytes: number[];
+  ctx: JumpTableContext;
+} {
+  const adrDisp = tableVa - (codeVa + 0x08);
+  const cmpWord = (0xf100003f | ((cmpLimit & 0xfff) << 10)) >>> 0; // cmp x1, #cmpLimit
+  const code = arm64Words([
+    cmpWord,
+    0x540000a2,                  // 04: b.hs +20 (0x18: default)
+    arm64AdrWord(3, adrDisp),    // 08: adr x3, tableVa
+    0xb8a17864,                  // 0c: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                  // 10: add x4, x3, x4
+    0xd61f0080,                  // 14: br x4
+    0xd2801fe0, 0xd65f03c0,      // 18: movz x0, #0xff; ret (default)
+    0xd2800140, 0xd65f03c0,      // 20: movz x0, #10; ret (case 0)
+    0xd2800280, 0xd65f03c0,      // 28: movz x0, #20; ret (case 1)
+    0xd28003c0, 0xd65f03c0,      // 30: movz x0, #30; ret (case 2)
+    0xd2800500, 0xd65f03c0,      // 38: movz x0, #40; ret (case 3)
+  ]);
+  const caseOffsets = [0x20, 0x28, 0x30, 0x38];
+  const roBytes: number[] = [];
+  for (const off of caseOffsets) {
+    roBytes.push(...le32((codeVa + off) - tableVa));
+  }
+  const ctx: JumpTableContext = {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: roBytes }],
+    isPie: true,
+  };
+  return { code, roBytes, ctx };
+}
+
+test("arm64 positive: PIC rel32s constant jump table verifies via API, IR shadow, dual decoder, and CLI", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x402000;
+  const { code, roBytes, ctx } = buildArm64Rel32Switch(codeVa, tableVa);
+
+  const dec = decodeArm64Leaf(code);
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    const cc = crossCheckArm64(code, dec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+  }
+
+  const res = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(res.ok, true, `${res.code}: ${res.message}`);
+  assert.equal(res.facts?.jumpTables, 1);
+  assert.deepEqual(res.facts?.jumpTableTargets, [0x20, 0x28, 0x30, 0x38]);
+
+  // Shadow IR verifier agrees 100%.
+  const irRes = verifyLeafIr(code, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(irRes.ok, true, `${irRes.code}: ${irRes.message}`);
+
+  // CLI end-to-end (runs under both Node and scriptc --strict).
+  const cli = runCli([
+    "verify-leaf",
+    "--target", "linux-aarch64",
+    "--hex", toHex(code),
+    "--code-va", String(codeVa),
+    "--rodata-va", String(tableVa),
+    "--rodata-hex", toHex(roBytes),
+  ]);
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  const parsed = JSON.parse(cli.stdout) as { ok: boolean; facts: { jumpTables?: number; jumpTableTargets?: number[] } };
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.facts.jumpTables, 1);
+  assert.deepEqual(parsed.facts.jumpTableTargets, [0x20, 0x28, 0x30, 0x38]);
+});
+
+test("arm64 positive: and-masked abs64 jump table verifies in ET_EXEC and is refused in PIE", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x402000;
+  const adrDisp = tableVa - (codeVa + 0x04);
+  const code = arm64Words([
+    0x92400421,                  // 00: and x1, x1, #3
+    arm64AdrWord(3, adrDisp),    // 04: adr x3, tableVa
+    0xf8617864,                  // 08: ldr x4, [x3, x1, lsl #3]
+    0xd61f0080,                  // 0c: br x4
+    0xd2800020, 0xd65f03c0,      // 10: case 0 -> 1
+    0xd2800040, 0xd65f03c0,      // 18: case 1 -> 2
+    0xd2800060, 0xd65f03c0,      // 20: case 2 -> 3
+    0xd2800080, 0xd65f03c0,      // 28: case 3 -> 4
+  ]);
+  const roBytes = [
+    ...le64(codeVa + 0x10),
+    ...le64(codeVa + 0x18),
+    ...le64(codeVa + 0x20),
+    ...le64(codeVa + 0x28),
+  ];
+  const execRes = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: roBytes }],
+    isPie: false,
+  });
+  assert.equal(execRes.ok, true, `${execRes.code}: ${execRes.message}`);
+  assert.equal(execRes.facts?.jumpTables, 1);
+
+  const pieRes = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: roBytes }],
+    isPie: true,
+  });
+  assert.equal(pieRes.ok, false);
+  assert.equal(pieRes.code, "unproven-indirect-jump");
+});
+
+test("arm64 negative: uncertified br/adr, missing ctx, unbounded index, bad rodata, and out-of-range targets fail closed", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x402000;
+  const { code, roBytes, ctx } = buildArm64Rel32Switch(codeVa, tableVa);
+
+  // 1. Without JumpTableContext, both `adr` and `br` fail closed with opcode-not-allowed.
+  const noCtx = verifyLeaf(code, LEAF_ARM64_PROFILE);
+  assert.equal(noCtx.ok, false);
+  assert.equal(noCtx.code, "opcode-not-allowed");
+
+  // 2. Uncertified standalone `adr` even WITH a JumpTableContext fails closed.
+  const strayAdr = arm64Words([arm64AdrWord(0, 0x100), 0xd65f03c0]);
+  const strayRes = verifyLeaf(strayAdr, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(strayRes.ok, false);
+  assert.equal(strayRes.code, "opcode-not-allowed");
+
+  // 3. Unbounded index (`cmp` removed) fails closed with jump-table-unbounded.
+  const unbounded = arm64Words([
+    arm64AdrWord(3, tableVa - codeVa),
+    0xb8a17864,
+    0x8b040064,
+    0xd61f0080,
+    0xd2800140, 0xd65f03c0,
+  ]);
+  const unbRes = verifyLeaf(unbounded, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(unbRes.ok, false);
+  assert.equal(unbRes.code, "jump-table-unbounded");
+
+  // 4. Table outside read-only regions fails closed with jump-table-not-ro.
+  const noRo = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa,
+    roRegions: [],
+  });
+  assert.equal(noRo.ok, false);
+  assert.equal(noRo.code, "jump-table-not-ro");
+
+  // 5. Target landing outside routine fails closed with edge-out-of-range.
+  const badTarget = roBytes.slice();
+  const oob = le32(0x1000);
+  for (let i = 0; i < 4; i++) badTarget[i] = oob[i]!;
+  const oobRes = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: badTarget }],
+  });
+  assert.equal(oobRes.ok, false);
+  assert.equal(oobRes.code, "edge-out-of-range");
+
+  // 6. Unaligned interior target (+2 bytes into a 4-byte instruction) fails closed with entry-into-interior.
+  const interior = roBytes.slice();
+  const mis = le32((codeVa + 0x22) - tableVa);
+  for (let i = 0; i < 4; i++) interior[i] = mis[i]!;
+  const intRes = verifyLeaf(code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: interior }],
+  });
+  assert.equal(intRes.ok, false);
+  assert.equal(intRes.code, "entry-into-interior");
+
+  // 7. Forbidden platform register `x18` in `br x18` fails closed immediately.
+  const brX18 = arm64Words([0xd61f0240]);
+  const x18Res = verifyLeaf(brX18, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(x18Res.ok, false);
+  assert.equal(x18Res.code, "opcode-not-allowed");
+
+  // 8. Shifted, extended, or xzr AArch64 ADD dispatch forms must NEVER fall through to x86-64
+  // 2-operand ADD matching and must fail closed with `unproven-indirect-jump`.
+  const badAddCases: readonly { label: string; word: number }[] = [
+    { label: "add x4, x3, x4, lsl #1", word: 0x8b040464 },
+    { label: "add x4, x3, x4, lsr #1", word: 0x8b440464 },
+    { label: "add x4, x3, x9, lsl #1 (third operand ignored by 2-op fallback)", word: 0x8b090464 },
+    { label: "add x4, x3, w4, uxtw #2 (extended register)", word: 0x8b244864 },
+    { label: "add x4, x3, xzr", word: 0x8b1f0064 },
+  ];
+  for (const bc of badAddCases) {
+    const mutated = code.slice();
+    const wBytes = le32(bc.word);
+    for (let k = 0; k < 4; k++) mutated[0x10 + k] = wBytes[k]!;
+    const res = verifyLeaf(mutated, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+    assert.equal(res.ok, false, `${bc.label} must fail closed`);
+    assert.equal(res.code, "unproven-indirect-jump", `${bc.label}: got ${res.code}: ${res.message}`);
   }
 });

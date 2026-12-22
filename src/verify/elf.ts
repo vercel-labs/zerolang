@@ -313,6 +313,61 @@ export const ARM64_PIE_ENVELOPE_VA: number = 0x1000;
 export const ARM64_PIE_ENVELOPE_HEX: string = AARCH64_ARCH.envelopeHex;
 export const ARM64_PIE_ENVELOPE_SHA256: string = AARCH64_ARCH.envelopeSha256;
 
+/**
+ * Image-relative entry address of the BTI/PAC-hardened Linux AArch64 static PIE (`ET_DYN`)
+ * startup envelope (164 bytes at `0x20000`, after a 64 KiB guard gap above the header segment).
+ * Begins with `bti c` (`5f 24 03 d5`), reads stdin into `envelope + 0x20000` (`0x40000`, after
+ * a 64 KiB guard gap above the code segment), calls `leaf_main` at `envelope + 0x100`
+ * (`0x20100`), formats `x0` as signed decimal downward from `0x41800`, writes stdout, and
+ * exits via `exit_group(0)`.
+ */
+export const ARM64_PIE_BTI_ENVELOPE_VA: number = 0x20000;
+export const ARM64_PIE_BTI_LEAF_VA: number = 0x20100;
+export const ARM64_PIE_BTI_ENVELOPE_HEX: string =
+  "5f2403d5" +
+  "000080d2" +
+  "c1ff0f10" +
+  "020082d2" +
+  "e80780d2" +
+  "010000d4" +
+  "e10300aa" +
+  "1f0000f1" +
+  "4a000054" +
+  "010080d2" +
+  "c0fe0f10" +
+  "35000094" +
+  "f30300aa" +
+  "140080d2" +
+  "7f0200f1" +
+  "6a000054" +
+  "f30313cb" +
+  "340080d2" +
+  "d5bd1010" +
+  "49018052" +
+  "a9020039" +
+  "f60315aa" +
+  "4a0180d2" +
+  "6b0aca9a" +
+  "6ccd0a9b" +
+  "8cc10011" +
+  "acfe1f38" +
+  "f3030baa" +
+  "73ffffb5" +
+  "740000b4" +
+  "a9058052" +
+  "a9fe1f38" +
+  "200080d2" +
+  "e10315aa" +
+  "c20215cb" +
+  "42040091" +
+  "080880d2" +
+  "010000d4" +
+  "000080d2" +
+  "c80b80d2" +
+  "010000d4";
+export const ARM64_PIE_BTI_ENVELOPE_SHA256: string =
+  "sha256:f87b0eebc7fc56c338b3b10c9fddc2086b54fb5b426cbfca2ba47bdf571775d7";
+
 /** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
 export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
@@ -535,6 +590,7 @@ export const PIE_AVX2_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_
 export const PIE_AVX512_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_ENVELOPE_HEX);
 export const PIE_AVX512_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_CET_ENVELOPE_HEX);
 export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
+export const ARM64_PIE_BTI_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_BTI_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
   return (
@@ -545,7 +601,8 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
     value === PIE_AVX2_CET_ENVELOPE_SHA256 ||
     value === PIE_AVX512_ENVELOPE_SHA256 ||
     value === PIE_AVX512_CET_ENVELOPE_SHA256 ||
-    value === ARM64_PIE_ENVELOPE_SHA256
+    value === ARM64_PIE_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_BTI_ENVELOPE_SHA256
   );
 }
 
@@ -726,6 +783,14 @@ function envelopePinFor(
       };
     }
     if (elfType === ET_DYN) {
+      if (entry === ARM64_PIE_BTI_ENVELOPE_VA) {
+        return {
+          vaddr: ARM64_PIE_BTI_ENVELOPE_VA,
+          scratchOffset: 0x20000,
+          bytes: ARM64_PIE_BTI_ENVELOPE_BYTES,
+          sha256: ARM64_PIE_BTI_ENVELOPE_SHA256,
+        };
+      }
       return {
         vaddr: ARM64_PIE_ENVELOPE_VA,
         scratchOffset: 0x1000,
@@ -747,7 +812,8 @@ function envelopePinsConsistent(): boolean {
     digest(PIE_AVX2_CET_ENVELOPE_BYTES) === PIE_AVX2_CET_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_ENVELOPE_BYTES) === PIE_AVX512_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_CET_ENVELOPE_BYTES) === PIE_AVX512_CET_ENVELOPE_SHA256 &&
-    digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
+    digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_BTI_ENVELOPE_BYTES) === ARM64_PIE_BTI_ENVELOPE_SHA256
   );
 }
 
