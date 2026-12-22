@@ -613,4 +613,25 @@ test("mergeCovRawFiles refuses counter files with identical constituent lineage 
   const forgedParse = parseCovRawJson(serializeCovRawFile(forgedLeaf), built.map);
   assert.equal(forgedParse.ok, false);
   if (!forgedParse.ok) assert.equal(forgedParse.code, "cov-merge-conflict");
+
+  // Disjoint aggregates with identical counter totals (same run_id, disjoint constituent_run_ids)
+  // must both be merged rather than silently deduplicated.
+  const idC = "sha256:" + "c".repeat(64);
+  const idD = "sha256:" + "d".repeat(64);
+  const disjointSameCounts = buildCovRawFile({
+    provenance: "direct",
+    subject,
+    manifest: makeManifest({ expected_cases: 2, completed_cases: 2 }),
+    entries: [{ range_id: "leaf_clamp", test_entries: 2, fuzz_entries: 0 }],
+    insns: [{ image_offset: 0, test_hits: 2, fuzz_hits: 0 }],
+    branches: [],
+    constituentRunIds: [idC, idD],
+  });
+  assert.equal(disjointSameCounts.run_id, merged1.run_id);
+  const disjointMerged = mergeCovRawFiles([merged1, disjointSameCounts], { map: built.map });
+  assert.equal(disjointMerged.ok, true);
+  if (!disjointMerged.ok) return;
+  assert.equal(disjointMerged.inputs_deduped, 0);
+  assert.equal(disjointMerged.merged.constituent_run_ids.length, 4);
+  assert.equal(disjointMerged.merged.insns[0]!.test_hits, 4);
 });
