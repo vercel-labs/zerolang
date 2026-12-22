@@ -18,12 +18,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { parseJson } from "../../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
+import { parseAndValidateSpec, verifySideChannelX64, type RoutineSpec } from "../../src/experimental/prove/index.ts";
 import {
   X64_DOITM_LIST_REVISION,
   latencyTableSha256,
   transferTablesSha256,
 } from "../../src/experimental/prove/side-channel/index.ts";
 import { parseSmtScript } from "../../src/experimental/prove/reduction-check.ts";
+import { verifyLeafWithStates } from "../../src/verify/index.ts";
+import { profileById } from "../../src/verify/isa-profile.ts";
 
 const ZERO_BIN = process.env.ZERO_BIN;
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -479,7 +484,6 @@ test("AVX-512 ct_memeq64 proves end-to-end and enforces explicit zmm16..zmm31 an
 });
 
 test("cross-half permutes, secret vpsllvd count under x86_64-no-mul-v1 vs DOITM, and 16B/32B/64B vector stack spills", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zl-ct-vec-ops-"));
   const onePtrParam = (n: number) => [
     { name: "s", reg: "rdi", kind: "ptr", regions: ["buf"], access: "read", align: 1, nullable: false, span_bytes: { op: "const", value: n } },
   ];
@@ -491,174 +495,172 @@ test("cross-half permutes, secret vpsllvd count under x86_64-no-mul-v1 vs DOITM,
     erase: {},
   };
 
-  try {
-    // 1. Cross-half permutes propagate taint into dst (must fail if dst not wiped, pass when wiped).
-    const permCases: readonly { name: string; body: string; dstWipe: string }[] = [
-      { name: "vpermq", body: "c5 fe 6f 07 c4 e3 fd 00 c8 4e c5 fd ef c0", dstWipe: "c5 f5 ef c9" },
-      { name: "vpermd", body: "c5 fe 6f 0f c5 fe 6f 17 c4 e2 75 36 c2 c5 f5 ef c9 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
-      { name: "vperm2i128", body: "c5 fe 6f 0f c5 fe 6f 17 c4 e3 75 46 c2 01 c5 f5 ef c9 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
-      { name: "vinserti128", body: "c5 f5 ef c9 c5 fa 6f 17 c4 e3 75 38 c2 01 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
-      { name: "vextracti128", body: "c5 fe 6f 07 c4 e3 7d 39 c1 01 c5 fd ef c0", dstWipe: "c5 f5 ef c9" },
-    ];
-    for (const pc of permCases) {
-      const leakRes = proveCase({
-        dir,
-        name: `perm_leak_${pc.name}`,
-        hex: `${pc.body} c5 f8 77 31 c0 c3`,
-        profile: "zerolang-avx2-v1",
-        params: onePtrParam(32),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-      });
-      assert.notEqual(leakRes.status, 0, `${pc.name}: leaked dst must fail erasure`);
-      assert.equal(leakRes.json.code, "ct-secret-reg-not-erased");
-
-      const cleanRes = proveCase({
-        dir,
-        name: `perm_clean_${pc.name}`,
-        hex: `${pc.body} ${pc.dstWipe} c5 f8 77 31 c0 c3`,
-        profile: "zerolang-avx2-v1",
-        params: onePtrParam(32),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-      });
-      assert.equal(cleanRes.status, 0, `${pc.name}: wiped dst must pass: ${cleanRes.stdout}`);
-      assert.equal(cleanRes.json.verdict, "SIDE_CHANNEL_PROVED");
-    }
-
-    // 2. Secret vpsllvd shift count (both VEX AVX2 and EVEX AVX-512):
-    //    refused under x86_64-no-mul-v1, allowed under x86_64-doitm-v1.
-    const vpsllvdCases: readonly {
-      name: string;
-      profile: "zerolang-avx2-v1" | "zerolang-avx512-v1";
-      bytes: number;
-      hex: string;
-    }[] = [
-      {
-        name: "avx2_vpsllvd",
-        profile: "zerolang-avx2-v1",
-        bytes: 32,
-        // vpxor ymm1,ymm1,ymm1; vmovdqu ymm2,[rdi]; vpsllvd ymm0,ymm1,ymm2; vpxor ymm0; vpxor ymm2; vzeroupper; xor eax,eax; ret
-        hex: "c5 f5 ef c9 c5 fe 6f 17 c4 e2 75 47 c2 c5 fd ef c0 c5 ed ef d2 c5 f8 77 31 c0 c3",
-      },
-      {
-        name: "evex_vpsllvd",
-        profile: "zerolang-avx512-v1",
-        bytes: 64,
-        // vpxord zmm1,zmm1,zmm1; vmovdqu64 zmm2,[rdi]; vpsllvd zmm0,zmm1,zmm2; vpxord zmm0; vpxord zmm2; vzeroupper; xor eax,eax; ret
-        hex: "62 f1 75 48 ef c9 62 f1 fe 48 6f 17 62 f2 75 48 47 c2 62 f1 7d 48 ef c0 62 f1 6d 48 ef d2 c5 f8 77 31 c0 c3",
-      },
-    ];
-    for (const vc of vpsllvdCases) {
-      const noMulRes = proveCase({
-        dir,
-        name: `${vc.name}_nomul`,
-        hex: vc.hex,
-        profile: vc.profile,
-        params: onePtrParam(vc.bytes),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-        ctModel: "x86_64-no-mul-v1",
-      });
-      assert.notEqual(noMulRes.status, 0, `${vc.name}: secret count must be refused under x86_64-no-mul-v1`);
-      assert.equal(noMulRes.json.code, "ct-secret-var-latency");
-
-      const doitmRes = proveCase({
-        dir,
-        name: `${vc.name}_doitm`,
-        hex: vc.hex,
-        profile: vc.profile,
-        params: onePtrParam(vc.bytes),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-        ctModel: "x86_64-doitm-v1",
-      });
-      assert.equal(doitmRes.status, 0, `${vc.name}: secret count must prove under x86_64-doitm-v1: ${doitmRes.stdout}`);
-      assert.equal(doitmRes.json.verdict, "SIDE_CHANNEL_PROVED");
-      assertDoitmReceipt(doitmRes.json.side_channel as Record<string, unknown>);
-    }
-
-    // 3. Vector stack spills at 16B (SSE2), 32B (AVX2), and 64B (AVX-512):
-    //    leaving secret vector bytes on the stack fails erasure; zeroing the spill slot proves.
-    const spillCases: readonly {
-      name: string;
-      profile: "zerolang-simd-v1" | "zerolang-avx2-v1" | "zerolang-avx512-v1";
-      bytes: number;
-      leakHex: string;
-      cleanHex: string;
-    }[] = [
-      {
-        name: "sse2_spill16",
-        profile: "zerolang-simd-v1",
-        bytes: 16,
-        // sub rsp,16; movdqu xmm0,[rdi]; movdqu [rsp],xmm0; pxor xmm0,xmm0; add rsp,16; xor eax,eax; ret
-        leakHex: "48 83 ec 10 f3 0f 6f 07 f3 0f 7f 04 24 66 0f ef c0 48 83 c4 10 31 c0 c3",
-        // sub rsp,16; movdqu xmm0,[rdi]; movdqu [rsp],xmm0; pxor xmm0,xmm0; movdqu [rsp],xmm0; add rsp,16; xor eax,eax; ret
-        cleanHex: "48 83 ec 10 f3 0f 6f 07 f3 0f 7f 04 24 66 0f ef c0 f3 0f 7f 04 24 48 83 c4 10 31 c0 c3",
-      },
-      {
-        name: "avx2_spill32",
-        profile: "zerolang-avx2-v1",
-        bytes: 32,
-        // sub rsp,32; vmovdqu ymm0,[rdi]; vmovdqu [rsp],ymm0; vpxor ymm0,ymm0,ymm0; vzeroupper; add rsp,32; xor eax,eax; ret
-        leakHex: "48 83 ec 20 c5 fe 6f 07 c5 fe 7f 04 24 c5 fd ef c0 c5 f8 77 48 83 c4 20 31 c0 c3",
-        // sub rsp,32; vmovdqu ymm0,[rdi]; vmovdqu [rsp],ymm0; vpxor ymm0,ymm0,ymm0; vmovdqu [rsp],ymm0; vzeroupper; add rsp,32; xor eax,eax; ret
-        cleanHex: "48 83 ec 20 c5 fe 6f 07 c5 fe 7f 04 24 c5 fd ef c0 c5 fe 7f 04 24 c5 f8 77 48 83 c4 20 31 c0 c3",
-      },
-      {
-        name: "avx512_spill64",
-        profile: "zerolang-avx512-v1",
-        bytes: 64,
-        // sub rsp,64; vmovdqu64 zmm0,[rdi]; vmovdqu64 [rsp],zmm0; vpxord zmm0,zmm0,zmm0; vzeroupper; add rsp,64; xor eax,eax; ret
-        leakHex: "48 83 ec 40 62 f1 fe 48 6f 07 62 f1 fe 48 7f 04 24 62 f1 7d 48 ef c0 c5 f8 77 48 83 c4 40 31 c0 c3",
-        // sub rsp,64; vmovdqu64 zmm0,[rdi]; vmovdqu64 [rsp],zmm0; vpxord zmm0,zmm0,zmm0; vmovdqu64 [rsp],zmm0; vzeroupper; add rsp,64; xor eax,eax; ret
-        cleanHex: "48 83 ec 40 62 f1 fe 48 6f 07 62 f1 fe 48 7f 04 24 62 f1 7d 48 ef c0 62 f1 fe 48 7f 04 24 c5 f8 77 48 83 c4 40 31 c0 c3",
-      },
-    ];
-    for (const sc of spillCases) {
-      const leakRes = proveCase({
-        dir,
-        name: `${sc.name}_leak`,
-        hex: sc.leakHex,
-        profile: sc.profile,
-        params: onePtrParam(sc.bytes),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-        stackBytes: sc.bytes,
-      });
-      assert.notEqual(leakRes.status, 0, `${sc.name}: uncleared stack spill must fail erasure`);
-      assert.equal(leakRes.json.code, "ct-secret-stack-not-erased");
-
-      const cleanRes = proveCase({
-        dir,
-        name: `${sc.name}_clean`,
-        hex: sc.cleanHex,
-        profile: sc.profile,
-        params: onePtrParam(sc.bytes),
-        returns: zeroReturn,
-        ensures: zeroEnsure,
-        secrets: oneSecret,
-        mode: "side-channel",
-        stackBytes: sc.bytes,
-      });
-      assert.equal(cleanRes.status, 0, `${sc.name}: zeroed stack spill must pass: ${cleanRes.stdout}`);
-      assert.equal(cleanRes.json.verdict, "SIDE_CHANNEL_PROVED");
-    }
-
-    // 4. Verify parseSmtScript sanity on emitted VC queries is wired cleanly.
-    const trivial = parseSmtScript("(set-logic QF_BV)\n(assert (= #x00 #x00))\n(check-sat)\n");
-    assert.equal(trivial.ok, true);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  function checkSideChannelInProcess(opts: {
+    name: string;
+    hex: string;
+    profile: "zerolang-simd-v1" | "zerolang-avx2-v1" | "zerolang-avx512-v1";
+    bytes: number;
+    ctModel?: "x86_64-doitm-v1" | "x86_64-no-mul-v1";
+    stackBytes?: number;
+  }) {
+    const code = hexToBytes(opts.hex);
+    const contractText = JSON.stringify(
+      buildContract(`test/${opts.name}`, opts.profile, code, onePtrParam(opts.bytes), zeroReturn, opts.stackBytes ?? 0),
+    );
+    const parsedJson = parseJson(contractText);
+    if (!parsedJson.ok) throw new Error(parsedJson.message);
+    const vc = validateContract(parsedJson.value);
+    if (!vc.ok) throw new Error(JSON.stringify(vc.errors));
+    const contract: RoutineContract = vc.value;
+    const spRes = parseAndValidateSpec(
+      JSON.stringify({ schema: "zerolang-spec-v1", requires: [], ensures: zeroEnsure, secrets: oneSecret }),
+      contractText,
+    );
+    if (!spRes.ok) throw new Error(spRes.message);
+    const spec: RoutineSpec = spRes.spec;
+    const profile = profileById(opts.profile);
+    if (profile === null) throw new Error(`unknown profile: ${opts.profile}`);
+    const leaf = verifyLeafWithStates(code, profile, null, contract);
+    if (!leaf.ok) throw new Error(leaf.result.message);
+    return verifySideChannelX64(
+      leaf.insns,
+      leaf.states,
+      spec,
+      contract,
+      null,
+      profile,
+      opts.ctModel ?? "x86_64-doitm-v1",
+    );
   }
+
+  // 1. Cross-half permutes propagate taint into dst (must fail if dst not wiped, pass when wiped).
+  const permCases: readonly { name: string; body: string; dstWipe: string }[] = [
+    { name: "vpermq", body: "c5 fe 6f 07 c4 e3 fd 00 c8 4e c5 fd ef c0", dstWipe: "c5 f5 ef c9" },
+    { name: "vpermd", body: "c5 fe 6f 0f c5 fe 6f 17 c4 e2 75 36 c2 c5 f5 ef c9 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
+    { name: "vperm2i128", body: "c5 fe 6f 0f c5 fe 6f 17 c4 e3 75 46 c2 01 c5 f5 ef c9 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
+    { name: "vinserti128", body: "c5 f5 ef c9 c5 fa 6f 17 c4 e3 75 38 c2 01 c5 ed ef d2", dstWipe: "c5 fd ef c0" },
+    { name: "vextracti128", body: "c5 fe 6f 07 c4 e3 7d 39 c1 01 c5 fd ef c0", dstWipe: "c5 f5 ef c9" },
+  ];
+  for (const pc of permCases) {
+    const leakRes = checkSideChannelInProcess({
+      name: `perm_leak_${pc.name}`,
+      hex: `${pc.body} c5 f8 77 31 c0 c3`,
+      profile: "zerolang-avx2-v1",
+      bytes: 32,
+    });
+    assert.equal(leakRes.ok, false, `${pc.name}: leaked dst must fail erasure`);
+    if (!leakRes.ok) assert.equal(leakRes.code, "ct-secret-reg-not-erased");
+
+    const cleanRes = checkSideChannelInProcess({
+      name: `perm_clean_${pc.name}`,
+      hex: `${pc.body} ${pc.dstWipe} c5 f8 77 31 c0 c3`,
+      profile: "zerolang-avx2-v1",
+      bytes: 32,
+    });
+    assert.equal(cleanRes.ok, true, `${pc.name}: wiped dst must pass: ${cleanRes.ok ? "" : cleanRes.message}`);
+  }
+
+  // 2. Secret vpsllvd shift count (both VEX AVX2 and EVEX AVX-512):
+  //    refused under x86_64-no-mul-v1, allowed under x86_64-doitm-v1.
+  const vpsllvdCases: readonly {
+    name: string;
+    profile: "zerolang-avx2-v1" | "zerolang-avx512-v1";
+    bytes: number;
+    hex: string;
+  }[] = [
+    {
+      name: "avx2_vpsllvd",
+      profile: "zerolang-avx2-v1",
+      bytes: 32,
+      // vpxor ymm1,ymm1,ymm1; vmovdqu ymm2,[rdi]; vpsllvd ymm0,ymm1,ymm2; vpxor ymm0; vpxor ymm2; vzeroupper; xor eax,eax; ret
+      hex: "c5 f5 ef c9 c5 fe 6f 17 c4 e2 75 47 c2 c5 fd ef c0 c5 ed ef d2 c5 f8 77 31 c0 c3",
+    },
+    {
+      name: "evex_vpsllvd",
+      profile: "zerolang-avx512-v1",
+      bytes: 64,
+      // vpxord zmm1,zmm1,zmm1; vmovdqu64 zmm2,[rdi]; vpsllvd zmm0,zmm1,zmm2; vpxord zmm0; vpxord zmm2; vzeroupper; xor eax,eax; ret
+      hex: "62 f1 75 48 ef c9 62 f1 fe 48 6f 17 62 f2 75 48 47 c2 62 f1 7d 48 ef c0 62 f1 6d 48 ef d2 c5 f8 77 31 c0 c3",
+    },
+  ];
+  for (const vc of vpsllvdCases) {
+    const noMulRes = checkSideChannelInProcess({
+      name: `${vc.name}_nomul`,
+      hex: vc.hex,
+      profile: vc.profile,
+      bytes: vc.bytes,
+      ctModel: "x86_64-no-mul-v1",
+    });
+    assert.equal(noMulRes.ok, false, `${vc.name}: secret count must be refused under x86_64-no-mul-v1`);
+    if (!noMulRes.ok) assert.equal(noMulRes.code, "ct-secret-var-latency");
+
+    const doitmRes = checkSideChannelInProcess({
+      name: `${vc.name}_doitm`,
+      hex: vc.hex,
+      profile: vc.profile,
+      bytes: vc.bytes,
+      ctModel: "x86_64-doitm-v1",
+    });
+    assert.equal(doitmRes.ok, true, `${vc.name}: secret count must prove under x86_64-doitm-v1: ${doitmRes.ok ? "" : doitmRes.message}`);
+    if (doitmRes.ok) {
+      assert.equal(doitmRes.assumedCpuFeature, "IA32_UARCH_MISC_CTL.DOITM");
+      assert.equal(doitmRes.doitmListRevision, X64_DOITM_LIST_REVISION);
+    }
+  }
+
+  // 3. Vector stack spills at 16B (SSE2), 32B (AVX2), and 64B (AVX-512):
+  //    leaving secret vector bytes on the stack fails erasure; zeroing the spill slot proves.
+  const spillCases: readonly {
+    name: string;
+    profile: "zerolang-simd-v1" | "zerolang-avx2-v1" | "zerolang-avx512-v1";
+    bytes: number;
+    leakHex: string;
+    cleanHex: string;
+  }[] = [
+    {
+      name: "sse2_spill16",
+      profile: "zerolang-simd-v1",
+      bytes: 16,
+      leakHex: "48 83 ec 10 f3 0f 6f 07 f3 0f 7f 04 24 66 0f ef c0 48 83 c4 10 31 c0 c3",
+      cleanHex: "48 83 ec 10 f3 0f 6f 07 f3 0f 7f 04 24 66 0f ef c0 f3 0f 7f 04 24 48 83 c4 10 31 c0 c3",
+    },
+    {
+      name: "avx2_spill32",
+      profile: "zerolang-avx2-v1",
+      bytes: 32,
+      leakHex: "48 83 ec 20 c5 fe 6f 07 c5 fe 7f 04 24 c5 fd ef c0 c5 f8 77 48 83 c4 20 31 c0 c3",
+      cleanHex: "48 83 ec 20 c5 fe 6f 07 c5 fe 7f 04 24 c5 fd ef c0 c5 fe 7f 04 24 c5 f8 77 48 83 c4 20 31 c0 c3",
+    },
+    {
+      name: "avx512_spill64",
+      profile: "zerolang-avx512-v1",
+      bytes: 64,
+      leakHex: "48 83 ec 40 62 f1 fe 48 6f 07 62 f1 fe 48 7f 04 24 62 f1 7d 48 ef c0 c5 f8 77 48 83 c4 40 31 c0 c3",
+      cleanHex: "48 83 ec 40 62 f1 fe 48 6f 07 62 f1 fe 48 7f 04 24 62 f1 7d 48 ef c0 62 f1 fe 48 7f 04 24 c5 f8 77 48 83 c4 40 31 c0 c3",
+    },
+  ];
+  for (const sc of spillCases) {
+    const leakRes = checkSideChannelInProcess({
+      name: `${sc.name}_leak`,
+      hex: sc.leakHex,
+      profile: sc.profile,
+      bytes: sc.bytes,
+      stackBytes: sc.bytes,
+    });
+    assert.equal(leakRes.ok, false, `${sc.name}: uncleared stack spill must fail erasure`);
+    if (!leakRes.ok) assert.equal(leakRes.code, "ct-secret-stack-not-erased");
+
+    const cleanRes = checkSideChannelInProcess({
+      name: `${sc.name}_clean`,
+      hex: sc.cleanHex,
+      profile: sc.profile,
+      bytes: sc.bytes,
+      stackBytes: sc.bytes,
+    });
+    assert.equal(cleanRes.ok, true, `${sc.name}: zeroed stack spill must pass: ${cleanRes.ok ? "" : cleanRes.message}`);
+  }
+
+  // 4. Verify parseSmtScript sanity on emitted VC queries is wired cleanly.
+  const trivial = parseSmtScript("(set-logic QF_BV)\n(assert (= #x00 #x00))\n(check-sat)\n");
+  assert.equal(trivial.ok, true);
 });

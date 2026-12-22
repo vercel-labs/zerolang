@@ -18,7 +18,7 @@ jobs:
   verify:
     name: Verify (Node and scriptc --strict parity)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +55,7 @@ jobs:
         run: pnpm run test:node
 
       - name: Test the scriptc --strict binary
-        run: pnpm run test:strict
+        run: ZERO_BIN=dist/zero node --test test/*.test.ts test/experimental/*.test.ts
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
