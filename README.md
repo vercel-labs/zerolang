@@ -107,7 +107,7 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
 | WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser` |
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64) |
-| CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
+| CLI commands | 33 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `mcp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
 | Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, wasm32, and wasm64, with functional and side-channel proofs) |
 | Catalog bundles | 102 across 10 domains (83 x86-64, 19 AArch64, totaling 16,792 code bytes and 383 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
@@ -288,6 +288,26 @@ exception and 4 are pinned in `catalog/exceptions.json`:
 Validate any bundle with `zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`, verify
 it against its contract with `zero catalog verify --dir catalog/core/find_byte@0.0.0 --json`, and
 pin it into a project range with `zero catalog place`.
+
+## MCP server
+
+`zero mcp` exposes seven read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`,
+`zero_offset_propose`, `zero_hex_index_search`, and `zero_hex_index_slice`) over stdio using
+newline-delimited JSON-RPC 2.0:
+
+```json
+{
+  "mcpServers": {
+    "zero": {
+      "command": "zero",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+See the [MCP server reference](https://zerolang.ai/docs/cli/mcp) for schemas, output limits, and
+safety boundaries.
 
 ## Safety
 
