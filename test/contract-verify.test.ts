@@ -17,7 +17,7 @@ import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
 import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
-import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -560,7 +560,10 @@ test("the contract engine proves every catalog routine the boundary table accept
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);
     }
-    const profile = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
+    const profile =
+      arch.id === "linux-aarch64"
+        ? (arm64ProfileById(validated.value.isa_profile) ?? LEAF_ARM64_PROFILE)
+        : LEAF_PROFILE;
     const result = verifyLeaf(bytes, profile, null, validated.value);
     if (bytes.length > profile.maxLeafBytes) {
       // Stated once per oversized bundle: the size limit is refused before decoding, so no

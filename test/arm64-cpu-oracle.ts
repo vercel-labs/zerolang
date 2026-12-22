@@ -24,8 +24,8 @@ import { u64FromLoHi, type U64Word } from "../src/verify/ir-x64.ts";
 
 export const ARM64_CODE_VA = 0x401000;
 export const ARM64_DATA_VA = 0x402000;
-export const ARM64_SCRATCH_BASE_LO = ARM64_DATA_VA + 0x200; // 0x402200
-export const ARM64_SCRATCH_SIZE = 64;
+export const ARM64_SCRATCH_BASE_LO = ARM64_DATA_VA + 0x800; // 0x402800
+export const ARM64_SCRATCH_SIZE = 128;
 
 export type Arm64FeatureName =
   | "aarch64"
@@ -53,13 +53,17 @@ export type Arm64HarnessMode = "linear" | "branch" | "call" | "ret" | "ldr_lit";
 export type Arm64InputCase = {
   /** 32 GPRs: `x0..x30` (0..30) and `sp` (31). */
   regs: U64Word[];
+  /** Optional 32 128-bit NEON registers `v0..v31` (128 u32 words). */
+  vecs?: Uint32Array;
   flags: Arm64Flags;
-  /** 64 bytes of scratch memory mapped at `ARM64_SCRATCH_BASE_LO`. */
+  /** 128 bytes of scratch memory mapped at `ARM64_SCRATCH_BASE_LO`. */
   mem: Uint8Array;
 };
 
 export type Arm64OutputCase = {
   regs: U64Word[];
+  /** 32 128-bit NEON registers `v0..v31` (128 u32 words). */
+  vecs: Uint32Array;
   flags: Arm64Flags;
   mem: Uint8Array;
   branchTaken: boolean;
@@ -225,6 +229,9 @@ export function runArm64BatchOnOldEmu(
       cpu.xLo[r] = w.lo >>> 0;
       cpu.xHi[r] = w.hi >>> 0;
     }
+    if (tc.vecs !== undefined) {
+      cpu.v.set(tc.vecs);
+    }
     cpu.nzcv = packNzcv(tc.flags);
     cpu.setPc(codeBase);
 
@@ -239,6 +246,8 @@ export function runArm64BatchOnOldEmu(
     for (let r = 0; r < 32; r++) {
       regs.push(u64FromLoHi(cpu.xLo[r] as number, cpu.xHi[r] as number));
     }
+    const vecs = new Uint32Array(128);
+    vecs.set(cpu.v);
     const outMem = new Uint8Array(ARM64_SCRATCH_SIZE);
     for (let b = 0; b < ARM64_SCRATCH_SIZE; b++) {
       outMem[b] = mem.readU8(ARM64_SCRATCH_BASE_LO + b);
@@ -247,6 +256,7 @@ export function runArm64BatchOnOldEmu(
     const branchTaken = mode === "branch" || mode === "call" || mode === "ret" ? nextPc !== 4 : false;
     out.push({
       regs,
+      vecs,
       flags: unpackNzcv(cpu.nzcv),
       mem: outMem,
       branchTaken,
@@ -257,7 +267,7 @@ export function runArm64BatchOnOldEmu(
 }
 
 /** Builds a strictly W^X static Linux AArch64 ELF64 executable (`CODE_VA = 0x401000` RX, `DATA_VA = 0x402000` RW). */
-export function buildArm64LinuxStaticElf(codeWords: readonly number[], dataBytes: number = 0x500): Uint8Array {
+export function buildArm64LinuxStaticElf(codeWords: readonly number[], dataBytes: number = 0x1000): Uint8Array {
   const codeOff = 0x1000;
   const dataOff = 0x2000;
   const codeLen = codeWords.length * 4;
@@ -305,47 +315,71 @@ export function buildArm64LinuxStaticElf(codeWords: readonly number[], dataBytes
   return out;
 }
 
-/** Assembles the hand-authored A64 Linux batched runner word sequence around one 32-bit `insnWord`. */
+/**
+ * Assembles the hand-authored A64 Linux batched runner word sequence around one 32-bit `insnWord`.
+ * Record layout (912 = 0x390 bytes):
+ *   0x000..0x0ff: x0..x31 (256B)
+ *   0x100..0x10f: nzcv (u32), meta/taken (u32), pad (u64)
+ *   0x110..0x18f: mem[128] (128B scratch)
+ *   0x190..0x38f: v0..v31 (32 * 16B = 512B)
+ */
 export function buildArm64LinuxRunnerWords(insnWord: number, mode: Arm64HarnessMode): number[] {
+  const recSize = 912; // 0x390
+  const ldpQ = (rt: number, rt2: number, rn: number, pairIdx: number): number =>
+    (0xad400000 | (((pairIdx * 2) & 0x7f) << 15) | ((rt2 & 31) << 10) | ((rn & 31) << 5) | (rt & 31)) >>> 0;
+  const stpQ = (rt: number, rt2: number, rn: number, pairIdx: number): number =>
+    (0xad000000 | (((pairIdx * 2) & 0x7f) << 15) | ((rt2 & 31) << 10) | ((rn & 31) << 5) | (rt & 31)) >>> 0;
+
   const words: number[] = [
-    // Setup base pointers: x19 = 0x402000 (in), x20 = 0x402300 (out), x21 = 0x402200 (scratch)
+    // Setup base pointers: x19 = 0x402000 (in), x20 = 0x402400 (out), x21 = 0x402800 (scratch)
     0xd2840013, // 0: movz x19, #0x2000
     0xf2a00813, // 1: movk x19, #0x40, lsl #16
-    0x910c0274, // 2: add x20, x19, #0x300
-    0x91080275, // 3: add x21, x19, #0x200
-    // 4 (loop_start): read 328-byte input record from fd 0
+    0x91100274, // 2: add x20, x19, #0x400
+    0x91200275, // 3: add x21, x19, #0x800
+    // 4 (loop_start): read 912-byte input record from fd 0
     0xd2800016, // 4: movz x22, #0
     // 5 (read_loop):
     0xd2800000, // 5: movz x0, #0
     0x8b160261, // 6: add x1, x19, x22
-    0xd2802902, // 7: movz x2, #328
+    (0xd2800002 | (recSize << 5)) >>> 0, // 7: movz x2, #912
     0xcb160042, // 8: sub x2, x2, x22
     0xd28007e8, // 9: movz x8, #63 (sys_read)
     0xd4000001, // 10: svc #0
     0xf100001f, // 11: cmp x0, #0
     0x540000ac, // 12: b.gt +20 (to word 17)
     0xf10002df, // 13: cmp x22, #0
-    0x9a9f07e0, // 14: cset x0, ne (encodes cond=eq=0, inverted)
+    0x9a9f07e0, // 14: cset x0, ne
     0xd2800bc8, // 15: movz x8, #94 (sys_exit_group)
     0xd4000001, // 16: svc #0
     0x8b0002d6, // 17: add x22, x22, x0
-    0xf10522df, // 18: cmp x22, #328
-    0x54fffe43, // 19: b.lo -56 (back to word 5: 5 - 19 = -14 words = -56 bytes)
-    // Copy 64B in_mem (x19 + 0x108) -> scratch (x21)
-    0x91042277, // 20: add x23, x19, #0x108
-    0xa94006e0, 0xa90006a0, // ldp/stp 0
-    0xa94106e0, 0xa90106a0, // ldp/stp 16
-    0xa94206e0, 0xa90206a0, // ldp/stp 32
-    0xa94306e0, 0xa90306a0, // ldp/stp 48
+    (0xf10002df | (recSize << 10)) >>> 0, // 18: cmp x22, #912
+    0x54fffe43, // 19: b.lo -56 (back to word 5)
+    // Copy 128B in_mem (x19 + 0x110) -> scratch (x21)
+    0x91044277, // add x23, x19, #0x110
+    0xa94006e0, 0xa90006a0, // 0..15
+    0xa94106e0, 0xa90106a0, // 16..31
+    0xa94206e0, 0xa90206a0, // 32..47
+    0xa94306e0, 0xa90306a0, // 48..63
+    0xa94406e0, 0xa90406a0, // 64..79
+    0xa94506e0, 0xa90506a0, // 80..95
+    0xa94606e0, 0xa90606a0, // 96..111
+    0xa94706e0, 0xa90706a0, // 112..127
     // Clear out_meta [x20 + 0x104] = 0
     0xb901069f, // str wzr, [x20, #0x104]
+    // Load all 32 NEON registers v0..v31 from [x19 + 0x190]
+    0x91064277, // add x23, x19, #0x190
+  ];
+  for (let p = 0; p < 16; p++) {
+    words.push(ldpQ(p * 2, p * 2 + 1, 23, p));
+  }
+  words.push(
     // Load NZCV from [x19 + 0x100]
     0xb9410260, // ldr w0, [x19, #0x100]
     0xd51b4200, // msr nzcv, x0
     // Load x0..x15 from [x19, #0..112]
     0xa9400660, 0xa9410e62, 0xa9421664, 0xa9431e66,
     0xa9442668, 0xa9452e6a, 0xa946366c, 0xa9473e6e,
-  ];
+  );
   if (mode === "branch") {
     words.push(
       insnWord >>> 0,
@@ -365,18 +399,29 @@ export function buildArm64LinuxRunnerWords(insnWord: number, mode: Arm64HarnessM
     // Store x0..x15 -> [x20, #0..112]
     0xa9000680, 0xa9010e82, 0xa9021684, 0xa9031e86,
     0xa9042688, 0xa9052e8a, 0xa906368c, 0xa9073e8e,
-    // Copy 64B scratch (x21) -> out_mem (x20 + 0x108)
-    0x91042297, // add x23, x20, #0x108
+    // Store all 32 NEON registers v0..v31 -> [x20 + 0x190]
+    0x91064297, // add x23, x20, #0x190
+  );
+  for (let p = 0; p < 16; p++) {
+    words.push(stpQ(p * 2, p * 2 + 1, 23, p));
+  }
+  words.push(
+    // Copy 128B scratch (x21) -> out_mem (x20 + 0x110)
+    0x91044297, // add x23, x20, #0x110
     0xa94006a0, 0xa90006e0,
     0xa94106a0, 0xa90106e0,
     0xa94206a0, 0xa90206e0,
     0xa94306a0, 0xa90306e0,
-    // Write 328B output record from x20 to fd 1
+    0xa94406a0, 0xa90406e0,
+    0xa94506a0, 0xa90506e0,
+    0xa94606a0, 0xa90606e0,
+    0xa94706a0, 0xa90706e0,
+    // Write 912B output record from x20 to fd 1
     0xd2800016, // movz x22, #0
-    // write_loop (offset = words.length):
+    // write_loop:
     0xd2800020, // movz x0, #1 (fd 1)
     0x8b160281, // add x1, x20, x22
-    0xd2802902, // movz x2, #328
+    (0xd2800002 | (recSize << 5)) >>> 0, // movz x2, #912
     0xcb160042, // sub x2, x2, x22
     0xd2800808, // movz x8, #64 (sys_write)
     0xd4000001, // svc #0
@@ -386,7 +431,7 @@ export function buildArm64LinuxRunnerWords(insnWord: number, mode: Arm64HarnessM
     0xd2800bc8, // movz x8, #94 (sys_exit_group)
     0xd4000001, // svc #0
     0x8b0002d6, // add x22, x22, x0
-    0xf10522df, // cmp x22, #328
+    (0xf10002df | (recSize << 10)) >>> 0, // cmp x22, #912
     0x54fffe63, // b.lo -52 (-13 words back to write_loop)
   );
   // Unconditional branch back to word 4 (`loop_start`)
@@ -411,7 +456,7 @@ export function runArm64BatchOnRealCpu(
     throw new Error(`runArm64BatchOnRealCpu requires arm64 host, got ${process.platform}/${process.arch}`);
   }
   if (cases.length === 0) return [];
-  const recSize = 32 * 8 + 8 + 64; // 328 bytes
+  const recSize = 912; // 256 (x) + 16 (nzcv/meta/pad) + 128 (mem) + 512 (v0..v31)
   const inBuf = Buffer.alloc(cases.length * recSize);
   const idv = new DataView(inBuf.buffer, inBuf.byteOffset, inBuf.byteLength);
   for (let i = 0; i < cases.length; i++) {
@@ -422,9 +467,14 @@ export function runArm64BatchOnRealCpu(
       idv.setUint32(base + r * 8, w.lo >>> 0, true);
       idv.setUint32(base + r * 8 + 4, w.hi >>> 0, true);
     }
-    idv.setUint32(base + 256, packNzcv(tc.flags), true);
-    idv.setUint32(base + 260, 0, true);
-    inBuf.set(tc.mem.subarray(0, 64), base + 264);
+    idv.setUint32(base + 0x100, packNzcv(tc.flags), true);
+    idv.setUint32(base + 0x104, 0, true);
+    inBuf.set(tc.mem.subarray(0, ARM64_SCRATCH_SIZE), base + 0x110);
+    if (tc.vecs !== undefined) {
+      for (let w = 0; w < 128; w++) {
+        idv.setUint32(base + 0x190 + w * 4, tc.vecs[w] as number, true);
+      }
+    }
   }
 
   const dir = mkdtempSync(join(tmpdir(), "zl-arm64-cpu-"));
@@ -449,11 +499,13 @@ typedef struct {
   uint64_t x[32];
   uint32_t nzcv;
   uint32_t meta;
-  uint8_t mem[64];
+  uint64_t pad;
+  uint8_t mem[128];
+  uint32_t v[128];
 } Rec;
 
 static Rec g_in, g_out;
-static uint8_t g_scratch[64] __attribute__((aligned(64)));
+static uint8_t g_scratch[128] __attribute__((aligned(64)));
 
 int main(void) {
   const uint32_t insn = 0x${insnWord.toString(16)}u;
@@ -463,57 +515,69 @@ int main(void) {
   if (page == MAP_FAILED) return 2;
   pthread_jit_write_protect_np(0);
   uint32_t *p = page;
-  *p++ = 0xa9bd7bfd;
-  *p++ = 0xa90153f3;
-  *p++ = 0xa9025bf5;
-  *p++ = 0xaa0003f3;
-  *p++ = 0xaa0203f4;
-  *p++ = 0xaa0303f5;
-  *p++ = 0xaa0503f6;
-  *p++ = 0xb9400020;
-  *p++ = 0xd51b4200;
+  *p++ = 0xa9bd7bfd; // stp x29, x30, [sp, #-48]!
+  *p++ = 0xa90153f3; // stp x19, x20, [sp, #16]
+  *p++ = 0xa9025bf5; // stp x21, x22, [sp, #32]
+  *p++ = 0xaa0003f3; // mov x19, x0 (in_rec)
+  *p++ = 0xaa0103f4; // mov x20, x1 (out_rec)
+  *p++ = 0xaa0203f5; // mov x21, x2 (&taken)
+  // Save callee-saved d8..d15 on stack
+  *p++ = 0x6dbc27e8; *p++ = 0x6d012fea; *p++ = 0x6d0237ec; *p++ = 0x6d033fee;
+  // Load v0..v31 from x19 + 0x190
+  *p++ = 0x91064276; // add x22, x19, #0x190
+  for (uint32_t i = 0; i < 16; i++) {
+    *p++ = 0xad400000u | (((i * 2) & 0x7fu) << 15) | (((i * 2 + 1) & 31u) << 10) | (22u << 5) | (i * 2);
+  }
+  *p++ = 0xb9410260; // ldr w0, [x19, #0x100]
+  *p++ = 0xd51b4200; // msr nzcv, x0
   *p++ = 0xa9400660; *p++ = 0xa9410e62; *p++ = 0xa9421664; *p++ = 0xa9431e66;
   *p++ = 0xa9442668; *p++ = 0xa9452e6a; *p++ = 0xa946366c; *p++ = 0xa9473e6e;
   if (mode == 1) {
     *p++ = insn;
     *p++ = 0x52800010;
-    *p++ = 0xb90002d0;
+    *p++ = 0xb90002b0;
     *p++ = 0x14000003;
     *p++ = 0x52800030;
-    *p++ = 0xb90002d0;
+    *p++ = 0xb90002b0;
   } else {
     *p++ = insn;
   }
-  *p++ = 0xd53b4210;
-  *p++ = 0xb90002b0;
+  *p++ = 0xd53b4210; // mrs x16, nzcv
+  *p++ = 0xb9010290; // str w16, [x20, #0x100]
   *p++ = 0xa9000680; *p++ = 0xa9010e82; *p++ = 0xa9021684; *p++ = 0xa9031e86;
   *p++ = 0xa9042688; *p++ = 0xa9052e8a; *p++ = 0xa906368c; *p++ = 0xa9073e8e;
+  *p++ = 0x91064296; // add x22, x20, #0x190
+  for (uint32_t i = 0; i < 16; i++) {
+    *p++ = 0xad000000u | (((i * 2) & 0x7fu) << 15) | (((i * 2 + 1) & 31u) << 10) | (22u << 5) | (i * 2);
+  }
+  // Restore callee-saved d8..d15
+  *p++ = 0x6d433fee; *p++ = 0x6d4237ec; *p++ = 0x6d412fea; *p++ = 0x6cc427e8;
   *p++ = 0xa9425bf5;
   *p++ = 0xa94153f3;
   *p++ = 0xa8c37bfd;
   *p++ = 0xd65f03c0;
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(page, ps);
-  typedef void (*fn_t)(uint64_t*, uint32_t*, uint64_t*, uint32_t*, void*, uint32_t*);
+  typedef void (*fn_t)(Rec*, Rec*, uint32_t*);
   fn_t fn = (fn_t)page;
   while (fread(&g_in, sizeof(Rec), 1, stdin) == 1) {
-    memcpy(g_scratch, g_in.mem, 64);
+    memcpy(g_scratch, g_in.mem, 128);
     memset(&g_out, 0, sizeof(Rec));
     for (int r = 0; r < 16; r++) {
-      if (g_in.x[r] >= 0x402200ULL && g_in.x[r] < 0x402240ULL) {
-        g_in.x[r] = (uint64_t)(uintptr_t)g_scratch + (g_in.x[r] - 0x402200ULL);
+      if (g_in.x[r] >= 0x402800ULL && g_in.x[r] < 0x402880ULL) {
+        g_in.x[r] = (uint64_t)(uintptr_t)g_scratch + (g_in.x[r] - 0x402800ULL);
       }
     }
     uint32_t taken = 0;
-    fn(g_in.x, &g_in.nzcv, g_out.x, &g_out.nzcv, g_scratch, &taken);
+    fn(&g_in, &g_out, &taken);
     for (int r = 0; r < 16; r++) {
       uint64_t base = (uint64_t)(uintptr_t)g_scratch;
-      if (g_out.x[r] >= base && g_out.x[r] <= base + 64) {
-        g_out.x[r] = 0x402200ULL + (g_out.x[r] - base);
+      if (g_out.x[r] >= base && g_out.x[r] <= base + 128) {
+        g_out.x[r] = 0x402800ULL + (g_out.x[r] - base);
       }
     }
     g_out.meta = taken;
-    memcpy(g_out.mem, g_scratch, 64);
+    memcpy(g_out.mem, g_scratch, 128);
     if (fwrite(&g_out, sizeof(Rec), 1, stdout) != 1) return 4;
   }
   return 0;
@@ -539,11 +603,15 @@ int main(void) {
       for (let r = 0; r < 32; r++) {
         regs.push(u64FromLoHi(odv.getUint32(base + r * 8, true), odv.getUint32(base + r * 8 + 4, true)));
       }
-      const nzcv = odv.getUint32(base + 256, true);
-      const taken = odv.getUint32(base + 260, true) !== 0;
-      const mem = new Uint8Array(64);
-      mem.set(out.subarray(base + 264, base + 328));
-      results.push({ regs, flags: unpackNzcv(nzcv), mem, branchTaken: taken, nextPc: taken ? 16 : 4 });
+      const nzcv = odv.getUint32(base + 0x100, true);
+      const taken = odv.getUint32(base + 0x104, true) !== 0;
+      const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+      mem.set(out.subarray(base + 0x110, base + 0x110 + ARM64_SCRATCH_SIZE));
+      const vecs = new Uint32Array(128);
+      for (let w = 0; w < 128; w++) {
+        vecs[w] = odv.getUint32(base + 0x190 + w * 4, true);
+      }
+      results.push({ regs, vecs, flags: unpackNzcv(nzcv), mem, branchTaken: taken, nextPc: taken ? 16 : 4 });
     }
     return results;
   } finally {

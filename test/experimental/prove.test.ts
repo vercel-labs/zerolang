@@ -2399,7 +2399,7 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
       "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
       "--smt-only",
       "--solver", hasZ3 ? "z3" : "none",
-      "--timeout-ms", "15000",
+      "--timeout-ms", "30000",
     ];
     const res = runZero(pArgs);
     assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);

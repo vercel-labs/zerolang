@@ -440,6 +440,22 @@ function evalX64IrExpr(
       return topVal();
     case "vecMovemask":
       return intVal(0, expr.width === 256 ? 0xffffffff : 65535, null, null);
+    case "maskToGpr": {
+      if (expr.bits === 8) return intVal(0, 255, null, null);
+      if (expr.bits === 16) return intVal(0, 65535, null, null);
+      if (expr.bits === 32) return intVal(0, 0xffffffff, null, null);
+      return topVal();
+    }
+    case "popcnt":
+      return intVal(0, expr.width, null, null);
+    case "bzhi": {
+      const iv = evalX64IrExpr(state, tmps, tmpSrc, expr.index, profile, arch);
+      if (isInt(iv) && iv.lo >= 0 && iv.hi <= 31) {
+        const hiMask = iv.hi === 0 ? 0 : iv.hi === 31 ? 0x7fffffff : ((1 << iv.hi) - 1);
+        return intVal(0, hiMask, null, null);
+      }
+      return topVal();
+    }
     case "bitscan": {
       const sv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
       const nz = effectiveNonZeroWidth(sv);
@@ -731,8 +747,22 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "writeVec":
+        case "writeMask":
           break;
         case "storeVec": {
+          if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.bytes);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            }
+          } else {
+            clobberAllSpills(next.frame);
+          }
+          break;
+        }
+        case "storeMask": {
           if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
             if (stmt.addr.index !== null) {
               clobberAllSpills(next.frame);
@@ -993,6 +1023,14 @@ function evalArm64IrExpr(
       if (!expr.signed) {
         if (expr.width === 1) return intVal(0, 255, null, null);
         if (expr.width === 2) return intVal(0, 65535, null, null);
+      }
+      return topVal();
+    }
+    case "vecExtractGpr": {
+      if (insn.opName === "umov" && !expr.signed) {
+        if (expr.size === 0) return intVal(0, 255, null, null);
+        if (expr.size === 1) return intVal(0, 65535, null, null);
+        if (expr.size === 2) return intVal(0, 0xffffffff, null, null);
       }
       return topVal();
     }
@@ -1356,6 +1394,33 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
                 const sv = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
                 setFrameSpillSlot(next.frame, range.hi, sv);
               }
+            }
+          }
+          break;
+        }
+        case "writeVec":
+        case "loadVecMulti":
+          break;
+        case "storeVec": {
+          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.bytes);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            }
+          }
+          break;
+        }
+        case "storeVecMulti": {
+          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.nregs * stmt.bytesPerReg);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
             }
           }
           break;

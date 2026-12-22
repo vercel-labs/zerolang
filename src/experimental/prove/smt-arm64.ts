@@ -1059,6 +1059,92 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
   const nextOff = ins.offset + 4;
   const vBit = bit(word, 26);
 
+  // Advanced SIMD LD1 / ST1 multiple structures (1..4 regs, base or post-index)
+  if (bit(word, 31) === 0 && bits(word, 29, 24) === 0x0c && bit(word, 21) === 0) {
+    const qBit = bit(word, 30);
+    const isPost = bit(word, 23) === 1;
+    const isLoad = bit(word, 22) === 1;
+    const rm = bits(word, 20, 16);
+    if (!isPost && rm !== 0) return unmodeled(ins);
+    const opcode = bits(word, 15, 12);
+    const nregs = opcode === 7 ? 1 : opcode === 10 ? 2 : opcode === 6 ? 3 : opcode === 2 ? 4 : 0;
+    if (nregs === 0) return unmodeled(ins);
+    const rn = bits(word, 9, 5);
+    const rt = bits(word, 4, 0);
+    const baseVal = readGprIdx(st, rn, true, true);
+    if (baseVal === null) return unmodeled(ins, "forbidden register");
+    const bytesPerReg = qBit === 1 ? 16 : 8;
+    const bitW = bytesPerReg * 8;
+    for (let i = 0; i < nregs; i++) {
+      const addr = i === 0 ? baseVal : bindBv(st, 64, "(bvadd " + baseVal + " " + bv64Int(i * bytesPerReg) + ")");
+      const vIdx = (rt + i) & 31;
+      if (isLoad) {
+        const loaded = bindBv(st, bitW, loadMem(st.mem, addr, bytesPerReg));
+        if (!writeVecNarrowIdx(st, vIdx, loaded, bitW)) return unmodeled(ins);
+      } else {
+        const rv = readVecIdx(st, vIdx);
+        if (rv === null) return unmodeled(ins);
+        const sv = bitW === 128 ? rv : "((_ extract 63 0) " + rv + ")";
+        st.mem = storeMem(st, st.mem, addr, sv, bytesPerReg);
+      }
+    }
+    if (isPost) {
+      let delta: string;
+      if (rm === 31) {
+        delta = bv64Int(nregs * bytesPerReg);
+      } else {
+        const rmVal = readGprIdx(st, rm, true, false);
+        if (rmVal === null) return unmodeled(ins, "forbidden register");
+        delta = rmVal;
+      }
+      const nextBase = bindBv(st, 64, "(bvadd " + baseVal + " " + delta + ")");
+      if (!writeGprIdx(st, rn, nextBase, true, true)) return unmodeled(ins, "forbidden register");
+    }
+    st.loc = { kind: "at", offset: nextOff };
+    return { ok: true, next: [st] };
+  }
+
+  // Advanced SIMD LD1R (single structure replicate, base or post-index)
+  if (
+    bit(word, 31) === 0 &&
+    bits(word, 29, 24) === 0x0d &&
+    bit(word, 22) === 1 &&
+    bit(word, 21) === 0 &&
+    bits(word, 15, 12) === 0x0c
+  ) {
+    const qBit = bit(word, 30);
+    const isPost = bit(word, 23) === 1;
+    const rm = bits(word, 20, 16);
+    if (!isPost && rm !== 0) return unmodeled(ins);
+    const size = bits(word, 11, 10);
+    const rn = bits(word, 9, 5);
+    const rt = bits(word, 4, 0);
+    const baseVal = readGprIdx(st, rn, true, true);
+    if (baseVal === null) return unmodeled(ins, "forbidden register");
+    const elemBytes = 1 << size;
+    const elemBits = elemBytes * 8;
+    const totalBits = qBit === 1 ? 128 : 64;
+    const numLanes = totalBits / elemBits;
+    const lane = bindBv(st, elemBits, loadMem(st.mem, baseVal, elemBytes));
+    const lanes: string[] = [];
+    for (let i = 0; i < numLanes; i++) lanes.push(lane);
+    if (!writeVecIdx(st, rt, concatLanes(lanes, totalBits))) return unmodeled(ins);
+    if (isPost) {
+      let delta: string;
+      if (rm === 31) {
+        delta = bv64Int(elemBytes);
+      } else {
+        const rmVal = readGprIdx(st, rm, true, false);
+        if (rmVal === null) return unmodeled(ins, "forbidden register");
+        delta = rmVal;
+      }
+      const nextBase = bindBv(st, 64, "(bvadd " + baseVal + " " + delta + ")");
+      if (!writeGprIdx(st, rn, nextBase, true, true)) return unmodeled(ins, "forbidden register");
+    }
+    st.loc = { kind: "at", offset: nextOff };
+    return { ok: true, next: [st] };
+  }
+
   // PC-relative literal load
   if (bits(word, 29, 27) === 3 && bits(word, 25, 24) === 0) {
     const opc = bits(word, 31, 30);
@@ -1533,11 +1619,15 @@ function extractLane(vec128: string, laneIdx: number, laneBits: number): string 
   return "((_ extract " + String(hi) + " " + String(lo) + ") " + vec128 + ")";
 }
 
-function concatLanes(lanes: readonly string[], totalBits: number): string {
+function concatLanesRaw(lanes: readonly string[]): string {
   // SMT concat is MSB-first: lane[N-1] .. lane[0]
   const rev: string[] = [];
   for (let i = lanes.length - 1; i >= 0; i--) rev.push(lanes[i] as string);
-  const body = rev.length === 1 ? (rev[0] as string) : "(concat " + rev.join(" ") + ")";
+  return rev.length === 1 ? (rev[0] as string) : "(concat " + rev.join(" ") + ")";
+}
+
+function concatLanes(lanes: readonly string[], totalBits: number): string {
+  const body = concatLanesRaw(lanes);
   if (totalBits === 128) return body;
   return "(concat " + bvZero(128 - totalBits) + " " + body + ")";
 }
@@ -1715,6 +1805,20 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
     return unmodeled(ins);
   }
 
+  // Scalar ADDP Dd, Vn.2D: 0101 1110 1111 0001 1011 10 Rn Rd
+  if (((word & 0xfffffc00) >>> 0) === 0x5ef1b800) {
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const vn = readVecIdx(st, rn);
+    if (vn === null) return unmodeled(ins);
+    const lo = "((_ extract 63 0) " + vn + ")";
+    const hi = "((_ extract 127 64) " + vn + ")";
+    const sum = bindBv(st, 64, "(bvadd " + lo + " " + hi + ")");
+    if (!writeVecNarrowIdx(st, rd, sum, 64)) return unmodeled(ins);
+    st.loc = { kind: "at", offset: nextOff };
+    return { ok: true, next: [st] };
+  }
+
   // Advanced SIMD vector encodings: bit 31 = 0, bits[28:24] = 01110
   if (bit(word, 31) === 0 && bits(word, 28, 24) === 0x0e) {
     const qBit = bit(word, 30);
@@ -1769,6 +1873,15 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         const op = uBit === 0 ? "bvadd" : "bvsub";
         for (let i = 0; i < numLanes; i++) {
           outLanes.push("(" + op + " " + extractLane(vn, i, laneBits) + " " + extractLane(vm, i, laneBits) + ")");
+        }
+      } else if (opcode === 23 && uBit === 0 && size3Ok) {
+        // ADDP vector pairwise add
+        const half = numLanes >>> 1;
+        for (let i = 0; i < half; i++) {
+          outLanes.push("(bvadd " + extractLane(vn, i * 2, laneBits) + " " + extractLane(vn, i * 2 + 1, laneBits) + ")");
+        }
+        for (let i = 0; i < half; i++) {
+          outLanes.push("(bvadd " + extractLane(vm, i * 2, laneBits) + " " + extractLane(vm, i * 2 + 1, laneBits) + ")");
         }
       } else if ((opcode === 1 || opcode === 5) && size3Ok) {
         const isSub = opcode === 5;
@@ -1999,6 +2112,27 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
           st.loc = { kind: "at", offset: nextOff };
           return { ok: true, next: [st] };
         }
+      } else if (uBit === 0 && opcode === 18 && size <= 2) {
+        // XTN / XTN2
+        const dstBits = 8 << size;
+        const srcBits = dstBits * 2;
+        const nLanes = 64 / dstBits;
+        const narrowLanes: string[] = [];
+        for (let i = 0; i < nLanes; i++) {
+          const sl = extractLane(vn, i, srcBits);
+          narrowLanes.push("((_ extract " + String(dstBits - 1) + " 0) " + sl + ")");
+        }
+        const half64 = concatLanesRaw(narrowLanes);
+        if (qBit === 0) {
+          if (!writeVecNarrowIdx(st, rd, half64, 64)) return unmodeled(ins);
+        } else {
+          const vd = readVecIdx(st, rd);
+          if (vd === null) return unmodeled(ins);
+          const merged = "(concat " + half64 + " ((_ extract 63 0) " + vd + "))";
+          if (!writeVecIdx(st, rd, merged)) return unmodeled(ins);
+        }
+        st.loc = { kind: "at", offset: nextOff };
+        return { ok: true, next: [st] };
       } else if (opcode === 11 && !(size === 3 && qBit === 0)) {
         // ABS (uBit=0) / NEG (uBit=1)
         for (let i = 0; i < numLanes; i++) {
@@ -2098,18 +2232,43 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
       return { ok: true, next: [st] };
     }
 
-    // Shift by immediate: SHL / SSHR / USHR
+    // Shift by immediate: SHRN / SHRN2 / SHL / SLI / SRI / SSRA / USRA / SSHR / USHR
     const immb = bits(word, 18, 16);
     const opcode = bits(word, 15, 11);
     const rn = bits(word, 9, 5);
     const vn = readVecIdx(st, rn);
     if (vn === null) return unmodeled(ins);
+    const immhb = (immh << 3) | immb;
+
+    if (opcode === 16 && uBit === 0 && (immh & 8) === 0) {
+      // SHRN / SHRN2
+      const dstBits = (immh & 4) !== 0 ? 32 : (immh & 2) !== 0 ? 16 : 8;
+      const srcBits = dstBits * 2;
+      const sh = srcBits - immhb;
+      const nLanes = 64 / dstBits;
+      const narrowLanes: string[] = [];
+      for (let i = 0; i < nLanes; i++) {
+        const sl = extractLane(vn, i, srcBits);
+        narrowLanes.push("((_ extract " + String(sh + dstBits - 1) + " " + String(sh) + ") " + sl + ")");
+      }
+      const half64 = concatLanesRaw(narrowLanes);
+      if (qBit === 0) {
+        if (!writeVecNarrowIdx(st, rd, half64, 64)) return unmodeled(ins);
+      } else {
+        const vd = readVecIdx(st, rd);
+        if (vd === null) return unmodeled(ins);
+        const merged = "(concat " + half64 + " ((_ extract 63 0) " + vd + "))";
+        if (!writeVecIdx(st, rd, merged)) return unmodeled(ins);
+      }
+      st.loc = { kind: "at", offset: nextOff };
+      return { ok: true, next: [st] };
+    }
+
     if ((immh & 8) !== 0 && qBit === 0) return unmodeled(ins);
     let laneBits = 8;
     if ((immh & 8) !== 0) laneBits = 64;
     else if ((immh & 4) !== 0) laneBits = 32;
     else if ((immh & 2) !== 0) laneBits = 16;
-    const immhb = (immh << 3) | immb;
     const numLanes = totalBits / laneBits;
     const outLanes: string[] = [];
 
@@ -2118,6 +2277,45 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
       for (let i = 0; i < numLanes; i++) {
         const la = extractLane(vn, i, laneBits);
         outLanes.push(sh === 0 ? la : "(bvshl " + la + " " + bvLit(sh, laneBits) + ")");
+      }
+    } else if (opcode === 10 && uBit === 1) {
+      // SLI: shift left and insert
+      const vd = readVecIdx(st, rd);
+      if (vd === null) return unmodeled(ins);
+      const sh = immhb - laneBits;
+      for (let i = 0; i < numLanes; i++) {
+        const la = extractLane(vn, i, laneBits);
+        const ld = extractLane(vd, i, laneBits);
+        if (sh === 0) outLanes.push(la);
+        else outLanes.push("(concat ((_ extract " + String(laneBits - 1 - sh) + " 0) " + la + ") ((_ extract " + String(sh - 1) + " 0) " + ld + "))");
+      }
+    } else if (opcode === 8 && uBit === 1) {
+      // SRI: shift right and insert
+      const vd = readVecIdx(st, rd);
+      if (vd === null) return unmodeled(ins);
+      const sh = 2 * laneBits - immhb;
+      for (let i = 0; i < numLanes; i++) {
+        const la = extractLane(vn, i, laneBits);
+        const ld = extractLane(vd, i, laneBits);
+        if (sh >= laneBits) outLanes.push(ld);
+        else outLanes.push("(concat ((_ extract " + String(laneBits - 1) + " " + String(laneBits - sh) + ") " + ld + ") ((_ extract " + String(laneBits - 1) + " " + String(sh) + ") " + la + "))");
+      }
+    } else if (opcode === 2) {
+      // SSRA (uBit=0) / USRA (uBit=1)
+      const vd = readVecIdx(st, rd);
+      if (vd === null) return unmodeled(ins);
+      const sh = 2 * laneBits - immhb;
+      const op = uBit === 0 ? "bvashr" : "bvlshr";
+      for (let i = 0; i < numLanes; i++) {
+        const la = extractLane(vn, i, laneBits);
+        const ld = extractLane(vd, i, laneBits);
+        let shifted: string;
+        if (sh >= laneBits) {
+          shifted = uBit === 0 ? "(bvashr " + la + " " + bvLit(laneBits - 1, laneBits) + ")" : bvZero(laneBits);
+        } else {
+          shifted = "(" + op + " " + la + " " + bvLit(sh, laneBits) + ")";
+        }
+        outLanes.push("(bvadd " + ld + " " + shifted + ")");
       }
     } else if (opcode === 0) {
       const sh = 2 * laneBits - immhb;
@@ -3495,7 +3693,7 @@ export function emitArm64DiffCheckSmt2(
   checkRegs: readonly number[],
   checkVecs: readonly number[] = [],
   checkMemAddrs: readonly number[] = [],
-): { ok: true; smt2: string } | { ok: false; code: string; message: string } {
+): { ok: true; smt2: string; feasibleSmt2: string; mismatchSmt2: string } | { ok: false; code: string; message: string } {
   const decoded = decodeArm64Leaf(bytes);
   if (!decoded.ok) return { ok: false, code: "prove-decode-failed", message: decoded.message };
   const insnMap = new Map<number, DecodedInsn>();
@@ -3538,9 +3736,12 @@ export function emitArm64DiffCheckSmt2(
     }
   }
 
-  // Merge all symbolic exit paths: for every feasible exit path, post-state MUST equal emulator post-state
+  // Merge all symbolic exit paths:
+  //   Phase 1 (`feasibleSmt2`, MUST be `sat`): at least one exit path is feasible under `preState`.
+  //   Phase 2 (`mismatchSmt2`, MUST be `unsat`): for every feasible exit path, post-state matches `post`.
   const emittedDecls = new Set<string>();
   const pathImplications: string[] = [];
+  const pathFeasibles: string[] = [];
   for (let i = 0; i < run.exits.length; i++) {
     const ex = run.exits[i] as Arm64SymState;
     if (ex.loc.kind !== "returned") {
@@ -3592,14 +3793,17 @@ export function emitArm64DiffCheckSmt2(
     const postAll = eqs.length === 1 ? (eqs[0] as string) : "(and " + eqs.join(" ") + ")";
     if (hyp.length === 0) {
       pathImplications.push(postAll);
+      pathFeasibles.push("true");
     } else {
       const hConj = hyp.length === 1 ? (hyp[0] as string) : "(and " + hyp.join(" ") + ")";
       pathImplications.push("(=> " + hConj + " " + postAll + ")");
+      pathFeasibles.push(hConj);
     }
   }
+  const anyFeasible = pathFeasibles.length === 1 ? (pathFeasibles[0] as string) : "(or " + pathFeasibles.join(" ") + ")";
   const allMatch = pathImplications.length === 1 ? (pathImplications[0] as string) : "(and " + pathImplications.join(" ") + ")";
-  lines.push("(assert (not " + allMatch + "))");
-  lines.push("(check-sat)");
-  return { ok: true, smt2: lines.join("\n") + "\n" };
+  const feasibleSmt2 = [...lines, "(assert " + anyFeasible + ")", "(check-sat)"].join("\n") + "\n";
+  const mismatchSmt2 = [...lines, "(assert (not " + allMatch + "))", "(check-sat)"].join("\n") + "\n";
+  return { ok: true, smt2: mismatchSmt2, feasibleSmt2, mismatchSmt2 };
 }
 

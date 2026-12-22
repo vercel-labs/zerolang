@@ -2,9 +2,11 @@
  * Barrel exports for x86-64 side-channel verification under `--experimental=prove`.
  */
 export {
+  X64_DOITM_LIST_REVISION,
   X64_LATENCY_TABLE,
   assumedCpuFeatureForModel,
   conditionFlagsMask,
+  doitmListRevisionForModel,
   insnCountForm,
   isPartialLane0VectorWrite,
   latencyTableSha256,

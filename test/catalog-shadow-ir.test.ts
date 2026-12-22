@@ -42,7 +42,7 @@ const BASELINE = JSON.parse(
   readFileSync(join(ROOT, "test/fixtures/verifier-baseline.json"), "utf8"),
 ) as BaselineDoc;
 
-test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 0 false acceptances, 10 documented gaps pinned", () => {
+test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 0 false acceptances, 10 documented gaps pinned", () => {
   const unexpected: CatalogShadowDiff[] = [];
   const knownGapsSeen: string[] = [];
   let bothAccepted = 0;
@@ -86,13 +86,13 @@ test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 
   assert.equal(falseAcceptances, 0, "IR catalog verifier must never accept a bundle refused by legacy catalog verifier");
   assert.equal(unexpected.length, 0, `Unexpected catalog shadow diffs:\n${formatCatalogShadowDiffs(unexpected)}`);
 
-  // Exact accounting of all 94 catalog bundles:
-  //   30 audited_syscall_primitive + 50 self_verified accepted = 80 matched acceptances
+  // Exact accounting of all 95 catalog bundles:
+  //   30 audited_syscall_primitive + 51 self_verified accepted = 81 matched acceptances
   //   4 self_verified pinned refusals = 4 matched refusals
   //   10 self_verified documented catalog-only extensions = 10 pinned known gaps
   assert.equal(auditedSyscallMatched, 30);
-  assert.equal(selfVerifiedMatched, 50);
-  assert.equal(bothAccepted, 80);
+  assert.equal(selfVerifiedMatched, 51);
+  assert.equal(bothAccepted, 81);
   assert.equal(bothRefused, 4);
   assert.deepEqual(
     knownGapsSeen.sort(),

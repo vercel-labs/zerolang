@@ -98,11 +98,8 @@ export function profileAllowsKmask(profileId: string | null): boolean {
   return profileId === "zerolang-avx512-v1";
 }
 
-/** Scope of a profile: `zerolang-avx512-v1` is verify-only for leaf, catalog, and side-channel. */
-export function profileScope(profileId: string): ProfileScope {
-  if (profileId === "zerolang-avx512-v1") {
-    return "verify-only";
-  }
+/** Scope of a profile: all shipped ISA profiles (including `zerolang-avx512-v1`) support full verification, projects, ELF, and proving. */
+export function profileScope(_profileId: string): ProfileScope {
   return "full";
 }
 
@@ -501,7 +498,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["popcnt"], ["reg", "mem"], {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v2",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
   addForms(m, "base", ["tzcnt", "lzcnt"], ["reg", "mem"], {
@@ -556,13 +553,19 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     proveExact: false,
     ctEligible: true,
   };
-  addForms(m, "vex", ["vpmaddubsw", "bzhi", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
+  addForms(m, "vex", ["bzhi"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpmaddubsw", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
 
-  // AVX-512 verify-only forms: VEX-encoded kmask AND EVEX forms both require x86-64-v4
-  const avx512VerifyOnly: FormPolicyEntry = {
+  // AVX-512 exact forms: VEX-encoded kmask AND EVEX integer forms require x86-64-v4
+  const avx512Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx512-v1",
     requiredCpuLevel: "x86-64-v4",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   };
   addForms(m, "vex", [
@@ -576,18 +579,18 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     "knotb", "knotw", "knotd", "knotq",
     "kshiftlb", "kshiftlw", "kshiftld", "kshiftlq",
     "kshiftrb", "kshiftrw", "kshiftrd", "kshiftrq",
-  ], ["reg", "mem"], avx512VerifyOnly);
+  ], ["reg", "mem"], avx512Exact);
   addForms(m, "evex", [
     "vpandd", "vpandnd", "vpord", "vpxord",
     "vpandq", "vpandnq", "vporq", "vpxorq",
-    "vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
-    "vpsrlw", "vpsrld", "vpslld", "vpsllvd",
+    "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
+    "vpsrlw", "vpsrld", "vpslld", "vpsrldq", "vpsllvd",
     "vpshufb", "vpmovzxwd",
     "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4",
     "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64",
-    "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+    "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vpcmpub", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
     "vpmovb2m",
-  ], ["reg", "mem"], avx512VerifyOnly);
+  ], ["reg", "mem"], avx512Exact);
 
   // Explicitly decoded but refused in every profile (verifyProfileMin: null)
   const alwaysRefusedV1: FormPolicyEntry = {
@@ -680,19 +683,28 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["ret", "nop"], ["none"], leafArm64Exact);
   addForms(m, "base", ["bti", "paciasp", "autiasp", "pacibsp", "autibsp", "xpaclri", "retaa", "retab"], ["none"], leafArm64Pac);
 
+  const neonArm64Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: true,
+  };
   // NEON and FP forms admitted under zerolang-neon-arm64-v1
   addForms(m, "base", ["ldr", "ldrsw"], ["lit"], neonArm64);
   addForms(m, "neon", [
-    "ldr", "str", "ldur", "stur", "ldp", "stp",
-    "mov", "fmov", "movi", "mvni", "umov", "smov",
-    "add", "sub", "mul", "mla", "mls", "neg", "abs", "cnt",
+    "ldr", "str", "ldur", "stur", "ldp", "stp", "ld1", "st1", "ld1r",
+    "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
+    "add", "sub", "addp", "mul", "mla", "mls", "neg", "abs", "cnt",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
     "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",
     "and", "bic", "orr", "orn", "eor", "mvn", "bsl", "bit", "bif",
     "cmeq", "cmgt", "cmge", "cmhi", "cmhs", "cmlt", "cmle", "cmtst",
     "dup", "ext", "tbl", "tbx", "zip1", "zip2", "uzp1", "uzp2", "trn1", "trn2", "rev16", "rev32", "rev64",
-    "shl", "sshr", "ushr",
+    "shrn", "shrn2", "xtn", "xtn2",
+    "shl", "sshr", "ushr", "sli", "sri", "usra", "ssra",
+  ], ["reg", "mem", "lit"], neonArm64Exact);
+  addForms(m, "neon", [
     "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
     "fmadd", "fmsub", "fnmadd", "fnmsub", "fmla", "fmls",
     "fabs", "fneg", "fsqrt", "fmax", "fmin", "fmaxnm", "fminnm", "fabd",
@@ -708,7 +720,6 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   // Decoded but currently refused in both AArch64 profiles (same as main today)
   addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs", "adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg", "mem"], refusedArm64);
-  addForms(m, "neon", ["addp", "shrn", "shrn2"], ["reg"], refusedArm64);
 
   return m;
 }

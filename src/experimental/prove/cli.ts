@@ -1170,6 +1170,25 @@ function prepareProve(args: readonly string[]): PreparedProve {
         erased_memory_spans: sideChannelOk.erasedMemorySpans,
       };
     }
+    const doitmRev = sideChannelOk.doitmListRevision ?? null;
+    if (doitmRev !== null) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        doitm_list_revision: doitmRev,
+        cpu_timing_mode_attested: false,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
     return {
       checked: true,
       ok: erasureStatus === "proved",

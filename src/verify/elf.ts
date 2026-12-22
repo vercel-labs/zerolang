@@ -258,6 +258,53 @@ export const PIE_AVX2_CET_ENVELOPE_SHA256: string =
   "sha256:acff70f6e9a21e73d56c8619d2ccc04c3a3553791b1ef8abc7aef4a92c51104f";
 
 /**
+ * Pinned static PIE startup envelope with an x86-64-v4 CPUID/OSXSAVE/XGETBV feature gate
+ * (`elf64-pie-avx512`, 235 bytes at `0x1000`). Exits with status 126 when any x86-64-v4
+ * feature (AVX512F/DQ/CD/BW/VL, AVX2, BMI1, BMI2, LZCNT, OSXSAVE+opmask+YMM+ZMM) is missing,
+ * otherwise runs the standard PIE read/call-`leaf_main`/decimal-write/exit sequence.
+ */
+export const PIE_AVX512_ENVELOPE_HEX: string =
+  "31c00fa283f8077243" +
+  "b8010000000fa281e10112d81881f90112d818752e" +
+  "31c90f01d024e63ce67523" +
+  "b80700000031c90fa281e3280103d081fb280103d0750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05" +
+  "31c031ff488d359d0f0000ba001000000f054889c64885c0790231f6" +
+  "488d3d850f0000e880000000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d65270000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+
+export const PIE_AVX512_ENVELOPE_SHA256: string =
+  "sha256:9af830d2d0b167ce4093330bd202f42fa480aa8f4c9aded0d940fabfe6ad1b9e";
+
+/**
+ * CET-hardened x86-64-v4 CPUID/OSXSAVE/XGETBV static PIE startup envelope
+ * (`elf64-pie-avx512-cet`, 239 bytes at `0x2000`, leading `endbr64`).
+ */
+export const PIE_AVX512_CET_ENVELOPE_HEX: string =
+  "f30f1efa" +
+  "31c00fa283f8077243" +
+  "b8010000000fa281e10112d81881f90112d818752e" +
+  "31c90f01d024e63ce67523" +
+  "b80700000031c90fa281e3280103d081fb280103d0750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05" +
+  "31c031ff488d35991f0000ba001000000f054889c64885c0790231f6" +
+  "488d3d811f0000e87c000000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d61370000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+
+export const PIE_AVX512_CET_ENVELOPE_SHA256: string =
+  "sha256:fce1c1d372d48c978ba9ebbebbd70424dae3b004215ccdae378aeb764ffd7bfe";
+
+/**
  * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
  * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
  * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
@@ -279,6 +326,7 @@ const GNU_PROPERTY_X86_FEATURE_1_SHSTK: number = 0x2;
 const GNU_PROPERTY_X86_ISA_1_NEEDED: number = 0xc0008002;
 const GNU_PROPERTY_X86_ISA_1_V2: number = 0x2;
 const GNU_PROPERTY_X86_ISA_1_V3: number = 0x4;
+const GNU_PROPERTY_X86_ISA_1_V4: number = 0x8;
 const ARM64_GUARD_GAP_BYTES: number = 0x10000;
 
 const ELF_HEADER_BYTES: number = 64;
@@ -484,6 +532,8 @@ export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
 ];
 export const PIE_AVX2_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_ENVELOPE_HEX);
 export const PIE_AVX2_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_CET_ENVELOPE_HEX);
+export const PIE_AVX512_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_ENVELOPE_HEX);
+export const PIE_AVX512_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_CET_ENVELOPE_HEX);
 export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
@@ -493,6 +543,8 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
     value === PIE_CET_ENVELOPE_SHA256 ||
     value === PIE_AVX2_ENVELOPE_SHA256 ||
     value === PIE_AVX2_CET_ENVELOPE_SHA256 ||
+    value === PIE_AVX512_ENVELOPE_SHA256 ||
+    value === PIE_AVX512_CET_ENVELOPE_SHA256 ||
     value === ARM64_PIE_ENVELOPE_SHA256
   );
 }
@@ -582,6 +634,7 @@ type EnvelopePin = {
   bytes: readonly number[];
   sha256: string;
   hasCpuGate?: boolean;
+  cpuGateLevel?: "x86-64-v3" | "x86-64-v4";
 };
 
 function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): boolean {
@@ -592,6 +645,11 @@ function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): bo
     image[offset + 2] === 0x0f &&
     image[offset + 3] === 0xa2
   );
+}
+
+function hasAvx512GatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (!hasCpuidGatePrefix(image, offset) || image === null || offset + 0x25 > image.length) return false;
+  return image[offset + 0x23] === 0x24 && image[offset + 0x24] === 0xe6;
 }
 
 function envelopePinFor(
@@ -607,6 +665,16 @@ function envelopePinFor(
     }
     if (elfType === ET_DYN) {
       if (entry === PIE_CET_ENVELOPE_VA) {
+        if (hasAvx512GatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: PIE_CET_ENVELOPE_VA,
+            scratchOffset: 0x2000,
+            bytes: PIE_AVX512_CET_ENVELOPE_BYTES,
+            sha256: PIE_AVX512_CET_ENVELOPE_SHA256,
+            hasCpuGate: true,
+            cpuGateLevel: "x86-64-v4",
+          };
+        }
         if (hasCpuidGatePrefix(image, envelopeFileOffset + 4)) {
           return {
             vaddr: PIE_CET_ENVELOPE_VA,
@@ -614,6 +682,7 @@ function envelopePinFor(
             bytes: PIE_AVX2_CET_ENVELOPE_BYTES,
             sha256: PIE_AVX2_CET_ENVELOPE_SHA256,
             hasCpuGate: true,
+            cpuGateLevel: "x86-64-v3",
           };
         }
         return {
@@ -623,6 +692,16 @@ function envelopePinFor(
           sha256: PIE_CET_ENVELOPE_SHA256,
         };
       }
+      if (hasAvx512GatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: PIE_AVX512_ENVELOPE_BYTES,
+          sha256: PIE_AVX512_ENVELOPE_SHA256,
+          hasCpuGate: true,
+          cpuGateLevel: "x86-64-v4",
+        };
+      }
       if (hasCpuidGatePrefix(image, envelopeFileOffset)) {
         return {
           vaddr: PIE_ENVELOPE_VA,
@@ -630,6 +709,7 @@ function envelopePinFor(
           bytes: PIE_AVX2_ENVELOPE_BYTES,
           sha256: PIE_AVX2_ENVELOPE_SHA256,
           hasCpuGate: true,
+          cpuGateLevel: "x86-64-v3",
         };
       }
       return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
@@ -665,6 +745,8 @@ function envelopePinsConsistent(): boolean {
     digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256 &&
     digest(PIE_AVX2_ENVELOPE_BYTES) === PIE_AVX2_ENVELOPE_SHA256 &&
     digest(PIE_AVX2_CET_ENVELOPE_BYTES) === PIE_AVX2_CET_ENVELOPE_SHA256 &&
+    digest(PIE_AVX512_ENVELOPE_BYTES) === PIE_AVX512_ENVELOPE_SHA256 &&
+    digest(PIE_AVX512_CET_ENVELOPE_BYTES) === PIE_AVX512_CET_ENVELOPE_SHA256 &&
     digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
   );
 }
@@ -1548,6 +1630,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   let envelopeSeg: LoadSegment | null = null;
   let envelopeLen = 0;
   let pinnedHasCpuGate = false;
+  let pinnedCpuGateLevel: "x86-64-v3" | "x86-64-v4" | null = null;
   if (layout === "envelope") {
     const basePin = envelopePinFor(arch, type, entry);
     if (basePin === null) {
@@ -1575,6 +1658,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     const pin = envelopePinFor(arch, type, entry, image, envelopeSeg.fileOffset) ?? basePin;
     pinnedHasCpuGate = pin.hasCpuGate === true;
+    pinnedCpuGateLevel = pin.cpuGateLevel ?? null;
     base.elf.envelope = {
       vaddr: pin.vaddr,
       file_offset: envelopeSeg.fileOffset,
@@ -2473,10 +2557,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         if (
           opLower === "vpmaskmovd" ||
           opLower === "vpmaskmovq" ||
-          opLower.startsWith("vpgather") ||
-          insn.opClass.startsWith("evex_") ||
-          insn.opClass === "kmask" ||
-          (formPolicy !== null && formPolicy.requiredCpuLevel === "x86-64-v4")
+          opLower.startsWith("vpgather")
         ) {
           return refuse(
             "elf-isa-profile-violation",
@@ -2488,6 +2569,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         }
         if (formPolicy !== null) {
           elfMaxCpuLevel = maxCpuLevel(elfMaxCpuLevel, formPolicy.requiredCpuLevel);
+        } else if (insn.opClass.startsWith("evex_") || insn.opClass === "kmask") {
+          elfMaxCpuLevel = maxCpuLevel(elfMaxCpuLevel, "x86-64-v4");
         } else if (insn.opClass.startsWith("avx_") || insn.opClass === "bmi") {
           elfMaxCpuLevel = maxCpuLevel(elfMaxCpuLevel, "x86-64-v3");
         }
@@ -2518,8 +2601,16 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
   }
-  if (arch.id === X86_64_ARCH.id && (elfMaxCpuLevel === "x86-64-v2" || elfMaxCpuLevel === "x86-64-v3")) {
-    const neededBit = elfMaxCpuLevel === "x86-64-v3" ? GNU_PROPERTY_X86_ISA_1_V3 : GNU_PROPERTY_X86_ISA_1_V2;
+  if (
+    arch.id === X86_64_ARCH.id &&
+    (elfMaxCpuLevel === "x86-64-v2" || elfMaxCpuLevel === "x86-64-v3" || elfMaxCpuLevel === "x86-64-v4")
+  ) {
+    const neededBit =
+      elfMaxCpuLevel === "x86-64-v4"
+        ? GNU_PROPERTY_X86_ISA_1_V4
+        : elfMaxCpuLevel === "x86-64-v3"
+          ? GNU_PROPERTY_X86_ISA_1_V3
+          : GNU_PROPERTY_X86_ISA_1_V2;
     if ((isa1Needed & neededBit) === 0) {
       return refuse(
         "elf-isa-note-missing",
@@ -2529,10 +2620,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "ISA note",
       );
     }
-    if (options.hasCpuGate !== true && !pinnedHasCpuGate) {
+    const gateSuffices =
+      options.hasCpuGate === true ||
+      (elfMaxCpuLevel === "x86-64-v4" ? pinnedCpuGateLevel === "x86-64-v4" : pinnedHasCpuGate);
+    if (!gateSuffices) {
       return refuse(
         "elf-missing-cpu-gate",
-        "ELF uses " + elfMaxCpuLevel + " instructions without a pinned CPUID-checking startup envelope",
+        "ELF uses " + elfMaxCpuLevel + " instructions without a matching pinned CPUID/XGETBV startup envelope",
         null,
         "CPU feature gate",
       );

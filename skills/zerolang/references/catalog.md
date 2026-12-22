@@ -17,6 +17,11 @@ zero catalog place --project app --bundle catalog/core/find_byte@0.0.0 --range f
   from `code.hex`, pads slack, and pins the bundle digest in `project.json` and the receipt.
 - Never edit bytes inside a placed range.
 - `zero verify` re-verifies every placed bundle and checks caller preconditions against `contract.json`.
+- `catalog verify` checks the alignment every access requires at the addresses the bundle places at
+  (`unaligned-memory-access`), and `verify-elf` applies the project's ISA profile and the
+  `allowed_syscalls` policy to the image. An ELF project may declare `allowed_syscalls` (up to 128
+  canonical Linux names) in `project.json`, and a raw-range project can take another profile with
+  `zero project-abi`.
 
 ## Calling a placed x86-64 bundle
 

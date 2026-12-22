@@ -221,6 +221,11 @@ verifier would refuse, for lab work.
 A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
 `rsp` while the guest was stopped.
 
+`run-leaf`, `trace-leaf`, `run-elf`, and `fuzz` pass the CPU level the verified code needs to the
+helper before a guest starts. A host below that level refuses the run with `cpu-feature-missing` on
+`stderr` and exit 2, and the detail names the missing features. `zero host-features` reports the
+level the host holds and the profiles it can run.
+
 ## `zero profile`
 
 Maps the instruction pointers a profiler recorded back to the lines of a hex file. It reads the

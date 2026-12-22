@@ -209,7 +209,7 @@ function assertConcreteInAbstract(
   }
 }
 
-test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bundles (baseline + contracts + havoc)", () => {
+test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bundles (baseline + contracts + havoc)", () => {
   const diffs: ShadowDiff[] = [];
   let havocBundles = 0;
   let totalExact = 0;
@@ -260,7 +260,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bu
     totalHavoc += sOwn.irResult.havocCount;
     if (sOwn.irResult.havocCount > 0) havocBundles += 1;
 
-    // 3. Catalog verifier baseline integrity (90 accepted + 4 pinned audited exceptions)
+    // 3. Catalog verifier baseline integrity (91 accepted + 4 pinned audited exceptions)
     const cv = verifyCatalogBundle(dir);
     assert.equal(cv.ok, b.commands.catalog_verify.ok, `${b.path}: catalog_verify ok drifted`);
     assert.equal(cv.code, b.commands.catalog_verify.code, `${b.path}: catalog_verify code drifted`);
@@ -269,7 +269,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bu
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
-  assert.equal(catalogAccepted, 90);
+  assert.equal(catalogAccepted, 91);
   assert.equal(catalogPinnedRefusals, 4);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);

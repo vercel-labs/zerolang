@@ -651,3 +651,288 @@ export function runFaultCheckOnRealCpu(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+export type Avx512CpuInputCase = {
+  /** 16 GPRs in canonical `gprIndex` order: rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8..r15. */
+  regs: U64Word[];
+  /** Optional 32 × 512-bit vector registers (`512` u32 LE words); defaults to all zeros. */
+  zmm?: Uint32Array;
+  /** Optional 8 × 64-bit opmask registers (`k0`..`k7`); defaults to all zeros. */
+  k?: U64Word[];
+  flags: X64Flags;
+  /** Initial up to 128 bytes of guest scratch memory mapped at `scratchBase`. */
+  mem: Uint8Array;
+};
+
+export type Avx512CpuOutputCase = {
+  regs: U64Word[];
+  /** Post-instruction 32 × 512-bit vector registers (`512` u32 LE words). */
+  zmm: Uint32Array;
+  /** Post-instruction 8 × 64-bit opmask registers (`k0`..`k7`). */
+  k: U64Word[];
+  flags: X64Flags;
+  rawRflags: number;
+  mem: Uint8Array;
+};
+
+const AVX512_RECORD_BYTES = 0x980; // 2432 bytes: 128B regs + 8B rflags + 128B mem + 24B pad + 64B k0..k7 @ +0x120 + 32B pad + 2048B zmm0..zmm31 @ +0x180
+
+function le32Hex(v: number): string {
+  return [
+    (v & 0xff).toString(16).padStart(2, "0"),
+    ((v >>> 8) & 0xff).toString(16).padStart(2, "0"),
+    ((v >>> 16) & 0xff).toString(16).padStart(2, "0"),
+    ((v >>> 24) & 0xff).toString(16).padStart(2, "0"),
+  ].join(" ");
+}
+
+function buildAvx512LoadSaveHex(isStore: boolean): string {
+  const parts: string[] = [];
+  // Load/store k0..k7 at [r12 + 0x120 + i*8] via `kmovq kN, [r12+disp32]` / `kmovq [r12+disp32], kN`
+  // VEX.L0.0F.W1 90/91: c4 c1 f8 <op> <modrm> 24 <disp32> (R=1, X=1, B=0 -> r12; vvvv=1111; W=1)
+  const kOp = isStore ? "91" : "90";
+  for (let i = 0; i < 8; i++) {
+    const modrm = (0x84 | (i << 3)).toString(16).padStart(2, "0");
+    parts.push(`c4 c1 f8 ${kOp} ${modrm} 24 ${le32Hex(0x120 + i * 8)}`);
+  }
+  // Load/store zmm0..zmm31 at [r12 + 0x180 + i*64] via `vmovdqu64 zmmN, [r12+disp32]` / `vmovdqu64 [r12+disp32], zmmN`
+  // EVEX.512.F3.0F.W1 6F/7F: 62 <p0> fe 48 <op> <modrm> 24 <disp32>
+  const zOp = isStore ? "7f" : "6f";
+  for (let i = 0; i < 32; i++) {
+    const p0 = (((i & 8) === 0 ? 0x80 : 0) | 0x40 | ((i & 16) === 0 ? 0x10 : 0) | 0x01).toString(16).padStart(2, "0");
+    const modrm = (0x84 | ((i & 7) << 3)).toString(16).padStart(2, "0");
+    parts.push(`62 ${p0} fe 48 ${zOp} ${modrm} 24 ${le32Hex(0x180 + i * 64)}`);
+  }
+  return parts.join(" ");
+}
+
+const AVX512_LOAD_STATE_HEX = buildAvx512LoadSaveHex(false);
+const AVX512_STORE_STATE_HEX = buildAvx512LoadSaveHex(true);
+
+function buildAvx512PrologueHex(guardAlignedScratch: boolean): string {
+  const scratchMovEdi = guardAlignedScratch ? "bf 80 6f 40 00" : "bf 00 60 40 00";
+  return [
+    "49 c7 c4 00 20 40 00", // mov r12, 0x402000
+    "45 31 ed", // xor r13d, r13d
+    // 0x0a: read_loop: sys_read(0, r12+r13, 0x980-r13)
+    "31 c0",
+    "31 ff",
+    "4b 8d 34 2c",
+    "ba 80 09 00 00", // mov edx, 0x980 (2432)
+    "4c 29 ea",
+    "0f 05",
+    "48 85 c0",
+    "7f 10",
+    "45 85 ed",
+    "0f 95 c0",
+    "0f b6 f8",
+    "b8 e7 00 00 00",
+    "0f 05",
+    "49 01 c5",
+    "49 81 fd 80 09 00 00", // cmp r13, 0x980
+    "72 cd",
+    // Copy 128 bytes in_mem (0x402088) -> guest scratch
+    "fc",
+    scratchMovEdi,
+    "be 88 20 40 00",
+    "b9 10 00 00 00",
+    "f3 48 a5",
+    // Save host rsp -> [0x404f08]
+    "48 89 24 25 08 4f 40 00",
+    // Load k0..k7 and zmm0..zmm31 from r12 (0x402000)
+    AVX512_LOAD_STATE_HEX,
+    // Load guest RFLAGS from [0x402080]
+    "ff 34 25 80 20 40 00",
+    "9d",
+    // Load all 16 GPRs (rsp LAST) without touching flags:
+    "48 8b 04 25 00 20 40 00",
+    "48 8b 0c 25 08 20 40 00",
+    "48 8b 14 25 10 20 40 00",
+    "48 8b 1c 25 18 20 40 00",
+    "48 8b 2c 25 28 20 40 00",
+    "48 8b 34 25 30 20 40 00",
+    "48 8b 3c 25 38 20 40 00",
+    "4c 8b 04 25 40 20 40 00",
+    "4c 8b 0c 25 48 20 40 00",
+    "4c 8b 14 25 50 20 40 00",
+    "4c 8b 1c 25 58 20 40 00",
+    "4c 8b 24 25 60 20 40 00",
+    "4c 8b 2c 25 68 20 40 00",
+    "4c 8b 34 25 70 20 40 00",
+    "4c 8b 3c 25 78 20 40 00",
+    "48 8b 24 25 20 20 40 00",
+  ].join(" ");
+}
+
+function buildAvx512EpilogueHex(guardAlignedScratch: boolean): string {
+  const scratchMovEsi = guardAlignedScratch ? "be 80 6f 40 00" : "be 00 60 40 00";
+  return [
+    "48 89 04 25 00 40 40 00",
+    "48 89 0c 25 08 40 40 00",
+    "48 89 14 25 10 40 40 00",
+    "48 89 1c 25 18 40 40 00",
+    "48 89 24 25 20 40 40 00",
+    "48 89 2c 25 28 40 40 00",
+    "48 89 34 25 30 40 40 00",
+    "48 89 3c 25 38 40 40 00",
+    "4c 89 04 25 40 40 40 00",
+    "4c 89 0c 25 48 40 40 00",
+    "4c 89 14 25 50 40 40 00",
+    "4c 89 1c 25 58 40 40 00",
+    "4c 89 24 25 60 40 40 00",
+    "4c 89 2c 25 68 40 40 00",
+    "4c 89 34 25 70 40 40 00",
+    "4c 89 3c 25 78 40 40 00",
+    "48 8b 24 25 08 4f 40 00",
+    "9c",
+    "8f 04 25 80 40 40 00",
+    "fc",
+    "49 c7 c4 00 40 40 00",
+    AVX512_STORE_STATE_HEX,
+    "bf 88 40 40 00",
+    scratchMovEsi,
+    "b9 10 00 00 00",
+    "f3 48 a5",
+    "45 31 ed",
+    "b8 01 00 00 00",
+    "bf 01 00 00 00",
+    "4b 8d 34 2c",
+    "ba 80 09 00 00",
+    "4c 29 ea",
+    "0f 05",
+    "48 85 c0",
+    "7f 0c",
+    "b8 e7 00 00 00 bf 02 00 00 00 0f 05",
+    "49 01 c5",
+    "49 81 fd 80 09 00 00",
+    "72 cb",
+  ].join(" ");
+}
+
+let cachedHostAvx512: boolean | null = null;
+export function hostSupportsAvx512(): boolean {
+  if (cachedHostAvx512 === null) {
+    const f = probeHostCpuid().features;
+    cachedHostAvx512 = f.osAvx512 && f.avx512f && f.avx512bw && f.avx512dq && f.avx512cd && f.avx512vl;
+  }
+  return cachedHostAvx512;
+}
+
+function buildAvx512HarnessElf(iutHex: string, guardAlignedScratch: boolean): Uint8Array {
+  const codeBytes = parseHexBytes(
+    `${buildAvx512PrologueHex(guardAlignedScratch)} ${iutHex} ${buildAvx512EpilogueHex(guardAlignedScratch)} ${HARNESS_LOOP_BACK_HEX}`,
+  );
+  return elfMultiPageImage(CODE_VA, [
+    { flags: 5, vaddr: CODE_VA, fileOffset: CODE_OFFSET, bytes: codeBytes, memorySize: 0x1000 },
+    { flags: 6, vaddr: IN_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+    { flags: 6, vaddr: OUT_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+    { flags: 6, vaddr: SCRATCH_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+  ]);
+}
+
+function encodeAvx512InputRecords(cases: readonly Avx512CpuInputCase[]): Buffer {
+  const inputBuf = Buffer.alloc(cases.length * AVX512_RECORD_BYTES);
+  const inDv = new DataView(inputBuf.buffer, inputBuf.byteOffset, inputBuf.byteLength);
+  for (let c = 0; c < cases.length; c++) {
+    const tc = cases[c] as Avx512CpuInputCase;
+    const base = c * AVX512_RECORD_BYTES;
+    for (let r = 0; r < 16; r++) {
+      const w = tc.regs[r] as U64Word;
+      inDv.setUint32(base + r * 8, w.lo >>> 0, true);
+      inDv.setUint32(base + r * 8 + 4, w.hi >>> 0, true);
+    }
+    inDv.setUint32(base + 0x80, packFlagsToRflags(tc.flags), true);
+    inDv.setUint32(base + 0x84, 0, true);
+    inputBuf.set(tc.mem.subarray(0, Math.min(tc.mem.length, CPU_SCRATCH_SIZE)), base + 0x88);
+    if (tc.k !== undefined) {
+      for (let i = 0; i < 8; i++) {
+        const kw = tc.k[i] ?? { lo: 0, hi: 0 };
+        inDv.setUint32(base + 0x120 + i * 8, kw.lo >>> 0, true);
+        inDv.setUint32(base + 0x120 + i * 8 + 4, kw.hi >>> 0, true);
+      }
+    }
+    if (tc.zmm !== undefined) {
+      for (let w = 0; w < 512; w++) {
+        inDv.setUint32(base + 0x180 + w * 4, tc.zmm[w]! >>> 0, true);
+      }
+    }
+  }
+  return inputBuf;
+}
+
+/**
+ * Executes a batch of concrete AVX-512 input states (16 GPRs, RFLAGS, 8 opmasks k0..k7,
+ * 32 × 512-bit ZMM registers, and 128B scratch) directly on the host AVX-512 x86-64 CPU.
+ */
+export function runAvx512BatchOnRealCpu(
+  iutHex: string,
+  cases: readonly Avx512CpuInputCase[],
+  opts: { guardAlignedScratch?: boolean } = {},
+): Avx512CpuOutputCase[] {
+  if (cases.length === 0) return [];
+  const elf = buildAvx512HarnessElf(iutHex, opts.guardAlignedScratch === true);
+  const inputBuf = encodeAvx512InputRecords(cases);
+  const dir = mkdtempSync(join(tmpdir(), "zl-avx512-cpu-"));
+  try {
+    const bin = join(dir, "runner");
+    writeFileSync(bin, elf);
+    chmodSync(bin, 0o755);
+    const out = execFileSync(bin, {
+      input: inputBuf,
+      maxBuffer: Math.max(16 * 1024 * 1024, cases.length * AVX512_RECORD_BYTES + 4096),
+    });
+    if (out.length !== cases.length * AVX512_RECORD_BYTES) {
+      throw new Error(
+        `AVX-512 CPU runner returned ${String(out.length)} bytes for ${String(cases.length)} cases (expected ${String(cases.length * AVX512_RECORD_BYTES)})`,
+      );
+    }
+    const outDv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    const results: Avx512CpuOutputCase[] = [];
+    for (let c = 0; c < cases.length; c++) {
+      const base = c * AVX512_RECORD_BYTES;
+      const regs: U64Word[] = [];
+      for (let r = 0; r < 16; r++) {
+        regs.push(u64FromLoHi(outDv.getUint32(base + r * 8, true), outDv.getUint32(base + r * 8 + 4, true)));
+      }
+      const rawRflags = outDv.getUint32(base + 0x80, true);
+      const mem = new Uint8Array(CPU_SCRATCH_SIZE);
+      mem.set(out.subarray(base + 0x88, base + 0x88 + CPU_SCRATCH_SIZE));
+      const k: U64Word[] = [];
+      for (let i = 0; i < 8; i++) {
+        k.push(u64FromLoHi(outDv.getUint32(base + 0x120 + i * 8, true), outDv.getUint32(base + 0x120 + i * 8 + 4, true)));
+      }
+      const zmm = new Uint32Array(512);
+      for (let w = 0; w < 512; w++) {
+        zmm[w] = outDv.getUint32(base + 0x180 + w * 4, true);
+      }
+      results.push({ regs, zmm, k, flags: unpackRflagsToFlags(rawRflags), rawRflags, mem });
+    }
+    return results;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs a single concrete AVX-512 case on the real CPU and returns its exit status / terminating
+ * signal (e.g. `SIGSEGV` for unmasked guard-page overrun or `#GP` unaligned `vmovdqa64`, vs
+ * exit status `0` when masked fault suppression disables every out-of-bounds lane).
+ */
+export function runAvx512FaultCheckOnRealCpu(
+  iutHex: string,
+  tc: Avx512CpuInputCase,
+  opts: { guardAlignedScratch?: boolean } = {},
+): { status: number | null; signal: NodeJS.Signals | null } {
+  const elf = buildAvx512HarnessElf(iutHex, opts.guardAlignedScratch === true);
+  const inputBuf = encodeAvx512InputRecords([tc]);
+  const dir = mkdtempSync(join(tmpdir(), "zl-avx512-fault-"));
+  try {
+    const bin = join(dir, "runner");
+    writeFileSync(bin, elf);
+    chmodSync(bin, 0o755);
+    const res = spawnSync(bin, { input: inputBuf });
+    return { status: res.status, signal: res.signal };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
