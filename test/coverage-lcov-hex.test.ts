@@ -5,12 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { emitLcovTested, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
+import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
 import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -258,6 +259,64 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     assert.equal(symDirRes.status, 1);
     assert.equal((JSON.parse(symDirRes.stdout) as { code: string }).code, "cov-write-failed");
 
+    // 7b. Symlinked ANCESTOR directory for --listing-dir AND for -o (both lcov and json) must be refused
+    const symAncListing = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      join(symlinkDir, "nested", "listings"),
+      "-o",
+      join(work, "sym-anc.info"),
+    ]);
+    assert.equal(symAncListing.status, 1);
+    assert.equal((JSON.parse(symAncListing.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(existsSync(join(realTargetDir, "nested")), false);
+
+    const symAncOut = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      join(work, "ok-listings-anc"),
+      "-o",
+      join(symlinkDir, "nested", "tested.info"),
+    ]);
+    assert.equal(symAncOut.status, 1);
+    assert.equal((JSON.parse(symAncOut.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(existsSync(join(realTargetDir, "nested")), false);
+
+    // 7c. Leaf symlink at -o for BOTH lcov and json export must be refused without touching outside file
+    const outVictim = join(work, "out-victim.txt");
+    writeFileSync(outVictim, "KEEP-OUT-VICTIM\n", "utf8");
+    const outLink = join(work, "export-link.json");
+    symlinkSync(outVictim, outLink);
+    const symJsonOut = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "json",
+      "-o",
+      outLink,
+    ]);
+    assert.equal(symJsonOut.status, 1);
+    assert.equal((JSON.parse(symJsonOut.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outVictim, "utf8"), "KEEP-OUT-VICTIM\n");
+
     // 8. Multi-range project with range IDs `foo` and `foo.hex` produces two distinct SF files and never merges counts
     const multiDir = join(work, "arm64-injective");
     const mCreate = runCli([
@@ -299,6 +358,29 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     const mInfoText = readFileSync(mInfo, "utf8");
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo")));
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo.hex")));
+
+    // 9. Live TOCTOU race test + macOS /tmp and /var alias normalization
+    if (process.platform === "linux") {
+      const raceSub = join(work, "lcov-race-sub");
+      const raceMoved = join(work, "lcov-race-moved");
+      const raceVictim = join(work, "lcov-race-victim");
+      mkdirSync(raceSub, { recursive: true });
+      mkdirSync(raceVictim, { recursive: true });
+      const handle = openSafeDirFd(raceSub, work);
+      try {
+        renameSync(raceSub, raceMoved);
+        symlinkSync(raceVictim, raceSub);
+        writeFileInSafeDirFd(handle, "anchored.hex", "0000: c3\n");
+      } finally {
+        if (handle.fd >= 0) closeSync(handle.fd);
+      }
+      assert.equal(readFileSync(join(raceMoved, "anchored.hex"), "utf8"), "0000: c3\n");
+      assert.equal(readdirSync(raceVictim).length, 0);
+    }
+    assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
+    assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), true);
+    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp"]), false);
   });
 });
 
