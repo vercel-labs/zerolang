@@ -145,3 +145,22 @@ test("forall unrolling: the scanner proves, and a wrong exit path is refuted", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("forall unrolling: only an exact single cancellation folds the pointer, never a richer term", () => {
+  const hints = JSON.parse(readFixture("foralls-scan.x86_64.proof.json")) as {
+    invariants: { expr: { args: Record<string, unknown>[] } }[];
+  };
+  const inv = hints.invariants[0] as { expr: { args: Record<string, unknown>[] } };
+  const forall = inv.expr.args.find((a) => a["op"] === "forall_u64") as Record<string, unknown>;
+  const body = forall["body"] as Record<string, unknown>;
+  const load = body["a"] as Record<string, unknown>;
+  // p + ((X - p) - p) is not p + (T - p): the folding must leave it alone.
+  load["off"] = {
+    op: "sub",
+    a: { op: "sub", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "param", name: "p" } },
+    b: { op: "param", name: "p" },
+  };
+  const { vcs } = emitFor(hexBytes(readFixture("foralls-scan.hex")), JSON.stringify(hints));
+  const all = vcs.map((v) => v.smt2).join("\n");
+  assert.match(all, /\(bvadd s0_rdi \(bvsub/, "a double subtraction must stay unfolded");
+});

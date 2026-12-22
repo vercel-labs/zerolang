@@ -2040,58 +2040,50 @@ function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
  * terms denote the same address but never look alike, and a quantified VC stops being decided.
  */
 function linearAddress(base: string, ptrName: string, off: SpecExpr): SpecExpr | null {
-  const terms: { neg: boolean; expr: SpecExpr }[] = [];
-  const baseTerm: SpecExpr = { op: "param", name: ptrName };
-  const flatten = (e: SpecExpr, neg: boolean): boolean => {
-    if (e.op === "bin" && (e.binOp === "add" || e.binOp === "sub")) {
-      if (!flatten(e.a, neg)) return false;
-      return e.binOp === "sub" ? flatten(e.b, !neg) : flatten(e.b, neg);
-    }
-    terms.push({ neg, expr: e });
-    return true;
-  };
-  if (!flatten(off, false)) return null;
-  // One `+base` from the pointer itself.
-  let cancelled = false;
-  let constVal = 0;
-  let sign = 1;
-  const kept: { neg: boolean; expr: SpecExpr }[] = [];
-  for (const t of terms) {
-    if (t.expr.op === "param" && t.expr.name === ptrName) {
-      if (t.neg) {
-        cancelled = true;
-        continue;
-      }
-      // A literal `+ptr` inside off would be an offset that adds the pointer back; keep it.
-    }
-    if (t.expr.op === "lit" && t.expr.sort === "u64") {
-      const v = t.expr.value;
-      if (v.hi !== 0 || v.bit64 !== 0) return null;
-      const mag = v.lo;
-      if (t.neg) {
-        constVal -= mag;
-        sign = -1;
-      } else constVal += mag;
-      continue;
-    }
-    kept.push(t);
-  }
-  if (!cancelled) return null;
-  // Rebuild: (X1 + X2 + ... ) + const, keeping the original negation of the first term sane.
-  let acc: SpecExpr | null = null;
-  for (const t of kept) {
-    const e = t.neg ? { op: "bin" as const, binOp: "sub" as const, a: { op: "lit" as const, sort: "u64" as const, raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false }, b: t.expr } : t.expr;
-    acc = acc === null ? e : { op: "bin", binOp: "add", a: acc, b: e };
-  }
-  if (acc === null) acc = { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false };
-  if (constVal !== 0) {
-    const mag = Math.abs(constVal);
-    const lit: SpecExpr = { op: "lit", sort: "u64", raw: String(mag), value: { lo: mag, hi: 0, bit64: 0 }, boolValue: false };
-    acc = constVal > 0 ? { op: "bin", binOp: "add", a: acc, b: lit } : { op: "bin", binOp: "sub", a: acc, b: lit };
-  }
+  // Exactly `ptr + (T - ptr) = T`, and nothing else. Anything richer (several `-ptr` terms, a
+  // literal to fold, a nested difference) is left unfolded: the rewrite must be the identity in
+  // 64-bit modular arithmetic for every state, and a looser fold can change the address the SMT
+  // load names.
+  if (off.op !== "bin" || off.binOp !== "sub") return null;
+  const rhs = off.b;
+  if (rhs.op !== "param" || rhs.name !== ptrName) return null;
+  if (countPtrOccurrences(off.a, ptrName) !== 0) return null;
   void base;
-  void sign;
-  return acc;
+  return off.a;
+}
+
+/** How many times `ptrName` appears as a `param` inside an expression tree. */
+function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
+  switch (expr.op) {
+    case "param":
+      return expr.name === ptrName ? 1 : 0;
+    case "and":
+    case "or":
+      return expr.args.reduce((n, a) => n + countPtrOccurrences(a, ptrName), 0);
+    case "not":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "ite":
+      return countPtrOccurrences(expr.cond, ptrName) + countPtrOccurrences(expr.thenExpr, ptrName) + countPtrOccurrences(expr.elseExpr, ptrName);
+    case "bin":
+    case "cmp":
+      return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
+    case "bitnot":
+    case "zext":
+    case "trunc":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "load":
+      return countPtrOccurrences(expr.off, ptrName);
+    case "frame_outside":
+      return countPtrOccurrences(expr.off, ptrName) + countPtrOccurrences(expr.len, ptrName);
+    case "fold_at":
+      return countPtrOccurrences(expr.index, ptrName);
+    case "vec_broadcast_eq":
+      return countPtrOccurrences(expr.value, ptrName);
+    case "quant":
+      return countPtrOccurrences(expr.lo, ptrName) + countPtrOccurrences(expr.hi, ptrName) + countPtrOccurrences(expr.body, ptrName);
+    default:
+      return 0;
+  }
 }
 
 function andSafe(parts: readonly string[]): string {

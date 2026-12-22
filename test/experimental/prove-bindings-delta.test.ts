@@ -186,3 +186,13 @@ test("entry_reg: header accepts the hints-only entry-state reference and portabl
   const refused = parseAndValidateSpec(JSON.stringify(portable), null);
   assert.equal(refused.ok, false);
 });
+
+test("delta bindings: a contract-pinned result refuses minus_param", () => {
+  const spec = specOf("bindings-delta.spec.json");
+  const pinned = { ...spec, returns: [{ name: "index", sort: "u64" as const, abiReg: "rax" }] };
+  const hints = JSON.parse(readFixture("bindings-delta.x86_64.proof.json")) as Record<string, unknown>;
+  hints["ret_bindings"] = { index: { reg: "rax", minus_param: "p" } };
+  const parsed = parseProofHints(JSON.stringify(hints), pinned as typeof spec);
+  assert.equal(parsed.ok, false, "a pinned result must not be redefined as a difference");
+  assert.equal((parsed as { code: string }).code, "hints-contract-mismatch");
+});

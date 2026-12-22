@@ -712,6 +712,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         for (let j = 0; j < spec.returns.length; j++) {
           const sr = spec.returns[j] as RoutineSpec["returns"][number];
           if (sr.name !== rname) continue;
+          if (sr.abiReg !== undefined && parsedRet.minus !== null) {
+            // A contract pins this result's register; a difference there would redefine the
+            // proved value instead of reading it, so deltas are refused for pinned results.
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `ret_bindings['${rname}']: 'minus_param' cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+            };
+          }
           if (sr.abiReg !== undefined) {
             const cBase = canonicalX64RegBase(sr.abiReg);
             const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
