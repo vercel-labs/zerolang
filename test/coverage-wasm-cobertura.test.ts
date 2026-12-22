@@ -314,3 +314,111 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
     assert.equal(readFileSync(outsideVictim, "utf8"), "UNTOUCHED\n");
   });
 });
+
+test("security regression: wasm export names with newlines/control chars cannot inject LCOV/Cobertura/JSON records, and func_N collisions cannot satisfy 100% routine gate", () => {
+  withTempKey((work) => {
+    // 1. Wasm module exporting func 0 with an adversarial name containing `\nDA:1,999\nFNDA:999,fake`
+    const evilName = "evil\nDA:1,999\nFNDA:999,fake";
+    const evilBytes = Buffer.from(evilName, "utf8");
+    const exportSecLen = 1 + 1 + evilBytes.length + 2;
+    const wasmEvil = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // () -> i32
+      0x03, 0x02, 0x01, 0x00, // 1 func
+      0x07, exportSecLen, 0x01, evilBytes.length, ...evilBytes, 0x00, 0x00,
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b, // i32.const 42; end
+    ]);
+    const evilPath = join(work, "evil-export.wasm");
+    writeFileSync(evilPath, wasmEvil);
+    const evilCases = join(work, "evil-cases.json");
+    writeFileSync(
+      evilCases,
+      JSON.stringify({ cases: [{ name: "c1", invoke: evilName, args: [], expect: ["i32:42"] }] }),
+      "utf8",
+    );
+
+    // JSON report must have zero control chars in range_id
+    const evilJsonRes = runCli(["coverage", "--wasm", evilPath, "--cases", evilCases]);
+    assert.equal(evilJsonRes.status, 0, evilJsonRes.stderr || evilJsonRes.stdout);
+    const evilJson = JSON.parse(evilJsonRes.stdout) as { routines: { range_id: string }[] };
+    assert.equal(/[\x00-\x1f\x7f]/.test(evilJson.routines[0]!.range_id), false);
+
+    // LCOV export must have ZERO injected DA:1,999 or FNDA:999,fake lines!
+    const evilInfo = join(work, "evil.info");
+    const evilLcovRes = runCli([
+      "coverage",
+      "--wasm",
+      evilPath,
+      "--cases",
+      evilCases,
+      "--format",
+      "lcov",
+      "-o",
+      evilInfo,
+    ]);
+    assert.equal(evilLcovRes.status, 0, evilLcovRes.stderr || evilLcovRes.stdout);
+    const lcovLines = readFileSync(evilInfo, "utf8").split("\n");
+    assert.equal(lcovLines.includes("DA:1,999"), false);
+    assert.equal(lcovLines.includes("FNDA:999,fake"), false);
+
+    // Cobertura XML export must have ZERO raw control characters!
+    const evilCob = join(work, "evil-cob.xml");
+    const evilCobRes = runCli([
+      "coverage",
+      "--wasm",
+      evilPath,
+      "--cases",
+      evilCases,
+      "--format",
+      "cobertura",
+      "-o",
+      evilCob,
+    ]);
+    assert.equal(evilCobRes.status, 0, evilCobRes.stderr || evilCobRes.stdout);
+    const cobXml = readFileSync(evilCob, "utf8");
+    assert.equal(cobXml.includes("DA:1,999\n"), false);
+    assert.equal(cobXml.includes("_x0a_"), true);
+
+    // 2. Wasm module with 2 functions where func 0 is exported as "func_1" (colliding with unexported func 1's default name!):
+    // Calling only func 0 MUST report 1/2 routines covered and FAIL --min-routines 100!
+    const fn1Name = Buffer.from("func_1", "utf8");
+    const wasmCollide = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // () -> i32
+      0x03, 0x03, 0x02, 0x00, 0x00, // 2 funcs of type 0
+      0x07, 1 + 1 + fn1Name.length + 2, 0x01, fn1Name.length, ...fn1Name, 0x00, 0x00, // export "func_1" -> func 0
+      0x0a, 0x0b, 0x02,
+      0x04, 0x00, 0x41, 0x01, 0x0b, // func 0: i32.const 1
+      0x04, 0x00, 0x41, 0x02, 0x0b, // func 1 (unexported): i32.const 2
+    ]);
+    const collidePath = join(work, "collide.wasm");
+    writeFileSync(collidePath, wasmCollide);
+    const collideCases = join(work, "collide-cases.json");
+    writeFileSync(
+      collideCases,
+      JSON.stringify({ cases: [{ name: "call0", invoke: "func_1", args: [], expect: ["i32:1"] }] }),
+      "utf8",
+    );
+
+    const collideGate = runCli([
+      "coverage",
+      "--wasm",
+      collidePath,
+      "--cases",
+      collideCases,
+      "--min-routines",
+      "100",
+    ]);
+    assert.equal(collideGate.status, 1, collideGate.stdout);
+    const collideJson = JSON.parse(collideGate.stdout) as {
+      code: string;
+      summary: { routines: { covered: number; total: number } };
+      routines: { range_id: string; entry_hits: number }[];
+    };
+    assert.equal(collideJson.code, "cov-below-min");
+    assert.equal(collideJson.summary.routines.total, 2);
+    assert.equal(collideJson.summary.routines.covered, 1);
+    assert.equal(collideJson.routines.length, 2);
+    assert.notEqual(collideJson.routines[0]!.range_id, collideJson.routines[1]!.range_id);
+  });
+});

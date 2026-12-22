@@ -707,6 +707,24 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
  * instruction offsets between both shipped wasm decoders, and excludes structural
  * delimiters (`block`, `loop`, `else`, `end`) consistently across insns, bytes, and lines.
  */
+/**
+ * Escapes ASCII control characters (`0x00..0x1f`, `0x7f`) and LCOV record commas (`,`)
+ * in untrusted WebAssembly export names so they can never inject LCOV records or emit
+ * invalid XML 1.0 characters in Cobertura/JSON exports.
+ */
+export function sanitizeRoutineDisplayName(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2c) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else {
+      out += raw[i] as string;
+    }
+  }
+  return out.length > 0 ? out : "unnamed";
+}
+
 export function buildWasmCoverageMap(
   wasmBytes: Uint8Array,
   target: string,
@@ -760,13 +778,40 @@ export function buildWasmCoverageMap(
     };
   }
 
-  // Build export name map: funcIndex -> first exported name.
+  // Build export name map: funcIndex -> first exported name (sanitized against control chars/commas).
   const exportNameByFunc = new Map<number, string>();
   for (let i = 0; i < primary.module.exports.length; i++) {
     const exp = primary.module.exports[i]!;
     if (exp.kind === "func" && !exportNameByFunc.has(exp.index)) {
-      exportNameByFunc.set(exp.index, exp.name);
+      exportNameByFunc.set(exp.index, sanitizeRoutineDisplayName(exp.name));
     }
+  }
+
+  // Assign globally unique display names per wasm function index so an export named `func_1`
+  // (or two exports whose sanitized names collide) can NEVER merge two functions' entry counters.
+  const candidateCounts = new Map<string, number>();
+  const defaultFuncNames = new Set<string>();
+  for (let ci = 0; ci < primary.module.codes.length; ci++) {
+    const fnIdx = primary.module.codes[ci]!.funcIndex;
+    defaultFuncNames.add("func_" + String(fnIdx));
+    const cand = exportNameByFunc.get(fnIdx) ?? ("func_" + String(fnIdx));
+    candidateCounts.set(cand, (candidateCounts.get(cand) ?? 0) + 1);
+  }
+  const uniqueNameByFunc = new Map<number, string>();
+  const usedNames = new Set<string>();
+  for (let ci = 0; ci < primary.module.codes.length; ci++) {
+    const fnIdx = primary.module.codes[ci]!.funcIndex;
+    const rawExp = exportNameByFunc.get(fnIdx);
+    const defaultName = "func_" + String(fnIdx);
+    const cand = rawExp ?? defaultName;
+    const collidesWithOtherDefault = rawExp !== undefined && rawExp !== defaultName && defaultFuncNames.has(rawExp);
+    const needsDisambig = (candidateCounts.get(cand) ?? 0) > 1 || collidesWithOtherDefault || usedNames.has(cand);
+    let finalName = needsDisambig ? cand + "#func_" + String(fnIdx) : cand;
+    while (usedNames.has(finalName)) {
+      finalName = finalName + "_" + String(fnIdx);
+    }
+    usedNames.add(finalName);
+    uniqueNameByFunc.set(fnIdx, finalName);
   }
 
   const routines: MappedRoutine[] = [];
@@ -782,7 +827,7 @@ export function buildWasmCoverageMap(
       };
     }
 
-    const routineName = exportNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
+    const routineName = uniqueNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
     const flatInsns: { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[] = [];
     const execPrimary: PrimaryWasmInsn[] = [];
 

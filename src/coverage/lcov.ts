@@ -63,6 +63,20 @@ export function sanitizeLcovTestName(name: string): string {
  * SHA-256 hash of the raw `range_id`, preventing collisions across distinct range IDs
  * (such as `foo` vs `foo.hex`, `core/foo` vs `core_foo`, or case variants).
  */
+/** Sanitizes an LCOV `FN`/`FNDA` routine name against control characters and commas. */
+export function sanitizeLcovFnName(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2c) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else {
+      out += raw[i] as string;
+    }
+  }
+  return out.length > 0 ? out : "unnamed";
+}
+
 export function sanitizeListingFilename(rangeId: string): string {
   const cleaned = rangeId.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
   const base = cleaned.length > 0 ? cleaned.slice(0, 64) : "routine";
@@ -196,10 +210,11 @@ export function emitLcovTested(
     const entryHits =
       entryRec === undefined ? 0 : effectiveHits(entryRec.test_entries, entryRec.fuzz_entries);
 
+    const safeFnName = sanitizeLcovFnName(routine.range_id);
     out.push("TN:" + testName);
     out.push("SF:" + sfPath);
-    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + routine.range_id);
-    out.push("FNDA:" + String(entryHits) + "," + routine.range_id);
+    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + safeFnName);
+    out.push("FNDA:" + String(entryHits) + "," + safeFnName);
     out.push("FNF:1");
     out.push("FNH:" + (entryHits > 0 ? "1" : "0"));
 
