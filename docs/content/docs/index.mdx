@@ -147,7 +147,7 @@ Every row below matches the `v0.15.0` release.
 | Subsystem | State | Current scope |
 | --- | --- | --- |
 | `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, whole static ELF64 images (including x86-64 CET, x86-64-v2 through x86-64-v4 CPU gates, and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Applies the project's ISA profile and the `allowed_syscalls` syscall policy to an ELF image. Infers and verifies `zerolang-contract-v1` signatures. |
-| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, verifies (reference types, memory sub-regions, WASI memory effects, indirect calls, `memory.grow`), executes, fuzzes, and profiles WebAssembly Core and SIMD modules on the built-in interpreter. |
+| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates WebAssembly Core, SIMD, and Memory64 (`wasm64-core`, `wasm64-browser`) modules with dual decoders. Verifies (reference types, memory sub-regions, WASI memory effects, indirect calls, `memory.grow`), executes, fuzzes, and profiles `wasm32` Core and SIMD modules on the built-in interpreter. |
 | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` | Runs (Linux `x86_64` via `guest-exec`, Windows `x64` via WSL2 `guest-exec`, AArch64 on all hosts via built-in emulator) | Runs verified leaves and static ELF64 images with limits, hardware debug slots, `--predict` trace diffs, crash triage, and deterministic fuzzing (`--elf`, `--project`, `--wasm`). |
 | `profile` | Runs (all platforms) | Maps `perf script` samples to native hex lines, labels, and author comments, or profiles `.wasm` modules directly with `--wasm`. |
 | `new`, `create`, `project-abi`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`), rewrites a raw-range project's `abi`, and keeps HMAC receipts, public cases, and `--scripts` test suites. |
@@ -175,13 +175,16 @@ Measured baseline across the 95 shipped catalog bundles:
 ## Limits and unimplemented features
 
 <Callout title="Not implemented in v0.15.0">
-  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
-  refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
-  (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux
-  `aarch64`). Experimental [`prove`](/docs/prove) refuses floating-point, gather/scatter
-  (`vpgather*`), compress/expand, and other unmodeled vector instructions (`vpmaddubsw`, `bextr`,
-  `shlx`, SSSE3 `pshufb`) under functional proving, and its constant-time checks assume the
-  selected CPU timing model. The automated benchmark runner harness is not in this tree.
+  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` or `wasm64`
+  target yet and refuse with `target-not-implemented`. `wasm64-core` and `wasm64-browser` support
+  dual decoding and `validate-wasm` only, and are refused fail-closed by `verify-wasm-leaf`,
+  `trace`, `fuzz --wasm`, `profile --wasm`, hex tools, and `prove`. Prebuilt releases ship
+  `guest-exec-linux-x64` only (AArch64 execution uses the built-in emulator unless `guest-exec` is
+  built from source on Linux `aarch64`). Experimental [`prove`](/docs/prove) refuses floating-point,
+  gather/scatter (`vpgather*`), compress/expand, and other unmodeled vector instructions
+  (`vpmaddubsw`, `bextr`, `shlx`, SSSE3 `pshufb`) under functional proving, and its constant-time
+  checks assume the selected CPU timing model. The automated benchmark runner harness is not in this
+  tree.
 </Callout>
 
 ## Documentation map

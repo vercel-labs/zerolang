@@ -71,7 +71,7 @@ without WSL2 is refused with `wsl-missing` rather than run without a guest.
 | --- | --- | --- |
 | Node.js | `>=24` (`engines.node`) | Development runtime and test runner |
 | `pnpm` | `11.29.0` (`packageManager`) | Workspace dependency installation and scripts |
-| `clang` and `lld` | Debian/Ubuntu: `apt-get install clang lld` | Compiles `native/guest-exec.c` and links `scriptc --strict` output |
+| `clang` and `lld` | Debian/Ubuntu: `apt-get install clang lld`; macOS: Xcode Command Line Tools | Links `scriptc --strict` output (and compiles `native/guest-exec.c` on Linux) |
 | Zydis (optional) | Debian/Ubuntu: `libzydis-dev`, macOS: `brew install zydis` | Required only for `test:crosscheck` and `crosscheck:*` third-decoder fuzzing |
 | Z3 (optional) | `z3` on `PATH` | Required only for `test:prove` and live SMT solving with `--experimental=prove` |
 
@@ -86,7 +86,7 @@ pnpm run build
 ```
 
 <SpecCard title="Build outputs" badge="pnpm run build" badgeVariant="gray">
-  <Kv label="dist/guest-exec">Compiled from <code>native/guest-exec.c</code> via <code>clang -std=c11 -O2 -Wall -Wextra -Werror</code> (<code>pnpm run build:guest</code>).</Kv>
+  <Kv label="dist/guest-exec">Linux only. Compiled from <code>native/guest-exec.c</code> via <code>clang -std=c11 -O2 -Wall -Wextra -Werror</code> (<code>pnpm run build:guest</code>), and skipped with a one-line note on other platforms.</Kv>
   <Kv label="dist/zero">Compiled from <code>src/cli.ts</code> via <code>scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero</code>.</Kv>
   <Kv label="Dev entrypoint"><code>node src/cli.ts</code> runs the same CLI surface under Node 24 without rebuilding <code>dist/zero</code>.</Kv>
 </SpecCard>
@@ -99,11 +99,12 @@ $ ./dist/zero --version --json
 ```
 
 Without `--json`, `zero --version` prints `zero 0.15.0 (linux-x86_64)` and exits `0`, where the
-value in parentheses is the host platform the binary runs on. Place both binaries on `PATH`:
+value in parentheses is the host platform the binary runs on. Place `dist/zero` (and
+`dist/guest-exec` on Linux) on `PATH`:
 
 ```sh
 install -m 0755 dist/zero ~/.local/bin/zero
-install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
+install -m 0755 dist/guest-exec ~/.local/bin/guest-exec   # Linux only
 ```
 
 ## Test and cross-check commands

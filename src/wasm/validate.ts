@@ -28,10 +28,13 @@ import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { wasmSlotSlackProblem } from "./slot.ts";
 import { validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
 import {
+  WASM64_SPEC_MAX_PAGES_HI,
+  WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   valTypeCode,
   type WasmFuncType,
+  type WasmLimits,
   type WasmProfile,
   type WasmValType,
 } from "./types.ts";
@@ -99,6 +102,8 @@ export type WasmValidateOptions = {
   profile?: WasmProfile | null;
   /** Allow Fixed-Width 128-bit SIMD (`v128` and `0xfd` prefix). Defaults to profile.simd or true. */
   simd?: boolean;
+  /** Allow WebAssembly Memory64 (`0x04`/`0x05` limits and `i64` memory addressing). Defaults to profile.memory.addressType === "i64" (false when unprofiled). */
+  memory64?: boolean;
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -160,6 +165,7 @@ type ValidatorCtx = {
   globals: GlobalSig[];
   tables: TableSig[];
   memCount: number;
+  mem0Is64: boolean;
   dataCount: number;
   hasDataCount: boolean;
   elemCount: number;
@@ -247,6 +253,49 @@ function sha256Hex(bytes: readonly number[]): string {
     buf[i] = bytes[i] as number;
   }
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  const ah = aHi >>> 0;
+  const bh = bHi >>> 0;
+  if (ah !== bh) return ah > bh;
+  return (aLo >>> 0) > (bLo >>> 0);
+}
+
+function validateSpecMemoryLimits(
+  lim: WasmLimits,
+  allowMemory64: boolean,
+  label: string,
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (lim.memory64 === true) {
+    if (!allowMemory64) {
+      return {
+        ok: false,
+        code: "wasm-invalid-limits",
+        message: `${label}: memory64 limits require an explicit wasm64 target or profile`,
+      };
+    }
+    const minLo = lim.min >>> 0;
+    const minHi = (lim.minHi ?? 0) >>> 0;
+    if (u64Gt(minLo, minHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI)) {
+      return { ok: false, code: "memory-limit-invalid", message: `${label}: invalid memory64 limits` };
+    }
+    if (lim.max !== null) {
+      const maxLo = lim.max >>> 0;
+      const maxHi = (lim.maxHi ?? 0) >>> 0;
+      if (
+        u64Gt(maxLo, maxHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI) ||
+        u64Gt(minLo, minHi, maxLo, maxHi)
+      ) {
+        return { ok: false, code: "memory-limit-invalid", message: `${label}: invalid memory64 limits` };
+      }
+    }
+    return { ok: true };
+  }
+  if (lim.min > WASM_SPEC_MAX_PAGES || (lim.max !== null && (lim.max > WASM_SPEC_MAX_PAGES || lim.min > lim.max))) {
+    return { ok: false, code: "memory-limit-invalid", message: `${label}: invalid memory limits` };
+  }
+  return { ok: true };
 }
 
 function scalarMemSpec(op: number): { isStore: boolean; valType: number; maxAlign: number } {
@@ -712,7 +761,9 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       return;
     }
 
-    // Memory loads: (i32) -> (v128)
+    const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+
+    // Memory loads: (addrType) -> (v128)
     if ((sub >= 0 && sub <= 10) || sub === 92 || sub === 93) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -727,12 +778,12 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment ${String(maxAlign)} for ${insn.mnemonic}`, insn);
         return;
       }
-      popExpect(VAL_I32, insn);
+      popExpect(memAddrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
       return;
     }
 
-    // v128.store: (i32, v128) -> ()
+    // v128.store: (addrType, v128) -> ()
     if (sub === 11) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -747,11 +798,11 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(memAddrType, insn);
       return;
     }
 
-    // v128.load*_lane: (i32, v128) -> (v128)
+    // v128.load*_lane: (addrType, v128) -> (v128)
     if (sub >= 84 && sub <= 87) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -772,12 +823,12 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(memAddrType, insn);
       if (failure === null) pushVal(VAL_V128, insn);
       return;
     }
 
-    // v128.store*_lane: (i32, v128) -> ()
+    // v128.store*_lane: (addrType, v128) -> ()
     if (sub >= 88 && sub <= 91) {
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
@@ -798,7 +849,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         return;
       }
       popExpect(VAL_V128, insn);
-      popExpect(VAL_I32, insn);
+      popExpect(memAddrType, insn);
       return;
     }
 
@@ -1315,11 +1366,12 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         );
         break;
       }
+      const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
       if (spec.isStore) {
         popExpect(spec.valType, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(memAddrType, insn);
       } else {
-        popExpect(VAL_I32, insn);
+        popExpect(memAddrType, insn);
         if (failure === null) pushVal(spec.valType, insn);
       }
     } else if (op === 0x3f) {
@@ -1327,7 +1379,7 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-unknown-memory", "unknown memory 0", insn);
         break;
       }
-      pushVal(VAL_I32, insn);
+      pushVal(ctx.mem0Is64 ? VAL_I64 : VAL_I32, insn);
     } else if (op === 0x40) {
       ctx.usesMemoryGrow = true;
       if (!ctx.allowMemoryGrow) {
@@ -1338,8 +1390,9 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         fail("wasm-unknown-memory", "unknown memory 0", insn);
         break;
       }
-      popExpect(VAL_I32, insn);
-      if (failure === null) pushVal(VAL_I32, insn);
+      const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+      popExpect(memAddrType, insn);
+      if (failure === null) pushVal(memAddrType, insn);
     } else if (op === 0x41) {
       pushVal(VAL_I32, insn);
     } else if (op === 0x42) {
@@ -1500,9 +1553,10 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
           fail("wasm-unknown-data", `unknown data segment ${String(insn.imm.dataIndex)}`, insn);
           break;
         }
+        // memory.init: (d: addrType, s: i32, n: i32) -> ()
         popExpect(VAL_I32, insn);
         popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(ctx.mem0Is64 ? VAL_I64 : VAL_I32, insn);
       } else if (sub === 9) {
         if (!ctx.hasDataCount) {
           fail("wasm-datacount-required", "data.drop requires a DataCount section", insn);
@@ -1516,14 +1570,26 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
           fail("wasm-unknown-data", `unknown data segment ${String(insn.imm.value)}`, insn);
           break;
         }
-      } else if (sub === 10 || sub === 11) {
+      } else if (sub === 10) {
         if (ctx.memCount === 0) {
           fail("wasm-unknown-memory", "unknown memory 0", insn);
           break;
         }
+        // memory.copy: (d: addrType, s: addrType, n: addrType) -> ()
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        popExpect(memAddrType, insn);
+        popExpect(memAddrType, insn);
+        popExpect(memAddrType, insn);
+      } else if (sub === 11) {
+        if (ctx.memCount === 0) {
+          fail("wasm-unknown-memory", "unknown memory 0", insn);
+          break;
+        }
+        // memory.fill: (d: addrType, val: i32, n: addrType) -> ()
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        popExpect(memAddrType, insn);
         popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
-        popExpect(VAL_I32, insn);
+        popExpect(memAddrType, insn);
       } else if (sub === 12) {
         if (insn.imm.kind !== "u32_pair") {
           fail("wasm-invalid-immediate", "expected elem/table indices for table.init", insn);
@@ -1650,6 +1716,7 @@ export function validateDecodedWasmModule(
 ): WasmValidateResult {
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
+  const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
   const allowMemoryGrow = profile !== null ? profile.memory.allowMemoryGrow : true;
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
@@ -1775,6 +1842,7 @@ export function validateDecodedWasmModule(
   const globals: GlobalSig[] = [];
   const tables: TableSig[] = [];
   let memCount = 0;
+  let mem0Is64 = false;
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
@@ -1807,10 +1875,11 @@ export function validateDecodedWasmModule(
       funcs.push(sig);
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
-      if (lim.min > WASM_SPEC_MAX_PAGES || (lim.max !== null && (lim.max > WASM_SPEC_MAX_PAGES || lim.min > lim.max))) {
+      const specCheck = validateSpecMemoryLimits(lim, allowMemory64, `import ${imp.module}.${imp.name}`);
+      if (specCheck.ok === false) {
         return failRes({
-          code: "memory-limit-invalid",
-          message: `import ${imp.module}.${imp.name}: invalid memory limits`,
+          code: specCheck.code,
+          message: specCheck.message,
           section: "import",
           funcIndex: null,
           offset: null,
@@ -1830,6 +1899,7 @@ export function validateDecodedWasmModule(
           });
         }
       }
+      if (memCount === 0) mem0Is64 = lim.memory64 === true;
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -1916,10 +1986,11 @@ export function validateDecodedWasmModule(
   // Memory section.
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = mod.memories[i]!.limits;
-    if (lim.min > WASM_SPEC_MAX_PAGES || (lim.max !== null && (lim.max > WASM_SPEC_MAX_PAGES || lim.min > lim.max))) {
+    const specCheck = validateSpecMemoryLimits(lim, allowMemory64, `memory ${String(i)}`);
+    if (specCheck.ok === false) {
       return failRes({
-        code: "memory-limit-invalid",
-        message: `memory ${String(i)}: invalid memory limits`,
+        code: specCheck.code,
+        message: specCheck.message,
         section: "memory",
         funcIndex: null,
         offset: null,
@@ -1939,6 +2010,7 @@ export function validateDecodedWasmModule(
         });
       }
     }
+    if (memCount === 0) mem0Is64 = lim.memory64 === true;
     memCount += 1;
   }
 
@@ -2231,7 +2303,7 @@ export function validateDecodedWasmModule(
         }
         const err = validateConstExpr(
           seg.offsetExpr,
-          VAL_I32,
+          mem0Is64 ? VAL_I64 : VAL_I32,
           importedGlobals,
           funcs.length,
           allowSimd,
@@ -2251,6 +2323,7 @@ export function validateDecodedWasmModule(
     globals,
     tables,
     memCount,
+    mem0Is64,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,
@@ -2348,6 +2421,7 @@ export function validateWasmModuleBytes(
 ): WasmValidateResult {
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
+  const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
     options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
@@ -2368,7 +2442,7 @@ export function validateWasmModuleBytes(
     };
   }
 
-  const decoded = decodeWasmModule(bytes, { simd: allowSimd });
+  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64 });
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -2390,7 +2464,7 @@ export function validateWasmModuleBytes(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd });
+    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64 });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {

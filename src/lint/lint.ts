@@ -64,7 +64,7 @@ import {
 import { lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 
 /** One finding. Problems exit 1; advisories are printed and exit 0. */
 export type LintFinding = {
@@ -551,6 +551,16 @@ export function runLint(argv: readonly string[]): number {
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+
+  if (target !== null && isWasm64Target(target)) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `wasm64 linting is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REFUSED;
   }
 
   let text: string;

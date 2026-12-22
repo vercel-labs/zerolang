@@ -4325,6 +4325,16 @@ export function verifyWasmLeaf(
     disagreements: [],
   };
 
+  if (profile.memory.addressType === "i64") {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `wasm64 static leaf verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (bytes.length > profile.maxSlotBytes) {
     return {
       ...base,
@@ -4510,6 +4520,16 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: null,
     disagreements: [],
   };
+
+  if (profile.memory.addressType === "i64") {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `wasm64 static module verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
 
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {

@@ -43,9 +43,9 @@ Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get insta
 git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
-pnpm run build          # builds dist/guest-exec and dist/zero (scriptc --strict)
+pnpm run build          # builds dist/zero (and dist/guest-exec on Linux)
 install -m 0755 dist/zero ~/.local/bin/zero
-install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
+install -m 0755 dist/guest-exec ~/.local/bin/guest-exec  # Linux only
 zero --help
 ```
 
@@ -104,7 +104,7 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Property | Current value |
 | --- | --- |
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
-| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
+| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` (plus `wasm64-core`, `wasm64-browser` for dual decoding and `validate-wasm`) |
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32) |
 | CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
 | Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, and wasm32, with functional and side-channel proofs) |
@@ -176,7 +176,9 @@ The verifier fails closed on any fact it cannot prove:
   `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
   `zerolang-avx512-v1`. AArch64 ships `zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1` (with
   platform register `x18` always refused). WebAssembly ships `zerolang-wasm32-leaf-v1`,
-  `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, and `zerolang-wasm32-browser-v1`.
+  `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, and `zerolang-wasm32-browser-v1` (plus
+  `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, and `zerolang-wasm64-browser-v1` for dual
+  decoding and `validate-wasm`).
 - **CFG, loop, memory, and call proofs:** builds a reducible CFG with dominators, runs forward
   abstract interpretation preserving branch length guards, certifies bounded loop termination,
   checks constant jump tables, verifies declared bounded recursion, enforces stack and callee-saved
