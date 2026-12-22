@@ -69,11 +69,13 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   64-bit unsigned linear-memory trap-freedom VCs. Every target lowers instructions to SMT-LIB2
   over flat byte memory, fails closed on unmodeled instructions or missing loop invariants or
   ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3` or
-  `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and emits a versioned
-  `zerolang-proof-receipt-v2` JSON receipt binding `schema`, `lowering`, `ir_schema`, `target`,
-  `proof_mode`, `profile`, `code_sha256`, `code_va`, `rodata_va`, `rodata_offset`,
-  `rodata_bytes`, `rodata_sha256`, `elf_segment_align`, `spec_sha256`, `hints_sha256`,
-  `vc_set_sha256`, `solver`, `solver_version`, and `side_channel`.
+  `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and emits a frozen
+  `zerolang-proof-receipt-v2` JSON receipt (schema: `docs/schemas/zerolang-prove-report-v2.schema.json`,
+  normative reference: `docs/experimental/prove-report-v2.md`) binding `schema`, `lowering`,
+  `ir_schema`, `target`, `proof_mode`, `profile`, `code_sha256`, `code_va`, `rodata_va`,
+  `rodata_offset`, `rodata_bytes`, `rodata_sha256`, `elf_segment_align`, `spec_sha256`,
+  `hints_sha256`, `vc_set_sha256`, `solver`, `solver_version`, `counterexample` (extracted
+  strictly from the unweakened condition on `REFUTED`), and `side_channel`.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and
