@@ -1,0 +1,36 @@
+# crypto/ct_memeq (linux-aarch64, 68 bytes, stack_bytes=0)
+# ABI: x0 = a, x1 = b, x2 = len -> x0 = 1 if equal else 0
+# 0x00: movz x3, #0               (i = 0)
+03 00 80 d2
+# 0x04: movz w4, #0               (acc = 0)
+04 00 80 52
+# 0x08: cbz  x2, +0x20            (if len == 0 goto 0x28)
+02 01 00 b4
+# 0x0c: ldrb w5, [x0, x3]         (a[i])
+05 68 63 38
+# 0x10: ldrb w6, [x1, x3]         (b[i])
+26 68 63 38
+# 0x14: eor  w5, w5, w6           (a[i] ^ b[i])
+a5 00 06 4a
+# 0x18: orr  w4, w4, w5           (acc |= diff)
+84 00 05 2a
+# 0x1c: add  x3, x3, #1           (i += 1)
+63 04 00 91
+# 0x20: cmp  x3, x2               (public i < len)
+7f 00 02 eb
+# 0x24: b.lo -0x18                (loop to 0x0c)
+43 ff ff 54
+# 0x28: cmp  w4, #0               (secret Z = (acc == 0))
+9f 00 00 71
+# 0x2c: cset x0, eq               (branchless x0 = (acc == 0) ? 1 : 0)
+e0 17 9f 9a
+# 0x30: movz w4, #0               (erase w4)
+04 00 80 52
+# 0x34: movz w5, #0               (erase w5)
+05 00 80 52
+# 0x38: movz w6, #0               (erase w6)
+06 00 80 52
+# 0x3c: cmp  xzr, xzr             (erase NZCV flags)
+ff 03 1f eb
+# 0x40: ret
+c0 03 5f d6

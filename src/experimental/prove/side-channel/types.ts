@@ -7,6 +7,7 @@ import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 export type CtModelId =
   | "x86_64-doitm-v1"
   | "x86_64-no-mul-v1"
+  | "aarch64-dit-v1"
   | "wasm32-ct-v1"
   | "wasm32-ct-strict-v1";
 
