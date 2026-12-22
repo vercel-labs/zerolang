@@ -88,7 +88,8 @@ const ABI_PARAM_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9
 
 const MAX_ACYCLIC_STEPS = 256;
 const MAX_PATH_STATES = 64;
-const MAX_TERM_CHARS = 8_388_608;
+const MAX_TERM_CHARS = 262_144;
+const MAX_TERM_CHARS_VEC = 8_388_608;
 const MAX_VC_CHARS = 8_388_608;
 const MAX_TOTAL_SMT_CHARS = 67_108_864;
 
@@ -5366,7 +5367,8 @@ export function emitX64ProofVcs(
     }
   }
   const nextSym = { n: 0 };
-  const termBudget = { remaining: MAX_TERM_CHARS };
+  const termBudgetLimit = effVecBits > 0 ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
+  const termBudget = { remaining: termBudgetLimit };
   const entry = freshState("s0", 0, nextSym, termBudget, effVecBits, usesKmask);
   const foldFnNames = new Map<string, string>();
   const baseHeader: string[] = [
@@ -6436,7 +6438,7 @@ export function emitX64ProofVcs(
       const inv = cr.inv;
       const srcScc = sccOf.get(inv.offset);
       for (let i = 0; i < cr.exits.length; i++) {
-        termBudget.remaining = MAX_TERM_CHARS;
+        termBudget.remaining = termBudgetLimit;
         const ex = cr.exits[i] as SymState;
         let goal: string | null = null;
         let tag = "ret";
@@ -6607,7 +6609,7 @@ export function emitX64DiffCheckSmt2(
     di.srcWidth === 512;
   const diffVecBits: 256 | 512 = isAvx512 ? 512 : 256;
   const nextSym = { n: 0 };
-  const termBudget = { remaining: MAX_TERM_CHARS };
+  const termBudget = { remaining: MAX_TERM_CHARS_VEC };
   const entry = freshState("s0", 0, nextSym, termBudget, diffVecBits, isAvx512);
   const stepped = stepIrInsn(entry.st, lifted, bytes.length);
   if (!stepped.ok) {

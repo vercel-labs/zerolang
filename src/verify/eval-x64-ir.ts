@@ -2073,7 +2073,8 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
           next.flags.cf = al < b;
           next.flags.sf = (diff & 0x80) !== 0;
           next.flags.of = (((al ^ b) & (al ^ diff)) & 0x80) !== 0;
-          curRdi = addU64(curRdi, u64FromLoHi(1, 0));
+          next.flags.pf = parityEven8(diff);
+          curRdi = next.flags.df ? subU64(curRdi, u64FromLoHi(1, 0)) : addU64(curRdi, u64FromLoHi(1, 0));
           curRcx = subU64(curRcx, u64FromLoHi(1, 0));
           iters += 1;
           if (diff === 0) break;

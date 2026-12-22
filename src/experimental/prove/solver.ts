@@ -2314,17 +2314,24 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
         const next = waiters.shift();
         if (next !== undefined) next();
       };
+      const nowFn: () => number = opts.nowMs ?? Date.now;
       const baseBatchStarter: AsyncQueryStarter = batchStarter ?? startSmt2Async;
-      const waveStarter: AsyncQueryStarter = (solver, smt2, remainingMs): AsyncSolverHandle => {
+      const waveStarter: AsyncQueryStarter = (solver, smt2, remainingMs, rlimit): AsyncSolverHandle => {
         let cancelled = false;
         let innerCancel: (() => void) | null = null;
+        const queuedDeadlineMs = nowFn() + remainingMs;
         const promise = (async (): Promise<SmtCheckResult> => {
           await acquirePermit();
           if (cancelled || waveAbort.aborted) {
             releasePermit();
             return { status: "timeout", ms: 0, detail: `${solver} cancelled` };
           }
-          const h = baseBatchStarter(solver, smt2, remainingMs);
+          const afterWaitMs = Math.max(0, queuedDeadlineMs - nowFn());
+          if (afterWaitMs <= 0) {
+            releasePermit();
+            return { status: "timeout", ms: 0, detail: `${solver} timeout while queued` };
+          }
+          const h = baseBatchStarter(solver, smt2, afterWaitMs, rlimit);
           innerCancel = h.cancel;
           try {
             return await h.promise;

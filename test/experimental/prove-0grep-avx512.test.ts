@@ -15,6 +15,7 @@ import {
   resolveSolver,
 } from "../../src/experimental/prove/index.ts";
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
+import { createConcreteState, evalX64Ir } from "../../src/verify/eval-x64-ir.ts";
 import { liftX64Insns } from "../../src/verify/lift-x64.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -137,6 +138,37 @@ test("0grep-has_nul_avx512 proves with exact repne scasb and refuses bare scasb"
     const lifted = liftX64Insns(repneDec.insns);
     assert.equal(lifted[0]?.tier, "exact");
     assert.equal(lifted[0]?.stmts[0]?.kind, "repneScasb");
+    // Concrete IR evaluator: `DF=1` scans downward and updates `PF` from `(al - b) & 0xff`.
+    const stRev = createConcreteState(16, { lo: 0x1000, hi: 0 });
+    stRev.mem[2] = 0x00;
+    stRev.mem[3] = 0x41;
+    stRev.mem[4] = 0x42;
+    stRev.regs[0] = { lo: 0x00, hi: 0 }; // rax: al = 0
+    stRev.regs[1] = { lo: 4, hi: 0 }; // rcx = 4
+    stRev.regs[7] = { lo: 0x1004, hi: 0 }; // rdi = 0x1004
+    stRev.flags.df = true;
+    stRev.flags.pf = false;
+    const revRes = evalX64Ir(lifted[0]!, stRev);
+    assert.equal(revRes.ok, true);
+    if (revRes.ok) {
+      assert.equal(revRes.state.regs[7]?.lo, 0x1001); // stopped after scanning 0x1004, 0x1003, 0x1002
+      assert.equal(revRes.state.regs[1]?.lo, 1);
+      assert.equal(revRes.state.flags.zf, true);
+      assert.equal(revRes.state.flags.pf, true); // diff == 0 -> even parity
+    }
+    // Non-matching scan updates `PF` on last comparison (`0x00 - 0x01 = 0xff`, 8 ones -> even; `0x00 - 0x02 = 0xfe`, 7 ones -> odd).
+    const stPf = createConcreteState(16, { lo: 0x1000, hi: 0 });
+    stPf.mem[0] = 0x02;
+    stPf.regs[0] = { lo: 0x00, hi: 0 };
+    stPf.regs[1] = { lo: 1, hi: 0 };
+    stPf.regs[7] = { lo: 0x1000, hi: 0 };
+    stPf.flags.pf = true;
+    const pfRes = evalX64Ir(lifted[0]!, stPf);
+    assert.equal(pfRes.ok, true);
+    if (pfRes.ok) {
+      assert.equal(pfRes.state.flags.zf, false);
+      assert.equal(pfRes.state.flags.pf, false); // 0xfe has 7 set bits -> odd parity
+    }
   }
   const bareDec = decodeLeaf([0xae, 0xc3]);
   assert.equal(bareDec.ok, true);
@@ -370,5 +402,50 @@ test("reduction checker security: (g1)/(g2)/(g3) reject cross-part alias and exi
     }
     const r = checkVcReduction(orig, parts);
     assert.equal(r.ok, false, "same-named existential witnesses from distinct hypotheses must not pool in (g3)");
+  }
+
+  // (5) Security Review on ce82317: input declaring `__SK__` must not collide with (g2) Skolem normalization.
+  // Original VC has an INVALID goal `forall x. x != b` (false at x == b) and declares `__SK__ != b`.
+  // All three parts are genuinely UNSAT, yet the middle part splits on original-VC `__SK__` instead of `sk_1`.
+  {
+    const orig = [
+      "(set-logic AUFBV)",
+      "(declare-const b (_ BitVec 64))",
+      "(declare-const __SK__ (_ BitVec 64))",
+      "(assert (not (= __SK__ b)))",
+      "(assert (not (forall ((x (_ BitVec 64))) (not (= x b)))))",
+      "(check-sat)",
+    ].join("\n");
+    const parts = [
+      [
+        "(set-logic QF_BV)",
+        "(declare-const b (_ BitVec 64))",
+        "(declare-const __SK__ (_ BitVec 64))",
+        "(declare-const sk_0 (_ BitVec 64))",
+        "(assert (not (= __SK__ b)))",
+        "(assert (not (=> (bvult sk_0 b) (not (= sk_0 b)))))",
+        "(check-sat)",
+      ].join("\n"),
+      [
+        "(set-logic QF_BV)",
+        "(declare-const b (_ BitVec 64))",
+        "(declare-const __SK__ (_ BitVec 64))",
+        "(declare-const sk_1 (_ BitVec 64))",
+        "(assert (not (= __SK__ b)))",
+        "(assert (not (=> (= __SK__ b) (not (= sk_1 b)))))",
+        "(check-sat)",
+      ].join("\n"),
+      [
+        "(set-logic QF_BV)",
+        "(declare-const b (_ BitVec 64))",
+        "(declare-const __SK__ (_ BitVec 64))",
+        "(declare-const sk_2 (_ BitVec 64))",
+        "(assert (not (= __SK__ b)))",
+        "(assert (not (=> (and (bvuge sk_2 b) (bvuge (bvsub sk_2 b) #x0000000000000001)) (not (= sk_2 b)))))",
+        "(check-sat)",
+      ].join("\n"),
+    ];
+    const r = checkVcReduction(orig, parts);
+    assert.equal(r.ok, false, "original-VC symbol named __SK__ must not collide with (g2) Skolem normalization");
   }
 });

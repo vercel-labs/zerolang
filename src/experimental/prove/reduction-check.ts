@@ -3532,6 +3532,53 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         if (ent === undefined) { ent = { hasLt: false, eqs: new Set<number>(), ges: [] }; byPair.set(pk, ent); }
         return ent;
       };
+      // Structural collision-proof key: encodes only free occurrences of the part's fresh
+      // Skolem constant `skName` as `"\u0001SK"` and every other atom as `"A:<len>:<text>"`,
+      // so no original-VC symbol (even one literally named `__SK__`) can collide with the Skolem slot.
+      const keyWithSkolem = (e: SExpr, skName: string, bound: Set<string>): string => {
+        if (e.kind === "atom") {
+          if (e.text === skName && !bound.has(skName)) return "\u0001SK";
+          return "A:" + String(e.text.length) + ":" + e.text;
+        }
+        const items = e.items;
+        if (items.length === 3 && (isAtom(items[0], "forall") || isAtom(items[0], "exists")) && isList(items[1])) {
+          const inner = new Set<string>(bound);
+          for (let bi = 0; bi < items[1].items.length; bi++) {
+            const bItem = items[1].items[bi] as SExpr;
+            if (isList(bItem) && bItem.items.length === 2 && (bItem.items[0] as SExpr).kind === "atom") {
+              inner.add((bItem.items[0] as { kind: "atom"; text: string }).text);
+            }
+          }
+          return (
+            "(" +
+            keyWithSkolem(items[0] as SExpr, skName, bound) +
+            " " +
+            keyWithSkolem(items[1] as SExpr, skName, bound) +
+            " " +
+            keyWithSkolem(items[2] as SExpr, skName, inner) +
+            ")"
+          );
+        }
+        if (items.length === 3 && isAtom(items[0], "let") && isList(items[1])) {
+          const inner = new Set<string>(bound);
+          const bParts: string[] = [];
+          for (let bi = 0; bi < items[1].items.length; bi++) {
+            const bItem = items[1].items[bi] as SExpr;
+            if (isList(bItem) && bItem.items.length === 2 && (bItem.items[0] as SExpr).kind === "atom") {
+              const bn = (bItem.items[0] as { kind: "atom"; text: string }).text;
+              bParts.push("(" + keyWithSkolem(bItem.items[0] as SExpr, skName, inner) + " " + keyWithSkolem(bItem.items[1] as SExpr, skName, bound) + ")");
+              inner.add(bn);
+            } else {
+              bParts.push(keyWithSkolem(bItem, skName, bound));
+            }
+          }
+          return "(let (" + bParts.join(" ") + ") " + keyWithSkolem(items[2] as SExpr, skName, inner) + ")";
+        }
+        const parts: string[] = [];
+        for (let ii = 0; ii < items.length; ii++) parts.push(keyWithSkolem(items[ii] as SExpr, skName, bound));
+        return "(" + parts.join(" ") + ")";
+      };
+      const emptyBound = new Set<string>();
       for (let i = 0; i < provedSkolemGoals.length; i++) {
         const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
         if (sg.skSort !== "(_ BitVec 64)") continue;
@@ -3552,29 +3599,24 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         const origAndSk = new Set<string>(origDeclNames);
         origAndSk.add(sg.skName);
         if (!allSymbolsInScope(cond, origAndSk) || !allSymbolsInScope(conseq, origAndSk)) continue;
-        const skMap = new Map<string, SExpr>([[sg.skName, { kind: "atom", text: "__SK__" }]]);
         if (isAtom(cond.items[0], "bvult")) {
           const aExpr = cond.items[1] as SExpr;
           const bExpr = cond.items[2] as SExpr;
           if (inferSmtSort(aExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)" || inferSmtSort(bExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)") continue;
-          const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
-          const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
-          getPart(sexprKey(aNorm), sexprKey(bNorm)).hasLt = true;
+          getPart(keyWithSkolem(aExpr, sg.skName, emptyBound), keyWithSkolem(bExpr, sg.skName, emptyBound)).hasLt = true;
         } else if (isAtom(cond.items[0], "=")) {
           const aExpr = cond.items[1] as SExpr;
           if (inferSmtSort(aExpr, skSortEnv, emptyLocals) !== "(_ BitVec 64)") continue;
-          const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
+          const aKey = keyWithSkolem(aExpr, sg.skName, emptyBound);
           const rhs = cond.items[2] as SExpr;
           if (isList(rhs) && rhs.items.length === 3 && isAtom(rhs.items[0], "bvadd")) {
             const k = parseBv64Const(rhs.items[2] as SExpr);
             const bExpr = rhs.items[1] as SExpr;
             if (k !== null && k < 64 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
-              const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
-              getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(k);
+              getPart(aKey, keyWithSkolem(bExpr, sg.skName, emptyBound)).eqs.add(k);
             }
           } else if (inferSmtSort(rhs, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
-            const bNorm = substSexprVars(rhs, skMap, new Set<string>());
-            getPart(sexprKey(aNorm), sexprKey(bNorm)).eqs.add(0);
+            getPart(aKey, keyWithSkolem(rhs, sg.skName, emptyBound)).eqs.add(0);
           }
         } else if (isAtom(cond.items[0], "and")) {
           const c1 = cond.items[1] as SExpr;
@@ -3597,9 +3639,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               inferSmtSort(aExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)" &&
               inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)"
             ) {
-              const aNorm = substSexprVars(aExpr, skMap, new Set<string>());
-              const bNorm = substSexprVars(bExpr, skMap, new Set<string>());
-              getPart(sexprKey(aNorm), sexprKey(bNorm)).ges.push(w);
+              getPart(keyWithSkolem(aExpr, sg.skName, emptyBound), keyWithSkolem(bExpr, sg.skName, emptyBound)).ges.push(w);
             }
           }
         }
