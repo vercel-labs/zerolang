@@ -18,6 +18,7 @@ import {
   computeExclusionDigests,
   computeExclusionsDigest,
 } from "../src/coverage/exclusions.ts";
+import { computeCovRawRunId, parseCovRawJson, serializeCovRawFile } from "../src/coverage/covraw.ts";
 import { evaluateCoverageGate, parseThresholdBp } from "../src/coverage/gate.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
@@ -214,6 +215,47 @@ test("CI --min* gates enforce exact integer basis-point boundaries, emit full re
 
     // Invalid threshold syntax exits 2
     assert.equal(runCli(["coverage", "report", "--project", projDir, "--counters", covDir, "--min", "105"]).status, 2);
+
+    // Security regression: an unsealed counter artifact (or script-tier artifact) that would
+    // otherwise pass --min 80 (90% covered!) MUST be refused with cov-untrusted-evidence
+    // whenever any gate flag (--min* or --max-excluded) is active, even without --require-sealed!
+    const sealedFile = readdirSync(covDir).find((f) => f.endsWith(".covraw.json"));
+    assert.ok(sealedFile !== undefined);
+    const parsedRes = parseCovRawJson(readFileSync(join(covDir, sealedFile), "utf8"));
+    assert.equal(parsedRes.ok, true);
+    if (!parsedRes.ok) throw new Error("unreachable");
+    const unsealedPath = join(work, "unsealed.covraw.json");
+    writeFileSync(unsealedPath, serializeCovRawFile({ ...parsedRes.file, seal: null }) + "\n", "utf8");
+    const scriptBase = {
+      ...parsedRes.file,
+      provenance: "script" as const,
+      seal: null,
+    };
+    const scriptRunId = computeCovRawRunId(scriptBase);
+    const scriptPath = join(work, "script.covraw.json");
+    writeFileSync(
+      scriptPath,
+      serializeCovRawFile({ ...scriptBase, run_id: scriptRunId, constituent_run_ids: [scriptRunId] }) + "\n",
+      "utf8",
+    );
+
+    // Informational report (no gate flags) still accepts unsealed counters for local inspection
+    const infoOk = runCli(["coverage", "report", "--project", projDir, "--counters", unsealedPath]);
+    assert.equal(infoOk.status, 0, infoOk.stderr || infoOk.stdout);
+
+    // Active --min gate MUST refuse both unsealed direct and unsealed script counters!
+    const unsealedMin = runCli(["coverage", "report", "--project", projDir, "--counters", unsealedPath, "--min", "80"]);
+    assert.equal(unsealedMin.status, 1);
+    assert.equal((JSON.parse(unsealedMin.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
+    const scriptMin = runCli(["coverage", "report", "--project", projDir, "--counters", scriptPath, "--min", "80"]);
+    assert.equal(scriptMin.status, 1);
+    assert.equal((JSON.parse(scriptMin.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
+    // Active --max-excluded gate MUST also refuse unsealed counters!
+    const unsealedBudget = runCli(["coverage", "report", "--project", projDir, "--counters", unsealedPath, "--max-excluded", "5"]);
+    assert.equal(unsealedBudget.status, 1);
+    assert.equal((JSON.parse(unsealedBudget.stdout) as { code: string }).code, "cov-untrusted-evidence");
   });
 });
 
