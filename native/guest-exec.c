@@ -2934,7 +2934,7 @@ int main(int argc, char **argv) {
   st.err_fd = err_pipe[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
   if (coverage) {
-    st.cov_insns = calloc((size_t)code_len, sizeof(uint64_t));
+    st.cov_insns = calloc(code_len > 0 ? (size_t)code_len : 1u, sizeof(uint64_t));
     st.cov_edges = calloc(COV_EDGE_BUCKETS, sizeof(cov_edge));
     if (st.cov_insns == NULL || st.cov_edges == NULL) {
       free(st.cov_insns);

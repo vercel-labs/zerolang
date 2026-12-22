@@ -471,7 +471,11 @@ export function runProjectLeafCasesWithCoverage(
       complete: !truncated && acc.committedCases === parsed.suite.cases.length,
       truncated,
       tool_version: toolVersion,
-      backend: useArm64Emu ? "arm64-emu" : "guest-exec-x64",
+      backend: useArm64Emu
+        ? "arm64-emu"
+        : project.file.target === "linux-aarch64"
+          ? "guest-exec-arm64"
+          : "guest-exec-x64",
     },
     evaluatorKey: keyRes.key,
   });
