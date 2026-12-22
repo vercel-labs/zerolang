@@ -896,6 +896,13 @@ function runCases(
        * host, not the project's case. */
       const host: boolean =
         reply.error.indexOf("helper") >= 0 ||
+        reply.error === "guest-exec-missing" ||
+        reply.error === "guest-build" ||
+        reply.error === "guest-spawn" ||
+        reply.error === "guest-nonsense" ||
+        reply.error === "wsl-missing" ||
+        reply.error === "wsl-no-distribution" ||
+        reply.error === "wsl-not-wsl2" ||
         reply.error === "arch-mismatch" ||
         reply.error === "namespaces-unavailable" ||
         reply.error === "isolation-unavailable";

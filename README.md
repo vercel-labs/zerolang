@@ -43,9 +43,9 @@ Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get insta
 git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
-pnpm run build          # builds dist/guest-exec and dist/zero (scriptc --strict)
+pnpm run build          # builds dist/zero (and dist/guest-exec on Linux)
 install -m 0755 dist/zero ~/.local/bin/zero
-install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
+install -m 0755 dist/guest-exec ~/.local/bin/guest-exec  # Linux only
 zero --help
 ```
 
