@@ -31,7 +31,13 @@ import { X86_64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch } from "../../src/arch/dispatch.ts";
 import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
-import { parseAndValidateSpec, verifySideChannelX64, type RoutineSpec } from "../../src/experimental/prove/index.ts";
+import {
+  parseAndValidateSpec,
+  parseProofHints,
+  verifySideChannelX64,
+  type ProofHints,
+  type RoutineSpec,
+} from "../../src/experimental/prove/index.ts";
 import { parseSmtScript } from "../../src/experimental/prove/reduction-check.ts";
 import { emitX64DiffCheckSmt2, emitX64ProofVcs, type X64DiffConcreteState } from "../../src/experimental/prove/smt-x64.ts";
 import { runSmt2 } from "../../src/experimental/prove/solver.ts";
@@ -685,10 +691,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcBcastZero = emitX64ProofVcs(hexBytes(bcastZeroMaskHex), specZeroBuf, null);
+  const vcBcastZero = emitX64ProofVcs(hexBytes(bcastZeroMaskHex), specZeroBuf, null, false, true);
   assert.equal(vcBcastZero.ok, true, vcBcastZero.ok ? "" : vcBcastZero.message);
   for (const vc of vcBcastZero.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null);
+  const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null, false, true);
   assert.equal(vcBcastOne.ok, true);
   for (const vc of vcBcastOne.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -704,10 +710,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcBcastPartialOk = emitX64ProofVcs(hexBytes(bcastPartialOkHex), spec4, null);
+  const vcBcastPartialOk = emitX64ProofVcs(hexBytes(bcastPartialOkHex), spec4, null, false, true);
   assert.equal(vcBcastPartialOk.ok, true, vcBcastPartialOk.ok ? "" : vcBcastPartialOk.message);
   for (const vc of vcBcastPartialOk.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcBcastPartialOob = emitX64ProofVcs(hexBytes(bcastPartialOobHex), spec4, null);
+  const vcBcastPartialOob = emitX64ProofVcs(hexBytes(bcastPartialOobHex), spec4, null, false, true);
   assert.equal(vcBcastPartialOob.ok, true);
   for (const vc of vcBcastPartialOob.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -721,10 +727,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcOk = emitX64ProofVcs(hexBytes(tailOkHex), spec16, null);
+  const vcOk = emitX64ProofVcs(hexBytes(tailOkHex), spec16, null, false, true);
   assert.equal(vcOk.ok, true, vcOk.ok ? "" : vcOk.message);
   for (const vc of vcOk.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcOob = emitX64ProofVcs(hexBytes(tailOobHex), spec16, null);
+  const vcOob = emitX64ProofVcs(hexBytes(tailOobHex), spec16, null, false, true);
   assert.equal(vcOob.ok, true);
   for (const vc of vcOob.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -737,17 +743,47 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcUnal = emitX64ProofVcs(alignCode, specUnal, null);
+  const vcUnal = emitX64ProofVcs(alignCode, specUnal, null, false, true);
   assert.equal(vcUnal.ok, true);
   for (const vc of vcUnal.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const { spec: specAl } = makeContractAndSpec(
-    "test/vmovdqa64_al",
-    [ptrParam("rdi", "buf", "read", 64, 64)],
-    [u64Param("rax", "out")],
-    [],
-    [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  const specAlParsed = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [
+        { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 64 } },
+        {
+          op: "eq",
+          a: { op: "bitand", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 63 } },
+          b: { op: "lit", sort: "u64", v: 0 },
+        },
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }),
+    null,
   );
-  const vcAl = emitX64ProofVcs(alignCode, specAl, null);
+  assert.equal(specAlParsed.ok, true, specAlParsed.ok ? "" : specAlParsed.message);
+  const hintsAlParsed = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { buf: "rdi", len: "rsi" },
+      ret_bindings: { out: "rax" },
+    }),
+    (specAlParsed as { ok: true; spec: RoutineSpec }).spec,
+  );
+  assert.equal(hintsAlParsed.ok, true, hintsAlParsed.ok ? "" : hintsAlParsed.message);
+  const vcAl = emitX64ProofVcs(
+    alignCode,
+    (specAlParsed as { ok: true; spec: RoutineSpec }).spec,
+    (hintsAlParsed as { ok: true; hints: ProofHints }).hints,
+    false,
+    true,
+  );
   assert.equal(vcAl.ok, true);
   for (const vc of vcAl.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -915,7 +951,7 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "62 f1 7d 48 eb c0", // vpord zmm0, zmm0, zmm0
       "62 f2 7d 48 00 c0", // vpshufb zmm0, zmm0, zmm0
       "62 f1 7d 48 74 c8", // vpcmpeqb k1, zmm0, zmm0
-      "c4 e1 f5 45 c9", // korq k1, k1, k1
+      "c4 e1 f4 45 c9", // korq k1, k1, k1
       "c4 e1 f8 98 c9", // kortestq k1, k1
       "c4 e1 fb 93 c1", // kmovq rax, k1
       "c5 f8 77", // vzeroupper
@@ -1049,10 +1085,10 @@ test("side-channel CT rules refuse secret opmasks on masked memory ops and secre
   const regRegRes = runCt(regRegHex, true);
   assert.equal(regRegRes.ok, true, regRegRes.ok ? "" : regRegRes.message);
 
-  // 5. Secret `vpsllvd` shift count MUST be refused, while immediate `vpsrlw` MUST be allowed
+  // 5. Secret `vpsllvd` shift count MUST be refused under x86_64-no-mul-v1, while immediate `vpsrlw` MUST be allowed
   const varShiftHex =
     "62 f2 7d 48 7c c6 62 f1 7d 48 ef c9 62 f2 75 48 47 c0 62 f1 7d 48 ef c0 c5 f8 77 31 f6 83 c6 00 31 c0 c3";
-  const secVarShift = runCt(varShiftHex, true);
+  const secVarShift = runCt(varShiftHex, true, "x86_64-no-mul-v1");
   assert.equal(secVarShift.ok, false);
   if (!secVarShift.ok) assert.equal(secVarShift.code, "ct-secret-var-latency");
 

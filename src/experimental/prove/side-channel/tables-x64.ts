@@ -27,6 +27,8 @@ import {
   type LatencyVerdict,
 } from "./types.ts";
 
+export const X64_DOITM_LIST_REVISION: string = "2024-03";
+
 export type LatencyRow = {
   opClass: string;
   opName: string;
@@ -398,7 +400,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shift", opName: "vpsrld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shift", opName: "vpslld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "evex_shift", opName: "vpsllvd", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "evex_shift", opName: "vpsllvd", countForm: "any", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
   { opClass: "evex_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -475,6 +477,10 @@ export function lookupX64Latency(insn: DecodedInsn, model: CtModelId): LatencyVe
 
 export function assumedCpuFeatureForModel(model: CtModelId): string {
   return model === "x86_64-doitm-v1" ? "IA32_UARCH_MISC_CTL.DOITM" : "none_fixed_scalar_no_mul";
+}
+
+export function doitmListRevisionForModel(model: CtModelId): string | null {
+  return model === "x86_64-doitm-v1" ? X64_DOITM_LIST_REVISION : null;
 }
 
 /** Exact x86-64 status flags read by a decoded condition mnemonic, or FLAG_BIT_ALL when condition is null. */
@@ -883,6 +889,8 @@ function sha256Text(s: string): string {
 
 export function latencyTableSha256(model: CtModelId): string {
   const lines: string[] = ["model:" + model];
+  const rev = doitmListRevisionForModel(model);
+  if (rev !== null) lines.push("doitm_list_revision:" + rev);
   for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
     const r = X64_LATENCY_TABLE[i] as LatencyRow;
     const v = model === "x86_64-doitm-v1" ? r.doitm : r.noMul;

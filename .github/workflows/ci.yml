@@ -18,9 +18,8 @@ jobs:
   verify:
     name: Verify (Node and scriptc --strict parity)
     runs-on: ubuntu-latest
-    # The suite takes about 20 minutes on ubuntu-latest: build 2m, test:node 13.5m,
-    # test:strict 3.5m, and test:parity 1m. Keep headroom for the last step.
-    timeout-minutes: 25
+    # Keep headroom beyond the ~20-minute build + test:node + test:strict:run + test:parity run.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

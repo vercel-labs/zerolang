@@ -37,6 +37,7 @@ import type {
 } from "../types.ts";
 import {
   assumedCpuFeatureForModel,
+  doitmListRevisionForModel,
   isPartialLane0VectorWrite,
   latencyTableSha256,
   lookupX64FlagSpec,
@@ -586,14 +587,17 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
   if (
     op === "vpxor" || op === "vpxord" || op === "vpxorq" ||
     op === "vpandn" || op === "vpandnd" || op === "vpandnq" ||
-    op === "vpsubb"
+    op === "vpsubb" || op === "vpsubw" || op === "vpsubd" || op === "vpsubq"
   ) {
     for (let i = 0; i < insn.readsRegs.length; i++) {
       if (parseKmaskReg(insn.readsRegs[i] as string) >= 0) return false;
     }
     return insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
   }
-  if (op === "kxorb" || op === "kxorw" || op === "kxord" || op === "kxorq") {
+  if (
+    op === "kxorb" || op === "kxorw" || op === "kxord" || op === "kxorq" ||
+    op === "kandnb" || op === "kandnw" || op === "kandnd" || op === "kandnq"
+  ) {
     return insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
   }
   return false;
@@ -2303,6 +2307,7 @@ export function verifySideChannelX64(
     ok: true,
     model,
     assumedCpuFeature: assumedCpuFeatureForModel(model),
+    doitmListRevision: doitmListRevisionForModel(model),
     cpuTimingModeAttested: false,
     latencyTableSha256: latencyTableSha256(model),
     transferTablesSha256: transferTablesSha256(),
