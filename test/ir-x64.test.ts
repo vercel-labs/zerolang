@@ -199,7 +199,7 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "div rcx", hex: "48 f7 f1" },
     { name: "idiv ecx", hex: "f7 f9" },
     { name: "vpmaddubsw ymm0, ymm1, ymm2", hex: "c4 e2 75 04 c2" },
-    { name: "popcnt rax, rcx", hex: "f3 48 0f b8 c1" },
+    { name: "bextr rax, rcx, rdx", hex: "c4 e2 e8 f7 c1" },
     { name: "bt rax, 3", hex: "48 0f ba e0 03" },
     { name: "lock add [rdi], eax", hex: "f0 01 07" },
     { name: "cmpxchg [rdi], ecx", hex: "0f b1 0f" },

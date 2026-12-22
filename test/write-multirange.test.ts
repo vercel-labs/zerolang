@@ -453,6 +453,8 @@ test("create --template refuses a name it does not have and ranges passed beside
     "elf64-pie-simd",
     "elf64-pie-avx2",
     "elf64-pie-avx2-cet",
+    "elf64-pie-avx512",
+    "elf64-pie-avx512-cet",
     "elf64-pie-cet",
     "elf64-pie-arm64",
     "elf64-pie-neon-arm64",

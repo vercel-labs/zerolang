@@ -329,7 +329,10 @@ function isReg64(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): val
 }
 
 function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
-  return value !== null && arch.vectorRegs.indexOf(value) >= 0;
+  return (
+    value !== null &&
+    (arch.vectorRegs.indexOf(value) >= 0 || arch.vectorRegsExt.indexOf(value) >= 0)
+  );
 }
 
 /** AVX-512 opmask register (`k0`-`k7`): architectural registers a masked routine may write. */

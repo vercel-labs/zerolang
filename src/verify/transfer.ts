@@ -1531,6 +1531,12 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "popcnt" && insn.dstReg !== null) {
+    const w = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, w, null, null));
+    return null;
+  }
+
   if ((op === "tzcnt" || op === "lzcnt") && insn.dstReg !== null) {
     const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
     let provenNonZero = false;
@@ -1715,6 +1721,34 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (insn.dstReg !== null) {
       writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 0xffffffff : 65535, null, null));
     }
+    return null;
+  }
+
+  if (op === "kmovb" || op === "kmovw" || op === "kmovd" || op === "kmovq") {
+    if (insn.dstReg !== null && archGprIndex(arch, insn.dstReg) >= 0) {
+      const bound =
+        op === "kmovb"
+          ? intVal(0, 255, null, null)
+          : op === "kmovw"
+            ? intVal(0, 65535, null, null)
+            : op === "kmovd"
+              ? intVal(0, 0xffffffff, null, null)
+              : topVal();
+      writeReg(state, insn.dstReg, insn.dstSubReg, bound, arch);
+    }
+    return null;
+  }
+
+  if (op === "bzhi" && insn.dstReg !== null) {
+    let res: RegVal = topVal();
+    if (insn.srcReg2 !== null) {
+      const iv = readSub(state, insn.srcReg2, insn.opWidth === 32 ? "low32" : "full64", arch);
+      if (isInt(iv) && iv.lo >= 0 && iv.hi <= 31) {
+        const hiMask = iv.hi === 0 ? 0 : iv.hi === 31 ? 0x7fffffff : ((1 << iv.hi) - 1);
+        res = intVal(0, hiMask, null, null);
+      }
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, res, arch);
     return null;
   }
 

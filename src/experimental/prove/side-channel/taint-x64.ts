@@ -601,19 +601,22 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
 
 function checkMemAddrPublic(st: TaintState, insn: DecodedInsn, access: MemAccess): SideChannelViolation | null {
   // AVX-512 masked memory operations suppress memory faults and cache-line touches per opmask lane,
-  // so a secret-tainted opmask register (k0-k7) leaks secrets through memory access footprint. That
+  // so a secret-tainted opmask register (k1-k7) leaks secrets through memory access footprint. That
   // leak does not depend on where the bytes live, so the mask check runs before the RIP-relative
   // exemption below: a masked load from pinned constant data still leaks its mask.
-  for (let i = 0; i < insn.readsRegs.length; i++) {
-    const rr = insn.readsRegs[i] as string;
-    if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
-      return fail(
-        "ct-secret-mem-addr",
-        insn,
-        "constant-time",
-        "opmask:" + rr,
-        `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
-      );
+  // Plain unmasked `kmov* [mem], kN` stores a mask value to a public address and is dataflow, not masked memory.
+  if (insn.opClass !== "kmask") {
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      const rr = insn.readsRegs[i] as string;
+      if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
+        return fail(
+          "ct-secret-mem-addr",
+          insn,
+          "constant-time",
+          "opmask:" + rr,
+          `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
+        );
+      }
     }
   }
   if (access.ripRelative) return null;

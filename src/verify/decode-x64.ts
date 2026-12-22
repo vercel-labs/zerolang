@@ -164,6 +164,8 @@ function readableInsn(
   if (extras.addr32 !== undefined) insn.addr32 = extras.addr32;
   if (extras.shiftCountKind !== undefined) insn.shiftCountKind = extras.shiftCountKind;
   if (extras.ctrlReg !== undefined) insn.ctrlReg = extras.ctrlReg;
+  if (extras.evexMask !== undefined) insn.evexMask = extras.evexMask;
+  if (extras.evexZeroing !== undefined) insn.evexZeroing = extras.evexZeroing;
 
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
@@ -865,6 +867,8 @@ type VecState = {
   evex: boolean;
   /** The EVEX opmask field, and whether it names a destination rather than a mask. */
   aaa: number;
+  /** EVEX zeroing-masking bit (`P2.7`, `{z}`). */
+  zeroing: boolean;
 };
 
 type VecForm = {
@@ -995,15 +999,19 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0xf3, pp: 0, w: -1, mnemonic: "blsr", opClass: "bmi", layout: "bmi_unary", encoding: "vex", ll: 128 },
   // AVX-512 mask register forms (VEX-encoded).
   { map: 1, opcode: 0x90, pp: 0, w: 1, mnemonic: "kmovq", opClass: "kmask", layout: "kmov_kk", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x91, pp: 0, w: 1, mnemonic: "kmovq", opClass: "kmask", layout: "kmov_mk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x92, pp: 3, w: 1, mnemonic: "kmovq", opClass: "kmask", layout: "kmov_kr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x93, pp: 3, w: 1, mnemonic: "kmovq", opClass: "kmask", layout: "kmov_rk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x90, pp: 1, w: 1, mnemonic: "kmovd", opClass: "kmask", layout: "kmov_kk", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x91, pp: 1, w: 1, mnemonic: "kmovd", opClass: "kmask", layout: "kmov_mk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x92, pp: 3, w: 0, mnemonic: "kmovd", opClass: "kmask", layout: "kmov_kr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x93, pp: 3, w: 0, mnemonic: "kmovd", opClass: "kmask", layout: "kmov_rk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x90, pp: 0, w: 0, mnemonic: "kmovw", opClass: "kmask", layout: "kmov_kk", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x91, pp: 0, w: 0, mnemonic: "kmovw", opClass: "kmask", layout: "kmov_mk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x92, pp: 0, w: 0, mnemonic: "kmovw", opClass: "kmask", layout: "kmov_kr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x93, pp: 0, w: 0, mnemonic: "kmovw", opClass: "kmask", layout: "kmov_rk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x90, pp: 1, w: 0, mnemonic: "kmovb", opClass: "kmask", layout: "kmov_kk", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x91, pp: 1, w: 0, mnemonic: "kmovb", opClass: "kmask", layout: "kmov_mk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x92, pp: 1, w: 0, mnemonic: "kmovb", opClass: "kmask", layout: "kmov_kr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x93, pp: 1, w: 0, mnemonic: "kmovb", opClass: "kmask", layout: "kmov_rk", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x98, pp: 0, w: 1, mnemonic: "kortestq", opClass: "kmask", layout: "kortest", encoding: "vex", ll: 128 },
@@ -1038,6 +1046,10 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x31, pp: 1, w: 1, mnemonic: "kshiftrq", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x33, pp: 1, w: 0, mnemonic: "kshiftld", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x31, pp: 1, w: 0, mnemonic: "kshiftrd", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x32, pp: 1, w: 1, mnemonic: "kshiftlw", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x30, pp: 1, w: 1, mnemonic: "kshiftrw", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x32, pp: 1, w: 0, mnemonic: "kshiftlb", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x30, pp: 1, w: 0, mnemonic: "kshiftrb", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
   // AVX-512F/BW/VL integer forms (EVEX-encoded).
   { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
@@ -1048,12 +1060,14 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xfc, pp: 1, w: 0, mnemonic: "vpaddb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xd4, pp: 1, w: 1, mnemonic: "vpaddq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xf8, pp: 1, w: 0, mnemonic: "vpsubb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xde, pp: 1, w: 0, mnemonic: "vpmaxub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x40, pp: 1, w: 0, mnemonic: "vpmulld", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", opClass: "evex_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x72, pp: 1, w: 0, mnemonic: "vpsrld", opClass: "evex_shift", layout: "shiftimm_d", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", opClass: "evex_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x47, pp: 1, w: 0, mnemonic: "vpsllvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x33, pp: 1, w: 0, mnemonic: "vpmovzxwd", opClass: "evex_mov", layout: "pmovzxwd", encoding: "evex", ll: 0 },
@@ -1062,6 +1076,7 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0x7c, pp: 1, w: 0, mnemonic: "vpbroadcastd", opClass: "evex_broadcast", layout: "bcast_gpr32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7c, pp: 1, w: 1, mnemonic: "vpbroadcastq", opClass: "evex_broadcast", layout: "bcast_gpr64", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x58, pp: 1, w: 0, mnemonic: "vpbroadcastd", opClass: "evex_broadcast", layout: "bcast32", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x59, pp: 1, w: 1, mnemonic: "vpbroadcastq", opClass: "evex_broadcast", layout: "bcast64", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", opClass: "evex_broadcast", layout: "bcast128", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 3, w: 0, mnemonic: "vmovdqu8", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 3, w: 0, mnemonic: "vmovdqu8", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
@@ -1481,17 +1496,51 @@ function decodeVectorLayout(
   const opClass = form.opClass;
   const name = form.mnemonic;
 
-  // The aaa field names an opmask on compare-to-mask forms (`vpcmpeqb k1{k1}, ...`,
-  // `vpcmpub k1{k1}, ...`), masked `vpshufb`, and `vpgatherdd`. Anywhere else a selected
-  // mask changes what the instruction reads or writes, and this decoder refuses it.
+  // EVEX masking and zeroing rules (Intel SDM Vol. 2A/2B):
+  //   - `z == 1` with `aaa == 0` is `#UD` (already refused in `decodeEvex`).
+  //   - `z == 1` is `#UD` on memory-destination stores, compare-to-mask, and gathers.
+  //   - `vpsrldq` and `vpmovb2m` (`mov_to_mask`) take no opmask (`aaa == 0`, `z == 0` required; `#UD` otherwise).
   const allowsMask =
-    layout === "cmp_to_mask" ||
-    layout === "cmp_to_mask_noimm" ||
-    layout === "gather_dd" ||
-    (layout === "vec3" && name === "vpshufb");
+    name !== "vpsrldq" &&
+    (layout === "vec3" ||
+      layout === "movload" ||
+      layout === "movstore" ||
+      layout === "shiftimm" ||
+      layout === "shiftimm_d" ||
+      layout === "pmovzxwd" ||
+      layout === "bcast8" ||
+      layout === "bcast32" ||
+      layout === "bcast64" ||
+      layout === "bcast128" ||
+      layout === "bcast_gpr8" ||
+      layout === "bcast_gpr32" ||
+      layout === "bcast_gpr64" ||
+      layout === "cmp_to_mask" ||
+      layout === "cmp_to_mask_noimm" ||
+      layout === "gather_dd");
+  const allowsZeroing =
+    name !== "vpsrldq" &&
+    (layout === "vec3" ||
+      layout === "movload" ||
+      layout === "movstore" ||
+      layout === "shiftimm" ||
+      layout === "shiftimm_d" ||
+      layout === "pmovzxwd" ||
+      layout === "bcast8" ||
+      layout === "bcast32" ||
+      layout === "bcast64" ||
+      layout === "bcast128" ||
+      layout === "bcast_gpr8" ||
+      layout === "bcast_gpr32" ||
+      layout === "bcast_gpr64");
   if (st.evex && st.aaa !== 0 && !allowsMask) {
     return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
   }
+  if (st.evex && st.zeroing && !allowsZeroing) {
+    return failure("opcode-not-allowed", offset, cur.bytes, `a zero-masked ${name} is architecturally undefined`);
+  }
+  const evexMaskVal: number | undefined = st.evex && st.aaa !== 0 ? st.aaa : undefined;
+  const evexZeroingVal: boolean | undefined = st.evex && st.zeroing ? true : undefined;
 
   const evexRegIdx = (reg: number): number => reg | (st.evex && st.rexR2 ? 16 : 0);
   const evexRmIdx = (rm: number, mod: number): number => rm | (st.evex && st.rexX && mod === 3 ? 16 : 0);
@@ -1510,16 +1559,13 @@ function decodeVectorLayout(
     const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    if (st.evex && st.aaa !== 0 && name !== "vpshufb") {
-      return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
-    }
     const dst = vecReg(evexRegIdx(op0.reg), ll);
     const src1 = vecReg(st.vvvv, ll);
     const src2 = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
     const reads: string[] = [src1];
     if (st.evex && st.aaa !== 0) {
       reads.push(maskName(st.aaa));
-      reads.push(dst);
+      if (!st.zeroing) reads.push(dst);
     }
     if (src2 !== null) reads.push(src2);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
@@ -1533,6 +1579,8 @@ function decodeVectorLayout(
       readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1710,16 +1758,23 @@ function decodeVectorLayout(
     if (typeof imm !== "number") return imm;
     const dst = vecReg(st.vvvv, ll);
     const src = vecReg(evexRmIdx(op0.rm, op0.mod), ll);
+    const reads: string[] = [src];
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
+    }
     return readableInsn(offset, cur, opClass, {
       opName: shiftName,
       dstReg: dst,
       srcReg: src,
       opWidth: ll,
       srcWidth: ll,
-      readsRegs: [src],
+      readsRegs: reads,
       writesRegs: [dst],
       immediate: imm,
       immediateU32: imm,
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1736,6 +1791,10 @@ function decodeVectorLayout(
     const src = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), srcBits) : null;
     const reads: string[] = [];
     if (src !== null) reads.push(src);
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
+    }
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
       opName: name,
@@ -1746,6 +1805,8 @@ function decodeVectorLayout(
       readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1757,8 +1818,8 @@ function decodeVectorLayout(
     const op0r = readModRM(cur, p, memBytes, store ? "write" : "read", tupleScale(st, memBytes));
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    if (st.evex && st.aaa !== 0) {
-      return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
+    if (store && op0.mod !== 3 && st.evex && st.zeroing) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `a zero-masked memory store ${name} is architecturally undefined`);
     }
     const reg = vecReg(evexRegIdx(op0.reg), ll);
     const rmReg = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
@@ -1766,6 +1827,10 @@ function decodeVectorLayout(
     const srcReg = store ? reg : rmReg;
     const reads = store ? [reg] : rmReg === null ? [] : [rmReg];
     const writes = store ? (rmReg === null ? [] : [rmReg]) : [reg];
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing && dstReg !== null) reads.push(dstReg);
+    }
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
       opName: name,
@@ -1776,6 +1841,8 @@ function decodeVectorLayout(
       readsRegs: reads,
       writesRegs: writes,
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1847,6 +1914,10 @@ function decodeVectorLayout(
     const src = op0.mod === 3 ? xmmName(evexRmIdx(op0.rm, op0.mod)) : null;
     const reads: string[] = [];
     if (src !== null) reads.push(src);
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
+    }
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
       opName: name,
@@ -1857,6 +1928,8 @@ function decodeVectorLayout(
       readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1874,8 +1947,10 @@ function decodeVectorLayout(
     }
     const dst = vecReg(evexRegIdx(op0.reg), ll);
     const src = regName(op0.rm, gprW, false);
+    const reads: string[] = [normalizeReg(src)];
     if (st.evex && st.aaa !== 0) {
-      return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
     }
     return readableInsn(offset, cur, opClass, {
       opName: name,
@@ -1883,12 +1958,17 @@ function decodeVectorLayout(
       srcReg: src,
       opWidth: ll,
       srcWidth: gprW,
-      readsRegs: [normalizeReg(src)],
+      readsRegs: reads,
       writesRegs: [dst],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
   if (layout === "bcast128") {
+    if (st.evex && ll === 128) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} requires 256-bit or 512-bit vector length`);
+    }
     if (!need(cur, 1)) {
       return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
     }
@@ -1902,14 +1982,21 @@ function decodeVectorLayout(
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     const dst = vecReg(evexRegIdx(op0.reg), ll);
+    const reads: string[] = memRegs(op0.mem).map(normalizeReg);
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
+    }
     return readableInsn(offset, cur, opClass, {
       opName: name,
       dstReg: dst,
       opWidth: ll,
       srcWidth: 128,
-      readsRegs: memRegs(op0.mem).map(normalizeReg),
+      readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -1961,6 +2048,7 @@ function decodeVectorLayout(
       srcWidth: gprWidth,
       readsRegs: reads,
       writesRegs: [normalizeReg(dst)],
+      flagEffect: name === "shlx" ? "none" : "clobber",
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
@@ -2077,6 +2165,39 @@ function decodeVectorLayout(
       readsRegs: reads,
       writesRegs: [dst, mask],
       memAccess: [{ kind: "read", base, index: indexVec, scale, disp, width: 4, ripRelative: false }],
+      evexMask: evexMaskVal,
+    });
+  }
+
+  if (layout === "kmov_mk") {
+    if (ll !== 128 || st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} requires a 128-bit vector length and no third operand`);
+    }
+    if (!need(cur, 1)) {
+      return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+    }
+    if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} store requires a memory destination`);
+    }
+    const memWidthBytes = name === "kmovq" ? 8 : name === "kmovd" ? 4 : name === "kmovw" ? 2 : 1;
+    const op0r = readModRM(cur, p, memWidthBytes, "write");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    if ((op0.reg & 7) !== op0.reg) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} names a mask register from k0 to k7`);
+    }
+    const srcMask = maskName(op0.reg & 7);
+    const reads: string[] = [srcMask];
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: null,
+      srcReg: srcMask,
+      opWidth: (memWidthBytes * 8) as OperandWidth,
+      srcWidth: 64,
+      readsRegs: reads,
+      writesRegs: [],
+      memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
 
@@ -2237,6 +2358,8 @@ function decodeVectorLayout(
       immediate: imm,
       immediateU32: imm === null ? undefined : imm,
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
     });
   }
 
@@ -2292,6 +2415,7 @@ function decodeVex2(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     rexR2: false,
     evex: false,
     aaa: 0,
+    zeroing: false,
   };
   return decodeVectorForm(cur, offset, st);
 }
@@ -2319,6 +2443,7 @@ function decodeVex3(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     rexR2: false,
     evex: false,
     aaa: 0,
+    zeroing: false,
   };
   return decodeVectorForm(cur, offset, st);
 }
@@ -2348,8 +2473,10 @@ function decodeEvex(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
   if (((p2 >> 4) & 1) !== 0) {
     return failure("opcode-not-allowed", offset, cur.bytes, "an EVEX broadcast or rounding operand is not a form this decoder knows");
   }
-  if (((p2 >> 7) & 1) !== 0) {
-    return failure("opcode-not-allowed", offset, cur.bytes, "an EVEX zeroing mask is not a form this decoder knows");
+  const aaa = p2 & 7;
+  const zeroing = ((p2 >> 7) & 1) !== 0;
+  if (zeroing && aaa === 0) {
+    return failure("opcode-not-allowed", offset, cur.bytes, "EVEX zeroing masking with k0 is architecturally undefined");
   }
   const rexR2 = ((p0 >> 4) & 1) === 0;
   const v2 = ((p2 >> 3) & 1) === 0;
@@ -2364,7 +2491,8 @@ function decodeEvex(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     rexB: ((p0 >> 5) & 1) === 0,
     rexR2,
     evex: true,
-    aaa: p2 & 7,
+    aaa,
+    zeroing,
   };
   return decodeVectorForm(cur, offset, st);
 }

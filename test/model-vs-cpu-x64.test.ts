@@ -37,9 +37,12 @@ import {
   HARNESS_IUT_VA,
   harnessTakenTargetVa,
   hostSupportsAvx,
+  hostSupportsAvx512,
   probeHostCpuid,
+  runAvx512BatchOnRealCpu,
   runBatchOnRealCpu,
   runFaultCheckOnRealCpu,
+  type Avx512CpuInputCase,
   type CpuFeatureName,
   type CpuHarnessMode,
   type CpuInputCase,
@@ -1053,10 +1056,77 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "avx2/vpsrlvd_ymm_ymm_ymm", hex: "c4 e2 75 45 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
     { formId: "avx2/vpsrlvq_ymm_ymm_ymm", hex: "c4 e2 f5 45 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
     { formId: "avx2/vpsravd_ymm_ymm_ymm", hex: "c4 e2 75 46 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    // BMI2 bzhi and POPCNT (x86-64-v2 / x86-64-v3)
+    { formId: "bmi/bzhi_r32", hex: "c4 e2 70 f5 c2", mode: "linear", requiredFeatures: ["lm", "bmi2"], flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/bzhi_r64", hex: "c4 e2 f0 f5 c2", mode: "linear", requiredFeatures: ["lm", "bmi2"], flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "popcnt/r16", hex: "66 f3 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "popcnt/r32", hex: "f3 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "popcnt/r64", hex: "f3 48 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
   );
 
   return forms;
 }
+
+const AVX512_EXACT_CATALOG: readonly { formId: string; hex: string }[] = [
+  { formId: "avx512/kmovb", hex: "c5 f9 92 c8" },
+  { formId: "avx512/kmovw", hex: "c5 f8 92 c8" },
+  { formId: "avx512/kmovd", hex: "c5 fb 92 c8" },
+  { formId: "avx512/kmovq", hex: "c4 e1 fb 92 c8" },
+  { formId: "avx512/kortestb", hex: "c5 f9 98 ca" },
+  { formId: "avx512/kortestw", hex: "c5 f8 98 ca" },
+  { formId: "avx512/kortestd", hex: "c4 e1 f9 98 ca" },
+  { formId: "avx512/kortestq", hex: "c4 e1 f8 98 ca" },
+  { formId: "avx512/korq", hex: "c4 e1 ed 45 cb" },
+  { formId: "avx512/kandq", hex: "c4 e1 ed 41 cb" },
+  { formId: "avx512/kandnq", hex: "c4 e1 ed 42 cb" },
+  { formId: "avx512/kxorq", hex: "c4 e1 ed 47 cb" },
+  { formId: "avx512/kxnorq", hex: "c4 e1 ed 46 cb" },
+  { formId: "avx512/knotq", hex: "c4 e1 f8 44 ca" },
+  { formId: "avx512/kshiftlq", hex: "c4 e3 f9 33 ca 03" },
+  { formId: "avx512/kshiftrq", hex: "c4 e3 f9 31 ca 03" },
+  { formId: "avx512/vmovdqu8_load", hex: "62 f1 7f c9 6f 07" },
+  { formId: "avx512/vmovdqu8_store", hex: "62 f1 7f 49 7f 07" },
+  { formId: "avx512/vmovdqu32_load", hex: "62 f1 7e c9 6f 07" },
+  { formId: "avx512/vmovdqu32_store", hex: "62 f1 7e 49 7f 07" },
+  { formId: "avx512/vmovdqu64_load", hex: "62 f1 fe 48 6f 07" },
+  { formId: "avx512/vmovdqu64_store", hex: "62 f1 fe 48 7f 07" },
+  { formId: "avx512/vmovdqa64_load", hex: "62 f1 fd 48 6f 07" },
+  { formId: "avx512/vmovdqa64_store", hex: "62 f1 fd 48 7f 07" },
+  { formId: "avx512/vpmovzxwd", hex: "62 f2 7d 48 33 c1" },
+  { formId: "avx512/vpandd", hex: "62 f1 75 48 db c2" },
+  { formId: "avx512/vpandq", hex: "62 f1 f5 48 db c2" },
+  { formId: "avx512/vpandnd", hex: "62 f1 75 48 df c2" },
+  { formId: "avx512/vpandnq", hex: "62 f1 f5 48 df c2" },
+  { formId: "avx512/vpord", hex: "62 f1 75 48 eb c2" },
+  { formId: "avx512/vporq", hex: "62 f1 f5 48 eb c2" },
+  { formId: "avx512/vpxord", hex: "62 f1 75 48 ef c2" },
+  { formId: "avx512/vpxorq", hex: "62 f1 f5 c9 ef c2" },
+  { formId: "avx512/vpaddb", hex: "62 f1 75 48 fc c2" },
+  { formId: "avx512/vpaddq", hex: "62 f1 f5 48 d4 c2" },
+  { formId: "avx512/vpsubb", hex: "62 f1 75 48 f8 c2" },
+  { formId: "avx512/vpminub", hex: "62 f1 75 48 da c2" },
+  { formId: "avx512/vpmaxub", hex: "62 f1 75 48 de c2" },
+  { formId: "avx512/vpmulld", hex: "62 f2 75 48 40 c2" },
+  { formId: "avx512/vpshufb", hex: "62 f2 75 48 00 c2" },
+  { formId: "avx512/vpsrlw", hex: "62 f1 7d 48 71 d1 04" },
+  { formId: "avx512/vpsrld", hex: "62 f1 7d 48 72 d1 04" },
+  { formId: "avx512/vpslld", hex: "62 f1 7d 48 72 f1 04" },
+  { formId: "avx512/vpsrldq", hex: "62 f1 7d 48 73 d9 04" },
+  { formId: "avx512/vpsllvd", hex: "62 f2 75 48 47 c2" },
+  { formId: "avx512/vpbroadcastb", hex: "62 f2 7d 48 7a c6" },
+  { formId: "avx512/vpbroadcastd", hex: "62 f2 7d 48 7c c6" },
+  { formId: "avx512/vpbroadcastq", hex: "62 f2 fd 48 7c c6" },
+  { formId: "avx512/vbroadcasti32x4", hex: "62 f2 7d 48 5a 07" },
+  { formId: "avx512/vpcmpeqb", hex: "62 f1 7d 48 74 c9" },
+  { formId: "avx512/vpcmpgtb", hex: "62 f1 7d 48 64 c9" },
+  { formId: "avx512/vpcmpb", hex: "62 f3 7d 48 3f c9 04" },
+  { formId: "avx512/vpcmpub", hex: "62 f3 7d 48 3e c9 02" },
+  { formId: "avx512/vptestmb", hex: "62 f2 7d 48 26 c9" },
+  { formId: "avx512/vptestnmb", hex: "62 f2 7e 48 26 c9" },
+  { formId: "avx512/vptestmd", hex: "62 f2 7d 48 27 c9" },
+  { formId: "avx512/vptestmq", hex: "62 f2 fd 48 27 c9" },
+  { formId: "avx512/vpmovb2m", hex: "62 f2 7e 48 29 c8" },
+];
 
 function compareFlags(
   spec: FormSpec,
@@ -1362,6 +1432,52 @@ test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0
     assert.equal(covered.has(spec.formId), false, `duplicate formId in catalog: ${spec.formId}`);
     totalExecutions += verifyFormAgainstRealCpu(spec);
     covered.add(spec.formId);
+  }
+
+  // Cover 100% of AVX-512 exact forms: verify exact lifting + IR evaluation everywhere, and execute
+  // directly on real AVX-512 silicon whenever the host CPU exposes AVX-512 F/BW/CD/DQ/VL + OSXSAVE.
+  const canRunAvx512 = hostSupportsAvx512();
+  for (const entry of AVX512_EXACT_CATALOG) {
+    assert.equal(covered.has(entry.formId), false, `duplicate formId in AVX-512 catalog: ${entry.formId}`);
+    const { insn, lifted } = decodeOneLifted(entry.hex, 0);
+    assert.equal(classifyExactFormId(insn, lifted), entry.formId);
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO, 0);
+    const zmm = new Uint32Array(512);
+    for (let w = 0; w < 512; w++) zmm[w] = ((w * 0x1020305) ^ 0xa5a55a5a) >>> 0;
+    const k = Array.from({ length: 8 }, (_, idx) => u64FromLoHi((0x0f0f3355 + idx * 0x11111111) >>> 0, (0xaa5500ff ^ (idx * 0x1010101)) >>> 0));
+    const mem = new Uint8Array(CPU_SCRATCH_SIZE);
+    for (let b = 0; b < CPU_SCRATCH_SIZE; b++) mem[b] = (b * 37 + 11) & 0xff;
+    const ymm = new Uint32Array(128);
+    for (let r = 0; r < 16; r++) for (let w = 0; w < 8; w++) ymm[r * 8 + w] = zmm[r * 16 + w]!;
+    const modelIn: X64ConcreteState = {
+      regs: regs.map((w) => u64FromLoHi(w.lo, w.hi)),
+      ymm,
+      zmm: new Uint32Array(zmm),
+      k: k.map((w) => u64FromLoHi(w.lo, w.hi)),
+      flags: { ...ZERO_FLAGS },
+      mem: new Uint8Array(mem),
+      memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
+      rip: 0,
+      halted: false,
+      indirectTarget: null,
+    };
+    const irRes = evalX64Ir(lifted, modelIn);
+    assert.equal(irRes.ok, true, irRes.ok ? "" : `${entry.formId}: ${irRes.message}`);
+    if (canRunAvx512 && irRes.ok) {
+      const tc: Avx512CpuInputCase = { regs, zmm, k, flags: ZERO_FLAGS, mem };
+      const cpu = runAvx512BatchOnRealCpu(entry.hex, [tc])[0]!;
+      for (let r = 0; r < 16; r++) assert.deepEqual(irRes.state.regs[r], cpu.regs[r], `${entry.formId} GPR ${String(r)}`);
+      for (let w = 0; w < 512; w++) assert.equal(irRes.state.zmm![w], cpu.zmm[w], `${entry.formId} zmm[${String(w)}]`);
+      for (let i = 0; i < 8; i++) assert.deepEqual(irRes.state.k![i], cpu.k[i], `${entry.formId} k${String(i)}`);
+      assert.deepEqual(irRes.state.mem, cpu.mem, `${entry.formId} mem`);
+      assert.equal(irRes.state.flags.cf, cpu.flags.cf, `${entry.formId} CF`);
+      assert.equal(irRes.state.flags.zf, cpu.flags.zf, `${entry.formId} ZF`);
+      assert.equal(irRes.state.flags.sf, cpu.flags.sf, `${entry.formId} SF`);
+      assert.equal(irRes.state.flags.of, cpu.flags.of, `${entry.formId} OF`);
+      totalExecutions += 1;
+    }
+    covered.add(entry.formId);
   }
 
   const untested = EXACT_X64_FORM_IDS.filter((id) => !covered.has(id));
