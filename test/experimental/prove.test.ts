@@ -2176,12 +2176,13 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
   }
 
   // 2. Havoc-tier instructions MUST be refused fail-closed by the prover (`prove-unmodeled-insn`):
-  //    - SSE2 `pxor xmm0, xmm0; mov rax, rdi; ret`
-  //    - AVX2 `vpxor ymm0, ymm0, ymm0; mov rax, rdi; ret`
+  //    - SSE float `addps xmm0, xmm1; mov rax, rdi; ret`
+  //    - AVX2 `vpshufb ymm0, ymm1, ymm2; mov rax, rdi; ret` (shuffle stays havoc)
   //    - `syscall; ret`
+  //    AVX2 integer forms lift exact, so `vpxor ymm0, ymm0, ymm0` below must emit and solve.
   const havocCases: { name: string; bytes: number[] }[] = [
     { name: "sse fp addps", bytes: [0x0f, 0x58, 0xc1, 0x48, 0x89, 0xf8, 0xc3] },
-    { name: "avx2 vpxor", bytes: [0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "avx2 vpshufb", bytes: [0xc4, 0xe2, 0x75, 0x00, 0xc2, 0x48, 0x89, 0xf8, 0xc3] },
     { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
   ];
   for (const hc of havocCases) {
@@ -2190,6 +2191,16 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
     if (!res.ok) {
       assert.equal(res.code, "prove-unmodeled-insn", `${hc.name} wrong error code`);
       assert.ok(res.message.includes("havoc"), `${hc.name} message should cite havoc tier: ${res.message}`);
+    }
+  }
+
+  // 2b. AVX2 integer forms are exact-tier now: `vpxor ymm0, ymm0, ymm0` emits and solves.
+  const avx2Exact = emitX64ProofVcs([0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3], simpleSpecRes.spec, null);
+  assert.equal(avx2Exact.ok, true, avx2Exact.ok ? "" : `avx2 vpxor must lift exact: ${avx2Exact.message}`);
+  if (solver.ok && avx2Exact.ok) {
+    for (const vc of avx2Exact.vcs) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", `avx2 vpxor ${vc.name}`);
     }
   }
 

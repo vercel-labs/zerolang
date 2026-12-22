@@ -708,6 +708,41 @@ function buildFormCatalog(): FormSpec[] {
   }
 
   const SSE2: readonly CpuFeatureName[] = ["lm", "sse", "sse2"];
+  const AVX2: readonly CpuFeatureName[] = ["lm", "sse", "sse2", "avx", "avx2"];
+
+  // Full 256-bit inputs for AVX2: four source registers hold rotated copies of each
+  // pattern (so lanes differ within a register), and the other twelve keep distinct
+  // sentinels so any stray vector write shows up.
+  function avx2Cases(): CpuInputCase[] {
+    const patterns: (readonly number[])[] = [
+      [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000],
+      [0xffffffff, 0x80008000, 0x7fff7fff, 0x00ff0080, 0x00010001, 0x00010000, 0x80007fff, 0x01020304],
+      [0x12345678, 0x9abcdef0, 0xfedcba98, 0x76543210, 0x807f01ff, 0x0000ffff, 0xffff8000, 0x00000000],
+      [0x80000000, 0x7fffffff, 0x00000001, 0xfffffffe, 0x00000002, 0x00000000, 0x00000001, 0x00000000],
+      [0xff808000, 0x0100007f, 0x00ff7fff, 0xffff0000, 0x00010000, 0x00000000, 0x00000000, 0x00000001],
+      [0xdeadbeef, 0xcafebabe, 0x01234567, 0x89abcdef, 0x00000003, 0x00000001, 0xffffffff, 0x80000000],
+    ];
+    const out: CpuInputCase[] = [];
+    for (let p = 0; p < patterns.length; p++) {
+      const pat = patterns[p] as readonly number[];
+      const ymm = new Uint32Array(128);
+      for (let r = 0; r < 4; r++) {
+        for (let w = 0; w < 8; w++) {
+          ymm[r * 8 + w] = (pat[(w + p + r) & 7] as number) >>> 0;
+        }
+      }
+      for (let r = 4; r < 16; r++) {
+        for (let w = 0; w < 8; w++) {
+          ymm[r * 8 + w] = ((0xdead0000 ^ (r << 12) ^ (w << 3)) >>> 0);
+        }
+      }
+      const mem = emptyMem();
+      const dv = new DataView(mem.buffer, mem.byteOffset, mem.byteLength);
+      for (let i = 0; i < 8; i++) dv.setUint32(i * 4, (pat[i] as number) >>> 0, true);
+      out.push({ regs: baseRegs(), ymm, flags: ZERO_FLAGS, mem });
+    }
+    return out;
+  }
 
   forms.push(
     // Scalar bitscans (16/32/64-bit bsf/bsr)
@@ -809,6 +844,108 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "sse2/packsswb_xmm_xmm", hex: "66 0f 63 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
     { formId: "sse2/packuswb_xmm_xmm", hex: "66 0f 67 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
     { formId: "sse2/packssdw_xmm_xmm", hex: "66 0f 6b c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+
+    // AVX2 three-operand integer forms, 256-bit and VEX.128 (dst = vvvv op rm)
+    { formId: "avx2/vpand_ymm_ymm_ymm", hex: "c5 f5 db c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_ymm_ymm_m256", hex: "c5 f5 db 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_xmm_xmm_xmm", hex: "c5 f1 db c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_xmm_xmm_m128", hex: "c5 f1 db 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_ymm_ymm_ymm", hex: "c5 f5 df c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_ymm_ymm_m256", hex: "c5 f5 df 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_xmm_xmm_xmm", hex: "c5 f1 df c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_xmm_xmm_m128", hex: "c5 f1 df 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_ymm_ymm_ymm", hex: "c5 f5 eb c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_ymm_ymm_m256", hex: "c5 f5 eb 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_xmm_xmm_xmm", hex: "c5 f1 eb c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_xmm_xmm_m128", hex: "c5 f1 eb 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_ymm_ymm_ymm", hex: "c5 f5 ef c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_ymm_ymm_m256", hex: "c5 f5 ef 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_xmm_xmm_xmm", hex: "c5 f1 ef c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_xmm_xmm_m128", hex: "c5 f1 ef 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_ymm_ymm_ymm", hex: "c5 f5 74 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_ymm_ymm_m256", hex: "c5 f5 74 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_xmm_xmm_xmm", hex: "c5 f1 74 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_xmm_xmm_m128", hex: "c5 f1 74 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_ymm_ymm_ymm", hex: "c5 f5 64 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_ymm_ymm_m256", hex: "c5 f5 64 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_xmm_xmm_xmm", hex: "c5 f1 64 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_xmm_xmm_m128", hex: "c5 f1 64 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_ymm_ymm_ymm", hex: "c5 f5 fc c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_ymm_ymm_m256", hex: "c5 f5 fc 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_xmm_xmm_xmm", hex: "c5 f1 fc c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_xmm_xmm_m128", hex: "c5 f1 fc 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_ymm_ymm_ymm", hex: "c5 f5 d4 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_ymm_ymm_m256", hex: "c5 f5 d4 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_xmm_xmm_xmm", hex: "c5 f1 d4 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_xmm_xmm_m128", hex: "c5 f1 d4 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_ymm_ymm_ymm", hex: "c5 f5 f8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_ymm_ymm_m256", hex: "c5 f5 f8 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_xmm_xmm_xmm", hex: "c5 f1 f8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_xmm_xmm_m128", hex: "c5 f1 f8 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_ymm_ymm_ymm", hex: "c5 f5 da c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_ymm_ymm_m256", hex: "c5 f5 da 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_xmm_xmm_xmm", hex: "c5 f1 da c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_xmm_xmm_m128", hex: "c5 f1 da 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_ymm_ymm_ymm", hex: "c5 f5 de c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_ymm_ymm_m256", hex: "c5 f5 de 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_xmm_xmm_xmm", hex: "c5 f1 de c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_xmm_xmm_m128", hex: "c5 f1 de 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_ymm_ymm_ymm", hex: "c5 f5 f6 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_ymm_ymm_m256", hex: "c5 f5 f6 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_xmm_xmm_xmm", hex: "c5 f1 f6 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_xmm_xmm_m128", hex: "c5 f1 f6 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 immediate shifts (dst = vvvv, source = rm)
+    { formId: "avx2/vpsrlw_ymm_ymm_imm", hex: "c5 fd 71 d1 04", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlw_xmm_xmm_imm", hex: "c5 f9 71 d1 04", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrldq_ymm_ymm_imm", hex: "c5 fd 73 d9 08", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrldq_xmm_xmm_imm", hex: "c5 f9 73 d9 08", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 bitmask extraction
+    { formId: "avx2/vpmovmskb_r32_ymm", hex: "c5 fd d7 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmovmskb_r32_xmm", hex: "c5 f9 d7 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 vector moves (VEX.128 destinations zero bits 255:128)
+    { formId: "avx2/vmovdqa_ymm_ymm", hex: "c5 fd 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_ymm_m256", hex: "c5 fd 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_m256_ymm", hex: "c5 fd 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_xmm_xmm", hex: "c5 f9 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_xmm_m128", hex: "c5 f9 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_m128_xmm", hex: "c5 f9 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_ymm_ymm", hex: "c5 fe 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_ymm_m256", hex: "c5 fe 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_m256_ymm", hex: "c5 fe 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_xmm_xmm", hex: "c5 fa 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_xmm_m128", hex: "c5 fa 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_m128_xmm", hex: "c5 fa 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_xmm_r32", hex: "c5 f9 6e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_r32_xmm", hex: "c5 f9 7e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_xmm_m32", hex: "c5 f9 6e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_m32_xmm", hex: "c5 f9 7e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_xmm_r64", hex: "c4 e1 f9 6e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_r64_xmm", hex: "c4 e1 f9 7e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_xmm_m64", hex: "c4 e1 f9 6e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_m64_xmm", hex: "c4 e1 f9 7e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 broadcasts
+    { formId: "avx2/vpbroadcastb_ymm_xmm", hex: "c4 e2 7d 78 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_ymm_m8", hex: "c4 e2 7d 78 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_xmm_xmm", hex: "c4 e2 79 78 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_xmm_m8", hex: "c4 e2 79 78 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_ymm_xmm", hex: "c4 e2 7d 58 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_ymm_m32", hex: "c4 e2 7d 58 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_xmm_xmm", hex: "c4 e2 79 58 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_xmm_m32", hex: "c4 e2 79 58 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_ymm_xmm", hex: "c4 e2 7d 59 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_ymm_m64", hex: "c4 e2 7d 59 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_xmm_xmm", hex: "c4 e2 79 59 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_xmm_m64", hex: "c4 e2 79 59 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vbroadcasti128_ymm_m128", hex: "c4 e2 7d 5a 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 lane extraction and upper-lane zeroing
+    { formId: "avx2/vextracti128_xmm_ymm_imm", hex: "c4 e3 7d 39 c8 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vextracti128_m128_ymm_imm", hex: "c4 e3 7d 39 0f 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vzeroupper", hex: "c5 f8 77", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
   );
 
   return forms;

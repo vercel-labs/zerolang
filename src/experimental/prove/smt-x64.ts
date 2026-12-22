@@ -686,6 +686,29 @@ function smtVecShiftLanes(
   return bindBv(s, width, concatMsbToLsb(parts));
 }
 
+/**
+ * True when a vector expression reads or produces 256-bit state, so the prover needs the
+ * 256-bit vector model even when every destination register is 128 bits wide (a
+ * `vextracti128` writes an xmm but reads a ymm).
+ */
+function vecExprNeedsYmm256(expr: IrVecExpr): boolean {
+  switch (expr.kind) {
+    case "vecReg":
+      return expr.width === 256;
+    case "vecLoad":
+    case "vecFromGpr":
+      return false;
+    case "vecBinOp":
+      return expr.width === 256 || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
+    case "vecImmOp":
+      return expr.width === 256 || vecExprNeedsYmm256(expr.a);
+    case "vecBroadcast":
+      return expr.width === 256 || vecExprNeedsYmm256(expr.a);
+    case "vecExtract128":
+      return true;
+  }
+}
+
 function lowerVecExpr(
   s: SymState,
   preFlags: SymState,
@@ -778,6 +801,27 @@ function lowerVecExpr(
         return bindBv(s, expr.width, concatMsbToLsb(parts));
       }
       return null;
+    }
+    case "vecBroadcast": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const src = bindBv(s, 128, aRaw);
+      const width = expr.width;
+      if (expr.laneBits === 128) {
+        return bindBv(s, width, width === 256 ? "(concat " + src + " " + src + ")" : src);
+      }
+      const laneBits = expr.laneBits;
+      const lane = "((_ extract " + String(laneBits - 1) + " 0) " + src + ")";
+      const lanes = width / laneBits;
+      const parts: string[] = [];
+      for (let i = 0; i < lanes; i++) parts.push(lane);
+      return bindBv(s, width, concatMsbToLsb(parts));
+    }
+    case "vecExtract128": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const a = bindBv(s, 256, aRaw);
+      return bindBv(s, 128, "((_ extract " + (expr.high ? "255 128" : "127 0") + ") " + a + ")");
     }
     case "vecBinOp": {
       const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
@@ -1396,6 +1440,22 @@ function stepIrInsn(
             code: "prove-unmodeled-insn",
             message: `unmodeled IR writeVec '${stmt.reg}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
           };
+        }
+        break;
+      }
+      case "vzeroUpper": {
+        if (s.vecs === null || s.vecBits !== 256) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `vzeroupper needs the 256-bit vector model at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        for (let v = 0; v < VEC_REG_LIST.length; v++) {
+          const key = VEC_REG_LIST[v] as string;
+          const prev = s.vecs.get(key);
+          if (prev === undefined) continue;
+          s.vecs.set(key, bindBv(s, 256, "(concat " + bvLit(0, 128) + " ((_ extract 127 0) " + prev + "))"));
         }
         break;
       }
@@ -2858,10 +2918,12 @@ export function emitX64ProofVcs(
         if (st.kind === "havocReg" && st.place.reg === "rsp") rspWritten = true;
         if (st.kind === "push" || st.kind === "pop" || st.kind === "call") rspWritten = true;
         if (st.kind === "store" || st.kind === "storeVec" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
-        if (st.kind === "writeVec" || st.kind === "storeVec") {
+        if (st.kind === "writeVec" || st.kind === "storeVec" || st.kind === "vzeroUpper") {
           usesVector = true;
           if (st.kind === "writeVec" && st.width === 256) needsYmm256 = true;
           if (st.kind === "storeVec" && st.bytes === 32) needsYmm256 = true;
+          if (st.kind === "vzeroUpper") needsYmm256 = true;
+          if (st.kind !== "vzeroUpper" && vecExprNeedsYmm256(st.value)) needsYmm256 = true;
         }
         if (st.kind === "writeReg" && (st.value.kind === "vecToGpr" || st.value.kind === "vecMovemask")) {
           usesVector = true;

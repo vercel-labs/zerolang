@@ -729,6 +729,46 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
       }
       return null;
     }
+    case "vecBroadcast": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const words = expr.width === 256 ? 8 : 4;
+      const out = new Uint32Array(8);
+      if (expr.laneBits === 128) {
+        for (let i = 0; i < words; i++) out[i] = a[i & 3]!;
+        return out;
+      }
+      if (expr.laneBits === 8) {
+        const b = vecByte(a, 0);
+        for (let i = 0; i < words * 4; i++) setVecByte(out, i, b);
+        return out;
+      }
+      if (expr.laneBits === 16) {
+        const u = vecU16(a, 0);
+        for (let i = 0; i < words * 2; i++) setVecU16(out, i, u);
+        return out;
+      }
+      if (expr.laneBits === 32) {
+        const u = a[0]!;
+        for (let i = 0; i < words; i++) out[i] = u;
+        return out;
+      }
+      const lo = a[0]!;
+      const hi = a[1]!;
+      for (let i = 0; i < words; i += 2) {
+        out[i] = lo;
+        out[i + 1] = hi;
+      }
+      return out;
+    }
+    case "vecExtract128": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const out = new Uint32Array(8);
+      const base = expr.high ? 4 : 0;
+      for (let i = 0; i < 4; i++) out[i] = a[base + i]!;
+      return out;
+    }
     case "vecBinOp": {
       const a = evalVecExpr(state, tmps, expr.a);
       const b = evalVecExpr(state, tmps, expr.b);
@@ -1201,6 +1241,13 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
         const words = stmt.width === 256 ? 8 : 4;
         for (let k = 0; k < words; k++) next.ymm[base + k] = v[k]!;
         if (stmt.width === 128 && !stmt.preserveUpper128) {
+          for (let k = 4; k < 8; k++) next.ymm[base + k] = 0;
+        }
+        break;
+      }
+      case "vzeroUpper": {
+        for (let r = 0; r < 16; r++) {
+          const base = r * 8;
           for (let k = 4; k < 8; k++) next.ymm[base + k] = 0;
         }
         break;

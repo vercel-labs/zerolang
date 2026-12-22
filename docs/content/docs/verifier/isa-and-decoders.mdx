@@ -120,7 +120,11 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
 - `zerolang-func-v2`: adds explicit local stack frames and multi-region contracts.
 - `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
-- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`).
+- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`). The two-tier IR lifts
+  its integer subset exactly (three-operand bitwise/compare/arithmetic, immediate shifts,
+  `vpmovmskb`, aligned and unaligned moves, broadcast, `vextracti128`, and `vzeroupper`), so
+  functional proofs model those lanes bit-accurately at 128 and 256 bits; AVX2 shuffle and BMI
+  forms and every EVEX form stay `havoc` and are refused by the prover.
 - `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`, `k0`–`k7`).
 
 ## Linux AArch64 decoder and profiles
