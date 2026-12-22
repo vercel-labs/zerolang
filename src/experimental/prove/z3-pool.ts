@@ -21,6 +21,49 @@ import type { ActiveSolver, AsyncQueryStarter, AsyncSolverHandle, SmtCheckResult
 
 const SOFT_TIMEOUT_SLACK_MS = 150;
 const HOST_WATCHDOG_GRACE_MS = 1_000;
+const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
+
+function parsePoolZ3Stats(before: string): { verdict: string | null; steps: number | null; unexpected: string | null } {
+  const rawLines = before.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = (rawLines[i] as string).trim();
+    if (line.length > 0) nonEmpty.push(line);
+  }
+  if (nonEmpty.length === 0) {
+    return { verdict: null, steps: null, unexpected: "z3 produced no output" };
+  }
+  const first = nonEmpty[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  if (nonEmpty.length === 1) {
+    return { verdict: first, steps: null, unexpected: null };
+  }
+  const parsed = parseSmtScript(nonEmpty.slice(1).join("\n"));
+  if (!parsed.ok || parsed.forms.length !== 1) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  const form = parsed.forms[0] as SExpr;
+  if (form.kind !== "list" || form.items.length % 2 !== 0) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  let rlimitCount: number | null = null;
+  for (let i = 0; i < form.items.length; i += 2) {
+    const k = form.items[i] as SExpr;
+    const v = form.items[i + 1] as SExpr;
+    if (k.kind !== "atom" || !k.text.startsWith(":") || v.kind !== "atom") {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    if (k.text === ":rlimit-count" && /^[0-9]+$/.test(v.text)) {
+      const n = Number(v.text);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        rlimitCount = n;
+      }
+    }
+  }
+  return { verdict: first, steps: rlimitCount, unexpected: null };
+}
 
 const ALLOWED_PERSISTENT_COMMANDS = new Set<string>([
   "set-logic",
@@ -97,6 +140,7 @@ export type PersistentZ3PoolStats = {
 type ActiveQueryState = {
   sentinel: string;
   effectiveMs: number;
+  rlimit: number | null;
   startedAt: number;
   stdoutBuf: string;
   stderrBuf: string;
@@ -108,6 +152,7 @@ type ActiveQueryState = {
 type QueuedRequest = {
   smt2: string;
   timeoutMs: number;
+  rlimit: number | null;
   cancelled: boolean;
   resolve: (res: SmtCheckResult) => void;
   activeCancel: (() => void) | null;
@@ -275,6 +320,43 @@ class PersistentZ3Slot {
       return;
     }
 
+    if (st.rlimit !== null) {
+      const stats = parsePoolZ3Stats(before);
+      if (stats.verdict === "unsat") {
+        this.finishActive({ status: "unsat", ms, detail: "unsat", steps: stats.steps }, true);
+        return;
+      }
+      if (stats.verdict === "sat") {
+        this.finishActive({ status: "sat", ms, detail: "sat", steps: stats.steps }, true);
+        return;
+      }
+      if (stats.verdict === "unknown") {
+        const detail =
+          stats.steps !== null && stats.steps >= st.rlimit
+            ? `z3 rlimit (${String(st.rlimit)}) exhausted at ${String(stats.steps)} steps`
+            : "unknown";
+        this.finishActive({ status: "unknown", ms, detail, steps: stats.steps }, false);
+        return;
+      }
+      if (stats.verdict === "timeout") {
+        this.finishActive(
+          { status: "timeout", ms, detail: `z3 timed out after ${String(st.effectiveMs)}ms`, steps: stats.steps },
+          false,
+        );
+        return;
+      }
+      const errDetail = stats.unexpected ?? "z3 produced no output";
+      this.finishActive(
+        {
+          status: "error",
+          ms,
+          detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : "z3 produced no output",
+        },
+        false,
+      );
+      return;
+    }
+
     const rawLines = before.split(/\r?\n/);
     const nonEmpty: string[] = [];
     for (let i = 0; i < rawLines.length; i++) {
@@ -323,8 +405,15 @@ class PersistentZ3Slot {
     );
   }
 
-  run(smt2: string, timeoutMs: number): AsyncSolverHandle {
-    const effectiveMs = Math.max(1, Math.floor(timeoutMs));
+  run(smt2: string, timeoutMs: number, rawRlimit?: number | null): AsyncSolverHandle {
+    const rlimit =
+      rawRlimit !== undefined && rawRlimit !== null && Number.isFinite(rawRlimit) && rawRlimit > 0
+        ? Math.floor(rawRlimit)
+        : null;
+    const effectiveMs =
+      rlimit !== null
+        ? Math.max(Math.floor(timeoutMs), RLIMIT_SAFETY_WATCHDOG_MS)
+        : Math.max(1, Math.floor(timeoutMs));
     const startedAt = Date.now();
     this.seq += 1;
     const sentinel = `__ZL_Z3_DONE_${String(process.pid)}_${String(this.slotId)}_${String(this.seq)}__`;
@@ -344,6 +433,7 @@ class PersistentZ3Slot {
       const st: ActiveQueryState = {
         sentinel,
         effectiveMs,
+        rlimit,
         startedAt,
         stdoutBuf: "",
         stderrBuf: "",
@@ -371,10 +461,18 @@ class PersistentZ3Slot {
       };
 
       const framed =
-        "(reset)\n" +
-        `(set-option :timeout ${String(effectiveMs)})\n` +
-        smt2 +
-        `\n(echo "${sentinel}")\n`;
+        rlimit !== null
+          ? "(reset)\n" +
+            `(set-option :rlimit ${String(rlimit)})\n` +
+            "(set-option :smt.random_seed 0)\n" +
+            "(set-option :sat.random_seed 0)\n" +
+            smt2 +
+            "\n(get-info :all-statistics)\n" +
+            `(echo "${sentinel}")\n`
+          : "(reset)\n" +
+            `(set-option :timeout ${String(effectiveMs)})\n` +
+            smt2 +
+            `\n(echo "${sentinel}")\n`;
       try {
         child.stdin.write(framed, "utf8");
       } catch (e) {
@@ -458,7 +556,7 @@ export class PersistentZ3Pool {
       if (slot === null) return;
       this.queue.shift();
       this.queriesServed += 1;
-      const handle = slot.run(req.smt2, req.timeoutMs);
+      const handle = slot.run(req.smt2, req.timeoutMs, req.rlimit);
       req.activeCancel = handle.cancel;
       handle.promise.then((res: SmtCheckResult) => {
         req.resolve(res);
@@ -466,7 +564,11 @@ export class PersistentZ3Pool {
     }
   }
 
-  startZ3Query(smt2: string, timeoutMs: number): AsyncSolverHandle {
+  startZ3Query(smt2: string, timeoutMs: number, rawRlimit?: number | null): AsyncSolverHandle {
+    const rlimit =
+      rawRlimit !== undefined && rawRlimit !== null && Number.isFinite(rawRlimit) && rawRlimit > 0
+        ? Math.floor(rawRlimit)
+        : null;
     if (this.closed) {
       return {
         solver: "z3",
@@ -477,7 +579,7 @@ export class PersistentZ3Pool {
     const slot = this.pickIdleSlot();
     if (slot !== null) {
       this.queriesServed += 1;
-      return slot.run(smt2, timeoutMs);
+      return slot.run(smt2, timeoutMs, rlimit);
     }
 
     let reqRef: QueuedRequest | null = null;
@@ -485,6 +587,7 @@ export class PersistentZ3Pool {
       const req: QueuedRequest = {
         smt2,
         timeoutMs,
+        rlimit,
         cancelled: false,
         resolve,
         activeCancel: null,
@@ -512,14 +615,14 @@ export class PersistentZ3Pool {
    * pool and delegates non-`z3` or non-persistent-safe queries to `fallbackStarter`.
    */
   createStarter(fallbackStarter: AsyncQueryStarter): AsyncQueryStarter {
-    return (solver: ActiveSolver, smt2: string, timeoutMs: number): AsyncSolverHandle => {
+    return (solver: ActiveSolver, smt2: string, timeoutMs: number, rlimit?: number | null): AsyncSolverHandle => {
       if (solver === "z3" && !this.closed && isPersistentZ3Safe(smt2)) {
-        return this.startZ3Query(smt2, timeoutMs);
+        return this.startZ3Query(smt2, timeoutMs, rlimit);
       }
       if (solver === "z3") {
         this.fallbackQueries += 1;
       }
-      return fallbackStarter(solver, smt2, timeoutMs);
+      return fallbackStarter(solver, smt2, timeoutMs, rlimit);
     };
   }
 

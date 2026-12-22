@@ -113,7 +113,7 @@ caller runs with a contract attached.
 | `exists` | <Num>1</Num> | `zero create` names a directory that already holds a `project.json` |
 | `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
 | `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
-| `profile-verify-only` | <Num>1</Num> | An ISA profile that verifies but cannot run or be proved, such as `zerolang-avx512-v1`, is named by `create --abi`, `project-abi`, a project's `abi`, an ELF image's profile, or a functional proof |
+| `profile-verify-only` | <Num>1</Num> | An ISA profile whose scope is `verify-only` is named by `create --abi`, `project-abi`, a project's `abi`, an ELF image's profile, or a functional proof (every shipped profile in this build has `full` scope) |
 | `project-abi-elf-unsupported` | <Num>1</Num> | `project-abi` names a project whose `app` is an ELF image. Only a raw-range project takes a new `abi` |
 | `image-truncated` | <Num>1</Num> | A range declares `used_length` bytes past the end of `app`, so the image does not hold the leaf the project declares |
 | `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
@@ -164,9 +164,9 @@ caller runs with a contract attached.
 | `elf-padding` | <Num>1</Num> | A byte past a range's used length is not trap padding (`0xCC` on x86-64, `brk #0` on AArch64) |
 | `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
 | `elf-syscall` | <Num>1</Num> | The image fails its syscall policy: a raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope, an audited catalog syscall range, and the project's `allowed_syscalls`; an indirect jump, indirect call, or return could reach a trusted syscall site; a transfer enters a trusted span after its first byte; an `rt_sigaction` handler is not `SIG_DFL` or `SIG_IGN`; or an authored `rt_sigreturn` is present |
-| `elf-isa-profile-violation` | <Num>1</Num> | An instruction in an authored or catalog span is outside the project's ISA profile, or the image holds an AVX-512, mask-register, or gather instruction that no ELF image may carry |
-| `elf-isa-note-missing` | <Num>1</Num> | The image uses x86-64-v2 or x86-64-v3 instructions and lacks the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit |
-| `elf-missing-cpu-gate` | <Num>1</Num> | The image uses x86-64-v2 or x86-64-v3 instructions without a pinned CPUID-checking startup envelope |
+| `elf-isa-profile-violation` | <Num>1</Num> | An instruction in an authored or catalog span is outside the project's ISA profile, or the image holds `vpmaskmovd`, `vpmaskmovq`, or `vpgather*`, which no ELF image may carry |
+| `elf-isa-note-missing` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions and lacks the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit |
+| `elf-missing-cpu-gate` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions without a matching pinned CPUID/XGETBV startup envelope |
 | `project-missing`, `project-invalid` | <Num>1</Num> | The `--project` directory holds no project, or its catalog placement list will not parse |
 
 ## Exception auditing (`verify` and `audit`)
@@ -290,8 +290,7 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 ## Experimental prove
 
 `zero --experimental=prove` reports its verdict codes, exit codes, and the refusals of each
-subcommand on [Proving routines](/docs/prove). The taint, solver, and independent-check codes added
-in 0.14.3 and 0.14.4 are:
+subcommand on [Proving routines](/docs/prove). The taint, solver, and independent-check codes are:
 
 | Code | Exit | Condition |
 | --- | --- | --- |

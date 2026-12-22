@@ -73,17 +73,17 @@ const capabilities = [
   },
   {
     area: "Project store & receipts",
-    commands: "new, create, observe, edit, write, test, revisions, receipt, rollback",
+    commands: "new, create, project-abi, observe, edit, write, test, revisions, receipt, rollback",
     state: "Runs",
     detail:
-      "Starts from static PIE ELF64 templates with pinned startup envelopes (elf64-pie, elf64-pie-cet, elf64-pie-arm64), publishes immutable revisions with external-key HMAC receipts, enforces trap padding across all ranges, runs public cases and script suites before acceptance, and refuses symbolic links.",
+      "Starts from static PIE ELF64 templates with pinned startup envelopes (elf64-pie, elf64-pie-simd, elf64-pie-avx2, elf64-pie-avx2-cet, elf64-pie-avx512, elf64-pie-avx512-cet, elf64-pie-cet, elf64-pie-arm64, elf64-pie-neon-arm64), publishes immutable revisions with external-key HMAC receipts, enforces trap padding across all ranges, runs public cases and script suites before acceptance, and refuses symbolic links.",
   },
   {
     area: "Routine catalog",
     commands: "catalog validate, verify, place",
-    state: "94 bundles (@0.0.0)",
+    state: "95 bundles (@0.0.0)",
     detail:
-      "Ships 94 SHA-256-sealed bundles across 10 domains (83 x86-64 and 11 AArch64, totaling 16,188 code bytes and 375 public cases) using code.hex as source. 90 verify statically without exception and 4 are pinned in catalog/exceptions.json.",
+      "Ships 95 SHA-256-sealed bundles across 10 domains (83 x86-64 and 12 AArch64, totaling 16,272 code bytes and 383 public cases) using code.hex as source. 91 verify statically without exception and 4 are pinned in catalog/exceptions.json.",
   },
   {
     area: "Prebuilt releases",
@@ -208,7 +208,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         <Head
           href={path("/docs/catalog")}
           lead="The hand-written sum_bytes executable is 254 bytes."
-          link="Browse the 94-routine catalog"
+          link="Browse the 95-routine catalog"
           title="Measured artifact size"
         >
           We measured ELF64 file sizes on Linux <code>x86_64</code>. Each

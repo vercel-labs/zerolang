@@ -38,7 +38,11 @@ import {
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+} from "../wasm/interp/index.ts";
 import {
   DEFAULT_WASM_FUZZ_ITERATIONS,
   DEFAULT_WASM_FUZZ_MAX_INPUT,
@@ -1049,7 +1053,9 @@ function wasmFuzzCommand(args: readonly string[]): number {
     } else if (flag === "--max-memory") {
       const v = takeVal();
       const n = v === null ? null : parseNumber(v);
-      if (n === null) return failUsage("--max-memory must be a non-negative integer");
+      if (n === null || n > WASM_HARD_MAX_MEMORY_BYTES) {
+        return failUsage(`--max-memory must be a non-negative integer <= ${String(WASM_HARD_MAX_MEMORY_BYTES)}`);
+      }
       maxMemoryBytes = n;
     } else if (flag === "--max-depth") {
       const v = takeVal();

@@ -114,12 +114,17 @@ export {
 export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
+  clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
   createVcDeadline,
   crosscheckSolversSideBySide,
   elapsedBudgetMs,
   isBitwuzlaEligible,
+  MAX_SOLVER_RLIMIT,
+  MIN_SOLVER_RLIMIT,
+  parseBitwuzlaStatsOutput,
+  parseZ3StatsOutput,
   raceSolversSideBySide,
   remainingBudgetMs,
   resolveSolver,
@@ -136,6 +141,7 @@ export {
   type AsyncSolverHandle,
   type BatchVcOutcome,
   type CrosscheckSummary,
+  type ParsedSolverStats,
   type QueryRunner,
   type RaceOutcome,
   type ReductionStatus,

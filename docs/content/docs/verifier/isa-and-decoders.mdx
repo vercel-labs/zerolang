@@ -112,28 +112,41 @@ Any mismatch returns `"code": "decoder-disagreement"` with the full `disagreemen
 second decoder fails to decode bytes accepted by the primary decoder, verification fails closed with
 `"code": "oracle-failed"`.
 
-## Extended x86-64 profiles (AVX2 and AVX-512)
+## Extended x86-64 profiles (SIMD, AVX2, and AVX-512)
 
 Beyond `zerolang-leaf-v1`, `src/verify/isa-profile.ts` defines extended x86-64 profiles that accept
 larger instruction sets and contract shapes while keeping the same fail-closed decoder cross-check:
 
 - `zerolang-func-v2`: adds explicit local stack frames and multi-region contracts.
-- `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions.
+- `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions, SSSE3 `pshufb`
+  (tagged with required CPU level `x86-64-v2`), and 16/32/64-bit `bsf`/`bsr`. The two-tier IR lifts
+  SSE2 integer vector forms and `bsf`/`bsr` exactly for functional proving, while floating-point
+  forms and SSSE3 `pshufb` stay `havoc`. Static PIE ELF64 template `elf64-pie-simd` provides a
+  3,840-byte `leaf_main` slot.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
-- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`). The two-tier IR lifts
-  its integer subset exactly (three-operand bitwise/compare/arithmetic, immediate shifts,
-  `vpmovmskb`, aligned and unaligned moves, broadcast, `vextracti128`, and `vzeroupper`), so
-  functional proofs model those lanes bit-accurately at 128 and 256 bits; AVX2 shuffle and BMI
-  forms and every EVEX form stay `havoc` and are refused by the prover.
-- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`, `k0`–`k7`). It is
-  verify-only: `zero create --abi`, a project whose `abi` names it, and a functional proof all
-  refuse it with `profile-verify-only`.
+- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), BMI1 (`blsr`, `blsmsk`,
+  `blsi`, `andn`), BMI2 (`bzhi`), `popcnt`, and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts
+  the AVX2 integer set (three-operand bitwise, compare, `vptest`, modular and saturating arithmetic,
+  min/max, multiplies, in-lane shuffles/packs/unpacks, cross-lane permutes,
+  `vinserti128`/`vextracti128`, immediate, register/memory-count, and variable per-lane shifts,
+  `vpmovmskb`, aligned and unaligned moves, broadcasts, and `vzeroupper`), BMI1, `bzhi`, `popcnt`,
+  and `tzcnt`/`lzcnt` exactly at 128 and 256 bits. Unmodeled VEX forms (`vpmaddubsw`, `bextr`,
+  `shlx`) stay `havoc` and are refused by the prover. Static PIE ELF64 templates `elf64-pie-avx2`
+  and `elf64-pie-avx2-cet` carry the `x86-64-v3` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned
+  CPUID/OSXSAVE/XGETBV startup gate.
+- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 integer instructions (`zmm0`–`zmm31`) and
+  `k0`–`k7` opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
+  `{k1}{z}`, with per-lane masked memory fault suppression). It has `full` scope for verification,
+  projects, ELF64 images, and functional and side-channel proving. Static PIE ELF64 templates
+  `elf64-pie-avx512` and `elf64-pie-avx512-cet` carry the `x86-64-v4`
+  `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate.
 
 `zero verify-elf` applies the project's profile to every authored and catalog span except a
 `syscall` instruction, whose site the syscall policy approves on its own. An x86-64 image whose
-instructions need x86-64-v2 or x86-64-v3 must set the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit
-and carry the pinned CPUID-checking startup envelope. AVX-512, mask-register, and gather
-instructions are refused in every ELF image as `elf-isa-profile-violation`.
+instructions need `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` must set the matching
+`GNU_PROPERTY_X86_ISA_1_NEEDED` bit and carry a matching pinned CPUID/XGETBV startup envelope.
+`vpmaskmovd`, `vpmaskmovq`, and `vpgather*` instructions are refused in every ELF image as
+`elf-isa-profile-violation`.
 
 ## Linux AArch64 decoder and profiles
 
@@ -141,11 +154,17 @@ For `linux-aarch64`, `src/verify/decode-arm64.ts` decodes fixed 4-byte A64 instr
 `src/verify/oracle-arm64.ts` (`oracle.name = "builtin-arm64"`) cross-checks every instruction
 independently (`src/verify/cross-check-arm64.ts`).
 
-- `zerolang-leaf-arm64-v1`: scalar A64 instructions for leaves up to 128 bytes. `x0` holds the
-  read-only input pointer, `x1` holds the length, `x0` holds the return value, and `00 00 20 d4`
-  (`brk #0`) is required trap slack.
-- `zerolang-neon-arm64-v1`: adds Advanced SIMD (NEON) and scalar floating-point instructions for
-  routines up to 4,096 bytes.
+- `zerolang-leaf-arm64-v1`: scalar A64 instructions for leaves up to 256 bytes (the `elf64-pie-arm64`
+  template allocates a 128-byte `leaf_main` slot). `x0` holds the read-only input pointer, `x1`
+  holds the length, `x0` holds the return value, and `00 00 20 d4` (`brk #0`) is required trap
+  slack.
+- `zerolang-neon-arm64-v1`: adds ARMv8.0-A Advanced SIMD (NEON) integer and scalar floating-point
+  instructions for routines up to 4,096 bytes. The two-tier IR lifts the modeled NEON integer set
+  (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
+  `tbl`/`tbx`, `cnt`, compares, reductions, shuffles, bitwise, arithmetic, and shifts) exactly for
+  functional proving, while NEON floating-point forms stay refused under functional proving. Static
+  PIE ELF64 template `elf64-pie-neon-arm64` provides a 3,840-byte `leaf_main` slot.
 - Both AArch64 profiles refuse the platform register `x18`, raw `svc` syscalls, PC-relative `adr` and
-  `adrp`, and any `ret` register other than `x30`. PAC and BTI instructions and `PT_GNU_PROPERTY`
-  notes are checked by `verify-elf` and `verify`.
+  `adrp`, and any `ret` register other than `x30`. AAPCS64 callee-saved SIMD registers `v8`–`v15`
+  must be preserved and cannot be listed in `abi.clobbers`. PAC and BTI instructions and
+  `PT_GNU_PROPERTY` notes are checked by `verify-elf` and `verify`.

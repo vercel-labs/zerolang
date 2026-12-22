@@ -224,6 +224,9 @@ export type RuntimeLimits = {
 
 export const WASM_MAX_PAGES: number = 65536;
 
+/** Hard upper bound on interpreter linear memory allocation (4 GiB = 65,536 pages). */
+export const WASM_HARD_MAX_MEMORY_BYTES: number = 4 * 1024 * 1024 * 1024;
+
 export const DEFAULT_LIMITS: RuntimeLimits = {
   fuel: 10_000_000,
   timeoutMs: 5_000,
@@ -266,6 +269,10 @@ export type HostFunc = {
 export type HostMemory = {
   bytes: Uint8Array;
   maxPages: number | null;
+  /** High 32 bits of `maxPages` for memory64 when `maxPages !== null` (defaults to 0). */
+  maxPagesHi?: number | null;
+  /** True for 64-bit Memory64 linear memory (defaults to false). */
+  isMemory64?: boolean;
 };
 
 export type HostGlobal = {

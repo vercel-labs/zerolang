@@ -1,8 +1,9 @@
 # Routine catalog and contracts
 
-Catalog bundles live under `catalog/<domain>/<name>@<version>/` (94 bundles across 10 domains:
-`arena`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`). `<arch>/code.hex`
-is the machine-code source (no `code.bin`).
+Catalog bundles live under `catalog/<domain>/<name>@<version>/` (95 bundles across 10 domains:
+`arena`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`, 83 x86-64 and
+12 AArch64 including AArch64 NEON `catalog/img/row_dirty_mask64@0.0.0`). `<arch>/code.hex` is the
+machine-code source (no `code.bin`).
 
 ## Validate, verify, and place
 
@@ -18,9 +19,12 @@ zero catalog place --project app --bundle catalog/core/find_byte@0.0.0 --range f
 - Never edit bytes inside a placed range.
 - `zero verify` re-verifies every placed bundle and checks caller preconditions against `contract.json`.
 - `catalog verify` checks the alignment every access requires at the addresses the bundle places at
-  (`unaligned-memory-access`), and `verify-elf` applies the project's ISA profile and the
-  `allowed_syscalls` policy to the image. An ELF project may declare `allowed_syscalls` (up to 128
-  canonical Linux names) in `project.json`, and a raw-range project can take another profile with
+  (`unaligned-memory-access`), verifies AArch64 span-bounded NEON loops under their declared
+  `isa_profile`, and refuses writes or declared clobbers on AAPCS64 callee-saved SIMD registers
+  `v8` through `v15`. `verify-elf` applies the project's ISA profile, checks `x86-64-v2` through
+  `x86-64-v4` `GNU_PROPERTY` notes and pinned CPUID/XGETBV startup gates, and enforces the
+  `allowed_syscalls` policy. An ELF project may declare `allowed_syscalls` (up to 128 canonical
+  Linux names) in `project.json`, and a raw-range project can take another profile with
   `zero project-abi`.
 
 ## Calling a placed x86-64 bundle

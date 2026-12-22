@@ -20,6 +20,7 @@ import { truncateUtf8 } from "./profile.ts";
 import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
+  WASM_HARD_MAX_MEMORY_BYTES,
   decodeWasmModule,
   externRefVal,
   f32BitsVal,
@@ -239,7 +240,7 @@ function resolveFuzzFaultMnemonic(
   } else if (insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
     const slice: number[] = [];
     for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-    const dec = decodeWasmInstructions(slice, { simd: true, requireEnd: false });
+    const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, requireEnd: false });
     if (dec.ok && dec.insns.length > 0) {
       mnem = dec.insns[0]!.mnemonic;
     }
@@ -271,10 +272,21 @@ function readU32Padded(bytes: readonly number[], offset: number): number {
   return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
 }
 
-function buildFuzzArgs(ft: WasmFuncType, input: readonly number[], hasMemory: boolean): WasmValue[] {
-  // Standard `(ptr: i32, len: i32) -> ...` leaf ABI passes `(0, input.length)` when linear memory exists.
-  if (hasMemory && ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
-    return [i32Val(0), i32Val(input.length)];
+function buildFuzzArgs(
+  ft: WasmFuncType,
+  input: readonly number[],
+  hasMemory: boolean,
+  isMemory64: boolean,
+): WasmValue[] {
+  // Standard `(ptr, len) -> ...` leaf ABI passes `(0, input.length)` when linear memory exists,
+  // gated on memory address width so wasm32 `(i64, i64)` exports stay untouched.
+  if (hasMemory && ft.params.length === 2) {
+    if (isMemory64 && ft.params[0] === "i64" && ft.params[1] === "i64") {
+      return [i64Val(0, 0), i64Val(input.length >>> 0, Math.floor(input.length / 0x100000000) >>> 0)];
+    }
+    if (!isMemory64 && ft.params[0] === "i32" && ft.params[1] === "i32") {
+      return [i32Val(0), i32Val(input.length)];
+    }
   }
   const out: WasmValue[] = [];
   let cursor = 0;
@@ -346,7 +358,7 @@ function runOneFuzzCase(
       mem0[i] = (input[i] as number) & 0xff;
     }
   }
-  const args = buildFuzzArgs(funcType, input, inst.memories.length > 0);
+  const args = buildFuzzArgs(funcType, input, inst.memories.length > 0, mod.memory0Is64);
   const prep = prepareCall(inst, exportName, args);
   if (!prep.ok) {
     return { kind: "refusal", code: "prepare-error", detail: prep.detail };
@@ -385,7 +397,13 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   const shrink = options.shrink ?? true;
   const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
-  const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const rawMaxMem = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const maxMemoryBytes =
+    rawMaxMem < 0
+      ? 0
+      : rawMaxMem > WASM_HARD_MAX_MEMORY_BYTES
+        ? WASM_HARD_MAX_MEMORY_BYTES
+        : rawMaxMem;
   const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
   const sourceMap = options.sourceMap ?? null;
   const requestedMaxFaults = options.maxFaults ?? MAX_WASM_FUZZ_FAULTS;
