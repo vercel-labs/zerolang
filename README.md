@@ -37,7 +37,8 @@ on the built-in interpreter on every platform.
 
 ### Build from source
 
-Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
+Requirements: Node.js, `pnpm`, and `clang`. On macOS, use the Xcode Command Line Tools.
+On Linux, also install `lld` (Debian/Ubuntu: `apt-get install clang lld`).
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang

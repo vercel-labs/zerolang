@@ -28,7 +28,7 @@ curl -fsSL https://zerolang.ai/install.sh | sh
 (`guest-exec`) is used by `run-leaf`, `trace-leaf`, `run-elf`, and `fuzz` on native images, not by
 any wasm command.
 
-Building from source needs Node.js, `pnpm`, `clang`, and `lld`:
+Building from source needs Node.js, `pnpm`, and `clang`. On Linux, also install `lld`:
 
 ```sh
 pnpm install
