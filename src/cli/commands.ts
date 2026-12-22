@@ -88,7 +88,12 @@ import { checkArm64Offsets } from "../arm64/hex-tools.ts";
 import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+  type WasmValue,
+} from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
 import {
   WASM_TEMPLATES,
@@ -2943,7 +2948,9 @@ function wasmProfileCommand(args: Args): number {
   const memText = flagValue(args, "max-memory");
   if (memText !== null) {
     const parsed = offsetNumber(memText);
-    if (parsed === null) return usageError("invalid --max-memory value: " + memText);
+    if (parsed === null || parsed > WASM_HARD_MAX_MEMORY_BYTES) {
+      return usageError(`invalid --max-memory value: ${memText} (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`);
+    }
     maxMemoryBytes = parsed;
   }
 

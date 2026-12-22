@@ -93,6 +93,7 @@ export {
   VAL_I32,
   VAL_I64,
   VAL_V128,
+  WASM_HARD_MAX_MEMORY_BYTES,
   WASM_MAX_PAGES,
   defaultVal,
   externRefVal,

@@ -150,22 +150,22 @@ This build implements:
   direct calls against a call table, reference types, memory sub-regions, WASI memory effects,
   indirect calls, `memory.grow`, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module, a
   framed hex source, or one function body as hex.
-- The TypeScript interpreter, which steps a module with fuel, wall-clock, memory, and call-depth
-  limits. `zero trace` reports every step, the call graph, memory events, and the machine at the
-  stop, and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset
-  to a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
-  bytes differ from the module's at the first differing offset with `source-image-mismatch`, and a
-  source longer than the module with `source-length-mismatch`, before the module runs.
+- The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
+  wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
+  `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
+  and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset to
+  a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
+  bytes differ from the module's at the first differing offset with `source-image-mismatch`, and
+  a source longer than the module with `source-length-mismatch`, before the module runs.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
   `--target`.
 - `zero fuzz --wasm` and `zero profile --wasm`, which fuzz and profile `.wasm` modules directly on
   the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
   step counts, and `--source` line mapping.
 
-This build does not yet wire `wasm64-*` into the built-in interpreter (`trace`, `fuzz --wasm`,
-`profile --wasm`), hex tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `hex-index`),
-static verifier (`verify-wasm-leaf`, `verify --project`), or prover (`--experimental=prove`);
-each refuses `wasm64` inputs fail-closed.
+This build does not yet wire `wasm64-*` into the hex tools (`fmt`, `lint`, `lint-offsets`,
+`offset propose`, `hex-index`), static verifier (`verify-wasm-leaf`, `verify --project`), or
+prover (`--experimental=prove`); each refuses `wasm64` inputs fail-closed.
 
 This build does not yet wire any wasm target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project

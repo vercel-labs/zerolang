@@ -49,10 +49,8 @@ import {
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
 } from "../src/wasm/index.ts";
-import { lowerDecodedWasmModule } from "../src/wasm/interp/decode.ts";
 import {
   DEFAULT_LIMITS,
-  decodeWasmModule as decodeInterpWasmModule,
   limitsFromProfile,
 } from "../src/wasm/interp/index.ts";
 import { runCli } from "./harness.ts";
@@ -445,19 +443,7 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
   assert.equal(cliVerify.status, 1);
   assert.equal(json(cliVerify).code, "target-not-implemented");
 
-  // 2. Interpreter lowering direct APIs (even with pre-decoded memory64 module) + trace/fuzz/profile CLI.
-  const preDec = decodeWasmModule(m64, { memory64: true });
-  assert.equal(preDec.ok, true);
-  if (preDec.ok) {
-    const lowered = lowerDecodedWasmModule(preDec.module, new Uint8Array(m64));
-    assert.equal(lowered.ok, false);
-  }
-  assert.equal(decodeInterpWasmModule(new Uint8Array(m64)).ok, false);
-  assert.equal(runCli(["trace", "--wasm", wasmPath, "--invoke", "load64"]).status, 1);
-  assert.equal(runCli(["fuzz", "--wasm", wasmPath, "--iterations", "1"]).status, 1);
-  assert.equal(runCli(["profile", "--wasm", wasmPath, "--invoke", "load64"]).status, 1);
-
-  // 3. Prover direct APIs (functional + side-channel) + CLI.
+  // 2. Prover direct APIs (functional + side-channel) + CLI.
   const specParsed = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
