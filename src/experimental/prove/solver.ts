@@ -1646,7 +1646,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
-  const deadline = createVcDeadline(opts.timeoutMs, nowFn());
+  let deadline = createVcDeadline(opts.timeoutMs, nowFn());
   const queries: SolvedQueryRecord[] = [];
   const digests: string[] = [];
   let ccAgreed = 0;
@@ -1849,6 +1849,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       reductionStatus = "rejected";
       reductionError = check.code + ": " + check.message;
     } else {
+      // Start the cumulative solver deadline after deterministic AST reduction checking completes
+      // so solver parts + fallback share one full `timeoutMs` budget.
+      deadline = createVcDeadline(opts.timeoutMs, nowFn());
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
@@ -2292,7 +2295,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       // per-VC deadlines tick simultaneously.
       const hasHeavyMultiPart = indices.some((idx) => {
         const v = opts.vcs[idx] as VcSolveInput;
-        return v.qfParts !== undefined && v.qfParts.length >= 64;
+        return v.qfParts !== undefined && v.qfParts.length >= 32;
       });
       const workerCount = hasHeavyMultiPart ? 1 : Math.min(effectiveJobs, indices.length);
       let activePermits = 0;
@@ -2418,7 +2421,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       for (let i = 0; i < proofIndices.length; i++) {
         const idx = proofIndices[i] as number;
         const v = opts.vcs[idx] as VcSolveInput;
-        if (v.qfParts !== undefined && v.qfParts.length >= 64) {
+        if (v.qfParts !== undefined && v.qfParts.length >= 32) {
           heavyProofIndices.push(idx);
         } else {
           lightProofIndices.push(idx);
