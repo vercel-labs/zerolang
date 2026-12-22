@@ -17,6 +17,7 @@ import {
   DEFAULT_LIMITS,
   F64_OUT,
   I64_OUT,
+  WASM_HARD_MAX_MEMORY_BYTES,
   decodeWasmModule,
   externRefVal,
   f32BitsVal,
@@ -452,7 +453,7 @@ function resolveInsnMnemonic(
     if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
       const slice: number[] = [];
       for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-      const dec = decodeWasmInstructions(slice, { simd: true, requireEnd: false });
+      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, requireEnd: false });
       if (dec.ok && dec.insns.length > 0) {
         mnem = dec.insns[0]!.mnemonic;
       }
@@ -488,7 +489,13 @@ export function profileWasmModule(
 ): WasmProfileReport {
   const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
-  const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const rawMaxMem = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const maxMemoryBytes =
+    rawMaxMem < 0
+      ? 0
+      : rawMaxMem > WASM_HARD_MAX_MEMORY_BYTES
+        ? WASM_HARD_MAX_MEMORY_BYTES
+        : rawMaxMem;
   const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
   const top = options.top ?? DEFAULT_WASM_PROFILE_TOP;
   const maxBuckets =
@@ -670,9 +677,14 @@ export function profileWasmModule(
     if (expFuncIdx >= decoded.module.importedFuncCount) {
       const typeIdx = decoded.module.funcTypeIndices[expFuncIdx - decoded.module.importedFuncCount];
       const ft = typeIdx !== undefined ? decoded.module.types[typeIdx] : undefined;
-      if (ft !== undefined && ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
-        args.push(i32Val(0));
-        args.push(i32Val(stdinBytes.length));
+      if (ft !== undefined && ft.params.length === 2) {
+        if (decoded.module.memory0Is64 && ft.params[0] === "i64" && ft.params[1] === "i64") {
+          args.push(i64Val(0, 0));
+          args.push(i64Val(stdinBytes.length >>> 0, Math.floor(stdinBytes.length / 0x100000000) >>> 0));
+        } else if (!decoded.module.memory0Is64 && ft.params[0] === "i32" && ft.params[1] === "i32") {
+          args.push(i32Val(0));
+          args.push(i32Val(stdinBytes.length));
+        }
       }
     }
   }

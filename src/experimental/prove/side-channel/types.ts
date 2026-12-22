@@ -4,7 +4,12 @@
 import type { CallContext } from "../../../verify/calls.ts";
 import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 
-export type CtModelId = "x86_64-doitm-v1" | "x86_64-no-mul-v1";
+export type CtModelId =
+  | "x86_64-doitm-v1"
+  | "x86_64-no-mul-v1"
+  | "aarch64-dit-v1"
+  | "wasm32-ct-v1"
+  | "wasm32-ct-strict-v1";
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 
@@ -91,7 +96,9 @@ export type SideChannelSuccess = {
   ok: true;
   model: CtModelId;
   assumedCpuFeature: string;
+  doitmListRevision?: string | null;
   cpuTimingModeAttested: false;
+  hostJitErasureUnverified?: boolean;
   latencyTableSha256: string;
   transferTablesSha256: string;
   declassified: DeclassifiedEntry[];
@@ -109,6 +116,12 @@ export type SideChannelResult = SideChannelSuccess | SideChannelViolation;
  */
 export type CalleeSideChannelSummary = {
   rangeId: string;
+  /**
+   * The offset inside the range this summary was proved for. A proof starts at the entry it
+   * was run from, so a summary of the range's own entry (`0`, the default when the field is
+   * absent) says nothing about an interior offset a call may enter at.
+   */
+  entryOffset?: number;
   codeSha256: string;
   model: CtModelId;
   latencyTableSha256: string;
@@ -134,7 +147,9 @@ export type SideChannelReceipt = {
   skipped_by_mode?: boolean;
   model?: CtModelId;
   assumed_cpu_feature?: string;
+  doitm_list_revision?: string | null;
   cpu_timing_mode_attested?: false;
+  host_jit_erasure_unverified?: boolean;
   latency_table_sha256?: string;
   transfer_tables_sha256?: string;
   constant_time?: boolean;

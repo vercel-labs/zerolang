@@ -52,7 +52,14 @@ import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithMap } from "../../verify/source-map.ts";
 import { checkWasmOffsets, lintWasmSource } from "../../wasm/hex-tools.ts";
 import { readWasmFileBounded } from "../../wasm/interp/io.ts";
-import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "../../wasm/targets.ts";
+import {
+  isWasm64Profile,
+  isWasm64Target,
+  isWasmTarget,
+  validateWasmTargetAndAbi,
+  WASM32_LEAF_PROFILE,
+  wasmProfileById,
+} from "../../wasm/targets.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../../wasm/types.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import {
@@ -209,6 +216,17 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
   ) {
     return usageResult(`unknown target "${target}"`);
   }
+  if (target !== null && isWasm64Target(target)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `wasm64 scoped linting is not yet implemented for target ${target}`,
+        file,
+      }),
+    );
+  }
   const read = readHexFileBounded(file);
   if (read.ok === false) {
     return usageResult(read.message);
@@ -287,6 +305,17 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
+  }
+  if (target !== null && isWasm64Target(target)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `wasm64 scoped offset checking is not yet implemented for target ${target}`,
+        file,
+      }),
+    );
   }
   const read = readHexFileBounded(file);
   if (read.ok === false) {
@@ -858,6 +887,19 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     profile = resolved;
   }
 
+  if (isWasm64Profile(profile)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `wasm64 scoped leaf verification is not yet implemented for profile ${profile.id}`,
+        profile: profile.id,
+        target: profile.target,
+      }),
+    );
+  }
+
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
     if (read.ok === false) {
@@ -964,6 +1006,19 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
     const resolved = wasmProfileById(profileArg);
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
+  }
+
+  if (profile !== null && isWasm64Profile(profile)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `wasm64 scoped validation is not yet implemented for profile ${profile.id}`,
+        profile: profile.id,
+        target: profile.target,
+      }),
+    );
   }
 
   const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;

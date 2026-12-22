@@ -1,5 +1,5 @@
 /**
- * Starting WebAssembly (`wasm32` and `wasm64`) module templates with fixed-size function slots.
+ * Starting WebAssembly (`wasm32`) module templates with fixed-size function slots.
  *
  * Every byte of a template container and starter body is authored verbatim here as hex,
  * matching the no-generated-code rule in `AGENTS.md` and `src/templates/templates.ts`.
@@ -30,9 +30,9 @@ import {
 export type WasmTemplate = {
   /** The name `--template` accepts. */
   name: string;
-  /** The WebAssembly target this template belongs to. */
+  /** The wasm32 target this template belongs to. */
   target: WasmTargetId;
-  /** The profile/ABI governing this template's slot, memory, and imports. */
+  /** The wasm32 profile/ABI governing this template's slot, memory, and imports. */
   abi: WasmProfileId;
   /** One-line description of the container and slot layout. */
   summary: string;
@@ -257,131 +257,6 @@ const WASM32_BROWSER_HEADER = [
   "0045: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
 ].join("\n");
 
-const WASM64_CORE_INTENT = [
-  "# Intent",
-  "",
-  "This wasm64-core module declares one memory64 (i64 index) of 1..1 pages",
-  "and exports `memory` and `leaf_main(ptr: i64, len: i64) -> i64`.",
-  "",
-  "## Behavior",
-  "",
-  "Replace this paragraph with the exact return value for each input.",
-  "",
-].join("\n");
-
-const WASM64_CORE_SIMD_INTENT = [
-  "# Intent",
-  "",
-  "This wasm64-core SIMD module declares one memory64 of 1..16 pages",
-  "and exports `memory` and `simd_main(ptr: i64, len: i64) -> i64`.",
-  "",
-  "## Behavior",
-  "",
-  "Replace this paragraph with the exact return value and linear memory output for each input.",
-  "",
-].join("\n");
-
-const WASM64_WASI_INTENT = [
-  "# Intent",
-  "",
-  "This wasm64-wasi module imports `fd_write` and `proc_exit` with memory64 pointer types,",
-  "declares one memory64 of 1..256 pages, and exports `_start() -> ()`.",
-  "",
-  "## Behavior",
-  "",
-  "Replace this paragraph with the CLI output, `/fixture` reads, and exit status for each input.",
-  "",
-].join("\n");
-
-const WASM64_BROWSER_INTENT = [
-  "# Intent",
-  "",
-  "This wasm64-browser module imports nothing,",
-  "declares one memory64 of 1..256 pages, and exports `memory` and `run(ptr: i64, len: i64) -> i64`.",
-  "",
-  "## Behavior",
-  "",
-  "Replace this paragraph with the exact return value and linear memory output for each input.",
-  "",
-].join("\n");
-
-/**
- * `wasm64-core` container. Same section sizes and offsets as `wasm32-core`.
- * The function type is `(i64, i64) -> i64` and the memory flags byte is `0x05` (memory64, explicit max).
- */
-const WASM64_CORE_HEADER = [
-  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
-  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
-  "000e: 01 60 02 7e 7e 01 7e                         ; 1 type: (i64, i64) -> (i64)",
-  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
-  "001b: 01 00                                        ; 1 func: type 0",
-  "001d: 05 84 80 80 80 00                            ; memory section, padded size 4",
-  "0023: 01 05 01 01                                  ; 1 memory64: min 1, max 1 page (64 KiB)",
-  "0027: 07 96 80 80 80 00                            ; export section, padded size 22",
-  "002d: 02                                           ; 2 exports",
-  "002e: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
-  "0037: 09 6c 65 61 66 5f 6d 61 69 6e 00 00          ; \"leaf_main\" -> func 0",
-  "0043: 0a 86 82 80 80 00 01                         ; code section, padded size 262, 1 body",
-  "004a: 80 82 80 80 00                               ; func 0 body_size = 256 (padded u32 LEB128)",
-].join("\n");
-
-const WASM64_CORE_SIMD_HEADER = [
-  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
-  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
-  "000e: 01 60 02 7e 7e 01 7e                         ; 1 type: (i64, i64) -> (i64)",
-  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
-  "001b: 01 00                                        ; 1 func: type 0",
-  "001d: 05 84 80 80 80 00                            ; memory section, padded size 4",
-  "0023: 01 05 01 10                                  ; 1 memory64: min 1, max 16 pages (1 MiB)",
-  "0027: 07 96 80 80 80 00                            ; export section, padded size 22",
-  "002d: 02                                           ; 2 exports",
-  "002e: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
-  "0037: 09 73 69 6d 64 5f 6d 61 69 6e 00 00          ; \"simd_main\" -> func 0",
-  "0043: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
-  "004a: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
-].join("\n");
-
-const WASM64_WASI_HEADER = [
-  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
-  "0008: 01 90 80 80 80 00                            ; type section, padded size 16",
-  "000e: 03                                           ; 3 types",
-  "000f: 60 04 7f 7e 7e 7e 01 7f                      ; type 0: (i32, i64, i64, i64) -> (i32)",
-  "0017: 60 01 7f 00                                  ; type 1: (i32) -> ()",
-  "001b: 60 00 00                                     ; type 2: () -> ()",
-  "001e: 02 c6 80 80 80 00                            ; import section, padded size 70",
-  "0024: 02                                           ; 2 imports",
-  "0025: 16 77 61 73 69 5f 73 6e 61 70 73 68 6f 74 5f 70 72 65 76 69 65 77 31 ; \"wasi_snapshot_preview1\"",
-  "003c: 08 66 64 5f 77 72 69 74 65 00 00             ; \"fd_write\" -> func type 0",
-  "0047: 16 77 61 73 69 5f 73 6e 61 70 73 68 6f 74 5f 70 72 65 76 69 65 77 31 ; \"wasi_snapshot_preview1\"",
-  "005e: 09 70 72 6f 63 5f 65 78 69 74 00 01          ; \"proc_exit\" -> func type 1",
-  "006a: 03 82 80 80 80 00                            ; function section, padded size 2",
-  "0070: 01 02                                        ; 1 defined func (func 2): type 2",
-  "0072: 05 85 80 80 80 00                            ; memory section, padded size 5",
-  "0078: 01 05 01 80 02                               ; 1 memory64: min 1, max 256 pages (16 MiB)",
-  "007d: 07 93 80 80 80 00                            ; export section, padded size 19",
-  "0083: 02                                           ; 2 exports",
-  "0084: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
-  "008d: 06 5f 73 74 61 72 74 00 02                   ; \"_start\" -> func 2",
-  "0096: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
-  "009d: 80 c0 80 80 00                               ; func 2 body_size = 8192 (padded u32 LEB128)",
-].join("\n");
-
-const WASM64_BROWSER_HEADER = [
-  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
-  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
-  "000e: 01 60 02 7e 7e 01 7e                         ; 1 type: (i64, i64) -> (i64)",
-  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
-  "001b: 01 00                                        ; 1 func: type 0",
-  "001d: 05 85 80 80 80 00                            ; memory section, padded size 5",
-  "0023: 01 05 01 80 02                               ; 1 memory64: min 1, max 256 pages (16 MiB)",
-  "0028: 07 90 80 80 80 00                            ; export section, padded size 16",
-  "002e: 02                                           ; 2 exports",
-  "002f: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
-  "0038: 03 72 75 6e 00 00                            ; \"run\" -> func 0",
-  "003e: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
-  "0045: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
-].join("\n");
-
 export const WASM_TEMPLATES: readonly WasmTemplate[] = [
   {
     name: "wasm32-core",
@@ -441,66 +316,6 @@ export const WASM_TEMPLATES: readonly WasmTemplate[] = [
     leaf_hex: STARTER_RETURN_LEN_HEX,
     starter: "returns the input length",
     intent: WASM_BROWSER_INTENT,
-    tests: EMPTY_TESTS,
-  },
-  {
-    name: "wasm64-core",
-    target: "wasm64-core",
-    abi: "zerolang-wasm64-leaf-v1",
-    summary: "a wasm64-core module with 1 page memory64 and one 256-byte fixed leaf slot",
-    range_id: "leaf_main",
-    size_offset: 74,
-    file_offset: 79,
-    capacity: WASM_CORE_LEAF_MAX_BYTES,
-    header_hex: WASM64_CORE_HEADER,
-    leaf_hex: STARTER_RETURN_LEN_HEX,
-    starter: "returns the input length",
-    intent: WASM64_CORE_INTENT,
-    tests: EMPTY_TESTS,
-  },
-  {
-    name: "wasm64-core-simd",
-    target: "wasm64-core",
-    abi: "zerolang-wasm64-simd-v1",
-    summary: "a wasm64-core SIMD module with 16-page memory64 and one 8,192-byte fixed slot",
-    range_id: "simd_main",
-    size_offset: 74,
-    file_offset: 79,
-    capacity: WASM_CORE_SIMD_MAX_BYTES,
-    header_hex: WASM64_CORE_SIMD_HEADER,
-    leaf_hex: STARTER_RETURN_LEN_HEX,
-    starter: "returns the input length",
-    intent: WASM64_CORE_SIMD_INTENT,
-    tests: EMPTY_TESTS,
-  },
-  {
-    name: "wasm64-wasi",
-    target: "wasm64-wasi",
-    abi: "zerolang-wasm64-wasi-v1",
-    summary: "a wasm64-wasi preview1 module with bounded 16 MiB memory64 and one 8,192-byte _start slot",
-    range_id: "wasi_start",
-    size_offset: 157,
-    file_offset: 162,
-    capacity: WASM_MODULE_SLOT_MAX_BYTES,
-    header_hex: WASM64_WASI_HEADER,
-    leaf_hex: STARTER_WASI_RETURN_HEX,
-    starter: "returns cleanly from _start",
-    intent: WASM64_WASI_INTENT,
-    tests: EMPTY_TESTS,
-  },
-  {
-    name: "wasm64-browser",
-    target: "wasm64-browser",
-    abi: "zerolang-wasm64-browser-v1",
-    summary: "a zero-import wasm64-browser module with bounded 16 MiB memory64 and one 8,192-byte run slot",
-    range_id: "browser_run",
-    size_offset: 69,
-    file_offset: 74,
-    capacity: WASM_MODULE_SLOT_MAX_BYTES,
-    header_hex: WASM64_BROWSER_HEADER,
-    leaf_hex: STARTER_RETURN_LEN_HEX,
-    starter: "returns the input length",
-    intent: WASM64_BROWSER_INTENT,
     tests: EMPTY_TESTS,
   },
 ];

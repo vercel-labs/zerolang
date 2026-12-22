@@ -69,6 +69,8 @@ part of the binary that produces them.
 | `non-monotone-back-edge` | <Num>1</Num> | A loop cannot be shown to end: its counter has no bounded value, or the analysis does not converge |
 | `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, or the stack budget or alignment is broken |
 | `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the region its pointer was declared over or the bounded stack frame, uses absolute addressing, or names a region no declaration bounds |
+| `unaligned-memory-access` | <Num>1</Num> | A load or store requires 2 to 64 bytes of alignment that the verifier cannot prove for the stack frame, the pinned constant segment, or a declared region. `verify-elf` reports it for a RIP-relative access at the address the image loads at |
+| `decoder-missing-align` | <Num>1</Num> | A decoded memory access carries no alignment requirement, so the verifier cannot check the access. The check fails closed |
 
 ## Contract-driven verification
 
@@ -111,6 +113,8 @@ caller runs with a contract attached.
 | `exists` | <Num>1</Num> | `zero create` names a directory that already holds a `project.json` |
 | `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
 | `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
+| `profile-verify-only` | <Num>1</Num> | An ISA profile whose scope is `verify-only` is named by `create --abi`, `project-abi`, a project's `abi`, an ELF image's profile, or a functional proof (every shipped profile in this build has `full` scope) |
+| `project-abi-elf-unsupported` | <Num>1</Num> | `project-abi` names a project whose `app` is an ELF image. Only a raw-range project takes a new `abi` |
 | `image-truncated` | <Num>1</Num> | A range declares `used_length` bytes past the end of `app`, so the image does not hold the leaf the project declares |
 | `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
 | `leaf-file-too-large` | <Num>1</Num> | A `--leaf-file` is larger than <Num>1048576</Num> bytes. Its size alone decides the refusal, and the text it holds is read up to that limit only. A leaf path that is not a regular file is a usage error, exit <Num>2</Num> |
@@ -159,7 +163,10 @@ caller runs with a contract attached.
 | `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or trap padding |
 | `elf-padding` | <Num>1</Num> | A byte past a range's used length is not trap padding (`0xCC` on x86-64, `brk #0` on AArch64) |
 | `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
-| `elf-syscall` | <Num>1</Num> | A raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope and audited catalog syscall ranges |
+| `elf-syscall` | <Num>1</Num> | The image fails its syscall policy: a raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope, an audited catalog syscall range, and the project's `allowed_syscalls`; an indirect jump, indirect call, or return could reach a trusted syscall site; a transfer enters a trusted span after its first byte; an `rt_sigaction` handler is not `SIG_DFL` or `SIG_IGN`; or an authored `rt_sigreturn` is present |
+| `elf-isa-profile-violation` | <Num>1</Num> | An instruction in an authored or catalog span is outside the project's ISA profile, or the image holds `vpmaskmovd`, `vpmaskmovq`, or `vpgather*`, which no ELF image may carry |
+| `elf-isa-note-missing` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions and lacks the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit |
+| `elf-missing-cpu-gate` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions without a matching pinned CPUID/XGETBV startup envelope |
 | `project-missing`, `project-invalid` | <Num>1</Num> | The `--project` directory holds no project, or its catalog placement list will not parse |
 
 ## Exception auditing (`verify` and `audit`)
@@ -201,6 +208,8 @@ caller runs with a contract attached.
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
 | `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
+| `cpu-feature-missing` | <Num>2</Num> | The host CPU lacks a feature the guest's code needs, so the verified leaf or image never starts. The detail names the missing features |
+| `cpu-scan-undecodable` | <Num>2</Num> | The helper cannot decode the code it must scan for the CPU level, so it refuses before a guest starts |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
 
 ## Profiling
@@ -278,6 +287,27 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | `negative-length` | The span cannot shrink to the length the request asks for |
 | `unaligned-offset`, `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`, `disp32-overflow`, `span-splits-instruction`, `relocation-unsupported` | The conditions `zero offset propose` refuses, checked the same way |
 
+## Experimental prove
+
+`zero --experimental=prove` reports its verdict codes, exit codes, and the refusals of each
+subcommand on [Proving routines](/docs/prove). The taint, solver, and independent-check codes are:
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `prove-unmodeled-insn` | <Num>1</Num> | The routine holds an instruction the target's SMT lowering does not model |
+| `prove-solver-disagreement` | <Num>1</Num> | `--crosscheck-solver` ran both solvers and they answered differently |
+| `ct-secret-branch`, `ct-secret-indirect-branch` | <Num>1</Num> | A secret value decides a branch, `br_if`, `br_table`, or an indirect transfer |
+| `ct-secret-mem-addr` | <Num>1</Num> | A secret value decides a load or store address |
+| `ct-secret-var-latency` | <Num>1</Num> | The instruction has a latency that depends on its operands, such as a multiply or a division on a secret value |
+| `ct-secret-return-leak`, `ct-secret-reg-not-erased`, `ct-secret-flag-not-erased` | <Num>1</Num> | A secret reaches a public return, a register the contract does not return, or a status flag, and is not erased |
+| `ct-secret-stack-not-erased`, `ct-secret-mem-not-erased` | <Num>1</Num> | A secret stays in stack bytes or memory spans the contract requires erased |
+| `ct-call-unsupported`, `ct-indirect-branch-unsupported` | <Num>1</Num> | The routine makes a call, or on `linux-x86_64` an indirect jump without verified jump-table targets, that the side-channel analysis cannot follow. `zero prove` supplies no call-target context or callee summaries, so every call is refused |
+| `ct-unclassified-insn`, `ct-unmodeled-insn` | <Num>1</Num> | An instruction has no constant-time classification, or no model, under the selected `--ct-model` |
+| `ct-unmapped-secret-region` | <Num>1</Num> | A secret parameter has no contract ABI register or no entry region the analysis can map |
+| `ct-binding-mismatch` | <Num>1</Num> | A spec parameter, hint, or function selector does not resolve to a binding the contract and hints agree on |
+| `ct-analysis-budget` | <Num>1</Num> | The taint analysis reaches its work budget before it decides |
+| `lean-bad-ident`, `lean-bad-theorem-name` | <Num>1</Num> | The Lean check refuses a generated identifier or theorem name outside its identifier set |
+
 ## Skills
 
 `zero skills` prints `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, and `skill-unknown`
@@ -297,7 +327,7 @@ also carries the names that exist in `available`.
 
 Success codes include `verified` for a leaf, ELF, contract inference, project check, case run, or
 receipt, `audited` for an exception audit, `valid` for a catalog bundle, contract, or wasm module,
-`packed` for `zero pack`, `traced` for `zero trace`, `profiled` for a profile report, `fuzzed` or
+`packed` for `zero pack`, `project-abi-updated` for `zero project-abi`, `traced` for `zero trace`, `profiled` for a profile report, `fuzzed` or
 `fuzz-clean` for a fuzz report with no crash, `offsets-match` for a hex file whose rulers and branch
 comments agree with its bytes, `lint-clean` for a hex file `zero lint` found no problem in,
 `format-ok` for a hex file already in canonical form, and `formatted` for a hex file `zero fmt`

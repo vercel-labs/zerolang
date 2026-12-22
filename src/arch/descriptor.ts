@@ -65,6 +65,8 @@ export type ArchDescriptor = {
   vectorRegs512: readonly string[];
   maskRegs: readonly string[];
   calleeSaved: readonly string[];
+  /** Lower 64 bits of each callee-saved vector register (`d8`-`d15` for AAPCS64), or none. */
+  calleeSavedSimd: readonly string[];
   callerSaved: readonly string[];
   loopRankRegs: readonly string[];
   stackReg: string;
@@ -137,6 +139,8 @@ const X64_REG_ZMM: readonly string[] = [
 const X64_REG_K: readonly string[] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
 
 const X64_CALLEE_SAVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+/** The System V ABI keeps no vector register across a call, so x86-64 has no callee-saved SIMD. */
+const X64_CALLEE_SAVED_SIMD: readonly string[] = [];
 
 const X64_CALLER_SAVED: readonly string[] = [
   "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
@@ -242,6 +246,7 @@ export const X86_64_ARCH: ArchDescriptor = {
   vectorRegs512: X64_REG_ZMM,
   maskRegs: X64_REG_K,
   calleeSaved: X64_CALLEE_SAVED,
+  calleeSavedSimd: X64_CALLEE_SAVED_SIMD,
   callerSaved: X64_CALLER_SAVED,
   loopRankRegs: X64_LOOP_RANK_REGS,
   stackReg: "rsp",
@@ -284,6 +289,11 @@ const ARM64_DESC_VEC: readonly string[] = [
 
 const ARM64_DESC_CALLEE_SAVED: readonly string[] = [
   "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+];
+
+/** AAPCS64 keeps the low 64 bits (`d8`-`d15`) of `v8`-`v15` across a call. */
+export const ARM64_DESC_CALLEE_SAVED_SIMD: readonly string[] = [
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
 ];
 
 const ARM64_DESC_CALLER_SAVED: readonly string[] = [
@@ -390,6 +400,7 @@ export const AARCH64_ARCH: ArchDescriptor = {
   vectorRegs512: [],
   maskRegs: [],
   calleeSaved: ARM64_DESC_CALLEE_SAVED,
+  calleeSavedSimd: ARM64_DESC_CALLEE_SAVED_SIMD,
   callerSaved: ARM64_DESC_CALLER_SAVED,
   loopRankRegs: ARM64_DESC_LOOP_RANK_REGS,
   stackReg: "sp",

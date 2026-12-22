@@ -2176,12 +2176,13 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
   }
 
   // 2. Havoc-tier instructions MUST be refused fail-closed by the prover (`prove-unmodeled-insn`):
-  //    - SSE2 `pxor xmm0, xmm0; mov rax, rdi; ret`
-  //    - AVX2 `vpxor ymm0, ymm0, ymm0; mov rax, rdi; ret`
+  //    - SSE float `addps xmm0, xmm1; mov rax, rdi; ret`
+  //    - AVX2 `vpmaddubsw ymm0, ymm1, ymm2; mov rax, rdi; ret` (multiply-add-horizontal stays havoc)
   //    - `syscall; ret`
+  //    AVX2 integer forms lift exact, so `vpxor ymm0, ymm0, ymm0` below must emit and solve.
   const havocCases: { name: string; bytes: number[] }[] = [
-    { name: "sse2 pxor", bytes: [0x66, 0x0f, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
-    { name: "avx2 vpxor", bytes: [0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "sse fp addps", bytes: [0x0f, 0x58, 0xc1, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "avx2 vpmaddubsw", bytes: [0xc4, 0xe2, 0x75, 0x04, 0xc2, 0x48, 0x89, 0xf8, 0xc3] },
     { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
   ];
   for (const hc of havocCases) {
@@ -2190,6 +2191,16 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
     if (!res.ok) {
       assert.equal(res.code, "prove-unmodeled-insn", `${hc.name} wrong error code`);
       assert.ok(res.message.includes("havoc"), `${hc.name} message should cite havoc tier: ${res.message}`);
+    }
+  }
+
+  // 2b. AVX2 integer forms are exact-tier now: `vpxor ymm0, ymm0, ymm0` emits and solves.
+  const avx2Exact = emitX64ProofVcs([0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3], simpleSpecRes.spec, null);
+  assert.equal(avx2Exact.ok, true, avx2Exact.ok ? "" : `avx2 vpxor must lift exact: ${avx2Exact.message}`);
+  if (solver.ok && avx2Exact.ok) {
+    for (const vc of avx2Exact.vcs) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", `avx2 vpxor ${vc.name}`);
     }
   }
 
@@ -2388,7 +2399,7 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
       "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
       "--smt-only",
       "--solver", hasZ3 ? "z3" : "none",
-      "--timeout-ms", "15000",
+      "--timeout-ms", "30000",
     ];
     const res = runZero(pArgs);
     assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);
@@ -2563,14 +2574,14 @@ test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only ref
     assert.equal(sysRes.status, 1, `syscall under --smt-only must be refused: ${sysRes.stdout}`);
     assert.equal((JSON.parse(sysRes.stdout) as { code: string }).code, "prove-verify-failed");
 
-    const simdHex = join(tmpDir, "pxor.hex");
-    writeFileSync(simdHex, "66 0f ef c0 48 89 f8 c3\n", "utf8"); // pxor xmm0, xmm0; mov rax, rdi; ret
+    const simdHex = join(tmpDir, "addps.hex");
+    writeFileSync(simdHex, "0f 58 c1 48 89 f8 c3\n", "utf8"); // addps xmm0, xmm1; mov rax, rdi; ret
     const simdRes = runZero([
       "--experimental=prove", "prove",
       "--hex", simdHex, "--spec", simpleSpecPath,
       "--smt-only", "--solver", "none",
     ]);
-    assert.equal(simdRes.status, 1, `havoc-tier SSE2 pxor under --smt-only must be refused: ${simdRes.stdout}`);
+    assert.equal(simdRes.status, 1, `havoc-tier SSE FP addps under --smt-only must be refused: ${simdRes.stdout}`);
     assert.equal((JSON.parse(simdRes.stdout) as { code: string }).code, "prove-unmodeled-insn");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

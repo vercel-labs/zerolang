@@ -107,6 +107,13 @@ test("wasm-tools dump parser and comparator catch count, offset, length, mnemoni
     ),
     "align=2 offset=4 lane=1",
   );
+  assert.equal(
+    normalizeWasmToolsOperands(
+      { kind: "memarg", align: 0, offset: 0, offsetHi: 1 },
+      "memarg:MemArg { align: 0, max_align: 3, offset: 4294967296, target: Memory(0), ordering: None }",
+    ),
+    "align=0 offset=0x0000000100000000",
+  );
 
   // Section mismatch detection.
   const modBytes = buildPaddedSlotCorpusModule();

@@ -1,0 +1,76 @@
+{
+  "cases": [
+    {
+      "name": "zero_length_no_bits",
+      "a_hex": "ffffffffffffffffffffffffffffffff",
+      "b_hex": "00000000000000000000000000000000",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 0,
+      "expected_rax": 0
+    },
+    {
+      "name": "identical_16_bytes_no_bit",
+      "a_hex": "000102030405060708090a0b0c0d0e0f",
+      "b_hex": "000102030405060708090a0b0c0d0e0f",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 16,
+      "expected_rax": 0
+    },
+    {
+      "name": "identical_64_bytes_no_bit",
+      "a_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "b_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 64,
+      "expected_rax": 0
+    },
+    {
+      "name": "diff_in_first_block_sets_bit_0",
+      "a_hex": "000102030405060708090a0b0c0d0e0f",
+      "b_hex": "000102030405060708090a0b0c0d0e0e",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 16,
+      "expected_rax": 1
+    },
+    {
+      "name": "diff_in_second_block_sets_bit_0",
+      "a_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "b_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1e",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 32,
+      "expected_rax": 1
+    },
+    {
+      "name": "diff_in_fifth_block_sets_bit_1",
+      "a_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "b_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007f",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 80,
+      "expected_rax": 2
+    },
+    {
+      "name": "alpha_only_diff_sets_bit",
+      "a_hex": "000000ff000000ff000000ff000000ff",
+      "b_hex": "000000ff000000ff000000ff000000fe",
+      "a_offset": 0,
+      "b_offset": 0,
+      "len": 16,
+      "expected_rax": 1
+    },
+    {
+      "name": "unaligned_a_offset_5",
+      "a_hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaa",
+      "b_hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "a_offset": 5,
+      "b_offset": 0,
+      "len": 16,
+      "expected_rax": 1
+    }
+  ]
+}

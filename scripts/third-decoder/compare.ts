@@ -112,25 +112,34 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
   const out: OurOperand[] = [];
   if (insn.dstReg !== null) {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
-    // Masked EVEX forms (`vpcmpeqb k1{k2}, ...`, `vpcmpub k1{k2}, ...`, `vpshufb zmm{k2}, ...`,
-    // `vpgatherdd zmm{k5}, ...`) carry the selected opmask in readsRegs; Zydis lists it
+    // Masked EVEX forms carry the selected opmask (`k1`..`k7`); Zydis lists it
     // directly after the destination operand.
-    const maskedEvex =
-      (insn.opName === "vpcmpeqb" || insn.opName === "vpcmpub" || insn.opName === "vpcmpb") &&
-      REG_K.indexOf(insn.dstReg) >= 0;
-    const maskedVecEvex =
-      (insn.opName === "vpshufb" || insn.opName === "vpgatherdd") && insn.opClass.startsWith("evex_");
-    if (maskedEvex || maskedVecEvex) {
-      for (let i = 0; i < insn.readsRegs.length; i++) {
-        const rr = insn.readsRegs[i] as string;
-        if (REG_K.indexOf(rr) >= 0) {
-          out.push(registerOperand(rr, 64));
-          break;
+    if (insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7) {
+      out.push(registerOperand("k" + String(insn.evexMask), 64));
+    } else {
+      const maskedEvex =
+        (insn.opName === "vpcmpeqb" || insn.opName === "vpcmpub" || insn.opName === "vpcmpb") &&
+        REG_K.indexOf(insn.dstReg) >= 0;
+      const maskedVecEvex =
+        (insn.opName === "vpshufb" || insn.opName === "vpgatherdd") && insn.opClass.startsWith("evex_");
+      if (maskedEvex || maskedVecEvex) {
+        for (let i = 0; i < insn.readsRegs.length; i++) {
+          const rr = insn.readsRegs[i] as string;
+          if (REG_K.indexOf(rr) >= 0) {
+            out.push(registerOperand(rr, 64));
+            break;
+          }
         }
       }
     }
     if (insn.srcReg !== null) {
-      out.push(registerOperand(insn.srcReg, insn.srcWidth));
+      const src1Width =
+        insn.srcReg.startsWith("zmm")
+          ? 512
+          : insn.srcReg.startsWith("ymm")
+            ? 256
+            : insn.srcWidth;
+      out.push(registerOperand(insn.srcReg, src1Width));
       if (insn.srcReg2 !== null) {
         out.push(registerOperand(insn.srcReg2, insn.srcWidth));
       } else if (insn.memAccess.length > 0) {
@@ -146,8 +155,20 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
         out.push(registerOperand(insn.srcReg2, insn.srcWidth));
       }
     }
+  } else if (insn.opName === "vptest") {
+    if (insn.srcReg !== null) {
+      out.push(registerOperand(insn.srcReg, insn.opWidth));
+    }
+    if (insn.srcReg2 !== null) {
+      out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+    } else if (insn.memAccess.length > 0) {
+      out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+    }
   } else if (insn.memAccess.length > 0) {
     out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+    if (insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7) {
+      out.push(registerOperand("k" + String(insn.evexMask), 64));
+    }
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
     }

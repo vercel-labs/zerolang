@@ -1,8 +1,8 @@
-# WebAssembly Artifact Contract (v1)
+# WebAssembly (`wasm32` / `wasm64`) Artifact Contract (v1)
 
-This document is normative for WebAssembly targets in zerolang: `wasm32` (32-bit memory index) and `wasm64` (memory64, 64-bit memory index). A `.wasm` artifact that does not satisfy this contract is refused rather than repaired.
+This document is normative for WebAssembly (`wasm32` and `wasm64`) targets in zerolang. A `.wasm` artifact that does not satisfy this contract is refused rather than repaired.
 
-Native ELF64 programs remain Linux-only (`linux-x86_64` and `linux-aarch64`, governed by `docs/artifact-contract.md`). WebAssembly targets use the WebAssembly binary module format (magic `00 61 73 6d`, version `01 00 00 00`) and 65,536-byte pages. `wasm32` memories use a 32-bit index. `wasm64` memories use memory64.
+Native ELF64 programs remain Linux-only (`linux-x86_64` and `linux-aarch64`, governed by `docs/artifact-contract.md`). WebAssembly targets use the WebAssembly binary module format (magic `00 61 73 6d`, version `01 00 00 00`, linear memory with 65,536-byte pages: 32-bit `i32` addressing on `wasm32-*`, 64-bit `i64` Memory64 addressing on `wasm64-*`).
 
 The no-generated-code rule in `AGENTS.md` applies without exception. Bytes in a `.wasm` image are authored directly or placed unmodified from the catalog. `zero` never assembles, compiles, synthesizes, or relocates WebAssembly instructions.
 
@@ -14,7 +14,7 @@ External engines and validators (Wasmtime, V8, and `wasm-tools`) are CI referenc
 
 ## 2. Targets and profiles
 
-Three `wasm32` targets and three `wasm64` targets are defined, eight profiles in all. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte. A `wasm64` profile matches the `wasm32` profile of the same role and requires a memory64 index. Section 7 states the address-type rules.
+Three `wasm32` targets (four profiles) and two `wasm64` targets (three profiles) are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
 
 | Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Imports | Memory ceiling | Fixture |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -22,10 +22,9 @@ Three `wasm32` targets and three `wasm64` targets are defined, eight profiles in
 | `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
 | `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
 | `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | none | 1 page (64 KiB), memory64, explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), memory64, explicit `max`, no `memory.grow` | none |
-| `wasm64-wasi` | `zerolang-wasm64-wasi-v1` | 8192 | yes (`0xfd`) | `wasi_snapshot_preview1` (18-function memory64 allowlist) | 256 pages (16 MiB), memory64, explicit `max` | read-only `/fixture` at fd 3 |
-| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 256 pages (16 MiB), memory64, explicit `max`, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
 
 ### `wasm32-core`
 
@@ -50,6 +49,14 @@ Three `wasm32` targets and three `wasm64` targets are defined, eight profiles in
 - Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
 - All other imports are refused with `import-not-allowed`. Modules communicate through exported functions and linear memory only.
 - Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB), and `memory.grow` is refused.
+
+### `wasm64-core` and `wasm64-browser`
+
+`wasm64-core` and `wasm64-browser` mirror `wasm32-core` and `wasm32-browser` with 64-bit WebAssembly Memory64 linear memory (`limits.flags = 0x05`, unsigned 64-bit LEB128 limits and `memarg` offsets, `i64` addresses on scalar/SIMD loads and stores, `memory.size`, `memory.grow`, active data segment offsets, and bulk memory operations `memory.fill` `[i64, i32, i64]`, `memory.copy` `[i64, i64, i64]`, and `memory.init` `[i64, i32, i32]`).
+
+- `wasm64-browser` caps linear memory at 65,536 pages (4 GiB) and refuses all host and WASI imports and `memory.grow`.
+- `wasm64-wasi` is not defined because WASI preview1 is a 32-bit pointer ABI.
+- Tables remain 32-bit (`table64` flags `0x04`/`0x05` on tables are refused).
 
 ## 3. Fixed-size function slots and padded LEB128 sizes
 
@@ -122,53 +129,46 @@ offset C-1      : closing 0x0b (end) opcode
 
 ## 5. Memory, safety, and resource bounds
 
-- Single linear memory (`memory` index `0`). Shared memories and threads/atomics are refused. A `wasm32` profile refuses memory64 with `memory64-disallowed`. A `wasm64` profile requires memory64 and refuses a 32-bit memory index with `memory64-required`.
-- Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01` on wasm32, `0x05` on wasm64) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`. A memory64 page count whose high 32 bits are nonzero is refused at decode as `wasm-invalid-limits`.
+- Single linear memory (`memory` index `0`). `wasm32-*` targets use 32-bit linear memory (`limits.flags = 0x01`) and refuse `memory64` (`wasm-invalid-limits`). `wasm64-*` targets require 64-bit Memory64 linear memory (`limits.flags = 0x05`) and refuse 32-bit memories (`memory-address-type-mismatch`). Unprofiled `zero validate-wasm` refuses `memory64` (`wasm-invalid-limits`); Memory64 requires an explicit `--target wasm64-*` or `wasm64` profile. Shared memories, multi-memory, `table64`, and threads/atomics are refused.
+- Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01` on `wasm32-*`, `0x05` on `wasm64-*`) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`.
 - Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
-- `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a WebAssembly target with `target-not-implemented` because a WebAssembly project image has no whole-project verifier in this build. See section 6.
+- `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build. See section 6.
 
 ## 6. Current implementation status
 
 This build implements:
 
-- Target and profile definitions for `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`,
-  `wasm64-wasi`, and `wasm64-browser`, plus the padded 5-byte `u32` LEB128 encoding, fixed-size
-  function slots and `0x00` slack, the 18-function WASI preview1 allowlist (32-bit and memory64
-  signatures), and the import and memory policy validators.
-- The WebAssembly Core and SIMD decoder and module validator, run through a second independent
-  decoder with a disagreement refused. `zero validate-wasm` reports the module facts and the first
-  refusal, including `--require-padded` and a target or profile.
-- The static verifier for wasm32 and wasm64 functions: the profile's instruction allowlist, bounded loops,
+- Target and profile definitions for `wasm32-core`, `wasm32-wasi`, `wasm32-browser`,
+  `wasm64-core`, and `wasm64-browser`, plus the padded 5-byte `u32` LEB128 encoding, fixed-size
+  function slots and `0x00` slack, the 18-function WASI preview1 allowlist, and the import and
+  memory policy validators.
+- The WebAssembly Core, SIMD, and Memory64 decoder and module validator, run through a second
+  independent decoder with a disagreement refused. `zero validate-wasm` reports the module facts
+  and the first refusal, including `--require-padded` and a target or profile (Memory64 requires
+  an explicit `--target wasm64-*` or `wasm64` profile).
+- The static verifier for wasm32 functions: the profile's instruction allowlist, bounded loops,
   direct calls against a call table, reference types, memory sub-regions, WASI memory effects,
   indirect calls, `memory.grow`, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module, a
   framed hex source, or one function body as hex.
-- The TypeScript interpreter, which steps a module with fuel, wall-clock, memory, and call-depth
-  limits. `zero trace` reports every step, the call graph, memory events, and the machine at the
-  stop, and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset
-  to a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
-  bytes differ from the module's at the first differing offset with `source-image-mismatch`, and a
-  source longer than the module with `source-length-mismatch`, before the module runs.
-- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 or wasm64 hex source, selected by
-  `--target`. `--target wasm32` remains an alias for any WebAssembly target id.
+- The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
+  wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
+  `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
+  and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset to
+  a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
+  bytes differ from the module's at the first differing offset with `source-image-mismatch`, and
+  a source longer than the module with `source-length-mismatch`, before the module runs.
+- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
+  `--target`.
 - `zero fuzz --wasm` and `zero profile --wasm`, which fuzz and profile `.wasm` modules directly on
   the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
   step counts, and `--source` line mapping.
 
-This build does not yet wire a WebAssembly target into the project commands. `zero new --template
-wasm32-*` or `wasm64-*`, `zero create --target wasm32-*` or `wasm64-*`, `zero write`, `zero edit`,
-and `zero test` on a project whose `target` is a WebAssembly target refuse with exit code `1` and
-code `target-not-implemented`, because publishing a revision needs a whole-project verifier and the
-wasm verifier checks a module from its bytes.
+This build does not yet wire `wasm64-*` into the hex tools (`fmt`, `lint`, `lint-offsets`,
+`offset propose`, `hex-index`), static verifier (`verify-wasm-leaf`, `verify --project`), or
+prover (`--experimental=prove`); each refuses `wasm64` inputs fail-closed.
 
-`zero --experimental=prove prove --target wasm32` stays limited to wasm32. A wasm64 target is a usage error.
-
-## 7. `wasm64` (memory64)
-
-`wasm64-core`, `wasm64-wasi`, and `wasm64-browser` use the same slot sizes, page ceilings, trap byte, and command surface as the matching `wasm32` targets. The memory index type is `i64`.
-
-- Memory limit flags `0x04` (minimum only) and `0x05` (minimum and maximum) select memory64. The page count is a `u64`. Flags `0x02`, `0x03`, `0x06`, and `0x07` (shared) stay refused. Table limits accept only `0x00` and `0x01`.
-- Every `memarg` offset is a `u64`. An offset that fits in `u32` keeps the canonical text `align=N offset=M`. An offset at or above 2^32 is `align=N offset=<hi hex>:<lo hex>`. On a 32-bit memory, an offset at or above 2^32 is rejected by validation (`wasm-invalid-immediate`).
-- Loads, stores, `memory.size`, `memory.grow`, SIMD memory accesses, `memory.copy`, and `memory.fill` use the memory's index type. `memory.init` takes an index destination and `i32` offset and size. Table operations and `call_indirect` stay `i32`. An active data segment's offset expression has the memory's index type.
-- The interpreter adds a memory64 address and its memarg offset as unbounded unsigned integers. The sum does not wrap modulo 2^32 or 2^64. A sum that overflows 2^64, or that does not contain the access inside the instantiated memory, traps as `out-of-bounds-memory-access`. The same rule covers SIMD memory accesses, `memory.copy`, `memory.fill`, `memory.init`, and active data segments, including a zero length at an address that is already out of bounds. A zero length at an address inside the memory, or exactly at its end, is in bounds. `memory.grow` failure is the index type's `-1` (`i64` is `0xffffffff` in both halves). `memory.size` returns an `i64` page count.
-- The verifier proves a memory64 access only when the address and offset are both known to fit in 32 bits and the resulting range lies inside the memory bound. An `i64` with a nonzero high half, including a memarg offset at or above 2^32, is `memory-out-of-bounds`. `i64.const` with a zero high half tracks that narrow value. `i64.add` and `i64.sub` track a narrow result only when the sum or difference cannot overflow or underflow 32 bits; `i64.add(0xffffffff, 1)` and `i64.sub(0, 1)` are unproven. `i64.extend_i32_u` (`0xad`) keeps the unsigned magnitude. `i64.extend_i32_s` (`0xac`) keeps it only when every value in the range is non-negative (`hi <= 0x7fffffff`); a range that can have bit 31 set is unproven. A `(i64, i64)` leaf export receives the same pointer and length grant a `(i32, i32)` leaf receives on wasm32.
-- `wasm64-wasi` uses the same 18 `wasi_snapshot_preview1` names. Pointer and `size_t` parameters are `i64`. File descriptors, flags, and `errno` stay `i32`. When sub-regions are declared, an iovec stride is 16 bytes, a `prestat` is 16 bytes, and a `size_t` write is 8 bytes. `fdstat` stays 24 bytes and `filestat` stays 64.
+This build does not yet wire any wasm target into the project commands. `zero new --template
+wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project
+whose `target` is a wasm target refuse with exit code `1` and code `target-not-implemented`,
+because publishing a revision needs a whole-project verifier and the wasm verifier checks a module
+from its bytes.

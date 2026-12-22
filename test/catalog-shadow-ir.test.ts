@@ -42,7 +42,7 @@ const BASELINE = JSON.parse(
   readFileSync(join(ROOT, "test/fixtures/verifier-baseline.json"), "utf8"),
 ) as BaselineDoc;
 
-test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 0 false acceptances, 10 documented gaps pinned", () => {
+test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 0 false acceptances, 10 documented gaps pinned", () => {
   const unexpected: CatalogShadowDiff[] = [];
   const knownGapsSeen: string[] = [];
   let bothAccepted = 0;
@@ -86,13 +86,13 @@ test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 
   assert.equal(falseAcceptances, 0, "IR catalog verifier must never accept a bundle refused by legacy catalog verifier");
   assert.equal(unexpected.length, 0, `Unexpected catalog shadow diffs:\n${formatCatalogShadowDiffs(unexpected)}`);
 
-  // Exact accounting of all 94 catalog bundles:
-  //   30 audited_syscall_primitive + 50 self_verified accepted = 80 matched acceptances
+  // Exact accounting of all 95 catalog bundles:
+  //   30 audited_syscall_primitive + 51 self_verified accepted = 81 matched acceptances
   //   4 self_verified pinned refusals = 4 matched refusals
   //   10 self_verified documented catalog-only extensions = 10 pinned known gaps
   assert.equal(auditedSyscallMatched, 30);
-  assert.equal(selfVerifiedMatched, 50);
-  assert.equal(bothAccepted, 80);
+  assert.equal(selfVerifiedMatched, 51);
+  assert.equal(bothAccepted, 81);
   assert.equal(bothRefused, 4);
   assert.deepEqual(
     knownGapsSeen.sort(),
@@ -103,20 +103,30 @@ test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 
 });
 
 test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via IR with 0 shadow diffs", () => {
-  const newlyProved = [
+  const exactSse2 = [
     "catalog/core/memchr_sse2@0.0.0",
     "catalog/core/memcmp_sse2@0.0.0",
     "catalog/core/strnlen_sse2@0.0.0",
-    "catalog/rast/zbuf_clear@0.0.0",
-    "catalog/img/linear_to_srgb@0.0.0",
   ];
-  for (const rel of newlyProved) {
+  for (const rel of exactSse2) {
     const res = verifyCatalogBundleShadow(join(ROOT, rel));
     assert.equal(res.diff, null, `${rel} had shadow diff`);
     assert.equal(res.oldResult.ok, true);
     assert.equal(res.irResult.ok, true);
     assert.equal(res.irResult.code, "verified");
-    assert.ok(res.irResult.havocCount > 0, `${rel} should exercise havoc-tier SSE/SIMD ops`);
+    assert.equal(res.irResult.havocCount, 0, `${rel} should now lift completely to exact-tier SSE2 IR`);
+  }
+  const havocFpSimd = [
+    "catalog/rast/zbuf_clear@0.0.0",
+    "catalog/img/linear_to_srgb@0.0.0",
+  ];
+  for (const rel of havocFpSimd) {
+    const res = verifyCatalogBundleShadow(join(ROOT, rel));
+    assert.equal(res.diff, null, `${rel} had shadow diff`);
+    assert.equal(res.oldResult.ok, true);
+    assert.equal(res.irResult.ok, true);
+    assert.equal(res.irResult.code, "verified");
+    assert.ok(res.irResult.havocCount > 0, `${rel} should exercise havoc-tier FP SIMD ops`);
   }
 });
 

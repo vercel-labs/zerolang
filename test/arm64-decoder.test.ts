@@ -272,12 +272,24 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:modimm", label: "orr v0.4s, #1", word: 0x4f001420, opClass: "neon_bitwise", opName: "orr" },
   { group: "neon:modimm", label: "fmov v0.4s, #1.0", word: 0x4f03f600, opClass: "neon_mov", opName: "fmov" },
   { group: "neon:shimm", label: "shl v0.16b, v1.16b, #3", word: 0x4f0b5420, opClass: "neon_shift", opName: "shl" },
+  { group: "neon:shimm", label: "sli v0.16b, v1.16b, #3", word: 0x6f0b5420, opClass: "neon_shift", opName: "sli" },
+  { group: "neon:shimm", label: "sri v0.16b, v1.16b, #3", word: 0x6f0d4420, opClass: "neon_shift", opName: "sri" },
+  { group: "neon:shimm", label: "ssra v0.4s, v1.4s, #2", word: 0x4f3e1420, opClass: "neon_shift", opName: "ssra" },
+  { group: "neon:shimm", label: "usra v0.4s, v1.4s, #2", word: 0x6f3e1420, opClass: "neon_shift", opName: "usra" },
   { group: "neon:shimm", label: "sshr v0.16b, v1.16b, #3", word: 0x4f0d0420, opClass: "neon_shift", opName: "sshr" },
   { group: "neon:shimm", label: "ushr v0.4s, v1.4s, #1", word: 0x6f3f0420, opClass: "neon_shift", opName: "ushr" },
   { group: "neon:narrow", label: "shrn v0.8b, v1.8h, #4", word: 0x0f0c8420, opClass: "neon_narrow", opName: "shrn" },
   { group: "neon:narrow", label: "shrn2 v0.16b, v1.8h, #4", word: 0x4f0c8420, opClass: "neon_narrow", opName: "shrn2" },
   { group: "neon:narrow", label: "shrn v0.4h, v1.4s, #8", word: 0x0f188420, opClass: "neon_narrow", opName: "shrn" },
   { group: "neon:narrow", label: "shrn2 v0.4s, v1.2d, #16", word: 0x4f308420, opClass: "neon_narrow", opName: "shrn2" },
+  { group: "neon:narrow", label: "xtn v0.8b, v1.8h", word: 0x0e212820, opClass: "neon_narrow", opName: "xtn" },
+  { group: "neon:narrow", label: "xtn2 v0.16b, v1.8h", word: 0x4e212820, opClass: "neon_narrow", opName: "xtn2" },
+  { group: "neon:ldst", label: "ld1 {v0.16b}, [x0]", word: 0x4c407000, opClass: "neon_mov", opName: "ld1" },
+  { group: "neon:ldst", label: "ld1 {v0.16b, v1.16b}, [x0], #32", word: 0x4cdfa000, opClass: "neon_mov", opName: "ld1" },
+  { group: "neon:ldst", label: "ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x0], #64", word: 0x4cdf2000, opClass: "neon_mov", opName: "ld1" },
+  { group: "neon:ldst", label: "st1 {v0.16b, v1.16b}, [x0], x2", word: 0x4c82a000, opClass: "neon_mov", opName: "st1" },
+  { group: "neon:ldst", label: "ld1r {v0.16b}, [x0]", word: 0x4d40c000, opClass: "neon_mov", opName: "ld1r" },
+  { group: "neon:ldst", label: "ld1r {v0.4s}, [x0], #4", word: 0x4ddfc800, opClass: "neon_mov", opName: "ld1r" },
   { group: "neon:pairwise", label: "addp v0.16b, v1.16b, v2.16b", word: 0x4e22bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp v0.8b, v1.8b, v2.8b", word: 0x0e22bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp v0.2d, v1.2d, v2.2d", word: 0x4ee2bc20, opClass: "neon_pairwise", opName: "addp" },
@@ -561,15 +573,32 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     0xf8e08041, // swpal x0, x1, [x2]
     0xf8e00041, // ldaddal x0, x1, [x2]
     0xf820005f, // stadd x0, [x2]
-    0x0f0c8420, // shrn v0.8b, v1.8h, #4
-    0x4f0c8420, // shrn2 v0.16b, v1.8h, #4
-    0x4e22bc20, // addp v0.16b, v1.16b, v2.16b
-    0x5ef1b820, // addp d0, v1.2d
   ];
   for (const word of decodeOnlyRefused) {
     const insn = decodeValid(word);
     assert.equal(arm64LeafProfileVerdict(insn).ok, false, `leaf profile must refuse 0x${word.toString(16)} (${insn.opName})`);
     assert.equal(arm64NeonProfileVerdict(insn).ok, false, `NEON profile must refuse 0x${word.toString(16)} (${insn.opName})`);
+  }
+  const neonAdmitted = [
+    0x0f0c8420, // shrn v0.8b, v1.8h, #4
+    0x4f0c8420, // shrn2 v0.16b, v1.8h, #4
+    0x0e212820, // xtn v0.8b, v1.8h
+    0x4e212820, // xtn2 v0.16b, v1.8h
+    0x4e22bc20, // addp v0.16b, v1.16b, v2.16b
+    0x5ef1b820, // addp d0, v1.2d
+    0x6f0b5420, // sli v0.16b, v1.16b, #3
+    0x6f0d4420, // sri v0.16b, v1.16b, #3
+    0x4f3e1420, // ssra v0.4s, v1.4s, #2
+    0x6f3e1420, // usra v0.4s, v1.4s, #2
+    0x4c407000, // ld1 {v0.16b}, [x0]
+    0x4cdf2000, // ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x0], #64
+    0x4c82a000, // st1 {v0.16b, v1.16b}, [x0], x2
+    0x4d40c000, // ld1r {v0.16b}, [x0]
+  ];
+  for (const word of neonAdmitted) {
+    const insn = decodeValid(word);
+    assert.equal(arm64LeafProfileVerdict(insn).ok, false, `leaf profile must refuse 0x${word.toString(16)} (${insn.opName})`);
+    assert.equal(arm64NeonProfileVerdict(insn).ok, true, `NEON profile must admit 0x${word.toString(16)} (${insn.opName})`);
   }
 
   // `ret xzr` reads no register, so it must not fall back to x30: it would return to

@@ -245,8 +245,11 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   ) {
     return "neon_shuffle";
   }
-  if (m === "shl" || m === "sshr" || m === "ushr") return "neon_shift";
-  if (m === "shrn" || m === "shrn2") return "neon_narrow";
+  if (m === "ld1" || m === "st1" || m === "ld1r") return "neon_mov";
+  if (m === "shl" || m === "sshr" || m === "ushr" || m === "sli" || m === "sri" || m === "usra" || m === "ssra") {
+    return "neon_shift";
+  }
+  if (m === "shrn" || m === "shrn2" || m === "xtn" || m === "xtn2") return "neon_narrow";
   if (m === "addp") return "neon_pairwise";
   if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
   if (

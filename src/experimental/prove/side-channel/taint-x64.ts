@@ -7,7 +7,7 @@
  */
 import type { DecodedInsn, MemAccess } from "../../../arch/insn.ts";
 import type { RoutineContract } from "../../../catalog/schema.ts";
-import { resolveCallTarget, type CallTarget } from "../../../verify/calls.ts";
+import { resolveCallTarget, type CallContext, type CallTarget } from "../../../verify/calls.ts";
 import { buildCfg } from "../../../verify/cfg.ts";
 import {
   frameAccessRange,
@@ -37,6 +37,7 @@ import type {
 } from "../types.ts";
 import {
   assumedCpuFeatureForModel,
+  doitmListRevisionForModel,
   isPartialLane0VectorWrite,
   latencyTableSha256,
   lookupX64FlagSpec,
@@ -586,14 +587,17 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
   if (
     op === "vpxor" || op === "vpxord" || op === "vpxorq" ||
     op === "vpandn" || op === "vpandnd" || op === "vpandnq" ||
-    op === "vpsubb"
+    op === "vpsubb" || op === "vpsubw" || op === "vpsubd" || op === "vpsubq"
   ) {
     for (let i = 0; i < insn.readsRegs.length; i++) {
       if (parseKmaskReg(insn.readsRegs[i] as string) >= 0) return false;
     }
     return insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
   }
-  if (op === "kxorb" || op === "kxorw" || op === "kxord" || op === "kxorq") {
+  if (
+    op === "kxorb" || op === "kxorw" || op === "kxord" || op === "kxorq" ||
+    op === "kandnb" || op === "kandnw" || op === "kandnd" || op === "kandnq"
+  ) {
     return insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
   }
   return false;
@@ -601,19 +605,22 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
 
 function checkMemAddrPublic(st: TaintState, insn: DecodedInsn, access: MemAccess): SideChannelViolation | null {
   // AVX-512 masked memory operations suppress memory faults and cache-line touches per opmask lane,
-  // so a secret-tainted opmask register (k0-k7) leaks secrets through memory access footprint. That
+  // so a secret-tainted opmask register (k1-k7) leaks secrets through memory access footprint. That
   // leak does not depend on where the bytes live, so the mask check runs before the RIP-relative
   // exemption below: a masked load from pinned constant data still leaks its mask.
-  for (let i = 0; i < insn.readsRegs.length; i++) {
-    const rr = insn.readsRegs[i] as string;
-    if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
-      return fail(
-        "ct-secret-mem-addr",
-        insn,
-        "constant-time",
-        "opmask:" + rr,
-        `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
-      );
+  // Plain unmasked `kmov* [mem], kN` stores a mask value to a public address and is dataflow, not masked memory.
+  if (insn.opClass !== "kmask") {
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      const rr = insn.readsRegs[i] as string;
+      if (parseKmaskReg(rr) >= 0 && readAnyRegTaint(st, rr) !== 0) {
+        return fail(
+          "ct-secret-mem-addr",
+          insn,
+          "constant-time",
+          "opmask:" + rr,
+          `masked memory access opmask register '${rr}' depends on secret data at 0x${insn.offset.toString(16)}`,
+        );
+      }
     }
   }
   if (access.ripRelative) return null;
@@ -828,30 +835,43 @@ type StepOutcome = { ok: true; next: TaintState } | SideChannelViolation;
 function findCalleeSummary(
   summaries: readonly CalleeSideChannelSummary[] | undefined,
   rangeId: string,
+  entryOffset: number,
 ): CalleeSideChannelSummary | null {
   if (summaries === undefined) return null;
   for (let i = 0; i < summaries.length; i++) {
     const s = summaries[i] as CalleeSideChannelSummary;
-    if (s.rangeId === rangeId) return s;
+    /* A summary proves the entry it was run from and nothing before it. A call that enters
+     * an interior offset skips whatever the range's own entry does first, so the entry-0
+     * summary is not the proof for that call: the offset has to match. */
+    if (s.rangeId === rangeId && (s.entryOffset ?? 0) === entryOffset) return s;
   }
   return null;
+}
+
+/** The offset a resolved call or tail call enters its target at. */
+function callEntryOffset(insn: DecodedInsn, ctx: CallContext, target: CallTarget): number {
+  const rel = insn.branchTarget;
+  if (rel === null) return -1;
+  return ctx.callerVa + rel - target.entryVa;
 }
 
 function validateCalleeSummary(
   insn: DecodedInsn,
   target: CallTarget,
   summary: CalleeSideChannelSummary | null,
+  entryOffset: number,
   model: CtModelId,
   expectedLatSha: string,
   expectedTransferSha: string,
 ): SideChannelViolation | null {
+  const entry = entryOffset === 0 ? "" : " for entry +" + String(entryOffset);
   if (summary === null) {
     return fail(
       "ct-callee-unverified",
       insn,
       "interprocedural",
       target.rangeId,
-      `callee '${target.rangeId}' has no verified side-channel summary at 0x${insn.offset.toString(16)}`,
+      `callee '${target.rangeId}' has no verified side-channel summary${entry} at 0x${insn.offset.toString(16)}`,
     );
   }
   if (!summary.constantTime || summary.secretErasure !== "proved") {
@@ -1165,8 +1185,9 @@ function stepTaintInsn(
       return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
     }
     const target = resolved.target;
-    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
-    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    const entryOffset = callEntryOffset(insn, callCtx, target);
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateCalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
     if (sumErr !== null) return sumErr;
     const validSum = summary as CalleeSideChannelSummary;
 
@@ -1199,8 +1220,9 @@ function stepTaintInsn(
       return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
     }
     const target = resolved.target;
-    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
-    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    const entryOffset = callEntryOffset(insn, callCtx, target);
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateCalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
     if (sumErr !== null) return sumErr;
     const validSum = summary as CalleeSideChannelSummary;
     if (enforceCt) {
@@ -1465,7 +1487,7 @@ function stepTaintInsn(
     return { ok: true, next };
   }
 
-  // Check fixed_public_ctrl (cl shift/rotate, bmi bextr/bzhi)
+  // Check fixed_public_ctrl (cl shift/rotate, bmi bextr/bzhi, sse_shift reg/mem count)
   if (enforceCt && latency === "fixed_public_ctrl") {
     if (insn.opClass === "shift" || insn.opClass === "rotate") {
       if (readGprTaint(pre, "cl") !== 0) {
@@ -1489,7 +1511,27 @@ function stepTaintInsn(
           `BMI instruction '${insn.opName}' uses secret control operand at 0x${insn.offset.toString(16)}`,
         );
       }
-    } else if (insn.opName === "vpsllvd") {
+    } else if (insn.opClass === "sse_shift") {
+      let countTaint = 0;
+      if (insn.srcReg !== null) {
+        countTaint |= readAnyRegTaint(pre, insn.srcReg);
+      }
+      if (insn.srcReg2 !== null) {
+        countTaint |= readAnyRegTaint(pre, insn.srcReg2);
+      }
+      if (insn.memAccess.length > 0) {
+        countTaint |= readMemTaint(pre, flowState, insn.memAccess[0] as MemAccess, regionsMeta, aliasMatrix);
+      }
+      if (countTaint !== 0) {
+        return fail(
+          "ct-secret-var-latency",
+          insn,
+          "constant-time",
+          insn.opName + ":count",
+          `vector shift '${insn.opName}' uses secret shift count at 0x${insn.offset.toString(16)}`,
+        );
+      }
+    } else if (insn.opClass === "avx_shift" || insn.opName === "vpsllvd") {
       if (insn.memAccess.length > 0) {
         for (let i = 0; i < insn.memAccess.length; i++) {
           const m = insn.memAccess[i] as MemAccess;
@@ -1498,8 +1540,8 @@ function stepTaintInsn(
               "ct-secret-var-latency",
               insn,
               "constant-time",
-              "vpsllvd:count:mem",
-              `variable vector shift 'vpsllvd' uses secret memory count operand at 0x${insn.offset.toString(16)}`,
+              insn.opName + ":count:mem",
+              `vector shift '${insn.opName}' uses secret memory count operand at 0x${insn.offset.toString(16)}`,
             );
           }
         }
@@ -1510,8 +1552,8 @@ function stepTaintInsn(
             "ct-secret-var-latency",
             insn,
             "constant-time",
-            "vpsllvd:count",
-            `variable vector shift 'vpsllvd' uses secret count vector at 0x${insn.offset.toString(16)}`,
+            insn.opName + ":count",
+            `vector shift '${insn.opName}' uses secret count vector at 0x${insn.offset.toString(16)}`,
           );
         }
       }
@@ -2265,6 +2307,7 @@ export function verifySideChannelX64(
     ok: true,
     model,
     assumedCpuFeature: assumedCpuFeatureForModel(model),
+    doitmListRevision: doitmListRevisionForModel(model),
     cpuTimingModeAttested: false,
     latencyTableSha256: latencyTableSha256(model),
     transferTablesSha256: transferTablesSha256(),

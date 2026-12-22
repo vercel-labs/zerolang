@@ -97,6 +97,8 @@ export type WasmDecodeFailure = {
 
 export type WasmInsnDecodeOptions = {
   simd?: boolean;
+  /** Decode `memarg.offset` as unsigned 64-bit LEB128 (memory64). Defaults to false. */
+  memory64?: boolean;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -194,6 +196,8 @@ const MAX_FAIL_HEX_BYTES: number = 64;
 
 export type WasmModuleDecodeOptions = {
   simd?: boolean;
+  /** Allow WebAssembly Memory64 (`0x04`/`0x05` memory limits and 64-bit `memarg` offsets). Defaults to false. */
+  memory64?: boolean;
   /** Skip formatting per-instruction hex strings (`bytesHex: ""`) when callers do not display hex. */
   skipBytesHex?: boolean;
   /** Enforce module byte, local count, instruction count, and block nesting caps (default true). */
@@ -224,6 +228,7 @@ type Cursor = {
   pos: number;
   end: number;
   skipBytesHex: boolean;
+  memory64: boolean;
   budget: DecodeBudget;
 };
 
@@ -302,36 +307,6 @@ function readU32(cur: Cursor): ReadVal<number> {
     }
   }
   return fail(cur.bytes, "leb128-overflow", start, `u32 LEB128 exceeds 5 bytes at offset ${String(start)}`, 5);
-}
-
-/** Unsigned 64-bit LEB128 as a `(lo, hi)` pair. The 10th byte may only be 0 or 1. */
-function readU64(cur: Cursor): ReadVal<{ lo: number; hi: number }> {
-  const start = cur.pos;
-  let lo = 0;
-  let hi = 0;
-  for (let i = 0; i < 10; i++) {
-    if (cur.pos >= cur.end) {
-      return fail(cur.bytes, "leb128-truncated", cur.pos, `truncated u64 LEB128 at offset ${String(start)}`, cur.pos - start);
-    }
-    const b = byteAt(cur.bytes, cur.pos);
-    cur.pos += 1;
-    if (i < 4) {
-      lo = (lo | ((b & 0x7f) << (i * 7))) >>> 0;
-    } else if (i === 4) {
-      lo = (lo | ((b & 0x0f) << 28)) >>> 0;
-      hi = ((b & 0x70) >>> 4) >>> 0;
-    } else if (i < 9) {
-      hi = (hi | ((b & 0x7f) << (i * 7 - 32))) >>> 0;
-    } else if ((b & 0x80) !== 0 || b > 0x01) {
-      return fail(cur.bytes, "leb128-overflow", start, `u64 LEB128 overflow at offset ${String(start)}`, cur.pos - start);
-    } else {
-      hi = (hi | (b << 31)) >>> 0;
-    }
-    if ((b & 0x80) === 0) {
-      return { ok: true, value: { lo, hi } };
-    }
-  }
-  return fail(cur.bytes, "leb128-overflow", start, `u64 LEB128 exceeds 10 bytes at offset ${String(start)}`, 10);
 }
 
 function readS32(cur: Cursor): ReadVal<number> {
@@ -500,70 +475,107 @@ function readRefType(cur: Cursor): ReadVal<WasmRefType> {
   return fail(cur.bytes, "wasm-invalid-reftype", start, `unknown reference type 0x${b.value.toString(16)} at offset ${String(start)}`);
 }
 
-function readIndexLimits(cur: Cursor, allowMemory64: boolean): ReadVal<WasmLimits> {
+function readU64(cur: Cursor): ReadVal<{ lo: number; hi: number }> {
+  const start = cur.pos;
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < 10; i++) {
+    if (cur.pos >= cur.end) {
+      return fail(cur.bytes, "leb128-truncated", cur.pos, `truncated u64 LEB128 at offset ${String(start)}`, cur.pos - start);
+    }
+    const b = byteAt(cur.bytes, cur.pos);
+    cur.pos += 1;
+    if (i < 4) {
+      lo = (lo | ((b & 0x7f) << (i * 7))) >>> 0;
+    } else if (i === 4) {
+      lo = (lo | ((b & 0x0f) << 28)) >>> 0;
+      hi = (hi | ((b & 0x70) >>> 4)) >>> 0;
+    } else if (i < 9) {
+      hi = (hi | ((b & 0x7f) << ((i - 5) * 7 + 3))) >>> 0;
+    } else {
+      if ((b & 0x80) !== 0 || b > 0x01) {
+        return fail(cur.bytes, "leb128-overflow", start, `u64 LEB128 overflow at offset ${String(start)}`, 10);
+      }
+      hi = (hi | ((b & 0x01) << 31)) >>> 0;
+      return { ok: true, value: { lo, hi } };
+    }
+    if ((b & 0x80) === 0) {
+      return { ok: true, value: { lo, hi } };
+    }
+  }
+  return fail(cur.bytes, "leb128-overflow", start, `u64 LEB128 exceeds 10 bytes at offset ${String(start)}`, 10);
+}
+
+function readTableLimits(cur: Cursor): ReadVal<WasmLimits> {
   const start = cur.pos;
   const flags = readU8(cur);
   if (flags.ok === false) return flags;
-  const flag = flags.value;
-  const memory64 = flag === 0x04 || flag === 0x05;
-  if (flag !== 0x00 && flag !== 0x01 && !(allowMemory64 && memory64)) {
-    return fail(cur.bytes, "wasm-invalid-limits", start, `unsupported limits flags 0x${flag.toString(16)} at offset ${String(start)}`);
-  }
-  if (memory64) {
-    const min = readU64(cur);
-    if (min.ok === false) return min;
-    if (min.value.hi !== 0) {
-      return fail(cur.bytes, "wasm-invalid-limits", start, `memory64 page count exceeds 2^32-1 at offset ${String(start)}`, cur.pos - start);
-    }
-    if (flag === 0x04) {
-      return { ok: true, value: { min: min.value.lo, max: null, indexType: "i64" } };
-    }
-    const max = readU64(cur);
-    if (max.ok === false) return max;
-    if (max.value.hi !== 0) {
-      return fail(cur.bytes, "wasm-invalid-limits", start, `memory64 page count exceeds 2^32-1 at offset ${String(start)}`, cur.pos - start);
-    }
-    return { ok: true, value: { min: min.value.lo, max: max.value.lo, indexType: "i64" } };
+  if (flags.value !== 0x00 && flags.value !== 0x01) {
+    return fail(cur.bytes, "wasm-invalid-limits", start, `unsupported limits flags 0x${flags.value.toString(16)} at offset ${String(start)}`);
   }
   const min = readU32(cur);
   if (min.ok === false) return min;
-  if (flag === 0x00) {
-    return { ok: true, value: { min: min.value, max: null, indexType: "i32" } };
+  if (flags.value === 0x00) {
+    return { ok: true, value: { min: min.value, max: null, minHi: 0, maxHi: null, memory64: false } };
   }
   const max = readU32(cur);
   if (max.ok === false) return max;
-  return { ok: true, value: { min: min.value, max: max.value, indexType: "i32" } };
+  return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false } };
 }
 
-/** Table limits. Flags other than min / min+max are refused. memory64 is a memory flag. */
-function readLimits(cur: Cursor): ReadVal<WasmLimits> {
-  return readIndexLimits(cur, false);
-}
-
-/**
- * Memory limits. Flags `0x04` and `0x05` are memory64 (64-bit index) with a `u64`
- * page count. Shared memories (`0x02`, `0x03`, `0x06`, `0x07`) stay refused.
- * A page count that does not fit in an unsigned 32-bit integer is refused: every
- * zerolang profile caps memory far below 2^32 pages.
- */
-function readMemoryLimits(cur: Cursor): ReadVal<WasmLimits> {
-  return readIndexLimits(cur, true);
+function readMemoryLimits(cur: Cursor, allowMemory64: boolean): ReadVal<WasmLimits> {
+  const start = cur.pos;
+  const flags = readU8(cur);
+  if (flags.ok === false) return flags;
+  const fl = flags.value;
+  if (fl === 0x00 || fl === 0x01) {
+    const min = readU32(cur);
+    if (min.ok === false) return min;
+    if (fl === 0x00) {
+      return { ok: true, value: { min: min.value, max: null, minHi: 0, maxHi: null, memory64: false } };
+    }
+    const max = readU32(cur);
+    if (max.ok === false) return max;
+    return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false } };
+  }
+  if (allowMemory64 && (fl === 0x04 || fl === 0x05)) {
+    const min = readU64(cur);
+    if (min.ok === false) return min;
+    if (fl === 0x04) {
+      return { ok: true, value: { min: min.value.lo, max: null, minHi: min.value.hi, maxHi: null, memory64: true } };
+    }
+    const max = readU64(cur);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: {
+        min: min.value.lo,
+        max: max.value.lo,
+        minHi: min.value.hi,
+        maxHi: max.value.hi,
+        memory64: true,
+      },
+    };
+  }
+  return fail(cur.bytes, "wasm-invalid-limits", start, `unsupported limits flags 0x${fl.toString(16)} at offset ${String(start)}`);
 }
 
 function readMemArg(cur: Cursor): ReadVal<{ align: number; offset: number; offsetHi: number }> {
   const start = cur.pos;
   const align = readU32(cur);
   if (align.ok === false) return align;
-  // Bit 6 (0x40) selects multi-memory in Wasm 2.0+; zerolang allows single memory 0 only.
+  // Bit 6 (0x40) selects multi-memory in Wasm 2.0+; contract allows single memory 0 only.
   if (align.value >= 64) {
     return fail(cur.bytes, "wasm-invalid-memarg", start, `memarg align ${String(align.value)} sets multi-memory or invalid bit at offset ${String(start)}`, cur.pos - start);
   }
-  // The memory64 binary format encodes every memarg offset as u64. A value that fits
-  // in u32 has the same LEB128 bytes it had as a u32, so existing wasm32 modules decode
-  // to the same offset with `offsetHi === 0`.
-  const offset = readU64(cur);
+  if (cur.memory64) {
+    const offset = readU64(cur);
+    if (offset.ok === false) return offset;
+    return { ok: true, value: { align: align.value, offset: offset.value.lo, offsetHi: offset.value.hi } };
+  }
+  const offset = readU32(cur);
   if (offset.ok === false) return offset;
-  return { ok: true, value: { align: align.value, offset: offset.value.lo, offsetHi: offset.value.hi } };
+  return { ok: true, value: { align: align.value, offset: offset.value, offsetHi: 0 } };
 }
 
 function readZeroByte(cur: Cursor, context: string): ReadVal<0> {
@@ -1178,7 +1190,12 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
     if (ma.ok === false) return ma;
     return {
       ok: true,
-      value: makeInsn(cur, start, 0xfd, op, memName, "simd", true, { kind: "memarg", align: ma.value.align, offset: ma.value.offset, offsetHi: ma.value.offsetHi }),
+      value: makeInsn(cur, start, 0xfd, op, memName, "simd", true, {
+        kind: "memarg",
+        align: ma.value.align,
+        offset: ma.value.offset,
+        offsetHi: ma.value.offsetHi,
+      }),
     };
   }
 
@@ -1362,7 +1379,15 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
   if (memName !== null) {
     const ma = readMemArg(cur);
     if (ma.ok === false) return ma;
-    return { ok: true, value: makeInsn(cur, start, op, null, memName, "memory", false, { kind: "memarg", align: ma.value.align, offset: ma.value.offset, offsetHi: ma.value.offsetHi }) };
+    return {
+      ok: true,
+      value: makeInsn(cur, start, op, null, memName, "memory", false, {
+        kind: "memarg",
+        align: ma.value.align,
+        offset: ma.value.offset,
+        offsetHi: ma.value.offsetHi,
+      }),
+    };
   }
   if (op === 0x3f || op === 0x40) {
     const z = readZeroByte(cur, op === 0x3f ? "memory.size" : "memory.grow");
@@ -1476,6 +1501,7 @@ export function decodeWasmInstructions(
   options: WasmInsnDecodeOptions = {},
 ): WasmInsnDecodeResult {
   const allowSimd = options.simd ?? true;
+  const memory64 = options.memory64 ?? false;
   const startOffset = options.startOffset ?? 0;
   const endOffset = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
@@ -1506,6 +1532,7 @@ export function decodeWasmInstructions(
     pos: startOffset,
     end: endOffset,
     skipBytesHex: false,
+    memory64,
     budget: {
       enforce: enforceResourceLimits,
       remainingLocals: MAX_MODULE_LOCALS,
@@ -1617,7 +1644,11 @@ function decodeTypeSection(cur: Cursor, out: WasmFuncType[]): WasmDecodeFailure 
   return null;
 }
 
-function decodeImportSection(cur: Cursor, out: WasmImport[]): WasmDecodeFailure | null {
+function decodeImportSection(
+  cur: Cursor,
+  allowMemory64: boolean,
+  out: WasmImport[],
+): WasmDecodeFailure | null {
   const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
@@ -1640,11 +1671,11 @@ function decodeImportSection(cur: Cursor, out: WasmImport[]): WasmDecodeFailure 
     } else if (kind.value === 0x01) {
       const elemType = readRefType(cur);
       if (elemType.ok === false) return elemType;
-      const limits = readLimits(cur);
+      const limits = readTableLimits(cur);
       if (limits.ok === false) return limits;
       desc = { kind: "table", tableType: { elemType: elemType.value, limits: limits.value } };
     } else if (kind.value === 0x02) {
-      const limits = readMemoryLimits(cur);
+      const limits = readMemoryLimits(cur, allowMemory64);
       if (limits.ok === false) return limits;
       desc = { kind: "memory", memoryType: { limits: limits.value } };
     } else if (kind.value === 0x03) {
@@ -1690,14 +1721,18 @@ function decodeTableSection(cur: Cursor, out: WasmTableType[]): WasmDecodeFailur
   for (let i = 0; i < count.value; i++) {
     const elemType = readRefType(cur);
     if (elemType.ok === false) return elemType;
-    const limits = readLimits(cur);
+    const limits = readTableLimits(cur);
     if (limits.ok === false) return limits;
     out.push({ elemType: elemType.value, limits: limits.value });
   }
   return null;
 }
 
-function decodeMemorySection(cur: Cursor, out: WasmMemoryType[]): WasmDecodeFailure | null {
+function decodeMemorySection(
+  cur: Cursor,
+  allowMemory64: boolean,
+  out: WasmMemoryType[],
+): WasmDecodeFailure | null {
   const countPos = cur.pos;
   const count = readU32(cur);
   if (count.ok === false) return count;
@@ -1705,7 +1740,7 @@ function decodeMemorySection(cur: Cursor, out: WasmMemoryType[]): WasmDecodeFail
     return fail(cur.bytes, "wasm-decode-limit", countPos, `memory section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
   }
   for (let i = 0; i < count.value; i++) {
-    const limits = readMemoryLimits(cur);
+    const limits = readMemoryLimits(cur, allowMemory64);
     if (limits.ok === false) return limits;
     out.push({ limits: limits.value });
   }
@@ -1930,6 +1965,7 @@ function decodeCodeSection(
       pos: bodyOffset,
       end: bodyEnd,
       skipBytesHex: cur.skipBytesHex,
+      memory64: cur.memory64,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2075,6 +2111,7 @@ export function decodeWasmModule(
   options: WasmModuleDecodeOptions = {},
 ): WasmModuleDecodeResult {
   const allowSimd = options.simd ?? true;
+  const allowMemory64 = options.memory64 ?? false;
   const skipBytesHex = options.skipBytesHex ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
@@ -2110,7 +2147,7 @@ export function decodeWasmModule(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, budget };
   const sections: WasmDecodedSection[] = [];
   const customSections: WasmCustomSection[] = [];
   const types: WasmFuncType[] = [];
@@ -2127,6 +2164,8 @@ export function decodeWasmModule(
   const data: WasmDecodedDataSegment[] = [];
 
   let lastRank = 0;
+  let mem0Resolved = false;
+  let mem0Is64 = false;
 
   while (cur.pos < cur.end) {
     const secOffset = cur.pos;
@@ -2167,7 +2206,7 @@ export function decodeWasmModule(
       );
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, budget };
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {
@@ -2190,13 +2229,27 @@ export function decodeWasmModule(
     } else if (id === 1) {
       problem = decodeTypeSection(secCur, types);
     } else if (id === 2) {
-      problem = decodeImportSection(secCur, imports);
+      problem = decodeImportSection(secCur, allowMemory64, imports);
+      if (problem === null && !mem0Resolved) {
+        for (let k = 0; k < imports.length; k++) {
+          const imp = imports[k]!;
+          if (imp.desc.kind === "memory") {
+            mem0Resolved = true;
+            mem0Is64 = imp.desc.memoryType.limits.memory64 === true;
+            break;
+          }
+        }
+      }
     } else if (id === 3) {
       problem = decodeFunctionSection(secCur, functions);
     } else if (id === 4) {
       problem = decodeTableSection(secCur, tables);
     } else if (id === 5) {
-      problem = decodeMemorySection(secCur, memories);
+      problem = decodeMemorySection(secCur, allowMemory64, memories);
+      if (problem === null && !mem0Resolved && memories.length > 0) {
+        mem0Resolved = true;
+        mem0Is64 = memories[0]!.limits.memory64 === true;
+      }
     } else if (id === 6) {
       problem = decodeGlobalSection(secCur, allowSimd, globals);
     } else if (id === 7) {

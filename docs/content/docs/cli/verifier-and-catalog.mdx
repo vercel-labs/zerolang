@@ -287,29 +287,62 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   `--require-guard-gaps`, adjacent loadable segments must leave at least a 4 KiB unmapped gap.
 - One `PT_GNU_STACK` exists without `PF_X`.
 - In default `--layout envelope` mode, `e_entry` is the pinned startup envelope (`0x401000` and 141
-  bytes for x86-64 `ET_EXEC`, `0x1000` and 147 RIP-relative bytes for x86-64 static PIE `ET_DYN`, or
-  `0x1000` and 160 bytes for AArch64 static PIE `ET_DYN`). The verifier hashes the envelope bytes
-  from the image and checks both the bytes and the SHA-256 digest against the pin, plus a writable
-  scratch segment.
+  bytes for x86-64 `ET_EXEC`, `0x1000` and 147 RIP-relative bytes for x86-64 static PIE `ET_DYN`,
+  the pinned CPUID/XGETBV envelopes for `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`,
+  and `elf64-pie-avx512-cet`, or `0x1000` and 160 bytes for AArch64 static PIE `ET_DYN`). The
+  verifier hashes the envelope bytes from the image and checks both the bytes and the SHA-256
+  digest against the pin, plus a writable scratch segment.
 - Every byte of the executable segment is covered by the envelope, an authored range, a catalog
   range, or trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64). An uncovered byte
   becomes `elf-coverage`, and a non-trap byte past a range's used length becomes `elf-padding`.
+  Projects whose range table exceeds `MAX_ELF_RANGES` are refused before any catalog bundle is
+  resolved, and repeated placements of the same `id@version` bundle are validated once.
 - The used bytes of every authored range decode as instructions. Bytes that do not frame as
   instructions are `elf-inline-data`.
+- Every instruction is checked against the project's ISA profile, except a `syscall` instruction,
+  whose site the syscall policy approves on its own. An instruction outside the profile is
+  `elf-isa-profile-violation`, and `vpmaskmovd`, `vpmaskmovq`, and `vpgather*` are refused in every
+  ELF image. An x86-64 image whose instructions need `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` must
+  set the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit (`elf-isa-note-missing`) and carry a
+  matching pinned CPUID/XGETBV startup envelope (`elf-missing-cpu-gate`). A profile whose scope is
+  `verify-only` is refused for an image as `profile-verify-only` (every shipped profile in this
+  build has `full` scope).
+- A RIP-relative access that requires alignment above one byte is checked at the address the image
+  loads at, against the segment's own `p_align`, and is refused as `unaligned-memory-access` when
+  the address or the mapping cannot keep it aligned.
 - A raw syscall instruction (`syscall` `0f 05` on x86-64, `svc #0` on AArch64) appears only in the
   envelope, in a catalog range whose contract mode is `audited_syscall_primitive` with a
   `syscall:*` side effect, or in an authored range when `project.json` declares `allowed_syscalls`.
   With `allowed_syscalls`, every authored site must start a decoded syscall instruction, no
   non-padding span may contain an indirect jump, indirect call, or uncontrolled return (`ret` is
-  allowed only in a call-only pure leaf that preserves its return address), every direct branch or
-  call target from any envelope, catalog, or authored span must land on an instruction boundary and
-  start a new basic block, and the syscall-number register (`rax` on x86-64, `x8` on AArch64) must
+  allowed only in a call-only pure leaf that preserves its return address), and the syscall-number
+  register (`rax` on x86-64, `x8` on AArch64) must
   be statically proved to hold a constant in `allowed_syscalls` at the call site. An `rt_sigaction`
-  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, because a code address
-  would enter a site with the interrupted registers instead of the proved constant. Any unproved,
+  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or its act argument proved
+  null, because a code address would enter a site with the interrupted registers instead of the
+  proved constant. The handler value is read from one full-width store at the start of the field in
+  the same basic block as the call, and the frame base may not change in that block; a
+  read-modify-write, a partial or overlapping store, or a rewrite through an indexed frame address,
+  the stack pointer, or an unknown base register is refused. An authored `rt_sigreturn` is refused
+  too, because it restores a register context the verifier cannot model. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared
-  site fails closed with `elf-syscall`. `sysenter`, `hvc`, `smc`, and non-zero `svc` immediates
-  are refused everywhere.
+  site fails closed with `elf-syscall`. Independently of `allowed_syscalls`, every direct branch or
+  call target from an envelope, catalog, or authored span must land on an instruction boundary and
+  start a new basic block, and a transfer from outside the pinned envelope or an audited catalog
+  span must land on that span's first byte, because any other entry runs its audited path with
+  registers the audit did not describe. Without `allowed_syscalls` the same rule protects the sites
+  that remain: while the image holds the envelope, an audited catalog syscall primitive, or a
+  catalog placement whose bytes match its bundle, a span the project wrote may contain no indirect
+  jump or indirect call, and no return it cannot vouch for, because the transfer's target is chosen
+  at run time and could be a trusted `syscall` instruction. A return is accepted in such a span
+  only when a direct `call` at offset 0 enters it, or the loader starts it as the entry, and its
+  body follows the same rule as with `allowed_syscalls`: no `syscall`, no call, no memory write,
+  no stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
+  "writes only its own data": the return slot can be reached through an alias of the stack
+  pointer built from any register, an `lea`, a 32-bit copy, a spill and reload, or a caller that
+  passes the stack pointer as an argument. A catalog placement that matches its bundle keeps the
+  bundle's own returns. `sysenter`,
+  `hvc`, `smc`, and non-zero `svc` immediates are refused everywhere.
 - With `--cet required` on x86-64, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64`
   entry), failing with `elf-cet` otherwise (including on AArch64 images). On AArch64,
   `PT_GNU_PROPERTY` BTI and PAC bits are parsed and reported in `elf.hardening` (`arm64_bti` and

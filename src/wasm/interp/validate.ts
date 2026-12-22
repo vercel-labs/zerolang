@@ -6,7 +6,13 @@
  * unreachable control flow, local/global/table/memory/reference type rules, alignment
  * bounds, and branch label depths without expanding compact `localRuns`.
  */
-import { valTypeCode, type WasmFuncType } from "../types.ts";
+import {
+  WASM64_SPEC_MAX_PAGES_HI,
+  WASM64_SPEC_MAX_PAGES_LO,
+  valTypeCode,
+  type WasmFuncType,
+  type WasmLimits,
+} from "../types.ts";
 import {
   MAX_BLOCK_DEPTH,
   type ConstInsn,
@@ -98,8 +104,7 @@ type ValidationCtx = {
   globals: GlobalSig[];
   tables: TableSig[];
   memCount: number;
-  /** Address type of memory 0. `i64` when that memory is memory64. */
-  addrType: number;
+  mem0Is64: boolean;
   dataCount: number;
   hasDataCount: boolean;
   elemCount: number;
@@ -243,6 +248,34 @@ function validateConstExpr(
   return null;
 }
 
+function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  const ah = aHi >>> 0;
+  const bh = bHi >>> 0;
+  if (ah !== bh) return ah > bh;
+  return (aLo >>> 0) > (bLo >>> 0);
+}
+
+function isValidMemoryLimits(lim: WasmLimits): boolean {
+  if (lim.memory64 === true) {
+    const minLo = lim.min >>> 0;
+    const minHi = (lim.minHi ?? 0) >>> 0;
+    if (u64Gt(minLo, minHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI)) return false;
+    if (lim.max !== null) {
+      const maxLo = lim.max >>> 0;
+      const maxHi = (lim.maxHi ?? 0) >>> 0;
+      if (
+        u64Gt(maxLo, maxHi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI) ||
+        u64Gt(minLo, minHi, maxLo, maxHi)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if ((lim.minHi ?? 0) > 0 || (lim.maxHi ?? 0) > 0) return false;
+  return !(lim.min > WASM_MAX_PAGES || (lim.max !== null && (lim.max > WASM_MAX_PAGES || lim.min > lim.max)));
+}
+
 function scalarMemSpec(op: number): { isStore: boolean; valType: number; maxAlign: number } {
   switch (op) {
     case 0x28: return { isStore: false, valType: VAL_I32, maxAlign: 2 };
@@ -379,14 +412,6 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
     ctrl.unreachable = true;
   };
 
-  const rejectWideMemOffset = (insn: WasmInsn): boolean => {
-    if (ctx.addrType === VAL_I32 && (insn.immC >>> 0) !== 0) {
-      failAt("memory offset does not fit in a 32-bit index", insn.byteOffset);
-      return true;
-    }
-    return false;
-  };
-
   const resolveBlockTypes = (immA: number): FuncSig | null => {
     if (immA === -1) return EMPTY_SIG;
     if (immA < -1) return singleResultSig(-immA);
@@ -397,7 +422,8 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
   const validateSimdOp = (insn: WasmInsn): void => {
     const sub = insn.subOpcode;
     const off = insn.byteOffset;
-    // Memory loads: (i32) -> (v128)
+    const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+    // Memory loads: (addrType) -> (v128)
     if ((sub >= 0 && sub <= 10) || sub === 92 || sub === 93) {
       if (ctx.memCount === 0) {
         failAt("unknown memory 0", off);
@@ -407,12 +433,11 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD load`, off);
         return;
       }
-      if (rejectWideMemOffset(insn)) return;
-      popExpect(ctx.addrType, off);
+      popExpect(memAddrType, off);
       pushVal(VAL_V128);
       return;
     }
-    // v128.store: (index, v128) -> ()
+    // v128.store: (addrType, v128) -> ()
     if (sub === 11) {
       if (ctx.memCount === 0) {
         failAt("unknown memory 0", off);
@@ -422,12 +447,11 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for v128.store`, off);
         return;
       }
-      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
-      popExpect(ctx.addrType, off);
+      popExpect(memAddrType, off);
       return;
     }
-    // v128.load*_lane: (index, v128) -> (v128)
+    // v128.load*_lane: (addrType, v128) -> (v128)
     if (sub >= 84 && sub <= 87) {
       if (ctx.memCount === 0) {
         failAt("unknown memory 0", off);
@@ -437,13 +461,12 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD lane load`, off);
         return;
       }
-      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
-      popExpect(ctx.addrType, off);
+      popExpect(memAddrType, off);
       pushVal(VAL_V128);
       return;
     }
-    // v128.store*_lane: (index, v128) -> ()
+    // v128.store*_lane: (addrType, v128) -> ()
     if (sub >= 88 && sub <= 91) {
       if (ctx.memCount === 0) {
         failAt("unknown memory 0", off);
@@ -453,9 +476,8 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment for SIMD lane store`, off);
         return;
       }
-      if (rejectWideMemOffset(insn)) return;
       popExpect(VAL_V128, off);
-      popExpect(ctx.addrType, off);
+      popExpect(memAddrType, off);
       return;
     }
     // v128.const: () -> (v128)
@@ -929,12 +951,12 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`alignment ${insn.immB} exceeds natural alignment ${spec.maxAlign}`, off);
         break;
       }
-      if (rejectWideMemOffset(insn)) break;
+      const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
       if (spec.isStore) {
         popExpect(spec.valType, off);
-        popExpect(ctx.addrType, off);
+        popExpect(memAddrType, off);
       } else {
-        popExpect(ctx.addrType, off);
+        popExpect(memAddrType, off);
         if (errMsg !== "") break;
         pushVal(spec.valType);
       }
@@ -944,16 +966,17 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt("unknown memory 0", off);
         break;
       }
-      pushVal(ctx.addrType);
+      pushVal(ctx.mem0Is64 ? VAL_I64 : VAL_I32);
     } else if (op === 0x40) {
       // memory.grow
       if (ctx.memCount === 0) {
         failAt("unknown memory 0", off);
         break;
       }
-      popExpect(ctx.addrType, off);
+      const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+      popExpect(memAddrType, off);
       if (errMsg !== "") break;
-      pushVal(ctx.addrType);
+      pushVal(memAddrType);
     } else if (op === 0x41) {
       pushVal(VAL_I32);
     } else if (op === 0x42) {
@@ -1109,9 +1132,10 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
           failAt(`unknown data segment ${insn.immA}`, off);
           break;
         }
+        // memory.init: (d: addrType, s: i32, n: i32) -> ()
         popExpect(VAL_I32, off);
         popExpect(VAL_I32, off);
-        popExpect(ctx.addrType, off);
+        popExpect(ctx.mem0Is64 ? VAL_I64 : VAL_I32, off);
       } else if (sub === 9) {
         // data.drop
         if (!ctx.hasDataCount) {
@@ -1123,23 +1147,25 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
           break;
         }
       } else if (sub === 10) {
-        // memory.copy
+        // memory.copy: (d: addrType, s: addrType, n: addrType) -> ()
         if (ctx.memCount === 0) {
           failAt("unknown memory 0", off);
           break;
         }
-        popExpect(ctx.addrType, off);
-        popExpect(ctx.addrType, off);
-        popExpect(ctx.addrType, off);
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        popExpect(memAddrType, off);
+        popExpect(memAddrType, off);
+        popExpect(memAddrType, off);
       } else if (sub === 11) {
-        // memory.fill
+        // memory.fill: (d: addrType, val: i32, n: addrType) -> ()
         if (ctx.memCount === 0) {
           failAt("unknown memory 0", off);
           break;
         }
-        popExpect(ctx.addrType, off);
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        popExpect(memAddrType, off);
         popExpect(VAL_I32, off);
-        popExpect(ctx.addrType, off);
+        popExpect(memAddrType, off);
       } else if (sub === 12) {
         // table.init elemIdx tableIdx
         const elem = ctx.mod.elements[insn.immA];
@@ -1256,7 +1282,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
   const globals: GlobalSig[] = [];
   const tables: TableSig[] = [];
   let memCount = 0;
-  let addrType = VAL_I32;
+  let mem0Is64 = false;
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i] as WasmModule["imports"][number];
@@ -1268,14 +1294,14 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       funcs.push(sig);
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
-      if (lim.min > WASM_MAX_PAGES || (lim.max !== null && (lim.max > WASM_MAX_PAGES || lim.min > lim.max))) {
+      if (!isValidMemoryLimits(lim)) {
         return { ok: false, detail: `import ${imp.module}.${imp.name}: invalid memory limits`, funcIndex: -1, byteOffset: 0 };
       }
+      if (memCount === 0) mem0Is64 = lim.memory64 === true;
       memCount += 1;
-      if (lim.indexType === "i64") addrType = VAL_I64;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
-      if (lim.max !== null && lim.min > lim.max) {
+      if (lim.memory64 === true || (lim.max !== null && lim.min > lim.max)) {
         return { ok: false, detail: `import ${imp.module}.${imp.name}: invalid table limits`, funcIndex: -1, byteOffset: 0 };
       }
       tables.push({ elemType: valTypeCode(imp.desc.tableType.elemType) });
@@ -1300,14 +1326,14 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
 
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as WasmModule["memories"][number]).limits;
-    if (lim.min > WASM_MAX_PAGES || (lim.max !== null && (lim.max > WASM_MAX_PAGES || lim.min > lim.max))) {
+    if (!isValidMemoryLimits(lim)) {
       return { ok: false, detail: `memory ${i}: invalid memory limits`, funcIndex: -1, byteOffset: 0 };
     }
+    if (memCount === 0) mem0Is64 = lim.memory64 === true;
     memCount += 1;
-    if (lim.indexType === "i64") addrType = VAL_I64;
   }
   if (memCount > 1) {
-    return { ok: false, detail: "multiple memories are not supported", funcIndex: -1, byteOffset: 0 };
+    return { ok: false, detail: "multiple memories are not supported in wasm32 core", funcIndex: -1, byteOffset: 0 };
   }
   if (mod.funcTypeIndices.length !== mod.codes.length) {
     return {
@@ -1491,7 +1517,13 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
             byteOffset: 0,
           };
         }
-        const err = validateConstExpr(seg.offsetExpr, addrType, importedGlobals, funcs.length, `data ${i} offset`);
+        const err = validateConstExpr(
+          seg.offsetExpr,
+          mem0Is64 ? VAL_I64 : VAL_I32,
+          importedGlobals,
+          funcs.length,
+          `data ${i} offset`,
+        );
         if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
       }
     }
@@ -1504,7 +1536,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     globals,
     tables,
     memCount,
-    addrType,
+    mem0Is64,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,

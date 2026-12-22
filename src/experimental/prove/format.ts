@@ -42,6 +42,8 @@ function cmpSymbol(op: SpecCmpOp): string {
 
 export function formatExpr(expr: SpecExpr): string {
   switch (expr.op) {
+    case "entry_reg":
+      return "entry." + expr.name;
     case "param":
       return expr.name;
     case "result":
@@ -102,6 +104,14 @@ export function formatExpr(expr: SpecExpr): string {
       return "reg(" + expr.name + ")";
     case "flag":
       return "flag(" + expr.name + ")";
+    case "vec_broadcast_eq":
+      return "vec_broadcast_eq(" + expr.reg + ", " + formatExpr(expr.value) + ")";
+    case "vec_eq":
+      return "vec_eq(" + expr.reg + ", 0x" + expr.hex + ")";
+    case "vec_lane":
+      return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
+    case "vec_lane_sum":
+      return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
   }
 }
 

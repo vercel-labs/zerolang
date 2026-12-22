@@ -49,6 +49,7 @@ function makeContractText(opts: {
   returns: unknown[];
   clobbers: string[];
   stackBytes?: number;
+  allowedEntryOffsets?: number[];
 }): string {
   const clobSet = new Set(opts.clobbers);
   const preserves = ALL_X64_GPRS.filter((r) => !clobSet.has(r));
@@ -62,7 +63,7 @@ function makeContractText(opts: {
     code_sha256: sha256OfBytes(opts.bytes),
     code_bytes: opts.bytes.length,
     rodata: null,
-    allowed_entry_offsets: [0],
+    allowed_entry_offsets: opts.allowedEntryOffsets ?? [0],
     abi: {
       params: opts.params,
       returns: opts.returns,
@@ -322,6 +323,129 @@ test("interprocedural direct call: verified callee composition, transitive decla
       );
       assert.equal(rDirty.ok, false);
       if (!rDirty.ok) assert.equal(rDirty.code, "ct-callee-dirty-call-site");
+    }
+  }
+});
+
+test("a call or tail call into an interior entry needs a summary proved for that entry", () => {
+  /* crypto/entry_callee at VA 0x2000: mov eax, edi (89 f8); sub edi, edi (29 ff); ret (c3).
+   * The contract allows entry 0 and entry +2, and entry +2 starts after the callee's own
+   * initialization. */
+  const calleeBytes = [0x89, 0xf8, 0x29, 0xff, 0xc3];
+  const calleeText = makeContractText({
+    id: "crypto/entry_callee",
+    bytes: calleeBytes,
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+    allowedEntryOffsets: [0, 2],
+  });
+  const calleeContract = parseContract(calleeText);
+  const calleeSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "x", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    calleeText,
+  );
+  assert.equal(calleeSpec.ok, true);
+  if (!calleeSpec.ok) return;
+
+  const entry0Summary: CalleeSideChannelSummary = {
+    rangeId: "crypto/entry_callee",
+    codeSha256: calleeContract.code_sha256,
+    model: "x86_64-doitm-v1",
+    latencyTableSha256: latencyTableSha256("x86_64-doitm-v1"),
+    transferTablesSha256: transferTablesSha256(),
+    secrets: calleeSpec.spec.secrets ?? null,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+  /* A second summary for the same range, proved from entry +2. */
+  const interiorSummary: CalleeSideChannelSummary = { ...entry0Summary, entryOffset: 2 };
+
+  const callCtx: CallContext = {
+    callerRangeId: "crypto/entry_caller",
+    callerVa: 0x1000,
+    targets: [
+      { rangeId: "crypto/entry_callee", entryVa: 0x2000, allowedOffsets: [0, 2], contract: calleeContract, callees: [] },
+    ],
+  };
+  const callerSpecText = (id: string, bytes: readonly number[]): string =>
+    makeContractText({
+      id,
+      bytes,
+      params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      clobbers: ["rax", "rdi", "flags"],
+    });
+  const secretRetSpec = (contractText: string): ReturnType<typeof parseAndValidateSpec> =>
+    parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "sec", scope: "value" }], returns: [{ name: "res", classification: "secret" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      contractText,
+    );
+
+  /* call +0x0ffd from VA 0x1000: next VA 0x1005 plus 0x0ffd is entry +2 at 0x2002. */
+  const callBytes = [0xe8, 0xfd, 0x0f, 0x00, 0x00, 0xc3];
+  const callText = callerSpecText("crypto/interior_call", callBytes);
+  const callContract = parseContract(callText);
+  const callVr = verifyLeafWithStates(callBytes, FUNC_V2_PROFILE, callCtx, callContract);
+  assert.equal(callVr.ok, true, callVr.ok ? "" : callVr.result.message);
+  if (callVr.ok) {
+    const sp = secretRetSpec(callText);
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      /* The entry-0 summary proves the range from its own entry, not from +2. */
+      const rEntry0 = verifySideChannelX64(
+        callVr.insns, callVr.states, sp.spec, callContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [entry0Summary] },
+      );
+      assert.equal(rEntry0.ok, false);
+      if (!rEntry0.ok) {
+        assert.equal(rEntry0.code, "ct-callee-unverified");
+        assert.match(rEntry0.message, /entry \+2/);
+      }
+      /* A summary proved from +2 is the proof for a call that enters at +2. */
+      const rInterior = verifySideChannelX64(
+        callVr.insns, callVr.states, sp.spec, callContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [entry0Summary, interiorSummary] },
+      );
+      assert.equal(rInterior.ok, true, rInterior.ok ? "" : rInterior.message);
+    }
+  }
+
+  /* jmp +0x0ffd from VA 0x1000 reaches the same interior entry as a tail call. */
+  const tailBytes = [0xe9, 0xfd, 0x0f, 0x00, 0x00];
+  const tailText = callerSpecText("crypto/interior_tail", tailBytes);
+  const tailContract = parseContract(tailText);
+  const tailVr = verifyLeafWithStates(tailBytes, FUNC_V2_PROFILE, callCtx, tailContract);
+  assert.equal(tailVr.ok, true, tailVr.ok ? "" : tailVr.result.message);
+  if (tailVr.ok) {
+    const sp = secretRetSpec(tailText);
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      const rEntry0 = verifySideChannelX64(
+        tailVr.insns, tailVr.states, sp.spec, tailContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [entry0Summary] },
+      );
+      assert.equal(rEntry0.ok, false);
+      if (!rEntry0.ok) {
+        assert.equal(rEntry0.code, "ct-callee-unverified");
+        assert.match(rEntry0.message, /entry \+2/);
+      }
+      const rInterior = verifySideChannelX64(
+        tailVr.insns, tailVr.states, sp.spec, tailContract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1", MAX_TAINT_MEMORY_BYTES,
+        { callCtx, calleeSummaries: [entry0Summary, interiorSummary] },
+      );
+      assert.equal(rInterior.ok, true, rInterior.ok ? "" : rInterior.message);
     }
   }
 });
@@ -919,7 +1043,8 @@ test("memory-form vpsllvd refuses secret count data at public address and accept
   if (!probeVr.ok) return;
   const flowStates = probeVr.states.slice(0, dec.insns.length);
 
-  // Negative: `cnt` pointee is secret (rdi pointer itself is public) -> ct-secret-var-latency under BOTH models
+  // Negative under x86_64-no-mul-v1: `cnt` pointee is secret (rdi pointer itself is public) -> ct-secret-var-latency;
+  // under x86_64-doitm-v1, EVEX vpsllvd matches AVX2 vpsllvd (fixed_all on Intel DOITM list) and passes once zmm0 is erased.
   const secCntSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -931,11 +1056,12 @@ test("memory-form vpsllvd refuses secret count data at public address and accept
   );
   assert.equal(secCntSpec.ok, true);
   if (secCntSpec.ok) {
-    for (const model of ["x86_64-doitm-v1", "x86_64-no-mul-v1"] as const) {
-      const rBad = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, model);
-      assert.equal(rBad.ok, false);
-      if (!rBad.ok) assert.equal(rBad.code, "ct-secret-var-latency");
-    }
+    const rNoMul = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+    assert.equal(rNoMul.ok, false);
+    if (!rNoMul.ok) assert.equal(rNoMul.code, "ct-secret-var-latency");
+
+    const rDoitm = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1");
+    assert.equal(rDoitm.ok, true, rDoitm.ok ? "" : rDoitm.message);
   }
 
   // Positive: `cnt` pointee is public (only `other` in rsi is secret, erased before ret via sub esi, esi) -> passes

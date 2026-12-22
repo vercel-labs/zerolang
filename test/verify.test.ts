@@ -1315,12 +1315,12 @@ test("the batch-two vector forms decode high EVEX registers and refuse invalid f
   const avx512Res = verifyLeaf(evexVpsrlw, AVX512_PROFILE);
   assert.equal(avx512Res.ok, true);
 
-  // EVEX zeroing mask (z=1) remains refused.
+  // EVEX zeroing mask (z=1) on compare-to-mask (`vpcmpeqb`) is #UD and refused.
   const zeroMask = decodeLeaf(hexBytesOf("62 f1 75 c9 74 0e"));
   assert.equal(zeroMask.ok, false);
   if (zeroMask.ok === false) {
     assert.equal(zeroMask.code, "opcode-not-allowed");
-    assert.match(zeroMask.message, /zeroing mask/);
+    assert.match(zeroMask.message, /zero-masked|zeroing mask/);
   }
 
   // korq requires register mask operands.
@@ -1339,12 +1339,17 @@ test("the batch-two vector forms decode high EVEX registers and refuse invalid f
     assert.match(memory.message, /register source/);
   }
 
-  // A selected opmask changes what the instruction reads, and no fact carries it.
-  const masked = decodeLeaf(hexBytesOf("62 f1 75 4a db ca"));
-  assert.equal(masked.ok, false);
-  if (masked.ok === false) {
-    assert.equal(masked.code, "opcode-not-allowed");
-    assert.match(masked.message, /masked/);
+  // Masked `vpandd zmm1{k2}, zmm1, zmm2` carries evexMask=2, while masked `vpsrldq` and `vpmovb2m` are #UD and refused.
+  const maskedValid = decodeLeaf(hexBytesOf("62 f1 75 4a db ca"));
+  assert.equal(maskedValid.ok, true);
+  if (maskedValid.ok) {
+    assert.equal(maskedValid.insns[0]?.evexMask, 2);
+  }
+  const maskedUd = decodeLeaf(hexBytesOf("62 f1 7d 49 73 d9 04"));
+  assert.equal(maskedUd.ok, false);
+  if (maskedUd.ok === false) {
+    assert.equal(maskedUd.code, "opcode-not-allowed");
+    assert.match(maskedUd.message, /masked/);
   }
 });
 

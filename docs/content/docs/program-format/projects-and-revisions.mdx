@@ -41,7 +41,13 @@ program/
 
 `project.json` declares schema `zerolang-project-v1`, and each `receipt.json` declares
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
-`capacity`, `used_length`, `allowed_edges`). `zero edit`, `zero write`, `zero test`, and
+`capacity`, `used_length`, `allowed_edges`), the bundle each placed range pins
+(`catalog_ranges`), and the target and `abi` the verifier applies. A native ELF target may also
+declare `allowed_syscalls`, a list of up to 128 unique canonical Linux syscall names; a
+`wasm32-*` target that names that list is refused as `project-invalid`, as is an unknown or
+duplicate name. A `wasm32` project may declare `memory_subregions`. `zero write`,
+`zero rollback`, and `zero catalog place` keep these fields, and `zero project-abi` rewrites
+`abi` for a raw-range project. `zero edit`, `zero write`, `zero test`, and
 `zero receipt` compare `project.json`'s ranges against the active authenticated receipt's
 `ranges` array and fail with `receipt-untrusted` if `project.json` was edited by hand.
 `zero test` and `zero receipt` also require the working image `app` to hash to the receipt's

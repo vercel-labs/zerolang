@@ -15,8 +15,8 @@ zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target
 zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
 zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32] [--max-iters <n>]
 zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
-zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
-zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--mode full|functional|side-channel] [--ct-model aarch64-dit-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 ```
 
 - `prove` (`linux-x86_64`, `linux-aarch64`, or `wasm32`): for `linux-x86_64`, verifies the routine
@@ -29,20 +29,53 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   erasure on every `ret` (all non-return GPR lanes, vector lanes, mask registers, status flags,
   private stack and red-zone bytes, and non-output writable memory). Any `secrets.erase.memory`
   spans are additionally discharged as SMT postcondition VCs asserting zeroed post-execution
-  bytes. On x86-64 it then decodes with `decodeLeaf` and lowers through the two-tier IR
-  (`zerolang-ir-x64-v1`) with decoder semantic-field cross-checking, refusing `havoc`-tier
-  instructions fail-closed. For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
+  bytes. On x86-64 it defaults `--profile` from `contract.isa_profile` when `--contract` is
+  supplied (otherwise `zerolang-func-v2`), decodes with `decodeLeaf`, and lowers scalar integer,
+  16/32/64-bit `bsf`/`bsr`/`tzcnt`/`lzcnt`, BMI1 `blsr`/`blsmsk`/`blsi`/`andn`, BMI2 `bzhi`,
+  `popcnt`, SSE2 integer vector instructions (`zerolang-simd-v1`), AVX2 (VEX) integer forms at 128
+  and 256 bits (`zerolang-avx2-v1`: bitwise, compare, `vptest`, modular and saturating arithmetic,
+  min/max, multiplies, shuffles, packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`,
+  immediate/register/variable shifts, `vpmovmskb`, aligned and unaligned moves, broadcasts, and
+  `vzeroupper`), and AVX-512 EVEX integer forms plus `k0`-`k7` opmasks (`zerolang-avx512-v1`, 128,
+  256, and 512 bits, unmasked, merging `{k1}`, and zeroing `{k1}{z}` with per-lane masked memory
+  fault suppression) through the two-tier IR (`zerolang-ir-x64-v1`) with decoder semantic-field
+  cross-checking, refusing `havoc`-tier instructions fail-closed (SSE/AVX floating point, SSSE3
+  `pshufb`, unmodeled VEX forms such as `vpmaddubsw`, `bextr`, and `shlx`, gather/scatter
+  `vpgather*`, and compress/expand stay `havoc`). Under `x86_64-doitm-v1`, side-channel receipts
+  bind `doitm_list_revision` (`2024-03`) alongside `latency_table_sha256`.
+  Per-architecture `proof.json` hints support vector
+  predicates (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`) and opt-in fixed-point
+  loop auto-framing (`"auto_frame": true`, default `false`). `reg_bindings` and `ret_bindings`
+  normally name one register each, and may instead carry a subtractive delta so a kernel whose ABI
+  passes an end pointer and returns a pointer can still prove a spec written in offsets:
+  `"len": {"reg": "r12", "minus_reg": "rdi"}` binds `len = r12 - rdi` at entry, and
+  `"index": {"reg": "rdi", "minus_param": "p"}` binds `index = rdi - p` at return. Deltas need a
+  `u64` parameter or result (never a flag, and never the subtrahend of a pointer parameter
+  binding), a distinct subtrahend register, and `linux-x86_64`. Hint invariants may also mention
+  `entry_reg` (`{"op": "entry_reg", "name": "rsp", "sort": "u64"}`), a register's value at routine
+  entry, so a routine that pushes its own frame before its loop can pin that frame at the
+  cutpoint (`rsp == entry.rsp - 16`); `entry_reg` and the vector predicates are refused in
+  portable `spec.json`. `forall_stride` (root, x86-64 only) and a per-invariant `unroll` discharge
+  a goal `forall j < hi` as `forall j < hi - stride` plus the `stride` instances in
+  `[hi - stride, hi)`, which turns the block a loop just consumed into concrete byte facts
+  instead of a case split at a symbolic index; the prefix is clamped when `hi < stride`, and the
+  instances carry their own range guards, so the rewritten goal still implies the original. For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
   (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
   `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models exact AArch64 32-bit
-  `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and integer NEON lanes.
+  `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and ARMv8.0-A integer NEON
+  lanes (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
+  `tbl`/`tbx`, `cnt`, `rev*`, compares, reductions, shuffles, bitwise, arithmetic, and shifts).
   For `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk + SIMD128) and emits exact
   64-bit unsigned linear-memory trap-freedom VCs. Every target lowers instructions to SMT-LIB2
   over flat byte memory, fails closed on unmodeled instructions or missing loop invariants or
   ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3` or
-  `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and emits a versioned
-  `zerolang-proof-receipt-v2` JSON receipt binding `schema`, `lowering`, `ir_schema`, `target`,
-  `proof_mode`, `profile`, `code_sha256`, `spec_sha256`, `hints_sha256`, `vc_set_sha256`,
-  `solver`, `solver_version`, and `side_channel`.
+  `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and emits a frozen
+  `zerolang-proof-receipt-v2` JSON receipt (schema: `docs/schemas/zerolang-prove-report-v2.schema.json`,
+  normative reference: `docs/experimental/prove-report-v2.md`) binding `schema`, `lowering`,
+  `ir_schema`, `target`, `proof_mode`, `profile`, `code_sha256`, `code_va`, `rodata_va`,
+  `rodata_offset`, `rodata_bytes`, `rodata_sha256`, `elf_segment_align`, `spec_sha256`,
+  `hints_sha256`, `vc_set_sha256`, `solver`, `solver_version`, `counterexample` (extracted
+  strictly from the unweakened condition on `REFUTED`), and `side_channel`.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and

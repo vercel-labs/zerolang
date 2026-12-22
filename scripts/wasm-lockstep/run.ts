@@ -117,7 +117,8 @@ function runStrictInterp(strictBin: string, wasmPath: string, c: CorpusCase): En
     "256",
   ];
   for (const a of c.args) {
-    args.push("--arg", `${a.type}:${a.value.toString(10)}`);
+    const formatted = a.type === "i64" ? BigInt.asIntN(64, a.value).toString(10) : String(a.value | 0);
+    args.push("--arg", `${a.type}:${formatted}`);
   }
   const proc = spawnSync(strictBin, args, { encoding: "utf8", timeout: 15_000 });
   const text = (proc.stdout ?? "").trim();
@@ -139,12 +140,15 @@ function runStrictInterp(strictBin: string, wasmPath: string, c: CorpusCase): En
 
 function runWasmtime(wasmtimeBin: string, wasmPath: string, c: CorpusCase): EngineOutcome {
   const args: string[] = ["run", "--invoke", c.exportName, "--", wasmPath];
-  for (const a of c.args) args.push(a.value.toString(10));
+  for (const a of c.args) {
+    // Wasmtime CLI parses i64 arguments as signed 64-bit integers (rejecting >= 2^63).
+    args.push(a.type === "i64" ? BigInt.asIntN(64, a.value).toString(10) : String(a.value | 0));
+  }
   const proc = spawnSync(wasmtimeBin, args, { encoding: "utf8", timeout: 15_000 });
   if (proc.status !== 0) {
     const errLines = (proc.stderr ?? "").trim().split("\n");
-    const summary = errLines[errLines.length - 1] ?? `exit ${proc.status}`;
-    return { trapped: true, detail: summary.trim() };
+    const summary = errLines.join(" | ").trim() || `exit ${proc.status}`;
+    return { trapped: true, detail: summary };
   }
   const lines = (proc.stdout ?? "")
     .split("\n")
@@ -155,6 +159,84 @@ function runWasmtime(wasmtimeBin: string, wasmPath: string, c: CorpusCase): Engi
     values.push(BigInt(line));
   }
   return { trapped: false, values };
+}
+
+type TrapClass =
+  | "oob-memory"
+  | "oob-table"
+  | "unreachable"
+  | "div-zero"
+  | "int-overflow"
+  | "call-indirect"
+  | "stack-overflow"
+  | "non-trap-error";
+
+/** Classifies a trapped engine outcome so CLI/decode/compile errors never mask a runtime trap. */
+export function classifyTrap(detail: string): TrapClass {
+  const d = detail.toLowerCase();
+  if (
+    d.includes("decode:") ||
+    d.includes("compileerror") ||
+    d.includes("number too large") ||
+    d.includes("missing export") ||
+    d.includes("empty stdout") ||
+    d.includes("bad json") ||
+    d.includes("memory-cap") ||
+    d.includes("usage")
+  ) {
+    return "non-trap-error";
+  }
+  if (
+    d.includes("out-of-bounds-memory-access") ||
+    d.includes("memory access out of bounds") ||
+    d.includes("out of bounds memory") ||
+    d.includes("data segment")
+  ) {
+    return "oob-memory";
+  }
+  if (
+    d.includes("out-of-bounds-table-access") ||
+    d.includes("table access out of bounds") ||
+    d.includes("out of bounds table") ||
+    d.includes("table index is out of bounds") ||
+    d.includes("element segment")
+  ) {
+    return "oob-table";
+  }
+  if (d.includes("unreachable")) {
+    return "unreachable";
+  }
+  if (d.includes("divide-by-zero") || d.includes("divide by zero") || d.includes("remainder by zero")) {
+    return "div-zero";
+  }
+  if (
+    d.includes("integer-overflow") ||
+    d.includes("integer overflow") ||
+    d.includes("divide result unrepresentable") ||
+    d.includes("invalid-conversion") ||
+    d.includes("invalid conversion") ||
+    d.includes("unable to convert float") ||
+    d.includes("float unrepresentable") ||
+    d.includes("truncat")
+  ) {
+    return "int-overflow";
+  }
+  if (
+    d.includes("indirect") ||
+    d.includes("undefined-element") ||
+    d.includes("undefined element") ||
+    d.includes("uninitialized-element") ||
+    d.includes("uninitialized element") ||
+    d.includes("null function") ||
+    d.includes("signature mismatch") ||
+    d.includes("function signature")
+  ) {
+    return "call-indirect";
+  }
+  if (d.includes("call-stack-exhausted") || d.includes("call stack") || d.includes("stack size")) {
+    return "stack-overflow";
+  }
+  return "non-trap-error";
 }
 
 function runV8(c: CorpusCase): EngineOutcome {
@@ -171,6 +253,16 @@ function compareCase(
   if (c.expectTrap) {
     if (!nodeO.trapped || !strictO.trapped || !wtO.trapped || !v8O.trapped) {
       return "expected trap across all four engines";
+    }
+    const nc = classifyTrap(nodeO.detail);
+    const sc = classifyTrap(strictO.detail);
+    const wc = classifyTrap(wtO.detail);
+    const vc = classifyTrap(v8O.detail);
+    if (nc === "non-trap-error" || sc === "non-trap-error" || wc === "non-trap-error" || vc === "non-trap-error") {
+      return `non-trap failure masked as trap (node=${nc}, strict=${sc}, wasmtime=${wc}, v8=${vc})`;
+    }
+    if (nc !== sc || nc !== wc || nc !== vc) {
+      return `trap class mismatch (node=${nc}, strict=${sc}, wasmtime=${wc}, v8=${vc})`;
     }
     return null;
   }

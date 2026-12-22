@@ -1,0 +1,12 @@
+0000: 40 0f b6 c6             ; movzx eax, sil
+0004: c5 f9 6e c0             ; vmovd xmm0, eax
+0008: c4 e2 7d 78 c0          ; vpbroadcastb ymm0, xmm0
+000d: c5 fe 6f 0f             ; vmovdqu ymm1, [rdi]
+0011: c5 f5 74 c8             ; vpcmpeqb ymm1, ymm1, ymm0
+0015: c5 fd d7 c1             ; vpmovmskb eax, ymm1
+0019: 3d ff ff ff ff          ; cmp eax, -1
+001e: 0f 94 c0                ; sete al
+0021: 0f b6 c0                ; movzx eax, al
+0024: 83 e0 01                ; and eax, 1
+0027: c5 f8 77                ; vzeroupper
+002a: c3                      ; ret

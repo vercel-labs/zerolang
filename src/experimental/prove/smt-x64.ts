@@ -20,13 +20,17 @@ import {
   type IrAddr,
   type IrExpr,
   type IrFlagSpec,
+  type IrMaskExpr,
+  type IrMaskWidth,
   type IrRegPlace,
   type IrStmt,
+  type IrVecExpr,
+  type IrVecWidth,
   type LiftedInsn,
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, findDeltaRegCycle, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -184,14 +188,51 @@ type ExecLoc =
 type RecordedMemAccess = {
   addr: string;
   width: number;
+  requiredAlign: number;
   write: boolean;
+  /** Optional 64-bit opmask SMT expression for EVEX masked memory fault suppression. */
+  maskExpr?: string;
+  /** Element lane byte width when `maskExpr !== undefined`. */
+  elemBytes?: number;
+  /** When set, memory fault is suppressed if all low `broadcastMaskBits` of `maskExpr` are 0. */
+  broadcastMaskBits?: number;
   declCount: number;
   defCount: number;
   pathSnapshot: string[];
 };
 
+const VEC_REG_LIST: readonly string[] = [
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
+
+const VEC_REG_LIST_32: readonly string[] = [
+  ...VEC_REG_LIST,
+  "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23",
+  "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
+];
+
+function canonicalVecReg(name: string): string | null {
+  if (name.startsWith("xmm") || name.startsWith("ymm") || name.startsWith("zmm")) {
+    const n = Number.parseInt(name.slice(3), 10);
+    if (Number.isInteger(n) && n >= 0 && n < 32) return "xmm" + String(n);
+  }
+  return null;
+}
+
+function bvZeroN(bits: number): string {
+  if (bits % 4 === 0) return "#x" + "0".repeat(bits / 4);
+  return "#b" + "0".repeat(bits);
+}
+
 type SymState = {
   regs: Map<string, string>;
+  /** Lazy vector register file (`null` on pure scalar routines for zero scalar receipt churn). */
+  vecs: Map<string, string> | null;
+  /** Bit-width of vector registers when `vecs !== null` (`128` SSE2/SSE4, `256` AVX2, `512` AVX-512). */
+  vecBits: 0 | 128 | 256 | 512;
+  /** Lazy AVX-512 opmask registers (`k0`..`k7`, `(_ BitVec 64)`), `null` on non-AVX-512 routines. */
+  kregs: string[] | null;
   mem: string;
   cf: string;
   zf: string;
@@ -219,6 +260,15 @@ function freshUndefBool(s: SymState): string {
   const sym = "uf_" + String(s.nextSym.n);
   s.nextSym.n += 1;
   const decl = "(declare-const " + sym + " Bool)";
+  s.decls.push(decl);
+  chargeChars(s.termBudget, decl.length);
+  return sym;
+}
+
+function freshUndefBv(s: SymState, w: number): string {
+  const sym = "ubv_" + String(s.nextSym.n);
+  s.nextSym.n += 1;
+  const decl = "(declare-const " + sym + " (_ BitVec " + String(w) + "))";
   s.decls.push(decl);
   chargeChars(s.termBudget, decl.length);
   return sym;
@@ -266,8 +316,21 @@ function cloneState(st: SymState): SymState {
     const r = REG64_LIST[i] as string;
     regs.set(r, st.regs.get(r) as string);
   }
+  let vecs: Map<string, string> | null = null;
+  if (st.vecs !== null) {
+    vecs = new Map<string, string>();
+    const list = st.vecBits === 512 ? VEC_REG_LIST_32 : VEC_REG_LIST;
+    for (let i = 0; i < list.length; i++) {
+      const vr = list[i] as string;
+      vecs.set(vr, st.vecs.get(vr) as string);
+    }
+  }
+  const kregs = st.kregs !== null ? st.kregs.slice() : null;
   return {
     regs,
+    vecs,
+    vecBits: st.vecBits,
+    kregs,
     mem: st.mem,
     cf: st.cf,
     zf: st.zf,
@@ -283,7 +346,14 @@ function cloneState(st: SymState): SymState {
   };
 }
 
-function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudget: { remaining: number }): { st: SymState; decls: string[] } {
+function freshState(
+  prefix: string,
+  pc: number,
+  nextSym: { n: number },
+  termBudget: { remaining: number },
+  vecBits: 0 | 128 | 256 | 512 = 0,
+  useKmask: boolean = false,
+): { st: SymState; decls: string[] } {
   const regs = new Map<string, string>();
   const decls: string[] = [];
   for (let i = 0; i < REG64_LIST.length; i++) {
@@ -291,6 +361,27 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
     const sym = prefix + "_" + r;
     regs.set(r, sym);
     decls.push("(declare-const " + sym + " (_ BitVec 64))");
+  }
+  let vecs: Map<string, string> | null = null;
+  if (vecBits !== 0) {
+    vecs = new Map<string, string>();
+    const vPrefix = vecBits === 512 ? "zmm" : vecBits === 256 ? "ymm" : "xmm";
+    const list = vecBits === 512 ? VEC_REG_LIST_32 : VEC_REG_LIST;
+    for (let i = 0; i < list.length; i++) {
+      const vr = list[i] as string;
+      const sym = prefix + "_" + vPrefix + String(i);
+      vecs.set(vr, sym);
+      decls.push("(declare-const " + sym + " (_ BitVec " + String(vecBits) + "))");
+    }
+  }
+  let kregs: string[] | null = null;
+  if (useKmask || vecBits === 512) {
+    kregs = [];
+    for (let i = 0; i < 8; i++) {
+      const sym = prefix + "_k" + String(i);
+      kregs.push(sym);
+      decls.push("(declare-const " + sym + " (_ BitVec 64))");
+    }
   }
   const mem = prefix + "_mem";
   const cf = prefix + "_cf";
@@ -303,7 +394,7 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], nextSym, termBudget },
+    st: { regs, vecs, vecBits, kregs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], nextSym, termBudget },
     decls,
   };
 }
@@ -501,7 +592,870 @@ function irExprWidth(expr: IrExpr): number {
       return expr.toWidth;
     case "cond":
       return 8;
+    case "vecToGpr":
+      return expr.bits;
+    case "vecMovemask":
+      return 32;
+    case "maskToGpr":
+      return expr.gprWidth;
+    case "bzhi":
+    case "popcnt":
+    case "bitscan":
+    case "bmiUnary":
+      return expr.width;
   }
+}
+
+function concatMsbToLsb(partsMsbFirst: readonly string[]): string {
+  if (partsMsbFirst.length === 1) return partsMsbFirst[0] as string;
+  let acc = partsMsbFirst[0] as string;
+  for (let i = 1; i < partsMsbFirst.length; i++) {
+    acc = "(concat " + acc + " " + (partsMsbFirst[i] as string) + ")";
+  }
+  return acc;
+}
+
+function extractLane(v: string, laneBits: number, idx: number): string {
+  const lo = idx * laneBits;
+  const hi = lo + laneBits - 1;
+  return "((_ extract " + String(hi) + " " + String(lo) + ") " + v + ")";
+}
+
+function loadMemBytesLe(mem: string, addr: string, bytes: number): string {
+  const parts: string[] = [];
+  for (let i = bytes - 1; i >= 0; i--) {
+    const a = i === 0 ? addr : "(bvadd " + addr + " " + bv64Int(i) + ")";
+    parts.push("(select " + mem + " " + a + ")");
+  }
+  return concatMsbToLsb(parts);
+}
+
+function storeMemBytesLe(mem: string, addr: string, val: string, bytes: number): string {
+  let m = mem;
+  for (let i = 0; i < bytes; i++) {
+    const a = i === 0 ? addr : "(bvadd " + addr + " " + bv64Int(i) + ")";
+    const b = extractLane(val, 8, i);
+    m = "(store " + m + " " + a + " " + b + ")";
+  }
+  return m;
+}
+
+function smtBitscanIndex(dir: "bsf" | "bsr" | "tzcnt" | "lzcnt", w: 16 | 32 | 64, x: string): string {
+  if (dir === "bsf" || dir === "tzcnt") {
+    let acc = bvLit(dir === "tzcnt" ? w : 0, w);
+    for (let i = w - 1; i >= 0; i--) {
+      acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bvLit(i, w) + " " + acc + ")";
+    }
+    return acc;
+  }
+  if (dir === "lzcnt") {
+    let acc = bvLit(w, w);
+    for (let i = 0; i < w; i++) {
+      acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bvLit(w - 1 - i, w) + " " + acc + ")";
+    }
+    return acc;
+  }
+  let acc = bvLit(0, w);
+  for (let i = 0; i < w; i++) {
+    acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bvLit(i, w) + " " + acc + ")";
+  }
+  return acc;
+}
+
+function readVecReg(s: SymState, reg: string, width: IrVecWidth): string | null {
+  if (s.vecs === null) return null;
+  const key = canonicalVecReg(reg);
+  if (key === null) return null;
+  const full = s.vecs.get(key);
+  if (full === undefined) return null;
+  if (s.vecBits === width) return full;
+  if (s.vecBits > width) return "((_ extract " + String(width - 1) + " 0) " + full + ")";
+  return null;
+}
+
+function writeVecReg(
+  s: SymState,
+  reg: string,
+  width: IrVecWidth,
+  preserveUpper128: boolean,
+  val: string,
+  maskReg?: number,
+  zeroing?: boolean,
+  elemBits?: 8 | 16 | 32 | 64,
+): boolean {
+  if (s.vecs === null) return false;
+  const key = canonicalVecReg(reg);
+  if (key === null) return false;
+  const prev = s.vecs.get(key);
+  if (prev === undefined) return false;
+
+  let maskedVal = bindBv(s, width, val);
+  if (maskReg !== undefined && maskReg >= 1 && maskReg <= 7) {
+    if (s.kregs === null) return false;
+    const kTerm = s.kregs[maskReg] as string;
+    const lb = elemBits ?? 8;
+    const nLanes = width / lb;
+    const prevSlice = s.vecBits === width ? prev : "((_ extract " + String(width - 1) + " 0) " + prev + ")";
+    const zeroLane = bvLit(0, lb);
+    const parts: string[] = [];
+    for (let i = nLanes - 1; i >= 0; i--) {
+      const bit = "(= ((_ extract " + String(i) + " " + String(i) + ") " + kTerm + ") #b1)";
+      const resLane = extractLane(maskedVal, lb, i);
+      const inactiveLane = zeroing === true ? zeroLane : extractLane(prevSlice, lb, i);
+      parts.push("(ite " + bit + " " + resLane + " " + inactiveLane + ")");
+    }
+    maskedVal = bindBv(s, width, concatMsbToLsb(parts));
+  }
+
+  if (s.vecBits === width) {
+    s.vecs.set(key, maskedVal);
+    return true;
+  }
+  if (s.vecBits > width) {
+    if (width === 128 && preserveUpper128) {
+      s.vecs.set(key, bindBv(s, s.vecBits, "(concat ((_ extract " + String(s.vecBits - 1) + " 128) " + prev + ") " + maskedVal + ")"));
+    } else {
+      s.vecs.set(key, bindBv(s, s.vecBits, "((_ zero_extend " + String(s.vecBits - width) + ") " + maskedVal + ")"));
+    }
+    return true;
+  }
+  return false;
+}
+
+function smtClampSigned(val: string, srcBits: number, dstBits: number, minSigned: number, maxSigned: number): string {
+  const minLit = minSigned >= 0 ? bvLit(minSigned, srcBits) : "(bvneg " + bvLit(-minSigned, srcBits) + ")";
+  const maxLit = bvLit(maxSigned, srcBits);
+  const clamped = "(ite (bvslt " + val + " " + minLit + ") " + minLit + " (ite (bvsgt " + val + " " + maxLit + ") " + maxLit + " " + val + "))";
+  return "((_ extract " + String(dstBits - 1) + " 0) " + clamped + ")";
+}
+
+function smtVecShiftLanes(
+  s: SymState,
+  dir: "shl" | "shr" | "sar",
+  width: IrVecWidth,
+  laneBits: 16 | 32 | 64,
+  a: string,
+  cnt64: string,
+): string {
+  const nLanes = width / laneBits;
+  const zeroLane = bvLit(0, laneBits);
+  const allOnes = laneBits === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(laneBits === 16 ? 0xffff : 0xffffffff, laneBits);
+  const limit64 = bv64Int(laneBits);
+  const sat = bindBool(s, "(bvuge " + cnt64 + " " + limit64 + ")");
+  const cntLane = bindBv(s, laneBits, laneBits === 64 ? cnt64 : "((_ extract " + String(laneBits - 1) + " 0) " + cnt64 + ")");
+  const bvOp = dir === "shl" ? "bvshl" : dir === "shr" ? "bvlshr" : "bvashr";
+  const parts: string[] = [];
+  for (let i = nLanes - 1; i >= 0; i--) {
+    const lane = extractLane(a, laneBits, i);
+    const shifted = "(" + bvOp + " " + lane + " " + cntLane + ")";
+    if (dir === "sar") {
+      const signFill = "(ite (= ((_ extract " + String(laneBits - 1) + " " + String(laneBits - 1) + ") " + lane + ") #b1) " + allOnes + " " + zeroLane + ")";
+      parts.push("(ite " + sat + " " + signFill + " " + shifted + ")");
+    } else {
+      parts.push("(ite " + sat + " " + zeroLane + " " + shifted + ")");
+    }
+  }
+  return bindBv(s, width, concatMsbToLsb(parts));
+}
+
+/**
+ * True when a vector expression reads or produces 256-bit state, so the prover needs the
+ * 256-bit vector model even when every destination register is 128 bits wide (a
+ * `vextracti128` writes an xmm but reads a ymm).
+ */
+function vecRegIdxNum(name: string): number {
+  if (name.startsWith("xmm") || name.startsWith("ymm") || name.startsWith("zmm")) {
+    const n = Number.parseInt(name.slice(3), 10);
+    return Number.isInteger(n) && n >= 0 && n < 32 ? n : -1;
+  }
+  return -1;
+}
+
+function vecExprNeedsYmm256(expr: IrVecExpr): boolean {
+  switch (expr.kind) {
+    case "vecReg":
+      return expr.width === 256 || expr.width === 512 || vecRegIdxNum(expr.reg) >= 16;
+    case "vecLoad":
+      return expr.bytes === 32 || expr.bytes === 64;
+    case "vecFromGpr":
+      return false;
+    case "vecBinOp":
+      return expr.width >= 256 || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
+    case "vecImmOp":
+      return expr.width >= 256 || vecExprNeedsYmm256(expr.a);
+    case "vecBinImmOp":
+      return expr.width >= 256 || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
+    case "vecBroadcast":
+    case "vecZxwd":
+      return expr.width >= 256 || vecExprNeedsYmm256(expr.a);
+    case "vecBroadcastGpr":
+      return expr.width >= 256;
+    case "vecExtract128":
+      return true;
+  }
+}
+
+function vecExprNeedsZmm512(expr: IrVecExpr): boolean {
+  switch (expr.kind) {
+    case "vecReg":
+      return expr.width === 512 || vecRegIdxNum(expr.reg) >= 16;
+    case "vecLoad":
+      return expr.bytes === 64 || (expr.maskReg !== undefined && expr.maskReg >= 1);
+    case "vecFromGpr":
+      return false;
+    case "vecBinOp":
+    case "vecBinImmOp":
+      return expr.width === 512 || vecExprNeedsZmm512(expr.a) || vecExprNeedsZmm512(expr.b);
+    case "vecImmOp":
+    case "vecBroadcast":
+    case "vecZxwd":
+      return expr.width === 512 || vecExprNeedsZmm512(expr.a);
+    case "vecBroadcastGpr":
+      return expr.width === 512;
+    case "vecExtract128":
+      return vecExprNeedsZmm512(expr.a);
+  }
+}
+
+function loadMemBytesLeMasked(
+  mem: string,
+  addr: string,
+  bytes: number,
+  kTerm: string,
+  elemBytes: number,
+): string {
+  const nLanes = bytes / elemBytes;
+  const zeroLane = bvLit(0, elemBytes * 8);
+  const parts: string[] = [];
+  for (let i = nLanes - 1; i >= 0; i--) {
+    const bit = "(= ((_ extract " + String(i) + " " + String(i) + ") " + kTerm + ") #b1)";
+    const laneAddr = i === 0 ? addr : "(bvadd " + addr + " " + bv64Int(i * elemBytes) + ")";
+    const laneVal = loadMemBytesLe(mem, laneAddr, elemBytes);
+    parts.push("(ite " + bit + " " + laneVal + " " + zeroLane + ")");
+  }
+  return concatMsbToLsb(parts);
+}
+
+function storeMemBytesLeMasked(
+  s: SymState,
+  mem: string,
+  addr: string,
+  val: string,
+  bytes: number,
+  kTerm: string,
+  elemBytes: number,
+): string {
+  const nLanes = bytes / elemBytes;
+  let m = mem;
+  for (let i = 0; i < nLanes; i++) {
+    const bit = "(= ((_ extract " + String(i) + " " + String(i) + ") " + kTerm + ") #b1)";
+    for (let b = 0; b < elemBytes; b++) {
+      const byteOff = i * elemBytes + b;
+      const a = byteOff === 0 ? addr : "(bvadd " + addr + " " + bv64Int(byteOff) + ")";
+      const srcByte = extractLane(val, 8, byteOff);
+      m = bindMem(s, "(store " + m + " " + a + " (ite " + bit + " " + srcByte + " (select " + m + " " + a + ")))");
+    }
+  }
+  return m;
+}
+
+function lowerVecExpr(
+  s: SymState,
+  preFlags: SymState,
+  tmps: Map<number, string>,
+  expr: IrVecExpr,
+): string | null {
+  switch (expr.kind) {
+    case "vecReg":
+      return readVecReg(s, expr.reg, expr.width);
+    case "vecLoad": {
+      const addr = calcIrAddr(s, expr.addr);
+      if (addr === null) return null;
+      const boundAddr = bindBv(s, 64, addr);
+      const hasMask = expr.maskReg !== undefined && expr.maskReg >= 1 && expr.maskReg <= 7;
+      let maskExpr: string | undefined;
+      let elemBytes: number | undefined;
+      if (hasMask) {
+        if (s.kregs === null) return null;
+        maskExpr = s.kregs[expr.maskReg as number] as string;
+        elemBytes = (expr.elemBits ?? 8) / 8;
+      }
+      let broadcastMaskBits = hasMask ? expr.broadcastMaskBits : undefined;
+      // Multi-element masked broadcast (e.g. `vbroadcasti32x4`: 4 source dwords replicated across
+      // 8 or 16 destination dwords): hardware suppresses faults per source dword `d` whenever no
+      // destination lane `j ≡ d (mod srcLanes)` is active. Fold the destination mask in `srcLanes`-bit
+      // strides so per-lane load and bounds emission match hardware exactly.
+      if (maskExpr !== undefined && elemBytes !== undefined && broadcastMaskBits !== undefined) {
+        const srcLanes = expr.bytes / elemBytes;
+        if (srcLanes > 1 && broadcastMaskBits >= srcLanes && broadcastMaskBits % srcLanes === 0) {
+          let folded = "((_ extract " + String(srcLanes - 1) + " 0) " + maskExpr + ")";
+          for (let base = srcLanes; base < broadcastMaskBits; base += srcLanes) {
+            const hi = base + srcLanes - 1;
+            folded = "(bvor " + folded + " ((_ extract " + String(hi) + " " + String(base) + ") " + maskExpr + "))";
+          }
+          maskExpr = bindBv(s, 64, "((_ zero_extend " + String(64 - srcLanes) + ") " + folded + ")");
+          broadcastMaskBits = undefined;
+        }
+      }
+      s.memAccesses.push({
+        addr: boundAddr,
+        width: expr.bytes,
+        requiredAlign: 1,
+        write: false,
+        maskExpr,
+        elemBytes,
+        broadcastMaskBits,
+        declCount: s.decls.length,
+        defCount: s.defs.length,
+        pathSnapshot: s.path.slice(),
+      });
+      const rawBits = expr.bytes * 8;
+      let raw: string;
+      if (maskExpr !== undefined && broadcastMaskBits !== undefined) {
+        const activeSlice =
+          broadcastMaskBits === 64 ? maskExpr : "((_ extract " + String(broadcastMaskBits - 1) + " 0) " + maskExpr + ")";
+        const anyActive = "(not (= " + activeSlice + " " + bvZeroN(broadcastMaskBits) + "))";
+        raw = "(ite " + anyActive + " " + loadMemBytesLe(s.mem, boundAddr, expr.bytes) + " " + bvZeroN(rawBits) + ")";
+      } else if (maskExpr !== undefined && elemBytes !== undefined) {
+        raw = loadMemBytesLeMasked(s.mem, boundAddr, expr.bytes, maskExpr, elemBytes);
+      } else {
+        raw = loadMemBytesLe(s.mem, boundAddr, expr.bytes);
+      }
+      if (rawBits === 128 || rawBits === 256 || rawBits === 512) return bindBv(s, rawBits, raw);
+      return bindBv(s, 128, "((_ zero_extend " + String(128 - rawBits) + ") " + raw + ")");
+    }
+    case "vecFromGpr": {
+      const v = lowerIrExpr(s, preFlags, tmps, expr.expr);
+      if (v === null) return null;
+      return bindBv(s, 128, "((_ zero_extend " + String(128 - expr.bits) + ") " + v + ")");
+    }
+    case "vecBroadcastGpr": {
+      const vRaw = lowerIrExpr(s, preFlags, tmps, expr.val);
+      if (vRaw === null) return null;
+      const vW = irExprWidth(expr.val);
+      const lane = vW === expr.laneBits ? bindBv(s, expr.laneBits, vRaw) : bindBv(s, expr.laneBits, "((_ extract " + String(expr.laneBits - 1) + " 0) " + vRaw + ")");
+      const nLanes = expr.width / expr.laneBits;
+      const parts: string[] = [];
+      for (let i = 0; i < nLanes; i++) parts.push(lane);
+      return bindBv(s, expr.width, concatMsbToLsb(parts));
+    }
+    case "vecZxwd": {
+      const srcW: IrVecWidth = expr.width === 512 ? 256 : 128;
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const a = bindBv(s, srcW, aRaw);
+      const nLanes = expr.width / 32;
+      const parts: string[] = [];
+      for (let i = nLanes - 1; i >= 0; i--) {
+        parts.push("((_ zero_extend 16) " + extractLane(a, 16, i) + ")");
+      }
+      return bindBv(s, expr.width, concatMsbToLsb(parts));
+    }
+    case "vecImmOp": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const a = bindBv(s, expr.width, aRaw);
+      const imm = expr.imm & 0xff;
+      if (expr.op === "shl_imm") return smtVecShiftLanes(s, "shl", expr.width, expr.laneBits as 16 | 32 | 64, a, bv64Int(imm));
+      if (expr.op === "shr_imm") return smtVecShiftLanes(s, "shr", expr.width, expr.laneBits as 16 | 32 | 64, a, bv64Int(imm));
+      if (expr.op === "sar_imm") return smtVecShiftLanes(s, "sar", expr.width, expr.laneBits as 16 | 32 | 64, a, bv64Int(imm));
+      if (expr.op === "shl_bytes" || expr.op === "shr_bytes") {
+        const chunks = expr.width / 128;
+        const chunkTerms: string[] = [];
+        const zero8 = bvLit(0, 8);
+        for (let c = chunks - 1; c >= 0; c--) {
+          const base = c * 16;
+          const bytesMsb: string[] = [];
+          for (let i = 15; i >= 0; i--) {
+            const srcIdx = expr.op === "shl_bytes" ? i - imm : i + imm;
+            if (srcIdx >= 0 && srcIdx < 16) bytesMsb.push(extractLane(a, 8, base + srcIdx));
+            else bytesMsb.push(zero8);
+          }
+          chunkTerms.push(concatMsbToLsb(bytesMsb));
+        }
+        return bindBv(s, expr.width, concatMsbToLsb(chunkTerms));
+      }
+      if (expr.op === "pshufd") {
+        const chunks = expr.width / 128;
+        const parts: string[] = [];
+        for (let c = chunks - 1; c >= 0; c--) {
+          for (let i = 3; i >= 0; i--) {
+            const sel = (imm >>> (i * 2)) & 3;
+            parts.push(extractLane(a, 32, c * 4 + sel));
+          }
+        }
+        return bindBv(s, expr.width, concatMsbToLsb(parts));
+      }
+      if (expr.op === "pshuflw") {
+        const chunks = expr.width / 128;
+        const parts: string[] = [];
+        for (let c = chunks - 1; c >= 0; c--) {
+          for (let i = 7; i >= 4; i--) parts.push(extractLane(a, 16, c * 8 + i));
+          for (let i = 3; i >= 0; i--) {
+            const sel = (imm >>> (i * 2)) & 3;
+            parts.push(extractLane(a, 16, c * 8 + sel));
+          }
+        }
+        return bindBv(s, expr.width, concatMsbToLsb(parts));
+      }
+      if (expr.op === "pshufhw") {
+        const chunks = expr.width / 128;
+        const parts: string[] = [];
+        for (let c = chunks - 1; c >= 0; c--) {
+          for (let i = 3; i >= 0; i--) {
+            const sel = (imm >>> (i * 2)) & 3;
+            parts.push(extractLane(a, 16, c * 8 + 4 + sel));
+          }
+          for (let i = 3; i >= 0; i--) parts.push(extractLane(a, 16, c * 8 + i));
+        }
+        return bindBv(s, expr.width, concatMsbToLsb(parts));
+      }
+      if (expr.op === "permq") {
+        const parts: string[] = [];
+        for (let i = 3; i >= 0; i--) {
+          const sel = (imm >>> (i * 2)) & 3;
+          parts.push(extractLane(a, 64, sel));
+        }
+        return bindBv(s, 256, concatMsbToLsb(parts));
+      }
+      return null;
+    }
+    case "vecBinImmOp": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, expr.b);
+      if (aRaw === null || bRaw === null) return null;
+      const w = expr.width;
+      const a = bindBv(s, w, aRaw);
+      const b = bindBv(s, expr.op === "inserti128" ? 128 : w, bRaw);
+      const imm = expr.imm & 0xff;
+      if (expr.op === "palignr") {
+        const chunks = w / 128;
+        const parts: string[] = [];
+        const zero8 = bvLit(0, 8);
+        for (let c = chunks - 1; c >= 0; c--) {
+          const base = c * 16;
+          for (let i = 15; i >= 0; i--) {
+            const idx = i + imm;
+            if (idx < 16) parts.push(extractLane(b, 8, base + idx));
+            else if (idx < 32) parts.push(extractLane(a, 8, base + (idx - 16)));
+            else parts.push(zero8);
+          }
+        }
+        return bindBv(s, w, concatMsbToLsb(parts));
+      }
+      if (expr.op === "perm2i128") {
+        const zero128 = "(_ bv0 128)";
+        const pick = (sel: number): string => {
+          if ((sel & 8) !== 0) return zero128;
+          const src = (sel & 2) === 0 ? a : b;
+          return (sel & 1) === 0 ? "((_ extract 127 0) " + src + ")" : "((_ extract 255 128) " + src + ")";
+        };
+        return bindBv(s, 256, "(concat " + pick((imm >>> 4) & 0x0f) + " " + pick(imm & 0x0f) + ")");
+      }
+      if (expr.op === "inserti128") {
+        if ((imm & 1) === 0) {
+          return bindBv(s, 256, "(concat ((_ extract 255 128) " + a + ") " + b + ")");
+        }
+        return bindBv(s, 256, "(concat " + b + " ((_ extract 127 0) " + a + "))");
+      }
+      return null;
+    }
+    case "vecBroadcast": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const src = bindBv(s, 128, aRaw);
+      const width = expr.width;
+      if (expr.laneBits === 128) {
+        const expr128 =
+          width === 512
+            ? "(concat (concat " + src + " " + src + ") (concat " + src + " " + src + "))"
+            : width === 256
+              ? "(concat " + src + " " + src + ")"
+              : src;
+        return bindBv(s, width, expr128);
+      }
+      const laneBits = expr.laneBits;
+      const lane = "((_ extract " + String(laneBits - 1) + " 0) " + src + ")";
+      const lanes = width / laneBits;
+      const parts: string[] = [];
+      for (let i = 0; i < lanes; i++) parts.push(lane);
+      return bindBv(s, width, concatMsbToLsb(parts));
+    }
+    case "vecExtract128": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const a = bindBv(s, 256, aRaw);
+      return bindBv(s, 128, "((_ extract " + (expr.high ? "255 128" : "127 0") + ") " + a + ")");
+    }
+    case "vecBinOp": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, expr.b);
+      if (aRaw === null || bRaw === null) return null;
+      const w = expr.width;
+      const a = bindBv(s, w, aRaw);
+      const bWidth =
+        expr.op === "shl_low64" || expr.op === "shr_low64" || expr.op === "sar_low64" ? 128 : w;
+      const b = bindBv(s, bWidth, bRaw);
+      const lb = expr.laneBits;
+      const nLanes = w / lb;
+      switch (expr.op) {
+        case "and": return bindBv(s, w, "(bvand " + a + " " + b + ")");
+        case "andn": return bindBv(s, w, "(bvand (bvnot " + a + ") " + b + ")");
+        case "or": return bindBv(s, w, "(bvor " + a + " " + b + ")");
+        case "xor": return bindBv(s, w, "(bvxor " + a + " " + b + ")");
+        case "shl_low64": return smtVecShiftLanes(s, "shl", w, lb as 16 | 32 | 64, a, extractLane(b, 64, 0));
+        case "shr_low64": return smtVecShiftLanes(s, "shr", w, lb as 16 | 32 | 64, a, extractLane(b, 64, 0));
+        case "sar_low64": return smtVecShiftLanes(s, "sar", w, lb as 16 | 32 | 64, a, extractLane(b, 64, 0));
+        case "add":
+        case "sub": {
+          const bvOp = expr.op === "add" ? "bvadd" : "bvsub";
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            parts.push("(" + bvOp + " " + extractLane(a, lb, i) + " " + extractLane(b, lb, i) + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "addus":
+        case "subus": {
+          const maxU = bvLit(lb === 8 ? 0xff : 0xffff, lb);
+          const zeroU = bvLit(0, lb);
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const al = extractLane(a, lb, i);
+            const bl = extractLane(b, lb, i);
+            if (expr.op === "addus") {
+              const extA = "((_ zero_extend 1) " + al + ")";
+              const extB = "((_ zero_extend 1) " + bl + ")";
+              const sum = "(bvadd " + extA + " " + extB + ")";
+              parts.push("(ite (= ((_ extract " + String(lb) + " " + String(lb) + ") " + sum + ") #b1) " + maxU + " ((_ extract " + String(lb - 1) + " 0) " + sum + "))");
+            } else {
+              parts.push("(ite (bvult " + al + " " + bl + ") " + zeroU + " (bvsub " + al + " " + bl + "))");
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "adds":
+        case "subs": {
+          const minS = lb === 8 ? -128 : -32768;
+          const maxS = lb === 8 ? 127 : 32767;
+          const bvOp = expr.op === "adds" ? "bvadd" : "bvsub";
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const extA = "((_ sign_extend 1) " + extractLane(a, lb, i) + ")";
+            const extB = "((_ sign_extend 1) " + extractLane(b, lb, i) + ")";
+            const sum = bindBv(s, lb + 1, "(" + bvOp + " " + extA + " " + extB + ")");
+            parts.push(smtClampSigned(sum, lb + 1, lb, minS, maxS));
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "minu":
+        case "maxu":
+        case "mins":
+        case "maxs": {
+          const cmpOp = expr.op === "minu" ? "bvult" : expr.op === "maxu" ? "bvugt" : expr.op === "mins" ? "bvslt" : "bvsgt";
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const al = extractLane(a, lb, i);
+            const bl = extractLane(b, lb, i);
+            parts.push("(ite (" + cmpOp + " " + al + " " + bl + ") " + al + " " + bl + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "mullw":
+        case "mull": {
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            parts.push("(bvmul " + extractLane(a, lb, i) + " " + extractLane(b, lb, i) + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "muludq": {
+          const n64 = w / 64;
+          const parts: string[] = [];
+          for (let i = n64 - 1; i >= 0; i--) {
+            const al = "((_ zero_extend 32) " + extractLane(a, 32, i * 2) + ")";
+            const bl = "((_ zero_extend 32) " + extractLane(b, 32, i * 2) + ")";
+            parts.push("(bvmul " + al + " " + bl + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "sadbw": {
+          const n64 = w / 64;
+          const parts: string[] = [];
+          for (let h = n64 - 1; h >= 0; h--) {
+            let sum = bvLit(0, 16);
+            for (let i = 0; i < 8; i++) {
+              const al = extractLane(a, 8, h * 8 + i);
+              const bl = extractLane(b, 8, h * 8 + i);
+              const diff = "(ite (bvuge " + al + " " + bl + ") (bvsub " + al + " " + bl + ") (bvsub " + bl + " " + al + "))";
+              sum = "(bvadd " + sum + " ((_ zero_extend 8) " + diff + "))";
+            }
+            parts.push("((_ zero_extend 48) " + bindBv(s, 16, sum) + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "cmpeq":
+        case "cmpgt": {
+          const ones =
+            lb === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(lb === 8 ? 0xff : lb === 16 ? 0xffff : 0xffffffff, lb);
+          const zero = bvLit(0, lb);
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const al = extractLane(a, lb, i);
+            const bl = extractLane(b, lb, i);
+            const cond = expr.op === "cmpeq" ? "(= " + al + " " + bl + ")" : "(bvsgt " + al + " " + bl + ")";
+            parts.push("(ite " + cond + " " + ones + " " + zero + ")");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "pshufb": {
+          const chunks = w / 128;
+          const parts: string[] = [];
+          const zero8 = bvLit(0, 8);
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * 16;
+            const srcBytes: string[] = [];
+            for (let j = 0; j < 16; j++) srcBytes.push(extractLane(a, 8, base + j));
+            for (let i = 15; i >= 0; i--) {
+              const ctrl = bindBv(s, 8, extractLane(b, 8, base + i));
+              const sel = "((_ extract 3 0) " + ctrl + ")";
+              let lut = srcBytes[15] as string;
+              for (let j = 14; j >= 0; j--) {
+                lut = "(ite (= " + sel + " #x" + j.toString(16) + ") " + (srcBytes[j] as string) + " " + lut + ")";
+              }
+              parts.push("(ite (= ((_ extract 7 7) " + ctrl + ") #b1) " + zero8 + " " + lut + ")");
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "permd": {
+          const srcDwords: string[] = [];
+          for (let j = 0; j < 8; j++) srcDwords.push(extractLane(b, 32, j));
+          const parts: string[] = [];
+          for (let i = 7; i >= 0; i--) {
+            const sel = bindBv(s, 3, "((_ extract 2 0) " + extractLane(a, 32, i) + ")");
+            let lut = srcDwords[7] as string;
+            for (let j = 6; j >= 0; j--) {
+              lut = "(ite (= " + sel + " #b" + j.toString(2).padStart(3, "0") + ") " + (srcDwords[j] as string) + " " + lut + ")";
+            }
+            parts.push(lut);
+          }
+          return bindBv(s, 256, concatMsbToLsb(parts));
+        }
+        case "packusdw": {
+          const chunks = w / 128;
+          const parts: string[] = [];
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * 4;
+            for (let i = 3; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(b, 32, base + i), 32, 16, 0, 65535));
+            }
+            for (let i = 3; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(a, 32, base + i), 32, 16, 0, 65535));
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "sllv":
+        case "shl_var":
+        case "srlv":
+        case "srav": {
+          const bvShiftOp = expr.op === "sllv" || expr.op === "shl_var" ? "bvshl" : expr.op === "srlv" ? "bvlshr" : "bvashr";
+          const zeroLane = bvLit(0, lb);
+          const allOnes = lb === 64 ? bv64Hex(0xffffffff, 0xffffffff) : bvLit(0xffffffff, lb);
+          const lim = bvLit(lb, lb);
+          const parts: string[] = [];
+          for (let i = nLanes - 1; i >= 0; i--) {
+            const al = bindBv(s, lb, extractLane(a, lb, i));
+            const cnt = bindBv(s, lb, extractLane(b, lb, i));
+            const satVal =
+              expr.op === "srav"
+                ? "(ite (= ((_ extract " + String(lb - 1) + " " + String(lb - 1) + ") " + al + ") #b1) " + allOnes + " " + zeroLane + ")"
+                : zeroLane;
+            parts.push("(ite (bvuge " + cnt + " " + lim + ") " + satVal + " (" + bvShiftOp + " " + al + " " + cnt + "))");
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "punpckl":
+        case "punpckh": {
+          const isHigh = expr.op === "punpckh";
+          const chunks = w / 128;
+          const lanesPer128 = 128 / lb;
+          const half = lanesPer128 / 2;
+          const parts: string[] = [];
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * lanesPer128 + (isHigh ? half : 0);
+            for (let i = half - 1; i >= 0; i--) {
+              parts.push(extractLane(b, lb, base + i));
+              parts.push(extractLane(a, lb, base + i));
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        case "packss":
+        case "packus": {
+          const isUnsigned = expr.op === "packus";
+          const dstBits = lb / 2;
+          const minS = isUnsigned ? 0 : dstBits === 8 ? -128 : -32768;
+          const maxS = isUnsigned ? 255 : dstBits === 8 ? 127 : 32767;
+          const chunks = w / 128;
+          const srcLanesPer128 = 128 / lb;
+          const parts: string[] = [];
+          for (let c = chunks - 1; c >= 0; c--) {
+            const base = c * srcLanesPer128;
+            for (let i = srcLanesPer128 - 1; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(b, lb, base + i), lb, dstBits, minS, maxS));
+            }
+            for (let i = srcLanesPer128 - 1; i >= 0; i--) {
+              parts.push(smtClampSigned(extractLane(a, lb, base + i), lb, dstBits, minS, maxS));
+            }
+          }
+          return bindBv(s, w, concatMsbToLsb(parts));
+        }
+        default:
+          return null;
+      }
+    }
+  }
+}
+
+function smtMaskToBits64(raw64: string, bits: IrMaskWidth): string {
+  if (bits === 64) return raw64;
+  return "((_ zero_extend " + String(64 - bits) + ") ((_ extract " + String(bits - 1) + " 0) " + raw64 + "))";
+}
+
+function smtCmpImm8Pred(imm: number, al: string, bl: string, signed: boolean): string {
+  switch (imm & 7) {
+    case 0: return "(= " + al + " " + bl + ")";
+    case 1: return (signed ? "(bvslt " : "(bvult ") + al + " " + bl + ")";
+    case 2: return (signed ? "(bvsle " : "(bvule ") + al + " " + bl + ")";
+    case 3: return "false";
+    case 4: return "(not (= " + al + " " + bl + "))";
+    case 5: return (signed ? "(bvsge " : "(bvuge ") + al + " " + bl + ")";
+    case 6: return (signed ? "(bvsgt " : "(bvugt ") + al + " " + bl + ")";
+    default: return "true";
+  }
+}
+
+function lowerMaskExpr(
+  s: SymState,
+  preFlags: SymState,
+  tmps: Map<number, string>,
+  expr: IrMaskExpr,
+): string | null {
+  switch (expr.kind) {
+    case "maskReg": {
+      if (s.kregs === null) return null;
+      return s.kregs[expr.reg & 7] as string;
+    }
+    case "maskLoad": {
+      const addr = calcIrAddr(s, expr.addr);
+      if (addr === null) return null;
+      const boundAddr = bindBv(s, 64, addr);
+      s.memAccesses.push({
+        addr: boundAddr,
+        width: expr.bytes,
+        requiredAlign: 1,
+        write: false,
+        declCount: s.decls.length,
+        defCount: s.defs.length,
+        pathSnapshot: s.path.slice(),
+      });
+      const raw = loadMemBytesLe(s.mem, boundAddr, expr.bytes);
+      const rawBits = expr.bytes * 8;
+      return rawBits === 64 ? bindBv(s, 64, raw) : bindBv(s, 64, "((_ zero_extend " + String(64 - rawBits) + ") " + raw + ")");
+    }
+    case "maskFromGpr": {
+      const v = lowerIrExpr(s, preFlags, tmps, expr.expr);
+      if (v === null) return null;
+      const w = irExprWidth(expr.expr);
+      const v64 = w === 64 ? v : "((_ zero_extend " + String(64 - w) + ") " + v + ")";
+      return bindBv(s, 64, smtMaskToBits64(v64, expr.bits));
+    }
+    case "maskBinOp": {
+      const a = lowerMaskExpr(s, preFlags, tmps, expr.a);
+      const b = lowerMaskExpr(s, preFlags, tmps, expr.b);
+      if (a === null || b === null) return null;
+      let res64: string;
+      if (expr.op === "or") res64 = "(bvor " + a + " " + b + ")";
+      else if (expr.op === "and") res64 = "(bvand " + a + " " + b + ")";
+      else if (expr.op === "andn") res64 = "(bvand (bvnot " + a + ") " + b + ")";
+      else if (expr.op === "xor") res64 = "(bvxor " + a + " " + b + ")";
+      else res64 = "(bvnot (bvxor " + a + " " + b + "))";
+      return bindBv(s, 64, smtMaskToBits64(res64, expr.bits));
+    }
+    case "maskNot": {
+      const a = lowerMaskExpr(s, preFlags, tmps, expr.a);
+      if (a === null) return null;
+      return bindBv(s, 64, smtMaskToBits64("(bvnot " + a + ")", expr.bits));
+    }
+    case "maskShift": {
+      const a = lowerMaskExpr(s, preFlags, tmps, expr.a);
+      if (a === null) return null;
+      const sh = expr.imm & 0xff;
+      if (sh === 0) return bindBv(s, 64, smtMaskToBits64(a, expr.bits));
+      if (sh >= expr.bits) return bv64Int(0);
+      const narrow = expr.bits === 64 ? a : "((_ extract " + String(expr.bits - 1) + " 0) " + a + ")";
+      const shifted = (expr.dir === "shl" ? "(bvshl " : "(bvlshr ") + narrow + " " + bvLit(sh, expr.bits) + ")";
+      return expr.bits === 64
+        ? bindBv(s, 64, shifted)
+        : bindBv(s, 64, "((_ zero_extend " + String(64 - expr.bits) + ") " + shifted + ")");
+    }
+    case "maskFromVecCmp": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, expr.b);
+      if (aRaw === null || bRaw === null) return null;
+      const a = bindBv(s, expr.width, aRaw);
+      const b = bindBv(s, expr.width, bRaw);
+      const hasMask = expr.maskReg !== undefined && expr.maskReg >= 1 && expr.maskReg <= 7;
+      const kTerm = hasMask ? (s.kregs !== null ? (s.kregs[expr.maskReg as number] as string) : null) : null;
+      if (hasMask && kTerm === null) return null;
+      const nLanes = expr.width / expr.laneBits;
+      const zeroLane = bvLit(0, expr.laneBits);
+      const bitsMsb: string[] = [];
+      for (let i = nLanes - 1; i >= 0; i--) {
+        const al = extractLane(a, expr.laneBits, i);
+        const bl = extractLane(b, expr.laneBits, i);
+        let pred: string;
+        if (expr.op === "eq") pred = "(= " + al + " " + bl + ")";
+        else if (expr.op === "gt") pred = "(bvsgt " + al + " " + bl + ")";
+        else if (expr.op === "cmpb") pred = smtCmpImm8Pred(expr.imm ?? 0, al, bl, true);
+        else if (expr.op === "cmpub") pred = smtCmpImm8Pred(expr.imm ?? 0, al, bl, false);
+        else if (expr.op === "testm") pred = "(not (= (bvand " + al + " " + bl + ") " + zeroLane + "))";
+        else pred = "(= (bvand " + al + " " + bl + ") " + zeroLane + ")";
+        if (kTerm !== null) {
+          pred = "(and (= ((_ extract " + String(i) + " " + String(i) + ") " + kTerm + ") #b1) " + pred + ")";
+        }
+        bitsMsb.push("(ite " + pred + " #b1 #b0)");
+      }
+      const rawBits = concatMsbToLsb(bitsMsb);
+      if (nLanes === 64) return bindBv(s, 64, rawBits);
+      return bindBv(s, 64, "((_ zero_extend " + String(64 - nLanes) + ") " + rawBits + ")");
+    }
+    case "maskFromVecMsb": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      if (aRaw === null) return null;
+      const a = bindBv(s, expr.width, aRaw);
+      const nBytes = expr.width / 8;
+      const bitsMsb: string[] = [];
+      for (let i = nBytes - 1; i >= 0; i--) {
+        const b = i * 8 + 7;
+        bitsMsb.push("((_ extract " + String(b) + " " + String(b) + ") " + a + ")");
+      }
+      const rawBits = concatMsbToLsb(bitsMsb);
+      if (nBytes === 64) return bindBv(s, 64, rawBits);
+      return bindBv(s, 64, "((_ zero_extend " + String(64 - nBytes) + ") " + rawBits + ")");
+    }
+  }
+}
+
+function smtBzhi(s: SymState, w: 32 | 64, src: string, idx: string): string {
+  const cnt8 = "((_ extract 7 0) " + idx + ")";
+  const cntW = "((_ zero_extend " + String(w - 8) + ") " + cnt8 + ")";
+  const wLit = bvLit(w, w);
+  const oneW = bvLit(1, w);
+  const mask = "(bvsub (bvshl " + oneW + " " + cntW + ") " + oneW + ")";
+  return bindBv(s, w, "(ite (bvuge " + cntW + " " + wLit + ") " + src + " (bvand " + src + " " + mask + "))");
 }
 
 function bswapBv(val: string, width: number): string {
@@ -536,6 +1490,7 @@ function lowerIrExpr(
       s.memAccesses.push({
         addr: boundAddr,
         width: expr.width,
+        requiredAlign: 1,
         write: false,
         declCount: s.decls.length,
         defCount: s.defs.length,
@@ -619,6 +1574,79 @@ function lowerIrExpr(
       if (c === null || tv === null || fv === null) return null;
       return "(ite " + c + " " + tv + " " + fv + ")";
     }
+    case "vecToGpr": {
+      const v = lowerVecExpr(s, preFlags, tmps, expr.vec);
+      if (v === null) return null;
+      return "((_ extract " + String(expr.bits - 1) + " 0) " + v + ")";
+    }
+    case "vecMovemask": {
+      const vRaw = lowerVecExpr(s, preFlags, tmps, expr.vec);
+      if (vRaw === null) return null;
+      const v = bindBv(s, expr.width, vRaw);
+      const nBytes = expr.width / 8;
+      const bitsMsb: string[] = [];
+      for (let i = nBytes - 1; i >= 0; i--) {
+        const b = i * 8 + 7;
+        bitsMsb.push("((_ extract " + String(b) + " " + String(b) + ") " + v + ")");
+      }
+      const maskRaw = concatMsbToLsb(bitsMsb);
+      if (nBytes === 32) return bindBv(s, 32, maskRaw);
+      return bindBv(s, 32, "((_ zero_extend " + String(32 - nBytes) + ") " + maskRaw + ")");
+    }
+    case "bitscan": {
+      const xRaw = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (xRaw === null) return null;
+      const x = bindBv(s, expr.width, xRaw);
+      return bindBv(s, expr.width, smtBitscanIndex(expr.dir, expr.width, x));
+    }
+    case "bmiUnary": {
+      const xRaw = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (xRaw === null) return null;
+      const x = bindBv(s, expr.width, xRaw);
+      const one = bvLit(1, expr.width);
+      if (expr.op === "blsr") return bindBv(s, expr.width, "(bvand " + x + " (bvsub " + x + " " + one + "))");
+      if (expr.op === "blsmsk") return bindBv(s, expr.width, "(bvxor " + x + " (bvsub " + x + " " + one + "))");
+      return bindBv(s, expr.width, "(bvand " + x + " (bvneg " + x + "))");
+    }
+    case "maskToGpr": {
+      const m = lowerMaskExpr(s, preFlags, tmps, expr.mask);
+      if (m === null) return null;
+      const masked64 = smtMaskToBits64(m, expr.bits);
+      if (expr.gprWidth === 64) return bindBv(s, 64, masked64);
+      return bindBv(s, 32, "((_ extract 31 0) " + masked64 + ")");
+    }
+    case "bzhi": {
+      const srcRaw = lowerIrExpr(s, preFlags, tmps, expr.src);
+      const idxRaw = lowerIrExpr(s, preFlags, tmps, expr.index);
+      if (srcRaw === null || idxRaw === null) return null;
+      const src = bindBv(s, expr.width, srcRaw);
+      const idx = bindBv(s, expr.width, idxRaw);
+      return smtBzhi(s, expr.width, src, idx);
+    }
+    case "popcnt": {
+      const xRaw = lowerIrExpr(s, preFlags, tmps, expr.x);
+      if (xRaw === null) return null;
+      const x = bindBv(s, expr.width, xRaw);
+      const w = expr.width;
+      const ext = String(w - 1);
+      // Balanced binary adder tree for compact QF_BV popcount
+      let terms: string[] = [];
+      for (let i = 0; i < w; i++) {
+        terms.push("((_ zero_extend " + ext + ") ((_ extract " + String(i) + " " + String(i) + ") " + x + "))");
+      }
+      while (terms.length > 1) {
+        const next: string[] = [];
+        for (let i = 0; i < terms.length; i += 2) {
+          if (i + 1 < terms.length) {
+            next.push(bindBv(s, w, "(bvadd " + (terms[i] as string) + " " + (terms[i + 1] as string) + ")"));
+          } else {
+            next.push(terms[i] as string);
+          }
+        }
+        terms = next;
+      }
+      return terms[0] as string;
+    }
   }
 }
 
@@ -649,6 +1677,96 @@ function applyIrFlagSpec(
       const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
       if (a === null || b === null) return false;
       setFlagsLogic(s, "(bvand " + a + " " + b + ")", spec.width);
+      return true;
+    }
+    case "bitscan": {
+      const src = lowerIrExpr(s, preFlags, tmps, spec.src);
+      if (src === null) return false;
+      const zero = bvLit(0, spec.width);
+      if (spec.op === "tzcnt" || spec.op === "lzcnt") {
+        const cnt = bindBv(s, spec.width, smtBitscanIndex(spec.op, spec.width, src));
+        s.cf = bindBool(s, "(= " + src + " " + zero + ")");
+        s.zf = bindBool(s, "(= " + cnt + " " + zero + ")");
+        s.sf = freshUndefBool(s);
+        s.of = freshUndefBool(s);
+        return true;
+      }
+      s.zf = bindBool(s, "(= " + src + " " + zero + ")");
+      s.cf = freshUndefBool(s);
+      s.sf = freshUndefBool(s);
+      s.of = freshUndefBool(s);
+      return true;
+    }
+    case "bmiUnary": {
+      const src = lowerIrExpr(s, preFlags, tmps, spec.src);
+      const res = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (src === null || res === null) return false;
+      const zero = bvLit(0, spec.width);
+      const msb = String(spec.width - 1);
+      s.zf = spec.op === "blsmsk" ? "false" : bindBool(s, "(= " + res + " " + zero + ")");
+      s.sf = bindBool(s, "(= ((_ extract " + msb + " " + msb + ") " + res + ") #b1)");
+      s.cf = spec.op === "blsi" ? bindBool(s, "(not (= " + src + " " + zero + "))") : bindBool(s, "(= " + src + " " + zero + ")");
+      s.of = "false";
+      return true;
+    }
+    case "andn": {
+      const res = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (res === null) return false;
+      const zero = bvLit(0, spec.width);
+      const msb = String(spec.width - 1);
+      s.zf = bindBool(s, "(= " + res + " " + zero + ")");
+      s.sf = bindBool(s, "(= ((_ extract " + msb + " " + msb + ") " + res + ") #b1)");
+      s.cf = "false";
+      s.of = "false";
+      return true;
+    }
+    case "vptest": {
+      const aRaw = lowerVecExpr(s, preFlags, tmps, spec.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, spec.b);
+      if (aRaw === null || bRaw === null) return false;
+      const a = bindBv(s, spec.width, aRaw);
+      const b = bindBv(s, spec.width, bRaw);
+      const zero = "(_ bv0 " + String(spec.width) + ")";
+      s.zf = bindBool(s, "(= (bvand " + a + " " + b + ") " + zero + ")");
+      s.cf = bindBool(s, "(= (bvand (bvnot " + a + ") " + b + ") " + zero + ")");
+      s.sf = "false";
+      s.of = "false";
+      return true;
+    }
+    case "kortest": {
+      const a = lowerMaskExpr(s, preFlags, tmps, spec.a);
+      const b = lowerMaskExpr(s, preFlags, tmps, spec.b);
+      if (a === null || b === null) return false;
+      const orVal = bindBv(s, spec.bits, spec.bits === 64 ? "(bvor " + a + " " + b + ")" : "((_ extract " + String(spec.bits - 1) + " 0) (bvor " + a + " " + b + "))");
+      const allOnes =
+        spec.bits === 64
+          ? bv64Hex(0xffffffff, 0xffffffff)
+          : bvLit(spec.bits === 8 ? 0xff : spec.bits === 16 ? 0xffff : 0xffffffff, spec.bits);
+      s.zf = bindBool(s, "(= " + orVal + " " + bvZeroN(spec.bits) + ")");
+      s.cf = bindBool(s, "(= " + orVal + " " + allOnes + ")");
+      s.of = "false";
+      s.sf = "false";
+      return true;
+    }
+    case "bzhi": {
+      const idx = lowerIrExpr(s, preFlags, tmps, spec.index);
+      const res = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (idx === null || res === null) return false;
+      const cnt8 = "((_ extract 7 0) " + idx + ")";
+      const cntW = "((_ zero_extend " + String(spec.width - 8) + ") " + cnt8 + ")";
+      s.cf = bindBool(s, "(bvuge " + cntW + " " + bvLit(spec.width, spec.width) + ")");
+      s.zf = bindBool(s, "(= " + res + " " + bvLit(0, spec.width) + ")");
+      s.sf = bindBool(s, "(= ((_ extract " + String(spec.width - 1) + " " + String(spec.width - 1) + ") " + res + ") #b1)");
+      s.of = "false";
+      return true;
+    }
+    case "popcnt": {
+      const src = lowerIrExpr(s, preFlags, tmps, spec.src);
+      if (src === null) return false;
+      s.zf = bindBool(s, "(= " + src + " " + bvLit(0, spec.width) + ")");
+      s.cf = "false";
+      s.sf = "false";
+      s.of = "false";
       return true;
     }
     case "imul": {
@@ -804,7 +1922,12 @@ function applyIrFlagSpec(
 type StepResult = { ok: true; next: SymState[] } | { ok: false; code: string; message: string };
 
 /** Symbolically steps one lifted x86-64 IR instruction (`LiftedInsn`), refusing `havoc` tier fail-closed. */
-function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResult {
+function stepIrInsn(
+  st: SymState,
+  lifted: LiftedInsn,
+  codeLen: number,
+  reqAlignByOffset: ReadonlyMap<number, number> | null = null,
+): StepResult {
   const tierCheck = requireTierForConsumer(lifted, "prover");
   if (!tierCheck.ok) {
     return {
@@ -817,6 +1940,8 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
   const s = cloneState(st);
   s.loc = { kind: "at", offset: lifted.offset + lifted.length };
   const tmps = new Map<number, string>();
+  const insnRequiredAlign = reqAlignByOffset !== null ? (reqAlignByOffset.get(lifted.offset) ?? 1) : 1;
+  const prevMemAccessCount = s.memAccesses.length;
 
   for (let i = 0; i < lifted.stmts.length; i++) {
     const stmt = lifted.stmts[i] as IrStmt;
@@ -870,6 +1995,37 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         break;
       }
       case "writeReg": {
+        if (stmt.value.kind === "bitscan" && (stmt.value.dir === "bsf" || stmt.value.dir === "bsr")) {
+          const xRaw = lowerIrExpr(s, st, tmps, stmt.value.x);
+          const idxRaw = lowerIrExpr(s, st, tmps, stmt.value);
+          if (xRaw === null || idxRaw === null) {
+            return {
+              ok: false,
+              code: "prove-unmodeled-insn",
+              message: `unmodeled bitscan writeReg '${stmt.place.reg}' at 0x${lifted.offset.toString(16)}`,
+            };
+          }
+          const bw = stmt.value.width;
+          const isZero = bindBool(s, "(= " + xRaw + " " + bvLit(0, bw) + ")");
+          const base = stmt.place.reg;
+          const oldFull = s.regs.get(base);
+          if (oldFull === undefined) {
+            return { ok: false, code: "prove-unmodeled-insn", message: `unknown GPR '${base}'` };
+          }
+          let definedFull: string;
+          if (bw === 64) {
+            definedFull = idxRaw;
+          } else if (bw === 32) {
+            definedFull = "((_ zero_extend 32) " + idxRaw + ")";
+          } else {
+            // 16-bit bsf/bsr preserves upper 48 bits when source is non-zero!
+            definedFull = "(concat ((_ extract 63 16) " + oldFull + ") " + idxRaw + ")";
+          }
+          // When source slice is 0, soundly havoc the ENTIRE 64-bit destination register.
+          const havoc64 = freshUndefBv(s, 64);
+          s.regs.set(base, bindBv(s, 64, "(ite " + isZero + " " + havoc64 + " " + definedFull + ")"));
+          break;
+        }
         const val = lowerIrExpr(s, st, tmps, stmt.value);
         if (val === null || !writeIrPlace(s, stmt.place, val)) {
           return {
@@ -878,6 +2034,125 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
             message: `unmodeled IR writeReg '${stmt.place.reg}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
           };
         }
+        break;
+      }
+      case "writeVec": {
+        const val = lowerVecExpr(s, st, tmps, stmt.value);
+        if (val === null || !writeVecReg(s, stmt.reg, stmt.width, stmt.preserveUpper128, val, stmt.maskReg, stmt.zeroing, stmt.elemBits)) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR writeVec '${stmt.reg}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        break;
+      }
+      case "writeMask": {
+        if (s.kregs === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `opmask write requires AVX-512 mask state at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        const mv = lowerMaskExpr(s, st, tmps, stmt.value);
+        if (mv === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR writeMask 'k${String(stmt.reg)}' in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        s.kregs[stmt.reg & 7] = bindBv(s, 64, mv);
+        break;
+      }
+      case "vzeroUpper": {
+        if (s.vecs === null || (s.vecBits !== 256 && s.vecBits !== 512)) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `vzeroupper needs the 256-bit or 512-bit vector model at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        // Intel SDM Vol. 2C: `vzeroupper` zeroes bits [vecBits-1:128] of xmm0..xmm15 only (zmm16..zmm31 untouched).
+        const upperZero = bvZeroN(s.vecBits - 128);
+        for (let v = 0; v < VEC_REG_LIST.length; v++) {
+          const key = VEC_REG_LIST[v] as string;
+          const prev = s.vecs.get(key);
+          if (prev === undefined) continue;
+          s.vecs.set(key, bindBv(s, s.vecBits, "(concat " + upperZero + " ((_ extract 127 0) " + prev + "))"));
+        }
+        break;
+      }
+      case "storeVec": {
+        const addr = calcIrAddr(s, stmt.addr);
+        const val = lowerVecExpr(s, st, tmps, stmt.value);
+        if (addr === null || val === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR storeVec in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        const boundAddr = bindBv(s, 64, addr);
+        const hasMask = stmt.maskReg !== undefined && stmt.maskReg >= 1 && stmt.maskReg <= 7;
+        let maskExpr: string | undefined;
+        let elemBytes: number | undefined;
+        if (hasMask) {
+          if (s.kregs === null) {
+            return {
+              ok: false,
+              code: "prove-unmodeled-insn",
+              message: `masked storeVec requires AVX-512 mask state at 0x${lifted.offset.toString(16)}`,
+            };
+          }
+          maskExpr = s.kregs[stmt.maskReg as number] as string;
+          elemBytes = (stmt.elemBits ?? 8) / 8;
+        }
+        s.memAccesses.push({
+          addr: boundAddr,
+          width: stmt.bytes,
+          requiredAlign: 1,
+          write: true,
+          maskExpr,
+          elemBytes,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        const srcVal = stmt.bytes * 8 === 128 || stmt.bytes * 8 === 256 || stmt.bytes * 8 === 512
+          ? bindBv(s, stmt.bytes * 8, val)
+          : bindBv(s, stmt.bytes * 8, "((_ extract " + String(stmt.bytes * 8 - 1) + " 0) " + val + ")");
+        s.mem =
+          maskExpr !== undefined && elemBytes !== undefined
+            ? storeMemBytesLeMasked(s, s.mem, boundAddr, srcVal, stmt.bytes, maskExpr, elemBytes)
+            : bindMem(s, storeMemBytesLe(s.mem, boundAddr, srcVal, stmt.bytes));
+        break;
+      }
+      case "storeMask": {
+        const addr = calcIrAddr(s, stmt.addr);
+        const mv = lowerMaskExpr(s, st, tmps, stmt.value);
+        if (addr === null || mv === null) {
+          return {
+            ok: false,
+            code: "prove-unmodeled-insn",
+            message: `unmodeled IR storeMask in '${lifted.opName}' at 0x${lifted.offset.toString(16)}`,
+          };
+        }
+        const boundAddr = bindBv(s, 64, addr);
+        s.memAccesses.push({
+          addr: boundAddr,
+          width: stmt.bytes,
+          requiredAlign: 1,
+          write: true,
+          declCount: s.decls.length,
+          defCount: s.defs.length,
+          pathSnapshot: s.path.slice(),
+        });
+        const srcVal = stmt.bytes === 8
+          ? bindBv(s, 64, mv)
+          : bindBv(s, stmt.bytes * 8, "((_ extract " + String(stmt.bytes * 8 - 1) + " 0) " + mv + ")");
+        s.mem = bindMem(s, storeMemBytesLe(s.mem, boundAddr, srcVal, stmt.bytes));
         break;
       }
       case "store": {
@@ -897,6 +2172,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: boundAddr,
           width: stmt.width,
+          requiredAlign: 1,
           write: true,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -915,6 +2191,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: newRsp,
           width: 8,
+          requiredAlign: 1,
           write: true,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -928,6 +2205,7 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         s.memAccesses.push({
           addr: curRsp,
           width: 8,
+          requiredAlign: 1,
           write: false,
           declCount: s.decls.length,
           defCount: s.defs.length,
@@ -964,6 +2242,11 @@ function stepIrInsn(st: SymState, lifted: LiftedInsn, codeLen: number): StepResu
         };
     }
   }
+  if (insnRequiredAlign > 1) {
+    for (let k = prevMemAccessCount; k < s.memAccesses.length; k++) {
+      (s.memAccesses[k] as RecordedMemAccess).requiredAlign = insnRequiredAlign;
+    }
+  }
   return { ok: true, next: [s] };
 }
 
@@ -972,7 +2255,11 @@ type LowerCtx = {
   entryState: SymState;
   curState: SymState;
   paramBindings: Map<string, string>;
+  /** Parameter name -> register subtracted from its bound register at entry (`len = r12 - rdi`). */
+  paramDelta: Map<string, string>;
   retBindings: Map<string, string>;
+  /** Result name -> parameter subtracted from its return register (`index = rdi - p`). */
+  retDelta: Map<string, string>;
   letTerms: Map<string, string>;
   vars: Map<string, string>;
   accTerm: string | null;
@@ -1049,7 +2336,13 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "mem_unchanged_all":
     case "frame_outside":
     case "flag":
+    case "vec_broadcast_eq":
+    case "vec_eq":
       return "bool";
+    case "vec_lane":
+      return expr.sort;
+    case "vec_lane_sum":
+      return "u64";
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -1059,7 +2352,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       }
       return "u64";
     }
-    case "reg": return expr.sort;
+    case "reg":
+    case "entry_reg": return expr.sort;
   }
 }
 
@@ -1068,6 +2362,216 @@ type LoweredExpr = {
   /** SMT Bool obligation that no `udiv`/`urem` evaluated by this expression divides by zero (`"true"` when none). */
   safe: string;
 };
+
+function u64Lit(v: number): SpecExpr {
+  return { op: "lit", sort: "u64", raw: String(v), value: { lo: v, hi: 0, bit64: 0 }, boolValue: false };
+}
+
+/** Copy `expr`, replacing every free occurrence of the bound variable `name`. */
+function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr {
+  switch (expr.op) {
+    case "var":
+      return expr.name === name ? replacement : expr;
+    case "param":
+    case "result":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return expr;
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "bitnot":
+      return { op: "bitnot", x: substVar(expr.x, name, replacement) };
+    case "zext":
+      return { op: "zext", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "trunc":
+      return { op: "trunc", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "and":
+      return { op: "and", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "not":
+      return { op: "not", x: substVar(expr.x, name, replacement) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: substVar(expr.cond, name, replacement),
+        thenExpr: substVar(expr.thenExpr, name, replacement),
+        elseExpr: substVar(expr.elseExpr, name, replacement),
+      };
+    case "load":
+      return { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) };
+    case "frame_outside":
+      return {
+        op: "frame_outside",
+        ptr: expr.ptr,
+        off: substVar(expr.off, name, replacement),
+        len: substVar(expr.len, name, replacement),
+      };
+    case "fold_at":
+      return { op: "fold_at", name: expr.name, index: substVar(expr.index, name, replacement) };
+    case "vec_broadcast_eq":
+      return { op: "vec_broadcast_eq", reg: expr.reg, value: substVar(expr.value, name, replacement) };
+    case "quant": {
+      // A nested quantifier that rebinds the same name shadows it.
+      if (expr.varName === name) return expr;
+      return {
+        op: "quant",
+        quant: expr.quant,
+        varName: expr.varName,
+        lo: substVar(expr.lo, name, replacement),
+        hi: substVar(expr.hi, name, replacement),
+        body: substVar(expr.body, name, replacement),
+      };
+    }
+  }
+}
+
+/**
+ * Discharge a `forall` goal as a prefix quantifier plus its constant-size remainder.
+ *
+ * A loop that scans a `stride`-byte block per iteration needs `forall j < hi` where the
+ * predecessor state only supplies `forall j < hi - stride`. Left as one quantifier, the solver
+ * has to case-split the new block at a *symbolic* index, which is the bitvector-index problem it
+ * cannot do; unrolled, the remainder becomes `stride` concrete instances whose bodies are ground
+ * loads at concrete offsets, and the prefix quantifier matches the assumption exactly.
+ *
+ * The rewrite is sound in the only direction that matters (`R` is what gets proved, and
+ * `R => forall j < hi`): every `j` below `hi` is either below `hi - stride` or one of the
+ * `stride` instances, and each instance is guarded by its own range check so an instance that
+ * falls outside `[lo, hi)` is vacuous rather than an extra obligation.
+ */
+function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
+  switch (expr.op) {
+    case "quant": {
+      if (expr.quant !== "forall") {
+        return { op: "quant", quant: expr.quant, varName: expr.varName, lo: expr.lo, hi: expr.hi, body: expr.body };
+      }
+      const strideLit = u64Lit(stride);
+      // `hi - stride` is only a smaller bound when `hi >= stride`; below that it wraps and the
+      // prefix quantifier would demand the body over nearly the whole address space. Clamp it to
+      // `lo` instead of guarding with a disjunction: a disjunctive quantifier inside the goal is
+      // far harder for the solver than a quantifier with an ite bound, and the clamped form makes
+      // the prefix range empty exactly when the remainder covers everything.
+      const prefixHi: SpecExpr = {
+        op: "ite",
+        cond: { op: "cmp", cmpOp: "ule", a: strideLit, b: expr.hi },
+        thenExpr: { op: "bin", binOp: "sub", a: expr.hi, b: strideLit },
+        elseExpr: expr.lo,
+      };
+      const prefix: SpecExpr = {
+        op: "quant",
+        quant: "forall",
+        varName: expr.varName,
+        lo: expr.lo,
+        hi: prefixHi,
+        body: unrollForallGoals(expr.body, stride),
+      };
+      const parts: SpecExpr[] = [prefix];
+      for (let k = 0; k < stride; k++) {
+        const at: SpecExpr = {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "bin", binOp: "add", a: expr.hi, b: u64Lit(k) },
+          b: u64Lit(stride),
+        };
+        const inRange: SpecExpr = {
+          op: "and",
+          args: [
+            { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+            { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+          ],
+        };
+        parts.push({ op: "or", args: [{ op: "not", x: inRange }, substVar(expr.body, expr.varName, at)] });
+      }
+      return { op: "and", args: parts };
+    }
+    case "and":
+      return { op: "and", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "not":
+      return { op: "not", x: unrollForallGoals(expr.x, stride) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: unrollForallGoals(expr.cond, stride),
+        thenExpr: unrollForallGoals(expr.thenExpr, stride),
+        elseExpr: unrollForallGoals(expr.elseExpr, stride),
+      };
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    default:
+      return expr;
+  }
+}
+
+/**
+ * Flatten `base + off` into signed terms, cancel `+base` against a `-base` term, and fold the
+ * literal terms. A `load_u8(ptr, sub(X, ptr))` then becomes the address `X` instead of the
+ * opaque `ptr + (X - ptr)`, which is what lets a hint instance at `(cursor - p) - stride + k`
+ * match the byte the routine loaded at `cursor + k`: without the cancellation the two SMT
+ * terms denote the same address but never look alike, and a quantified VC stops being decided.
+ */
+function linearAddress(base: string, ptrName: string, off: SpecExpr): SpecExpr | null {
+  // Exactly `ptr + (T - ptr) = T`, and nothing else. Anything richer (several `-ptr` terms, a
+  // literal to fold, a nested difference) is left unfolded: the rewrite must be the identity in
+  // 64-bit modular arithmetic for every state, and a looser fold can change the address the SMT
+  // load names.
+  if (off.op !== "bin" || off.binOp !== "sub") return null;
+  const rhs = off.b;
+  if (rhs.op !== "param" || rhs.name !== ptrName) return null;
+  if (countPtrOccurrences(off.a, ptrName) !== 0) return null;
+  void base;
+  return off.a;
+}
+
+/** How many times `ptrName` appears as a `param` inside an expression tree. */
+function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
+  switch (expr.op) {
+    case "param":
+      return expr.name === ptrName ? 1 : 0;
+    case "and":
+    case "or":
+      return expr.args.reduce((n, a) => n + countPtrOccurrences(a, ptrName), 0);
+    case "not":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "ite":
+      return countPtrOccurrences(expr.cond, ptrName) + countPtrOccurrences(expr.thenExpr, ptrName) + countPtrOccurrences(expr.elseExpr, ptrName);
+    case "bin":
+    case "cmp":
+      return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
+    case "bitnot":
+    case "zext":
+    case "trunc":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "load":
+      return countPtrOccurrences(expr.off, ptrName);
+    case "frame_outside":
+      return countPtrOccurrences(expr.off, ptrName) + countPtrOccurrences(expr.len, ptrName);
+    case "fold_at":
+      return countPtrOccurrences(expr.index, ptrName);
+    case "vec_broadcast_eq":
+      return countPtrOccurrences(expr.value, ptrName);
+    case "quant":
+      return countPtrOccurrences(expr.lo, ptrName) + countPtrOccurrences(expr.hi, ptrName) + countPtrOccurrences(expr.body, ptrName);
+    default:
+      return 0;
+  }
+}
 
 function andSafe(parts: readonly string[]): string {
   const nonTrivial: string[] = [];
@@ -1095,7 +2599,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const regName = ctx.paramBindings.get(expr.name);
       if (regName === undefined) return null;
       const t = readReg(ctx.entryState, regName);
-      return t === null ? null : { term: t, safe: "true" };
+      if (t === null) return null;
+      const minusReg = ctx.paramDelta.get(expr.name);
+      if (minusReg === undefined) return { term: t, safe: "true" };
+      const m = readReg(ctx.entryState, minusReg);
+      return m === null ? null : { term: "(bvsub " + t + " " + m + ")", safe: "true" };
     }
     case "result": {
       const loc = ctx.retBindings.get(expr.name);
@@ -1105,7 +2613,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
       if (loc === "of") return { term: ctx.curState.of, safe: "true" };
       const t = readReg(ctx.curState, loc);
-      return t === null ? null : { term: t, safe: "true" };
+      if (t === null) return null;
+      const minusParam = ctx.retDelta.get(expr.name);
+      if (minusParam === undefined) return { term: t, safe: "true" };
+      const pReg = ctx.paramBindings.get(minusParam);
+      if (pReg === undefined) return null;
+      const m = readReg(ctx.entryState, pReg);
+      return m === null ? null : { term: "(bvsub " + t + " " + m + ")", safe: "true" };
     }
     case "var": {
       const t = ctx.vars.get(expr.name) ?? null;
@@ -1249,17 +2763,63 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "load": {
       const baseReg = ctx.paramBindings.get(expr.ptr);
-      if (baseReg === undefined) return null;
+      if (baseReg === undefined || ctx.paramDelta.has(expr.ptr)) return null;
       const base = readReg(ctx.entryState, baseReg);
       const off = lowerExprChecked(expr.off, ctx);
       if (base === null || off === null) return null;
       const mem = expr.mem === "pre" ? ctx.entryState.mem : ctx.curState.mem;
-      return { term: loadMem(mem, "(bvadd " + base + " " + off.term + ")", expr.width), safe: off.safe };
+      const folded = linearAddress(base, expr.ptr, expr.off);
+      let addrTerm = "(bvadd " + base + " " + off.term + ")";
+      if (folded !== null) {
+        const f = lowerExprChecked(folded, ctx);
+        if (f !== null) addrTerm = f.term;
+      }
+      return { term: loadMem(mem, addrTerm, expr.width), safe: off.safe };
     }
     case "quant": {
       const lo = lowerExprChecked(expr.lo, ctx);
       const hi = lowerExprChecked(expr.hi, ctx);
       if (lo === null || hi === null) return null;
+      // On vector routines (`ctx.curState.vecs !== null`), unroll finite constant-bound
+      // quantifiers of length <= 64 (up to a 512-bit ZMM lane count) into pure QF_ABV so
+      // Z3 bit-blasts 16B/32B/64B SIMD equality/search specs directly instead of timing out
+      // in MBQI. Gated on `ctx.curState.vecs !== null` to keep scalar `vc_set_sha256` unchanged.
+      if (
+        ctx.curState.vecs !== null &&
+        expr.lo.op === "lit" &&
+        expr.hi.op === "lit" &&
+        expr.lo.value.bit64 === 0 &&
+        expr.lo.value.hi === 0 &&
+        expr.hi.value.bit64 === 0 &&
+        expr.hi.value.hi === 0
+      ) {
+        const loN = expr.lo.value.lo >>> 0;
+        const hiN = expr.hi.value.lo >>> 0;
+        if (hiN >= loN && hiN - loN <= 64) {
+          if (hiN === loN) {
+            return { term: expr.quant === "forall" ? "true" : "false", safe: andSafe([lo.safe, hi.safe]) };
+          }
+          const prev = ctx.vars.get(expr.varName);
+          const terms: string[] = [];
+          const safes: string[] = [lo.safe, hi.safe];
+          for (let k = loN; k < hiN; k++) {
+            ctx.vars.set(expr.varName, bv64Int(k));
+            const b = lowerExprChecked(expr.body, ctx);
+            if (b === null) {
+              if (prev === undefined) ctx.vars.delete(expr.varName);
+              else ctx.vars.set(expr.varName, prev);
+              return null;
+            }
+            terms.push(b.term);
+            safes.push(b.safe);
+          }
+          if (prev === undefined) ctx.vars.delete(expr.varName);
+          else ctx.vars.set(expr.varName, prev);
+          const op = expr.quant === "forall" ? "and" : "or";
+          const combined = terms.length === 1 ? (terms[0] as string) : "(" + op + " " + terms.join(" ") + ")";
+          return { term: combined, safe: andSafe(safes) };
+        }
+      }
       const qv = "qv_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const prev = ctx.vars.get(expr.varName);
@@ -1301,7 +2861,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "frame_outside": {
       const baseReg = ctx.paramBindings.get(expr.ptr);
-      if (baseReg === undefined) return null;
+      if (baseReg === undefined || ctx.paramDelta.has(expr.ptr)) return null;
       const base = readReg(ctx.entryState, baseReg);
       const off = lowerExprChecked(expr.off, ctx);
       const len = lowerExprChecked(expr.len, ctx);
@@ -1329,6 +2889,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const t = readReg(ctx.curState, expr.name);
       return t === null ? null : { term: t, safe: "true" };
     }
+    case "entry_reg": {
+      if (!validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
+      const t = readReg(ctx.entryState, expr.name);
+      return t === null ? null : { term: t, safe: "true" };
+    }
     case "flag": {
       if (expr.name === "cf") return { term: ctx.curState.cf, safe: "true" };
       if (expr.name === "zf") return { term: ctx.curState.zf, safe: "true" };
@@ -1336,13 +2901,59 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (expr.name === "of") return { term: ctx.curState.of, safe: "true" };
       return null;
     }
+    case "vec_broadcast_eq": {
+      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const vecTerm = readVecReg(ctx.curState, expr.reg, width);
+      if (vecTerm === null) return null;
+      const val = lowerExprChecked(expr.value, ctx);
+      if (val === null) return null;
+      const valSort = exprSort(expr.value, ctx);
+      const byteTerm = valSort === "u8" ? val.term : "((_ extract 7 0) " + val.term + ")";
+      const count = width / 8;
+      const parts: string[] = [];
+      for (let i = 0; i < count; i++) parts.push(byteTerm);
+      return { term: "(= " + vecTerm + " " + concatMsbToLsb(parts) + ")", safe: val.safe };
+    }
+    case "vec_eq": {
+      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const vecTerm = readVecReg(ctx.curState, expr.reg, width);
+      if (vecTerm === null) return null;
+      return { term: "(= " + vecTerm + " #x" + expr.hex.toLowerCase() + ")", safe: "true" };
+    }
+    case "vec_lane": {
+      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const vecTerm = readVecReg(ctx.curState, expr.reg, width);
+      if (vecTerm === null) return null;
+      const raw = extractLane(vecTerm, expr.laneBits, expr.index);
+      if (expr.laneBits === 16) return { term: "((_ zero_extend 16) " + raw + ")", safe: "true" };
+      return { term: raw, safe: "true" };
+    }
+    case "vec_lane_sum": {
+      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const vecTerm = readVecReg(ctx.curState, expr.reg, width);
+      if (vecTerm === null) return null;
+      const nLanes = width / expr.laneBits;
+      let sum = bv64Int(0);
+      for (let i = 0; i < nLanes; i++) {
+        const lane = extractLane(vecTerm, expr.laneBits, i);
+        const ext = expr.laneBits === 64 ? lane : "((_ zero_extend " + String(64 - expr.laneBits) + ") " + lane + ")";
+        sum = i === 0 ? ext : "(bvadd " + sum + " " + ext + ")";
+      }
+      return { term: sum, safe: "true" };
+    }
   }
 }
 
 const ABI_RET_REGS: readonly string[] = ["rax", "rdx"];
 
 type BindingsResult =
-  | { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> }
+  | {
+      ok: true;
+      paramBindings: Map<string, string>;
+      paramDelta: Map<string, string>;
+      retBindings: Map<string, string>;
+      retDelta: Map<string, string>;
+    }
   | { ok: false; code: string; message: string };
 
 /**
@@ -1355,6 +2966,10 @@ type BindingsResult =
 function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsResult {
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
+  /** Parameter -> register subtracted from its bound register at entry. */
+  const hintParamMinus = new Map<string, string>();
+  /** Result -> parameter subtracted from its return register. */
+  const hintRetMinus = new Map<string, string>();
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
@@ -1362,6 +2977,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate reg_binding for parameter '${rb.param}'` };
       }
       hintParamMap.set(rb.param, rb.reg);
+      if (rb.minusReg !== undefined && rb.minusReg !== null) hintParamMinus.set(rb.param, rb.minusReg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const rb = hints.retBindings[i] as ProofHints["retBindings"][number];
@@ -1369,6 +2985,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate ret_binding for result '${rb.result}'` };
       }
       hintRetMap.set(rb.result, rb.loc);
+      if (rb.minusParam !== undefined && rb.minusParam !== null) hintRetMinus.set(rb.result, rb.minusParam);
     }
   }
 
@@ -1495,7 +3112,99 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     retBindings.set(r.name, chosenLoc);
   }
 
-  return { ok: true, paramBindings, retBindings };
+  // `len = r12 - rdi` / `index = rdi - p`: a delta is a 64-bit offset, so it needs a u64
+  // parameter or result, and its subtrahend must be a plain register binding.
+  const deltaEdges = new Map<string, string>();
+  for (const [paramName, minusReg] of hintParamMinus) {
+    const sp = findParam(spec, paramName);
+    if (sp === null) {
+      return { ok: false, code: "prove-binding-error", message: `delta reg_binding names unknown parameter '${paramName}'` };
+    }
+    if (sp.kind !== "int" || sp.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': a 'minus_reg' binding needs a u64 integer parameter`,
+      };
+    }
+    if (sp.abiReg !== undefined) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': a 'minus_reg' binding cannot be combined with contract register '${sp.abiReg}'`,
+      };
+    }
+    const reg = paramBindings.get(paramName);
+    if (reg === undefined) {
+      return { ok: false, code: "prove-binding-error", message: `no register binding for '${paramName}'` };
+    }
+    const regBase = canonicalX64RegBase(reg);
+    const minusCheck = validateX64LocForSort(minusReg, "u64", false);
+    const minusBase = canonicalX64RegBase(minusReg);
+    if (!minusCheck.ok || regBase === null || minusBase === null || regBase === minusBase) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct 64-bit architectural register`,
+      };
+    }
+    deltaEdges.set(regBase, minusBase);
+  }
+  const cycleReg = findDeltaRegCycle(deltaEdges);
+  if (cycleReg !== null) {
+    return {
+      ok: false,
+      code: "prove-invalid-bindings",
+      message: `cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+    };
+  }
+  for (const [resultName, minusParam] of hintRetMinus) {
+    const sr = findResult(spec, resultName);
+    if (sr === null) {
+      return { ok: false, code: "prove-binding-error", message: `delta ret_binding names unknown result '${resultName}'` };
+    }
+    if (sr.abiReg !== undefined) {
+      // The contract pins this result's register. A difference there would redefine the value the
+      // ABI declares, so refuse it here as well as in the hints parser: a programmatic caller
+      // that builds ProofHints directly must not be able to obtain a proof contradicting the ABI.
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': a 'minus_param' binding cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+      };
+    }
+    if (sr.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': a 'minus_param' binding needs a u64 result`,
+      };
+    }
+    const sp = findParam(spec, minusParam);
+    if (sp === null) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' names unknown parameter '${minusParam}'`,
+      };
+    }
+    if (hintParamMinus.has(minusParam)) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' '${minusParam}' must itself be a plain register binding`,
+      };
+    }
+    if (sp.kind === "int" && sp.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' '${minusParam}' must be a u64 or pointer parameter`,
+      };
+    }
+  }
+
+  return { ok: true, paramBindings, paramDelta: hintParamMinus, retBindings, retDelta: hintRetMinus };
 }
 
 function runAcyclic(
@@ -1503,6 +3212,7 @@ function runAcyclic(
   codeLen: number,
   start: SymState,
   stopOffsets: Set<number>,
+  reqAlignByOffset: ReadonlyMap<number, number> | null = null,
 ): { ok: true; exits: SymState[] } | { ok: false; code: string; message: string } {
   const work: { st: SymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: SymState[] = [];
@@ -1549,7 +3259,7 @@ function runAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
-    const stepped = stepIrInsn(st, lifted, codeLen);
+    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -2215,6 +3925,7 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
+  const reqAlignByOffset = new Map<number, number>();
   for (let i = 0; i < decoded.insns.length; i++) {
     const di = decoded.insns[i] as (typeof decoded.insns)[number];
     if (di.addr32 === true) {
@@ -2224,6 +3935,12 @@ export function emitX64ProofVcs(
         message: `${di.opName} with a 32-bit address-size override at 0x${di.offset.toString(16)} is not supported`,
       };
     }
+    let maxReq = 1;
+    for (let m = 0; m < di.memAccess.length; m++) {
+      const ra = (di.memAccess[m] as { requiredAlign: number }).requiredAlign;
+      if (ra > maxReq) maxReq = ra;
+    }
+    if (maxReq > 1) reqAlignByOffset.set(di.offset, maxReq);
   }
   const liftedRes = liftAndCheckX64(decoded.insns);
   if (!liftedRes.ok) {
@@ -2236,6 +3953,10 @@ export function emitX64ProofVcs(
   const insnMap = new Map<number, LiftedInsn>();
   let rspWritten = false;
   let memWritten = false;
+  let usesVector = false;
+  let needsYmm256 = false;
+  let needsZmm512 = false;
+  let usesKmask = false;
   for (let i = 0; i < liftedRes.lifted.length; i++) {
     const ins = liftedRes.lifted[i] as LiftedInsn;
     insnMap.set(ins.offset, ins);
@@ -2248,10 +3969,102 @@ export function emitX64ProofVcs(
         if (st.kind === "writeReg" && st.place.reg === "rsp") rspWritten = true;
         if (st.kind === "havocReg" && st.place.reg === "rsp") rspWritten = true;
         if (st.kind === "push" || st.kind === "pop" || st.kind === "call") rspWritten = true;
-        if (st.kind === "store" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
+        if (st.kind === "store" || st.kind === "storeVec" || st.kind === "storeMask" || st.kind === "havocMem" || st.kind === "push" || st.kind === "call") memWritten = true;
+        if (st.kind === "setFlags" && st.spec.kind === "vptest") {
+          usesVector = true;
+          if (st.spec.width === 256) needsYmm256 = true;
+          if (st.spec.width === 512) needsZmm512 = true;
+        }
+        if (st.kind === "writeVec" || st.kind === "storeVec" || st.kind === "vzeroUpper") {
+          usesVector = true;
+          if (st.kind === "writeVec") {
+            if (st.width === 256) needsYmm256 = true;
+            if (st.width === 512 || vecRegIdxNum(st.reg) >= 16) needsZmm512 = true;
+            if (st.maskReg !== undefined && st.maskReg >= 1) usesKmask = true;
+          }
+          if (st.kind === "storeVec") {
+            if (st.bytes === 32) needsYmm256 = true;
+            if (st.bytes === 64) needsZmm512 = true;
+            if (st.maskReg !== undefined && st.maskReg >= 1) usesKmask = true;
+          }
+          if (st.kind === "vzeroUpper") needsYmm256 = true;
+          if (st.kind !== "vzeroUpper" && vecExprNeedsYmm256(st.value)) needsYmm256 = true;
+          if (st.kind !== "vzeroUpper" && vecExprNeedsZmm512(st.value)) needsZmm512 = true;
+        }
+        if (st.kind === "writeMask" || st.kind === "storeMask") {
+          usesKmask = true;
+          if (st.kind === "writeMask" && (st.value.kind === "maskFromVecCmp" || st.value.kind === "maskFromVecMsb")) {
+            usesVector = true;
+            if (st.value.width === 256) needsYmm256 = true;
+            if (st.value.width === 512) needsZmm512 = true;
+            if (vecExprNeedsZmm512(st.value.a)) needsZmm512 = true;
+            if (st.value.kind === "maskFromVecCmp" && vecExprNeedsZmm512(st.value.b)) needsZmm512 = true;
+          }
+        }
+        if (st.kind === "setFlags" && st.spec.kind === "kortest") {
+          usesKmask = true;
+        }
+        if (st.kind === "writeReg") {
+          if (st.value.kind === "vecToGpr" || st.value.kind === "vecMovemask") {
+            usesVector = true;
+            if (st.value.kind === "vecMovemask" && st.value.width === 256) needsYmm256 = true;
+          } else if (st.value.kind === "maskToGpr") {
+            usesKmask = true;
+          }
+        }
       }
     }
   }
+  function hintUsesVec(expr: SpecExpr): { vec: boolean; ymm: boolean } {
+    if (expr.op === "vec_broadcast_eq" || expr.op === "vec_eq" || expr.op === "vec_lane" || expr.op === "vec_lane_sum") {
+      return { vec: true, ymm: expr.reg.startsWith("ymm") };
+    }
+    if (expr.op === "bin" || expr.op === "cmp") {
+      const a = hintUsesVec(expr.a);
+      const b = hintUsesVec(expr.b);
+      return { vec: a.vec || b.vec, ymm: a.ymm || b.ymm };
+    }
+    if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+      return hintUsesVec(expr.x);
+    }
+    if (expr.op === "and" || expr.op === "or") {
+      let vec = false;
+      let ymm = false;
+      for (let k = 0; k < expr.args.length; k++) {
+        const sub = hintUsesVec(expr.args[k] as SpecExpr);
+        if (sub.vec) vec = true;
+        if (sub.ymm) ymm = true;
+      }
+      return { vec, ymm };
+    }
+    if (expr.op === "ite") {
+      const c = hintUsesVec(expr.cond);
+      const t = hintUsesVec(expr.thenExpr);
+      const e = hintUsesVec(expr.elseExpr);
+      return { vec: c.vec || t.vec || e.vec, ymm: c.ymm || t.ymm || e.ymm };
+    }
+    if (expr.op === "quant") {
+      const lo = hintUsesVec(expr.lo);
+      const hi = hintUsesVec(expr.hi);
+      const body = hintUsesVec(expr.body);
+      return { vec: lo.vec || hi.vec || body.vec, ymm: lo.ymm || hi.ymm || body.ymm };
+    }
+    return { vec: false, ymm: false };
+  }
+  if (hints !== null) {
+    for (let h = 0; h < hints.invariants.length; h++) {
+      const inv = hints.invariants[h] as HintInvariant;
+      const e = hintUsesVec(inv.expr);
+      if (e.vec) usesVector = true;
+      if (e.ymm) needsYmm256 = true;
+      if (inv.ranking !== null) {
+        const r = hintUsesVec(inv.ranking);
+        if (r.vec) usesVector = true;
+        if (r.ymm) needsYmm256 = true;
+      }
+    }
+  }
+  const vecBits: 0 | 128 | 256 | 512 = !usesVector ? 0 : needsZmm512 ? 512 : needsYmm256 ? 256 : 128;
   for (let i = 0; i < decoded.insns.length; i++) {
     const di = decoded.insns[i] as (typeof decoded.insns)[number];
     if (di.opName === "ret") continue;
@@ -2293,10 +4106,10 @@ export function emitX64ProofVcs(
 
   const bindings = buildBindings(spec, hints);
   if (!bindings.ok) return bindings;
-  const { paramBindings, retBindings } = bindings;
+  const { paramBindings, paramDelta, retBindings, retDelta } = bindings;
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
-  const entry = freshState("s0", 0, nextSym, termBudget);
+  const entry = freshState("s0", 0, nextSym, termBudget, vecBits, usesKmask);
   const foldFnNames = new Map<string, string>();
   const baseHeader: string[] = [
     "(set-option :produce-models false)",
@@ -2304,11 +4117,25 @@ export function emitX64ProofVcs(
   ];
   const preAsserts: string[] = [];
 
+  /** A parameter's entry value: its bound register, minus the `minus_reg` delta when bound that way. */
+  const paramTerm = (name: string): string | null => {
+    const reg = paramBindings.get(name);
+    if (reg === undefined) return null;
+    const raw = readReg(entry.st, reg);
+    if (raw === null) return null;
+    const minus = paramDelta.get(name);
+    if (minus === undefined) return raw;
+    const m = readReg(entry.st, minus);
+    return m === null ? null : "(bvsub " + raw + " " + m + ")";
+  };
+
   const readSpan64 = (spanParamName: string): string | null => {
     const spReg = paramBindings.get(spanParamName);
     if (spReg === undefined) return null;
-    const raw = readReg(entry.st, spReg);
-    if (raw === null) return null;
+    const computed = paramTerm(spanParamName);
+    if (computed === null) return null;
+    if (paramDelta.has(spanParamName)) return computed;
+    const raw = computed;
     const spObj = findParam(spec, spanParamName);
     if (spObj !== null && spObj.kind === "int") {
       if (spObj.sort === "u32") return "((_ zero_extend 32) " + raw + ")";
@@ -2323,7 +4150,7 @@ export function emitX64ProofVcs(
     const p = spec.params[i] as SpecParam;
     const regName = paramBindings.get(p.name);
     if (regName === undefined) return { ok: false, code: "prove-binding-error", message: `no register binding for '${p.name}'` };
-    const pTerm = readReg(entry.st, regName);
+    const pTerm = paramTerm(p.name);
     if (pTerm === null) return { ok: false, code: "prove-binding-error", message: `invalid register '${regName}'` };
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
@@ -2407,15 +4234,50 @@ export function emitX64ProofVcs(
   function buildSingleMemAccessBoundsGoal(acc: RecordedMemAccess): string {
     const regions = acc.write ? writeRegions : readRegions;
     if (regions.length === 0) return "false";
-    const endAddr = "(bvadd " + acc.addr + " " + bv64Int(acc.width) + ")";
-    const noWrap = "(bvuge " + endAddr + " " + acc.addr + ")";
-    const inAny: string[] = [];
-    for (let r = 0; r < regions.length; r++) {
-      const reg = regions[r] as { lo: string; hi: string };
-      inAny.push("(and (bvuge " + acc.addr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
+    const spanInRegions = (startAddr: string, widthBytes: number): string => {
+      const endAddr = "(bvadd " + startAddr + " " + bv64Int(widthBytes) + ")";
+      const noWrap = "(bvuge " + endAddr + " " + startAddr + ")";
+      const inAny: string[] = [];
+      for (let r = 0; r < regions.length; r++) {
+        const reg = regions[r] as { lo: string; hi: string };
+        inAny.push("(and (bvuge " + startAddr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
+      }
+      const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
+      return "(and " + noWrap + " " + inRegions + ")";
+    };
+    if (acc.maskExpr !== undefined && acc.broadcastMaskBits !== undefined) {
+      // Masked EVEX memory broadcasts (`vpbroadcastb/d/q`, `vbroadcasti32x4`) suppress faults
+      // iff every low `broadcastMaskBits` bit of `k[maskReg]` is 0.
+      const nBits = acc.broadcastMaskBits;
+      const activeSlice = nBits === 64 ? acc.maskExpr : "((_ extract " + String(nBits - 1) + " 0) " + acc.maskExpr + ")";
+      const anyActive = "(not (= " + activeSlice + " " + bvZeroN(nBits) + "))";
+      return "(=> " + anyActive + " " + spanInRegions(acc.addr, acc.width) + ")";
     }
-    const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
-    return "(and " + noWrap + " " + inRegions + ")";
+    if (acc.maskExpr !== undefined && acc.elemBytes !== undefined) {
+      // EVEX masked memory fault suppression: check bounds only for active lanes (`k[i] == 1`),
+      // and check alignment only when at least one active lane bit is 1 (Intel SDM Vol. 2A).
+      const nLanes = acc.width / acc.elemBytes;
+      const laneChecks: string[] = [];
+      for (let i = 0; i < nLanes; i++) {
+        const bitOn = "(= ((_ extract " + String(i) + " " + String(i) + ") " + acc.maskExpr + ") #b1)";
+        const laneAddr = i === 0 ? acc.addr : "(bvadd " + acc.addr + " " + bv64Int(i * acc.elemBytes) + ")";
+        const laneNoWrap = i === 0 ? "true" : "(bvuge " + laneAddr + " " + acc.addr + ")";
+        laneChecks.push("(=> " + bitOn + " (and " + laneNoWrap + " " + spanInRegions(laneAddr, acc.elemBytes) + "))");
+      }
+      if (acc.requiredAlign > 1) {
+        const activeSlice = nLanes === 64 ? acc.maskExpr : "((_ extract " + String(nLanes - 1) + " 0) " + acc.maskExpr + ")";
+        const anyActive = "(not (= " + activeSlice + " " + bvZeroN(nLanes) + "))";
+        const alignOk = "(= (bvand " + acc.addr + " " + bv64Int(acc.requiredAlign - 1) + ") #x0000000000000000)";
+        laneChecks.push("(=> " + anyActive + " " + alignOk + ")");
+      }
+      return laneChecks.length === 1 ? (laneChecks[0] as string) : "(and " + laneChecks.join(" ") + ")";
+    }
+    const bounds = spanInRegions(acc.addr, acc.width);
+    if (acc.requiredAlign > 1) {
+      const alignOk = "(= (bvand " + acc.addr + " " + bv64Int(acc.requiredAlign - 1) + ") #x0000000000000000)";
+      return "(and " + bounds + " " + alignOk + ")";
+    }
+    return bounds;
   }
 
   function buildMemBoundsQfPart(
@@ -2533,7 +4395,7 @@ export function emitX64ProofVcs(
       const ex = exits[e] as SymState;
       for (let a = 0; a < ex.memAccesses.length; a++) {
         const acc = ex.memAccesses[a] as RecordedMemAccess;
-        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + String(acc.requiredAlign) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
         if (seen.has(dedupKey)) continue;
         seen.add(dedupKey);
         const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
@@ -2548,7 +4410,10 @@ export function emitX64ProofVcs(
         for (let k = 0; k < acc.pathSnapshot.length; k++) bLines.push("(assert " + (acc.pathSnapshot[k] as string) + ")");
         bLines.push("(assert (not " + boundsGoal + "))");
         bLines.push("(check-sat)");
-        const bQfPart = buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
+        const bQfPart =
+          acc.requiredAlign > 1 || acc.maskExpr !== undefined
+            ? null
+            : buildMemBoundsQfPart(header, preInv, accDefs, acc.pathSnapshot, boundsGoal);
         const bPushed = pushVc("vc_" + vcPrefix + "_mem_bounds_" + String(idx), "proof", bLines, bQfPart !== null ? [bQfPart] : undefined);
         idx += 1;
         if (!bPushed.ok) return bPushed;
@@ -2564,7 +4429,9 @@ export function emitX64ProofVcs(
     entryState: entry.st,
     curState: entry.st,
     paramBindings,
+    paramDelta,
     retBindings,
+    retDelta,
     letTerms: new Map<string, string>(),
     vars: new Map<string, string>(),
     accTerm: null,
@@ -2586,10 +4453,8 @@ export function emitX64ProofVcs(
     const fnName = "fold_" + String(i);
     foldFnNames.set(f.name, fnName);
     baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
-    const cntReg = paramBindings.get(f.count);
-    const ptrReg = paramBindings.get(f.ptr);
-    const cntTerm = cntReg !== undefined ? readReg(entry.st, cntReg) : null;
-    const ptrTerm = ptrReg !== undefined ? readReg(entry.st, ptrReg) : null;
+    const cntTerm = readSpan64(f.count);
+    const ptrTerm = paramDelta.has(f.ptr) ? null : paramTerm(f.ptr);
     if (cntTerm === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
     }
@@ -2615,8 +4480,7 @@ export function emitX64ProofVcs(
     const stepIdx = "fn_" + String(i);
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     const ptr2Name = f.ptr2 ?? null;
-    const ptr2Reg = ptr2Name !== null ? paramBindings.get(ptr2Name) : undefined;
-    const ptr2Term = ptr2Reg !== undefined ? readReg(entry.st, ptr2Reg) : null;
+    const ptr2Term = ptr2Name !== null ? (paramDelta.has(ptr2Name) ? null : paramTerm(ptr2Name)) : null;
     if (ptr2Name !== null && ptr2Term === null) {
       return { ok: false, code: "prove-lower-error", message: `fold '${f.name}' references unbound ptr2 '${ptr2Name}'` };
     }
@@ -2743,8 +4607,10 @@ export function emitX64ProofVcs(
       }
     }
     if (!eraseOnly) {
+      const postStride = hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
       for (let i = 0; i < spec.ensures.length; i++) {
-        const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
+        const ensure = spec.ensures[i] as SpecExpr;
+        const c = lowerExprChecked(postStride === null ? ensure : unrollForallGoals(ensure, postStride), ctx);
         if (c === null) return null;
         clauses.push(andSafe([c.safe, c.term]));
       }
@@ -2785,9 +4651,175 @@ export function emitX64ProofVcs(
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
-  function lowerInv(inv: HintInvariant, curState: SymState): LoweredExpr | null {
+  // Sound opt-in loop auto-framing (`hints.autoFrame === true`): computes `mayWriteFromEntry(C)`
+  // to a fixed point over ALL instructions reachable on ANY path from entry `0` to `C` (including
+  // all cycles, predecessor SCCs, and `SCC(C)`). Registers not written on any such path are
+  // appended as explicit `R == R_entry` conjuncts to `inv(C)`, so they are both discharged on
+  // every incoming edge into `C` and assumed in fresh cutpoint states.
+  const autoFrameRegsByCutpoint = new Map<number, { gprs: string[]; vecs: string[] }>();
+  if (hints !== null && hints.autoFrame === true && hints.invariants.length > 0) {
+    const cfgSucc = new Map<number, number[]>();
+    const cfgPred = new Map<number, number[]>();
+    for (const [off, ins] of insnMap.entries()) {
+      const succs: number[] = [];
+      let isTerminator = false;
+      for (let s = 0; s < ins.stmts.length; s++) {
+        const st = ins.stmts[s] as IrStmt;
+        if (st.kind === "ret") {
+          isTerminator = true;
+        } else if (st.kind === "branch") {
+          isTerminator = true;
+          if (insnMap.has(st.target)) succs.push(st.target);
+        } else if (st.kind === "branchIndirect") {
+          isTerminator = true;
+        } else if (st.kind === "jcc") {
+          isTerminator = true;
+          if (insnMap.has(st.target)) succs.push(st.target);
+          if (insnMap.has(st.fallthrough)) succs.push(st.fallthrough);
+        }
+      }
+      if (!isTerminator) {
+        const nextOff = ins.offset + ins.length;
+        if (insnMap.has(nextOff)) succs.push(nextOff);
+      }
+      cfgSucc.set(off, succs);
+      for (let k = 0; k < succs.length; k++) {
+        const dst = succs[k] as number;
+        let preds = cfgPred.get(dst);
+        if (preds === undefined) {
+          preds = [];
+          cfgPred.set(dst, preds);
+        }
+        preds.push(off);
+      }
+    }
+    const reachFromEntry = new Set<number>();
+    if (insnMap.has(0)) {
+      const q: number[] = [0];
+      reachFromEntry.add(0);
+      while (q.length > 0) {
+        const cur = q.pop() as number;
+        const succs = cfgSucc.get(cur) ?? [];
+        for (let k = 0; k < succs.length; k++) {
+          const nxt = succs[k] as number;
+          if (!reachFromEntry.has(nxt)) {
+            reachFromEntry.add(nxt);
+            q.push(nxt);
+          }
+        }
+      }
+    }
+    for (let h = 0; h < hints.invariants.length; h++) {
+      const cutOff = (hints.invariants[h] as HintInvariant).offset;
+      // Collect every node `u` that can reach `cutOff` in >= 1 step (strictly predecessors
+      // along any incoming path or cycle back to `cutOff`).
+      const canReachCut = new Set<number>();
+      const rq: number[] = [];
+      const directPreds = cfgPred.get(cutOff) ?? [];
+      for (let k = 0; k < directPreds.length; k++) {
+        const p = directPreds[k] as number;
+        if (!canReachCut.has(p)) {
+          canReachCut.add(p);
+          rq.push(p);
+        }
+      }
+      while (rq.length > 0) {
+        const cur = rq.pop() as number;
+        const preds = cfgPred.get(cur) ?? [];
+        for (let k = 0; k < preds.length; k++) {
+          const p = preds[k] as number;
+          if (!canReachCut.has(p)) {
+            canReachCut.add(p);
+            rq.push(p);
+          }
+        }
+      }
+      const writtenGprs = new Set<string>();
+      const writtenVecs = new Set<string>();
+      for (const node of reachFromEntry) {
+        if (!canReachCut.has(node)) continue;
+        const ins = insnMap.get(node);
+        if (ins === undefined) continue;
+        if (ins.opName === "vzeroupper") {
+          for (let v = 0; v < VEC_REG_LIST.length; v++) writtenVecs.add(VEC_REG_LIST[v] as string);
+        }
+        for (let s = 0; s < ins.stmts.length; s++) {
+          const st = ins.stmts[s] as IrStmt;
+          if (st.kind === "writeReg") {
+            const base = canonicalX64RegBase(st.place.reg) ?? st.place.reg;
+            writtenGprs.add(base);
+          } else if (st.kind === "writeVec") {
+            const v = canonicalVecReg(st.reg);
+            if (v !== null) writtenVecs.add(v);
+          } else if (st.kind === "push" || st.kind === "pop" || st.kind === "call") {
+            writtenGprs.add("rsp");
+            if (st.kind === "pop") {
+              const base = canonicalX64RegBase(st.dst.reg) ?? st.dst.reg;
+              writtenGprs.add(base);
+            }
+            if (st.kind === "call") {
+              // Calls may clobber all caller-saved GPRs and all 16 vector registers.
+              for (const cs of ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]) writtenGprs.add(cs);
+              for (let v = 0; v < VEC_REG_LIST.length; v++) writtenVecs.add(VEC_REG_LIST[v] as string);
+            }
+          } else if (st.kind === "havocReg") {
+            const base = canonicalX64RegBase(st.place.reg);
+            if (base !== null) writtenGprs.add(base);
+            const v = canonicalVecReg(st.place.reg);
+            if (v !== null) writtenVecs.add(v);
+          }
+        }
+      }
+      const framedGprs: string[] = [];
+      for (let r = 0; r < REG64_LIST.length; r++) {
+        const g = REG64_LIST[r] as string;
+        if (g === "rsp" && !rspWritten) continue;
+        if (!writtenGprs.has(g)) framedGprs.push(g);
+      }
+      const framedVecs: string[] = [];
+      if (vecBits !== 0) {
+        for (let v = 0; v < VEC_REG_LIST.length; v++) {
+          const vr = VEC_REG_LIST[v] as string;
+          if (!writtenVecs.has(vr)) framedVecs.push(vr);
+        }
+      }
+      autoFrameRegsByCutpoint.set(cutOff, { gprs: framedGprs, vecs: framedVecs });
+    }
+  }
+
+  function lowerInv(inv: HintInvariant, curState: SymState, unrollGoals: boolean = false): LoweredExpr | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
-    return lowerExprChecked(inv.expr, ctx);
+    const invStride = inv.unroll !== undefined ? inv.unroll : hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
+    const expr = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
+    const base = lowerExprChecked(expr, ctx);
+    if (base === null) return null;
+    const framed = autoFrameRegsByCutpoint.get(inv.offset);
+    if (framed === undefined || (framed.gprs.length === 0 && framed.vecs.length === 0)) {
+      return base;
+    }
+    const extra: string[] = [base.term];
+    for (let i = 0; i < framed.gprs.length; i++) {
+      const g = framed.gprs[i] as string;
+      const curG = curState.regs.get(g);
+      const entG = entry.st.regs.get(g);
+      if (curG !== undefined && entG !== undefined && curG !== entG) {
+        extra.push("(= " + curG + " " + entG + ")");
+      }
+    }
+    if (curState.vecs !== null && entry.st.vecs !== null) {
+      for (let i = 0; i < framed.vecs.length; i++) {
+        const vr = framed.vecs[i] as string;
+        const curV = curState.vecs.get(vr);
+        const entV = entry.st.vecs.get(vr);
+        if (curV !== undefined && entV !== undefined && curV !== entV) {
+          extra.push("(= " + curV + " " + entV + ")");
+        }
+      }
+    }
+    return {
+      term: extra.length === 1 ? (extra[0] as string) : "(and " + extra.join(" ") + ")",
+      safe: base.safe,
+    };
   }
 
   function lowerRank(inv: HintInvariant, curState: SymState): LoweredExpr | null {
@@ -2797,7 +4829,7 @@ export function emitX64ProofVcs(
   }
 
   // Entry VCs: 0 -> {cutpoints, ret}
-  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets);
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset);
   if (!entryRun.ok) return entryRun;
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as SymState;
@@ -2813,7 +4845,7 @@ export function emitX64ProofVcs(
       const dstOff = ex.loc.offset;
       const inv = invByOffset.get(dstOff);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-      const invLowered = lowerInv(inv, ex);
+      const invLowered = lowerInv(inv, ex, true);
       goal = invLowered === null ? null : andSafe([invLowered.safe, invLowered.term]);
       tag = "inv_" + dstOff.toString(16);
     }
@@ -2892,7 +4924,7 @@ export function emitX64ProofVcs(
 
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
-      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget);
+      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget, vecBits, usesKmask);
       if (!rspWritten) lp.st.regs.set("rsp", "s0_rsp");
       if (!memWritten) lp.st.mem = "s0_mem";
       const preInvLowered = lowerInv(inv, lp.st);
@@ -2907,7 +4939,7 @@ export function emitX64ProofVcs(
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets);
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset);
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
@@ -2935,7 +4967,7 @@ export function emitX64ProofVcs(
           const dstOff = ex.loc.offset;
           const dstInv = invByOffset.get(dstOff);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-          const postInvLowered = lowerInv(dstInv, ex);
+          const postInvLowered = lowerInv(dstInv, ex, true);
           if (postInvLowered === null) {
             return termBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }
@@ -3004,4 +5036,201 @@ export function emitX64ProofVcs(
     lowering: "x64-ir-v1",
     irSchema: IR_X64_SCHEMA,
   };
+}
+
+export type X64DiffConcreteState = {
+  /** 16 GPRs in `REG64_LIST` order (`rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8..r15`). */
+  regs: ReadonlyMap<string, U64Word>;
+  /** 16 × 256-bit YMM registers (`128` u32 LE words). */
+  ymm: Uint32Array;
+  /** Optional 32 × 512-bit ZMM registers (`512` u32 LE words); activates 512-bit AVX-512 diff check. */
+  zmm?: Uint32Array;
+  /** Optional 8 × 64-bit AVX-512 opmask registers (`k0`..`k7`). */
+  k?: readonly U64Word[];
+  cf: boolean;
+  zf: boolean;
+  sf: boolean;
+  of: boolean;
+  /** Scratch memory window bytes mapped at `memBase`. */
+  mem: Uint8Array;
+  memBase: U64Word;
+};
+
+export type X64DiffCheckResult =
+  | {
+      ok: true;
+      /** Query 1 (must be SAT): concrete pre-state + symbolic step is feasible. */
+      feasibleSmt2: string;
+      /** Query 2 (must be UNSAT): no mismatch across any defined GPR/flag/YMM/ZMM/K/memory output. */
+      mismatchSmt2: string;
+      /** Optional havoc witness queries for `bsf`/`bsr` zero-source dst (both must be SAT). */
+      havocWitnessZeroSmt2?: string;
+      havocWitnessOneSmt2?: string;
+    }
+  | { ok: false; code: string; message: string };
+
+function ymmWordsToHex256(ymm: Uint32Array, regIdx: number): string {
+  const base = regIdx * 8;
+  let hex = "";
+  for (let w = 7; w >= 0; w--) {
+    hex += (ymm[base + w]! >>> 0).toString(16).padStart(8, "0");
+  }
+  return "#x" + hex;
+}
+
+function zmmWordsToHex512(zmm: Uint32Array, regIdx: number): string {
+  const base = regIdx * 16;
+  let hex = "";
+  for (let w = 15; w >= 0; w--) {
+    hex += (zmm[base + w]! >>> 0).toString(16).padStart(8, "0");
+  }
+  return "#x" + hex;
+}
+
+/**
+ * Two-phase 256/512-bit SMT-LIB2 differential checker for a single x86-64 instruction (`stepIrInsn`).
+ */
+export function emitX64DiffCheckSmt2(
+  bytes: readonly number[],
+  pre: X64DiffConcreteState,
+  post: X64DiffConcreteState,
+  opts: {
+    checkFlags?: { cf: boolean; zf: boolean; sf: boolean; of: boolean };
+    maskUndefDstReg?: string | null;
+  } = {},
+): X64DiffCheckResult {
+  const decoded = decodeLeaf(bytes);
+  if (!decoded.ok || decoded.insns.length !== 1) {
+    return {
+      ok: false,
+      code: "diff-decode-failed",
+      message: decoded.ok ? `expected 1 instruction, got ${String(decoded.insns.length)}` : decoded.message,
+    };
+  }
+  const liftedRes = liftAndCheckX64(decoded.insns);
+  if (!liftedRes.ok) {
+    return { ok: false, code: "diff-lift-failed", message: liftedRes.mismatches.join("; ") };
+  }
+  const lifted = liftedRes.lifted[0] as LiftedInsn;
+  const di = decoded.insns[0]!;
+  const isAvx512 =
+    pre.zmm !== undefined ||
+    pre.k !== undefined ||
+    di.opClass.startsWith("evex_") ||
+    di.opClass === "kmask" ||
+    di.opWidth === 512 ||
+    di.srcWidth === 512;
+  const diffVecBits: 256 | 512 = isAvx512 ? 512 : 256;
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: MAX_TERM_CHARS };
+  const entry = freshState("s0", 0, nextSym, termBudget, diffVecBits, isAvx512);
+  const stepped = stepIrInsn(entry.st, lifted, bytes.length);
+  if (!stepped.ok) {
+    return { ok: false, code: stepped.code, message: stepped.message };
+  }
+  const postState = stepped.next[0];
+  if (postState === undefined) {
+    return { ok: false, code: "diff-no-exit", message: "symbolic step produced no exit state" };
+  }
+
+  const common: string[] = [
+    "(set-logic QF_ABV)",
+    "(set-option :produce-models false)",
+    ...entry.decls,
+    ...postState.decls,
+  ];
+  for (let i = 0; i < REG64_LIST.length; i++) {
+    const r = REG64_LIST[i] as string;
+    const w = pre.regs.get(r) ?? { lo: 0, hi: 0 };
+    common.push("(assert (= " + (entry.st.regs.get(r) as string) + " " + u64ToBvLit(w, 64) + "))");
+  }
+  if (entry.st.vecs !== null) {
+    if (diffVecBits === 512) {
+      const preZmm = pre.zmm ?? new Uint32Array(512);
+      for (let i = 0; i < 32; i++) {
+        const vr = VEC_REG_LIST_32[i] as string;
+        common.push("(assert (= " + (entry.st.vecs.get(vr) as string) + " " + zmmWordsToHex512(preZmm, i) + "))");
+      }
+    } else {
+      for (let i = 0; i < 16; i++) {
+        const vr = VEC_REG_LIST[i] as string;
+        common.push("(assert (= " + (entry.st.vecs.get(vr) as string) + " " + ymmWordsToHex256(pre.ymm, i) + "))");
+      }
+    }
+  }
+  if (entry.st.kregs !== null) {
+    for (let i = 0; i < 8; i++) {
+      const kw = pre.k !== undefined && i < pre.k.length ? (pre.k[i] as U64Word) : { lo: 0, hi: 0 };
+      common.push("(assert (= " + (entry.st.kregs[i] as string) + " " + u64ToBvLit(kw, 64) + "))");
+    }
+  }
+  common.push("(assert (= " + entry.st.cf + " " + (pre.cf ? "true" : "false") + "))");
+  common.push("(assert (= " + entry.st.zf + " " + (pre.zf ? "true" : "false") + "))");
+  common.push("(assert (= " + entry.st.sf + " " + (pre.sf ? "true" : "false") + "))");
+  common.push("(assert (= " + entry.st.of + " " + (pre.of ? "true" : "false") + "))");
+  const baseAddr = u64ToBvLit(pre.memBase, 64);
+  for (let i = 0; i < pre.mem.length; i++) {
+    const a = i === 0 ? baseAddr : "(bvadd " + baseAddr + " " + bv64Int(i) + ")";
+    common.push("(assert (= (select " + entry.st.mem + " " + a + ") " + bvLit(pre.mem[i] as number, 8) + "))");
+  }
+  for (let i = 0; i < postState.defs.length; i++) {
+    common.push("(assert " + (postState.defs[i] as string) + ")");
+  }
+  for (let i = 0; i < postState.path.length; i++) {
+    common.push("(assert " + (postState.path[i] as string) + ")");
+  }
+
+  // Query 1: feasibility (must be SAT)
+  const feasibleSmt2 = [...common, "(check-sat)"].join("\n") + "\n";
+
+  // Query 2: post-state equality across every defined output (negated, must be UNSAT)
+  const eqs: string[] = [];
+  const skipDst = opts.maskUndefDstReg ?? null;
+  for (let i = 0; i < REG64_LIST.length; i++) {
+    const r = REG64_LIST[i] as string;
+    if (skipDst !== null && r === skipDst) continue;
+    const w = post.regs.get(r) ?? { lo: 0, hi: 0 };
+    eqs.push("(= " + (postState.regs.get(r) as string) + " " + u64ToBvLit(w, 64) + ")");
+  }
+  if (postState.vecs !== null) {
+    if (diffVecBits === 512) {
+      const postZmm = post.zmm ?? new Uint32Array(512);
+      for (let i = 0; i < 32; i++) {
+        const vr = VEC_REG_LIST_32[i] as string;
+        eqs.push("(= " + (postState.vecs.get(vr) as string) + " " + zmmWordsToHex512(postZmm, i) + ")");
+      }
+    } else {
+      for (let i = 0; i < 16; i++) {
+        const vr = VEC_REG_LIST[i] as string;
+        eqs.push("(= " + (postState.vecs.get(vr) as string) + " " + ymmWordsToHex256(post.ymm, i) + ")");
+      }
+    }
+  }
+  if (postState.kregs !== null) {
+    for (let i = 0; i < 8; i++) {
+      const kw = post.k !== undefined && i < post.k.length ? (post.k[i] as U64Word) : { lo: 0, hi: 0 };
+      eqs.push("(= " + (postState.kregs[i] as string) + " " + u64ToBvLit(kw, 64) + ")");
+    }
+  }
+  const cfCheck = opts.checkFlags ?? { cf: true, zf: true, sf: true, of: true };
+  if (cfCheck.cf) eqs.push("(= " + postState.cf + " " + (post.cf ? "true" : "false") + ")");
+  if (cfCheck.zf) eqs.push("(= " + postState.zf + " " + (post.zf ? "true" : "false") + ")");
+  if (cfCheck.sf) eqs.push("(= " + postState.sf + " " + (post.sf ? "true" : "false") + ")");
+  if (cfCheck.of) eqs.push("(= " + postState.of + " " + (post.of ? "true" : "false") + ")");
+  for (let i = 0; i < post.mem.length; i++) {
+    const a = i === 0 ? baseAddr : "(bvadd " + baseAddr + " " + bv64Int(i) + ")";
+    eqs.push("(= (select " + postState.mem + " " + a + ") " + bvLit(post.mem[i] as number, 8) + ")");
+  }
+  const conj = eqs.length === 1 ? (eqs[0] as string) : "(and " + eqs.join(" ") + ")";
+  const mismatchSmt2 = [...common, "(assert (not " + conj + "))", "(check-sat)"].join("\n") + "\n";
+
+  const res: X64DiffCheckResult = { ok: true, feasibleSmt2, mismatchSmt2 };
+  if (skipDst !== null) {
+    const dstTerm = postState.regs.get(skipDst);
+    if (dstTerm !== undefined) {
+      res.havocWitnessZeroSmt2 = [...common, "(assert (= " + dstTerm + " " + bv64Int(0) + "))", "(check-sat)"].join("\n") + "\n";
+      res.havocWitnessOneSmt2 = [...common, "(assert (= " + dstTerm + " " + bv64Int(1) + "))", "(check-sat)"].join("\n") + "\n";
+    }
+  }
+  return res;
 }

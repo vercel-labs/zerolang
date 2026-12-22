@@ -85,10 +85,15 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+  type WasmValue,
+} from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
 import {
   WASM_TEMPLATES,
@@ -135,10 +140,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.3";
+export const VERSION = "0.15.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.3";
+export const VERIFIER_VERSION = "0.15.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -265,7 +270,7 @@ export const USAGE = [
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
-  "                                          verify a wasm32 or wasm64 leaf or module (allowlist, loops, calls, address bounds)",
+  "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -896,6 +901,13 @@ function runCases(
        * host, not the project's case. */
       const host: boolean =
         reply.error.indexOf("helper") >= 0 ||
+        reply.error === "guest-exec-missing" ||
+        reply.error === "guest-build" ||
+        reply.error === "guest-spawn" ||
+        reply.error === "guest-nonsense" ||
+        reply.error === "wsl-missing" ||
+        reply.error === "wsl-no-distribution" ||
+        reply.error === "wsl-not-wsl2" ||
         reply.error === "arch-mismatch" ||
         reply.error === "namespaces-unavailable" ||
         reply.error === "isolation-unavailable";
@@ -1626,6 +1638,15 @@ function lintOffsetsCommand(args: Args): number {
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+  if (target !== null && isWasm64Target(target)) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `wasm64 offset checking is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
   }
   let text: string;
   try {
@@ -2927,7 +2948,9 @@ function wasmProfileCommand(args: Args): number {
   const memText = flagValue(args, "max-memory");
   if (memText !== null) {
     const parsed = offsetNumber(memText);
-    if (parsed === null) return usageError("invalid --max-memory value: " + memText);
+    if (parsed === null || parsed > WASM_HARD_MAX_MEMORY_BYTES) {
+      return usageError(`invalid --max-memory value: ${memText} (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`);
+    }
     maxMemoryBytes = parsed;
   }
 

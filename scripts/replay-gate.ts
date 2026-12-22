@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export type HistoricFixPatch = {
   id: string;
-  pr: "#558" | "#595" | "#646";
+  pr: "#558" | "#595" | "#646" | "simd";
   category:
     | "branch-refinement"
     | "widening-joins"
@@ -383,6 +383,55 @@ export const HISTORIC_FIXES: readonly HistoricFixPatch[] = [
       );
     }
     if (value.offLo !== aliased.offLo || value.offHi !== aliased.offHi) {`,
+  },
+
+  // 7. Vector alignment, SysV stack residue, and width-scoped bitscan bounds
+  {
+    id: "simd-bounds-drop-required-align",
+    pr: "simd",
+    category: "span-bounds",
+    description: "skipping requiredAlign enforcement admits misaligned 16B movdqa and 64B vmovdqa64 loads",
+    file: "src/verify/bounds.ts",
+    find: `  for (const access of insn.memAccess) {
+    const req = access.requiredAlign ?? 1;
+    if (req <= 1) {
+      continue;
+    }`,
+    replace: `  for (const access of insn.memAccess) {
+    const req = 1;
+    if (req <= 1) {
+      continue;
+    }`,
+  },
+  {
+    id: "simd-stack-align-drop-residue",
+    pr: "simd",
+    category: "span-bounds",
+    description: "assuming 16-byte entry rsp alignment instead of SysV mod16_8 admits misaligned movdqa [rsp] spills",
+    file: "src/verify/align.ts",
+    find: `  if (entryResidue === "mod16_8") {
+    const mod16 = ((8 + rel) % 16 + 16) % 16;`,
+    replace: `  if (entryResidue === "mod16_8") {
+    const mod16 = ((rel % 16) + 16) % 16;`,
+  },
+  {
+    id: "simd-nonzero-width-ignore-slice",
+    pr: "simd",
+    category: "branch-refinement",
+    description: "ignoring nonZeroWidth <= opWidth lets 64-bit test rsi, rsi tighten 32-bit tzcnt eax, esi to [0, 31]",
+    file: "src/verify/transfer.ts",
+    find: `  if ((op === "tzcnt" || op === "lzcnt") && insn.dstReg !== null) {
+    const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+    let provenNonZero = false;
+    if (insn.memAccess.length === 0 && insn.srcReg !== null) {
+      const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
+      provenNonZero = srcNz !== undefined && srcNz <= w;`,
+    replace: `  if ((op === "tzcnt" || op === "lzcnt") && insn.dstReg !== null) {
+    const w: NonZeroWidth = insn.opWidth === 16 ? 16 : insn.opWidth === 32 ? 32 : 64;
+    let provenNonZero = false;
+    if (insn.memAccess.length === 0 && insn.srcReg !== null) {
+      const srcNz = effectiveNonZeroWidth(getReg(state, insn.srcReg));
+      provenNonZero = srcNz !== undefined;`,
   },
 ];
 

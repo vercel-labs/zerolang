@@ -16,7 +16,7 @@ import { formatArm64Source } from "../arm64/hex-tools.ts";
 import { shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { formatWasmSource } from "../wasm/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
@@ -117,6 +117,16 @@ export function runFmt(argv: readonly string[]): number {
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+
+  if (target !== null && isWasm64Target(target)) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `wasm64 formatting is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REFUSED;
   }
 
   let text: string;

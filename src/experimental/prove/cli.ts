@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
@@ -21,6 +22,9 @@ import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } 
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
+import { WASM32_SIMD_PROFILE } from "../../wasm/targets.ts";
+import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import {
@@ -32,6 +36,7 @@ import {
   readProofCacheEntry,
   writeProofCacheEntry,
   type CachedProofRecord,
+  type CachedVcReport,
   type ProofCacheReceipt,
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
@@ -39,18 +44,25 @@ import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
+  verifySideChannelArm64,
+  verifySideChannelWasm32,
   verifySideChannelX64,
+  type Arm64CtModelId,
   type CtModelId,
   type SecretErasureStatus,
   type SideChannelReceipt,
   type SideChannelSuccess,
+  type Wasm32CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
+  clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  MAX_SOLVER_RLIMIT,
+  MIN_SOLVER_RLIMIT,
   resolveSolverPlan,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
@@ -494,6 +506,10 @@ type PreparedProve =
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
+      rodataOffset: number | null;
+      rodataBytes: number | null;
+      rodataSha256: string | null;
+      elfSegmentAlign: number | null;
       contractSha256: string | null;
       specSha256: string;
       hintsSha256: string | null;
@@ -502,10 +518,13 @@ type PreparedProve =
       plan: Extract<ResolvedSolverPlan, { ok: true }>;
       crosscheckSolver: boolean;
       timeoutMs: number;
+      rlimit: number | null;
       cacheEnabled: boolean;
       cacheDir: string;
       cacheMaxBytes: number;
       cacheKey: string;
+      jobs: number;
+      usePersistentZ3: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
     };
 
@@ -663,7 +682,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
       profile = LEAF_ARM64_PROFILE;
     }
   } else {
-    profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+    if (profileRaw !== null) {
+      profile = profileById(profileRaw);
+    } else if (parsedContract !== null) {
+      profile = profileById(parsedContract.isa_profile) ?? FUNC_V2_PROFILE;
+    } else {
+      profile = FUNC_V2_PROFILE;
+    }
   }
   if (profile === null) {
     return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
@@ -760,6 +785,30 @@ function prepareProve(args: readonly string[]): PreparedProve {
     timeoutMs = clampSolverTimeout(parsedT);
   }
 
+  const rlimitRaw = flagValue(flags, "rlimit");
+  let rlimit: number | null = null;
+  if (rlimitRaw !== null) {
+    if (!/^[0-9]+$/.test(rlimitRaw)) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    const parsedR = Number(rlimitRaw);
+    if (!Number.isSafeInteger(parsedR) || parsedR < MIN_SOLVER_RLIMIT || parsedR > MAX_SOLVER_RLIMIT) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    rlimit = clampSolverRlimit(parsedR);
+  }
+
+  const jobsRaw = flagValue(flags, "jobs");
+  let jobs = Math.min(Math.max(1, availableParallelism()), 8);
+  if (jobsRaw !== null) {
+    const parsedJ = Number(jobsRaw);
+    if (!Number.isInteger(parsedJ) || parsedJ < 1 || parsedJ > 32) {
+      return { kind: "done", result: usageError("--jobs must be an integer in [1, 32]") };
+    }
+    jobs = parsedJ;
+  }
+  const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
+
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
     try {
@@ -803,11 +852,36 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
 
-  const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
-  if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1"));
+  const defaultCtModel: CtModelId =
+    target === "wasm32"
+      ? "wasm32-ct-v1"
+      : target === "linux-aarch64"
+        ? "aarch64-dit-v1"
+        : "x86_64-doitm-v1";
+  const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
+  if (
+    ctModelRaw !== "x86_64-doitm-v1" &&
+    ctModelRaw !== "x86_64-no-mul-v1" &&
+    ctModelRaw !== "aarch64-dit-v1" &&
+    ctModelRaw !== "wasm32-ct-v1" &&
+    ctModelRaw !== "wasm32-ct-strict-v1"
+  ) {
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
+  const isWasmModel = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
+  if (target === "wasm32" && !isWasmModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
+  }
+  if (target !== "wasm32" && isWasmModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
+  if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
+  }
+  if (target !== "linux-aarch64" && ctModel === "aarch64-dit-v1") {
+    return donePrep(usageError("--ct-model 'aarch64-dit-v1' is only valid for --target linux-aarch64"));
+  }
 
   const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
 
@@ -827,7 +901,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64") {
+    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -835,12 +909,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, and wasm32, got '${targetRaw}'`,
           }),
         ),
       );
     }
-    if (parsedContract === null) {
+    if ((targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") && parsedContract === null) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -848,7 +922,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-contract-required",
-            message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+            message: `${targetRaw} side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs`,
           }),
         ),
       );
@@ -856,7 +930,89 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let sideChannelOk: SideChannelSuccess | null = null;
-  if (targetRaw !== "wasm32") {
+  if (targetRaw === "wasm32") {
+    if (hasSecrets && proofMode !== "functional") {
+      const decWasm = decodeWasmModule(routineBytes, { simd: true });
+      let resolvedWasmSelector: string | number = funcSelector as string;
+      if (decWasm.ok) {
+        const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
+        if (!resFunc.ok) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-func-not-found",
+                proof_mode: proofMode,
+                profile: WASM32_SIMD_PROFILE.id,
+                message: resFunc.message,
+              }),
+            ),
+          );
+        }
+        resolvedWasmSelector = resFunc.funcIndex;
+      }
+      const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
+        profile: WASM32_SIMD_PROFILE,
+        funcSelector: resolvedWasmSelector,
+      });
+      if (!wasmLeafCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: wasmLeafCheck.code,
+              profile: WASM32_SIMD_PROFILE.id,
+              offset: wasmLeafCheck.offset,
+              bytes_hex: wasmLeafCheck.bytesHex,
+              violated_invariant: wasmLeafCheck.violatedInvariant,
+              message: wasmLeafCheck.message,
+            }),
+          ),
+        );
+      }
+      const scRes = verifySideChannelWasm32(
+        routineBytes,
+        funcSelector as string,
+        parsedSpec.spec,
+        hints,
+        ctModel as Wasm32CtModelId,
+      );
+      if (!scRes.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "SIDE_CHANNEL_FAILED",
+              code: scRes.code,
+              proof_mode: proofMode,
+              profile: WASM32_SIMD_PROFILE.id,
+              contract_sha256: contractSha256,
+              offset: scRes.offset,
+              bytes_hex: scRes.bytesHex,
+              op_name: scRes.opName,
+              violated_invariant: scRes.violatedInvariant,
+              detail: scRes.detail,
+              message: scRes.message,
+              side_channel: {
+                checked: true,
+                ok: false,
+                model: ctModel,
+                host_jit_erasure_unverified: true,
+                secret_erasure: "failed",
+              },
+            }),
+          ),
+        );
+      }
+      sideChannelOk = scRes;
+    }
+  } else {
     if (!smtOnlyGate) {
       const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
       if (!leafCheck.ok) {
@@ -878,15 +1034,26 @@ function prepareProve(args: readonly string[]): PreparedProve {
         );
       }
       if (hasSecrets && proofMode !== "functional") {
-        const scRes = verifySideChannelX64(
-          leafCheck.insns,
-          leafCheck.states,
-          parsedSpec.spec,
-          parsedContract as RoutineContract,
-          hints,
-          profile,
-          ctModel,
-        );
+        const scRes =
+          targetRaw === "linux-aarch64"
+            ? verifySideChannelArm64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel as Arm64CtModelId,
+              )
+            : verifySideChannelX64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel,
+              );
         if (!scRes.ok) {
           return donePrep(
             jsonOut(
@@ -1003,6 +1170,43 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (sideChannelOk === null) {
       return { checked: false };
     }
+    if (sideChannelOk.hostJitErasureUnverified === true) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        cpu_timing_mode_attested: false,
+        host_jit_erasure_unverified: true,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
+    const doitmRev = sideChannelOk.doitmListRevision ?? null;
+    if (doitmRev !== null) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        doitm_list_revision: doitmRev,
+        cpu_timing_mode_attested: false,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
     return {
       checked: true,
       ok: erasureStatus === "proved",
@@ -1084,9 +1288,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const emitted =
     target === "wasm32"
-      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
+      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
       : target === "linux-aarch64"
-        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
+        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
         : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);
   if (!emitted.ok) {
     return donePrep(
@@ -1112,6 +1316,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
       }
     }
   }
+
+  const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
+  const rodataOffset: number | null = rodataObj !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObj.align)) * Math.max(1, rodataObj.align) : null;
+  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : null;
+  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : null;
+  const elfSegmentAlign: number | null = rodataObj !== null ? Math.max(16, rodataObj.align) : null;
 
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
@@ -1156,6 +1366,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
+          code_va: null,
+          rodata_va: null,
+          rodata_offset: rodataOffset,
+          rodata_bytes: rodataBytes,
+          rodata_sha256: rodataSha256,
+          elf_segment_align: elfSegmentAlign,
           contract_sha256: contractSha256,
           spec_sha256: specSha256,
           hints_sha256: hintsSha256,
@@ -1167,6 +1383,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           secondary_solver: null,
           secondary_solver_version: null,
           crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } as CrosscheckSummary,
+          counterexample: null,
           vcs: vcSummary,
           solved_queries: [] as SolvedQueryRecord[],
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
@@ -1206,6 +1423,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     secondarySolverVersion: plan.secondaryVersion,
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
+    rlimit,
   });
 
   if (cacheEnabled) {
@@ -1233,6 +1451,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
             code_bytes: routineBytes.length,
             insn_count: emitted.insnCount,
             code_sha256: emitted.codeSha256,
+            code_va: null,
+            rodata_va: null,
+            rodata_offset: rodataOffset,
+            rodata_bytes: rodataBytes,
+            rodata_sha256: rodataSha256,
+            elf_segment_align: elfSegmentAlign,
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
@@ -1244,7 +1468,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
             secondary_solver: cached.secondary_solver,
             secondary_solver_version: cached.secondary_solver_version,
             crosscheck: cached.crosscheck,
+            rlimit,
             cache: cacheReceipt,
+            counterexample: null,
             vcs: cached.vcs,
             solved_queries: cached.solved_queries,
             side_channel: buildSideChannelReceipt("proved"),
@@ -1267,6 +1493,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
+    rodataOffset,
+    rodataBytes,
+    rodataSha256,
+    elfSegmentAlign,
     contractSha256,
     specSha256,
     hintsSha256,
@@ -1275,10 +1505,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
     plan,
     crosscheckSolver,
     timeoutMs,
+    rlimit,
     cacheEnabled,
     cacheDir,
     cacheMaxBytes,
     cacheKey,
+    jobs,
+    usePersistentZ3,
     buildSideChannelReceipt,
   };
 }
@@ -1288,17 +1521,7 @@ function formatProveBatch(
   batch: BatchVcOutcome,
   solvedQueries: readonly SolvedQueryRecord[],
 ): ExperimentalResult {
-  const vcReports: {
-    name: string;
-    kind: string;
-    status: string;
-    ms: number;
-    sha256: string;
-    reduction_checked: boolean;
-    reduction_status: ReductionStatus;
-    solved_query_digests: string[];
-    detail?: string;
-  }[] = [];
+  const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
     const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
     const r = entry.result;
@@ -1307,6 +1530,7 @@ function formatProveBatch(
       kind: entry.kind,
       status: r.status,
       ms: r.ms,
+      steps: r.steps !== undefined && r.steps !== null ? r.steps : undefined,
       sha256: entry.sha256,
       reduction_checked: r.reductionChecked,
       reduction_status: r.reductionStatus,
@@ -1374,6 +1598,12 @@ function formatProveBatch(
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,
+      code_va: null,
+      rodata_va: null,
+      rodata_offset: prep.rodataOffset,
+      rodata_bytes: prep.rodataBytes,
+      rodata_sha256: prep.rodataSha256,
+      elf_segment_align: prep.elfSegmentAlign,
       contract_sha256: prep.contractSha256,
       spec_sha256: prep.specSha256,
       hints_sha256: prep.hintsSha256,
@@ -1385,7 +1615,9 @@ function formatProveBatch(
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
+      rlimit: prep.rlimit,
       cache: cacheReceipt,
+      counterexample: verdict === "REFUTED" ? (batch.counterexample ?? null) : null,
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),
@@ -1401,6 +1633,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     solver: prep.plan.primary,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -1417,8 +1650,11 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     solverMode: prep.plan.mode,
     secondarySolver: prep.plan.secondary,
     crosscheckSolver: prep.crosscheckSolver,
+    jobs: prep.jobs,
+    usePersistentZ3: prep.usePersistentZ3,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,

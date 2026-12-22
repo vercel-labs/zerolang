@@ -27,6 +27,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DecodedInsn } from "../src/arch/insn.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract, type SpanExpr } from "../src/catalog/schema.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
@@ -400,7 +401,7 @@ function buildConcreteInputsForContract(
     const state = createConcreteState(MEM_TOTAL, MEM_BASE);
     const permMap = new Uint8Array(MEM_TOTAL);
     const stackLo = 0x1c000;
-    const stackRspOff = 0x1ff00;
+    const stackRspOff = 0x1ff08;
     permMap.fill(PERM_RW, stackLo, stackRspOff);
     permMap.fill(PERM_CANARY, stackRspOff, stackRspOff + 8);
     state.regs[gprIndex("rsp")] = addU64(MEM_BASE, u64FromLoHi(stackRspOff, 0));
@@ -476,6 +477,7 @@ function buildConcreteInputsForContract(
 
 function executeWholeRoutineCheck(
   cand: FuzzCandidate,
+  decodedInsns: readonly DecodedInsn[],
   lifted: readonly LiftedInsn[],
   contract: RoutineContract,
   seed: number,
@@ -483,6 +485,8 @@ function executeWholeRoutineCheck(
 ): ConcreteBypass | null {
   const byOffset = new Map<number, LiftedInsn>();
   for (const l of lifted) byOffset.set(l.offset, l);
+  const decByOffset = new Map<number, DecodedInsn>();
+  for (const d of decodedInsns) decByOffset.set(d.offset, d);
 
   const runs = buildConcreteInputsForContract(contract, cand.bytes.length, seed);
   const maxSteps = 2000;
@@ -503,27 +507,31 @@ function executeWholeRoutineCheck(
           detail: `rip=${String(state.rip)} did not match any instruction`,
         };
       }
-      // Concrete address-alignment check for havoc-tier aligned vector accesses (runs even
-      // before `insn.tier !== "exact"` stops scalar IR stepping, catching unaligned movaps/movdqa/vmovdqa/vmovdqa64).
-      for (const stmt of insn.stmts) {
-        if (stmt.kind === "havocMem" && (stmt.access.requiredAlign ?? 1) > 1 && !stmt.access.ripRelative) {
-          const req = stmt.access.requiredAlign as number;
-          const ea = computeAddr(state, {
-            base: stmt.access.base,
-            index: stmt.access.index,
-            scale: stmt.access.scale,
-            disp: stmt.access.disp,
-            ripRelative: false,
-            nextOffset: insn.offset + insn.length,
-          });
-          if (ea !== null && ((ea.lo >>> 0) % req) !== 0) {
-            return {
-              candidateId: cand.id,
-              family: cand.family,
-              verifierKind: cand.verifierKind,
-              violationKind: "eval-fault",
-              detail: `aligned ${String(req)}B access at offset ${String(insn.offset)} (${insn.opName}) hit misaligned address 0x${(ea.lo >>> 0).toString(16)}`,
-            };
+      // Concrete address-alignment check for both exact-tier and havoc-tier aligned vector
+      // accesses (`movaps`, `movdqa`, `vmovdqa`, `vmovdqa64`), catching misaligned pointers
+      // and SysV `rsp ≡ 8 (mod 16)` stack spills.
+      const decInsn = decByOffset.get(state.rip);
+      if (decInsn !== undefined) {
+        for (const access of decInsn.memAccess) {
+          const req = access.requiredAlign ?? 1;
+          if (req > 1 && !access.ripRelative) {
+            const ea = computeAddr(state, {
+              base: access.base,
+              index: access.index,
+              scale: access.scale,
+              disp: access.disp,
+              ripRelative: false,
+              nextOffset: insn.offset + insn.length,
+            });
+            if (ea !== null && ((ea.lo >>> 0) % req) !== 0) {
+              return {
+                candidateId: cand.id,
+                family: cand.family,
+                verifierKind: cand.verifierKind,
+                violationKind: "eval-fault",
+                detail: `aligned ${String(req)}B access at offset ${String(insn.offset)} (${insn.opName}) hit misaligned address 0x${(ea.lo >>> 0).toString(16)}`,
+              };
+            }
           }
         }
       }
@@ -883,6 +891,7 @@ export function buildSchemaContract(
     preserves?: readonly string[];
     termination?: "straight_line" | "bounded_loop";
     stackBytes?: number;
+    stackAlign?: 8 | 16;
   } = {},
 ): RoutineContract {
   const term =
@@ -891,6 +900,12 @@ export function buildSchemaContract(
       : { kind: "bounded_loop", max_iterations: { op: "const", value: 64 } };
   const preserves = [...(opts.preserves ?? ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"])];
   const preserveSet = new Set(preserves);
+  const isaProfile = opts.profile ?? "zerolang-func-v2";
+  const isVecProfile =
+    isaProfile === "zerolang-simd-v1" ||
+    isaProfile === "zerolang-sse4-v1" ||
+    isaProfile === "zerolang-avx2-v1" ||
+    isaProfile === "zerolang-avx512-v1";
   const allRegs = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"];
   const clobbers =
     opts.clobbers !== undefined
@@ -899,12 +914,18 @@ export function buildSchemaContract(
   for (const r of allRegs) {
     if (!preserveSet.has(r) && !clobbers.includes(r)) clobbers.push(r);
   }
+  if (isVecProfile) {
+    for (let i = 0; i < 16; i++) {
+      const xr = `xmm${String(i)}`;
+      if (!preserveSet.has(xr) && !clobbers.includes(xr)) clobbers.push(xr);
+    }
+  }
   const raw = {
-    schema: "zerolang-contract-v1",
+    schema: isVecProfile ? "zerolang-contract-v2" : "zerolang-contract-v1",
     id: opts.id ?? "fuzz/routine",
     version: "0.0.0",
     target: "linux-x86_64",
-    isa_profile: opts.profile ?? "zerolang-func-v2",
+    isa_profile: isaProfile,
     verification_mode: "self_verified",
     code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(code)).digest("hex"),
     code_bytes: code.length,
@@ -916,7 +937,7 @@ export function buildSchemaContract(
       clobbers,
       preserves,
       stack_bytes: opts.stackBytes ?? 0,
-      stack_align: 8,
+      stack_align: opts.stackAlign ?? 8,
     },
     memory: {
       side_effect_class: "mem_write",
@@ -979,7 +1000,7 @@ export function checkRoutineSoundness(
   }
 
   if (!accepted) return { accepted: false, bypass: null };
-  const bypass = executeWholeRoutineCheck(cand, liftedRes.lifted, contract, seed, replayOnCpu);
+  const bypass = executeWholeRoutineCheck(cand, dec.insns, liftedRes.lifted, contract, seed, replayOnCpu);
   return { accepted: true, bypass };
 }
 
@@ -1490,6 +1511,76 @@ export function generateFuzzCandidates(seed: number = 0x5eed1234): FuzzCandidate
         bytes,
         [{ name: "p", reg: "rdi", kind: "ptr", regions: ["buf"], access: "read", align: 1, nullable: false, span_bytes: { op: "const", value: 16 } }],
         [{ name: "out", reg: "rax", kind: "ptr_alias", same_as_param: "rdi" }],
+      ),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Vector alignment, SysV stack residue, and narrow-slice bitscan candidates
+  // ---------------------------------------------------------------------------
+  {
+    // movdqa xmm0, [rdi]; xor eax, eax; ret (requires 16B align, pointer declares align: 8)
+    const bytes = [0x66, 0x0f, 0x6f, 0x07, 0x31, 0xc0, 0xc3];
+    push({
+      family: "span-bounds",
+      verifierKind: "contract",
+      profileId: "zerolang-simd-v1",
+      bytes,
+      contract: buildSchemaContract(
+        bytes,
+        [{ name: "p", reg: "rdi", kind: "ptr", regions: ["buf"], access: "read", align: 8, nullable: false, span_bytes: { op: "const", value: 32 } }],
+        [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+        { profile: "zerolang-simd-v1", clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags", "xmm0"] },
+      ),
+    });
+  }
+  {
+    // vmovdqa64 zmm0, [rdi]; xor eax, eax; ret (requires 64B align, pointer declares align: 32)
+    const bytes = [0x62, 0xf1, 0xfd, 0x48, 0x6f, 0x07, 0x31, 0xc0, 0xc3];
+    push({
+      family: "span-bounds",
+      verifierKind: "contract",
+      profileId: "zerolang-avx512-v1",
+      bytes,
+      contract: buildSchemaContract(
+        bytes,
+        [{ name: "p", reg: "rdi", kind: "ptr", regions: ["buf"], access: "read", align: 32, nullable: false, span_bytes: { op: "const", value: 64 } }],
+        [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+        { profile: "zerolang-avx512-v1", clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags", "xmm0"] },
+      ),
+    });
+  }
+  {
+    // sub rsp, 16; movdqa [rsp], xmm0; add rsp, 16; xor eax, eax; ret
+    // Under SysV AMD64 entry residue `rsp ≡ 8 (mod 16)`, `rsp - 16` is still 8 mod 16 (misaligned for 16B movdqa).
+    const bytes = [0x48, 0x83, 0xec, 0x10, 0x66, 0x0f, 0x7f, 0x04, 0x24, 0x48, 0x83, 0xc4, 0x10, 0x31, 0xc0, 0xc3];
+    push({
+      family: "span-bounds",
+      verifierKind: "contract",
+      profileId: "zerolang-simd-v1",
+      bytes,
+      contract: buildSchemaContract(
+        bytes,
+        [],
+        [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+        { profile: "zerolang-simd-v1", stackBytes: 16, stackAlign: 16, clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags", "xmm0"] },
+      ),
+    });
+  }
+  {
+    // test rsi, rsi; jz +5; tzcnt eax, esi; ret; xor eax, eax; ret
+    // 64-bit `test rsi, rsi` proves nonZeroWidth=64, NOT 32: rsi=0x1_0000_0000 yields esi=0 -> tzcnt eax, esi == 32 > 31.
+    const bytes = [0x48, 0x85, 0xf6, 0x74, 0x05, 0xf3, 0x0f, 0xbc, 0xc6, 0xc3, 0x31, 0xc0, 0xc3];
+    push({
+      family: "branch-refinement",
+      verifierKind: "contract",
+      profileId: "zerolang-avx2-v1",
+      bytes,
+      contract: buildSchemaContract(
+        bytes,
+        [{ name: "x", reg: "rsi", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 31 }],
+        { profile: "zerolang-avx2-v1" },
       ),
     });
   }

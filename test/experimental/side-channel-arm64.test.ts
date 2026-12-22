@@ -1,0 +1,683 @@
+/**
+ * Tests for AArch64 (`linux-aarch64`) side-channel proofs under `--experimental=prove`:
+ *   - End-to-end `ct_memeq-arm64` proof (`PROVED`, `SIDE_CHANNEL_PROVED`, `FUNCTIONAL_PROVED`)
+ *   - Constant-time refusals (`cbnz`, `b.ne`, secret load addr, `udiv`, `clz`, secret `lsl` count, `fadd`)
+ *   - AArch64 self-clearing `operandModifier` guard (`eor x1, x1, x1, lsl #1` is NOT a clear)
+ *   - Partial-preserving writes (`movk`), `ccmp` condition flag reads
+ *   - AAPCS64 `v8..v15` upper-half `bits[64..127]` erasure enforcement vs preserved low 64 bits (`d8`)
+ *   - Stack frame depth mapping via shared `frameAccessRange`
+ *   - Tier-2 SMT memory erasure VC (`pending`, `PROVED`, `REFUTED`)
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parseJson } from "../../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
+import {
+  evaluateCasesJson,
+  latencyTableArm64Sha256,
+  parseAndValidateSpec,
+  resolveSolver,
+  transferTablesArm64Sha256,
+  verifySideChannelArm64,
+} from "../../src/experimental/prove/index.ts";
+import { decodeArm64Leaf } from "../../src/verify/decode-arm64.ts";
+import { verifyLeafWithStates } from "../../src/verify/index.ts";
+import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
+import type { LeafProfile } from "../../src/verify/isa-profile.ts";
+import { ROOT, cli } from "../harness.ts";
+
+const FIXTURES = join(ROOT, "test", "experimental", "fixtures", "prove");
+const HAS_SOLVER = resolveSolver("auto").ok;
+
+const ALL_ARM64_GPRS = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9",
+  "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18",
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
+];
+
+function runZero(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const { file, prefix } = cli();
+  const res = spawnSync(file, [...prefix, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return {
+    status: res.status ?? -1,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  };
+}
+
+function wordsToBytes(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = (words[i] as number) >>> 0;
+    out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  }
+  return out;
+}
+
+function sha256OfBytes(bytes: readonly number[]): string {
+  return "sha256:" + createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+}
+
+const ALL_ARM64_VECS: string[] = [];
+for (let i = 0; i < 32; i++) ALL_ARM64_VECS.push("v" + String(i));
+
+function makeArm64ContractText(opts: {
+  bytes: readonly number[];
+  params: unknown[];
+  returns?: unknown[];
+  clobbers?: string[];
+  preserves?: string[];
+  stackBytes?: number;
+  sideEffect?: "pure" | "mem_write";
+  disjointPairs?: [string, string][];
+  profileId?: string;
+}): string {
+  const isNeon = opts.profileId === "zerolang-neon-arm64-v1";
+  const clobbers = opts.clobbers ?? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "flags"];
+  const clobSet = new Set(clobbers);
+  const pres = [...(opts.preserves ?? [])];
+  for (const r of ALL_ARM64_GPRS) {
+    if (!clobSet.has(r) && !pres.includes(r)) pres.push(r);
+  }
+  if (isNeon) {
+    for (const v of ALL_ARM64_VECS) {
+      if (!clobSet.has(v) && !pres.includes(v)) pres.push(v);
+    }
+  }
+  return JSON.stringify({
+    schema: isNeon ? "zerolang-contract-v2" : "zerolang-contract-v1",
+    id: "test/arm64_sc",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: opts.profileId ?? "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: sha256OfBytes(opts.bytes),
+    code_bytes: opts.bytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: opts.params,
+      returns: opts.returns ?? [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      clobbers,
+      preserves: pres,
+      stack_bytes: opts.stackBytes ?? 0,
+      stack_align: 16,
+    },
+    memory: {
+      side_effect_class: opts.sideEffect ?? "pure",
+      disjoint_pairs: opts.disjointPairs ?? [],
+      writes_only_declared_params: true,
+    },
+    termination: { kind: "straight_line" },
+  });
+}
+
+function parseContractText(text: string): RoutineContract {
+  const jp = parseJson(text);
+  assert.equal(jp.ok, true, jp.ok ? "" : jp.message);
+  if (!jp.ok) throw new Error("json invalid");
+  const cv = validateContract(jp.value);
+  assert.equal(cv.ok, true, cv.ok ? "" : JSON.stringify(cv.errors));
+  if (!cv.ok) throw new Error("contract invalid");
+  return cv.value;
+}
+
+function checkArm64Direct(
+  words: readonly number[],
+  specObj: unknown,
+  contractOpts: Omit<Parameters<typeof makeArm64ContractText>[0], "bytes">,
+  profile: LeafProfile = LEAF_ARM64_PROFILE,
+) {
+  const bytes = wordsToBytes(words);
+  const contractText = makeArm64ContractText({ ...contractOpts, bytes });
+  const contract = parseContractText(contractText);
+  const parsed = parseAndValidateSpec(JSON.stringify(specObj), contractText);
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
+  if (!parsed.ok) throw new Error("spec invalid");
+  const vr = verifyLeafWithStates(bytes, profile, null, contract);
+  assert.equal(vr.ok, true, vr.ok ? "" : `${vr.result.code}: ${vr.result.message}`);
+  if (!vr.ok) throw new Error("verifyLeaf failed");
+  return verifySideChannelArm64(vr.insns, vr.states, parsed.spec, contract, null, profile, "aarch64-dit-v1");
+}
+
+// ============================================================================
+// 1. End-to-end ct_memeq-arm64 CLI proofs
+// ============================================================================
+
+test("ct_memeq-arm64 evaluates concrete cases and passes --mode side-channel", () => {
+  const contractText = readFileSync(join(FIXTURES, "ct_memeq-arm64.contract.json"), "utf8");
+  const specText = readFileSync(join(FIXTURES, "ct_memeq.spec.json"), "utf8");
+  const casesText = readFileSync(join(FIXTURES, "ct_memeq.cases.json"), "utf8");
+  parseContractText(contractText);
+  const sv = parseAndValidateSpec(specText, contractText);
+  assert.equal(sv.ok, true, sv.ok ? "" : sv.message);
+  if (sv.ok) {
+    const rep = evaluateCasesJson(sv.spec, casesText);
+    assert.equal(rep.ok, true, JSON.stringify(rep));
+    assert.equal(rep.passed, 5);
+  }
+
+  const r = runZero([
+    "--experimental=prove", "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--hints", join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    "--mode", "side-channel",
+  ]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const obj = JSON.parse(r.stdout);
+  assert.equal(obj.ok, true);
+  assert.equal(obj.verdict, "SIDE_CHANNEL_PROVED");
+  assert.equal(obj.side_channel.model, "aarch64-dit-v1");
+  assert.equal(obj.side_channel.assumed_cpu_feature, "aarch64_dit");
+  assert.equal(obj.side_channel.cpu_timing_mode_attested, false);
+  assert.equal(obj.side_channel.constant_time, true);
+  assert.equal(obj.side_channel.secret_erasure, "proved");
+  assert.match(latencyTableArm64Sha256("aarch64-dit-v1"), /^sha256:[0-9a-f]{64}$/);
+  assert.match(transferTablesArm64Sha256(), /^sha256:[0-9a-f]{64}$/);
+});
+
+test("CLI: ct_memeq-arm64 discharges full functional + side-channel proof in one zero prove run", { skip: !HAS_SOLVER }, () => {
+  const r = runZero([
+    "--experimental=prove", "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--hints", join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    "--solver", "auto",
+  ]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const obj = JSON.parse(r.stdout);
+  assert.equal(obj.ok, true);
+  assert.equal(obj.verdict, "PROVED");
+  assert.equal(obj.side_channel.checked, true);
+  assert.equal(obj.side_channel.constant_time, true);
+  assert.equal(obj.side_channel.secret_erasure, "proved");
+
+  const rf = runZero([
+    "--experimental=prove", "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--hints", join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    "--mode", "functional",
+    "--solver", "auto",
+  ]);
+  assert.equal(rf.status, 0, rf.stdout + rf.stderr);
+  const fobj = JSON.parse(rf.stdout);
+  assert.equal(fobj.verdict, "FUNCTIONAL_PROVED");
+  assert.equal(fobj.side_channel.checked, false);
+  assert.equal(fobj.side_channel.skipped_by_mode, true);
+});
+
+test("CLI: --target linux-aarch64 rejects x86-64 --ct-model and missing --contract", () => {
+  const rModel = runZero([
+    "--experimental=prove", "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--ct-model", "x86_64-doitm-v1",
+  ]);
+  assert.equal(rModel.status, 2);
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-arm64-nocontract-"));
+  try {
+    const standaloneSpec = join(dir, "standalone.spec.json");
+    writeFileSync(standaloneSpec, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "b", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "equal", sort: "u64" }],
+      secrets: { params: [{ name: "a", scope: "pointee" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }));
+    const rNoContract = runZero([
+      "--experimental=prove", "prove",
+      "--target", "linux-aarch64",
+      "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+      "--spec", standaloneSpec,
+      "--mode", "side-channel",
+    ]);
+    assert.equal(rNoContract.status, 1);
+    assert.equal(JSON.parse(rNoContract.stdout).code, "prove-contract-required");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 2. Constant-time refusals (branches, addresses, udiv/clz/fadd, shift count)
+// ============================================================================
+
+test("AArch64 constant-time: cbnz, b.ne, secret addr, udiv, clz, secret lsl count, and fadd refused", () => {
+  const ptrIntParams = [
+    { reg: "x0", name: "p", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 256 }, align: 1, nullable: false },
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "s", scope: "value" }],
+      returns: [{ name: "r", classification: "secret" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+
+  // 1. Secret cbnz: movz x0, #0; cbnz x1, +8; movz x1, #0; ret
+  const rCbnz = checkArm64Direct([0xd2800000, 0xb5000041, 0xd2800001, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rCbnz.ok, false);
+  if (!rCbnz.ok) assert.equal(rCbnz.code, "ct-secret-branch");
+
+  // 2. Secret cmp x1, #0; movz x0, #0; b.ne +8; movz x1, #0; cmp xzr, xzr; ret
+  const rBne = checkArm64Direct([0xf100003f, 0xd2800000, 0x54000041, 0xd2800001, 0xeb1f03ff, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rBne.ok, false);
+  if (!rBne.ok) assert.equal(rBne.code, "ct-secret-branch");
+
+  // 3. Secret memory index: and x1, x1, #0xff; ldrb w0, [x0, x1]; movz x1, #0; ret
+  const rAddr = checkArm64Direct([0x92401c21, 0x38616800, 0xd2800001, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rAddr.ok, false);
+  if (!rAddr.ok) assert.equal(rAddr.code, "ct-secret-mem-addr");
+
+  // 4. Secret udiv: movz x2, #3; udiv x0, x1, x2; movz x1, #0; ret
+  const rUdiv = checkArm64Direct([0xd2800062, 0x9ac20820, 0xd2800001, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rUdiv.ok, false);
+  if (!rUdiv.ok) assert.equal(rUdiv.code, "ct-secret-var-latency");
+
+  // 5. Secret clz: clz x0, x1; movz x1, #0; ret
+  const rClz = checkArm64Direct([0xdac01020, 0xd2800001, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rClz.ok, false);
+  if (!rClz.ok) assert.equal(rClz.code, "ct-secret-var-latency");
+
+  // 6. Secret variable shift count: movz x2, #1; lsl x0, x2, x1; movz x1, #0; movz x0, #0; ret
+  const rLsl = checkArm64Direct([0xd2800022, 0x9ac12040, 0xd2800001, 0xd2800000, 0xd65f03c0], spec, { params: ptrIntParams });
+  assert.equal(rLsl.ok, false);
+  if (!rLsl.ok) assert.equal(rLsl.code, "ct-secret-var-latency");
+
+  // 7. Secret fadd (under NEON profile): fmov d0, x1; fadd d0, d0, d0; fmov d0, xzr; movz x1, #0; ret
+  const sOnlyParam = [{ reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }];
+  const neonSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "secret" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const rFadd = checkArm64Direct(
+    [0x9e670020, 0x1e602800, 0x9e6703e0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    neonSpec,
+    { params: sOnlyParam, clobbers: ["x0", "x1", "v0", "flags"], profileId: "zerolang-neon-arm64-v1" },
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rFadd.ok, false);
+  if (!rFadd.ok) assert.equal(rFadd.code, "ct-secret-var-latency");
+});
+
+// ============================================================================
+// 3. AArch64 soundness: operandModifier self-clear, movk partial preserve,
+//    ccmp flag read, AAPCS64 v8 upper-half erasure, stack depth mapping
+// ============================================================================
+
+test("AArch64 erasure: operandModifier eor, movk partial preserve, ccmp flags, AAPCS64 v8 upper-half, and stack depth", () => {
+  const sOnlyParam = [{ reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }];
+  const pubSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+
+  // 1. `eor x1, x1, x1, lsl #1` (0xca010421) has operandModifier=true -> NOT self-clearing!
+  const rMod = checkArm64Direct([0xca010421, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam });
+  assert.equal(rMod.ok, false);
+  if (!rMod.ok) {
+    assert.equal(rMod.code, "ct-secret-reg-not-erased");
+    assert.equal(rMod.detail, "x1:bits[0..63]");
+  }
+
+  // 2. Unshifted `eor x1, x1, x1` (0xca010021) IS self-clearing -> passes!
+  const rClear = checkArm64Direct([0xca010021, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam });
+  assert.equal(rClear.ok, true, rClear.ok ? "" : rClear.message);
+
+  // 3. `movk x1, #0` (0xf2800001) only overwrites low 16 bits -> retains secret taint!
+  const rMovk = checkArm64Direct([0xf2800001, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam });
+  assert.equal(rMovk.ok, false);
+  if (!rMovk.ok) {
+    assert.equal(rMovk.code, "ct-secret-reg-not-erased");
+    assert.equal(rMovk.detail, "x1:bits[0..63]");
+  }
+
+  // 4. `ccmp xzr, xzr, #0, eq` reads secret Z flag -> keeps NZCV secret!
+  const rCcmp = checkArm64Direct([0xf100003f, 0xd2800001, 0xfa5f03e0, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam });
+  assert.equal(rCcmp.ok, false);
+  if (!rCcmp.ok) assert.equal(rCcmp.code, "ct-secret-flag-not-erased");
+
+  // 5. NEON 2-lane tracking and AAPCS64 v8 upper-half erasure:
+  // (a) Caller-saved v0: dup v0.2d, x1 taints both lanes; fmov d0, xzr zeroes both lanes!
+  const v0ClobOpts = {
+    params: sOnlyParam,
+    clobbers: ["x0", "x1", "v0", "flags"],
+    profileId: "zerolang-neon-arm64-v1",
+  };
+  const rV0Dirty = checkArm64Direct([0x4e080c20, 0xd2800001, 0xd2800000, 0xd65f03c0], pubSpec, v0ClobOpts, NEON_ARM64_PROFILE);
+  assert.equal(rV0Dirty.ok, false);
+  if (!rV0Dirty.ok) {
+    assert.equal(rV0Dirty.code, "ct-secret-reg-not-erased");
+    assert.equal(rV0Dirty.detail, "v0:bits[0..63]");
+  }
+  const rV0Clr = checkArm64Direct([0x4e080c20, 0x9e6703e0, 0xd2800001, 0xd2800000, 0xd65f03c0], pubSpec, v0ClobOpts, NEON_ARM64_PROFILE);
+  assert.equal(rV0Clr.ok, true, rV0Clr.ok ? "" : rV0Clr.message);
+
+  // (b) Preserved v8 under AAPCS64: even when v8 is in abi.preserves (low 64 bits caller-owned),
+  // upper 64 bits (`v8:bits[64..127]`) are caller-saved and MUST be refused if secret!
+  const v0Bytes = wordsToBytes([0x4e080c20, 0xd2800001, 0xd2800000, 0xd65f03c0]);
+  const v0Contract = parseContractText(makeArm64ContractText({ ...v0ClobOpts, bytes: v0Bytes }));
+  const v0Vr = verifyLeafWithStates(v0Bytes, NEON_ARM64_PROFILE, null, v0Contract);
+  assert.equal(v0Vr.ok, true);
+  const v8Bytes = wordsToBytes([0x4e080c28, 0xd2800001, 0xd2800000, 0xd65f03c0]);
+  const v8Dec = decodeArm64Leaf(v8Bytes);
+  assert.equal(v8Dec.ok, true);
+  if (v0Vr.ok && v8Dec.ok) {
+    const v8PresText = makeArm64ContractText({
+      params: sOnlyParam,
+      clobbers: ["x0", "x1", "flags"],
+      preserves: ["v8"],
+      profileId: "zerolang-neon-arm64-v1",
+      bytes: v8Bytes,
+    });
+    const v8PresContract = parseContractText(v8PresText);
+    const parsedV8Spec = parseAndValidateSpec(JSON.stringify(pubSpec), v8PresText);
+    assert.equal(parsedV8Spec.ok, true);
+    if (parsedV8Spec.ok) {
+      const rV8Hi = verifySideChannelArm64(v8Dec.insns, v0Vr.states, parsedV8Spec.spec, v8PresContract, null, NEON_ARM64_PROFILE, "aarch64-dit-v1");
+      assert.equal(rV8Hi.ok, false);
+      if (!rV8Hi.ok) {
+        assert.equal(rV8Hi.code, "ct-secret-reg-not-erased");
+        assert.equal(rV8Hi.detail, "v8:bits[64..127]");
+      }
+    }
+  }
+
+  // 6. Stack frame erasure via shared frameAccessRange (stack_bytes imported from contract.abi.stack_bytes)
+  const rStkBad = checkArm64Direct([0xd10043ff, 0xf90003e1, 0xd2800001, 0x910043ff, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam, stackBytes: 16 });
+  assert.equal(rStkBad.ok, false);
+  if (!rStkBad.ok) assert.equal(rStkBad.code, "ct-secret-stack-not-erased");
+
+  const rStkOk = checkArm64Direct([0xd10043ff, 0xf90003e1, 0xf90003ff, 0xd2800001, 0x910043ff, 0xd2800000, 0xd65f03c0], pubSpec, { params: sOnlyParam, stackBytes: 16 });
+  assert.equal(rStkOk.ok, true, rStkOk.ok ? "" : rStkOk.message);
+});
+
+// ============================================================================
+// 4. Tier-2 SMT memory erasure VC on AArch64
+// ============================================================================
+
+test("AArch64 Tier-2 SMT memory erasure VC: --solver none pending, full 8B wipe PROVED, 4B wipe REFUTED", { skip: !HAS_SOLVER }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-arm64-tier2-"));
+  try {
+    const goodWords = [0xf900001f, 0xd2800000, 0xd65f03c0]; // str xzr, [x0]; movz x0, #0; ret
+    const badWords = [0xb900001f, 0xd2800000, 0xd65f03c0];  // str wzr, [x0]; movz x0, #0; ret
+    const goodBytes = wordsToBytes(goodWords);
+    const badBytes = wordsToBytes(badWords);
+
+    const bufParam = [
+      { reg: "x0", name: "buf", kind: "ptr", access: "readwrite", regions: ["scratch"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+    ];
+    const okRet = [{ reg: "x0", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: 0 }];
+    const goodContract = makeArm64ContractText({ bytes: goodBytes, params: bufParam, returns: okRet, sideEffect: "mem_write" });
+    const badContract = makeArm64ContractText({ bytes: badBytes, params: bufParam, returns: okRet, sideEffect: "mem_write" });
+
+    const spec = {
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 8 }] },
+      },
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "ok" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    };
+
+    const toHex = (bs: number[]) => bs.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const goodHex = join(dir, "good.hex");
+    const badHex = join(dir, "bad.hex");
+    const goodC = join(dir, "good.contract.json");
+    const badC = join(dir, "bad.contract.json");
+    const sPath = join(dir, "s.json");
+    writeFileSync(goodHex, toHex(goodBytes) + "\n");
+    writeFileSync(badHex, toHex(badBytes) + "\n");
+    writeFileSync(goodC, goodContract);
+    writeFileSync(badC, badContract);
+    writeFileSync(sPath, JSON.stringify(spec, null, 2));
+
+    const rEmit = runZero(["--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", goodHex, "--contract", goodC, "--spec", sPath, "--solver", "none"]);
+    assert.equal(rEmit.status, 0, rEmit.stdout + rEmit.stderr);
+    const emitObj = JSON.parse(rEmit.stdout);
+    assert.equal(emitObj.verdict, "EMITTED");
+    assert.equal(emitObj.side_channel.secret_erasure, "pending");
+
+    const rGood = runZero(["--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", goodHex, "--contract", goodC, "--spec", sPath, "--solver", "auto"]);
+    assert.equal(rGood.status, 0, rGood.stdout + rGood.stderr);
+    const goodObj = JSON.parse(rGood.stdout);
+    assert.equal(goodObj.verdict, "PROVED");
+    assert.equal(goodObj.side_channel.secret_erasure, "proved");
+
+    const rBad = runZero(["--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", badHex, "--contract", badC, "--spec", sPath, "--solver", "auto"]);
+    assert.equal(rBad.status, 1, rBad.stdout + rBad.stderr);
+    const badObj = JSON.parse(rBad.stdout);
+    assert.equal(badObj.verdict, "REFUTED");
+    assert.equal(badObj.side_channel.secret_erasure, "failed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AArch64 NEON lane insert from zero register does not clear untouched vector lanes", () => {
+  const sParam = [{ reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params: sParam, clobbers: ["x0", "x1", "flags"], isaProfile: "zerolang-neon-arm64-v1" };
+
+  // Negative 1: dup v0.2d, x1; mov v0.s[0], wzr (INS general); movz x1, #0; movz x0, #0; ret -> ct-secret-reg-not-erased
+  const rInsZero = checkArm64Direct(
+    [0x4e080c20, 0x4e041fe0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rInsZero.ok, false);
+  if (!rInsZero.ok) assert.equal(rInsZero.code, "ct-secret-reg-not-erased");
+
+  // Negative 2: dup v0.2d, x1; fmov v0.d[1], xzr (upper-lane insert); movz x1, #0; movz x0, #0; ret -> ct-secret-reg-not-erased
+  const rFmovHi = checkArm64Direct(
+    [0x4e080c20, 0x9eaf03e0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rFmovHi.ok, false);
+  if (!rFmovHi.ok) assert.equal(rFmovHi.code, "ct-secret-reg-not-erased");
+
+  // Positive 1: full-width movi v0.2d, #0 clears all 128 bits -> passes
+  const rMovi = checkArm64Direct(
+    [0x4e080c20, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rMovi.ok, true, rMovi.ok ? "" : rMovi.message);
+
+  // Positive 2: full-width scalar fmov d0, xzr (architecturally zeroes bits[64..127]) -> passes
+  const rFmovFull = checkArm64Direct(
+    [0x4e080c20, 0x9e6703e0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rFmovFull.ok, true, rFmovFull.ok ? "" : rFmovFull.message);
+});
+
+test("AArch64 ldp without writeback propagates taint when a destination overlaps the base register", () => {
+  const ptrParam = [
+    { reg: "x0", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 8, nullable: false },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "p", scope: "pointee" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params: ptrParam, clobbers: ["x0", "x1", "flags"] };
+
+  // Negative 1: ldp x0, x1, [x0] (0xa9400400); cbnz x0, +8 (0xb5000040); movz x1, #0; movz x0, #0; ret -> ct-secret-branch
+  const rBranch = checkArm64Direct(
+    [0xa9400400, 0xb5000040, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rBranch.ok, false);
+  if (!rBranch.ok) assert.equal(rBranch.code, "ct-secret-branch");
+
+  // Negative 2: ldp x1, x0, [x0] (0xa9400001); and x0, x0, #0xff (0x92401c00); movz x1, #0; ret -> ct-secret-return-leak on x0 (rt2)
+  const rLeak = checkArm64Direct(
+    [0xa9400001, 0x92401c00, 0xd2800001, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rLeak.ok, false);
+  if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+
+  // Positive: ldp x0, x1, [x0]; movz x1, #0; movz x0, #0; ret -> passes
+  const rOk = checkArm64Direct(
+    [0xa9400400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
+
+test("AArch64 saturating NEON ops taint sticky FPSR.QC on secret operands and allow public operands", () => {
+  const params = [
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    { reg: "x2", name: "pub", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params, clobbers: ["x0", "x1", "x2", "flags"], isaProfile: "zerolang-neon-arm64-v1" };
+
+  // Negative 1: secret in v0 via dup v0.2d, x1; sqadd v0.16b, v0.16b, v1.16b (0x4e210c00);
+  // even after wiping v0 (movi v0.2d, #0) and x1, sticky FPSR.QC remains tainted -> ct-secret-flag-not-erased
+  const rSqadd = checkArm64Direct(
+    [0x6f00e401, 0x4e080c20, 0x4e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rSqadd.ok, false);
+  if (!rSqadd.ok) {
+    assert.equal(rSqadd.code, "ct-secret-flag-not-erased");
+    assert.equal(rSqadd.detail, "fpsr.qc");
+  }
+
+  // Negative 2: uqadd v0.16b, v0.16b, v1.16b (0x6e210c00) on secret -> ct-secret-flag-not-erased (fpsr.qc)
+  const rUqadd = checkArm64Direct(
+    [0x6f00e401, 0x4e080c20, 0x6e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rUqadd.ok, false);
+  if (!rUqadd.ok) {
+    assert.equal(rUqadd.code, "ct-secret-flag-not-erased");
+    assert.equal(rUqadd.detail, "fpsr.qc");
+  }
+
+  // Positive: sqadd on public operands (dup v0.2d, x2 = 0x4e080c40), secret x1 erased -> passes
+  const rPub = checkArm64Direct(
+    [0x6f00e401, 0x4e080c40, 0x4e210c00, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rPub.ok, true, rPub.ok ? "" : rPub.message);
+});
+
+test("AArch64 return-register exemption covers only declared return width and rejects secret upper bits", () => {
+  const sParam = [
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "secret" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const retI32 = [{ reg: "x0", name: "r", kind: "int", width: 32, signed: true, min: -128, max: 127 }];
+
+  // Negative 1: 64-bit mov x0, x1 leaves secret bits in x0[32..63] above declared 32-bit return -> ct-secret-reg-not-erased
+  const rWide = checkArm64Direct(
+    [0xaa0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: sParam, returns: retI32, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rWide.ok, false);
+  if (!rWide.ok) {
+    assert.equal(rWide.code, "ct-secret-reg-not-erased");
+    assert.equal(rWide.detail, "x0:bits[32..63]");
+  }
+
+  // Positive 1: 32-bit mov w0, w1 architecturally zeroes x0[32..63] -> passes
+  const rNarrow32 = checkArm64Direct(
+    [0x2a0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: sParam, returns: retI32, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rNarrow32.ok, true, rNarrow32.ok ? "" : rNarrow32.message);
+
+  // Negative 2: 32-bit mov w0, w1 leaves secret bits in x0[8..31] above declared 8-bit return -> ct-secret-reg-not-erased
+  const u8Param = [{ reg: "x1", name: "s", kind: "int", width: 8, signed: false, min: 0, max: 255 }];
+  const retU8 = [{ reg: "x0", name: "r", kind: "int", width: 8, signed: false, min: 0, max: 255 }];
+  const rWide8 = checkArm64Direct(
+    [0x2a0103e0, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rWide8.ok, false);
+  if (!rWide8.ok) {
+    assert.equal(rWide8.code, "ct-secret-reg-not-erased");
+    assert.equal(rWide8.detail, "x0:bits[8..31]");
+  }
+
+  // Positive 2: and w0, w1, #0xff zeroes bits[8..63] for 8-bit return -> passes
+  const rNarrow8 = checkArm64Direct(
+    [0x12001c20, 0xd2800001, 0xd65f03c0],
+    spec,
+    { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
+  );
+  assert.equal(rNarrow8.ok, true, rNarrow8.ok ? "" : rNarrow8.message);
+});

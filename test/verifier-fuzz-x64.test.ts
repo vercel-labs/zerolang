@@ -92,5 +92,5 @@ test("step4 historic-fix replay gate: reverting each of 19 historic fixes (#558/
     `replay gate missed ${String(report.missedIds.length)} historic fix(es): ${report.missedIds.join(", ")}`,
   );
   assert.equal(report.caughtFixes, report.totalFixes);
-  assert.equal(report.totalFixes, 19);
+  assert.equal(report.totalFixes, 22);
 });

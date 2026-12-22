@@ -128,6 +128,62 @@ export function elfImage(options: ImageOptions): Uint8Array {
   return out;
 }
 
+export type MultiPageSegment = {
+  /** Segment permissions: `4` (R), `5` (RX), `6` (RW), or `0` (PROT_NONE guard page). */
+  flags: number;
+  vaddr: number;
+  fileOffset: number;
+  /** File-backed bytes (`0` for zero-filled RW or `PROT_NONE` guard pages). */
+  bytes?: readonly number[];
+  memorySize: number;
+};
+
+/**
+ * Emits a static ET_EXEC ELF64 image with arbitrary page-aligned `PT_LOAD` segments,
+ * including `PROT_NONE` (`flags = 0`) guard pages separating disjoint regions.
+ */
+export function elfMultiPageImage(entry: number, segments: readonly MultiPageSegment[]): Uint8Array {
+  const phnum = segments.length + 1; // +1 for ELF header R segment at IMAGE_BASE
+  let maxEnd = HEADER_BYTES;
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i]!;
+    const flen = s.bytes !== undefined ? s.bytes.length : 0;
+    if (s.fileOffset + flen > maxEnd) maxEnd = s.fileOffset + flen;
+  }
+  const out = new Uint8Array(maxEnd);
+  out[0] = 0x7f;
+  out[1] = 0x45;
+  out[2] = 0x4c;
+  out[3] = 0x46;
+  out[4] = 2; /* ELFCLASS64 */
+  out[5] = 1; /* ELFDATA2LSB */
+  out[6] = 1; /* EV_CURRENT */
+  write16(out, 16, 2); /* ET_EXEC */
+  write16(out, 18, 62); /* EM_X86_64 */
+  write32(out, 20, 1);
+  write64(out, 24, entry);
+  write64(out, 32, 64); /* e_phoff */
+  write64(out, 40, 0);
+  write32(out, 48, 0);
+  write16(out, 52, 64);
+  write16(out, 54, 56);
+  write16(out, 56, phnum);
+  write16(out, 58, 64);
+  write16(out, 60, 0);
+  write16(out, 62, 0);
+
+  programHeader(out, 0, 1, 4, 0, IMAGE_BASE, HEADER_BYTES, HEADER_BYTES);
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i]!;
+    const flen = s.bytes !== undefined ? s.bytes.length : 0;
+    programHeader(out, i + 1, 1, s.flags, s.fileOffset, s.vaddr, flen, s.memorySize);
+    if (s.bytes !== undefined) {
+      for (let k = 0; k < s.bytes.length; k++) out[s.fileOffset + k] = s.bytes[k]!;
+    }
+  }
+  return out;
+}
+
 /** A copy of `image` with `length` bytes replaced at `at`. */
 export function patched(image: Uint8Array, at: number, bytes: readonly number[]): Uint8Array {
   const out: Uint8Array = image.slice();

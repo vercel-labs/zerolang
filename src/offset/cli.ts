@@ -21,7 +21,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm32Target, isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -240,12 +240,15 @@ export function offsetCommand(args: OffsetArgs): number {
   if (targetFlag !== null && projectTarget !== null) {
     const matchesProject =
       targetFlag === projectTarget ||
-      (targetFlag === "wasm32" && isWasmTarget(projectTarget));
+      (targetFlag === "wasm32" && isWasm32Target(projectTarget));
     if (!matchesProject) {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
   const effectiveTarget = targetFlag ?? projectTarget;
+  if (effectiveTarget !== null && isWasm64Target(effectiveTarget)) {
+    return refuse("target-not-implemented", `wasm64 offset proposal is not yet implemented for target ${effectiveTarget}`, null);
+  }
   if (effectiveTarget === "wasm32" || (effectiveTarget !== null && isWasmTarget(effectiveTarget))) {
     const wasmProp = proposeWasmOffsets(
       window.bytes,
