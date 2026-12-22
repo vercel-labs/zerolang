@@ -43,6 +43,7 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `code` | Cause | Fix |
 | --- | --- | --- |
 | `illegal-memory-access` | Access not proven inside `buf[0..len-1]` or stack frame | Guard `len == 0` (`test rsi, rsi` + `jz` or `cbz x1`), prove index `< len` on entry and back edge |
+| `unaligned-memory-access` | A 2 to 64-byte access whose alignment is not proved for the stack, the constant segment, or a pointer region | Narrow the access, align the base (`and` the pointer), or reach the data at an offset the frame residue or region base proves |
 | `non-monotone-back-edge` | Loop termination unproven | One induction reg updated once per iteration dominating back edge, constant step, no wrap, guarded exit (`cmp` + `jb`/`b.lo` or `dec` + `jnz`) |
 | `word-order` | AArch64 words written MSB-first without declaration | Add `; word-order: le32` on line 1, or write memory-order bytes |
 | `branch-target-mismatch` | Branch bytes disagree with `; label:` or offset comment | Recompute displacement or run `zero offset propose` |

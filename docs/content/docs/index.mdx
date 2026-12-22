@@ -146,12 +146,12 @@ Every row below matches the `v0.14.4` release.
 
 | Subsystem | State | Current scope |
 | --- | --- | --- |
-| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, whole static ELF64 images (including x86-64 CET and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Infers and verifies `zerolang-contract-v1` signatures. |
+| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, whole static ELF64 images (including x86-64 CET and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Applies the project's ISA profile and the `allowed_syscalls` syscall policy to an ELF image. Infers and verifies `zerolang-contract-v1` signatures. |
 | `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, verifies (reference types, memory sub-regions, WASI memory effects, indirect calls, `memory.grow`), executes, fuzzes, and profiles WebAssembly Core and SIMD modules on the built-in interpreter. |
 | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` | Runs (Linux `x86_64` via `guest-exec`, Windows `x64` via WSL2 `guest-exec`, AArch64 on all hosts via built-in emulator) | Runs verified leaves and static ELF64 images with limits, hardware debug slots, `--predict` trace diffs, crash triage, and deterministic fuzzing (`--elf`, `--project`, `--wasm`). |
 | `profile` | Runs (all platforms) | Maps `perf script` samples to native hex lines, labels, and author comments, or profiles `.wasm` modules directly with `--wasm`. |
-| `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-cet`, `elf64-pie-arm64`), HMAC receipts, public cases, and `--scripts` test suites. |
-| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `pack`, `skills` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements, serves LSP diagnostics and hover across x86-64, AArch64, and wasm32, packs raw `.hex` sources, and prints shipped skills. |
+| `new`, `create`, `project-abi`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-cet`, `elf64-pie-arm64`), rewrites a raw-range project's `abi`, and keeps HMAC receipts, public cases, and `--scripts` test suites. |
+| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `pack`, `skills`, `host-features` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements, serves LSP diagnostics and hover across x86-64, AArch64, and wasm32, packs raw `.hex` sources, prints shipped skills, and reports the host's CPU features and the ISA profiles it can verify and run. |
 | Routine catalog (`catalog validate`, `verify`, `place`) | 94 bundles (`@0.0.0`) | 83 x86-64 and 11 AArch64 bundles across 10 domains using `code.hex` as source. 90 verify statically without exception and 4 are pinned in `catalog/exceptions.json`. |
 | Experimental (`--experimental=hex-index`, `--experimental=prove`) | Opt-in experimental | `hex-index` provides `index`, `search`, `slice`, and `--scope` checks across x86-64, AArch64, and wasm32. [`prove`](/docs/prove) provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT `prove` for `linux-x86_64`, `linux-aarch64`, and `wasm32` routines. |
 | Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
@@ -178,8 +178,9 @@ Measured baseline across the 94 shipped catalog bundles:
   Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
   refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
   (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux
-  `aarch64`). Experimental [`prove`](/docs/prove) does not model x86-64 SIMD functional proofs and
-  restricts side-channel checks to `linux-x86_64`. The automated benchmark runner harness is not in
+  `aarch64`). Experimental [`prove`](/docs/prove) refuses AVX-512, BMI, VEX shuffle, and
+  floating-point forms under functional proving, and its constant-time checks assume the selected
+  CPU timing model. The automated benchmark runner harness is not in
   this tree.
 </Callout>
 
@@ -189,7 +190,7 @@ Measured baseline across the 94 shipped catalog bundles:
 - [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
 - [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
 - [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG/loop/memory proofs, and call contracts.
-- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and x86-64 side-channel checks behind `--experimental=prove`.
+- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs on `linux-x86_64`, `linux-aarch64`, and `wasm32` behind `--experimental=prove`.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
 - [Catalog](/docs/catalog): routine bundle layout, versioning rules, contracts, and shipped domains.
 - [WebAssembly](/docs/wasm): wasm32 targets, validation, verification, tracing, fuzzing, and profiling.

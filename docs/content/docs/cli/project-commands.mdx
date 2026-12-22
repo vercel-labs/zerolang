@@ -35,7 +35,7 @@ template chosen for you: the first project needs no flag beyond its directory.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-cet`, or `elf64-pie-arm64`). Defaults to `elf64-pie` |
+| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-cet`, or `elf64-pie-arm64`). Defaults to `elf64-pie` |
 | `--target <id>` | no | Target architecture (`linux-x86_64` or `linux-aarch64`) |
 | `--leaf <hex>` | no | Starter bytes to use instead of the template's |
 | `--intent-file <path>` | no | Copied into `intent.md` instead of the template's |
@@ -116,11 +116,12 @@ $ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
 With `--template`, the project starts from a hand-authored static PIE ELF64 image with a pinned
 startup envelope: the template copies its container and envelope bytes to `app`, places `leaf_main`
 at a fixed offset, and writes its starter leaf, intent, tests, and default `tests/fuzz.json`. This
-build ships three native templates:
+build ships four native templates:
 
 | Template | Target | Range | What it is |
 | --- | --- | --- | --- |
 | `elf64-pie` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Static PIE ELF64 image with the 147-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
+| `elf64-pie-simd` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | Static PIE ELF64 image under `zerolang-simd-v1`, with the same 147-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100` with a 3,840-byte slot, and RW scratch at `0x2000`. |
 | `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
 | `elf64-pie-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Linux AArch64 static PIE ELF64 image with the 160-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
 
@@ -158,6 +159,32 @@ with `elf-dynamic-base` (the leaf range still executes via `zero test` and `zero
 
 An unknown template name, `--range` passed beside `--template`, or a missing `--leaf` for a project
 with no template is a usage error: exit 2 with a `usage` code on `stderr`.
+
+## `zero project-abi`
+
+Rewrites the `abi` field of a raw-range project, so a project created under one x86-64 profile can be
+verified under another without recreating it. It writes `project.json`, keeps `catalog_ranges` and
+`memory_subregions`, and prints `code: "project-abi-updated"` with the project path, its `target`,
+the `previous_abi`, and the new `abi`:
+
+```sh
+$ zero project-abi --project demo --abi zerolang-func-v2
+```
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project whose `abi` changes. A path is also accepted as the first positional argument |
+| `--abi <profile>` | yes | The ISA profile to record, such as `zerolang-func-v2` or `zerolang-simd-v1` |
+
+It refuses three cases and changes nothing in any of them:
+
+- A range whose capacity exceeds the new profile's limit, as `capacity-overflow`. `zerolang-leaf-v1`
+  caps a range at 128 bytes, while `zerolang-func-v2` and `zerolang-simd-v1` cap it at 4,096.
+- A verify-only profile such as `zerolang-avx512-v1`, as `profile-verify-only`.
+- A project whose `app` is an ELF image, as `project-abi-elf-unsupported`. Use
+  `zero new --template <name>` to start an ELF project under another profile.
+
+An `abi` this build has no profile for is refused as `usage`.
 
 ## `zero observe`
 

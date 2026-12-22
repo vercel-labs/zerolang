@@ -66,7 +66,13 @@ There is no parallel source tree, no per-module hex directory, and no build step
   constant resolves to a name in `allowed_syscalls`. An `rt_sigaction` call also needs its
   `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or an act argument proved null, because a
   code address would enter a site with the interrupted registers instead of the proved
-  constant. Any unproved,
+  constant. The handler value must come from one full-width store at the start of the field in the
+  call's basic block, the frame base must not change in that block, and a read-modify-write, a
+  partial or overlapping store, or a rewrite through an indexed frame address, the stack pointer,
+  or an unknown base register is refused. An authored `rt_sigreturn` is refused as `elf-syscall`,
+  because it restores a register context the verifier cannot model. A direct branch or call from
+  outside a trusted span must land on that span's first byte, because any later entry runs its
+  audited path with registers the audit did not describe. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or
   undeclared site fails closed with `elf-syscall`. Allowed authored sites report
   `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`. Independently of

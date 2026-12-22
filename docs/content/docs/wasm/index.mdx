@@ -132,6 +132,10 @@ Every profile requires an explicit `max` on every memory and caps a module at
 offsets when a body is edited, and a module without the flag may use minimal LEB128 sizes. `--no-simd`
 refuses `v128` instructions even under a profile that allows them.
 
+The decoder bounds a module before it allocates any of it: a module slice, locals per function, and
+locals, instructions, and nesting per module all have fixed limits, and a module past one is refused
+as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
+
 ## What a build of zero does with a wasm32 target
 
 - `validate-wasm` takes a `.wasm` file, the whole module as hex (`--hex`), or a framed hex source
