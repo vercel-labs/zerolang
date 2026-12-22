@@ -22,9 +22,11 @@ import {
   offsetAt,
   offsetPreviewAt,
   referencesAt,
+  type Document,
   type Position,
 } from "../src/lsp/handlers.ts";
-import { encodeFrame, readFrame } from "../src/lsp/protocol.ts";
+import { encodeFrame, readFrame, type JsonObject } from "../src/lsp/protocol.ts";
+import { handleMessage, type ServerState } from "../src/lsp/server.ts";
 import { cli, packageJson, ROOT, runCli } from "./harness.ts";
 
 /** A leaf that verifies: a countdown loop that counts newlines. */
@@ -1033,5 +1035,226 @@ test("zero lsp --target linux-aarch64 and initializationOptions.target work over
     assert.equal(await server2.closed, 0);
   } finally {
     server2.stop();
+  }
+});
+
+test("handleMessage reuses the document byte map across lookups until edit or close", () => {
+  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
+  const sent: Message[] = [];
+  const write = (payload: string) => {
+    sent.push(JSON.parse(payload) as Message);
+  };
+  const send = (message: JsonObject) => {
+    handleMessage(state, message, "0.0.0", write);
+  };
+
+  send({
+    jsonrpc: "2.0",
+    method: "textDocument/didOpen",
+    params: { textDocument: { uri: URI, languageId: "zerolang", version: 1, text: COUNTED } },
+  });
+  const firstMap = state.documents.get(URI)?.map;
+  assert.ok(firstMap !== undefined && firstMap !== null);
+
+  send({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "textDocument/definition",
+    params: { textDocument: { uri: URI }, position: { line: 9, character: 27 } },
+  });
+  send({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "textDocument/references",
+    params: {
+      textDocument: { uri: URI },
+      position: { line: 4, character: 30 },
+      context: { includeDeclaration: false },
+    },
+  });
+  send({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "textDocument/hover",
+    params: { textDocument: { uri: URI }, position: { line: 2, character: 9 } },
+  });
+  assert.equal(state.documents.get(URI)?.map, firstMap);
+
+  // Edit with the same version number must replace the cached byte map.
+  const renamed = COUNTED.replace("; check:", "; loop:").replace("; jb check", "; jb loop");
+  send({
+    jsonrpc: "2.0",
+    method: "textDocument/didChange",
+    params: {
+      textDocument: { uri: URI, version: 1 },
+      contentChanges: [{ text: renamed }],
+    },
+  });
+  const secondMap = state.documents.get(URI)?.map;
+  assert.ok(secondMap !== undefined && secondMap !== null);
+  assert.notEqual(secondMap, firstMap);
+
+  sent.length = 0;
+  send({
+    jsonrpc: "2.0",
+    id: 4,
+    method: "textDocument/definition",
+    params: { textDocument: { uri: URI }, position: { line: 9, character: 33 } },
+  });
+  assert.deepEqual((sent[0]?.["result"] as Message)["range"], {
+    start: { line: 4, character: 29 },
+    end: { line: 4, character: 33 },
+  });
+
+  // Invalid hex caches null and clears lookups instead of returning stale locations.
+  send({
+    jsonrpc: "2.0",
+    method: "textDocument/didChange",
+    params: {
+      textDocument: { uri: URI, version: 1 },
+      contentChanges: [{ text: "0000: zz\n" }],
+    },
+  });
+  assert.equal(state.documents.get(URI)?.map, null);
+
+  sent.length = 0;
+  send({
+    jsonrpc: "2.0",
+    id: 5,
+    method: "textDocument/definition",
+    params: { textDocument: { uri: URI }, position: { line: 0, character: 6 } },
+  });
+  assert.equal(sent[0]?.["result"], null);
+
+  send({
+    jsonrpc: "2.0",
+    method: "textDocument/didClose",
+    params: { textDocument: { uri: URI } },
+  });
+  assert.equal(state.documents.get(URI), undefined);
+});
+
+test("reused version edits and invalid hex invalidate cached byte maps over stdio", async () => {
+  const server = startServer();
+  try {
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: URI, languageId: "zerolang", version: 1, text: COUNTED } },
+    });
+    const opened = await server.receive();
+    assert.deepEqual((opened["params"] as Message)["diagnostics"], []);
+
+    // Edit with the same version number (1) and rename `check` to `scan`.
+    const edited = COUNTED.replace("; check:", "; scan:").replace("; jb check", "; jb scan");
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didChange",
+      params: {
+        textDocument: { uri: URI, version: 1 },
+        contentChanges: [{ text: edited }],
+      },
+    });
+    const changed = await server.receive();
+    assert.deepEqual((changed["params"] as Message)["diagnostics"], []);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "textDocument/definition",
+      params: { textDocument: { uri: URI }, position: { line: 9, character: 33 } },
+    });
+    const def = await server.receive();
+    assert.deepEqual((def["result"] as Message)["range"], {
+      start: { line: 4, character: 29 },
+      end: { line: 4, character: 33 },
+    });
+
+    // Replace with invalid hex while reusing version 1.
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didChange",
+      params: {
+        textDocument: { uri: URI, version: 1 },
+        contentChanges: [{ text: "0000: zz\n" }],
+      },
+    });
+    const broken = await server.receive();
+    const diags = (broken["params"] as Message)["diagnostics"] as Message[];
+    assert.equal(diags.length, 1);
+    assert.equal(diags[0]?.["code"], "bad-hex");
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "textDocument/definition",
+      params: { textDocument: { uri: URI }, position: { line: 4, character: 30 } },
+    });
+    assert.equal((await server.receive())["result"], null);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "textDocument/references",
+      params: {
+        textDocument: { uri: URI },
+        position: { line: 4, character: 30 },
+        context: { includeDeclaration: true },
+      },
+    });
+    assert.deepEqual((await server.receive())["result"], []);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "textDocument/hover",
+      params: { textDocument: { uri: URI }, position: { line: 0, character: 6 } },
+    });
+    assert.equal((await server.receive())["result"], null);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "workspace/executeCommand",
+      params: {
+        command: "zero.offsetPreview",
+        arguments: [{ uri: URI, at: 0, old_length: 1, delta: 1 }],
+      },
+    });
+    const preview = await server.receive();
+    assert.equal((preview["result"] as Message)["ok"], false);
+    assert.equal((preview["result"] as Message)["code"], "parse");
+    await server.receive(); // window/showMessage
+
+    // Restore valid hex while still reusing version 1.
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didChange",
+      params: {
+        textDocument: { uri: URI, version: 1 },
+        contentChanges: [{ text: COUNTED }],
+      },
+    });
+    const restored = await server.receive();
+    assert.deepEqual((restored["params"] as Message)["diagnostics"], []);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "textDocument/definition",
+      params: { textDocument: { uri: URI }, position: { line: 9, character: 27 } },
+    });
+    const restoredDef = await server.receive();
+    assert.deepEqual((restoredDef["result"] as Message)["range"], {
+      start: { line: 4, character: 29 },
+      end: { line: 4, character: 34 },
+    });
+
+    server.send({ jsonrpc: "2.0", id: 7, method: "shutdown", params: null });
+    await server.receive();
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
   }
 });
