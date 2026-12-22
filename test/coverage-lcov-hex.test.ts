@@ -258,6 +258,64 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     assert.equal(symDirRes.status, 1);
     assert.equal((JSON.parse(symDirRes.stdout) as { code: string }).code, "cov-write-failed");
 
+    // 7b. Symlinked ANCESTOR directory for --listing-dir AND for -o (both lcov and json) must be refused
+    const symAncListing = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      join(symlinkDir, "nested", "listings"),
+      "-o",
+      join(work, "sym-anc.info"),
+    ]);
+    assert.equal(symAncListing.status, 1);
+    assert.equal((JSON.parse(symAncListing.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(existsSync(join(realTargetDir, "nested")), false);
+
+    const symAncOut = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      join(work, "ok-listings-anc"),
+      "-o",
+      join(symlinkDir, "nested", "tested.info"),
+    ]);
+    assert.equal(symAncOut.status, 1);
+    assert.equal((JSON.parse(symAncOut.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(existsSync(join(realTargetDir, "nested")), false);
+
+    // 7c. Leaf symlink at -o for BOTH lcov and json export must be refused without touching outside file
+    const outVictim = join(work, "out-victim.txt");
+    writeFileSync(outVictim, "KEEP-OUT-VICTIM\n", "utf8");
+    const outLink = join(work, "export-link.json");
+    symlinkSync(outVictim, outLink);
+    const symJsonOut = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "json",
+      "-o",
+      outLink,
+    ]);
+    assert.equal(symJsonOut.status, 1);
+    assert.equal((JSON.parse(symJsonOut.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outVictim, "utf8"), "KEEP-OUT-VICTIM\n");
+
     // 8. Multi-range project with range IDs `foo` and `foo.hex` produces two distinct SF files and never merges counts
     const multiDir = join(work, "arm64-injective");
     const mCreate = runCli([

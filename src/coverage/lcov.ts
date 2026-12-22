@@ -10,20 +10,10 @@
  * and guarantees a `DA:` record for every `BRDA:` line.
  */
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  type Stats,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
+import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -37,9 +27,7 @@ import {
   type MappedRoutine,
 } from "./types.ts";
 
-const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const EXCLUSIVE_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
+export { writeFileSafeNoFollow };
 
 export type LcovEmitOptions = {
   listingDir: string;
@@ -82,90 +70,6 @@ export function sanitizeListingFilename(rangeId: string): string {
 
 function normalizePosixPath(p: string): string {
   return p.split("\\").join("/");
-}
-
-function lstatOrNull(path: string): Stats | null {
-  try {
-    return lstatSync(path);
-  } catch {
-    return null;
-  }
-}
-
-/** Ensures `dir` is a real non-symlink directory (creating it if absent). */
-function ensureSafeListingDir(dir: string): string {
-  const resolvedDir = resolve(dir);
-  const existing = lstatOrNull(resolvedDir);
-  if (existing !== null) {
-    if (existing.isSymbolicLink() || !existing.isDirectory()) {
-      throw new Error("listing directory must be a real directory, not a symlink or file: " + dir);
-    }
-  } else {
-    mkdirSync(resolvedDir, { recursive: true });
-    const created = lstatSync(resolvedDir);
-    if (created.isSymbolicLink() || !created.isDirectory()) {
-      throw new Error("listing directory must be a real directory: " + dir);
-    }
-  }
-  return resolvedDir;
-}
-
-/**
- * Writes `content` to `destPath` strictly inside `resolvedDir`, refusing any pre-existing
- * symlink (including broken symlinks) or non-regular file at `destPath` and creating the
- * staged file with `O_EXCL | O_NOFOLLOW`.
- */
-export function writeFileSafeNoFollow(destPath: string, content: string, resolvedDir: string | null): void {
-  const resolvedDest = resolve(destPath);
-  if (resolvedDir !== null) {
-    const prefix = resolvedDir.endsWith(sep) ? resolvedDir : resolvedDir + sep;
-    if (!resolvedDest.startsWith(prefix)) {
-      throw new Error("refusing to write outside listing directory: " + destPath);
-    }
-  }
-  const before = lstatOrNull(resolvedDest);
-  if (before !== null && (before.isSymbolicLink() || !before.isFile())) {
-    throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-  }
-
-  const nonce = createHash("sha256")
-    .update(resolvedDest + ":" + String(process.pid) + ":" + String(Date.now()) + ":" + String(content.length))
-    .digest("hex")
-    .slice(0, 12);
-  const tmpPath = resolvedDest + ".tmp-" + nonce;
-  const buf = Buffer.from(content, "utf8");
-  let fd = -1;
-  try {
-    fd = openSync(tmpPath, EXCLUSIVE_WRITE_FLAGS, 0o600);
-    let written = 0;
-    while (written < buf.length) {
-      const n = writeSync(fd, buf, written, buf.length - written);
-      if (n <= 0) break;
-      written += n;
-    }
-    closeSync(fd);
-    fd = -1;
-    // Re-check destination via lstatSync before rename so even a broken symlink is refused.
-    const after = lstatOrNull(resolvedDest);
-    if (after !== null && (after.isSymbolicLink() || !after.isFile())) {
-      throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-    }
-    renameSync(tmpPath, resolvedDest);
-  } catch (err) {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore close failure
-      }
-    }
-    try {
-      if (lstatOrNull(tmpPath) !== null) unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
 }
 
 /**
@@ -219,7 +123,7 @@ export function emitLcovTested(
 
   let resolvedListingDir: string | null = null;
   if (writeListings && selected.length > 0) {
-    resolvedListingDir = ensureSafeListingDir(options.listingDir);
+    resolvedListingDir = ensureSafeDirNoSymlink(options.listingDir, null);
   }
 
   const out: string[] = [];
