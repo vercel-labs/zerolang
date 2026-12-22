@@ -172,7 +172,7 @@ type TrapClass =
   | "non-trap-error";
 
 /** Classifies a trapped engine outcome so CLI/decode/compile errors never mask a runtime trap. */
-function classifyTrap(detail: string): TrapClass {
+export function classifyTrap(detail: string): TrapClass {
   const d = detail.toLowerCase();
   if (
     d.includes("decode:") ||
@@ -198,6 +198,7 @@ function classifyTrap(detail: string): TrapClass {
     d.includes("out-of-bounds-table-access") ||
     d.includes("table access out of bounds") ||
     d.includes("out of bounds table") ||
+    d.includes("table index is out of bounds") ||
     d.includes("element segment")
   ) {
     return "oob-table";
@@ -211,6 +212,7 @@ function classifyTrap(detail: string): TrapClass {
   if (
     d.includes("integer-overflow") ||
     d.includes("integer overflow") ||
+    d.includes("divide result unrepresentable") ||
     d.includes("invalid-conversion") ||
     d.includes("invalid conversion") ||
     d.includes("unable to convert float") ||
