@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { emitLcovTested, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
-import { normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
+import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
 import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -379,6 +379,8 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     }
     assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
     assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), true);
+    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp"]), false);
   });
 });
 
