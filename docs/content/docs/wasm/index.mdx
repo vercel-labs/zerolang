@@ -114,6 +114,75 @@ The full report lists each step with its function index, program counter, module
 mnemonic, bytes, call depth, stack depth, fuel, and source line. [Commands](/docs/wasm/commands)
 covers every flag and every field.
 
+### Prove the sum
+
+A trace covers one pair of arguments. To check the sum for every pair, state the property in
+`add.spec.json` and discharge it with the experimental [`zero prove`](/docs/prove), which needs `z3`
+or `bitwuzla` on `PATH`:
+
+```json title="add.spec.json"
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "a", "kind": "int", "sort": "u32" },
+    { "name": "b", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "sum", "sort": "u32" }],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "sum" },
+      "b": {
+        "op": "add",
+        "a": { "op": "param", "name": "a" },
+        "b": { "op": "param", "name": "b" }
+      }
+    }
+  ]
+}
+```
+
+`params` binds to the function's parameters in order, `returns` to its single result, and `add` on
+`u32` wraps modulo 4294967296, which is what `i32.add` does. Check the spec, then prove the packed
+module:
+
+```sh
+zero --experimental=prove spec-check --spec add.spec.json --target wasm32
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json
+```
+
+`spec-check` reports two parameters, one return, no precondition, and two postconditions. `prove`
+emits two verification conditions, `vc_non_vacuity` and `vc_entry_0_ret`, and discharges both with
+`z3`: the first returns `sat`, so the postcondition is satisfiable, and the second returns `unsat`,
+so no pair of inputs breaks it. The receipt has `"schema": "zerolang-proof-receipt-v2"`,
+`"ok": true`, `"verdict": "PROVED"`, `"code": "ok"`, and `"solver": "z3"`, and the command exits 0.
+
+To see the same spec reject a module, copy `add.hex` to `or.hex` and change `i32.add` (`6a`) to
+`i32.or` (`72`) on the last line:
+
+```text non-leaf title="or.hex, last line"
+0028: 00 20 00 20 01 72 0b  ; 0 locals, local.get 0, local.get 1, i32.or, end
+```
+
+The edited module is still valid WebAssembly and still inside the leaf profile, so `pack`,
+`validate-wasm`, and `verify-wasm-leaf` accept it, and only the proof notices the difference:
+
+```sh
+zero pack --file or.hex --out or.wasm
+zero validate-wasm --wasm or.wasm --target wasm32-core
+zero verify-wasm-leaf --wasm or.wasm --target wasm32-core
+zero trace --wasm or.wasm --invoke add --arg i32:2 --arg i32:40
+zero trace --wasm or.wasm --invoke add --arg i32:1 --arg i32:1
+zero --experimental=prove prove --target wasm32 --wasm or.wasm --func add --spec add.spec.json
+```
+
+`trace` returns 42 for 2 and 40, whose bits do not overlap, and 1 for 1 and 1, where the sum is 2.
+When a property fails for one input pair, `prove` reports `"verdict": "REFUTED"` and
+`"code": "prove-refuted"`, with `vc_entry_0_ret` `sat` because the solver found a pair the
+postcondition rules out, and exits 1.
+
 ## Targets and profiles
 
 A module is checked against a target and a profile. `--target` picks the target, and its default
