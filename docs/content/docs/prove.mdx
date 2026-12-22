@@ -58,7 +58,10 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--arch <arch>` | derived from `--target` | Architecture directory name for `--dir` discovery (`x86_64`, `aarch64`, `wasm32`, `wasm64`) |
 | `--routine <name>` | none | Routine name for `--dir` discovery under `specs/<name>.spec.json` and `proof/<arch>/<name>.proof.json` |
 | `--profile <id>` | `zerolang-func-v2` (x86-64), contract profile or `zerolang-leaf-arm64-v1` (aarch64) | Static verifier profile (disallowed with `--smt-only`) |
-| `--smt-only` | off | Skip `verifyLeafWithStates` on `linux-x86_64` and prove memory bounds in SMT |
+| `--smt-only` | off | Skip `verifyLeafWithStates` on `linux-x86_64` or `linux-aarch64` and prove memory bounds (plus return integrity and 16-byte `sp` alignment on AArch64) in SMT |
+| `--fragment-exit <off>` | none | Repeatable relative exit offset for proving a routine fragment on `linux-x86_64` or `linux-aarch64` (disallowed with `--contract`) |
+| `--callee <spec>` | none | Repeatable `<rel-off>:<hex>:<spec>[:<hints>][\|<nested>]` verified call-target summary on `linux-x86_64` (proves the callee and checks summary entailment, private stack bounds, and return-slot separation for all pointer parameters) |
+| `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` using the same syntax as `--callee` |
 | `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
 | `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, and `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64` |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
@@ -277,22 +280,28 @@ zero --experimental=prove spec-eval \
 
 ## Proving outside static leaf profiles with `--smt-only`
 
-By default on `linux-x86_64`, `zero prove` runs `verifyLeafWithStates` under `--profile` (default
-`zerolang-func-v2`) before lowering to SMT. Passing `--smt-only` skips that abstract-interpretation
-pass so routines whose loops or addressing patterns fall outside a leaf profile can still be proved.
+By default on `linux-x86_64` and `linux-aarch64`, `zero prove` runs `verifyLeafWithStates` under
+`--profile` before lowering to SMT. Passing `--smt-only` skips that abstract-interpretation pass so
+routines whose loops or addressing patterns fall outside a leaf profile can still be proved.
 
-`--smt-only` is restricted to `--target linux-x86_64` and cannot be combined with `--contract` or
-`--profile`. Before emitting VCs, it still enforces:
+`--smt-only` is supported on `--target linux-x86_64` and `--target linux-aarch64` and cannot be
+combined with `--contract` or `--profile`. Before emitting VCs, it still enforces:
 
 - Routine length between `1` and `65536` bytes.
-- Full decoding with `decodeLeaf` and common profile refusals.
-- Refusal of `lock`-prefixed instructions and forbidden system or control instructions: `syscall`,
-  `cld`, `std`, `ud2`, `hlt`, `cli`, `sti`, `int`, `int3`, `sysenter`, and `sysexit`.
+- Full decoding (`decodeLeaf` on x86-64, `decodeArm64Leaf` on AArch64) and common profile refusals.
+- On `linux-x86_64`, refusal of `lock`-prefixed instructions and forbidden system or control
+  instructions (`syscall`, `cld`, `std`, `ud2`, `hlt`, `cli`, `sti`, `int`, `int3`, `sysenter`,
+  `sysexit`). On `linux-aarch64`, refusal of `x18`, `svc`, and non-`x30` returns, plus SMT checks
+  for return integrity (`x30`/`sp`) and 16-byte `sp` alignment.
 
 Because the static verifier did not check memory bounds first, `--smt-only` records every memory
 load, store, `push`, and `pop` during symbolic execution and emits SMT memory-bounds VCs
 (`vc_entry_mem_bounds_*` and `vc_loop_<hex>_mem_bounds_*`) proving each access stays within
-declared parameter spans or the private stack window. Receipts record `"profile": "smt-only"`.
+declared parameter spans or the private stack window. On `linux-x86_64`, `--callee` and
+`--callee-tail` recursively prove callees, check summary entailment and `minus_reg` bindings, check
+callee private stack bounds against the caller's permitted stack, enforce return-slot separation
+for all pointer parameters (including read-only pointers), and retain callee and entailment query
+records in `solved_queries` and `solved_query_set_sha256`. Receipts record `"profile": "smt-only"`.
 
 ## Solver selection, `--solver portfolio`, and `--crosscheck-solver`
 
@@ -478,8 +487,9 @@ malformed:
   - The taint fixpoint enforces a 16 MiB aggregate taint-buffer cap and a 64-pass RPO convergence
     cap (`ct-analysis-budget`).
 - **Unmodeled instructions fail closed:**
-  - `linux-x86_64`: `syscall`, 1-operand widening `mul`/`imul`, `div`/`idiv`, `lock`-prefixed
-    atomics, floating-point instructions, and unmodeled vector instructions.
+  - `linux-x86_64`: `syscall`, 1-operand widening `mul`/`imul`, signed `idiv` (unsigned 64-bit
+    `div r64` is modeled with trap-freedom checks), `lock`-prefixed atomics, floating-point
+    instructions, and unmodeled vector instructions.
   - `linux-aarch64`: floating-point instructions, `svc`, `bl`, `adr`, atomics, forbidden `x18`,
     and non-`x30` `ret`.
   - `wasm32` and `wasm64`: floating-point instructions, calls or memory ops outside the modeled Core
@@ -488,8 +498,11 @@ malformed:
 - **Terminating loops with explicit hints only:** every loop cutpoint must have an inductive
   invariant and a strictly decreasing ranking measure in `--hints`. Non-terminating event loops are
   outside `zero prove`.
-- **`--smt-only` is x86-64 only:** passing `--smt-only` with `linux-aarch64`, `wasm32`, or `wasm64`,
-  or together with `--contract` or `--profile`, exits `2`.
+- **`--smt-only` is native only:** passing `--smt-only` or `--fragment-exit` with `wasm32` or
+  `wasm64`, or combining `--smt-only` with `--contract` or `--profile`, exits `2`.
+- **Stability regression gate:** `pnpm run test:prove:stability` (`scripts/prove-stability-gate.ts`)
+  runs pinned Z3 5.4.1 and Bitwuzla 0.11.1 under deterministic `--rlimit` step limits and fails on
+  any verdict flip or step-count growth above 10% against the 5-cold-run baseline.
 - **Independent checkers are outside the `zero prove` CLI:** `cvc5`/`carcara` and Lean 4
   `bv_decide` checks are exposed through `src/experimental/prove/independent-check.ts` and
   `scripts/independent-proof-spike.ts`, not as `zero prove` CLI flags.

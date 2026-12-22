@@ -1,6 +1,6 @@
 ---
 title: Routine catalog
-description: 95 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 10 domains
+description: 102 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 10 domains
 summary: Audited x86-64 and AArch64 routines stored as immutable byte bundles using code.hex as source, sealed by RoutineContract and BundleManifest digests.
 related:
   - /docs/catalog/contracts
@@ -101,9 +101,9 @@ same string.
 
 ## Shipped domains and verification baseline
 
-The repository ships 95 bundles across 10 domains, totaling 16,272 bytes of machine code and 383
-public test cases (83 `linux-x86_64` bundles and 12 `linux-aarch64` bundles). Every bundle passes
-`zero catalog validate`, 91 of 95 verify statically under `zero catalog verify` without exception,
+The repository ships 102 bundles across 10 domains, totaling 16,792 bytes of machine code and 383
+public test cases (83 `linux-x86_64` bundles and 19 `linux-aarch64` bundles). Every bundle passes
+`zero catalog validate`, 98 of 102 verify statically under `zero catalog verify` without exception,
 and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`core/fmt_u64_hex`,
 `geom/bvh_build_sah`, `img/denoise_atrous`, and `rast/clip_tri_frustum`).
 
@@ -118,8 +118,8 @@ and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`cor
 | `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
 | `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
 | [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
-| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>11</Num> | <Num>132</Num> | <Num>13</Num> | `audited_syscall_primitive` |
-| **Total** | 83 x86-64, 12 AArch64 | <Num>95</Num> | <Num>16,272</Num> | <Num>383</Num> | 65 self-verified, 30 audited |
+| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>18</Num> | <Num>652</Num> | <Num>13</Num> | `audited_syscall_primitive` |
+| **Total** | 83 x86-64, 19 AArch64 | <Num>102</Num> | <Num>16,792</Num> | <Num>383</Num> | 65 self-verified, 37 audited |
 
 ## Validating a bundle
 

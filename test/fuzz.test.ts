@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { caseInput, createRng, mutate, nextUint, shrinkInput, type Rng } from "../src/fuzz/inputs.ts";
 import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage, OPEN_ARGV1_OR_UD2 } from "./elf-fixture.ts";
+import { arm64Elf, CODE_OFFSET as ARM64_CODE_OFFSET } from "./emu/arm64-fixture.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 /**
@@ -556,4 +557,115 @@ test("fuzz refuses an ELF exceeding --max-code with elf-too-large and exit 1", (
   const body = JSON.parse(cli.stderr.trimEnd()) as { ok: boolean; error: string };
   assert.equal(body.ok, false);
   assert.equal(body.error, "elf-too-large");
+});
+
+test("fuzz --elf works on linux-aarch64 images with crash discovery, shrinking, triage, and source mapping", () => {
+  // Hand-authored A64 program: reads up to 64 bytes from stdin into [sp..sp+64), checks byte 0 == 0x42 ('B'),
+  // and if so dereferences null at offset +0x2c (`ldr x2, [x2]` with x2 = 0).
+  const ARM64_CRASH_ON_B =
+    "ff0301d1" + // 00: sub sp, sp, #64
+    "000080d2" + // 04: movz x0, #0
+    "e1030091" + // 08: add x1, sp, #0
+    "020880d2" + // 0c: movz x2, #64
+    "e80780d2" + // 10: movz x8, #63 (read)
+    "010000d4" + // 14: svc #0
+    "c00000b4" + // 18: cbz x0, +24 (to 0x30)
+    "e1034039" + // 1c: ldrb w1, [sp]
+    "3f080171" + // 20: cmp w1, #0x42
+    "61000054" + // 24: b.ne +12 (to 0x30)
+    "020080d2" + // 28: movz x2, #0
+    "420040f9" + // 2c: ldr x2, [x2] ; null-near-deref
+    "000080d2" + // 30: movz x0, #0
+    "c80b80d2" + // 34: movz x8, #94 (exit_group)
+    "010000d4";  // 38: svc #0
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-elf-"));
+  const image = arm64Elf({ codeHex: ARM64_CRASH_ON_B });
+  const elf = join(dir, "arm64-crash.elf");
+  const src = join(dir, "arm64-crash.hex");
+  writeFileSync(elf, image);
+  const faultImageOffset = ARM64_CODE_OFFSET + 0x2c;
+  const sourceText = hexSource(image, [{ offset: faultImageOffset, text: "ldr x2, [x2]" }]);
+  writeFileSync(src, sourceText);
+
+  const seedFile = join(dir, "seed.bin");
+  writeFileSync(seedFile, Buffer.from([0x42, 0x61, 0x62, 0x63, 0x64]));
+
+  // Positive crash test with seed containing 0x42: finds fault, shrinks to 1 byte `42`, maps source line.
+  const res = runCli([
+    "fuzz",
+    "--elf", elf,
+    "--source", src,
+    "--allow-syscalls", "read,exit_group",
+    "--stdin-seed", seedFile,
+    "--iterations", "10",
+    "--seed", "1",
+    "--json",
+  ]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as Report;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "crash");
+  assert.equal(report.crashes, 1);
+  const fault = report.faults[0] as Fault;
+  assert.equal(fault.signalName, "SIGSEGV");
+  assert.equal(fault.faultClass, "null-near-deref");
+  assert.equal(fault.offset, faultImageOffset);
+  assert.equal(fault.input, "42");
+  assert.equal(fault.inputLength, 1);
+  assert.equal(fault.source?.line, lineOf(sourceText, faultImageOffset));
+  assert.equal(fault.source?.authorComment, "ldr x2, [x2]");
+
+  // Clean run when no input triggers 0x42.
+  const clean = runCli([
+    "fuzz",
+    "--elf", elf,
+    "--allow-syscalls", "read,exit_group",
+    "--iterations", "5",
+    "--seed", "99",
+    "--max-input", "0",
+    "--json",
+  ]);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  const cleanReport = JSON.parse(clean.stdout) as Report;
+  assert.equal(cleanReport.ok, true);
+  assert.equal(cleanReport.code, "fuzzed");
+  assert.equal(cleanReport.crashes, 0);
+});
+
+test("fuzz --project runs linux-aarch64 projects with derived syscalls and clean exit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-proj-"));
+  const projDir = join(dir, "proj");
+  const created = runCli([
+    "create",
+    projDir,
+    "--target", "linux-aarch64",
+    "--template", "elf64-pie-arm64",
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const res = runCli([
+    "fuzz",
+    "--project", projDir,
+    "--iterations", "12",
+    "--seed", "7",
+    "--max-input", "64",
+    "--json",
+  ]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as {
+    ok: boolean;
+    code: string;
+    target: string;
+    mode: string;
+    derived_syscalls: string[];
+    fuzz: { ok: boolean; cases: number; crashes: number };
+  };
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "fuzzed");
+  assert.equal(report.target, "linux-aarch64");
+  assert.equal(report.mode, "elf");
+  assert.deepEqual(report.derived_syscalls, ["read", "write", "exit_group", "rt_sigreturn"]);
+  assert.equal(report.fuzz.ok, true);
+  assert.equal(report.fuzz.cases, 12);
+  assert.equal(report.fuzz.crashes, 0);
 });
