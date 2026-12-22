@@ -3606,12 +3606,48 @@ export function emitArm64ProofVcs(
   }
 
   const fragmentExitSet = new Set<number>();
-  for (let i = 0; i < fragmentExits.length; i++) {
-    const eo = fragmentExits[i] as number;
-    if (eo !== bytes.length && !insnMap.has(eo)) {
-      return { ok: false, code: "hints-invalid", message: `fragment exit offset 0x${eo.toString(16)} is not an instruction boundary` };
+  if (fragmentExits.length > 0) {
+    if (spec.contractId !== null) {
+      return {
+        ok: false,
+        code: "prove-invalid-exit-offset",
+        message: "contract-backed routines may not use fragment_exits and must return via ret",
+      };
     }
-    fragmentExitSet.add(eo);
+    const reachableExternalTargets = new Set<number>();
+    for (let i = 0; i < decoded.insns.length; i++) {
+      const di = decoded.insns[i] as (typeof decoded.insns)[number];
+      if (di.branchTarget !== null && (di.branchTarget < 0 || di.branchTarget >= bytes.length)) {
+        reachableExternalTargets.add(di.branchTarget);
+      }
+      if (
+        di.offset + di.length === bytes.length &&
+        di.opName !== "ret" &&
+        di.opName !== "retaa" &&
+        di.opName !== "retab" &&
+        di.opName !== "b"
+      ) {
+        reachableExternalTargets.add(bytes.length);
+      }
+    }
+    for (let i = 0; i < fragmentExits.length; i++) {
+      const eo = fragmentExits[i] as number;
+      if (eo >= 0 && eo < bytes.length) {
+        return {
+          ok: false,
+          code: "prove-invalid-exit-offset",
+          message: `fragment exit offset 0x${eo.toString(16)} is inside routine slice [0, 0x${bytes.length.toString(16)})`,
+        };
+      }
+      if (!reachableExternalTargets.has(eo)) {
+        return {
+          ok: false,
+          code: "prove-invalid-exit-offset",
+          message: `fragment exit offset ${String(eo)} is not a reachable external target of this slice`,
+        };
+      }
+      fragmentExitSet.add(eo);
+    }
   }
 
   const bindings = buildBindings(spec, hints);

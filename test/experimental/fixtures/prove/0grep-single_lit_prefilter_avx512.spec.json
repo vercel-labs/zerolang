@@ -1,5 +1,6 @@
 {
   "schema": "zerolang-spec-v1",
+  "stack_bytes": 8,
   "params": [
     {
       "name": "p",
