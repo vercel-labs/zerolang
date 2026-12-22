@@ -7,8 +7,9 @@
  * the registry does not hold, and checks the experimental commands before the evaluator
  * and the project tool.
  */
-import { runCli } from "./cli/commands.ts";
+import { runCli, VERSION } from "./cli/commands.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
+import { serveMcp } from "./mcp/server.ts";
 import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
@@ -34,6 +35,15 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(run.stderr);
       return run.status;
     }
+  }
+  if (command === "mcp") {
+    if (argv.length !== 3) {
+      process.stderr.write(
+        JSON.stringify({ ok: false, code: "usage", message: "zero mcp takes no arguments" }) + "\n",
+      );
+      return EXPERIMENTAL_USAGE_STATUS;
+    }
+    return serveMcp(VERSION);
   }
   if (EVALUATOR_COMMANDS.indexOf(command) >= 0) {
     return runEvaluator(argv);
