@@ -37,7 +37,7 @@ import { proposeOffsets } from "../offset/propose.ts";
 import { leafFlow, flowLines, type FlowReport } from "../verify/flow.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { commentIndex, parseHexInput, type ParseError } from "../verify/parse-hex.ts";
-import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import { parseHexWithMap, type ByteSourceMap, type ParseMapResult, type SourceLine } from "../verify/source-map.ts";
 
 export type Position = { line: number; character: number };
 export type Range = { start: Position; end: Position };
@@ -59,10 +59,28 @@ export type Hover = {
 
 /** One open document, as `didOpen` and `didChange` last wrote it. */
 export type Document = {
-  uri: string;
-  text: string;
-  version: number;
+  readonly uri: string;
+  readonly text: string;
+  readonly version: number;
+  readonly parsed: ParseMapResult;
 };
+
+/** Keep the parse (including a refusal) with the exact text that produced it. */
+export function readDocument(uri: string, text: string, version: number): Document {
+  return { uri, text, version, parsed: parseHexWithMap(text, uri) };
+}
+
+// Stdio requests share the parse made for diagnostics. Standalone callers can pass text.
+type Source = string | Document;
+
+function frame(source: Source, uri: string): ParseMapResult {
+  return typeof source === "string" ? parseHexWithMap(source, uri) : source.parsed;
+}
+
+function sourceMap(source: Source, uri: string): ByteSourceMap | null {
+  const framed = frame(source, uri);
+  return framed.ok ? framed.map : null;
+}
 
 /** Everything this module says about one document. */
 export type Analysis = {
@@ -90,8 +108,10 @@ const PREVIEW_DELTAS_ARM64: readonly number[] = [-8, -4, 4, 8];
  * Resolves the target architecture for a document from a leading `; target: <id>` or
  * `# target: <id>` comment header, falling back to `fallback` when none is declared.
  */
-export function archForDocument(text: string, fallback: ArchDescriptor = DEFAULT_ARCH): ArchDescriptor {
-  for (const raw of text.split("\n")) {
+export function archForDocument(source: Source, fallback: ArchDescriptor = DEFAULT_ARCH): ArchDescriptor {
+  const text = typeof source === "string" ? source : source.text;
+  const lines = typeof source !== "string" && source.parsed.ok ? source.parsed.map.sourceLines : text.split("\n");
+  for (const raw of lines) {
     const trimmed = raw.trim();
     if (trimmed === "") {
       continue;
@@ -329,11 +349,11 @@ export function byteSpanOf(map: ByteSourceMap, range: Range): { from: number; to
 
 /** Frames a document, and reads it the way the command line does. */
 export function analyze(
-  text: string,
+  source: Source,
   uri: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): Analysis {
-  const framed = parseHexWithMap(text, uri);
+  const framed = frame(source, uri);
   if (framed.ok === false) {
     return { map: null, parseError: framed.error, problems: [] };
   }
@@ -375,18 +395,18 @@ function codeSpans(map: ByteSourceMap): { startByte: number; endByte: number }[]
  * at a time, so a document with `; data:` tables still gets its code checked.
  */
 export function diagnosticsFor(
-  text: string,
+  source: Source,
   uri: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): Diagnostic[] {
-  const analysis = analyze(text, uri, arch);
+  const analysis = analyze(source, uri, arch);
   const out: Diagnostic[] = [];
 
   if (analysis.parseError !== null) {
     const error = analysis.parseError;
     const line = error.line > 0 ? error.line - 1 : 0;
     out.push({
-      range: rangeOfLine(text, line),
+      range: rangeOfLine(typeof source === "string" ? source : source.text, line),
       severity: 1,
       source: SOURCE,
       code: error.code,
@@ -508,13 +528,12 @@ function instructionAt(
  * take a hover away from the code above them.
  */
 export function hoverAt(
-  text: string,
+  source: Source,
   uri: string,
   position: Position,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): Hover | null {
-  const analysis = analyze(text, uri, arch);
-  const map = analysis.map;
+  const map = sourceMap(source, uri);
   if (map === null) {
     return null;
   }
@@ -724,12 +743,12 @@ function rangeOfLabel(record: SourceLine, name: string): Range {
 
 /** Where a label is defined, for a `textDocument/definition` request. */
 export function definitionAt(
-  text: string,
+  source: Source,
   uri: string,
   position: Position,
-  arch: ArchDescriptor = DEFAULT_ARCH,
+  _arch: ArchDescriptor = DEFAULT_ARCH,
 ): Location | null {
-  const map = analyze(text, uri, arch).map;
+  const map = sourceMap(source, uri);
   if (map === null) {
     return null;
   }
@@ -746,13 +765,13 @@ export function definitionAt(
 
 /** Every line that defines or names a label, for a `textDocument/references` request. */
 export function referencesAt(
-  text: string,
+  source: Source,
   uri: string,
   position: Position,
   includeDeclaration: boolean,
-  arch: ArchDescriptor = DEFAULT_ARCH,
+  _arch: ArchDescriptor = DEFAULT_ARCH,
 ): Location[] {
-  const map = analyze(text, uri, arch).map;
+  const map = sourceMap(source, uri);
   if (map === null) {
     return [];
   }
@@ -890,12 +909,12 @@ function windowAt(map: ByteSourceMap, at: number, length: number): { startByte: 
  * document is ever changed: the answer is text an author reads and bytes an author writes.
  */
 export function codeActionsAt(
-  text: string,
+  source: Source,
   uri: string,
   range: Range,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): CodeAction[] {
-  const map = analyze(text, uri, arch).map;
+  const map = sourceMap(source, uri);
   if (map === null) {
     return [];
   }
@@ -968,15 +987,15 @@ function previewCount(value: number | undefined): number | null {
  * the bytes the window would hold, still writing nothing.
  */
 export function offsetPreviewAt(
-  text: string | null,
+  source: Source | null,
   request: OffsetPreviewRequest,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): OffsetPreviewAnswer {
   const uri = request.uri;
-  if (text === null) {
+  if (source === null) {
     return previewRefusal(uri, "document-not-open", "no document is open for " + uri, null);
   }
-  const map = analyze(text, uri, arch).map;
+  const map = sourceMap(source, uri);
   if (map === null) {
     return previewRefusal(uri, "parse", "the document does not parse as hex", null);
   }

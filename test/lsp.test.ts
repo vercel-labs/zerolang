@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
@@ -22,6 +23,7 @@ import {
   offsetAt,
   offsetPreviewAt,
   referencesAt,
+  type Location,
   type Position,
 } from "../src/lsp/handlers.ts";
 import { encodeFrame, readFrame } from "../src/lsp/protocol.ts";
@@ -580,6 +582,111 @@ test("open, change, and close publish diagnostics in order", async () => {
     const closedDocument = await server.receive();
     const closedParams = closedDocument["params"] as Message;
     assert.deepEqual(closedParams["diagnostics"], []);
+  } finally {
+    server.stop();
+  }
+});
+
+test("ocean lookups return every definition and reference in request order", async (t) => {
+  const text = readFileSync(new URL("../examples/ocean/src/x86_64/ocean.hex", import.meta.url), "utf8");
+  const uri = "file:///ocean.hex";
+  const lines = text.split("\n");
+  const line = lines.findIndex((raw) => raw.includes("jle pf_write_err"));
+  assert.ok(line >= 0);
+  const position = { line, character: (lines[line] as string).indexOf("pf_write_err") };
+  const expected = [definitionAt(text, uri, position), referencesAt(text, uri, position, true)] as const;
+  assert.ok(expected[0]);
+  assert.ok(expected[1].length >= 2);
+  const server = startServer();
+  try {
+    server.send({
+      jsonrpc: "2.0", method: "textDocument/didOpen",
+      params: { textDocument: { uri, version: 1, text } },
+    });
+    assert.equal((await server.receive())["method"], "textDocument/publishDiagnostics");
+    const batch = async (first: number, count: number): Promise<number> => {
+      const start = performance.now();
+      for (let id = first; id < first + count; id++) {
+        const method = id % 2 === 0 ? "textDocument/definition" : "textDocument/references";
+        server.send({ jsonrpc: "2.0", id, method, params: { textDocument: { uri }, position } });
+      }
+      for (let id = first; id < first + count; id++) {
+        assert.deepEqual(await server.receive(), { jsonrpc: "2.0", id, result: expected[id % 2] });
+      }
+      return performance.now() - start;
+    };
+    await batch(0, 8);
+    // Report the round trip without imposing a machine-dependent timing threshold.
+    t.diagnostic(`24 queued lookups in ${(await batch(8, 24)).toFixed(2)} ms`);
+  } finally {
+    server.stop();
+  }
+});
+
+test("queued lookups see the current text even when the document version is reused", async () => {
+  const server = startServer();
+  const textDocument = { uri: URI, version: 1 };
+  const lookup = (id: number): void => {
+    server.send({
+      jsonrpc: "2.0", id, method: "textDocument/definition",
+      params: { textDocument, position: { line: 9, character: 32 } },
+    });
+  };
+  try {
+    server.send({
+      jsonrpc: "2.0", method: "textDocument/didOpen",
+      params: { textDocument: { ...textDocument, text: COUNTED } },
+    });
+    lookup(1);
+    lookup(2);
+    server.send({
+      jsonrpc: "2.0", method: "textDocument/didChange",
+      params: {
+        textDocument,
+        contentChanges: [{
+          range: { start: { line: 4, character: 29 }, end: { line: 4, character: 29 } },
+          text: "  ",
+        }],
+      },
+    });
+    lookup(3);
+    server.send({
+      jsonrpc: "2.0", method: "textDocument/didChange",
+      params: { textDocument, contentChanges: [{ text: COUNTED + "zz" }] },
+    });
+    lookup(4);
+    server.send({ jsonrpc: "2.0", method: "textDocument/didClose", params: { textDocument } });
+    lookup(5);
+    server.send({
+      jsonrpc: "2.0", method: "textDocument/didOpen",
+      params: { textDocument: { ...textDocument, text: COUNTED } },
+    });
+    lookup(6);
+
+    const definition = (character: number): Location => ({
+      uri: URI,
+      range: { start: { line: 4, character }, end: { line: 4, character: character + 5 } },
+    });
+    const diagnostics = async (codes: string[]): Promise<void> => {
+      const published = await server.receive();
+      assert.equal(published["method"], "textDocument/publishDiagnostics");
+      const items = (published["params"] as Message)["diagnostics"] as Message[];
+      assert.deepEqual(items.map((item) => item["code"]), codes);
+    };
+    const response = async (id: number, result: Location | null): Promise<void> => {
+      assert.deepEqual(await server.receive(), { jsonrpc: "2.0", id, result });
+    };
+    await diagnostics([]);
+    await response(1, definition(29));
+    await response(2, definition(29));
+    await diagnostics([]);
+    await response(3, definition(31));
+    await diagnostics(["bad-hex"]);
+    await response(4, null);
+    await diagnostics([]);
+    await response(5, null);
+    await diagnostics([]);
+    await response(6, definition(29));
   } finally {
     server.stop();
   }

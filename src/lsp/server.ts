@@ -30,6 +30,7 @@ import {
   hoverAt,
   offsetPreviewAt,
   PREVIEW_COMMAND,
+  readDocument,
   referencesAt,
   type Diagnostic,
   type Document,
@@ -242,8 +243,8 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
     })));
     return;
   }
-  const docArch = archForDocument(document.text, serverArch(state));
-  const diagnostics = diagnosticsFor(document.text, uri, docArch).map(diagnosticJson);
+  const docArch = archForDocument(document, serverArch(state));
+  const diagnostics = diagnosticsFor(document, uri, docArch).map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -320,7 +321,7 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const hover = document === undefined
         ? null
-        : hoverAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
+        : hoverAt(document, uri, position, archForDocument(document, serverArch(state)));
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -333,7 +334,7 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const location = document === undefined
         ? null
-        : definitionAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
+        : definitionAt(document, uri, position);
       write(JSON.stringify(resultResponse(id, location === null ? null : locationJson(location))));
       return null;
     }
@@ -349,13 +350,7 @@ export function handleMessage(
       const includeDeclaration = typeof declared === "boolean" ? declared : true;
       const locations = document === undefined
         ? []
-        : referencesAt(
-            document.text,
-            uri,
-            position,
-            includeDeclaration,
-            archForDocument(document.text, serverArch(state)),
-          ).map(locationJson);
+        : referencesAt(document, uri, position, includeDeclaration).map(locationJson);
       write(JSON.stringify(resultResponse(id, locations)));
       return null;
     }
@@ -368,8 +363,8 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const actions: JsonValue[] = [];
       if (document !== undefined) {
-        const docArch = archForDocument(document.text, serverArch(state));
-        for (const action of codeActionsAt(document.text, uri, range, docArch)) {
+        const docArch = archForDocument(document, serverArch(state));
+        for (const action of codeActionsAt(document, uri, range, docArch)) {
           actions.push(codeActionJson(action));
         }
       }
@@ -388,8 +383,8 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "offsetPreview takes {uri, at, old_length} and a delta or new_hex");
       }
       const document = state.documents.get(request.uri);
-      const docArch = document === undefined ? serverArch(state) : archForDocument(document.text, serverArch(state));
-      const answer = offsetPreviewAt(document === undefined ? null : document.text, request, docArch);
+      const docArch = document === undefined ? serverArch(state) : archForDocument(document, serverArch(state));
+      const answer = offsetPreviewAt(document === undefined ? null : document, request, docArch);
       write(JSON.stringify(resultResponse(id, previewJson(answer))));
       write(JSON.stringify(notification("window/showMessage", {
         type: 3,
@@ -421,7 +416,7 @@ export function handleMessage(
     if (uri === null || text === null) {
       return null;
     }
-    state.documents.set(uri, { uri, text, version: version === null ? 0 : version });
+    state.documents.set(uri, readDocument(uri, text, version ?? 0));
     publishFor(state, uri, write);
     return null;
   }
@@ -447,7 +442,7 @@ export function handleMessage(
         text = applyChange(text, mode, replacement);
       }
     }
-    state.documents.set(uri, { uri, text, version: version === null ? current.version : version });
+    state.documents.set(uri, readDocument(uri, text, version ?? current.version));
     publishFor(state, uri, write);
     return null;
   }

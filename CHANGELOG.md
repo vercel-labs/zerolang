@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- `zero lsp` reuses the current document's byte map for hover, definitions, references, code actions, and offset previews. Edits replace the map before the next request.
+
 ## 0.15.0
 
 <!-- release:start -->
