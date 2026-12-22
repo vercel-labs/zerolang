@@ -169,6 +169,21 @@ type RecordedArm64MemAccess = {
   pathSnapshot: string[];
 };
 
+type RecordedArm64SpAlign = {
+  sp: string;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type RecordedArm64RetCheck = {
+  x30: string;
+  sp: string;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
 type Arm64SymState = {
   regs: Map<string, string>;
   vecs: Map<string, string> | null;
@@ -183,6 +198,8 @@ type Arm64SymState = {
   decls: string[];
   defs: string[];
   memAccesses: RecordedArm64MemAccess[];
+  spAlignChecks: RecordedArm64SpAlign[];
+  retChecks: RecordedArm64RetCheck[];
   nextSym: { n: number };
   termBudget: { remaining: number };
   termCache: Map<string, string>;
@@ -284,6 +301,8 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     decls: st.decls.slice(),
     defs: st.defs.slice(),
     memAccesses: st.memAccesses.slice(),
+    spAlignChecks: st.spAlignChecks.slice(),
+    retChecks: st.retChecks.slice(),
     nextSym: st.nextSym,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
@@ -341,6 +360,8 @@ function freshState(
       decls: [],
       defs: [],
       memAccesses: [],
+      spAlignChecks: [],
+      retChecks: [],
       nextSym,
       termBudget,
       termCache: new Map<string, string>(),
@@ -370,11 +391,16 @@ function writeGprIdx(st: Arm64SymState, index: number, val: string, is64: boolea
   if (r === 31 && !useSp) return true;
   const base = ARM64_REG64[r] as string;
   if (!st.regs.has(base)) return false;
+  let written: string;
   if (is64) {
-    st.regs.set(base, bindBv(st, 64, val));
+    written = bindBv(st, 64, val);
   } else {
     const v32 = bindBv(st, 32, val);
-    st.regs.set(base, bindBv(st, 64, "(concat #x00000000 " + v32 + ")"));
+    written = bindBv(st, 64, "(concat #x00000000 " + v32 + ")");
+  }
+  st.regs.set(base, written);
+  if (r === 31 && useSp) {
+    recordArm64SpAlign(st, written);
   }
   return true;
 }
@@ -430,6 +456,25 @@ function writeVecNarrowIdx(st: Arm64SymState, index: number, val: string, width:
   const padBits = 128 - width;
   const padded = "(concat " + bvZero(padBits) + " " + bindBv(st, width, val) + ")";
   return writeVecIdx(st, index, padded);
+}
+
+function recordArm64SpAlign(st: Arm64SymState, sp: string): void {
+  st.spAlignChecks.push({
+    sp,
+    declCount: st.decls.length,
+    defCount: st.defs.length,
+    pathSnapshot: st.path.slice(),
+  });
+}
+
+function recordArm64RetCheck(st: Arm64SymState): void {
+  st.retChecks.push({
+    x30: st.regs.get("x30") as string,
+    sp: st.regs.get("sp") as string,
+    declCount: st.decls.length,
+    defCount: st.defs.length,
+    pathSnapshot: st.path.slice(),
+  });
 }
 
 function recordArm64MemAccess(
@@ -1073,6 +1118,7 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
         const authOk = "(and (= " + curLr + " " + st.pac.signedSym + ") (= " + curSp + " " + st.pac.origSp + "))";
         st.regs.set("x30", bindBv(st, 64, "(ite " + authOk + " " + st.pac.origX30 + " " + faultLr + ")"));
         st.pac = { key: "none", signedSym: "", origX30: "", origSp: "" };
+        recordArm64RetCheck(st);
         st.loc = { kind: "returned" };
         return { ok: true, next: [st] };
       }
@@ -1084,6 +1130,7 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
       const op4 = bits(word, 4, 0);
       if (opc === 2 && op2 === 31 && op3 === 0 && op4 === 0 && rn === 30) {
         if (st.pac.key !== "none") return unmodeled(ins, "ret executed while x30 is PAC-signed");
+        recordArm64RetCheck(st);
         st.loc = { kind: "returned" };
         return { ok: true, next: [st] };
       }
@@ -1112,6 +1159,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const bytesPerReg = qBit === 1 ? 16 : 8;
     const bitW = bytesPerReg * 8;
     for (let i = 0; i < nregs; i++) {
@@ -1160,6 +1208,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const elemBytes = 1 << size;
     const elemBits = elemBytes * 8;
     const totalBits = qBit === 1 ? 128 : 64;
@@ -1228,6 +1277,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const wback = mode === 1 || mode === 3;
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const accessBytes = vBit === 0 ? (opc === 2 ? 8 : 4) : (opc === 0 ? 4 : opc === 1 ? 8 : 16);
     const immOffset = signExtend(imm7, 7) * accessBytes;
     const offBv = bv64Int(immOffset);
@@ -1293,6 +1343,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const scaleLog = vBit === 1 && opc >= 2 ? 4 : size;
     if (vBit === 1 && opc >= 2 && size !== 0) return unmodeled(ins);
     const accessBytes = 1 << scaleLog;
@@ -3915,6 +3966,36 @@ export function emitArm64ProofVcs(
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
         const pushed = pushVc("vc_mem_" + tagPrefix + "_" + String(i) + "_" + String(m), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+      for (let a = 0; a < ex.spAlignChecks.length; a++) {
+        const sc = ex.spAlignChecks[a] as RecordedArm64SpAlign;
+        const goal = "(= ((_ extract 3 0) " + sc.sp + ") #x0)";
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < sc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < sc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < sc.pathSnapshot.length; k++) lines.push("(assert " + (sc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_sp_align_" + tagPrefix + "_" + String(i) + "_" + String(a), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+      for (let r = 0; r < ex.retChecks.length; r++) {
+        const rc = ex.retChecks[r] as RecordedArm64RetCheck;
+        const goal = "(and (= " + rc.x30 + " s0_x30) (= " + rc.sp + " s0_sp))";
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < rc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < rc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < rc.pathSnapshot.length; k++) lines.push("(assert " + (rc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_ret_integrity_" + tagPrefix + "_" + String(i) + "_" + String(r), "proof", lines);
         if (!pushed.ok) return pushed;
       }
     }
