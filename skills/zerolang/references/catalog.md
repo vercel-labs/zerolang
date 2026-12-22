@@ -1,9 +1,9 @@
 # Routine catalog and contracts
 
-Catalog bundles live under `catalog/<domain>/<name>@<version>/` (95 bundles across 10 domains:
+Catalog bundles live under `catalog/<domain>/<name>@<version>/` (102 bundles across 10 domains:
 `arena`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`, 83 x86-64 and
-12 AArch64 including AArch64 NEON `catalog/img/row_dirty_mask64@0.0.0`). `<arch>/code.hex` is the
-machine-code source (no `code.bin`).
+19 AArch64 including 18 `sys-arm64` syscall wrappers and AArch64 NEON
+`catalog/img/row_dirty_mask64@0.0.0`). `<arch>/code.hex` is the machine-code source (no `code.bin`).
 
 ## Validate, verify, and place
 

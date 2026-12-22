@@ -807,6 +807,12 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   if (insn.opClass === "jmp" && insn.branchTarget !== null) {
     return makeExact(insn, [{ kind: "branch", target: insn.branchTarget }]);
   }
+  if (insn.opClass === "jmp_indirect") {
+    if (insn.srcReg !== null) {
+      return makeExact(insn, [{ kind: "branchIndirect", reg: makePlace(insn.srcReg, 64) }]);
+    }
+    return liftHavoc(insn, "unmodeled:jmp_indirect");
+  }
   if (insn.opClass === "call" && insn.branchTarget !== null) {
     return makeExact(insn, [{ kind: "call", target: insn.branchTarget, returnOffset: nextOffset }]);
   }
@@ -1622,6 +1628,11 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
       case "branch":
         branchKind = "jmp";
         branchTarget = stmt.target;
+        terminates = true;
+        break;
+      case "branchIndirect":
+        addRegUnique(readsRegs, stmt.reg.reg);
+        branchKind = "jmp";
         terminates = true;
         break;
       case "branchCond":

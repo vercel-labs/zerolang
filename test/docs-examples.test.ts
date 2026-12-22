@@ -218,10 +218,14 @@ function framedLines(lines: readonly string[]): { offset: number; bytes: number[
   return frames;
 }
 
+const REQUIRE_Z3 = process.env.ZERO_REQUIRE_Z3 === "1";
+const Z3_SOLVER = resolveSolver("z3");
+
 test(
   "the documented proof example proves add and refutes the i32.or edit",
-  { skip: resolveSolver("z3").ok ? false : "z3 is not on PATH" },
+  { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
+    assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
     const addLines = fencedBlock("add.hex");
     const specLines = fencedBlock("add.spec.json");
     const orLines = fencedBlock("or.hex, last line");
@@ -311,8 +315,9 @@ test(
 
 test(
   "the documented Memory64 example validates, verifies, traces, proves under wasm64, and fails closed unprofiled",
-  { skip: resolveSolver("z3").ok ? false : "z3 is not on PATH" },
+  { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
+    assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
     const add64Lines = fencedBlock("add64.hex");
     const spec64Lines = fencedBlock("add64.spec.json");
     assert.notEqual(add64Lines, null, "the page has no add64.hex block");

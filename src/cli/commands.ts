@@ -140,10 +140,10 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.15.0";
+export const VERSION = "0.16.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.15.0";
+export const VERIFIER_VERSION = "0.16.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -873,6 +873,7 @@ function runCases(
   leaf: readonly number[],
   tests: string,
   targetArch: string = DEFAULT_ARCH.id,
+  profileId?: string,
 ): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
   const parsed = parseSuite(tests);
   const results: CaseResult[] = [];
@@ -896,6 +897,7 @@ function runCases(
        * namespaces: the run is refused, the same way the command line refuses it. */
       requireNamespaces: true,
       targetArch,
+      profileId,
     });
     if (reply.error !== "") {
       /* A host that cannot build the helper, match the target architecture, give the guest
@@ -1003,7 +1005,7 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
-    const ran = runCases(usedBytes(app, range), project.tests, project.file.target);
+    const ran = runCases(usedBytes(app, range), project.tests, project.file.target, projectProfile(project).id);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
     }
@@ -1345,7 +1347,7 @@ function createCommand(args: Args): number {
     return refuse("suite-invalid", suite.message);
   }
   if (suite.kind === "cases") {
-    const ran = runCases(leaf, tests, shaped.target);
+    const ran = runCases(leaf, tests, shaped.target, profile.id);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
     }
@@ -2498,7 +2500,7 @@ function testCommand(args: Args): number {
     }, null, 2));
     return EXIT_OK;
   }
-  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target);
+  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target, profile.id);
   const cases: { name: string; ok: boolean; detail: string }[] = [];
   for (const result of ran.results) {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });

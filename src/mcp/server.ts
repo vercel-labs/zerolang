@@ -608,27 +608,83 @@ function onStreamError( // scriptc-allow SC6107 — Node's stdio stream typings 
   });
 }
 
-/**
- * Serves MCP over stdin and stdout until stdin ends, drains running calls, and exits
- * once stdout has flushed. SIGTERM, SIGINT, and a broken stdout pipe stop every running
- * child process tree first so detached tool processes are never left unsupervised.
- */
-export function serveMcp(version: string): Promise<number> {
-  let stdoutBroken = false;
-  let usedAsyncStdout = false;
-  let onBrokenPipe: () => void = () => {};
+export type SyncWriteChunkFn = (buf: Buffer, offset: number, length: number) => number;
+export type AsyncWriteBufFn = (buf: Buffer, cb: (failed: boolean) => void) => void;
 
-  const writeMessage = (message: JsonObject): void => {
-    if (stdoutBroken) {
+/**
+ * Writes newline-delimited JSON-RPC frames to stdout synchronously for immediate EPIPE
+ * detection, switching to ordered async queuing whenever the pipe reports EAGAIN/EWOULDBLOCK
+ * so subsequent messages never overtake an asynchronously queued response tail.
+ */
+export class StdioLineWriter {
+  private broken = false;
+  private asyncPending = 0;
+  private usedAsync = false;
+  private readonly writeSyncChunk: SyncWriteChunkFn;
+  private readonly writeAsyncBuf: AsyncWriteBufFn;
+  private readonly onBroken: () => void;
+
+  constructor(
+    writeSyncChunk: SyncWriteChunkFn,
+    writeAsyncBuf: AsyncWriteBufFn,
+    onBroken: () => void,
+  ) {
+    this.writeSyncChunk = writeSyncChunk;
+    this.writeAsyncBuf = writeAsyncBuf;
+    this.onBroken = onBroken;
+  }
+
+  hasUsedAsync(): boolean {
+    return this.usedAsync;
+  }
+
+  isBroken(): boolean {
+    return this.broken;
+  }
+
+  markBroken(): void {
+    if (this.broken) {
+      return;
+    }
+    this.broken = true;
+    this.onBroken();
+  }
+
+  private queueAsync(buf: Buffer): void {
+    this.usedAsync = true;
+    this.asyncPending += 1;
+    try {
+      this.writeAsyncBuf(buf, (failed: boolean) => {
+        if (this.asyncPending > 0) {
+          this.asyncPending -= 1;
+        }
+        if (failed) {
+          this.markBroken();
+        }
+      });
+    } catch {
+      if (this.asyncPending > 0) {
+        this.asyncPending -= 1;
+      }
+      this.markBroken();
+    }
+  }
+
+  write(message: JsonObject): void {
+    if (this.broken) {
       return;
     }
     const payload = Buffer.from(JSON.stringify(message) + "\n", "utf8");
+    if (this.asyncPending > 0) {
+      this.queueAsync(payload);
+      return;
+    }
     let written = 0;
     while (written < payload.length) {
       try {
-        const n = writeSync(1, payload, written, payload.length - written);
+        const n = this.writeSyncChunk(payload, written, payload.length - written);
         if (n <= 0) {
-          onBrokenPipe();
+          this.markBroken();
           return;
         }
         written += n;
@@ -638,18 +694,36 @@ export function serveMcp(version: string): Promise<number> {
           continue;
         }
         if (msg.indexOf("EAGAIN") >= 0 || msg.indexOf("EWOULDBLOCK") >= 0) {
-          usedAsyncStdout = true;
-          try {
-            process.stdout.write(payload.subarray(written));
-          } catch {
-            onBrokenPipe();
-          }
+          this.queueAsync(payload.subarray(written));
           return;
         }
-        onBrokenPipe();
+        this.markBroken();
         return;
       }
     }
+  }
+}
+
+/**
+ * Serves MCP over stdin and stdout until stdin ends, drains running calls, and exits
+ * once stdout has flushed. SIGTERM, SIGINT, and a broken stdout pipe stop every running
+ * child process tree first so detached tool processes are never left unsupervised.
+ */
+export function serveMcp(version: string): Promise<number> {
+  let onBrokenPipe: () => void = () => {};
+
+  const lineWriter = new StdioLineWriter(
+    (buf, offset, length) => writeSync(1, buf, offset, length),
+    (buf, cb) => {
+      process.stdout.write(buf, (err?: Error | null) => {
+        cb(err !== undefined && err !== null);
+      });
+    },
+    () => onBrokenPipe(),
+  );
+
+  const writeMessage = (message: JsonObject): void => {
+    lineWriter.write(message);
   };
 
   const server = new McpServer({
@@ -692,7 +766,7 @@ export function serveMcp(version: string): Promise<number> {
       void server.drain().then(() => {
         drained = true;
         const status = typeof process.exitCode === "number" ? process.exitCode : 0;
-        if (stdoutBroken || usedAsyncStdout === false) {
+        if (lineWriter.isBroken() || lineWriter.hasUsedAsync() === false) {
           process.exit(status);
           return;
         }
@@ -714,10 +788,6 @@ export function serveMcp(version: string): Promise<number> {
     };
 
     onBrokenPipe = (): void => {
-      if (stdoutBroken) {
-        return;
-      }
-      stdoutBroken = true;
       if (drained) {
         process.exit(1);
         return;
@@ -725,7 +795,7 @@ export function serveMcp(version: string): Promise<number> {
       stop(1);
     };
 
-    onStreamError(process.stdout, onBrokenPipe);
+    onStreamError(process.stdout, () => lineWriter.markBroken());
     onStreamError(process.stdin, () => stop(1));
 
     process.stdin.on("data", (chunk: Buffer) => {

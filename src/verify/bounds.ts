@@ -1034,6 +1034,14 @@ function verifyStructureCore(
       }
     }
     const rodata = rodataSegment(contract, byteLength);
+    if (arch.id === "linux-aarch64" && insn.opClass === "adr" && !solved.certifiedLeaOffsets.has(insn.offset)) {
+      return violation(
+        "opcode-not-allowed",
+        insn,
+        "PC-relative address formation",
+        `${insn.opName}: PC-relative address formation is only allowed as part of a certified constant jump table`,
+      );
+    }
     if (insn.opName === "lea" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only

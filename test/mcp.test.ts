@@ -26,6 +26,7 @@ import {
 import {
   McpServer,
   OutputBuffer,
+  StdioLineWriter,
   callResult,
   errorResult,
   resolveSelfInvocation,
@@ -249,6 +250,83 @@ test("callResult parses untruncated JSON stdout into report and keeps raw or tru
   const errRes = errorResult("bad arg");
   assert.equal(errRes["isError"], true);
   assert.deepEqual(errRes["structuredContent"], { exitCode: null, stderr: "bad arg" });
+});
+
+test("StdioLineWriter preserves strict FIFO framing across EAGAIN backpressure and stops on async error", () => {
+  const wire: string[] = [];
+  const asyncQueue: { buf: Buffer; cb: (failed: boolean) => void }[] = [];
+  let syncCalls = 0;
+  let brokenCount = 0;
+
+  const writer = new StdioLineWriter(
+    (buf, offset, length) => {
+      syncCalls += 1;
+      if (syncCalls === 1) {
+        // Partial sync write of message 1
+        wire.push(buf.subarray(offset, offset + 5).toString("utf8"));
+        return 5;
+      }
+      if (syncCalls === 2) {
+        // Backpressured on remainder of message 1
+        throw new Error("EAGAIN: resource temporarily unavailable, write");
+      }
+      // Subsequent sync write once async queue has drained
+      wire.push(buf.subarray(offset, offset + length).toString("utf8"));
+      return length;
+    },
+    (buf, cb) => {
+      asyncQueue.push({ buf: Buffer.from(buf), cb });
+    },
+    () => {
+      brokenCount += 1;
+    },
+  );
+
+  // Message 1 writes 5 bytes synchronously, then queues its tail asynchronously
+  writer.write({ jsonrpc: "2.0", id: 1, result: { step: "first" } });
+  // Message 2 arrives while message 1's tail is still queued; must NOT overtake via writeSync
+  writer.write({ jsonrpc: "2.0", id: 2, result: { step: "second" } });
+  assert.equal(syncCalls, 2);
+  assert.equal(asyncQueue.length, 2);
+  assert.equal(writer.hasUsedAsync(), true);
+
+  // Drain async FIFO queue in order
+  while (asyncQueue.length > 0) {
+    const item = asyncQueue.shift()!;
+    wire.push(item.buf.toString("utf8"));
+    item.cb(false);
+  }
+
+  // Message 3 resumes synchronous writes after the async queue drains
+  writer.write({ jsonrpc: "2.0", id: 3, result: { step: "third" } });
+  assert.equal(syncCalls, 3);
+  assert.equal(brokenCount, 0);
+
+  const parsedLines = wire
+    .join("")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as JsonObject);
+  assert.deepEqual(
+    parsedLines.map((m) => m["id"]),
+    [1, 2, 3],
+  );
+
+  // Async write failure triggers broken-pipe callback once and suppresses further writes
+  let broken2 = 0;
+  const failingWriter = new StdioLineWriter(
+    () => {
+      throw new Error("EWOULDBLOCK: write");
+    },
+    (_buf, cb) => cb(true),
+    () => {
+      broken2 += 1;
+    },
+  );
+  failingWriter.write({ jsonrpc: "2.0", id: 10, result: {} });
+  failingWriter.write({ jsonrpc: "2.0", id: 11, result: {} });
+  assert.equal(failingWriter.isBroken(), true);
+  assert.equal(broken2, 1);
 });
 
 test("resolveWindowsTaskkillPath validates SystemRoot and never returns a bare executable name", () => {
