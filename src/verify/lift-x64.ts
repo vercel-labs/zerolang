@@ -1518,7 +1518,7 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     insn.opClass === "bittest" ||
     insn.opClass === "xadd" ||
     insn.opClass === "cmpxchg" ||
-    insn.opClass === "string"
+    (insn.opClass === "string" && !(insn.opName === "scasb" && insn.bytesHex.replace(/\s+/g, "").toLowerCase() === "f2ae"))
   ) {
     return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
   }
@@ -1530,6 +1530,11 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
   // No-ops and CET landing pad
   if (insn.opClass === "nop" || insn.opClass === "pause" || insn.opClass === "cet_endbr") {
     return makeExact(insn, [{ kind: "nop" }]);
+  }
+
+  // String scan (`repne scasb`, `f2 ae`): exact-tier DF=0 byte scan.
+  if (insn.opClass === "string" && insn.opName === "scasb" && insn.bytesHex.replace(/\s+/g, "").toLowerCase() === "f2ae") {
+    return makeExact(insn, [{ kind: "repneScasb" }]);
   }
 
   // Flag bit instructions (`clc`, `stc`, `cld`, `std`)
@@ -2315,6 +2320,14 @@ export function deriveDecodedSemantics(lifted: LiftedInsn): DerivedDecodedSemant
         break;
       case "ret":
         terminates = true;
+        break;
+      case "repneScasb":
+        addUnique(readsRegs, "rdi");
+        addUnique(readsRegs, "rcx");
+        addUnique(readsRegs, "rax");
+        addUnique(writesRegs, "rdi");
+        addUnique(writesRegs, "rcx");
+        flagEffect = mergeFlagEffect(flagEffect, "clobber");
         break;
       case "nop":
         break;

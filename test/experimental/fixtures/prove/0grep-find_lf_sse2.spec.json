@@ -20,7 +20,27 @@
       "sort": "u64"
     }
   ],
-  "requires": [],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0xffffffffffffffef"
+      }
+    }
+  ],
   "ensures": [
     {
       "op": "mem_unchanged_all"
@@ -108,5 +128,6 @@
         }
       }
     }
-  ]
+  ],
+  "stack_bytes": 16
 }

@@ -1,0 +1,198 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "auto_frame": true,
+  "reg_bindings": {
+    "p": "rdi",
+    "len": "r8",
+    "end": "r12",
+    "nl_byte": "zmm15:splat8"
+  },
+  "ret_bindings": {
+    "index": {
+      "reg": "rdi",
+      "minus_param": "p"
+    }
+  },
+  "invariants": [
+    {
+      "label": "avx512_64b_loop",
+      "offset": "0x5",
+      "unroll": 64,
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "end"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rcx"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "end"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              }
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "i",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "p",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 10
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "end"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi"
+        }
+      }
+    },
+    {
+      "label": "scalar_tail_loop",
+      "offset": "0x28",
+      "unroll": 1,
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "end"
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "i",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "p",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 10
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "end"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi"
+        }
+      }
+    }
+  ]
+}

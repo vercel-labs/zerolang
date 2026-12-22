@@ -1,0 +1,2 @@
+# 0grep count_lf_avx512 (0x0eba0..0x0ebdb, 59 B)
+31 c0 48 8d 51 c0 48 39 d7 77 19 62 f1 05 48 74 3f c4 e1 fb 93 f7 f3 48 0f b8 f6 48 01 f0 48 83 c7 40 eb e2 48 39 cf 73 11 80 3f 0a 0f 94 c2 0f b6 d2 48 01 d0 48 ff c7 eb ea c3

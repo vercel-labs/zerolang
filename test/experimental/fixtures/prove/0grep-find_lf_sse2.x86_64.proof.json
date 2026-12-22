@@ -1,0 +1,276 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "auto_frame": true,
+  "reg_bindings": {
+    "p": "rdi",
+    "len": {
+      "reg": "r12",
+      "minus_reg": "rdi"
+    }
+  },
+  "ret_bindings": {
+    "index": {
+      "reg": "rdi",
+      "minus_param": "p"
+    }
+  },
+  "invariants": [
+    {
+      "label": "sse2_loop",
+      "offset": "0x10",
+      "unroll": 16,
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "p"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "p"
+            },
+            "b": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "param",
+              "name": "p"
+            },
+            "hi": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "p",
+                "off": {
+                  "op": "sub",
+                  "a": {
+                    "op": "var",
+                    "name": "j"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "p"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 10
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "entry_reg",
+                "name": "rsp",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 16
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "reg",
+          "name": "r12",
+          "sort": "u64"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi",
+          "sort": "u64"
+        }
+      }
+    },
+    {
+      "label": "tail_loop",
+      "offset": "0x2f",
+      "unroll": 1,
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "p"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "p"
+            },
+            "b": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "param",
+              "name": "p"
+            },
+            "hi": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "p",
+                "off": {
+                  "op": "sub",
+                  "a": {
+                    "op": "var",
+                    "name": "j"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "p"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 10
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "entry_reg",
+                "name": "rsp",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 16
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "reg",
+          "name": "r12",
+          "sort": "u64"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi",
+          "sort": "u64"
+        }
+      }
+    }
+  ]
+}

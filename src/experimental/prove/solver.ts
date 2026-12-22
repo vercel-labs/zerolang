@@ -2287,8 +2287,73 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
     const runWave = async (indices: readonly number[]): Promise<boolean> => {
       if (indices.length === 0) return true;
       const waveAbort = createAbortSignal();
-      const workerCount = Math.min(effectiveJobs, indices.length);
-      const partJobsPerVc = Math.max(1, Math.floor(effectiveJobs / workerCount));
+      // Heavy multi-part VCs (>= 64 parts) already saturate all `effectiveJobs` cores on their own;
+      // running them with `workerCount = 1` prevents sibling heavy VCs from dividing CPU while all
+      // per-VC deadlines tick simultaneously.
+      const hasHeavyMultiPart = indices.some((idx) => {
+        const v = opts.vcs[idx] as VcSolveInput;
+        return v.qfParts !== undefined && v.qfParts.length >= 64;
+      });
+      const workerCount = hasHeavyMultiPart ? 1 : Math.min(effectiveJobs, indices.length);
+      let activePermits = 0;
+      const waiters: (() => void)[] = [];
+      const acquirePermit = (): Promise<void> => {
+        if (activePermits < effectiveJobs) {
+          activePermits += 1;
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+          waiters.push(() => {
+            activePermits += 1;
+            resolve();
+          });
+        });
+      };
+      const releasePermit = (): void => {
+        activePermits -= 1;
+        const next = waiters.shift();
+        if (next !== undefined) next();
+      };
+      const nowFn: () => number = opts.nowMs ?? Date.now;
+      const baseBatchStarter: AsyncQueryStarter = batchStarter ?? startSmt2Async;
+      const waveStarter: AsyncQueryStarter = (solver, smt2, remainingMs, rlimit): AsyncSolverHandle => {
+        let cancelled = false;
+        let innerCancel: (() => void) | null = null;
+        const queuedDeadlineMs = nowFn() + remainingMs;
+        const promise = (async (): Promise<SmtCheckResult> => {
+          await acquirePermit();
+          if (cancelled || waveAbort.aborted) {
+            releasePermit();
+            return { status: "timeout", ms: 0, detail: `${solver} cancelled` };
+          }
+          const hasRlimit = rlimit !== undefined && rlimit !== null;
+          let dispatchMs = remainingMs;
+          if (!hasRlimit) {
+            const afterWaitMs = Math.max(0, queuedDeadlineMs - nowFn());
+            if (afterWaitMs <= 0) {
+              releasePermit();
+              return { status: "timeout", ms: 0, detail: `${solver} timeout while queued` };
+            }
+            dispatchMs = afterWaitMs;
+          }
+          const h = baseBatchStarter(solver, smt2, dispatchMs, rlimit);
+          innerCancel = h.cancel;
+          try {
+            return await h.promise;
+          } finally {
+            innerCancel = null;
+            releasePermit();
+          }
+        })();
+        return {
+          solver,
+          promise,
+          cancel: () => {
+            cancelled = true;
+            if (innerCancel !== null) innerCancel();
+          },
+        };
+      };
       let cursor = 0;
       let waveOk = true;
 
@@ -2309,7 +2374,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
                 secondarySolver: opts.secondarySolver,
                 crosscheckSolver: crosscheckEnabled,
                 parallelism: opts.parallelism,
-                partJobs: partJobsPerVc,
+                partJobs: Math.max(1, Math.floor(effectiveJobs / workerCount)),
                 abortSignal: waveAbort,
                 disableLiaFastpath: opts.disableLiaFastpath,
                 collectCounterexample: collectCe,
@@ -2320,7 +2385,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
                 roleScope: opts.roleScope,
                 calleeTarget: opts.calleeTarget,
                 evidenceSink: localSink,
-                startQuery: batchStarter,
+                startQuery: waveStarter,
                 nowMs: opts.nowMs,
               });
               resultsByIdx[origIdx] = result;
@@ -2348,7 +2413,21 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
 
     const nonVacPassed = await runWave(nonVacIndices);
     if (nonVacPassed) {
-      await runWave(proofIndices);
+      const lightProofIndices: number[] = [];
+      const heavyProofIndices: number[] = [];
+      for (let i = 0; i < proofIndices.length; i++) {
+        const idx = proofIndices[i] as number;
+        const v = opts.vcs[idx] as VcSolveInput;
+        if (v.qfParts !== undefined && v.qfParts.length >= 64) {
+          heavyProofIndices.push(idx);
+        } else {
+          lightProofIndices.push(idx);
+        }
+      }
+      const lightPassed = await runWave(lightProofIndices);
+      if (lightPassed) {
+        await runWave(heavyProofIndices);
+      }
     }
 
     const vcResults: BatchVcOutcome["vcResults"] = [];

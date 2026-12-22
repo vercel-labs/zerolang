@@ -1,0 +1,199 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "auto_frame": true,
+  "reg_bindings": {
+    "p": "rdi",
+    "len": "r8",
+    "end": "rcx",
+    "nl_byte": "zmm15:splat8"
+  },
+  "ret_bindings": {
+    "count": "rax"
+  },
+  "invariants": [
+    {
+      "label": "avx512_64b_loop",
+      "offset": "0x6",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "end"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "end"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "lf_count",
+              "index": {
+                "op": "sub",
+                "a": {
+                  "op": "reg",
+                  "name": "rdi"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "p"
+                }
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "end"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi"
+        }
+      }
+    },
+    {
+      "label": "scalar_tail_loop",
+      "offset": "0x24",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "end"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "lf_count",
+              "index": {
+                "op": "sub",
+                "a": {
+                  "op": "reg",
+                  "name": "rdi"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "p"
+                }
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "end"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi"
+        }
+      }
+    }
+  ]
+}
