@@ -35,7 +35,7 @@ template chosen for you: the first project needs no flag beyond its directory.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, or `elf64-pie-neon-arm64`). Defaults to `elf64-pie` |
+| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, or `elf64-pie-neon-bti-arm64`). Defaults to `elf64-pie` |
 | `--target <id>` | no | Target architecture (`linux-x86_64` or `linux-aarch64`) |
 | `--leaf <hex>` | no | Starter bytes to use instead of the template's |
 | `--intent-file <path>` | no | Copied into `intent.md` instead of the template's |
@@ -116,7 +116,7 @@ $ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
 With `--template`, the project starts from a hand-authored static PIE ELF64 image with a pinned
 startup envelope: the template copies its container and envelope bytes to `app`, places `leaf_main`
 at a fixed offset, and writes its starter leaf, intent, tests, and default `tests/fuzz.json`. This
-build ships nine native templates:
+build ships 11 native templates:
 
 | Template | Target | Range | What it is |
 | --- | --- | --- | --- |
@@ -129,6 +129,8 @@ build ships nine native templates:
 | `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
 | `elf64-pie-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Linux AArch64 static PIE ELF64 image with the 160-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
 | `elf64-pie-neon-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | Linux AArch64 static PIE ELF64 image under `zerolang-neon-arm64-v1` with a 3,840-byte `leaf_main` slot and the 160-byte pinned startup envelope at `0x1000`. |
+| `elf64-pie-bti-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | BTI/PAC-hardened Linux AArch64 static PIE ELF64 image under `zerolang-leaf-arm64-v1` with `PT_GNU_PROPERTY` (`BTI \| PAC`) notes and 64 KiB segment guard gaps. |
+| `elf64-pie-neon-bti-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | BTI/PAC-hardened Linux AArch64 static PIE ELF64 image under `zerolang-neon-arm64-v1` with `PT_GNU_PROPERTY` (`BTI \| PAC`) notes, 64 KiB segment guard gaps, and a 3,840-byte `leaf_main` slot. |
 
 ```sh
 $ zero create image --template elf64-pie
