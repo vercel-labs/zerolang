@@ -64,6 +64,12 @@ export type SyscallSpan = {
    * `audited_syscall_primitive`. The envelope is audited by its pinned digest, not here.
    */
   audited: boolean;
+  /**
+   * True when the caller checked a catalog placement's bytes against the shipped bundle its
+   * record names. Such bytes are the bundle's, not a project's, so their stack discipline is
+   * the bundle's own and is not re-proved here. Absent means "not checked".
+   */
+  pinned?: boolean;
   /** The declared `syscall:*` side-effect class of an audited catalog range. */
   side_effect_class: string | null;
   /** Optional declared interior entry edges for an authored range (treated as basic-block leaders). */
@@ -834,6 +840,79 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
   return true;
 }
 
+/**
+ * True when `insns` cannot replace the value a return reads: `[rsp]` on x86-64, `x30` on AArch64.
+ * On x86-64 the span may not move the stack pointer, store through it, or store through a
+ * register derived from it (copied from it, or loaded after the span spilled it); on AArch64 it
+ * may not write `x30`. Only a plain `ret` returns. A direct `call` is allowed: its target is
+ * static, and a callee that returns is checked by this rule too, so the outer return still
+ * reaches the site that called this span. Memory a span writes through any other base is its
+ * own data, which is what lets an ordinary leaf write its output and return.
+ */
+function preservesReturnTarget(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
+  const stackDerived = new Set<string>();
+  if (arch.id === "linux-x86_64") {
+    stackDerived.add("rsp");
+  }
+  /* Once the span writes the stack pointer's value to memory, anything it later loads may be
+   * that value, so a store through a loaded register is refused too. */
+  let stackValueSpilled = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (isReturnInsn(insn)) {
+      if (arch.id === "linux-x86_64") {
+        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
+          return false;
+        }
+      } else if (arch.id === "linux-aarch64") {
+        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (insn.branchKind === "call" && insn.branchTarget !== null) {
+      continue;
+    }
+    if (arch.id === "linux-x86_64") {
+      if (insn.stackDelta !== 0 || writesRegister(arch, "rsp", insn)) {
+        return false;
+      }
+      const source = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind === "read") {
+          continue;
+        }
+        if (access.base !== null && stackDerived.has(access.base)) {
+          return false;
+        }
+        if (source !== null && stackDerived.has(source)) {
+          stackValueSpilled = true;
+        }
+      }
+      const dst = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : null;
+      if (dst !== null && dst !== "rsp") {
+        const copiesStack =
+          (source === "rsp" && insn.memAccess.length === 0) ||
+          (insn.opName === "lea" && insn.memAccess.length === 1 && (insn.memAccess[0] as MemAccess).base === "rsp");
+        if (copiesStack || (stackValueSpilled && insn.memAccess.length > 0)) {
+          stackDerived.add(dst);
+        }
+      }
+    } else if (arch.id === "linux-aarch64") {
+      if (writesRegister(arch, "x30", insn)) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isIndirectControlFlow(insn: DecodedInsn): boolean {
   if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
     return true;
@@ -1080,6 +1159,15 @@ function sigactionHandlerProblem(
 }
 
 /**
+ * True for the two spans whose bytes are trusted: the pinned startup envelope, audited by its
+ * digest, and a catalog bundle audited as a syscall primitive. Code outside one may enter it
+ * only at its first byte, where the audited path begins.
+ */
+function isTrustedSpan(span: SyscallSpan): boolean {
+  return span.kind === "envelope" || (span.kind === "catalog" && span.audited);
+}
+
+/**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
  */
@@ -1095,6 +1183,16 @@ function analyzeAuthoredSyscalls(
   const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const decodedExternal: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const allDecoded: { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }[] = [];
+  /* A trusted span holds an audited syscall site, so an unresolved transfer is worth refusing
+   * even when no authored syscall is allowed: the transfer can land on that site with the
+   * registers the audit never described. An image with no trusted span has no such site. */
+  let hasTrustedSpan = false;
+  for (let s = 0; s < ordered.length; s++) {
+    if (isTrustedSpan(ordered[s] as SyscallSpan)) {
+      hasTrustedSpan = true;
+      break;
+    }
+  }
 
   for (let s = 0; s < ordered.length; s++) {
     const span = ordered[s] as SyscallSpan;
@@ -1120,13 +1218,29 @@ function analyzeAuthoredSyscalls(
     for (let i = 0; i < decoded.insns.length; i++) {
       const insn = decoded.insns[i] as DecodedInsn;
       starts.add(insn.offset);
-      if (proveConstants && isIndirectControlFlow(insn)) {
-        return {
-          provedBySpan,
-          globalBlockReason:
-            "indirect control flow at offset " + String(span.file_offset + insn.offset) +
-            " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
-        };
+      if (isIndirectControlFlow(insn)) {
+        if (proveConstants) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "indirect control flow at offset " + String(span.file_offset + insn.offset) +
+              " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
+          };
+        }
+        /* Without an allowlist there is no constant to prove, but the target is still chosen
+         * at run time: a jump, call, or return can land on an audited catalog primitive's or
+         * the envelope's syscall instruction with whatever registers the caller set, which is
+         * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
+         * and their own interior is reachable only through themselves, so they keep theirs. */
+        if (hasTrustedSpan && isTrustedSpan(span) === false) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "indirect control flow at offset " + String(span.file_offset + insn.offset) +
+              " in " + span.kind + " " + span.span_id +
+              " could enter a catalog or envelope syscall site at an interior offset",
+          };
+        }
       }
       if (firstRetOffset === null && isReturnInsn(insn)) {
         firstRetOffset = insn.offset;
@@ -1141,13 +1255,21 @@ function analyzeAuthoredSyscalls(
     }
   }
 
-  if (proveConstants) {
+  /* A return instruction transfers control to an address this scan does not see. The risk
+   * exists whenever there is an authored syscall a return could enter with a bypassed constant,
+   * and whenever a trusted span holds an audited syscall site a return could enter with
+   * registers the audit never described. Only an image with neither can skip the check. */
+  if (proveConstants || hasTrustedSpan) {
     // Enforce return-target soundness: any return instruction can transfer control to an
-    // attacker-chosen authored syscall (bypassing constant setup) unless its entire span is
-    // entered exclusively via direct `call`/`bl` at offset 0 and never modifies the return
-    // address (`[rsp]` on x86-64, `x30` on AArch64).
+    // attacker-chosen syscall site (bypassing constant setup, or the audited entry) unless its
+    // entire span is entered exclusively via direct `call`/`bl` at offset 0 and never modifies
+    // the return address (`[rsp]` on x86-64, `x30` on AArch64).
     const hasCallToStart = new Set<string>();
     const hasUnsafeReturnEntry = new Set<string>();
+    /* The program entry is recorded apart from an entry some transfer creates: the loader
+     * starts it with the initial stack (`argc` on x86-64, `x30` on AArch64), so a pure body
+     * keeps whatever that stack holds, which is never an address in this image. */
+    const hasEntryPoint = new Set<string>();
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
       if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
@@ -1158,7 +1280,7 @@ function analyzeAuthoredSyscalls(
         entryVaddr >= item.span.vaddr &&
         entryVaddr < item.span.vaddr + item.span.bytes.length
       ) {
-        hasUnsafeReturnEntry.add(item.span.span_id);
+        hasEntryPoint.add(item.span.span_id);
       }
     }
     const byVaddr = allDecoded.slice();
@@ -1204,15 +1326,64 @@ function analyzeAuthoredSyscalls(
       if (item.firstRetOffset === null) {
         continue;
       }
-      const callOnlyEntry =
-        hasCallToStart.has(item.span.span_id) && hasUnsafeReturnEntry.has(item.span.span_id) === false;
-      if (callOnlyEntry === false || isPureReturnSafeBody(item.insns, arch) === false) {
+      /* Without an allowlist there is no authored syscall site to reach, so the check protects
+       * only a trusted span's audited syscall site. Two spans need no such protection: a
+       * trusted span, which is entered only at its first byte (a direct branch there is checked
+       * below, an unresolved one is refused above) so its own return goes back to the call site
+       * that entered it; and a span whose body issues a syscall, which the raw-byte scan refuses
+       * with its own code and offset. A span nothing enters needs none either: no static
+       * transfer reaches its return, and the transfer that would is itself refused. */
+      let callOnlyEntry: boolean;
+      if (proveConstants) {
+        callOnlyEntry =
+          hasCallToStart.has(item.span.span_id) &&
+          hasUnsafeReturnEntry.has(item.span.span_id) === false &&
+          hasEntryPoint.has(item.span.span_id) === false;
+      } else {
+        if (isTrustedSpan(item.span)) {
+          continue;
+        }
+        /* A digest-verified catalog placement keeps its bundle's own returns: the bytes are
+         * the shipped, statically verified bundle's, which the project chose but did not
+         * write. A catalog span whose bytes no bundle matched is project bytes and is
+         * checked like any authored span. */
+        if (item.span.pinned === true) {
+          continue;
+        }
+        let bodyIssuesSyscall = false;
+        for (let i = 0; i < item.insns.length; i++) {
+          if ((item.insns[i] as DecodedInsn).opClass === "syscall") {
+            bodyIssuesSyscall = true;
+            break;
+          }
+        }
+        if (bodyIssuesSyscall) {
+          continue;
+        }
+        const called: boolean = hasCallToStart.has(item.span.span_id);
+        const reachedByTransfer: boolean = hasUnsafeReturnEntry.has(item.span.span_id);
+        if (called === false && reachedByTransfer === false) {
+          /* Nothing transfers here. The program entry is the one exception: it runs once from
+           * the loader's stack, and the return below only reads it. */
+          if (hasEntryPoint.has(item.span.span_id) === false) {
+            continue;
+          }
+          callOnlyEntry = true;
+        } else {
+          callOnlyEntry = called && reachedByTransfer === false;
+        }
+      }
+      const pureBody: boolean =
+        proveConstants ? isPureReturnSafeBody(item.insns, arch) : preservesReturnTarget(item.insns, arch);
+      if (callOnlyEntry === false || pureBody === false) {
         return {
           provedBySpan,
           globalBlockReason:
             "uncontrolled return at offset " + String(item.span.file_offset + item.firstRetOffset) +
             " in " + item.span.kind + " " + item.span.span_id +
-            " prevents proving constant syscall numbers",
+            (proveConstants
+              ? " prevents proving constant syscall numbers"
+              : " could enter a catalog or envelope syscall site at an interior offset"),
         };
       }
     }
@@ -1285,7 +1456,7 @@ function analyzeAuthoredSyscalls(
         /* Code outside a trusted span may enter it only at its first byte, where its audited
          * path begins. Any other entry, even an instruction boundary, runs an audited syscall
          * site with registers the audit did not describe. */
-        const trusted = dst.span.kind === "envelope" || (dst.span.kind === "catalog" && dst.span.audited);
+        const trusted = isTrustedSpan(dst.span);
         if (trusted && srcSpan.span_id !== dst.span.span_id && rel !== 0) {
           return (
             "branch at offset " + String(srcSpan.file_offset + insn.offset) +
@@ -1423,9 +1594,10 @@ export function syscallPolicy(
   }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
-  /* The structural checks (decoding, branch destinations, audited entry points) matter for
-   * every image, because code can reach a trusted syscall site without any authored syscall.
-   * The constant-number proof only matters when authored syscalls are allowed. */
+  /* The structural checks (decoding, branch destinations, audited entry points, unresolved
+   * transfers) matter for every image, because code can reach a trusted syscall site without
+   * any authored syscall. The constant-number proof only matters when authored syscalls are
+   * allowed. */
   const analysis: AuthoredSyscallAnalysis =
     analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0);
   if (analysis.globalBlockReason !== null) {

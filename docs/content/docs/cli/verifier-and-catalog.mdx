@@ -308,8 +308,17 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, because a code address
   would enter a site with the interrupted registers instead of the proved constant. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared
-  site fails closed with `elf-syscall`. `sysenter`, `hvc`, `smc`, and non-zero `svc` immediates
-  are refused everywhere.
+  site fails closed with `elf-syscall`. Without `allowed_syscalls` the same rule protects the sites
+  that remain: while the image holds the envelope, an audited catalog syscall primitive, or a
+  catalog placement whose bytes match its bundle, a span the project wrote may contain no indirect
+  jump or indirect call, and no return it cannot vouch for, because the transfer's target is chosen
+  at run time and could be a trusted `syscall` instruction. A return is accepted in such a span
+  only when a direct `call` at offset 0 enters it, or the loader starts it as the entry, and its
+  body issues no `syscall`, rewrites nothing the return reads (on x86-64 no stack movement and no
+  store through the stack pointer or a register derived from it; on AArch64 no write to `x30`),
+  and carries only a plain `ret`; a catalog placement that matches its bundle keeps the bundle's
+  own returns. `sysenter`,
+  `hvc`, `smc`, and non-zero `svc` immediates are refused everywhere.
 - With `--cet required` on x86-64, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64`
   entry), failing with `elf-cet` otherwise (including on AArch64 images). On AArch64,
   `PT_GNU_PROPERTY` BTI and PAC bits are parsed and reported in `elf.hardening` (`arm64_bti` and

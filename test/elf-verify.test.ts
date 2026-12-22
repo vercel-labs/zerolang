@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { KEY_FILE, runCli } from "./harness.ts";
+import { KEY_FILE, ROOT, readHexFile, runCli } from "./harness.ts";
 import {
   ARM64_PIE_ENVELOPE_BYTES,
   ARM64_PIE_ENVELOPE_SHA256,
@@ -97,6 +97,9 @@ const LEAF: string = "31c0c3";
 /** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
 const CATALOG_EXIT: string = "b8e70000000f05ebf7";
 
+/** The bytes of `catalog/sys/read@0.0.0`: `xor eax,eax` ; `syscall` ; `ret`, syscall at +2. */
+const CATALOG_READ: string = "31c00f05c3";
+
 /** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
 const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
   readFileSync(new URL("../catalog/sys/exit@0.0.0/manifest.json", import.meta.url), "utf8"),
@@ -136,20 +139,55 @@ function cc(count: number): string {
 }
 
 /** The RX payload: envelope, trap padding, leaf, trap padding, catalog range, padding. */
-function codeHex(options: { leafHex?: string; leafUsed?: number; leafHexLength?: number } = {}): string {
+function codeHex(
+  options: { leafHex?: string; leafUsed?: number; leafHexLength?: number; catalogHex?: string } = {},
+): string {
   const leafHex = options.leafHex ?? LEAF;
   const leafUsed = options.leafHexLength ?? options.leafUsed ?? parseHex(leafHex).length;
+  const catalogHex = options.catalogHex ?? CATALOG_EXIT;
   const envelope = parseHex(ENVELOPE).length;
   return (
     ENVELOPE +
     cc(LEAF_RANGE_OFFSET - CODE_OFFSET - envelope) +
     leafHex +
     cc(LEAF_CAPACITY - leafUsed) +
-    CATALOG_EXIT +
-    cc(CATALOG_CAPACITY - parseHex(CATALOG_EXIT).length) +
+    catalogHex +
+    cc(CATALOG_CAPACITY - parseHex(catalogHex).length) +
     cc(CODE_SIZE - (CATALOG_OFFSET - CODE_OFFSET) - CATALOG_CAPACITY)
   );
 }
+
+/** The RX payload with no envelope: each part at its file offset, 0xcc everywhere else. */
+function standalonePayload(parts: readonly (readonly [number, string])[]): string {
+  const sorted = parts.slice().sort((a, b) => a[0] - b[0]);
+  let at = CODE_OFFSET;
+  let out = "";
+  for (const [off, hex] of sorted) {
+    out += cc(off - at);
+    out += hex;
+    at = off + parseHex(hex).length;
+  }
+  return out + cc(CODE_SIZE - (at - CODE_OFFSET));
+}
+
+/** A 32-bit little-endian immediate, as hex. */
+function le32(value: number): string {
+  let out = "";
+  let v = value;
+  for (let i = 0; i < 4; i++) {
+    out += (v & 0xff).toString(16).padStart(2, "0");
+    v = Math.floor(v / 256);
+  }
+  return out;
+}
+
+/** `call rel32` at `fromVa`, reaching `toVa`. */
+function callHex(fromVa: number, toVa: number): string {
+  return "e8" + le32(toVa - (fromVa + 5));
+}
+
+/** Address of the read bundle's `syscall` inside the catalog range. */
+const CATALOG_READ_SITE: number = CODE_VA + (CATALOG_OFFSET - CODE_OFFSET) + 2;
 
 function write16(out: Uint8Array, at: number, value: number): void {
   out[at] = value & 0xff;
@@ -1868,6 +1906,232 @@ test("code outside a trusted span may enter it only at its entry", () => {
   const caller = authored([...hex("e8"), ...jumpTo(0x1000, 5, 0x2000), ...hex("ebfe")], 0x1000);
   const ok = syscallPolicy([caller, catalogExit(0x2000)] as never, X86_64_ARCH, ["read"], 0x1000);
   assert.equal(ok.ok, true, ok.ok ? "" : ok.message);
+});
+
+/* ---- unresolved transfers into a trusted syscall site ------------------ */
+
+/** A catalog range holding the shipped, audited `sys/read` primitive. */
+function readCatalogRange(): CatalogRange {
+  return {
+    range_id: "catalog/read@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: parseHex(CATALOG_READ).length,
+    verification_mode: "audited_syscall_primitive",
+    side_effect_class: "syscall:read",
+  };
+}
+
+/** `mov eax, 1` ; `mov ebx, <site>` ; jmp through the register. */
+const JUMP_TO_SITE: string = "b801000000bb" + le32(CATALOG_READ_SITE);
+const PUSH_RET_TO_SITE: string = JUMP_TO_SITE + "53c3";
+const JMP_REG_TO_SITE: string = JUMP_TO_SITE + "ffe3";
+
+test("an indirect jump into a catalog syscall site is refused without allowed_syscalls", () => {
+  /* The leaf holds no syscall byte and the project declares no authored syscall, so the only
+   * way a syscall runs is the jump: rbx names the audited primitive's `syscall`, which would
+   * run with rax = 1 (write) and the leaf's arguments. The jump target is not static, so the
+   * verifier refuses the transfer instead of the site. */
+  const result = verifyElf(
+    bytesOf(image({
+      codeHex: standalonePayload([
+        [LEAF_RANGE_OFFSET, JMP_REG_TO_SITE],
+        [CATALOG_OFFSET, CATALOG_READ],
+      ]),
+      entry: CODE_VA + (LEAF_RANGE_OFFSET - CODE_OFFSET),
+    })),
+    {
+      ranges: [{
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: parseHex(JMP_REG_TO_SITE).length,
+        allowed_edges: [],
+      }],
+      catalog: [readCatalogRange()],
+      layout: "standalone",
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(
+    result.message,
+    new RegExp("indirect control flow at offset " + String(LEAF_RANGE_OFFSET + parseHex(JUMP_TO_SITE).length)),
+  );
+  assert.match(result.message, /could enter a catalog or envelope syscall site at an interior offset/);
+});
+
+test("push and ret into a catalog syscall site is refused without allowed_syscalls", () => {
+  /* The push and ret never leave rax = 1 and never take a direct branch, so a policy that
+   * watched only direct targets saw nothing. The return address is the primitive's `syscall`. */
+  const result = verifyElf(
+    bytesOf(image({
+      codeHex: standalonePayload([
+        [LEAF_RANGE_OFFSET, PUSH_RET_TO_SITE],
+        [CATALOG_OFFSET, CATALOG_READ],
+      ]),
+      entry: CODE_VA + (LEAF_RANGE_OFFSET - CODE_OFFSET),
+    })),
+    {
+      ranges: [{
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: parseHex(PUSH_RET_TO_SITE).length,
+        allowed_edges: [],
+      }],
+      catalog: [readCatalogRange()],
+      layout: "standalone",
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(
+    result.message,
+    new RegExp("uncontrolled return at offset " + String(LEAF_RANGE_OFFSET + parseHex(JUMP_TO_SITE).length + 1)),
+  );
+  assert.match(result.message, /could enter a catalog or envelope syscall site at an interior offset/);
+});
+
+test("an indirect jump into a catalog syscall site is refused in the envelope layout", () => {
+  /* The same transfer from the leaf the pinned envelope calls, next to the same audited
+   * primitive: the layout the default `verify-elf` and `run-elf` use. */
+  const result = verify(
+    bytesOf(image({ codeHex: codeHex({ leafHex: JMP_REG_TO_SITE, catalogHex: CATALOG_READ }) })),
+    {
+      ranges: [{
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: parseHex(JMP_REG_TO_SITE).length,
+        allowed_edges: [],
+      }],
+      catalog: [readCatalogRange()],
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /indirect control flow at offset \d+ in authored leaf_main could enter/);
+});
+
+test("push and ret into a catalog syscall site is refused in the envelope layout", () => {
+  const result = verify(
+    bytesOf(image({ codeHex: codeHex({ leafHex: PUSH_RET_TO_SITE, catalogHex: CATALOG_READ }) })),
+    {
+      ranges: [{
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: parseHex(PUSH_RET_TO_SITE).length,
+        allowed_edges: [],
+      }],
+      catalog: [readCatalogRange()],
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.match(result.message, /uncontrolled return at offset \d+ in authored leaf_main could enter/);
+});
+
+test("a leaf that returns through the envelope still verifies without allowed_syscalls", () => {
+  /* The match for the four refusals above: the envelope calls the leaf, so its plain ret
+   * reaches the call site, and no unchecked transfer exists. */
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex: "31c0c3" }) })), {});
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.code, "verified");
+});
+
+test("calling a catalog primitive at its entry still verifies without allowed_syscalls", () => {
+  /* A catalog primitive that returns is the documented way to call one: the call lands on its
+   * first byte, and its ret goes back to the instruction after the call. */
+  const leafHex = callHex(CODE_VA + (LEAF_RANGE_OFFSET - CODE_OFFSET), CODE_VA + (CATALOG_OFFSET - CODE_OFFSET))
+    + "31c0c3";
+  const result = verify(
+    bytesOf(image({ codeHex: codeHex({ leafHex, catalogHex: CATALOG_READ }) })),
+    {
+      ranges: [{
+        range_id: "leaf_main",
+        file_offset: LEAF_RANGE_OFFSET,
+        capacity: LEAF_CAPACITY,
+        used_length: parseHex(leafHex).length,
+        allowed_edges: [],
+      }],
+      catalog: [readCatalogRange()],
+    },
+  );
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.code, "verified");
+});
+
+test("a digest-verified catalog placement keeps its bundle's own returns", () => {
+  /* `img/aa_resolve` saves callee registers and restores them before it returns, which is
+   * ordinary for a catalog routine and indistinguishable from a forged return target when the
+   * bytes are the project's own. As the shipped bundle's bytes, matched by digest, it keeps the
+   * bundle's stack discipline: the same image is accepted with the pin and refused without it. */
+  const routine = Array.from(readHexFile(join(ROOT, "catalog/img/aa_resolve@0.0.0/x86_64/code.hex")));
+  assert.equal(routine.length <= 0x200, true, "the fixture fits the range below");
+  const routineHex = routine.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const capacity = 0x200;
+  const payload = (
+    ENVELOPE_HEX +
+    cc(LEAF_RANGE_OFFSET - CODE_OFFSET - parseHex(ENVELOPE_HEX).length) +
+    routineHex +
+    cc(capacity - routine.length) +
+    cc(CODE_SIZE - (LEAF_RANGE_OFFSET - CODE_OFFSET) - capacity)
+  );
+  const placedRange: CatalogRange = {
+    range_id: "catalog/aa_resolve@0.0.0",
+    file_offset: LEAF_RANGE_OFFSET,
+    capacity,
+    used_length: routine.length,
+    verification_mode: "self_verified",
+    side_effect_class: "mem_write",
+  };
+  const imageBytes = bytesOf(image({ codeHex: payload }));
+
+  const pinned = verifyElf(imageBytes, {
+    ranges: [],
+    catalog: [placedRange],
+    pinnedCatalog: [placedRange.range_id],
+  });
+  assert.equal(pinned.ok, true, pinned.message);
+
+  const unpinned = verifyElf(imageBytes, { ranges: [], catalog: [placedRange] });
+  assert.equal(unpinned.ok, false);
+  assert.equal(unpinned.code, "elf-syscall");
+  assert.match(unpinned.message, /uncontrolled return/);
+});
+
+test("an indirect jump in an image with no trusted span still verifies", () => {
+  /* With no envelope and no audited catalog span there is no syscall site a jump can enter,
+   * so dispatch through a register stays allowed. */
+  const landing = LEAF_RANGE_OFFSET + LEAF_CAPACITY;
+  const leafHex = "bb" + le32(CODE_VA + (landing - CODE_OFFSET)) + "ffe3";
+  const result = verifyElf(
+    bytesOf(image({
+      codeHex: standalonePayload([[LEAF_RANGE_OFFSET, leafHex], [landing, "ebfe"]]),
+      entry: CODE_VA + (LEAF_RANGE_OFFSET - CODE_OFFSET),
+    })),
+    {
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: LEAF_RANGE_OFFSET,
+          capacity: LEAF_CAPACITY,
+          used_length: parseHex(leafHex).length,
+          allowed_edges: [],
+        },
+        { range_id: "landing", file_offset: landing, capacity: 0x10, used_length: 2, allowed_edges: [] },
+      ],
+      catalog: [],
+      layout: "standalone",
+    },
+  );
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.code, "verified");
 });
 
 test("verify-elf refuses a signal handler that could enter an approved syscall site", () => {

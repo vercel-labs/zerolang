@@ -14,7 +14,12 @@ import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
-import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../catalog/place.ts";
+import {
+  envelopeEntryPlacementProblem,
+  placedRangeProblem,
+  resolveBundle,
+  type CatalogBundle,
+} from "../catalog/place.ts";
 import { loadProject, profileForAbi, projectPath } from "../project/project.ts";
 import {
   verifyElf,
@@ -148,6 +153,28 @@ export function verifyElfAgainstProject(
 
   const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
   const elfProfile = profileForAbi(loaded.project.file.abi, arch);
+  /* A placement whose bytes already match the bundle its record names holds the bundle's
+   * own bytes, not the project's, so the syscall policy may trust its stack discipline. A
+   * placement that does not match keeps no such trust and is refused below, as before. */
+  const pinnedCatalog: string[] = [];
+  const resolvedByRange = new Map<string, CatalogBundle>();
+  for (const range of loaded.project.file.ranges) {
+    if (range.catalog === undefined) {
+      continue;
+    }
+    const resolved = resolveBundle(range.catalog);
+    if (resolved.ok === false) {
+      /* The range names a bundle that is not in this catalog or does not verify. That is a
+       * fact about the project, not the image, and the post-pass below reports it with the
+       * bundle's own code; report it before the image policy so a placement problem is never
+       * reported as a syscall problem. */
+      return { status: "project", code: resolved.code, message: resolved.message };
+    }
+    resolvedByRange.set(range.range_id, resolved);
+    if (placedRangeProblem(image, range, resolved) === null) {
+      pinnedCatalog.push(range.range_id);
+    }
+  }
   const report: ElfVerifyResult = verifyElf(image, {
     ranges,
     catalog: catalog.ranges === null ? [] : catalog.ranges,
@@ -160,6 +187,7 @@ export function verifyElfAgainstProject(
     btiPac: options.btiPac,
     indirectTargets: options.indirectTargets,
     allowedSyscalls: loaded.project.file.allowed_syscalls,
+    pinnedCatalog,
   });
   if (report.ok === false) {
     return { status: "refused", report };
@@ -172,9 +200,10 @@ export function verifyElfAgainstProject(
     if (range.catalog === undefined) {
       continue;
     }
-    const resolved = resolveBundle(range.catalog);
-    if (resolved.ok === false) {
-      return { status: "project", code: resolved.code, message: resolved.message };
+    /* The pre-pass above already resolved and verified this bundle. */
+    const resolved = resolvedByRange.get(range.range_id);
+    if (resolved === undefined) {
+      return { status: "project", code: "project-invalid", message: "range " + range.range_id + " lost its catalog pin" };
     }
     const problem =
       placedRangeProblem(image, range, resolved) ??
