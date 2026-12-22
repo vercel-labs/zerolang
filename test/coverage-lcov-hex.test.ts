@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -42,9 +42,18 @@ function withTempKey<T>(fn: (work: string) => T): T {
   }
 }
 
-test("LCOV helpers sanitize TN and listing filenames and emit '-' for unevaluated branches", () => {
+test("LCOV helpers sanitize TN and listing filenames injectively and emit '-' for unevaluated branches", () => {
   assert.equal(sanitizeLcovTestName("core/adler32@0.0.0"), "core_adler32_0_0_0");
-  assert.equal(sanitizeListingFilename("core/memchr"), "core_memchr.hex");
+  // Distinct range IDs must never collapse to the same listing filename.
+  const f1 = sanitizeListingFilename("core/memchr");
+  const f2 = sanitizeListingFilename("core_memchr");
+  const f3 = sanitizeListingFilename("foo");
+  const f4 = sanitizeListingFilename("foo.hex");
+  const f5 = sanitizeListingFilename("Foo");
+  assert.ok(f1.startsWith("core_memchr-") && f1.endsWith(".hex"));
+  assert.notEqual(f1, f2);
+  assert.notEqual(f3, f4);
+  assert.notEqual(f3.toLowerCase(), f5.toLowerCase());
 
   const parsed = parseHexInput(LEAF_CLAMP_HEX);
   assert.equal(parsed.ok, true);
@@ -154,7 +163,7 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     assert.equal(expJson.branches_found, 6);
     assert.equal(expJson.branches_hit, 4);
 
-    assert.equal(existsSync(join(listingDir, "leaf_main.hex")), true);
+    assert.equal(existsSync(join(listingDir, sanitizeListingFilename("leaf_main"))), true);
     const infoText = readFileSync(infoPath, "utf8");
     assert.ok(infoText.includes("TN:tested\n"));
     assert.ok(infoText.includes("FN:2,11,leaf_main\n"));
@@ -182,6 +191,114 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     // 4. Negative CLI checks
     assert.equal(runCli(["coverage", "show"]).status, 2);
     assert.equal(runCli(["coverage", "export", "--project", projDir, "--counters", covDir, "--format", "bogus", "-o", infoPath]).status, 2);
+
+    // 5. Unwritable --listing-dir (path is an existing regular file) returns structured cov-write-failed instead of throwing
+    const blockingFile = join(work, "not-a-dir");
+    writeFileSync(blockingFile, "x", "utf8");
+    const badListing = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      blockingFile,
+      "-o",
+      join(work, "blocked.info"),
+    ]);
+    assert.equal(badListing.status, 1);
+    assert.equal((JSON.parse(badListing.stdout) as { code: string }).code, "cov-write-failed");
+
+    // 6. Symlink planted inside --listing-dir pointing to an outside file must be refused and never truncate the target
+    const symListingDir = join(work, "sym-listings");
+    mkdirSync(symListingDir, { recursive: true });
+    const outsideVictim = join(work, "outside-victim.txt");
+    writeFileSync(outsideVictim, "DO NOT TRUNCATE\n", "utf8");
+    symlinkSync(outsideVictim, join(symListingDir, sanitizeListingFilename("leaf_main")));
+    const symFileRes = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      symListingDir,
+      "-o",
+      join(work, "sym-file.info"),
+    ]);
+    assert.equal(symFileRes.status, 1);
+    assert.equal((JSON.parse(symFileRes.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outsideVictim, "utf8"), "DO NOT TRUNCATE\n");
+
+    // 7. Symlink passed as --listing-dir itself must also be refused
+    const realTargetDir = join(work, "real-dir");
+    mkdirSync(realTargetDir, { recursive: true });
+    const symlinkDir = join(work, "symlink-dir");
+    symlinkSync(realTargetDir, symlinkDir);
+    const symDirRes = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      symlinkDir,
+      "-o",
+      join(work, "sym-dir.info"),
+    ]);
+    assert.equal(symDirRes.status, 1);
+    assert.equal((JSON.parse(symDirRes.stdout) as { code: string }).code, "cov-write-failed");
+
+    // 8. Multi-range project with range IDs `foo` and `foo.hex` produces two distinct SF files and never merges counts
+    const multiDir = join(work, "arm64-injective");
+    const mCreate = runCli([
+      "create",
+      multiDir,
+      "--target",
+      "linux-aarch64",
+      "--range",
+      "foo:0:128",
+      "--range",
+      "foo.hex:128:128",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+      "--tests-file",
+      testsPath,
+    ]);
+    assert.equal(mCreate.status, 0, mCreate.stderr || mCreate.stdout);
+    const mCov = join(work, "multi-cov");
+    assert.equal(runCli(["test", "--project", multiDir, "--range", "foo", "--coverage", "--coverage-dir", mCov]).status, 0);
+    const mList = join(work, "multi-listings");
+    const mInfo = join(work, "multi.info");
+    const mExp = runCli([
+      "coverage",
+      "export",
+      "--project",
+      multiDir,
+      "--counters",
+      mCov,
+      "--format",
+      "lcov",
+      "--listing-dir",
+      mList,
+      "-o",
+      mInfo,
+    ]);
+    assert.equal(mExp.status, 0, mExp.stderr || mExp.stdout);
+    assert.equal(existsSync(join(mList, sanitizeListingFilename("foo"))), true);
+    assert.equal(existsSync(join(mList, sanitizeListingFilename("foo.hex"))), true);
+    const mInfoText = readFileSync(mInfo, "utf8");
+    assert.ok(mInfoText.includes(sanitizeListingFilename("foo")));
+    assert.ok(mInfoText.includes(sanitizeListingFilename("foo.hex")));
   });
 });
 

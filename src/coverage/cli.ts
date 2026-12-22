@@ -31,7 +31,7 @@ import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { runProjectLeafCasesWithCoverage } from "./collect.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import { renderHexView } from "./hex-view.ts";
-import { emitLcovTested } from "./lcov.ts";
+import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
@@ -781,26 +781,29 @@ function runExportSubcommand(args: readonly string[]): number {
       requirePassingTestsOnly,
     });
     try {
-      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", null);
     } catch (err) {
-      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
     return EXIT_OK;
   }
 
   const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
-  const lcov = emitLcovTested(ctx.displayMap, ctx.merged, {
-    listingDir: effectiveListingDir,
-    testName,
-    scope,
-    requirePassingTestsOnly,
-    writeListings: true,
-  });
+  let lcov: LcovEmitResult;
   try {
-    writeFileSync(outputPath, lcov.text, "utf8");
+    lcov = emitLcovTested(ctx.displayMap, ctx.merged, {
+      listingDir: effectiveListingDir,
+      testName,
+      scope,
+      requirePassingTestsOnly,
+      writeListings: true,
+    });
+    writeFileSafeNoFollow(outputPath, lcov.text, null);
   } catch (err) {
-    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+    const msg: string = err instanceof Error ? err.message : String(err);
+    return refuse("cov-write-failed", "cannot write LCOV export to " + outputPath + " (" + effectiveListingDir + "): " + msg);
   }
   emit(
     JSON.stringify(

@@ -2,14 +2,27 @@
  * LCOV 2.0 tracefile emitter (`zero coverage export --format lcov`).
  *
  * Emits real dynamic execution counts only (`TN:tested` by default), writes real
- * one-instruction-per-line listing files into `--listing-dir` so `genhtml` resolves
- * every `SF:` path, sanitizes `TN:` to `[A-Za-z0-9_]`, emits LCOV 2.0 `FN:<start>,<end>,<name>`,
- * uses gapless 0-based per-line block IDs in `BRDA:`, distinguishes `-` (unevaluated
- * branch) from `0` (evaluated untaken arm) per `geninfo(1)`, and guarantees a `DA:`
- * record for every `BRDA:` line.
+ * one-instruction-per-line listing files into `--listing-dir` using injective
+ * hash-suffixed filenames and symlink-safe `O_NOFOLLOW`/`O_EXCL` writes so `genhtml`
+ * resolves every `SF:` path safely, sanitizes `TN:` to `[A-Za-z0-9_]`, emits LCOV 2.0
+ * `FN:<start>,<end>,<name>`, uses gapless 0-based per-line block IDs in `BRDA:`,
+ * distinguishes `-` (unevaluated branch) from `0` (evaluated untaken arm) per `geninfo(1)`,
+ * and guarantees a `DA:` record for every `BRDA:` line.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  type Stats,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 import {
   saturatingAdd,
@@ -23,6 +36,10 @@ import {
   type MappedLine,
   type MappedRoutine,
 } from "./types.ts";
+
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const EXCLUSIVE_WRITE_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 export type LcovEmitOptions = {
   listingDir: string;
@@ -51,15 +68,104 @@ export function sanitizeLcovTestName(name: string): string {
   return cleaned.length > 0 ? cleaned : "tested";
 }
 
-/** Sanitizes a routine/range name into a clean `.hex` filename (no `::` or separators). */
+/**
+ * Maps a raw `range_id` injectively to a clean `.hex` filename by appending a 12-hex-char
+ * SHA-256 hash of the raw `range_id`, preventing collisions across distinct range IDs
+ * (such as `foo` vs `foo.hex`, `core/foo` vs `core_foo`, or case variants).
+ */
 export function sanitizeListingFilename(rangeId: string): string {
   const cleaned = rangeId.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
-  const base = cleaned.length > 0 ? cleaned : "routine";
-  return base.endsWith(".hex") ? base : base + ".hex";
+  const base = cleaned.length > 0 ? cleaned.slice(0, 64) : "routine";
+  const suffix = createHash("sha256").update(rangeId, "utf8").digest("hex").slice(0, 12);
+  return base + "-" + suffix + ".hex";
 }
 
 function normalizePosixPath(p: string): string {
   return p.split("\\").join("/");
+}
+
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Ensures `dir` is a real non-symlink directory (creating it if absent). */
+function ensureSafeListingDir(dir: string): string {
+  const resolvedDir = resolve(dir);
+  const existing = lstatOrNull(resolvedDir);
+  if (existing !== null) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error("listing directory must be a real directory, not a symlink or file: " + dir);
+    }
+  } else {
+    mkdirSync(resolvedDir, { recursive: true });
+    const created = lstatSync(resolvedDir);
+    if (created.isSymbolicLink() || !created.isDirectory()) {
+      throw new Error("listing directory must be a real directory: " + dir);
+    }
+  }
+  return resolvedDir;
+}
+
+/**
+ * Writes `content` to `destPath` strictly inside `resolvedDir`, refusing any pre-existing
+ * symlink (including broken symlinks) or non-regular file at `destPath` and creating the
+ * staged file with `O_EXCL | O_NOFOLLOW`.
+ */
+export function writeFileSafeNoFollow(destPath: string, content: string, resolvedDir: string | null): void {
+  const resolvedDest = resolve(destPath);
+  if (resolvedDir !== null) {
+    const prefix = resolvedDir.endsWith(sep) ? resolvedDir : resolvedDir + sep;
+    if (!resolvedDest.startsWith(prefix)) {
+      throw new Error("refusing to write outside listing directory: " + destPath);
+    }
+  }
+  const before = lstatOrNull(resolvedDest);
+  if (before !== null && (before.isSymbolicLink() || !before.isFile())) {
+    throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
+  }
+
+  const nonce = createHash("sha256")
+    .update(resolvedDest + ":" + String(process.pid) + ":" + String(Date.now()) + ":" + String(content.length))
+    .digest("hex")
+    .slice(0, 12);
+  const tmpPath = resolvedDest + ".tmp-" + nonce;
+  const buf = Buffer.from(content, "utf8");
+  let fd = -1;
+  try {
+    fd = openSync(tmpPath, EXCLUSIVE_WRITE_FLAGS, 0o600);
+    let written = 0;
+    while (written < buf.length) {
+      const n = writeSync(fd, buf, written, buf.length - written);
+      if (n <= 0) break;
+      written += n;
+    }
+    closeSync(fd);
+    fd = -1;
+    // Re-check destination via lstatSync before rename so even a broken symlink is refused.
+    const after = lstatOrNull(resolvedDest);
+    if (after !== null && (after.isSymbolicLink() || !after.isFile())) {
+      throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
+    }
+    renameSync(tmpPath, resolvedDest);
+  } catch (err) {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+    try {
+      if (lstatOrNull(tmpPath) !== null) unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
 }
 
 /**
@@ -111,12 +217,14 @@ export function emitLcovTested(
     a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
   );
 
+  let resolvedListingDir: string | null = null;
   if (writeListings && selected.length > 0) {
-    mkdirSync(options.listingDir, { recursive: true });
+    resolvedListingDir = ensureSafeListingDir(options.listingDir);
   }
 
   const out: string[] = [];
   const listingFiles: string[] = [];
+  const usedListingKeys = new Set<string>();
   let totalLf = 0;
   let totalLh = 0;
   let totalBrf = 0;
@@ -135,13 +243,19 @@ export function emitLcovTested(
       sfPath = normalizePosixPath(options.useRelativeSf === true ? firstLineFile : resolve(firstLineFile));
     } else {
       const fileName = sanitizeListingFilename(routine.range_id);
+      const dedupeKey = fileName.toLowerCase();
+      if (usedListingKeys.has(dedupeKey)) {
+        throw new Error("listing filename collision for range '" + routine.range_id + "': " + fileName);
+      }
+      usedListingKeys.add(dedupeKey);
+
       const diskPath = join(options.listingDir, fileName);
       if (writeListings) {
         const listingLines: string[] = [];
         for (let i = 0; i < routine.lines.length; i++) {
           listingLines.push((routine.lines[i] as MappedLine).text);
         }
-        writeFileSync(diskPath, listingLines.join("\n") + "\n", "utf8");
+        writeFileSafeNoFollow(diskPath, listingLines.join("\n") + "\n", resolvedListingDir);
       }
       listingFiles.push(diskPath);
       sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
