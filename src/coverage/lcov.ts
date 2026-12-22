@@ -10,10 +10,10 @@
  * and guarantees a `DA:` record for every `BRDA:` line.
  */
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "./safe-io.ts";
+import { openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow, type SafeDirHandle } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -121,9 +121,9 @@ export function emitLcovTested(
     a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
   );
 
-  let resolvedListingDir: string | null = null;
+  let listingHandle: SafeDirHandle | null = null;
   if (writeListings && selected.length > 0) {
-    resolvedListingDir = ensureSafeDirNoSymlink(options.listingDir, null);
+    listingHandle = openSafeDirFd(options.listingDir, null);
   }
 
   const out: string[] = [];
@@ -134,6 +134,7 @@ export function emitLcovTested(
   let totalBrf = 0;
   let totalBrh = 0;
 
+  try {
   for (let ri = 0; ri < selected.length; ri++) {
     const routine = selected[ri] as MappedRoutine;
     let sfPath: string;
@@ -153,13 +154,15 @@ export function emitLcovTested(
       }
       usedListingKeys.add(dedupeKey);
 
-      const diskPath = join(options.listingDir, fileName);
-      if (writeListings) {
+      let diskPath: string;
+      if (writeListings && listingHandle !== null) {
         const listingLines: string[] = [];
         for (let i = 0; i < routine.lines.length; i++) {
           listingLines.push((routine.lines[i] as MappedLine).text);
         }
-        writeFileSafeNoFollow(diskPath, listingLines.join("\n") + "\n", resolvedListingDir);
+        diskPath = writeFileInSafeDirFd(listingHandle, fileName, listingLines.join("\n") + "\n");
+      } else {
+        diskPath = join(options.listingDir, fileName);
       }
       listingFiles.push(diskPath);
       sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
@@ -244,6 +247,15 @@ export function emitLcovTested(
     out.push("end_of_record");
     totalLf += lf;
     totalLh += lh;
+  }
+  } finally {
+    if (listingHandle !== null && listingHandle.fd >= 0) {
+      try {
+        closeSync(listingHandle.fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 
   return {

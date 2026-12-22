@@ -5,12 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { emitLcovTested, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
+import { normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
 import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -357,6 +358,27 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     const mInfoText = readFileSync(mInfo, "utf8");
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo")));
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo.hex")));
+
+    // 9. Live TOCTOU race test + macOS /tmp and /var alias normalization
+    if (process.platform === "linux") {
+      const raceSub = join(work, "lcov-race-sub");
+      const raceMoved = join(work, "lcov-race-moved");
+      const raceVictim = join(work, "lcov-race-victim");
+      mkdirSync(raceSub, { recursive: true });
+      mkdirSync(raceVictim, { recursive: true });
+      const handle = openSafeDirFd(raceSub, work);
+      try {
+        renameSync(raceSub, raceMoved);
+        symlinkSync(raceVictim, raceSub);
+        writeFileInSafeDirFd(handle, "anchored.hex", "0000: c3\n");
+      } finally {
+        if (handle.fd >= 0) closeSync(handle.fd);
+      }
+      assert.equal(readFileSync(join(raceMoved, "anchored.hex"), "utf8"), "0000: c3\n");
+      assert.equal(readdirSync(raceVictim).length, 0);
+    }
+    assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
+    assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
   });
 });
 
