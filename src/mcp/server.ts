@@ -6,6 +6,7 @@
  * limits, and process-group cleanup on cancellation or shutdown.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { writeSync } from "node:fs";
 
 import {
   INTERNAL_ERROR,
@@ -174,13 +175,51 @@ export function errorResult(message: string): JsonObject {
   };
 }
 
+const WINDOWS_FALLBACK_SYSTEM_ROOT = "C:\\Windows";
+const WINDOWS_TASKKILL_SUFFIX = "\\System32\\taskkill.exe";
+const WINDOWS_SEGMENT_RE = /^[^<>:"|?*%&;/'\x00-\x1f\\]+$/;
+
+/**
+ * Resolves Windows `taskkill.exe` as an absolute path under `%SystemRoot%\System32`,
+ * validating `SystemRoot` against relative, UNC, traversal, and control-character inputs
+ * and falling back to `C:\Windows\System32\taskkill.exe`. Never resolves via PATH or cwd.
+ */
+export function resolveWindowsTaskkillPath(
+  systemRoot: string | undefined = process.env["SystemRoot"] ?? process.env["SYSTEMROOT"],
+): string {
+  if (systemRoot === undefined || systemRoot.length < 4) {
+    return WINDOWS_FALLBACK_SYSTEM_ROOT + WINDOWS_TASKKILL_SUFFIX;
+  }
+  if (systemRoot.trim() !== systemRoot) {
+    return WINDOWS_FALLBACK_SYSTEM_ROOT + WINDOWS_TASKKILL_SUFFIX;
+  }
+  const normalized = systemRoot.endsWith("\\")
+    ? systemRoot.slice(0, systemRoot.length - 1)
+    : systemRoot;
+  if (/^[A-Za-z]:\\/.test(normalized) === false) {
+    return WINDOWS_FALLBACK_SYSTEM_ROOT + WINDOWS_TASKKILL_SUFFIX;
+  }
+  const rest = normalized.slice(3);
+  if (rest.length === 0) {
+    return WINDOWS_FALLBACK_SYSTEM_ROOT + WINDOWS_TASKKILL_SUFFIX;
+  }
+  const segments = rest.split("\\");
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i] as string;
+    if (seg.length === 0 || seg === "." || seg === ".." || WINDOWS_SEGMENT_RE.test(seg) === false) {
+      return WINDOWS_FALLBACK_SYSTEM_ROOT + WINDOWS_TASKKILL_SUFFIX;
+    }
+  }
+  return normalized + WINDOWS_TASKKILL_SUFFIX;
+}
+
 /**
  * Stops a child and every process it spawned: its process group on POSIX (even after
- * the child itself has exited) and its process tree on Windows.
+ * the child itself has exited) and its process tree on Windows via absolute `taskkill.exe`.
  */
 export function killTree(child: ChildProcess): void {
   const pid = child.pid;
-  if (pid === undefined) {
+  if (pid === undefined || pid <= 0) {
     return;
   }
   if (
@@ -191,8 +230,12 @@ export function killTree(child: ChildProcess): void {
   }
   try {
     if (process.platform === "win32") {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      const taskkillPath = resolveWindowsTaskkillPath();
+      const system32Dir = taskkillPath.slice(0, taskkillPath.length - "\\taskkill.exe".length);
+      const killer = spawn(taskkillPath, ["/pid", String(pid), "/T", "/F"], {
+        cwd: system32Dir,
         stdio: "ignore",
+        windowsHide: true,
       });
       killer.on("error", () => {
         try {
@@ -230,6 +273,7 @@ export class McpServer {
   private readonly outputDrainMs: number;
   private readonly running: Map<string, RunningCall> = new Map<string, RunningCall>();
   private readonly idle: (() => void)[] = [];
+  private stopped = false;
 
   constructor(options: McpServerOptions) {
     this.info = { name: SERVER_NAME, version: options.version };
@@ -330,6 +374,7 @@ export class McpServer {
 
   /** Stops every running tool call and its child process tree. */
   stopAll(): void {
+    this.stopped = true;
     for (const call of this.running.values()) {
       call.cancelled = true;
       if (call.child !== null) {
@@ -378,6 +423,9 @@ export class McpServer {
   }
 
   private startCall(id: RequestId, params: JsonObject): void {
+    if (this.stopped) {
+      return;
+    }
     const name = params["name"];
     if (typeof name !== "string") {
       throw new RpcError(INVALID_PARAMS, "tools/call needs a tool name");
@@ -550,13 +598,58 @@ export class McpServer {
   }
 }
 
+/** Attaches an error listener to a stdio stream so a broken pipe stops child trees cleanly. */
+function onStreamError( // scriptc-allow SC6107 — Node's stdio stream typings leave on("error") untyped
+  stream: NodeJS.WriteStream | NodeJS.ReadStream,
+  handler: () => void,
+): void {
+  stream.on("error", () => {
+    handler();
+  });
+}
+
 /**
  * Serves MCP over stdin and stdout until stdin ends, drains running calls, and exits
- * once stdout has flushed. SIGTERM and SIGINT stop running child process trees first.
+ * once stdout has flushed. SIGTERM, SIGINT, and a broken stdout pipe stop every running
+ * child process tree first so detached tool processes are never left unsupervised.
  */
 export function serveMcp(version: string): Promise<number> {
+  let stdoutBroken = false;
+  let usedAsyncStdout = false;
+  let onBrokenPipe: () => void = () => {};
+
   const writeMessage = (message: JsonObject): void => {
-    process.stdout.write(JSON.stringify(message) + "\n");
+    if (stdoutBroken) {
+      return;
+    }
+    const payload = Buffer.from(JSON.stringify(message) + "\n", "utf8");
+    let written = 0;
+    while (written < payload.length) {
+      try {
+        const n = writeSync(1, payload, written, payload.length - written);
+        if (n <= 0) {
+          onBrokenPipe();
+          return;
+        }
+        written += n;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.indexOf("EINTR") >= 0) {
+          continue;
+        }
+        if (msg.indexOf("EAGAIN") >= 0 || msg.indexOf("EWOULDBLOCK") >= 0) {
+          usedAsyncStdout = true;
+          try {
+            process.stdout.write(payload.subarray(written));
+          } catch {
+            onBrokenPipe();
+          }
+          return;
+        }
+        onBrokenPipe();
+        return;
+      }
+    }
   };
 
   const server = new McpServer({
@@ -586,11 +679,9 @@ export function serveMcp(version: string): Promise<number> {
 
   return new Promise<number>(() => {
     const decoder = new TextDecoder();
-    process.stdin.on("data", (chunk: Buffer) => {
-      reader.push(decoder.decode(chunk, { stream: true }));
-    });
-
     let ended = false;
+    let drained = false;
+
     const finish = (): void => {
       if (ended) {
         return;
@@ -599,10 +690,19 @@ export function serveMcp(version: string): Promise<number> {
       reader.push(decoder.decode());
       reader.end();
       void server.drain().then(() => {
+        drained = true;
         const status = typeof process.exitCode === "number" ? process.exitCode : 0;
-        process.stdout.write("", () => {
+        if (stdoutBroken || usedAsyncStdout === false) {
           process.exit(status);
-        });
+          return;
+        }
+        try {
+          process.stdout.write("", () => {
+            process.exit(status);
+          });
+        } catch {
+          process.exit(status);
+        }
       });
     };
 
@@ -612,6 +712,28 @@ export function serveMcp(version: string): Promise<number> {
       process.stdin.destroy();
       finish();
     };
+
+    onBrokenPipe = (): void => {
+      if (stdoutBroken) {
+        return;
+      }
+      stdoutBroken = true;
+      if (drained) {
+        process.exit(1);
+        return;
+      }
+      stop(1);
+    };
+
+    onStreamError(process.stdout, onBrokenPipe);
+    onStreamError(process.stdin, () => stop(1));
+
+    process.stdin.on("data", (chunk: Buffer) => {
+      if (ended) {
+        return;
+      }
+      reader.push(decoder.decode(chunk, { stream: true }));
+    });
 
     process.once("SIGTERM", () => stop(143));
     process.once("SIGINT", () => stop(130));

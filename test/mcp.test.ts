@@ -29,6 +29,7 @@ import {
   callResult,
   errorResult,
   resolveSelfInvocation,
+  resolveWindowsTaskkillPath,
 } from "../src/mcp/server.ts";
 import { MCP_TOOLS, toolName } from "../src/mcp/tools.ts";
 import { ROOT, cli, runCli } from "./harness.ts";
@@ -248,6 +249,44 @@ test("callResult parses untruncated JSON stdout into report and keeps raw or tru
   const errRes = errorResult("bad arg");
   assert.equal(errRes["isError"], true);
   assert.deepEqual(errRes["structuredContent"], { exitCode: null, stderr: "bad arg" });
+});
+
+test("resolveWindowsTaskkillPath validates SystemRoot and never returns a bare executable name", () => {
+  assert.equal(resolveWindowsTaskkillPath("C:\\Windows"), "C:\\Windows\\System32\\taskkill.exe");
+  assert.equal(resolveWindowsTaskkillPath("D:\\WINNT\\"), "D:\\WINNT\\System32\\taskkill.exe");
+  assert.equal(
+    resolveWindowsTaskkillPath("C:\\Program Files\\Win"),
+    "C:\\Program Files\\Win\\System32\\taskkill.exe",
+  );
+
+  // Missing, relative, drive-relative, UNC, traversal, NUL, and shell-metacharacter inputs fall back safely
+  const fallback = "C:\\Windows\\System32\\taskkill.exe";
+  const hostile: (string | undefined)[] = [
+    undefined,
+    "",
+    "   ",
+    "Windows",
+    ".\\Windows",
+    "C:Windows",
+    "C:\\",
+    "\\\\attacker\\share\\Windows",
+    "C:\\Windows\\..\\evil",
+    "C:\\Windows\\.",
+    "C:\\Windows\\System32\\..",
+    "C:\\Windows\\\\System32",
+    "C:\\Windows/System32",
+    "C:\\Windows\u0000",
+    "C:\\Windows&calc",
+    " C:\\Windows",
+    "/usr/bin",
+  ];
+  for (const candidate of hostile) {
+    assert.equal(resolveWindowsTaskkillPath(candidate), fallback, "input: " + String(candidate));
+  }
+
+  // Source-level guard: src/mcp/server.ts never spawns bare "taskkill"
+  const serverSource = readFileSync(join(ROOT, "src", "mcp", "server.ts"), "utf8");
+  assert.equal(/spawn\s*\(\s*["']taskkill["']/.test(serverSource), false);
 });
 
 test("resolveSelfInvocation handles both Node 24 and compiled dist/zero binaries", () => {
@@ -731,4 +770,59 @@ test("zero mcp enforces concurrency cap, drains on stdin EOF, and exits 143 on S
   await sigClient.result(sigClient.request("ping"));
   sigClient.child.kill("SIGTERM");
   assert.equal(await sigClient.exited, 143);
+});
+
+test("closing the client stdout pipe while calls are active stops cleanly without unhandled EPIPE", async () => {
+  // 1. Live server: close stdout read end while tool calls are running and trigger a write
+  const client = connect();
+  let stderrText = "";
+  client.child.stderr.setEncoding("utf8");
+  client.child.stderr.on("data", (chunk: string) => {
+    stderrText = stderrText + chunk;
+  });
+
+  await client.result(client.request("ping"));
+  client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" });
+  client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" });
+  client.child.stdout.destroy();
+  client.request("ping");
+
+  const code = await client.exited;
+  assert.equal(code, 1);
+  assert.equal(stderrText.includes("EPIPE"), false, "unexpected EPIPE crash: " + stderrText);
+  assert.equal(stderrText.includes("Unhandled"), false, "unexpected unhandled error: " + stderrText);
+
+  // 2. Detached child process tree is killed when stopAll() runs on broken stdout
+  const pidFile = join(WORK, "epipe-pid.txt");
+  const server = new McpServer({
+    version: "0.15.0",
+    cwd: WORK,
+    write: () => {},
+    reinvoke: () => ({
+      file: process.execPath,
+      args: [
+        "-e",
+        `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+      ],
+    }),
+  });
+  server.handle({
+    jsonrpc: "2.0",
+    id: "p1",
+    method: "tools/call",
+    params: { name: "zero_lint", arguments: { file: "a.hex" } },
+  });
+  await waitFor(() => {
+    try {
+      return readFileSync(pidFile, "utf8").trim().length > 0;
+    } catch {
+      return false;
+    }
+  });
+  const childPid = Number(readFileSync(pidFile, "utf8").trim());
+  assert.equal(alive(childPid), true);
+
+  server.stopAll();
+  await server.drain();
+  await waitFor(() => alive(childPid) === false);
 });
