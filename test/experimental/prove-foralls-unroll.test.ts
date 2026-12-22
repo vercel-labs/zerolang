@@ -76,9 +76,15 @@ test("forall unrolling: header accepts the stride forms and refuses out-of-range
   assert.equal(ok.ok, true, ok.ok ? "" : `${ok.code}: ${ok.message}`);
   assert.equal((ok as { ok: true; hints: { forallStride?: number } }).hints.forallStride, 16);
 
+  const with256 = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+  with256["forall_stride"] = 256;
+  const ok256 = parseProofHints(JSON.stringify(with256), spec);
+  assert.equal(ok256.ok, true, ok256.ok ? "" : `${ok256.code}: ${ok256.message}`);
+  assert.equal((ok256 as { ok: true; hints: { forallStride?: number } }).hints.forallStride, 256);
+
   const cases: { name: string; mutate: (h: Record<string, unknown>) => void; code: string }[] = [
     { name: "stride 0", mutate: (h) => { h["forall_stride"] = 0; }, code: "hints-invalid" },
-    { name: "stride 65", mutate: (h) => { h["forall_stride"] = 65; }, code: "hints-invalid" },
+    { name: "stride 257", mutate: (h) => { h["forall_stride"] = 257; }, code: "hints-invalid" },
     { name: "stride fractional", mutate: (h) => { h["forall_stride"] = 1.5; }, code: "hints-invalid" },
     {
       name: "stride on aarch64",
