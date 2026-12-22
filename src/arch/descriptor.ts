@@ -142,12 +142,8 @@ const X64_CALLER_SAVED: readonly string[] = [
   "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
 ];
 
-// Every general-purpose register may rank a loop. `rdi` is included although it is also the
-// conventional input pointer: a scanner that advances the cursor itself (`add rdi, 16`, `inc rdi`)
-// writes it exactly once per iteration, and the monotonicity certification is what makes the
-// ranking sound, not the register's role. `rsp` stays out because the frame domain tracks it.
 const X64_LOOP_RANK_REGS: readonly string[] = [
-  "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi",
+  "rax", "rcx", "rdx", "rbx", "rbp", "rsi",
   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
 
