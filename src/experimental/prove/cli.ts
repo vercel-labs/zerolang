@@ -36,6 +36,7 @@ import {
   readProofCacheEntry,
   writeProofCacheEntry,
   type CachedProofRecord,
+  type CachedVcReport,
   type ProofCacheReceipt,
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
@@ -57,8 +58,11 @@ import { emitArm64ProofVcs } from "./smt-arm64.ts";
 import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
+  clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  MAX_SOLVER_RLIMIT,
+  MIN_SOLVER_RLIMIT,
   resolveSolverPlan,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
@@ -514,6 +518,7 @@ type PreparedProve =
       plan: Extract<ResolvedSolverPlan, { ok: true }>;
       crosscheckSolver: boolean;
       timeoutMs: number;
+      rlimit: number | null;
       cacheEnabled: boolean;
       cacheDir: string;
       cacheMaxBytes: number;
@@ -778,6 +783,19 @@ function prepareProve(args: readonly string[]): PreparedProve {
       return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
     }
     timeoutMs = clampSolverTimeout(parsedT);
+  }
+
+  const rlimitRaw = flagValue(flags, "rlimit");
+  let rlimit: number | null = null;
+  if (rlimitRaw !== null) {
+    if (!/^[0-9]+$/.test(rlimitRaw)) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    const parsedR = Number(rlimitRaw);
+    if (!Number.isSafeInteger(parsedR) || parsedR < MIN_SOLVER_RLIMIT || parsedR > MAX_SOLVER_RLIMIT) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    rlimit = clampSolverRlimit(parsedR);
   }
 
   const jobsRaw = flagValue(flags, "jobs");
@@ -1404,6 +1422,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     secondarySolverVersion: plan.secondaryVersion,
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
+    rlimit,
   });
 
   if (cacheEnabled) {
@@ -1448,6 +1467,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             secondary_solver: cached.secondary_solver,
             secondary_solver_version: cached.secondary_solver_version,
             crosscheck: cached.crosscheck,
+            rlimit,
             cache: cacheReceipt,
             vcs: cached.vcs,
             solved_queries: cached.solved_queries,
@@ -1483,6 +1503,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     plan,
     crosscheckSolver,
     timeoutMs,
+    rlimit,
     cacheEnabled,
     cacheDir,
     cacheMaxBytes,
@@ -1498,17 +1519,7 @@ function formatProveBatch(
   batch: BatchVcOutcome,
   solvedQueries: readonly SolvedQueryRecord[],
 ): ExperimentalResult {
-  const vcReports: {
-    name: string;
-    kind: string;
-    status: string;
-    ms: number;
-    sha256: string;
-    reduction_checked: boolean;
-    reduction_status: ReductionStatus;
-    solved_query_digests: string[];
-    detail?: string;
-  }[] = [];
+  const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
     const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
     const r = entry.result;
@@ -1517,6 +1528,7 @@ function formatProveBatch(
       kind: entry.kind,
       status: r.status,
       ms: r.ms,
+      steps: r.steps !== undefined && r.steps !== null ? r.steps : undefined,
       sha256: entry.sha256,
       reduction_checked: r.reductionChecked,
       reduction_status: r.reductionStatus,
@@ -1601,6 +1613,7 @@ function formatProveBatch(
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
+      rlimit: prep.rlimit,
       cache: cacheReceipt,
       vcs: vcReports,
       solved_queries: solvedQueries,
@@ -1617,6 +1630,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     solver: prep.plan.primary,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -1637,6 +1651,7 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     usePersistentZ3: prep.usePersistentZ3,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,

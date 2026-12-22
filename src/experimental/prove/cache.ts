@@ -79,6 +79,7 @@ export type ProofCacheKeyInputs = {
   secondarySolverVersion: string | null;
   crosscheckEnabled: boolean;
   timeoutMs: number;
+  rlimit?: number | null;
   semanticsVersion?: string;
   proverVersion?: string;
   checkerVersion?: string;
@@ -89,6 +90,7 @@ export type CachedVcReport = {
   kind: string;
   status: string;
   ms: number;
+  steps?: number;
   sha256: string;
   reduction_checked: boolean;
   reduction_status: ReductionStatus;
@@ -217,6 +219,7 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     secondary_solver_version: inputs.secondarySolverVersion,
     crosscheck_enabled: inputs.crosscheckEnabled,
     timeout_ms: inputs.timeoutMs,
+    rlimit: inputs.rlimit ?? null,
     semantics_version: inputs.semanticsVersion ?? PROVE_CACHE_SEMANTICS_VERSION,
     prover_version: inputs.proverVersion ?? PROVE_CACHE_PROVER_VERSION,
     checker_version: inputs.checkerVersion ?? PROVE_CACHE_CHECKER_VERSION,
@@ -452,11 +455,14 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
     }
     const detailVal = jGet(item, "detail");
     const detail = detailVal !== null && detailVal.kind === "str" ? detailVal.value : undefined;
+    const vStepsVal = jGet(item, "steps");
+    const vSteps = vStepsVal !== null && vStepsVal.kind === "num" ? vStepsVal.value : undefined;
     vcs.push({
       name: vName,
       kind: vKind,
       status: vStatus,
       ms: vMs,
+      steps: vSteps,
       sha256: vSha,
       reduction_checked: vRedChecked,
       reduction_status: vRedStatus,
@@ -497,6 +503,8 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
     }
     const qDetailVal = jGet(item, "detail");
     const qDetail = qDetailVal !== null && qDetailVal.kind === "str" ? qDetailVal.value : undefined;
+    const qStepsVal = jGet(item, "steps");
+    const qSteps = qStepsVal !== null && qStepsVal.kind === "num" ? qStepsVal.value : undefined;
     solvedQueries.push({
       vc_name: qVcName,
       role: qRole,
@@ -505,6 +513,7 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
       solver: qSolver,
       status: qStatus,
       ms: qMs,
+      steps: qSteps,
       reduction_checked: qRedChecked,
       callee_target: qCallee.value,
       detail: qDetail,

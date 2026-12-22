@@ -40,6 +40,7 @@ export type SmtCheckResult = {
   status: SmtCheckStatus;
   ms: number;
   detail: string;
+  steps?: number | null;
 };
 
 export type SolverInfo =
@@ -100,6 +101,7 @@ export type SolvedQueryRecord = {
   solver: ActiveSolver;
   status: SmtCheckStatus;
   ms: number;
+  steps?: number | null;
   reduction_checked: boolean;
   callee_target: string | null;
   detail?: string;
@@ -129,7 +131,12 @@ export type VcSolveInput = {
   sha256: string;
 };
 
-export type QueryRunner = (solver: ActiveSolver, smt2: string, remainingMs: number) => SmtCheckResult;
+export type QueryRunner = (
+  solver: ActiveSolver,
+  smt2: string,
+  remainingMs: number,
+  rlimit?: number | null,
+) => SmtCheckResult;
 
 export type AsyncSolverHandle = {
   readonly solver: ActiveSolver;
@@ -137,7 +144,12 @@ export type AsyncSolverHandle = {
   readonly cancel: () => void;
 };
 
-export type AsyncQueryStarter = (solver: ActiveSolver, smt2: string, remainingMs: number) => AsyncSolverHandle;
+export type AsyncQueryStarter = (
+  solver: ActiveSolver,
+  smt2: string,
+  remainingMs: number,
+  rlimit?: number | null,
+) => AsyncSolverHandle;
 
 export type SideBySideAttempt = {
   solver: ActiveSolver;
@@ -155,6 +167,7 @@ export type SolveVcOptions = {
   solver: ActiveSolver;
   vc: VcSolveInput;
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   disableLiaFastpath?: boolean;
@@ -182,6 +195,7 @@ export type SolveVcAsyncOptions = {
   disableLiaFastpath?: boolean;
   vc: VcSolveInput;
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink?: SolvedQueryRecord[];
@@ -192,6 +206,7 @@ export type SolveVcAsyncOptions = {
 export type VcSolveResult = {
   status: SmtCheckStatus;
   ms: number;
+  steps?: number | null;
   detail: string;
   solverDisagreement: boolean;
   reductionChecked: boolean;
@@ -207,6 +222,24 @@ const MAX_TIMEOUT_MS = 60_000;
 const HARD_KILL_GRACE_MS = 250;
 const SOFT_TIMEOUT_SLACK_MS = 25;
 const MAX_SOLVER_OUTPUT_BYTES = 1_048_576;
+const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
+
+export const MIN_SOLVER_RLIMIT = 1;
+export const MAX_SOLVER_RLIMIT = 100_000_000;
+
+export function clampSolverRlimit(rlimit: number): number {
+  if (!Number.isFinite(rlimit)) return 1_000_000;
+  const rounded = Math.floor(rlimit);
+  if (rounded < MIN_SOLVER_RLIMIT) return MIN_SOLVER_RLIMIT;
+  if (rounded > MAX_SOLVER_RLIMIT) return MAX_SOLVER_RLIMIT;
+  return rounded;
+}
+
+function normalizeRlimit(rlimit: number | null | undefined): number | null {
+  if (rlimit === undefined || rlimit === null) return null;
+  if (!Number.isFinite(rlimit) || rlimit <= 0) return null;
+  return clampSolverRlimit(rlimit);
+}
 
 export function clampSolverTimeout(ms: number): number {
   if (!Number.isFinite(ms)) return 15_000;
@@ -325,10 +358,130 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   return true;
 }
 
-function solverArgv(solver: ActiveSolver, effectiveMs: number): string[] {
+function solverArgv(solver: ActiveSolver, effectiveMs: number, rlimit: number | null): string[] {
+  if (rlimit !== null) {
+    return solver === "z3"
+      ? ["-in", "-smt2", "rlimit=" + String(rlimit), "smt.random_seed=0", "sat.random_seed=0", "-st"]
+      : ["--lang", "smt2", "--seed", "0", "--stats"];
+  }
   return solver === "z3"
     ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
     : ["--lang", "smt2", "--time-limit", String(effectiveMs)];
+}
+
+export type ParsedSolverStats = {
+  verdict: string | null;
+  steps: number | null;
+  unexpected: string | null;
+};
+
+/**
+ * Parses Z3 stdout when statistics are enabled (`-st` or `(get-info :all-statistics)`).
+ * Fails closed unless stdout consists of exactly one verdict token followed by one balanced
+ * `(:key value ...)` S-expression list. Extracts `:rlimit-count` as the deterministic step count.
+ */
+export function parseZ3StatsOutput(stdout: string): ParsedSolverStats {
+  const rawLines = stdout.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
+  }
+  if (nonEmpty.length === 0) {
+    return { verdict: null, steps: null, unexpected: "z3 produced no output" };
+  }
+  const first = nonEmpty[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  if (nonEmpty.length === 1) {
+    return { verdict: first, steps: null, unexpected: null };
+  }
+  const statsText = nonEmpty.slice(1).join("\n");
+  const parsed = parseSmtScript(statsText);
+  if (!parsed.ok || parsed.forms.length !== 1) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  const form = parsed.forms[0] as SExpr;
+  if (form.kind !== "list" || form.items.length % 2 !== 0) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  let rlimitCount: number | null = null;
+  for (let i = 0; i < form.items.length; i += 2) {
+    const k = form.items[i] as SExpr;
+    const v = form.items[i + 1] as SExpr;
+    if (k.kind !== "atom" || !k.text.startsWith(":") || v.kind !== "atom") {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    if (k.text === ":rlimit-count" && /^[0-9]+$/.test(v.text)) {
+      const n = Number(v.text);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        rlimitCount = n;
+      }
+    }
+  }
+  return { verdict: first, steps: rlimitCount, unexpected: null };
+}
+
+/**
+ * Parses Bitwuzla stdout when `--stats` is enabled.
+ * Fails closed unless stdout consists of one exact verdict line followed strictly by `key: value`
+ * statistic lines. Computes a deterministic step count from rewrite, CNF clause, and engine lemma
+ * counters.
+ */
+export function parseBitwuzlaStatsOutput(stdout: string): ParsedSolverStats {
+  const rawLines = stdout.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
+  }
+  if (nonEmpty.length === 0) {
+    return { verdict: null, steps: null, unexpected: "bitwuzla produced no output" };
+  }
+  const first = nonEmpty[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  if (nonEmpty.length === 1) {
+    return { verdict: first, steps: null, unexpected: null };
+  }
+  let rewrites = 0;
+  let clauses = 0;
+  let lemmas = 0;
+  let sawCounter = false;
+  for (let i = 1; i < nonEmpty.length; i++) {
+    const line = nonEmpty[i] as string;
+    const colon = line.indexOf(": ");
+    if (colon <= 0) {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    const key = line.slice(0, colon);
+    const val = line.slice(colon + 2).trim();
+    if (
+      key.indexOf("::") < 0 ||
+      !/^[A-Za-z0-9_:().-]+$/.test(key) ||
+      !/^[0-9]+(\.[0-9]+)?(ms|s|us|ns|%)?$/.test(val)
+    ) {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    if (/^[0-9]+$/.test(val)) {
+      const n = Number(val);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        if (key === "rewriter::num_rewrites") {
+          rewrites = n;
+          sawCounter = true;
+        } else if (key === "solver::bv::bitblast::cnf::num_clauses") {
+          clauses = n;
+          sawCounter = true;
+        } else if (key === "solver::engine::lemmas::total") {
+          lemmas = n;
+          sawCounter = true;
+        }
+      }
+    }
+  }
+  return { verdict: first, steps: sawCounter ? rewrites + clauses + lemmas : null, unexpected: null };
 }
 
 function interpretSolverExit(
@@ -340,6 +493,7 @@ function interpretSolverExit(
   stdout: string,
   stderr: string,
   timedOut: boolean,
+  rlimit: number | null,
 ): SmtCheckResult {
   if (timedOut || signal === "SIGTERM" || signal === "SIGKILL") {
     return {
@@ -358,9 +512,76 @@ function interpretSolverExit(
   if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
     return { status: "timeout", ms, detail: "timeout" };
   }
-  if (exitCode !== 0 || stderrTrim.length > 0) {
+  if (exitCode !== 0) {
     const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
     return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  if (rlimit !== null && solver === "bitwuzla") {
+    const combinedStats =
+      nonEmpty.length === 1 && stderrTrim.length > 0
+        ? (nonEmpty[0] as string) + "\n" + stderrTrim
+        : stdout;
+    const stats = parseBitwuzlaStatsOutput(combinedStats);
+    if (stats.verdict === "unsat" || stats.verdict === "sat") {
+      if (stats.steps === null) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla did not report step count under rlimit (${String(rlimit)})`,
+          steps: null,
+        };
+      }
+      if (stats.steps > rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla rlimit (${String(rlimit)}) exceeded at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      return { status: stats.verdict, ms, detail: stats.verdict, steps: stats.steps };
+    }
+    if (stats.verdict === "timeout") {
+      return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
+    }
+    if (stats.verdict === "unknown") {
+      return { status: "unknown", ms, detail: "unknown", steps: stats.steps };
+    }
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return {
+      status: "error",
+      ms,
+      detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+    };
+  }
+  if (stderrTrim.length > 0) {
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  if (rlimit !== null) {
+    const stats = parseZ3StatsOutput(stdout);
+    if (stats.verdict === "unsat") {
+      return { status: "unsat", ms, detail: "unsat", steps: stats.steps };
+    }
+    if (stats.verdict === "sat") {
+      return { status: "sat", ms, detail: "sat", steps: stats.steps };
+    }
+    if (stats.verdict === "timeout") {
+      return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
+    }
+    if (stats.verdict === "unknown") {
+      const detail =
+        stats.steps !== null && stats.steps >= rlimit
+          ? `z3 rlimit (${String(rlimit)}) exhausted at ${String(stats.steps)} steps`
+          : "unknown";
+      return { status: "unknown", ms, detail, steps: stats.steps };
+    }
+    const errDetail = stats.unexpected ?? nonEmpty.join(" | ").slice(0, 400);
+    return {
+      status: "error",
+      ms,
+      detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+    };
   }
   // Fail closed unless stdout is one exact solver verdict line (prevents injected echo forgery).
   if (nonEmpty.length === 1) {
@@ -510,13 +731,24 @@ export function resolveSolverPlan(
   return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
 }
 
-function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: number): SmtCheckResult {
+function runSmt2ExactBudget(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): SmtCheckResult {
+  const rlimit = normalizeRlimit(rawRlimit);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
     return { status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` };
   }
-  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const args = solverArgv(solver, effectiveMs);
+  const effectiveMs =
+    rlimit !== null
+      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
+      : budgetMs > MAX_TIMEOUT_MS
+        ? MAX_TIMEOUT_MS
+        : budgetMs;
+  const args = solverArgv(solver, effectiveMs, rlimit);
 
   const t0 = Date.now();
   const res = spawnSync(solver, args, {
@@ -543,28 +775,46 @@ function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: num
     res.stdout ?? "",
     res.stderr ?? "",
     false,
+    rlimit,
   );
 }
 
-export function runSmt2(solver: ActiveSolver, smt2: string, timeoutMs: number): SmtCheckResult {
-  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs));
+export function runSmt2(
+  solver: ActiveSolver,
+  smt2: string,
+  timeoutMs: number,
+  rlimit?: number | null,
+): SmtCheckResult {
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit);
 }
 
 /**
- * Spawns one solver process asynchronously with an exact millisecond budget and a
- * `cancel()` handle that kills it with SIGKILL immediately when a racing sibling wins.
+ * Spawns one solver process asynchronously with an exact millisecond budget (or deterministic
+ * solver step limit when `rlimit` is provided) and a `cancel()` handle that kills it with SIGKILL
+ * immediately when a racing sibling wins.
  */
-export function startSmt2Async(solver: ActiveSolver, smt2: string, rawBudgetMs: number): AsyncSolverHandle {
+export function startSmt2Async(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): AsyncSolverHandle {
+  const rlimit = normalizeRlimit(rawRlimit);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
     return {
       solver,
       promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` }),
       cancel: () => {},
     };
   }
-  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const args = solverArgv(solver, effectiveMs);
+  const effectiveMs =
+    rlimit !== null
+      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
+      : budgetMs > MAX_TIMEOUT_MS
+        ? MAX_TIMEOUT_MS
+        : budgetMs;
+  const args = solverArgv(solver, effectiveMs, rlimit);
   const t0 = Date.now();
   const child = spawn(solver, args, { stdio: ["pipe", "pipe", "pipe"] });
 
@@ -657,7 +907,7 @@ export function startSmt2Async(solver: ActiveSolver, smt2: string, rawBudgetMs: 
         finish({ status: "error", ms, detail: `${solver} output exceeded ${String(MAX_SOLVER_OUTPUT_BYTES)} bytes` });
         return;
       }
-      finish(interpretSolverExit(solver, effectiveMs, ms, code, signal, stdout, stderr, hardTimedOut));
+      finish(interpretSolverExit(solver, effectiveMs, ms, code, signal, stdout, stderr, hardTimedOut, rlimit));
     });
   });
 
@@ -674,10 +924,11 @@ export async function raceSolversSideBySide(
   smt2: string,
   budgetMs: number,
   startFn?: AsyncQueryStarter,
+  rlimit?: number | null,
 ): Promise<RaceOutcome> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs);
-  const hBw = starter("bitwuzla", smt2, budgetMs);
+  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
+  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
 
   return new Promise<RaceOutcome>((resolve) => {
     let decided = false;
@@ -738,6 +989,7 @@ export async function crosscheckSolversSideBySide(
   smt2: string,
   budgetMs: number,
   startFn?: AsyncQueryStarter,
+  rlimit?: number | null,
 ): Promise<{
   z3: SmtCheckResult;
   bitwuzla: SmtCheckResult;
@@ -746,8 +998,8 @@ export async function crosscheckSolversSideBySide(
   combined: SmtCheckResult;
 }> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs);
-  const hBw = starter("bitwuzla", smt2, budgetMs);
+  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
+  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
   const results = await Promise.all([hZ3.promise, hBw.promise]);
   const rZ3 = results[0] as SmtCheckResult;
   const rBw = results[1] as SmtCheckResult;
@@ -1068,13 +1320,27 @@ function roleFor(
   return kind;
 }
 
+function sumQuerySteps(queries: readonly SolvedQueryRecord[]): number | null {
+  let total = 0;
+  let seen = false;
+  for (let i = 0; i < queries.length; i++) {
+    const s = (queries[i] as SolvedQueryRecord).steps;
+    if (s !== undefined && s !== null) {
+      total += s;
+      seen = true;
+    }
+  }
+  return seen ? total : null;
+}
+
 /**
- * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline,
- * and query-digest recording.
+ * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline
+ * (or deterministic `rlimit` step budget), and query-digest recording.
  */
 export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
+  const rlimit = normalizeRlimit(opts.rlimit);
   const runner: QueryRunner = opts.runQuery ?? runSmt2ExactBudget;
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
@@ -1099,6 +1365,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       solver: opts.solver,
       status: res.status,
       ms: res.ms,
+      steps: res.steps !== undefined && res.steps !== null ? res.steps : undefined,
       reduction_checked: reductionChecked,
       callee_target: calleeTarget,
       detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
@@ -1122,11 +1389,11 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     capMs?: number,
   ): SmtCheckResult {
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
-      const remLia = remainingBudgetMs(deadline, nowFn());
-      if (remLia > 0) {
+      const remLia = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      if (rlimit !== null || remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
-          const lr = runner("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS));
+          const lr = runner("z3", liaSmt2, rlimit !== null ? deadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS), rlimit);
           record(roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
           if (lr.status === "unsat") {
             return lr;
@@ -1135,8 +1402,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         }
       }
     }
-    const rem = remainingBudgetMs(deadline, nowFn());
-    if (rem <= 0) {
+    const rem = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+    if (rlimit === null && rem <= 0) {
       const toRes: SmtCheckResult = {
         status: "timeout",
         ms: 0,
@@ -1145,8 +1412,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       record(role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
     }
-    const budget = capMs !== undefined && capMs < rem ? capMs : rem;
-    const res = runner(opts.solver, smt2, budget);
+    const budget = rlimit !== null ? deadline.limitMs : capMs !== undefined && capMs < rem ? capMs : rem;
+    const res = runner(opts.solver, smt2, budget, rlimit);
     record(role, partIndex, smt2, res, reductionChecked);
     return res;
   }
@@ -1186,6 +1453,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         return {
           status: "unsat",
           ms: totalMs,
+          steps: sumQuerySteps(queries),
           detail: "unsat",
           solverDisagreement: false,
           reductionChecked: true,
@@ -1212,6 +1480,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
           return {
             status: "sat",
             ms: totalMs,
+            steps: sumQuerySteps(queries),
             detail: "sat",
             solverDisagreement: false,
             reductionChecked: false,
@@ -1239,6 +1508,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   return {
     status: origRes.status,
     ms: totalMs,
+    steps: sumQuerySteps(queries),
     detail: origRes.detail,
     solverDisagreement: false,
     reductionChecked: false,
@@ -1271,7 +1541,7 @@ function triggerAbort(sig: BatchAbortSignal): void {
 
 function wrapStarterWithAbort(base: AsyncQueryStarter, sig: BatchAbortSignal | undefined): AsyncQueryStarter {
   if (sig === undefined) return base;
-  return (solver: ActiveSolver, smt2: string, remainingMs: number): AsyncSolverHandle => {
+  return (solver: ActiveSolver, smt2: string, remainingMs: number, rlimit?: number | null): AsyncSolverHandle => {
     if (sig.aborted) {
       return {
         solver,
@@ -1279,7 +1549,7 @@ function wrapStarterWithAbort(base: AsyncQueryStarter, sig: BatchAbortSignal | u
         cancel: () => {},
       };
     }
-    const handle = base(solver, smt2, remainingMs);
+    const handle = base(solver, smt2, remainingMs, rlimit);
     const cancelFn = handle.cancel;
     sig.cancels.add(cancelFn);
     const wrappedPromise = handle.promise.then((res) => {
@@ -1318,6 +1588,7 @@ function vcWorkWeight(vc: VcSolveInput): number {
 export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promise<VcSolveResult> {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
+  const rlimit = normalizeRlimit(opts.rlimit);
   const solverMode = opts.solverMode ?? "single";
   const crosscheckEnabled = opts.crosscheckSolver === true;
   const cores = opts.parallelism !== undefined ? opts.parallelism : availableParallelism();
@@ -1356,6 +1627,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       solver: solverUsed,
       status: res.status,
       ms: res.ms,
+      steps: res.steps !== undefined && res.steps !== null ? res.steps : undefined,
       reduction_checked: reductionChecked,
       callee_target: calleeTarget,
       detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
@@ -1393,11 +1665,16 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     }
     // 0. Speed step 2: Gate 0-checked QF_AUFBV -> QF_AUFLIA fast path for proof VCs (never non_vacuity / refuteSmt2).
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
-      const remLia = remainingBudgetMs(deadline, nowFn());
-      if (remLia > 0) {
+      const remLia = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      if (rlimit !== null || remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
-          const lr = await queryStarter("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS)).promise;
+          const lr = await queryStarter(
+            "z3",
+            liaSmt2,
+            rlimit !== null ? deadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS),
+            rlimit,
+          ).promise;
           recordTo(recordSink, "z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
           totalWallMs += lr.ms;
           if (lr.status === "unsat") {
@@ -1411,8 +1688,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       return { status: "timeout", ms: 0, detail: "cancelled" };
     }
 
-    const rem = remainingBudgetMs(deadline, nowFn());
-    if (rem <= 0) {
+    const rem = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+    if (rlimit === null && rem <= 0) {
       const toRes: SmtCheckResult = {
         status: "timeout",
         ms: 0,
@@ -1429,7 +1706,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       const primaryRole = role;
       const ccRole = roleFor(scope, "crosscheck");
       if (canRace) {
-        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter);
+        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter, rlimit);
         if (opts.solver === "bitwuzla") {
           recordTo(recordSink, "bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
           recordTo(recordSink, "z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
@@ -1448,17 +1725,17 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       // 1-core sequential crosscheck within the single cumulative deadline
       const firstSolver: ActiveSolver = opts.solver;
       const secondSolver: ActiveSolver = firstSolver === "z3" ? "bitwuzla" : "z3";
-      const r1 = await queryStarter(firstSolver, smt2, rem).promise;
+      const r1 = await queryStarter(firstSolver, smt2, rem, rlimit).promise;
       recordTo(recordSink, firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
       totalWallMs += r1.ms;
       if (r1.status !== "unsat" && r1.status !== "sat") {
         return r1;
       }
-      const rem2 = remainingBudgetMs(deadline, nowFn());
+      const rem2 = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
       const r2: SmtCheckResult =
-        rem2 <= 0
+        rlimit === null && rem2 <= 0
           ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted` }
-          : await queryStarter(secondSolver, smt2, rem2).promise;
+          : await queryStarter(secondSolver, smt2, rem2, rlimit).promise;
       recordTo(recordSink, secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
       totalWallMs += r2.ms;
       if (r1.status === r2.status) {
@@ -1483,7 +1760,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
     // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single z3 with zero contention).
     if (solverMode === "portfolio" && bwEligible && canRace) {
-      const race = await raceSolversSideBySide(smt2, rem, queryStarter);
+      const race = await raceSolversSideBySide(smt2, rem, queryStarter, rlimit);
       for (let i = 0; i < race.attempts.length; i++) {
         const a = race.attempts[i] as SideBySideAttempt;
         recordTo(recordSink, a.solver, role, partIndex, smt2, a.result, reductionChecked);
@@ -1497,7 +1774,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     if (crosscheckEnabled && !bwEligible) {
       ccIneligible += 1;
     }
-    const handle = queryStarter(chosen, smt2, rem);
+    const handle = queryStarter(chosen, smt2, rem, rlimit);
     const res = await handle.promise;
     recordTo(recordSink, chosen, role, partIndex, smt2, res, reductionChecked);
     totalWallMs += res.ms;
@@ -1608,6 +1885,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
         return {
           status: "error",
           ms: totalWallMs,
+          steps: sumQuerySteps(queries),
           detail: disagreementDetail,
           solverDisagreement: true,
           reductionChecked: false,
@@ -1622,6 +1900,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
         return {
           status: "unsat",
           ms: totalWallMs,
+          steps: sumQuerySteps(queries),
           detail: "unsat",
           solverDisagreement: false,
           reductionChecked: true,
@@ -1644,6 +1923,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           return {
             status: "error",
             ms: totalWallMs,
+            steps: sumQuerySteps(queries),
             detail: confirmed.detail,
             solverDisagreement: true,
             reductionChecked: false,
@@ -1658,6 +1938,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           return {
             status: "sat",
             ms: totalWallMs,
+            steps: sumQuerySteps(queries),
             detail: "sat",
             solverDisagreement: false,
             reductionChecked: false,
@@ -1684,6 +1965,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   return {
     status: origRes.status,
     ms: totalWallMs,
+    steps: sumQuerySteps(queries),
     detail: origRes.detail,
     solverDisagreement,
     reductionChecked: false,
@@ -1712,6 +1994,7 @@ export function solveVcBatchWithEvidence(opts: {
   solver: ActiveSolver;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
@@ -1728,6 +2011,7 @@ export function solveVcBatchWithEvidence(opts: {
       solver: opts.solver,
       vc,
       timeoutMs: opts.timeoutMs,
+      rlimit: opts.rlimit,
       roleScope: opts.roleScope,
       calleeTarget: opts.calleeTarget,
       evidenceSink: opts.evidenceSink,
@@ -1783,6 +2067,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   disableLiaFastpath?: boolean;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
@@ -1824,6 +2109,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
           disableLiaFastpath: opts.disableLiaFastpath,
           vc,
           timeoutMs: opts.timeoutMs,
+          rlimit: opts.rlimit,
           roleScope: opts.roleScope,
           calleeTarget: opts.calleeTarget,
           evidenceSink: opts.evidenceSink,
@@ -1926,6 +2212,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
                 disableLiaFastpath: opts.disableLiaFastpath,
                 vc,
                 timeoutMs: opts.timeoutMs,
+                rlimit: opts.rlimit,
                 roleScope: opts.roleScope,
                 calleeTarget: opts.calleeTarget,
                 evidenceSink: localSink,

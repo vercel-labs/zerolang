@@ -64,6 +64,7 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
+| `--rlimit <n>` | none | Deterministic per-query solver step limit (`1` to `100000000`, replacing wall-clock limits and recording solver step counts) |
 | `--jobs <n>` | number of CPUs, at most <Num>8</Num> | Solver queries in flight at once, from `1` to `32` |
 | `--cache-dir <dir>` | `$XDG_CACHE_HOME/zerolang/prove`, or `~/.cache/zerolang/prove` | Directory outside the repository that holds proof results |
 | `--cache-max-mb <n>` | <Num>100</Num> | Size cap for the proof cache, from `1` to `10240` MiB |
