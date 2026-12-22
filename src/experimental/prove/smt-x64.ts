@@ -4575,6 +4575,34 @@ function buildSingleScalarQuantQfParts(
         }
         splitTargets.push({ goal: "(=> (bvuge " + bsfSym + " " + bvHexLit(simdStride, bsfBits) + ") " + sg + ")", laneAddr: null });
       }
+    } else if (
+      bsfSym === null &&
+      simdLoadSym !== null &&
+      simdLoadBase !== null &&
+      simdStride === 16 &&
+      headerDecls.every((d) => d.indexOf("BitVec 256") < 0 && d.indexOf("BitVec 512") < 0) &&
+      primaryPtr !== null &&
+      sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0 &&
+      sg.indexOf("(ite (bvule ") < 0 &&
+      usedSyms.has(simdLoadSym) &&
+      usesSk &&
+      hasGoalForall &&
+      sg.indexOf("(select ") >= 0
+    ) {
+      const skAddr =
+        primaryPtr !== null && sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0
+          ? "(bvadd " + primaryPtr + " " + sk + ")"
+          : sk;
+      splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + simdLoadBase + ") " + sg + ")", laneAddr: null });
+      for (let k = 0; k < simdStride; k++) {
+        const rhs = k === 0 ? simdLoadBase : "(bvadd " + simdLoadBase + " " + bvHexLit(k, 64) + ")";
+        splitTargets.push({ goal: "(=> (= " + skAddr + " " + rhs + ") " + sg + ")", laneAddr: rhs });
+      }
+      splitTargets.push({
+        goal:
+          "(=> (and (bvuge " + skAddr + " " + simdLoadBase + ") (bvuge (bvsub " + skAddr + " " + simdLoadBase + ") " + bvHexLit(simdStride, 64) + ")) " + sg + ")",
+        laneAddr: null,
+      });
     }
     const isSplit = splitTargets.length > 0;
     const isMaskSplit = !isSplit && (sg.startsWith("(=> (= ((_ extract ") || (sg.startsWith("(=> (= ") && sg.indexOf("#x0000000000000000)") >= 0));
@@ -6220,17 +6248,34 @@ export function emitX64ProofVcs(
         }
       }
       // Infer loop-invariant prologue constants for registers written before `cutOff` but not in `loopNodes`.
+      // When other cutpoints can reach `cutOff` (e.g., `simd_loop -> scalar_tail`), exclude any register written
+      // after an ancestor cutpoint and require agreement across all entry exits reaching `cutOff` or its ancestors.
+      const postCutNodes = new Set<number>();
+      const ancestorCuts = new Set<number>();
+      for (let o = 0; o < hints.invariants.length; o++) {
+        const otherCut = (hints.invariants[o] as HintInvariant).offset;
+        if (otherCut === cutOff) continue;
+        if (!canReachCut.has(otherCut)) continue;
+        ancestorCuts.add(otherCut);
+        const reachFromOther = reachFrom(otherCut);
+        for (const node of reachFromOther) {
+          if (canReachCut.has(node)) postCutNodes.add(node);
+        }
+      }
+      const postCutWritten = collectWritten(postCutNodes);
       const entryExitsToCut: SymState[] = [];
       for (let e = 0; e < entryRun.exits.length; e++) {
         const ex = entryRun.exits[e] as SymState;
-        if (ex.loc.kind === "at" && ex.loc.offset === cutOff) entryExitsToCut.push(ex);
+        if (ex.loc.kind === "at" && (ex.loc.offset === cutOff || ancestorCuts.has(ex.loc.offset))) {
+          entryExitsToCut.push(ex);
+        }
       }
       const constGprs: { reg: string; term: string }[] = [];
       const constVecs: { reg: string; term: string }[] = [];
       if (entryExitsToCut.length > 0) {
         for (let r = 0; r < REG64_LIST.length; r++) {
           const g = REG64_LIST[r] as string;
-          if (!written.gprs.has(g) || loopWritten.gprs.has(g)) continue;
+          if (!written.gprs.has(g) || loopWritten.gprs.has(g) || postCutWritten.gprs.has(g)) continue;
           let agreed: string | null = null;
           let okAll = true;
           for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -6238,7 +6283,7 @@ export function emitX64ProofVcs(
             const raw = ex.regs.get(g);
             if (raw === undefined) { okAll = false; break; }
             const exp = expandEntryTerm(raw, ex.defs);
-            if (exp === null) { okAll = false; break; }
+            if (exp === null || exp.indexOf("bvmul") >= 0) { okAll = false; break; }
             if (agreed === null) agreed = exp;
             else if (agreed !== exp) { okAll = false; break; }
           }
@@ -6247,7 +6292,7 @@ export function emitX64ProofVcs(
         if (effVecBits !== 0) {
           for (let v = 0; v < vecList.length; v++) {
             const vr = vecList[v] as string;
-            if (!written.vecs.has(vr) || loopWritten.vecs.has(vr)) continue;
+            if (!written.vecs.has(vr) || loopWritten.vecs.has(vr) || postCutWritten.vecs.has(vr)) continue;
             let agreed: string | null = null;
             let okAll = true;
             for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -6255,7 +6300,7 @@ export function emitX64ProofVcs(
               const raw = ex.vecs !== null ? ex.vecs.get(vr) : undefined;
               if (raw === undefined) { okAll = false; break; }
               const exp = expandEntryTerm(raw, ex.defs);
-              if (exp === null) { okAll = false; break; }
+              if (exp === null || exp.indexOf("bvmul") >= 0) { okAll = false; break; }
               if (agreed === null) agreed = exp;
               else if (agreed !== exp) { okAll = false; break; }
             }
