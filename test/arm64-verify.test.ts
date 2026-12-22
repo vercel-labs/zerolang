@@ -901,6 +901,7 @@ const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: str
   { id: "sys-arm64/exit", dir: "catalog/sys-arm64/exit@0.0.0", sideEffect: "syscall:exit" },
   { id: "sys-arm64/read", dir: "catalog/sys-arm64/read@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/write", dir: "catalog/sys-arm64/write@0.0.0", sideEffect: "syscall:write" },
+  { id: "sys-arm64/write_all", dir: "catalog/sys-arm64/write_all@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/openat", dir: "catalog/sys-arm64/openat@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/close", dir: "catalog/sys-arm64/close@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/fstat", dir: "catalog/sys-arm64/fstat@0.0.0", sideEffect: "syscall:read" },
@@ -908,7 +909,13 @@ const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: str
   { id: "sys-arm64/getcwd", dir: "catalog/sys-arm64/getcwd@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/getdents64", dir: "catalog/sys-arm64/getdents64@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/mmap", dir: "catalog/sys-arm64/mmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mmap_guarded", dir: "catalog/sys-arm64/mmap_guarded@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mprotect_guarded", dir: "catalog/sys-arm64/mprotect_guarded@0.0.0", sideEffect: "syscall:mprotect" },
   { id: "sys-arm64/munmap", dir: "catalog/sys-arm64/munmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/futex_wait", dir: "catalog/sys-arm64/futex_wait@0.0.0", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/futex_wake", dir: "catalog/sys-arm64/futex_wake@0.0.0", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/seccomp_install", dir: "catalog/sys-arm64/seccomp_install@0.0.0", sideEffect: "syscall:seccomp" },
+  { id: "sys-arm64/spawn_worker", dir: "catalog/sys-arm64/spawn_worker@0.0.0", sideEffect: "syscall:clone" },
 ];
 
 test("all linux-aarch64 audited syscall primitive catalog bundles validate, verify, and fail closed on tampering", () => {

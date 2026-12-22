@@ -1,0 +1,51 @@
+0000: ff 83 00 d1 ; sub sp, sp, #0x20
+0004: e0 07 00 a9 ; stp x0, x1, [sp]
+0008: 49 fc 3f 91 ; add x9, x2, #0xfff
+000c: 29 cd 74 92 ; and x9, x9, #0xfffffffffffff000
+0010: e9 0b 00 f9 ; str x9, [sp, #0x10]
+0014: 21 09 40 91 ; add x1, x9, #0x2000
+0018: 00 00 80 d2 ; movz x0, #0x0
+001c: 02 00 80 d2 ; movz x2, #0x0
+0020: 43 04 88 d2 ; movz x3, #0x4022
+0024: 04 00 80 92 ; movn x4, #0x0
+0028: 05 00 80 d2 ; movz x5, #0x0
+002c: c8 1b 80 52 ; movz w8, #0xde
+0030: 01 00 00 d4 ; svc #0x0
+0034: 20 03 f8 b7 ; tbnz x0, #63, 0x98
+0038: e0 0f 00 f9 ; str x0, [sp, #0x18]
+003c: 00 04 40 91 ; add x0, x0, #0x1000
+0040: e1 0b 40 f9 ; ldr x1, [sp, #0x10]
+0044: 62 00 80 d2 ; movz x2, #0x3
+0048: 43 06 88 d2 ; movz x3, #0x4032
+004c: 04 00 80 92 ; movn x4, #0x0
+0050: 05 00 80 d2 ; movz x5, #0x0
+0054: c8 1b 80 52 ; movz w8, #0xde
+0058: 01 00 00 d4 ; svc #0x0
+005c: 80 02 f8 b7 ; tbnz x0, #63, 0xac
+0060: e9 0b 40 f9 ; ldr x9, [sp, #0x10]
+0064: 01 00 09 8b ; add x1, x0, x9
+0068: 21 80 00 d1 ; sub x1, x1, #0x20
+006c: e9 2b 40 a9 ; ldp x9, x10, [sp]
+0070: 29 28 00 a9 ; stp x9, x10, [x1]
+0074: 3f 08 00 f9 ; str xzr, [x1, #0x10]
+0078: 00 e0 81 d2 ; movz x0, #0xf00
+007c: a0 00 a0 f2 ; movk x0, #0x5, lsl #16
+0080: 02 00 80 d2 ; movz x2, #0x0
+0084: 03 00 80 d2 ; movz x3, #0x0
+0088: 04 00 80 d2 ; movz x4, #0x0
+008c: 88 1b 80 52 ; movz w8, #0xdc
+0090: 01 00 00 d4 ; svc #0x0
+0094: 60 00 00 b4 ; cbz x0, 0xa0
+0098: ff 83 00 91 ; add sp, sp, #0x20
+009c: c0 03 5f d6 ; ret
+00a0: fe 03 40 a9 ; ldp x30, x0, [sp]
+00a4: ff 07 00 f9 ; str xzr, [sp, #0x8]
+00a8: c0 03 5f d6 ; ret
+00ac: e0 0f 40 f9 ; ldr x0, [sp, #0x18]
+00b0: e1 0b 40 f9 ; ldr x1, [sp, #0x10]
+00b4: 21 08 40 91 ; add x1, x1, #0x2000
+00b8: e8 1a 80 52 ; movz w8, #0xd7
+00bc: 01 00 00 d4 ; svc #0x0
+00c0: 60 01 80 92 ; movn x0, #0xb
+00c4: ff 83 00 91 ; add sp, sp, #0x20
+00c8: c0 03 5f d6 ; ret

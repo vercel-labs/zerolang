@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys-arm64/mmap_guarded",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-leaf-arm64-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:b85c74f39eea8cb97c0c77ae74d0d727bb798aa23afcc02c4fa9fc8e857e30fa",
+  "code_bytes": 28,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "addr",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_tracked"
+      },
+      {
+        "reg": "x1",
+        "name": "length",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_tracked"
+      },
+      {
+        "reg": "x2",
+        "name": "prot",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 7
+      },
+      {
+        "reg": "x3",
+        "name": "flags",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      },
+      {
+        "reg": "x4",
+        "name": "fd",
+        "kind": "int",
+        "width": 32,
+        "signed": true,
+        "min": -1,
+        "max": 2147483647
+      },
+      {
+        "reg": "x5",
+        "name": "offset",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_tracked"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "mapped_addr",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": "profile.max_tracked"
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x8",
+      "flags"
+    ],
+    "preserves": [
+      "x1",
+      "x2",
+      "x3",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 16
+  },
+  "memory": {
+    "side_effect_class": "syscall:mmap_rw",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}
