@@ -129,6 +129,7 @@ export type IrVecOp =
   | "mins"
   | "maxs"
   | "mullw"
+  | "mull"
   | "muludq"
   | "sadbw"
   | "cmpeq"
@@ -141,13 +142,20 @@ export type IrVecOp =
   | "sar_low64"
   | "shl_bytes"
   | "shr_bytes"
+  | "sllv"
+  | "srlv"
+  | "srav"
+  | "pshufb"
   | "pshufd"
   | "pshuflw"
   | "pshufhw"
   | "punpckl"
   | "punpckh"
   | "packss"
-  | "packus";
+  | "packus"
+  | "packusdw"
+  | "permq"
+  | "permd";
 
 export type IrVecExpr =
   | { kind: "vecReg"; reg: string; width: IrVecWidth }
@@ -155,6 +163,7 @@ export type IrVecExpr =
   | { kind: "vecFromGpr"; expr: IrExpr; bits: 32 | 64 }
   | { kind: "vecBinOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; b: IrVecExpr }
   | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number }
+  | { kind: "vecBinImmOp"; op: "palignr" | "perm2i128" | "inserti128"; width: IrVecWidth; a: IrVecExpr; b: IrVecExpr; imm: number }
   /** Replicates lane 0 of `a` (`laneBits` wide) into every lane of `width`; `laneBits: 128` duplicates the low 128 bits. */
   | { kind: "vecBroadcast"; width: IrVecWidth; laneBits: 8 | 16 | 32 | 64 | 128; a: IrVecExpr }
   /** Takes the low (`high: false`) or high (`high: true`) 128 bits of a 256-bit vector. */
@@ -173,7 +182,8 @@ export type IrExpr =
   | { kind: "select"; width: RegisterWidth; cc: string; ifTrue: IrExpr; ifFalse: IrExpr }
   | { kind: "vecToGpr"; vec: IrVecExpr; bits: 32 | 64 }
   | { kind: "vecMovemask"; vec: IrVecExpr; width: IrVecWidth }
-  | { kind: "bitscan"; dir: "bsf" | "bsr"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
+  | { kind: "bitscan"; dir: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
+  | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; x: IrExpr }
   | { kind: "tmp"; id: number; width: RegisterWidth };
 
 export type IrFlagSpec =
@@ -184,7 +194,10 @@ export type IrFlagSpec =
   | { kind: "incdec"; op: "inc" | "dec"; width: RegisterWidth; before: IrExpr; result: IrExpr }
   | { kind: "shift"; op: "shl" | "shr" | "sar" | "rol" | "ror"; width: RegisterWidth; before: IrExpr; count: IrExpr; result: IrExpr }
   | { kind: "imul"; width: RegisterWidth; lhs: IrExpr; rhs: IrExpr; result: IrExpr }
-  | { kind: "bitscan"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "bitscan"; op?: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; src: IrExpr; result: IrExpr }
+  | { kind: "andn"; width: 32 | 64; result: IrExpr }
+  | { kind: "vptest"; width: IrVecWidth; a: IrVecExpr; b: IrVecExpr }
   | { kind: "setFlag"; flag: "cf" | "df"; value: boolean };
 
 export type IrStmt =

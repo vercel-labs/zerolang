@@ -1509,7 +1509,7 @@ function stepTaintInsn(
           `vector shift '${insn.opName}' uses secret shift count at 0x${insn.offset.toString(16)}`,
         );
       }
-    } else if (insn.opName === "vpsllvd") {
+    } else if (insn.opClass === "avx_shift" || insn.opName === "vpsllvd") {
       if (insn.memAccess.length > 0) {
         for (let i = 0; i < insn.memAccess.length; i++) {
           const m = insn.memAccess[i] as MemAccess;
@@ -1518,8 +1518,8 @@ function stepTaintInsn(
               "ct-secret-var-latency",
               insn,
               "constant-time",
-              "vpsllvd:count:mem",
-              `variable vector shift 'vpsllvd' uses secret memory count operand at 0x${insn.offset.toString(16)}`,
+              insn.opName + ":count:mem",
+              `vector shift '${insn.opName}' uses secret memory count operand at 0x${insn.offset.toString(16)}`,
             );
           }
         }
@@ -1530,8 +1530,8 @@ function stepTaintInsn(
             "ct-secret-var-latency",
             insn,
             "constant-time",
-            "vpsllvd:count",
-            `variable vector shift 'vpsllvd' uses secret count vector at 0x${insn.offset.toString(16)}`,
+            insn.opName + ":count",
+            `vector shift '${insn.opName}' uses secret count vector at 0x${insn.offset.toString(16)}`,
           );
         }
       }

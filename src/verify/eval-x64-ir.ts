@@ -479,10 +479,32 @@ function evalExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrE
       if (x === null || fb === null) return null;
       const mx = u64MaskWidth(x, expr.width);
       if (isZeroWidth(mx, expr.width)) {
-        return u64MaskWidth(fb, expr.width);
+        return expr.dir === "tzcnt" || expr.dir === "lzcnt"
+          ? u64FromLoHi(expr.width, 0)
+          : u64MaskWidth(fb, expr.width);
       }
-      const idx = expr.dir === "bsf" ? bsfWidth(mx, expr.width) : bsrWidth(mx, expr.width);
+      const idx =
+        expr.dir === "bsf" || expr.dir === "tzcnt"
+          ? bsfWidth(mx, expr.width)
+          : expr.dir === "lzcnt"
+            ? expr.width - 1 - bsrWidth(mx, expr.width)
+            : bsrWidth(mx, expr.width);
       return u64FromLoHi(idx, 0);
+    }
+    case "bmiUnary": {
+      const x = evalExpr(state, tmps, expr.x);
+      if (x === null) return null;
+      const mx = u64MaskWidth(x, expr.width);
+      if (expr.op === "blsr") {
+        const xm1 = u64MaskWidth(subU64(mx, u64FromLoHi(1, 0)), expr.width);
+        return u64MaskWidth({ lo: (mx.lo & xm1.lo) >>> 0, hi: (mx.hi & xm1.hi) >>> 0 }, expr.width);
+      }
+      if (expr.op === "blsmsk") {
+        const xm1 = u64MaskWidth(subU64(mx, u64FromLoHi(1, 0)), expr.width);
+        return u64MaskWidth({ lo: (mx.lo ^ xm1.lo) >>> 0, hi: (mx.hi ^ xm1.hi) >>> 0 }, expr.width);
+      }
+      const negX = u64MaskWidth(subU64(u64Zero(), mx), expr.width);
+      return u64MaskWidth({ lo: (mx.lo & negX.lo) >>> 0, hi: (mx.hi & negX.hi) >>> 0 }, expr.width);
     }
   }
 }
@@ -727,6 +749,54 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
         }
         return out;
       }
+      if (expr.op === "permq") {
+        for (let i = 0; i < 4; i++) {
+          const sel = (imm >>> (i * 2)) & 3;
+          out[i * 2] = a[sel * 2]!;
+          out[i * 2 + 1] = a[sel * 2 + 1]!;
+        }
+        return out;
+      }
+      return null;
+    }
+    case "vecBinImmOp": {
+      const a = evalVecExpr(state, tmps, expr.a);
+      const b = evalVecExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      const out = new Uint32Array(8);
+      const imm = expr.imm & 0xff;
+      if (expr.op === "palignr") {
+        const lanes128 = expr.width === 256 ? 2 : 1;
+        for (let lane = 0; lane < lanes128; lane++) {
+          const base = lane * 16;
+          for (let i = 0; i < 16; i++) {
+            const idx = i + imm;
+            if (idx < 16) {
+              setVecByte(out, base + i, vecByte(b, base + idx));
+            } else if (idx < 32) {
+              setVecByte(out, base + i, vecByte(a, base + (idx - 16)));
+            }
+          }
+        }
+        return out;
+      }
+      if (expr.op === "perm2i128") {
+        const pickHalf = (sel: number, dstOff: number): void => {
+          if ((sel & 8) !== 0) return;
+          const src = (sel & 2) === 0 ? a : b;
+          const srcOff = (sel & 1) === 0 ? 0 : 4;
+          for (let i = 0; i < 4; i++) out[dstOff + i] = src[srcOff + i]!;
+        };
+        pickHalf(imm & 0x0f, 0);
+        pickHalf((imm >>> 4) & 0x0f, 4);
+        return out;
+      }
+      if (expr.op === "inserti128") {
+        for (let i = 0; i < 8; i++) out[i] = a[i]!;
+        const dstOff = (imm & 1) === 0 ? 0 : 4;
+        for (let i = 0; i < 4; i++) out[dstOff + i] = b[i]!;
+        return out;
+      }
       return null;
     }
     case "vecBroadcast": {
@@ -866,21 +936,51 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
         case "minu":
         case "maxu": {
           const isMin = expr.op === "minu";
-          for (let i = 0; i < bytes; i++) {
-            const av = vecByte(a, i);
-            const bv = vecByte(b, i);
-            setVecByte(out, i, isMin ? (av < bv ? av : bv) : (av > bv ? av : bv));
+          if (expr.laneBits === 8) {
+            for (let i = 0; i < bytes; i++) {
+              const av = vecByte(a, i);
+              const bv = vecByte(b, i);
+              setVecByte(out, i, isMin ? (av < bv ? av : bv) : (av > bv ? av : bv));
+            }
+          } else if (expr.laneBits === 16) {
+            for (let i = 0; i < words * 2; i++) {
+              const av = vecU16(a, i);
+              const bv = vecU16(b, i);
+              setVecU16(out, i, isMin ? (av < bv ? av : bv) : (av > bv ? av : bv));
+            }
+          } else {
+            for (let i = 0; i < words; i++) {
+              const av = a[i]! >>> 0;
+              const bv = b[i]! >>> 0;
+              out[i] = isMin ? (av < bv ? av : bv) : (av > bv ? av : bv);
+            }
           }
           return out;
         }
         case "mins":
         case "maxs": {
           const isMin = expr.op === "mins";
-          for (let i = 0; i < words * 2; i++) {
-            const av = s16(vecU16(a, i));
-            const bv = s16(vecU16(b, i));
-            const chosen = isMin ? (av < bv ? av : bv) : (av > bv ? av : bv);
-            setVecU16(out, i, chosen & 0xffff);
+          if (expr.laneBits === 8) {
+            for (let i = 0; i < bytes; i++) {
+              const av = s8(vecByte(a, i));
+              const bv = s8(vecByte(b, i));
+              const chosen = isMin ? (av < bv ? av : bv) : (av > bv ? av : bv);
+              setVecByte(out, i, chosen & 0xff);
+            }
+          } else if (expr.laneBits === 16) {
+            for (let i = 0; i < words * 2; i++) {
+              const av = s16(vecU16(a, i));
+              const bv = s16(vecU16(b, i));
+              const chosen = isMin ? (av < bv ? av : bv) : (av > bv ? av : bv);
+              setVecU16(out, i, chosen & 0xffff);
+            }
+          } else {
+            for (let i = 0; i < words; i++) {
+              const av = s32(a[i]!);
+              const bv = s32(b[i]!);
+              const chosen = isMin ? (av < bv ? av : bv) : (av > bv ? av : bv);
+              out[i] = chosen >>> 0;
+            }
           }
           return out;
         }
@@ -888,6 +988,12 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
           for (let i = 0; i < words * 2; i++) {
             const r = (s16(vecU16(a, i)) * s16(vecU16(b, i))) & 0xffff;
             setVecU16(out, i, r);
+          }
+          return out;
+        }
+        case "mull": {
+          for (let i = 0; i < words; i++) {
+            out[i] = Math.imul(a[i]!, b[i]!) >>> 0;
           }
           return out;
         }
@@ -928,12 +1034,115 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
               const hit = isEq ? av === bv : s16(av) > s16(bv);
               setVecU16(out, i, hit ? 0xffff : 0);
             }
-          } else {
+          } else if (expr.laneBits === 32) {
             for (let i = 0; i < words; i++) {
               const av = a[i]! >>> 0;
               const bv = b[i]! >>> 0;
               const hit = isEq ? av === bv : s32(av) > s32(bv);
               out[i] = hit ? 0xffffffff : 0;
+            }
+          } else {
+            for (let i = 0; i < words >> 1; i++) {
+              const aLo = a[i * 2]! >>> 0;
+              const aHi = a[i * 2 + 1]! >>> 0;
+              const bLo = b[i * 2]! >>> 0;
+              const bHi = b[i * 2 + 1]! >>> 0;
+              let hit: boolean;
+              if (isEq) {
+                hit = aLo === bLo && aHi === bHi;
+              } else {
+                const aS = (aHi ^ 0x80000000) >>> 0;
+                const bS = (bHi ^ 0x80000000) >>> 0;
+                hit = aS > bS || (aS === bS && aLo > bLo);
+              }
+              out[i * 2] = hit ? 0xffffffff : 0;
+              out[i * 2 + 1] = hit ? 0xffffffff : 0;
+            }
+          }
+          return out;
+        }
+        case "pshufb": {
+          const lanes128 = words / 4;
+          for (let lane = 0; lane < lanes128; lane++) {
+            const base = lane * 16;
+            for (let i = 0; i < 16; i++) {
+              const ctrl = vecByte(b, base + i);
+              if ((ctrl & 0x80) !== 0) {
+                setVecByte(out, base + i, 0);
+              } else {
+                setVecByte(out, base + i, vecByte(a, base + (ctrl & 0x0f)));
+              }
+            }
+          }
+          return out;
+        }
+        case "permd": {
+          for (let i = 0; i < 8; i++) {
+            const idx = a[i]! & 7;
+            out[i] = b[idx]!;
+          }
+          return out;
+        }
+        case "packusdw": {
+          const lanes128 = words / 4;
+          for (let lane = 0; lane < lanes128; lane++) {
+            const uBase = lane * 8;
+            const wBase = lane * 4;
+            for (let i = 0; i < 4; i++) {
+              const av = s32(a[wBase + i]!);
+              const bv = s32(b[wBase + i]!);
+              const ra = av < 0 ? 0 : av > 65535 ? 65535 : av;
+              const rb = bv < 0 ? 0 : bv > 65535 ? 65535 : bv;
+              setVecU16(out, uBase + i, ra);
+              setVecU16(out, uBase + 4 + i, rb);
+            }
+          }
+          return out;
+        }
+        case "sllv":
+        case "srlv":
+        case "srav": {
+          if (expr.laneBits === 32) {
+            for (let i = 0; i < words; i++) {
+              const av = a[i]! >>> 0;
+              const cnt = b[i]! >>> 0;
+              if (expr.op === "sllv") {
+                out[i] = cnt >= 32 ? 0 : (av << cnt) >>> 0;
+              } else if (expr.op === "srlv") {
+                out[i] = cnt >= 32 ? 0 : av >>> cnt;
+              } else {
+                out[i] = cnt >= 32 ? ((av & 0x80000000) !== 0 ? 0xffffffff : 0) : ((av | 0) >> cnt) >>> 0;
+              }
+            }
+          } else {
+            for (let i = 0; i < words >> 1; i++) {
+              const lo = a[i * 2]! >>> 0;
+              const hi = a[i * 2 + 1]! >>> 0;
+              const cLo = b[i * 2]! >>> 0;
+              const cHi = b[i * 2 + 1]! >>> 0;
+              if (cHi !== 0 || cLo >= 64) {
+                out[i * 2] = 0;
+                out[i * 2 + 1] = 0;
+              } else if (cLo === 0) {
+                out[i * 2] = lo;
+                out[i * 2 + 1] = hi;
+              } else if (expr.op === "sllv") {
+                if (cLo < 32) {
+                  out[i * 2] = (lo << cLo) >>> 0;
+                  out[i * 2 + 1] = ((hi << cLo) | (lo >>> (32 - cLo))) >>> 0;
+                } else {
+                  out[i * 2] = 0;
+                  out[i * 2 + 1] = (lo << (cLo - 32)) >>> 0;
+                }
+              } else {
+                if (cLo < 32) {
+                  out[i * 2] = ((lo >>> cLo) | (hi << (32 - cLo))) >>> 0;
+                  out[i * 2 + 1] = hi >>> cLo;
+                } else {
+                  out[i * 2] = hi >>> (cLo - 32);
+                  out[i * 2 + 1] = 0;
+                }
+              }
             }
           }
           return out;
@@ -1142,7 +1351,60 @@ function applyFlags(state: X64ConcreteState, tmps: Map<number, U64Word>, spec: I
   if (spec.kind === "bitscan") {
     const s = evalExpr(state, tmps, spec.src);
     if (s === null) return false;
-    state.flags.zf = isZeroWidth(s, spec.width);
+    const ms = u64MaskWidth(s, spec.width);
+    const zero = isZeroWidth(ms, spec.width);
+    if (spec.op === "tzcnt" || spec.op === "lzcnt") {
+      state.flags.cf = zero;
+      if (zero) {
+        state.flags.zf = false;
+      } else {
+        const cnt = spec.op === "tzcnt" ? bsfWidth(ms, spec.width) : spec.width - 1 - bsrWidth(ms, spec.width);
+        state.flags.zf = cnt === 0;
+      }
+      return true;
+    }
+    state.flags.zf = zero;
+    return true;
+  }
+  if (spec.kind === "bmiUnary") {
+    const s = evalExpr(state, tmps, spec.src);
+    const r = evalExpr(state, tmps, spec.result);
+    if (s === null || r === null) return false;
+    const ms = u64MaskWidth(s, spec.width);
+    const mr = u64MaskWidth(r, spec.width);
+    const srcZero = isZeroWidth(ms, spec.width);
+    state.flags.zf = spec.op === "blsmsk" ? false : isZeroWidth(mr, spec.width);
+    state.flags.sf = signBit(mr, spec.width);
+    state.flags.cf = spec.op === "blsi" ? !srcZero : srcZero;
+    state.flags.of = false;
+    return true;
+  }
+  if (spec.kind === "andn") {
+    const r = evalExpr(state, tmps, spec.result);
+    if (r === null) return false;
+    const mr = u64MaskWidth(r, spec.width);
+    state.flags.zf = isZeroWidth(mr, spec.width);
+    state.flags.sf = signBit(mr, spec.width);
+    state.flags.cf = false;
+    state.flags.of = false;
+    return true;
+  }
+  if (spec.kind === "vptest") {
+    const a = evalVecExpr(state, tmps, spec.a);
+    const b = evalVecExpr(state, tmps, spec.b);
+    if (a === null || b === null) return false;
+    const words = spec.width === 256 ? 8 : 4;
+    let andOr = 0;
+    let andnOr = 0;
+    for (let i = 0; i < words; i++) {
+      andOr = (andOr | (a[i]! & b[i]!)) >>> 0;
+      andnOr = (andnOr | ((~a[i]!) & b[i]!)) >>> 0;
+    }
+    state.flags.zf = andOr === 0;
+    state.flags.cf = andnOr === 0;
+    state.flags.of = false;
+    state.flags.sf = false;
+    state.flags.pf = false;
     return true;
   }
   if (spec.kind === "imul") {

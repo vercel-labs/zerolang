@@ -16,6 +16,8 @@ import {
   arm64ProfileVerdictFor,
 } from "../verify/isa-arm64.ts";
 import {
+  AVX2_PROFILE,
+  AVX512_PROFILE,
   FUNC_V2_PROFILE,
   LEAF_PROFILE,
   MODULE_PROFILE,
@@ -115,6 +117,8 @@ export function profileForAbiForArch(arch: ArchDescriptor, abi: string): LeafPro
     if (abi === FUNC_V2_PROFILE.abi) return FUNC_V2_PROFILE;
     if (abi === SIMD_PROFILE.abi) return SIMD_PROFILE;
     if (abi === MODULE_PROFILE.abi) return MODULE_PROFILE;
+    if (abi === AVX2_PROFILE.abi) return AVX2_PROFILE;
+    if (abi === AVX512_PROFILE.abi) return AVX512_PROFILE;
   }
   if (arch.id === "linux-aarch64") {
     if (abi === LEAF_ARM64_PROFILE.abi) return LEAF_ARM64_PROFILE;
@@ -224,11 +228,30 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "shufps", "sqrtps", "sqrtss", "subps", "subss", "ucomiss", "unpckhps", "unpcklps",
   "xorps",
   // AVX2 and AVX-512 forms.
-  "vbroadcasti128", "vextracti128", "vmovd", "vmovdqa", "vmovdqu", "vmovdqu8", "vmovdqu64", "vmovq",
-  "vpaddb", "vpaddq", "vpand", "vpandn", "vpbroadcastb", "vpbroadcastd", "vpbroadcasti128",
-  "vpbroadcastq", "vpcmpeqb", "vpcmpgtb", "vpcmpneqb", "vpmaxub", "vpminub", "vpmovmskb", "vpor",
-  "vpsadbw", "vpshufb", "vpsrldq", "vpsrlw", "vpsubb",
-  "vpxor", "vzeroupper", "bzhi", "bextr",
+  "vbroadcasti128", "vextracti128", "vinserti128",
+  "vmovd", "vmovdqa", "vmovdqu", "vmovdqu8", "vmovdqu64", "vmovq",
+  "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+  "vpaddusb", "vpaddusw", "vpaddsb", "vpaddsw",
+  "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+  "vpsubusb", "vpsubusw", "vpsubsb", "vpsubsw",
+  "vpand", "vpandn", "vpor", "vpxor",
+  "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vpbroadcasti128",
+  "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+  "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq", "vpcmpneqb", "vptest",
+  "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
+  "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
+  "vpmullw", "vpmulld", "vpmuludq", "vpsadbw", "vpmaddubsw",
+  "vpmovmskb",
+  "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+  "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+  "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+  "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
+  "vpermq", "vpermd", "vperm2i128",
+  "vpsllw", "vpslld", "vpsllq", "vpsrlw", "vpsrld", "vpsrlq",
+  "vpsraw", "vpsrad", "vpslldq", "vpsrldq",
+  "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+  "vzeroupper",
+  "andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "tzcnt", "lzcnt",
   // Conditional forms.
   "jcc", "setcc", "cmovcc",
 ];

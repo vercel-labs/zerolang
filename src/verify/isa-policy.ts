@@ -507,12 +507,12 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["tzcnt", "lzcnt"], ["reg", "mem"], {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
 
-  // VEX AVX2 integer forms and the upper-lane zeroing move promoted to the exact tier
-  // under zerolang-avx2-v1 (x86-64-v3). VEX.128 destinations zero bits 255:128.
+  // VEX AVX2 integer forms, BMI1 bit-manipulation forms, and vzeroupper promoted to
+  // the exact tier under zerolang-avx2-v1 (x86-64-v3). VEX.128 destinations zero bits 255:128.
   const avx2Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
@@ -521,23 +521,42 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "vex", [
     "vpand", "vpandn", "vpor", "vpxor",
-    "vpcmpeqb", "vpcmpgtb",
-    "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw",
-    "vpsrlw", "vpsrldq", "vpmovmskb",
+    "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+    "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
+    "vptest",
+    "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+    "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+    "vpaddusb", "vpaddusw", "vpsubusb", "vpsubusw",
+    "vpaddsb", "vpaddsw", "vpsubsb", "vpsubsw",
+    "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
+    "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
+    "vpmullw", "vpmulld", "vpmuludq", "vpsadbw",
+    "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+    "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+    "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+    "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
+    "vpermq", "vpermd", "vperm2i128", "vinserti128",
+    "vpsllw", "vpslld", "vpsllq",
+    "vpsrlw", "vpsrld", "vpsrlq",
+    "vpsraw", "vpsrad",
+    "vpslldq", "vpsrldq",
+    "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+    "vpmovmskb",
     "vmovd", "vmovq", "vmovdqa", "vmovdqu",
-    "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
+    "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
     "vextracti128",
+    "andn", "blsr", "blsmsk", "blsi",
   ], ["reg", "mem"], avx2Exact);
   addForms(m, "vex", ["vzeroupper"], ["none"], avx2Exact);
 
-  // VEX shuffle and BMI forms stay in the havoc tier.
+  // VEX forms outside the exact prover subset stay in the havoc tier.
   const avx2Havoc: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
     proveExact: false,
     ctEligible: true,
   };
-  addForms(m, "vex", ["vpshufb", "bzhi", "bextr", "blsr", "shlx"], ["reg", "mem"], avx2Havoc);
+  addForms(m, "vex", ["vpmaddubsw", "bzhi", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
 
   // AVX-512 verify-only forms: VEX-encoded kmask AND EVEX forms both require x86-64-v4
   const avx512VerifyOnly: FormPolicyEntry = {

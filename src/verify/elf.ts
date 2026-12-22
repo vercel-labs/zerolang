@@ -211,6 +211,53 @@ export const PIE_CET_ENVELOPE_SHA256: string =
   "sha256:6e2f047b0780dcbfce2bf120f7ed40868669f12d227ae0705ac934929d5c37fb";
 
 /**
+ * Pinned static PIE startup envelope with an x86-64-v3 CPUID/OSXSAVE/XGETBV feature gate
+ * (`elf64-pie-avx2`, 237 bytes at `0x1000`). Exits with status 126 when any x86-64-v3
+ * feature (AVX2, BMI1, BMI2, LZCNT, OSXSAVE+YMM) is missing, otherwise runs the standard
+ * PIE read/call-`leaf_main`/decimal-write/exit sequence.
+ */
+export const PIE_AVX2_ENVELOPE_HEX: string =
+  "31c00fa283f8077245" +
+  "b8010000000fa281e10112d81881f90112d8187530" +
+  "31c90f01d083e00683f8067523" +
+  "b80700000031c90fa281e32801000081fb28010000750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05" +
+  "31c031ff488d359b0f0000ba001000000f054889c64885c0790231f6" +
+  "488d3d830f0000e87e000000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d63270000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+
+export const PIE_AVX2_ENVELOPE_SHA256: string =
+  "sha256:5f12865f721c1ab4d8de60316b93debf43071090c1908966390e3ebd89073636";
+
+/**
+ * CET-hardened x86-64-v3 CPUID/OSXSAVE/XGETBV static PIE startup envelope
+ * (`elf64-pie-avx2-cet`, 241 bytes at `0x2000`, leading `endbr64`).
+ */
+export const PIE_AVX2_CET_ENVELOPE_HEX: string =
+  "f30f1efa" +
+  "31c00fa283f8077245" +
+  "b8010000000fa281e10112d81881f90112d8187530" +
+  "31c90f01d083e00683f8067523" +
+  "b80700000031c90fa281e32801000081fb28010000750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05" +
+  "31c031ff488d35971f0000ba001000000f054889c64885c0790231f6" +
+  "488d3d7f1f0000e87a000000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d5f370000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+
+export const PIE_AVX2_CET_ENVELOPE_SHA256: string =
+  "sha256:acff70f6e9a21e73d56c8619d2ccc04c3a3553791b1ef8abc7aef4a92c51104f";
+
+/**
  * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
  * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
  * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
@@ -435,6 +482,8 @@ export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
   0xff, 0xc2, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x31, 0xff,
   0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
 ];
+export const PIE_AVX2_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_ENVELOPE_HEX);
+export const PIE_AVX2_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_CET_ENVELOPE_HEX);
 export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
@@ -442,6 +491,8 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
     value === ENVELOPE_SHA256 ||
     value === PIE_ENVELOPE_SHA256 ||
     value === PIE_CET_ENVELOPE_SHA256 ||
+    value === PIE_AVX2_ENVELOPE_SHA256 ||
+    value === PIE_AVX2_CET_ENVELOPE_SHA256 ||
     value === ARM64_PIE_ENVELOPE_SHA256
   );
 }
@@ -530,20 +581,55 @@ type EnvelopePin = {
   scratchOffset: number;
   bytes: readonly number[];
   sha256: string;
+  hasCpuGate?: boolean;
 };
 
-function envelopePinFor(arch: ArchDescriptor, elfType: number, entry: number | null = null): EnvelopePin | null {
+function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (image === null || offset < 0 || offset + 4 > image.length) return false;
+  return (
+    image[offset] === 0x31 &&
+    image[offset + 1] === 0xc0 &&
+    image[offset + 2] === 0x0f &&
+    image[offset + 3] === 0xa2
+  );
+}
+
+function envelopePinFor(
+  arch: ArchDescriptor,
+  elfType: number,
+  entry: number | null = null,
+  image: readonly number[] | null = null,
+  envelopeFileOffset: number = -1,
+): EnvelopePin | null {
   if (arch.id === X86_64_ARCH.id) {
     if (elfType === ET_EXEC) {
       return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
     }
     if (elfType === ET_DYN) {
       if (entry === PIE_CET_ENVELOPE_VA) {
+        if (hasCpuidGatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: PIE_CET_ENVELOPE_VA,
+            scratchOffset: 0x2000,
+            bytes: PIE_AVX2_CET_ENVELOPE_BYTES,
+            sha256: PIE_AVX2_CET_ENVELOPE_SHA256,
+            hasCpuGate: true,
+          };
+        }
         return {
           vaddr: PIE_CET_ENVELOPE_VA,
           scratchOffset: 0x2000,
           bytes: PIE_CET_ENVELOPE_BYTES,
           sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      if (hasCpuidGatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: PIE_AVX2_ENVELOPE_BYTES,
+          sha256: PIE_AVX2_ENVELOPE_SHA256,
+          hasCpuGate: true,
         };
       }
       return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
@@ -577,6 +663,8 @@ function envelopePinsConsistent(): boolean {
     digest(ENVELOPE_BYTES) === ENVELOPE_SHA256 &&
     digest(PIE_ENVELOPE_BYTES) === PIE_ENVELOPE_SHA256 &&
     digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256 &&
+    digest(PIE_AVX2_ENVELOPE_BYTES) === PIE_AVX2_ENVELOPE_SHA256 &&
+    digest(PIE_AVX2_CET_ENVELOPE_BYTES) === PIE_AVX2_CET_ENVELOPE_SHA256 &&
     digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
   );
 }
@@ -936,18 +1024,19 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
       expectedDigest: pin.sha256,
     };
   }
-  if (entry !== pin.vaddr) {
+  const activePin = envelopePinFor(arch, type, entry, image, envelopeOffset) ?? pin;
+  if (entry !== activePin.vaddr) {
     return {
       kind: "invalid",
       ok: false,
       code: "elf-entry",
-      message: "e_entry is " + String(entry) + ", expected pinned envelope address " + String(pin.vaddr),
+      message: "e_entry is " + String(entry) + ", expected pinned envelope address " + String(activePin.vaddr),
       offset: 24,
       actualDigest: null,
-      expectedDigest: pin.sha256,
+      expectedDigest: activePin.sha256,
     };
   }
-  if (envelopeFileSize < pin.bytes.length || envelopeOffset + pin.bytes.length > image.length) {
+  if (envelopeFileSize < activePin.bytes.length || envelopeOffset + activePin.bytes.length > image.length) {
     return {
       kind: "invalid",
       ok: false,
@@ -955,20 +1044,20 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
       message: "the executable segment is shorter than the pinned envelope",
       offset: envelopeOffset,
       actualDigest: null,
-      expectedDigest: pin.sha256,
+      expectedDigest: activePin.sha256,
     };
   }
   const actualBytes: number[] = [];
   let mismatchAt: number | null = null;
-  for (let i = 0; i < pin.bytes.length; i++) {
+  for (let i = 0; i < activePin.bytes.length; i++) {
     const b = image[envelopeOffset + i] as number;
     actualBytes.push(b);
-    if (mismatchAt === null && b !== (pin.bytes[i] as number)) {
+    if (mismatchAt === null && b !== (activePin.bytes[i] as number)) {
       mismatchAt = i;
     }
   }
   const actualDigest = digest(actualBytes);
-  if (mismatchAt !== null || actualDigest !== pin.sha256) {
+  if (mismatchAt !== null || actualDigest !== activePin.sha256) {
     return {
       kind: "invalid",
       ok: false,
@@ -976,19 +1065,19 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
       message:
         mismatchAt !== null
           ? "the envelope byte at offset " + String(mismatchAt) + " is not the pinned byte"
-          : "the envelope digest " + actualDigest + " does not match pinned digest " + pin.sha256,
+          : "the envelope digest " + actualDigest + " does not match pinned digest " + activePin.sha256,
       offset: mismatchAt !== null ? envelopeOffset + mismatchAt : envelopeOffset,
       actualDigest,
-      expectedDigest: pin.sha256,
+      expectedDigest: activePin.sha256,
     };
   }
   return {
     kind: "pinned",
     ok: true,
     elfType: type,
-    vaddr: pin.vaddr,
+    vaddr: activePin.vaddr,
     fileOffset: envelopeOffset,
-    bytes: pin.bytes.length,
+    bytes: activePin.bytes.length,
     digest: actualDigest,
   };
 }
@@ -1458,9 +1547,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   let envelopeSeg: LoadSegment | null = null;
   let envelopeLen = 0;
+  let pinnedHasCpuGate = false;
   if (layout === "envelope") {
-    const pin = envelopePinFor(arch, type, entry);
-    if (pin === null) {
+    const basePin = envelopePinFor(arch, type, entry);
+    if (basePin === null) {
       return refuse(
         "elf-envelope",
         "no pinned startup envelope is defined for " + arch.archName + "; pass --layout standalone",
@@ -1468,14 +1558,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "envelope pin",
       );
     }
-    base.elf.envelope = {
-      vaddr: pin.vaddr,
-      file_offset: 0,
-      bytes: pin.bytes.length,
-      sha256: "",
-    };
     for (const seg of executable) {
-      if (seg.vaddr === pin.vaddr) {
+      if (seg.vaddr === basePin.vaddr) {
         envelopeSeg = seg;
         break;
       }
@@ -1484,12 +1568,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       const firstCode = executable[0] as LoadSegment;
       return refuse(
         "elf-envelope",
-        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(pin.vaddr),
+        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(basePin.vaddr),
         null,
         "envelope pin",
       );
     }
-    base.elf.envelope.file_offset = envelopeSeg.fileOffset;
+    const pin = envelopePinFor(arch, type, entry, image, envelopeSeg.fileOffset) ?? basePin;
+    pinnedHasCpuGate = pin.hasCpuGate === true;
+    base.elf.envelope = {
+      vaddr: pin.vaddr,
+      file_offset: envelopeSeg.fileOffset,
+      bytes: pin.bytes.length,
+      sha256: "",
+    };
     if (envelopeSeg.fileSize < pin.bytes.length) {
       return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
     }
@@ -2438,7 +2529,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "ISA note",
       );
     }
-    if (options.hasCpuGate !== true) {
+    if (options.hasCpuGate !== true && !pinnedHasCpuGate) {
       return refuse(
         "elf-missing-cpu-gate",
         "ELF uses " + elfMaxCpuLevel + " instructions without a pinned CPUID-checking startup envelope",
