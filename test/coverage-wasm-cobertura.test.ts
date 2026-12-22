@@ -5,11 +5,12 @@
  * Cobertura (`coverage-04.dtd`) XML export (`zero coverage export --format cobertura`).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { sanitizeListingFilename } from "../src/coverage/lcov.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
 
@@ -259,6 +260,7 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
     assert.equal(runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", covDir]).status, 0);
 
     const xmlPath = join(work, "arm64-cobertura.xml");
+    const cobListingDir = join(work, "cob-listings");
     const exp = runCli([
       "coverage",
       "export",
@@ -268,6 +270,8 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
       covDir,
       "--format",
       "cobertura",
+      "--listing-dir",
+      cobListingDir,
       "-o",
       xmlPath,
     ]);
@@ -276,5 +280,37 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
     assert.ok(xml.includes('lines-covered="9" lines-valid="10"'));
     assert.ok(xml.includes('branches-covered="4" branches-valid="6"'));
     assert.ok(xml.includes('condition-coverage="'));
+
+    // Regression (PR #758): Cobertura without --source writes real injective .hex listing files in --listing-dir
+    // and emits the real listing path in <class filename="...">.
+    const expectedListingName = sanitizeListingFilename("leaf_main");
+    const expectedListingPath = join(cobListingDir, expectedListingName);
+    assert.equal(existsSync(expectedListingPath), true);
+    assert.ok(xml.includes(expectedListingName));
+    assert.ok(!xml.includes('filename="listings/leaf_main.hex"'));
+
+    // Security regression: Cobertura export refuses a symlink planted in --listing-dir!
+    const symListingDir = join(work, "sym-cob-listings");
+    mkdirSync(symListingDir, { recursive: true });
+    const outsideVictim = join(work, "victim.txt");
+    writeFileSync(outsideVictim, "UNTOUCHED\n", "utf8");
+    symlinkSync(outsideVictim, join(symListingDir, expectedListingName));
+    const symExp = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "cobertura",
+      "--listing-dir",
+      symListingDir,
+      "-o",
+      join(work, "sym-cob.xml"),
+    ]);
+    assert.equal(symExp.status, 1);
+    assert.equal((JSON.parse(symExp.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outsideVictim, "utf8"), "UNTOUCHED\n");
   });
 });

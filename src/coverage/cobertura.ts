@@ -3,8 +3,16 @@
  *
  * Emits deterministic, XML-escaped Cobertura XML with exact line and branch rates,
  * compatible with Jenkins, GitLab, Azure Pipelines, and `gcovr --xml` consumers.
+ * When a routine has no existing `--source` file on disk, writes a real injective
+ * `.hex` listing file into `listingDir` via fd-anchored `safe-io.ts` so Cobertura
+ * consumers always resolve real annotated code files.
  */
+import { closeSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+
 import type { ValidatedExclusions } from "./exclusions.ts";
+import { renderRoutineListing, sanitizeListingFilename } from "./lcov.ts";
+import { openSafeDirFd, writeFileInSafeDirFd, type SafeDirHandle } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -22,6 +30,10 @@ export type CoberturaEmitOptions = {
   requirePassingTestsOnly?: boolean;
   exclusions?: ValidatedExclusions | null;
   toolVersion?: string;
+  /** Directory where `.hex` listing files are written when routines lack an existing `--source` file. */
+  listingDir?: string | null;
+  /** When true (default), writes `.hex` listing files into `listingDir`. */
+  writeListings?: boolean;
 };
 
 export type CoberturaEmitResult = {
@@ -31,6 +43,7 @@ export type CoberturaEmitResult = {
   linesCovered: number;
   branchesValid: number;
   branchesCovered: number;
+  listingFiles: string[];
 };
 
 function escapeXmlAttr(s: string): string {
@@ -58,6 +71,7 @@ export function emitCoberturaXml(
   const scope: CoverageScope = options.scope ?? "authored";
   const requirePassingTestsOnly = options.requirePassingTestsOnly ?? false;
   const toolVersion = options.toolVersion ?? "0.15.0";
+  const writeListings = options.writeListings ?? true;
   const excludedSet: ReadonlySet<number> =
     options.exclusions !== undefined && options.exclusions !== null
       ? options.exclusions.excludedInsnOffsets
@@ -108,109 +122,154 @@ export function emitCoberturaXml(
   let totalBc = 0;
 
   const classBlocks: string[] = [];
+  const listingFiles: string[] = [];
+  const usedListingNames = new Map<string, string>();
+  const listingDirOpt =
+    options.listingDir !== undefined && options.listingDir !== null && options.listingDir.length > 0
+      ? options.listingDir
+      : null;
+  let listingHandle: SafeDirHandle | null = null;
+  if (writeListings && listingDirOpt !== null && selected.length > 0) {
+    listingHandle = openSafeDirFd(listingDirOpt, null);
+  }
 
-  for (let ri = 0; ri < selected.length; ri++) {
-    const routine = selected[ri] as MappedRoutine;
+  try {
+    for (let ri = 0; ri < selected.length; ri++) {
+      const routine = selected[ri] as MappedRoutine;
 
-    const branchesByLine = new Map<number, MappedBranch[]>();
-    for (let i = 0; i < routine.branches.length; i++) {
-      const br = routine.branches[i] as MappedBranch;
-      if (excludedSet.has(br.image_offset)) continue;
-      const list = branchesByLine.get(br.line);
-      if (list === undefined) branchesByLine.set(br.line, [br]);
-      else list.push(br);
-    }
-
-    let rLv = 0;
-    let rLc = 0;
-    let rBv = 0;
-    let rBc = 0;
-    const lineXml: string[] = [];
-
-    for (let i = 0; i < routine.lines.length; i++) {
-      const line = routine.lines[i] as MappedLine;
-      if (!line.executable || line.insn_offsets.length === 0) continue;
-      let nonExcl = 0;
-      let minHits = -1;
-      for (let j = 0; j < line.insn_offsets.length; j++) {
-        const off = line.insn_offsets[j] as number;
-        if (excludedSet.has(off)) continue;
-        nonExcl += 1;
-        const rec = insnHitsByOffset.get(off);
-        const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
-        if (minHits < 0 || h < minHits) minHits = h;
+      const branchesByLine = new Map<number, MappedBranch[]>();
+      for (let i = 0; i < routine.branches.length; i++) {
+        const br = routine.branches[i] as MappedBranch;
+        if (excludedSet.has(br.image_offset)) continue;
+        const list = branchesByLine.get(br.line);
+        if (list === undefined) branchesByLine.set(br.line, [br]);
+        else list.push(br);
       }
-      if (nonExcl === 0) continue;
-      const hits = minHits < 0 ? 0 : minHits;
-      rLv += 1;
-      if (hits > 0) rLc += 1;
 
-      const lineBranches = branchesByLine.get(line.line);
-      if (lineBranches !== undefined && lineBranches.length > 0) {
-        let armsTotal = 0;
-        let armsHit = 0;
-        for (let b = 0; b < lineBranches.length; b++) {
-          const br = lineBranches[b] as MappedBranch;
-          for (let k = 0; k < br.arms.length; k++) {
-            const armRec = branchHitsByKey.get(String(br.image_offset) + ":" + String(br.arms[k]!.arm));
-            const ah = armRec === undefined ? 0 : effectiveHits(armRec.test_hits, armRec.fuzz_hits);
-            armsTotal += 1;
-            if (ah > 0) armsHit += 1;
-          }
+      let rLv = 0;
+      let rLc = 0;
+      let rBv = 0;
+      let rBc = 0;
+      const lineXml: string[] = [];
+
+      for (let i = 0; i < routine.lines.length; i++) {
+        const line = routine.lines[i] as MappedLine;
+        if (!line.executable || line.insn_offsets.length === 0) continue;
+        let nonExcl = 0;
+        let minHits = -1;
+        for (let j = 0; j < line.insn_offsets.length; j++) {
+          const off = line.insn_offsets[j] as number;
+          if (excludedSet.has(off)) continue;
+          nonExcl += 1;
+          const rec = insnHitsByOffset.get(off);
+          const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
+          if (minHits < 0 || h < minHits) minHits = h;
         }
-        rBv += armsTotal;
-        rBc += armsHit;
-        const condPct = armsTotal > 0 ? Math.round((armsHit / armsTotal) * 100) : 0;
-        lineXml.push(
-          '            <line number="' +
-            String(line.line) +
-            '" hits="' +
-            String(hits) +
-            '" branch="true" condition-coverage="' +
-            String(condPct) +
-            "% (" +
-            String(armsHit) +
-            "/" +
-            String(armsTotal) +
-            ')"/>',
-        );
+        if (nonExcl === 0) continue;
+        const hits = minHits < 0 ? 0 : minHits;
+        rLv += 1;
+        if (hits > 0) rLc += 1;
+
+        const lineBranches = branchesByLine.get(line.line);
+        if (lineBranches !== undefined && lineBranches.length > 0) {
+          let armsTotal = 0;
+          let armsHit = 0;
+          for (let b = 0; b < lineBranches.length; b++) {
+            const br = lineBranches[b] as MappedBranch;
+            for (let k = 0; k < br.arms.length; k++) {
+              const armRec = branchHitsByKey.get(String(br.image_offset) + ":" + String(br.arms[k]!.arm));
+              const ah = armRec === undefined ? 0 : effectiveHits(armRec.test_hits, armRec.fuzz_hits);
+              armsTotal += 1;
+              if (ah > 0) armsHit += 1;
+            }
+          }
+          rBv += armsTotal;
+          rBc += armsHit;
+          const condPct = armsTotal > 0 ? Math.round((armsHit / armsTotal) * 100) : 0;
+          lineXml.push(
+            '            <line number="' +
+              String(line.line) +
+              '" hits="' +
+              String(hits) +
+              '" branch="true" condition-coverage="' +
+              String(condPct) +
+              "% (" +
+              String(armsHit) +
+              "/" +
+              String(armsTotal) +
+              ')"/>',
+          );
+        } else {
+          lineXml.push(
+            '            <line number="' + String(line.line) + '" hits="' + String(hits) + '" branch="false"/>',
+          );
+        }
+      }
+
+      totalLv += rLv;
+      totalLc += rLc;
+      totalBv += rBv;
+      totalBc += rBc;
+
+      const rawFirstFile =
+        routine.lines.length > 0 && (routine.lines[0] as MappedLine).file.length > 0
+          ? (routine.lines[0] as MappedLine).file
+          : "";
+      let filename = rawFirstFile;
+      if (filename.length === 0 || !existsSync(filename)) {
+        const baseName = sanitizeListingFilename(routine.range_id);
+        const folded = baseName.toLowerCase();
+        const prevOwner = usedListingNames.get(folded);
+        if (prevOwner !== undefined && prevOwner !== routine.range_id) {
+          throw new Error(
+            "Cobertura listing filename collision between ranges " + prevOwner + " and " + routine.range_id,
+          );
+        }
+        usedListingNames.set(folded, routine.range_id);
+        if (listingHandle !== null) {
+          const listingText = renderRoutineListing(routine);
+          const writtenPath = writeFileInSafeDirFd(listingHandle, baseName, listingText);
+          listingFiles.push(writtenPath);
+          filename = writtenPath.split("\\").join("/");
+        } else if (listingDirOpt !== null) {
+          filename = resolve(join(listingDirOpt, baseName)).split("\\").join("/");
+        } else {
+          filename = baseName;
+        }
       } else {
-        lineXml.push(
-          '            <line number="' + String(line.line) + '" hits="' + String(hits) + '" branch="false"/>',
-        );
+        filename = resolve(filename).split("\\").join("/");
+      }
+
+      const lr = fmtRate(rLc, rLv);
+      const br = fmtRate(rBc, rBv);
+      const rName = escapeXmlAttr(routine.range_id);
+      const fName = escapeXmlAttr(filename);
+
+      classBlocks.push(
+        [
+          '        <class name="' + rName + '" filename="' + fName + '" line-rate="' + lr + '" branch-rate="' + br + '" complexity="0">',
+          "          <methods>",
+          '            <method name="' + rName + '" signature="()" line-rate="' + lr + '" branch-rate="' + br + '">',
+          "              <lines>",
+          ...lineXml.map((l) => "    " + l),
+          "              </lines>",
+          "            </method>",
+          "          </methods>",
+          "          <lines>",
+          ...lineXml,
+          "          </lines>",
+          "        </class>",
+        ].join("\n"),
+      );
+    }
+  } finally {
+    if (listingHandle !== null && listingHandle.fd >= 0) {
+      try {
+        closeSync(listingHandle.fd);
+      } catch {
+        // ignore close failure
       }
     }
-
-    totalLv += rLv;
-    totalLc += rLc;
-    totalBv += rBv;
-    totalBc += rBc;
-
-    const firstFile =
-      routine.lines.length > 0 && (routine.lines[0] as MappedLine).file.length > 0
-        ? (routine.lines[0] as MappedLine).file
-        : routine.range_id + ".hex";
-    const lr = fmtRate(rLc, rLv);
-    const br = fmtRate(rBc, rBv);
-    const rName = escapeXmlAttr(routine.range_id);
-    const fName = escapeXmlAttr(firstFile);
-
-    classBlocks.push(
-      [
-        '        <class name="' + rName + '" filename="' + fName + '" line-rate="' + lr + '" branch-rate="' + br + '" complexity="0">',
-        "          <methods>",
-        '            <method name="' + rName + '" signature="()" line-rate="' + lr + '" branch-rate="' + br + '">',
-        "              <lines>",
-        ...lineXml.map((l) => "    " + l),
-        "              </lines>",
-        "            </method>",
-        "          </methods>",
-        "          <lines>",
-        ...lineXml,
-        "          </lines>",
-        "        </class>",
-      ].join("\n"),
-    );
   }
 
   const pkgName = escapeXmlAttr(map.target);
@@ -256,5 +315,6 @@ export function emitCoberturaXml(
     linesCovered: totalLc,
     branchesValid: totalBv,
     branchesCovered: totalBc,
+    listingFiles,
   };
 }
