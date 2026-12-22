@@ -28,6 +28,7 @@ import type { Arm64Cpu } from "./state.ts";
 export const SYS_RESULT_CONTINUE: number = 0;
 export const SYS_RESULT_EXIT: number = 1;
 export const SYS_RESULT_SECCOMP: number = 2;
+export const SYS_RESULT_TIMEOUT: number = 3;
 
 export const SIGSYS: number = 31;
 
@@ -257,6 +258,8 @@ export class Arm64SyscallEnv {
   private totalOutputBytes: number = 0;
   private createdOutputFiles: number = 0;
   public exitCode: number = 0;
+  public wallDeadlineMs: number = 0;
+  public blockedMs: number = 0;
 
   constructor(
     allowed: Set<number>,
@@ -1025,13 +1028,34 @@ export class Arm64SyscallEnv {
 
     // futex (98): single-threaded FUTEX_WAIT / FUTEX_WAKE semantics
     if (nr === 98) {
-      const cmd: number = (a1 & 0x7f) >>> 0;
+      const opNoPriv: number = (a1 & ~0x80) >>> 0;
       if ((a0 & 3) !== 0) {
         this.setRet(cpu, -EINVAL);
         return SYS_RESULT_CONTINUE;
       }
-      if (cmd === 0) {
-        // FUTEX_WAIT: compare 32-bit word at uaddr with expected value (a2)
+      if (opNoPriv === 0) {
+        // FUTEX_WAIT: validate optional timespec (a3) before checking *uaddr == val
+        let waitMs: number = -1; // -1 means indefinite wait (a3 === 0)
+        if (a3 !== 0) {
+          const tsRaw = mem.readGuestBytes(a3, 16, 16);
+          if (tsRaw === null) {
+            this.setRet(cpu, -EFAULT);
+            return SYS_RESULT_CONTINUE;
+          }
+          const tvSecLo: number = getU32Le(tsRaw, 0);
+          const tvSecHi: number = getU32Le(tsRaw, 4);
+          const tvNsecLo: number = getU32Le(tsRaw, 8);
+          const tvNsecHi: number = getU32Le(tsRaw, 12);
+          if ((tvSecHi & 0x80000000) !== 0 || (tvNsecHi & 0x80000000) !== 0 || tvNsecHi !== 0 || tvNsecLo >= 1_000_000_000) {
+            this.setRet(cpu, -EINVAL);
+            return SYS_RESULT_CONTINUE;
+          }
+          if (tvSecHi !== 0 || tvSecLo > 86_400_000) {
+            waitMs = Number.MAX_SAFE_INTEGER;
+          } else {
+            waitMs = tvSecLo * 1000 + Math.ceil(tvNsecLo / 1_000_000);
+          }
+        }
         const raw = mem.readGuestBytes(a0, 4, 4);
         if (raw === null) {
           this.setRet(cpu, -EFAULT);
@@ -1041,12 +1065,27 @@ export class Arm64SyscallEnv {
         const expected: number = a2 >>> 0;
         if (cur !== expected) {
           this.setRet(cpu, -EAGAIN);
-        } else {
-          this.setRet(cpu, a3 !== 0 ? -ETIMEDOUT : -EAGAIN);
+          return SYS_RESULT_CONTINUE;
         }
+        // Matching FUTEX_WAIT blocks in this single-threaded emulator (no peer can wake it).
+        // If no timeout is given or the requested timeout meets/exceeds the runner's remaining
+        // wall deadline, the runner times out rather than letting the guest take its timeout path.
+        if (waitMs < 0) {
+          return SYS_RESULT_TIMEOUT;
+        }
+        if (waitMs === 0) {
+          this.setRet(cpu, -ETIMEDOUT);
+          return SYS_RESULT_CONTINUE;
+        }
+        const effectiveNowMs: number = Date.now() + this.blockedMs;
+        if (this.wallDeadlineMs > 0 && effectiveNowMs + waitMs >= this.wallDeadlineMs) {
+          return SYS_RESULT_TIMEOUT;
+        }
+        this.blockedMs += waitMs;
+        this.setRet(cpu, -ETIMEDOUT);
         return SYS_RESULT_CONTINUE;
       }
-      if (cmd === 1) {
+      if (opNoPriv === 1) {
         // FUTEX_WAKE: verify uaddr is readable; 0 other threads waiting
         const raw = mem.readGuestBytes(a0, 4, 4);
         if (raw === null) {

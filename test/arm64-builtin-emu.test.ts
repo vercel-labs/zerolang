@@ -950,6 +950,48 @@ test("arm64 emulator handles futex wait/wake and prctl PR_SET_NO_NEW_PRIVS", () 
   assert.equal(rFu.status, 0, rFu.stdout + rFu.stderr);
   assert.equal((JSON.parse(rFu.stdout) as { exit: number }).exit, 234);
 
+  // 3b. Matching FUTEX_WAIT with NULL timeout -> blocks until runner timeout (never returns to guest)
+  const FUTEX_WAIT_MATCH_INF =
+    "ff4300d1 e9008052 e90300b9 e0030091 010080d2 e20080d2 030080d2 480c80d2 010000d4 000080d2 c80b80d2 010000d4";
+  const fwInfPath = join(scratch, "futex-wait-match-inf.elf");
+  writeFileSync(fwInfPath, arm64Elf({ codeHex: FUTEX_WAIT_MATCH_INF }));
+  const rFwInf = runCli(["run-elf", "--unverified", "--elf", fwInfPath, "--allow-syscalls", "futex,exit_group", "--timeout-ms", "50", "--json"]);
+  assert.equal(rFwInf.status, 1, rFwInf.stdout + rFwInf.stderr);
+  const jFwInf = JSON.parse(rFwInf.stdout) as { ok: boolean; outcome: string; exit: number };
+  assert.equal(jFwInf.ok, false);
+  assert.equal(jFwInf.outcome, "timeout");
+  assert.equal(jFwInf.exit, 137);
+
+  // 3c. Matching FUTEX_WAIT with 10s timeout under 50ms runner timeout -> runner times out before guest timeout path
+  const FUTEX_WAIT_MATCH_LONG =
+    "ff8300d1 e9008052 e90300b9 490180d2 e90b00f9 ff0f00f9 e0030091 010080d2 e20080d2 e3430091 480c80d2 010000d4 000080d2 c80b80d2 010000d4";
+  const fwLongPath = join(scratch, "futex-wait-match-long.elf");
+  writeFileSync(fwLongPath, arm64Elf({ codeHex: FUTEX_WAIT_MATCH_LONG }));
+  const rFwLong = runCli(["run-elf", "--unverified", "--elf", fwLongPath, "--allow-syscalls", "futex,exit_group", "--timeout-ms", "50", "--json"]);
+  assert.equal(rFwLong.status, 1, rFwLong.stdout + rFwLong.stderr);
+  const jFwLong = JSON.parse(rFwLong.stdout) as { ok: boolean; outcome: string; exit: number };
+  assert.equal(jFwLong.ok, false);
+  assert.equal(jFwLong.outcome, "timeout");
+  assert.equal(jFwLong.exit, 137);
+
+  // 3d. Matching FUTEX_WAIT with 0s/0ns timeout -> -ETIMEDOUT (-110 => exit 146)
+  const FUTEX_WAIT_MATCH_ZERO =
+    "ff8300d1 e9008052 e90300b9 ff0b00f9 ff0f00f9 e0030091 010080d2 e20080d2 e3430091 480c80d2 010000d4 c80b80d2 010000d4";
+  const fwZeroPath = join(scratch, "futex-wait-match-zero.elf");
+  writeFileSync(fwZeroPath, arm64Elf({ codeHex: FUTEX_WAIT_MATCH_ZERO }));
+  const rFwZero = runCli(["run-elf", "--unverified", "--elf", fwZeroPath, "--allow-syscalls", "futex,exit_group", "--json"]);
+  assert.equal(rFwZero.status, 0, rFwZero.stdout + rFwZero.stderr);
+  assert.equal((JSON.parse(rFwZero.stdout) as { exit: number }).exit, 146);
+
+  // 3e. Negative: FUTEX_WAIT with negative tv_sec (-1) -> -EINVAL (-22 => exit 234)
+  const FUTEX_WAIT_BAD_TS =
+    "ff8300d1 e9008052 e90300b9 09008092 e90b00f9 ff0f00f9 e0030091 010080d2 e20080d2 e3430091 480c80d2 010000d4 c80b80d2 010000d4";
+  const fwBadTsPath = join(scratch, "futex-wait-bad-ts.elf");
+  writeFileSync(fwBadTsPath, arm64Elf({ codeHex: FUTEX_WAIT_BAD_TS }));
+  const rFwBadTs = runCli(["run-elf", "--unverified", "--elf", fwBadTsPath, "--allow-syscalls", "futex,exit_group", "--json"]);
+  assert.equal(rFwBadTs.status, 0, rFwBadTs.stdout + rFwBadTs.stderr);
+  assert.equal((JSON.parse(rFwBadTs.stdout) as { exit: number }).exit, 234);
+
   // 4. prctl(PR_SET_NO_NEW_PRIVS=38, 1, 0, 0, 0) -> 0 when allowed, seccomp when undeclared
   const PRCTL_NNP =
     "c00480d2 210080d2 020080d2 030080d2 040080d2 e81480d2 010000d4 c80b80d2 010000d4";
