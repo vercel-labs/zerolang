@@ -47,11 +47,13 @@ type WasmGlobal = {
 
 const wasmApi = (globalThis as unknown as { WebAssembly: WasmGlobal }).WebAssembly;
 
-test("all four wasm32 templates materialize valid padded-LEB128 modules with 0x00 slack and closing 0x0b", async () => {
-  assert.equal(WASM_TEMPLATES.length, 4);
+test("all seven wasm32 and wasm64 templates materialize valid padded-LEB128 modules with 0x00 slack and closing 0x0b", async () => {
+  assert.equal(WASM_TEMPLATES.length, 7);
   assert.equal(wasmTemplatesForTarget("wasm32-core").length, 2);
   assert.equal(wasmTemplatesForTarget("wasm32-wasi").length, 1);
   assert.equal(wasmTemplatesForTarget("wasm32-browser").length, 1);
+  assert.equal(wasmTemplatesForTarget("wasm64-core").length, 2);
+  assert.equal(wasmTemplatesForTarget("wasm64-browser").length, 1);
 
   for (const tpl of WASM_TEMPLATES) {
     assert.equal(findWasmTemplate(tpl.name)?.name, tpl.name);
@@ -130,6 +132,25 @@ test("all four wasm32 templates materialize valid padded-LEB128 modules with 0x0
   const browserInst = await wasmApi.instantiate(Uint8Array.from(browserMat.bytes));
   const runFn = browserInst.instance.exports.run as (ptr: number, len: number) => number;
   assert.equal(runFn(0, 77), 77);
+
+  const core64Mat = materializeWasmTemplate(findWasmTemplate("wasm64-core")!);
+  if (core64Mat.ok === false) assert.fail(core64Mat.message);
+  const core64Inst = await wasmApi.instantiate(Uint8Array.from(core64Mat.bytes));
+  const leaf64 = core64Inst.instance.exports.leaf_main as (ptr: bigint, len: bigint) => bigint;
+  assert.equal(leaf64(0n, 42n), 42n);
+  assert.notEqual(core64Inst.instance.exports.memory, undefined);
+
+  const simd64Mat = materializeWasmTemplate(findWasmTemplate("wasm64-core-simd")!);
+  if (simd64Mat.ok === false) assert.fail(simd64Mat.message);
+  const simd64Inst = await wasmApi.instantiate(Uint8Array.from(simd64Mat.bytes));
+  const simd64 = simd64Inst.instance.exports.simd_main as (ptr: bigint, len: bigint) => bigint;
+  assert.equal(simd64(16n, 128n), 128n);
+
+  const browser64Mat = materializeWasmTemplate(findWasmTemplate("wasm64-browser")!);
+  if (browser64Mat.ok === false) assert.fail(browser64Mat.message);
+  const browser64Inst = await wasmApi.instantiate(Uint8Array.from(browser64Mat.bytes));
+  const run64 = browser64Inst.instance.exports.run as (ptr: bigint, len: bigint) => bigint;
+  assert.equal(run64(0n, 77n), 77n);
 });
 
 test("in-place edits inside a fixed wasm32 slot keep every container offset invariant", async () => {

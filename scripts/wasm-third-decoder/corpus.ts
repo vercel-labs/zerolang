@@ -243,18 +243,20 @@ export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
   const templatesPath = join(ROOT, "src", "wasm", "templates.ts");
   if (existsSync(templatesPath)) {
     const mod = (await import(pathToFileURL(templatesPath).href)) as {
-      WASM_TEMPLATES?: readonly { name: string }[];
-      materializeWasmTemplate?: (tpl: { name: string }) => { ok: true; bytes: number[] } | { ok: false; message: string };
+      WASM_TEMPLATES?: readonly { name: string; target?: string }[];
+      materializeWasmTemplate?: (tpl: { name: string; target?: string }) => { ok: true; bytes: number[] } | { ok: false; message: string };
     };
     if (Array.isArray(mod.WASM_TEMPLATES) && typeof mod.materializeWasmTemplate === "function") {
       for (const tpl of mod.WASM_TEMPLATES) {
         const mat = mod.materializeWasmTemplate(tpl);
         if (mat.ok) {
+          const isMemory64 = typeof tpl.target === "string" && tpl.target.startsWith("wasm64-");
           items.push({
             source: `template:${tpl.name}`,
             kind: "module",
             bytes: mat.bytes,
             validate: true,
+            memory64: isMemory64,
           });
         }
       }

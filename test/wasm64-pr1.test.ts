@@ -44,8 +44,6 @@ import {
   validateWasmMemoryLimits,
   validateWasmModuleBytes,
   validateWasmTargetAndAbi,
-  verifyWasmLeaf,
-  verifyWasmModuleLeaf,
 } from "../src/wasm/index.ts";
 import {
   DEFAULT_LIMITS,
@@ -428,20 +426,7 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
   const hexPath = join(dir, "m64.hex");
   writeFileSync(hexPath, "0000: 00 20 01 0f ; starter\n", "utf8");
 
-  // 1. Static verifier direct APIs + CLI.
-  const leafRes = verifyWasmLeaf([0x00, 0x20, 0x01, 0x0f], { profile: WASM64_LEAF_PROFILE });
-  assert.equal(leafRes.ok, false);
-  assert.equal(leafRes.code, "target-not-implemented");
-
-  const modRes = verifyWasmModuleLeaf(m64, { profile: WASM64_SIMD_PROFILE });
-  assert.equal(modRes.ok, false);
-  assert.equal(modRes.code, "target-not-implemented");
-
-  const cliVerify = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm64-core"]);
-  assert.equal(cliVerify.status, 1);
-  assert.equal(json(cliVerify).code, "target-not-implemented");
-
-  // 2. Prover direct APIs (functional + side-channel) + CLI.
+  // 1. Prover direct APIs (functional + side-channel) + CLI (stays gated until PR 5).
   const specParsed = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -470,21 +455,7 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
     2,
   );
 
-  // 3. Scoped verify-wasm-leaf stays gated until PR 4.
-  const scopedVerify = runCli([
-    "--experimental=hex-index",
-    "verify-wasm-leaf",
-    "--scope",
-    "0x0..0x4",
-    "--target",
-    "wasm64-core",
-    "--wasm",
-    wasmPath,
-  ]);
-  assert.equal(scopedVerify.status, 1);
-  assert.equal(json(scopedVerify).code, "target-not-implemented");
-
-  // 4. Project verify direct API + `zero create --target wasm64-*` CLI.
+  // 2. Project verify direct API + `zero create --target wasm64-*` CLI.
   const projDir = join(dir, "proj64");
   const projCreate = runCli([
     "create",

@@ -375,14 +375,15 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   assert.equal(sValUnprofiled.status, 1);
   assert.equal(json(sValUnprofiled).code, "wasm-invalid-limits");
 
-  // 6. Scoped verify-wasm-leaf MUST stay gated (target-not-implemented) until PR 4.
+  // 6. Scoped verify-wasm-leaf on wasm64 now runs the 64-bit static verifier (PR 4),
+  //    refusing `m64.wasm`'s >4 GiB memarg offset as memory-out-of-bounds (not target-not-implemented).
   const sVerify = runCli([
     "--experimental=hex-index",
     "verify-wasm-leaf",
     "--scope", "0x0..0x4",
-    "--target", "wasm64-core",
+    "--target", "wasm64-browser",
     "--wasm", wasmPath,
   ]);
   assert.equal(sVerify.status, 1);
-  assert.equal(json(sVerify).code, "target-not-implemented");
+  assert.equal(json(sVerify).code, "memory-out-of-bounds");
 });
