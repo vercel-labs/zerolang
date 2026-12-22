@@ -25,6 +25,19 @@ export {
   type ProofCacheKeyInputs,
   type ProofCacheReceipt,
 } from "./cache.ts";
+export {
+  buildCounterexampleQuery,
+  extractUnweakenedCounterexample,
+  extractUnweakenedCounterexampleAsync,
+  isSoundStrengtheningOf,
+  normalizeSmtLiteral,
+  parseGetValueOutput,
+  type CounterexampleQueryPlan,
+  type ExtractCounterexampleOptions,
+  type ProofCounterexample,
+  type ProofCounterexampleSource,
+  type ProofCounterexampleValue,
+} from "./counterexample.ts";
 export { PROVE_FEATURE } from "./cli.ts";
 export {
   isPersistentZ3Safe,
@@ -56,7 +69,9 @@ export {
   parseU65String,
   u65FromSafeInt,
   u65Zero,
+  validateProveReportV2,
   type ProofReceiptValidationResult,
+  type ProveReportV2ValidationResult,
 } from "./schema.ts";
 export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {

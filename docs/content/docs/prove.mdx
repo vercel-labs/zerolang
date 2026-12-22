@@ -131,10 +131,12 @@ concrete machine locations and supplies loop cutpoints:
      memory, emitting one `vc_non_vacuity` query (which must return `sat`) and `proof` VCs for
      every exit path, loop invariant preservation, strict ranking decrease, postcondition, and
      optional erasure or memory-bounds obligation (each of which must return `unsat`).
-   - The solver runner discharges each VC under the selected solver plan and writes a
-     `zerolang-proof-receipt-v2` JSON report binding `code_sha256`, `contract_sha256`,
+   - The solver runner discharges each VC under the selected solver plan and writes a frozen
+     `zerolang-proof-receipt-v2` JSON report (`docs/schemas/zerolang-prove-report-v2.schema.json`,
+     documented in `docs/experimental/prove-report-v2.md`) binding `code_sha256`, `contract_sha256`,
      `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solved_query_set_sha256`, `solver`,
-     `solver_mode`, `crosscheck`, `cache`, and `side_channel` (which binds `model`,
+     `solver_mode`, `crosscheck`, `cache`, `counterexample` (populated strictly from the unweakened
+     condition on `REFUTED`, `null` otherwise), and `side_channel` (which binds `model`,
      `assumed_cpu_feature`, `doitm_list_revision` under `x86_64-doitm-v1`,
      `cpu_timing_mode_attested: false`, `latency_table_sha256`, and `transfer_tables_sha256`).
 
@@ -377,7 +379,7 @@ node scripts/independent-proof-spike.ts [--json] [--timeout-ms <n>] [--rare-file
 | `FUNCTIONAL_PROVED` | <Num>0</Num> | `ok` | Functional proof VCs passed under `--mode functional` on a spec that also declares `secrets` (`side_channel.skipped_by_mode` is `true`) |
 | `SIDE_CHANNEL_PROVED` | <Num>0</Num> | `ok` | Constant-time and secret-erasure checks passed under `--mode side-channel` (including any SMT memory-erasure VCs) |
 | `EMITTED` | <Num>0</Num> | `ok` | VCs were emitted with `--solver none` and no solver ran |
-| `REFUTED` | <Num>1</Num> | `prove-refuted` | A proof VC returned `sat`, meaning the solver found a counterexample violating a postcondition, frame rule, loop invariant, ranking measure, memory bound, or erasure obligation |
+| `REFUTED` | <Num>1</Num> | `prove-refuted` | A proof VC returned `sat`, meaning the solver found a counterexample violating a postcondition, frame rule, loop invariant, ranking measure, memory bound, or erasure obligation. `counterexample` records scalar assignments extracted strictly from the unweakened condition (`source`: `"original"` or `"refute_confirmation"`, `unweakened: true`) |
 | `VACUOUS` | <Num>1</Num> | `prove-vacuous` | `vc_non_vacuity` returned `unsat`, meaning the preconditions or contract assumptions contradict each other and would prove anything trivially |
 | `UNKNOWN` | <Num>1</Num> | `prove-unknown` | The solver returned `unknown`, `timeout`, or `error` on a VC, or a `--crosscheck-solver` run was not confirmed |
 | `VERIFY_FAILED` | <Num>1</Num> | `prove-verify-failed` | `verifyLeafWithStates` (or the `--smt-only` decode and forbidden-op gate) rejected the routine before VC emission. Includes `verify_code` and `offset` |

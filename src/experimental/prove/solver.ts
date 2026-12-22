@@ -26,6 +26,12 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 
+import {
+  extractUnweakenedCounterexample,
+  extractUnweakenedCounterexampleAsync,
+  type ExtractCounterexampleOptions,
+  type ProofCounterexample,
+} from "./counterexample.ts";
 import { tryCheckedLowerQfBvToQfAuflia } from "./lia-translate.ts";
 import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
 import { PersistentZ3Pool } from "./z3-pool.ts";
@@ -158,6 +164,8 @@ export type SolveVcOptions = {
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => ProofCounterexample | null;
   evidenceSink?: SolvedQueryRecord[];
   runQuery?: QueryRunner;
   nowMs?: () => number;
@@ -180,6 +188,8 @@ export type SolveVcAsyncOptions = {
   /** Optional shared cancellation signal to cancel in-flight solver processes when a sibling VC fails. */
   abortSignal?: BatchAbortSignal;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => Promise<ProofCounterexample | null>;
   vc: VcSolveInput;
   timeoutMs: number;
   roleScope?: "main" | "callee" | "callee_entailment";
@@ -200,6 +210,7 @@ export type VcSolveResult = {
   crosscheck: CrosscheckSummary;
   solvedQueryDigests: string[];
   queries: SolvedQueryRecord[];
+  counterexample?: ProofCounterexample | null;
 };
 
 const MIN_TIMEOUT_MS = 100;
@@ -1209,6 +1220,22 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         );
         totalMs += confirmed.ms;
         if (confirmed.status === "sat") {
+          const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
+          let counterexample: ProofCounterexample | null = null;
+          if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+            const ceOpts: ExtractCounterexampleOptions = {
+              vcName: vc.name,
+              solver: opts.solver,
+              originalSmt2: vc.smt2,
+              candidateSmt2: vc.refuteSmt2,
+              source: "refute_confirmation",
+              remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+            };
+            counterexample =
+              opts.extractCounterexample !== undefined
+                ? opts.extractCounterexample(ceOpts)
+                : extractUnweakenedCounterexample(ceOpts);
+          }
           return {
             status: "sat",
             ms: totalMs,
@@ -1220,6 +1247,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
             crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
             solvedQueryDigests: digests,
             queries,
+            counterexample,
           };
         }
       }
@@ -1236,6 +1264,23 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const origRes = runWithCumulativeBudget(origRole, null, vc.smt2, false);
   totalMs += origRes.ms;
 
+  let counterexample: ProofCounterexample | null = null;
+  const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
+  if (vc.kind === "proof" && origRes.status === "sat" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+    const ceOpts: ExtractCounterexampleOptions = {
+      vcName: vc.name,
+      solver: opts.solver,
+      originalSmt2: vc.smt2,
+      candidateSmt2: vc.smt2,
+      source: "original",
+      remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+    };
+    counterexample =
+      opts.extractCounterexample !== undefined
+        ? opts.extractCounterexample(ceOpts)
+        : extractUnweakenedCounterexample(ceOpts);
+  }
+
   return {
     status: origRes.status,
     ms: totalMs,
@@ -1247,6 +1292,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
     solvedQueryDigests: digests,
     queries,
+    counterexample,
   };
 }
 
@@ -1337,6 +1383,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   let ccIneligible = 0;
   let solverDisagreement = false;
   let totalWallMs = 0;
+  let lastSatSolver: ActiveSolver = opts.solver;
 
   function recordTo(
     targetList: SolvedQueryRecord[] | null,
@@ -1347,6 +1394,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     res: SmtCheckResult,
     reductionChecked: boolean,
   ): SolvedQueryRecord {
+    if (res.status === "sat") {
+      lastSatSolver = solverUsed;
+    }
     const qHash = sha256Smt(smt2);
     const rec: SolvedQueryRecord = {
       vc_name: vc.name,
@@ -1655,6 +1705,22 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           };
         }
         if (confirmed.status === "sat") {
+          const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
+          let counterexample: ProofCounterexample | null = null;
+          if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+            const ceOpts: ExtractCounterexampleOptions = {
+              vcName: vc.name,
+              solver: lastSatSolver,
+              originalSmt2: vc.smt2,
+              candidateSmt2: vc.refuteSmt2,
+              source: "refute_confirmation",
+              remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+            };
+            counterexample =
+              opts.extractCounterexample !== undefined
+                ? await opts.extractCounterexample(ceOpts)
+                : await extractUnweakenedCounterexampleAsync(ceOpts);
+          }
           return {
             status: "sat",
             ms: totalWallMs,
@@ -1666,6 +1732,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
             crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
             solvedQueryDigests: digests,
             queries,
+            counterexample,
           };
         }
       }
@@ -1681,6 +1748,28 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
   const origRes = await solveQueryAsync(origRole, null, vc.smt2, false);
 
+  let counterexample: ProofCounterexample | null = null;
+  const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
+  if (
+    vc.kind === "proof" &&
+    origRes.status === "sat" &&
+    !solverDisagreement &&
+    (opts.extractCounterexample !== undefined || shouldExtract)
+  ) {
+    const ceOpts: ExtractCounterexampleOptions = {
+      vcName: vc.name,
+      solver: lastSatSolver,
+      originalSmt2: vc.smt2,
+      candidateSmt2: vc.smt2,
+      source: "original",
+      remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+    };
+    counterexample =
+      opts.extractCounterexample !== undefined
+        ? await opts.extractCounterexample(ceOpts)
+        : await extractUnweakenedCounterexampleAsync(ceOpts);
+  }
+
   return {
     status: origRes.status,
     ms: totalWallMs,
@@ -1692,6 +1781,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
     solvedQueryDigests: digests,
     queries,
+    counterexample,
   };
 }
 
@@ -1700,6 +1790,7 @@ export type BatchVcOutcome = {
   verdict: "PROVED" | "REFUTED" | "VACUOUS" | "UNKNOWN" | "ERROR";
   code: string;
   crosscheck: CrosscheckSummary;
+  counterexample?: ProofCounterexample | null;
   vcResults: {
     name: string;
     kind: "non_vacuity" | "proof";
@@ -1722,6 +1813,7 @@ export function solveVcBatchWithEvidence(opts: {
   let verdict: BatchVcOutcome["verdict"] = "PROVED";
   let code = "ok";
 
+  let batchCounterexample: ProofCounterexample | null = null;
   for (let i = 0; i < opts.vcs.length; i++) {
     const vc = opts.vcs[i] as VcSolveInput;
     const result = solveVcWithEvidence({
@@ -1751,6 +1843,7 @@ export function solveVcBatchWithEvidence(opts: {
       if (result.status === "sat") {
         verdict = "REFUTED";
         code = "prove-refuted";
+        batchCounterexample = result.counterexample ?? null;
         break;
       }
       if (result.status !== "unsat") {
@@ -1766,6 +1859,7 @@ export function solveVcBatchWithEvidence(opts: {
     verdict,
     code,
     crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+    counterexample: batchCounterexample,
     vcResults,
   };
 }
@@ -1781,6 +1875,8 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   /** Reuse isolated `(reset)`-framed persistent `z3 -in -smt2` workers (defaults to `true`). */
   usePersistentZ3?: boolean;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => Promise<ProofCounterexample | null>;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
   roleScope?: "main" | "callee" | "callee_entailment";
@@ -1790,6 +1886,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   nowMs?: () => number;
 }): Promise<BatchVcOutcome> {
   const crosscheckEnabled = opts.crosscheckSolver === true;
+  const collectCe = opts.collectCounterexample ?? (opts.startQuery === undefined);
   const effectiveJobs = opts.jobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.jobs))) : 1;
   const wantPersistent =
     opts.usePersistentZ3 !== false &&
@@ -1811,6 +1908,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       let agreed = 0;
       let disagreed = 0;
       let ineligible = 0;
+      let batchCounterexample: ProofCounterexample | null = null;
 
       for (let i = 0; i < opts.vcs.length; i++) {
         const vc = opts.vcs[i] as VcSolveInput;
@@ -1822,6 +1920,8 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
           parallelism: opts.parallelism,
           partJobs: effectiveJobs,
           disableLiaFastpath: opts.disableLiaFastpath,
+          collectCounterexample: collectCe,
+          extractCounterexample: opts.extractCounterexample,
           vc,
           timeoutMs: opts.timeoutMs,
           roleScope: opts.roleScope,
@@ -1856,6 +1956,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
           if (result.status === "sat") {
             verdict = "REFUTED";
             code = "prove-refuted";
+            batchCounterexample = result.counterexample ?? null;
             break;
           }
           if (result.status !== "unsat") {
@@ -1871,6 +1972,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
         verdict,
         code,
         crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+        counterexample: batchCounterexample,
         vcResults,
       };
     }
@@ -1924,6 +2026,8 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
                 partJobs: partJobsPerVc,
                 abortSignal: waveAbort,
                 disableLiaFastpath: opts.disableLiaFastpath,
+                collectCounterexample: collectCe,
+                extractCounterexample: opts.extractCounterexample,
                 vc,
                 timeoutMs: opts.timeoutMs,
                 roleScope: opts.roleScope,
@@ -1968,6 +2072,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
     let hasVacuous = false;
     let hasRefuted = false;
     let hasUnknown = false;
+    let batchCounterexample: ProofCounterexample | null = null;
 
     for (let i = 0; i < opts.vcs.length; i++) {
       const vc = opts.vcs[i] as VcSolveInput;
@@ -1988,8 +2093,12 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
         if (res.status === "unsat") hasVacuous = true;
         else if (res.status !== "sat") hasUnknown = true;
       } else {
-        if (res.status === "sat") hasRefuted = true;
-        else if (res.status !== "unsat") hasUnknown = true;
+        if (res.status === "sat") {
+          hasRefuted = true;
+          if (batchCounterexample === null && res.counterexample !== undefined && res.counterexample !== null) {
+            batchCounterexample = res.counterexample;
+          }
+        } else if (res.status !== "unsat") hasUnknown = true;
       }
     }
 
@@ -2014,6 +2123,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       verdict,
       code,
       crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+      counterexample: verdict === "REFUTED" ? batchCounterexample : null,
       vcResults,
     };
   } finally {

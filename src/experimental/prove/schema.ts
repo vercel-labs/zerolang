@@ -1641,3 +1641,220 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
     vcSetSha256,
   };
 }
+
+export type ProveReportV2ValidationResult =
+  | { ok: true; schema: string; verdict: string }
+  | { ok: false; code: string; message: string };
+
+const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
+  "schema",
+  "lowering",
+  "ir_schema",
+  "ok",
+  "verdict",
+  "target",
+  "code",
+  "proof_mode",
+  "profile",
+  "code_bytes",
+  "insn_count",
+  "code_sha256",
+  "code_va",
+  "rodata_va",
+  "rodata_offset",
+  "rodata_bytes",
+  "rodata_sha256",
+  "elf_segment_align",
+  "contract_sha256",
+  "spec_sha256",
+  "hints_sha256",
+  "vc_set_sha256",
+  "solved_query_set_sha256",
+  "solver",
+  "solver_version",
+  "solver_mode",
+  "secondary_solver",
+  "secondary_solver_version",
+  "crosscheck",
+  "rlimit",
+  "cache",
+  "counterexample",
+  "vcs",
+  "solved_queries",
+  "side_channel",
+  "experimental",
+];
+
+function isSha256Digest(s: string | null): boolean {
+  return s !== null && /^sha256:[0-9a-f]{64}$/.test(s);
+}
+
+function isNullableSha256(val: JsonValue | null): boolean {
+  if (val === null) return false;
+  if (val.kind === "null") return true;
+  return val.kind === "str" && isSha256Digest(val.value);
+}
+
+/**
+ * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
+ * contract (closed top-level keys, digest formats, verdict/ok invariants, and unweakened
+ * counterexample guarantees).
+ */
+export function validateProveReportV2(jsonText: string): ProveReportV2ValidationResult {
+  const base = parseAndValidateProofReceipt(jsonText);
+  if (!base.ok) return base;
+  if (base.legacy || base.schema !== PROOF_RECEIPT_SCHEMA) {
+    return {
+      ok: false,
+      code: "receipt-unknown-schema",
+      message: `expected frozen schema '${PROOF_RECEIPT_SCHEMA}', got '${base.schema}'`,
+    };
+  }
+  const parsed = parseJson(jsonText);
+  if (!parsed.ok || parsed.value.kind !== "obj") {
+    return { ok: false, code: "receipt-invalid", message: "proof report must be a JSON object" };
+  }
+  const root = parsed.value;
+  const badKeys = checkAllowedKeys(root, FROZEN_PROOF_RECEIPT_V2_KEYS, "prove report v2");
+  if (badKeys !== null) {
+    return { ok: false, code: "receipt-invalid", message: badKeys };
+  }
+
+  const okVal = asBool(objGet(root, "ok"));
+  const verdict = asString(objGet(root, "verdict"));
+  const target = asString(objGet(root, "target"));
+  const code = asString(objGet(root, "code"));
+  const proofMode = asString(objGet(root, "proof_mode"));
+  const profile = asString(objGet(root, "profile"));
+  const codeSha = asString(objGet(root, "code_sha256"));
+  const specSha = asString(objGet(root, "spec_sha256"));
+  const vcSetSha = asString(objGet(root, "vc_set_sha256"));
+  const solver = asString(objGet(root, "solver"));
+  const solverMode = asString(objGet(root, "solver_mode"));
+
+  if (okVal === null || verdict === null || code === null || profile === null) {
+    return { ok: false, code: "receipt-invalid", message: "missing required boolean/string report fields" };
+  }
+  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32") {
+    return { ok: false, code: "receipt-invalid", message: `invalid target '${String(target)}'` };
+  }
+  if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
+    return { ok: false, code: "receipt-invalid", message: `invalid proof_mode '${String(proofMode)}'` };
+  }
+  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED", "EMITTED"]);
+  const failVerdicts = new Set<string>(["REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
+  if (okVal && !okVerdicts.has(verdict)) {
+    return { ok: false, code: "receipt-invalid", message: `ok=true incompatible with verdict '${verdict}'` };
+  }
+  if (!okVal && !failVerdicts.has(verdict)) {
+    return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
+  }
+  if (!isSha256Digest(codeSha) || !isSha256Digest(specSha) || !isSha256Digest(vcSetSha)) {
+    return { ok: false, code: "receipt-invalid", message: "code_sha256, spec_sha256, and vc_set_sha256 must be sha256:<64 hex>" };
+  }
+  if (
+    !isNullableSha256(objGet(root, "contract_sha256")) ||
+    !isNullableSha256(objGet(root, "hints_sha256")) ||
+    !isNullableSha256(objGet(root, "solved_query_set_sha256"))
+  ) {
+    return { ok: false, code: "receipt-invalid", message: "nullable digest field has invalid format" };
+  }
+  if (solver !== "none" && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") {
+    return { ok: false, code: "receipt-invalid", message: `invalid solver '${String(solver)}'` };
+  }
+  if (solverMode !== "none" && solverMode !== "single" && solverMode !== "portfolio") {
+    return { ok: false, code: "receipt-invalid", message: `invalid solver_mode '${String(solverMode)}'` };
+  }
+
+  const vcsArr = asArr(objGet(root, "vcs"));
+  const queriesArr = asArr(objGet(root, "solved_queries"));
+  const ccObj = asObj(objGet(root, "crosscheck"));
+  const scObj = asObj(objGet(root, "side_channel"));
+  if (vcsArr === null || queriesArr === null || ccObj === null || scObj === null) {
+    return { ok: false, code: "receipt-invalid", message: "vcs, solved_queries, crosscheck, and side_channel are required" };
+  }
+
+  const vcNames = new Set<string>();
+  for (let i = 0; i < vcsArr.length; i++) {
+    const vObj = asObj(vcsArr[i] as JsonValue);
+    if (vObj === null) return { ok: false, code: "receipt-invalid", message: `vcs[${String(i)}] must be an object` };
+    const vName = asString(objGet(vObj, "name"));
+    const vSha = asString(objGet(vObj, "sha256"));
+    if (vName === null || !isSha256Digest(vSha)) {
+      return { ok: false, code: "receipt-invalid", message: `vcs[${String(i)}] requires name and sha256 digest` };
+    }
+    vcNames.add(vName);
+  }
+
+  const ceVal = objGet(root, "counterexample");
+  if (ceVal === null) {
+    return { ok: false, code: "receipt-invalid", message: "missing required 'counterexample' field (null or object)" };
+  }
+  if (ceVal.kind !== "null") {
+    if (verdict !== "REFUTED") {
+      return { ok: false, code: "receipt-invalid", message: `counterexample must be null unless verdict is REFUTED (got '${verdict}')` };
+    }
+    const ceObj = asObj(ceVal);
+    if (ceObj === null) {
+      return { ok: false, code: "receipt-invalid", message: "counterexample must be null or an object" };
+    }
+    const badCeKeys = checkAllowedKeys(
+      ceObj,
+      ["vc_name", "source", "unweakened", "query_sha256", "solver", "assignments", "truncated"],
+      "counterexample",
+    );
+    if (badCeKeys !== null) {
+      return { ok: false, code: "receipt-invalid", message: badCeKeys };
+    }
+    const ceVc = asString(objGet(ceObj, "vc_name"));
+    const ceSrc = asString(objGet(ceObj, "source"));
+    const ceUnw = asBool(objGet(ceObj, "unweakened"));
+    const ceSha = asString(objGet(ceObj, "query_sha256"));
+    const ceSolver = asString(objGet(ceObj, "solver"));
+    const ceTrunc = asBool(objGet(ceObj, "truncated"));
+    const ceAssigns = asArr(objGet(ceObj, "assignments"));
+    if (ceVc === null || !vcNames.has(ceVc)) {
+      return { ok: false, code: "receipt-invalid", message: `counterexample.vc_name '${String(ceVc)}' not found in vcs` };
+    }
+    if (ceSrc !== "original" && ceSrc !== "refute_confirmation") {
+      return {
+        ok: false,
+        code: "receipt-weakened-counterexample",
+        message: `counterexample.source must be 'original' or 'refute_confirmation', got '${String(ceSrc)}'`,
+      };
+    }
+    if (ceUnw !== true) {
+      return {
+        ok: false,
+        code: "receipt-weakened-counterexample",
+        message: "counterexample.unweakened must be true",
+      };
+    }
+    if (!isSha256Digest(ceSha)) {
+      return { ok: false, code: "receipt-invalid", message: "counterexample.query_sha256 must be a sha256 digest" };
+    }
+    if (ceSolver !== "z3" && ceSolver !== "bitwuzla") {
+      return { ok: false, code: "receipt-invalid", message: `invalid counterexample.solver '${String(ceSolver)}'` };
+    }
+    if (ceTrunc === null || ceAssigns === null) {
+      return { ok: false, code: "receipt-invalid", message: "counterexample requires boolean 'truncated' and array 'assignments'" };
+    }
+    for (let i = 0; i < ceAssigns.length; i++) {
+      const aObj = asObj(ceAssigns[i] as JsonValue);
+      if (aObj === null) {
+        return { ok: false, code: "receipt-invalid", message: `counterexample.assignments[${String(i)}] must be an object` };
+      }
+      const badA = checkAllowedKeys(aObj, ["name", "sort", "value"], `counterexample.assignments[${String(i)}]`);
+      if (badA !== null) return { ok: false, code: "receipt-invalid", message: badA };
+      if (
+        asString(objGet(aObj, "name")) === null ||
+        asString(objGet(aObj, "sort")) === null ||
+        asString(objGet(aObj, "value")) === null
+      ) {
+        return { ok: false, code: "receipt-invalid", message: `counterexample.assignments[${String(i)}] requires string name, sort, value` };
+      }
+    }
+  }
+
+  return { ok: true, schema: base.schema, verdict };
+}
