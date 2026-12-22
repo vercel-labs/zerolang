@@ -2388,7 +2388,14 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
       "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
       "--smt-only",
       "--solver", hasZ3 ? "z3" : "none",
-      "--timeout-ms", "15000",
+      // The loop VCs of these kernels split into parts that share this
+      // deadline, and the slowest parts already take several seconds each on
+      // a hosted runner: at 15000ms the cumulative limit ran out mid-part
+      // (`vc_loop_2_2_inv_2` part 6) and `zero prove` answered 1, failing the
+      // run for a budget the solver had not spent. The parts are the same
+      // queries either way, so the larger limit only lets a slower machine
+      // finish them; the job's own ceiling is 20 minutes.
+      "--timeout-ms", "30000",
     ];
     const res = runZero(pArgs);
     assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);
