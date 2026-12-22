@@ -435,9 +435,12 @@ malformed:
   - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default) or
     `x86_64-no-mul-v1`, `aarch64-dit-v1`, or `wasm32-ct-v1` and `wasm32-ct-strict-v1`. A model from
     another target is a usage error.
-  - Direct calls are analyzed interprocedurally against the callee's contract, tail and indirect
-    jumps are followed, and each callee can declassify its own outputs. A callee proved under
-    another model is `ct-callee-model-mismatch`.
+  - Each proof covers one routine slice, and a `zero prove` run supplies no call-target context or
+    callee summaries. A call in a secret-annotated routine is refused as `ct-call-unsupported`, and
+    on `linux-x86_64` an indirect jump without verified jump-table targets is refused as
+    `ct-indirect-branch-unsupported`. On `linux-x86_64` and `linux-aarch64` the static leaf verifier
+    runs first, and it refuses a direct `call` because a standalone leaf has no call-target table,
+    so such a routine stops at `VERIFY_FAILED`.
   - Constant-time checks assume the selected timing model. Receipts record
     `"cpu_timing_mode_attested": false` because `zero` does not attest host hardware MSR state. A
     `wasm32` receipt also records `"host_jit_erasure_unverified": true`, because a host JIT decides

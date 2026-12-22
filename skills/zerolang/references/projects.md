@@ -29,7 +29,7 @@ zero new demo --template elf64-pie-arm64
 zero create multi --range caller:4096:64 --range helper:4160:64 --leaf "31 c0 c3"
 
 # Move a raw-range project to another ISA profile (refused for an ELF project and a verify-only profile)
-zero project-abi --project demo --abi zerolang-simd-v1
+zero project-abi --project multi --abi zerolang-simd-v1
 
 # Inspect bytes and verifier abstract state before every instruction
 zero observe --project demo --range leaf_main --flow

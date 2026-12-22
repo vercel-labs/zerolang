@@ -302,11 +302,7 @@ in 0.14.3 and 0.14.4 are:
 | `ct-secret-var-latency` | <Num>1</Num> | The instruction has a latency that depends on its operands, such as a multiply or a division on a secret value |
 | `ct-secret-return-leak`, `ct-secret-reg-not-erased`, `ct-secret-flag-not-erased` | <Num>1</Num> | A secret reaches a public return, a register the contract does not return, or a status flag, and is not erased |
 | `ct-secret-stack-not-erased`, `ct-secret-mem-not-erased` | <Num>1</Num> | A secret stays in stack bytes or memory spans the contract requires erased |
-| `ct-call-unsupported`, `ct-indirect-branch-unsupported` | <Num>1</Num> | The side-channel analysis cannot follow the transfer the routine makes |
-| `ct-callee-unverified` | <Num>1</Num> | A direct call reaches a callee the analysis cannot verify with the same contract and model |
-| `ct-callee-model-mismatch` | <Num>1</Num> | The callee was proved under a different `--ct-model` than the caller |
-| `ct-callee-dirty-call-site` | <Num>1</Num> | The call site leaves state, such as a live register, flag, or stack byte, that the callee's proof does not accept |
-| `ct-callee-secret-arg` | <Num>1</Num> | A secret value reaches a callee argument the callee's contract does not classify as secret |
+| `ct-call-unsupported`, `ct-indirect-branch-unsupported` | <Num>1</Num> | The routine makes a call, or on `linux-x86_64` an indirect jump without verified jump-table targets, that the side-channel analysis cannot follow. `zero prove` supplies no call-target context or callee summaries, so every call is refused |
 | `ct-unclassified-insn`, `ct-unmodeled-insn` | <Num>1</Num> | An instruction has no constant-time classification, or no model, under the selected `--ct-model` |
 | `ct-unmapped-secret-region` | <Num>1</Num> | A secret parameter has no contract ABI register or no entry region the analysis can map |
 | `ct-binding-mismatch` | <Num>1</Num> | A spec parameter, hint, or function selector does not resolve to a binding the contract and hints agree on |
