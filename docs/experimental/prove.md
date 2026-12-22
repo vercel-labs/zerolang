@@ -16,7 +16,7 @@ zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target
 zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32] [--max-iters <n>]
 zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
-zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 ```
 
 - `prove` (`linux-x86_64`, `linux-aarch64`, or `wasm32`): for `linux-x86_64`, verifies the routine

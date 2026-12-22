@@ -8,13 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT, runCli } from "../harness.ts";
 import { X86_64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch } from "../../src/arch/dispatch.ts";
-import { decodeLeaf } from "../../src/verify/decode-x64.ts";
+import { decodeLeaf, requiredAlignForX64Mem } from "../../src/verify/decode-x64.ts";
 import { crossCheck } from "../../src/verify/cross-check.ts";
 import { evalX64Ir, type X64ConcreteState } from "../../src/verify/eval-x64-ir.ts";
 import { u64FromLoHi, type U64Word } from "../../src/verify/ir-x64.ts";
@@ -375,6 +376,174 @@ test("a spec that claims the AVX2 compare kernel always returns false is refuted
     if (ans.status === "sat") refuted = true;
   }
   assert.equal(refuted, true, "the wrong postcondition must produce a sat counterexample");
+});
+
+test("a routine whose only 256-bit operation is vextracti128 selects the 256-bit model and proves", () => {
+  // vmovd xmm1, ecx            ; VEX.128 destination: bits 255:128 of ymm1 become zero
+  // vextracti128 xmm0, ymm1, 1 ; xmm0 = ymm1[255:128] = 0
+  // vmovq rax, xmm0            ; out = 0
+  // ret
+  // The only 256-bit operation is the extract: a prover that picks 128-bit vector state
+  // refuses the routine as unmodeled instead of proving it.
+  const bytes = hexBytes("c5 f9 6e c9 c4 e3 7d 39 c8 01 c5 f9 7e c0 c3");
+  const specRaw = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [],
+    ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  });
+  const specRes = parseAndValidateSpec(specRaw, null);
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+  const vcs = emitX64ProofVcs(bytes, specRes.spec, null);
+  assert.equal(vcs.ok, true, vcs.ok ? "" : `emit refused: ${vcs.code}: ${vcs.message}`);
+  if (!vcs.ok) return;
+  if (!HAS_Z3) return;
+  for (const vc of vcs.vcs) {
+    const ans = runSmt2("z3", vc.smt2, 20_000);
+    assert.equal(ans.status, vc.kind === "non_vacuity" ? "sat" : "unsat", `${vc.name}: ${ans.status} (${ans.detail})`);
+  }
+});
+
+test("--smt-only enforces the alignment of aligned VEX moves and not of unaligned or non-move accesses", () => {
+  const hintsJson = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    reg_bindings: { buf: "rdi", len: "rsi" },
+    ret_bindings: { out: "rax" },
+  });
+  const loadSpec = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+      { name: "len", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [{ op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 33 } }],
+    ensures: [{ op: "mem_unchanged_all" }],
+  });
+  const storeSpec = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", span_param: "len", nullable: false },
+      { name: "len", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [{ op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 33 } }],
+    ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  });
+
+  const masksIn = (hex: string, specJson: string): string[] => {
+    const specRes = parseAndValidateSpec(specJson, null);
+    assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+    if (!specRes.ok) return [];
+    const hints = parseProofHints(hintsJson, specRes.spec);
+    assert.equal(hints.ok, true, hints.ok ? "" : hints.message);
+    if (!hints.ok) return [];
+    const emitted = emitX64ProofVcs(hexBytes(hex), specRes.spec, hints.hints, false, true);
+    assert.equal(emitted.ok, true, emitted.ok ? "" : `${hex}: ${emitted.message}`);
+    if (!emitted.ok) return [];
+    const found: string[] = [];
+    for (const vc of emitted.vcs) {
+      if (!vc.name.includes("_mem_bounds_")) continue;
+      for (const mask of ["#x000000000000000f", "#x000000000000001f"]) {
+        if (vc.smt2.includes(mask + ") #x0000000000000000)") && found.indexOf(mask) < 0) found.push(mask);
+      }
+    }
+    return found;
+  };
+
+  // VEX aligned moves carry the width-alignment obligation (16 B for xmm, 32 B for ymm).
+  assert.deepEqual(masksIn("c5 f9 6f 07 31 c0 c3", loadSpec), ["#x000000000000000f"], "vmovdqa xmm load");
+  assert.deepEqual(masksIn("c5 fd 6f 07 c5 f8 77 31 c0 c3", loadSpec), ["#x000000000000001f"], "vmovdqa ymm load");
+  assert.deepEqual(masksIn("c5 f9 7f 07 31 c0 c3", storeSpec), ["#x000000000000000f"], "vmovdqa xmm store");
+  assert.deepEqual(masksIn("c5 fd 7f 07 c5 f8 77 31 c0 c3", storeSpec), ["#x000000000000001f"], "vmovdqa ymm store");
+  // Unaligned moves and every non-move VEX memory operand require byte alignment only.
+  assert.deepEqual(masksIn("c5 fe 6f 07 c5 f8 77 31 c0 c3", loadSpec), [], "vmovdqu ymm load");
+  assert.deepEqual(masksIn("c5 f5 fc 07 c5 f8 77 31 c0 c3", loadSpec), [], "vpaddb ymm memory source");
+  assert.deepEqual(masksIn("c5 f5 74 07 c5 f8 77 31 c0 c3", loadSpec), [], "vpcmpeqb ymm memory source");
+  assert.deepEqual(masksIn("c5 f5 f6 07 c5 f8 77 31 c0 c3", loadSpec), [], "vpsadbw ymm memory source");
+  // The mapping itself: aligned VEX/SSE moves take the vector width, unaligned moves 1.
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovdqa", 32), 32);
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovdqa", 16), 16);
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovaps", 32), 32);
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovaps", 16), 16);
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovdqu", 32), 1);
+  assert.equal(requiredAlignForX64Mem("avx_mov", "vmovups", 32), 1);
+  assert.equal(requiredAlignForX64Mem("sse_mov", "movdqa", 16), 16);
+  assert.equal(requiredAlignForX64Mem("sse_mov", "movdqu", 16), 1);
+  assert.equal(requiredAlignForX64Mem("avx_arith", "vpaddb", 32), 1);
+});
+
+test("--smt-only refuses a misaligned vmovdqa ymm, proves it under an aligned precondition, and allows vmovdqu", () => {
+  if (!HAS_Z3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-avx2-align-"));
+  try {
+    const hintsPath = join(tmpDir, "align.x86_64.proof.json");
+    writeFileSync(
+      hintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { buf: "rdi", len: "rsi" },
+        ret_bindings: { out: "rax" },
+      }),
+      "utf8",
+    );
+    const loadSpec = (aligned: boolean): string =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 33 } },
+          ...(aligned
+            ? [
+                {
+                  op: "eq",
+                  a: { op: "bitand", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 31 } },
+                  b: { op: "lit", sort: "u64", v: 0 },
+                },
+              ]
+            : []),
+        ],
+        ensures: [{ op: "mem_unchanged_all" }],
+      });
+    const runCase = (name: string, hex: string, specJson: string, proved: boolean): void => {
+      const hexFile = join(tmpDir, `${name}.hex`);
+      const specFile = join(tmpDir, `${name}.spec.json`);
+      writeFileSync(hexFile, hex + "\n", "utf8");
+      writeFileSync(specFile, specJson, "utf8");
+      const res = runZero([
+        "--experimental=prove", "prove", "--hex", hexFile, "--spec", specFile, "--hints", hintsPath,
+        "--smt-only", "--no-cache", "--solver", "z3", "--timeout-ms", "20000",
+      ]);
+      if (proved) {
+        assert.equal(res.status, 0, `${name}: expected PROVED, got ${res.stdout}${res.stderr}`);
+        const rec = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+        assert.equal(rec.ok, true);
+        assert.equal(rec.verdict, "PROVED");
+      } else {
+        assert.equal(res.status, 1, `${name}: expected REFUTED, got ${res.stdout}${res.stderr}`);
+        const rec = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+        assert.equal(rec.ok, false);
+        assert.equal(rec.verdict, "REFUTED");
+      }
+    };
+    // ymm0 = [rdi] (32 bytes, 32-byte alignment required); out = 0
+    const alignedLoad = "c5 fd 6f 07 c5 f8 77 31 c0 c3";
+    // Same shape with the unaligned load, which imposes no alignment obligation.
+    const unalignedLoad = "c5 fe 6f 07 c5 f8 77 31 c0 c3";
+    runCase("misaligned-vmovdqa-ymm", alignedLoad, loadSpec(false), false);
+    runCase("aligned-vmovdqa-ymm", alignedLoad, loadSpec(true), true);
+    runCase("unaligned-vmovdqu-ymm", unalignedLoad, loadSpec(false), true);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("AVX2 forms outside the modeled set stay havoc and the prover refuses them fail-closed", () => {

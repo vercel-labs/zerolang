@@ -234,19 +234,27 @@ function readableInsn(
   return insn;
 }
 
-function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
+/**
+ * The alignment a memory operand requires, from the form and its access width. Legacy SSE
+ * and VEX aligned moves require their vector width; the unaligned moves and every VEX
+ * non-move vector operand require byte alignment only.
+ */
+export function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
   if (opName === "vmovdqa64") {
     if (width === 64) return 64;
     if (width === 32) return 32;
     return 16;
   }
-  if (opName === "vmovdqa") {
+  if (opName === "vmovdqa" || opName === "vmovaps" || opName === "vmovapd") {
     return width === 32 ? 32 : 16;
   }
-  if (opName === "movdqa" || opName === "movaps") {
+  if (opName === "movdqa" || opName === "movaps" || opName === "movapd") {
     return 16;
   }
-  if (opName === "movdqu" || opName === "movups") {
+  if (opName === "movdqu" || opName === "movups" || opName === "movupd") {
+    return 1;
+  }
+  if (opName === "vmovdqu" || opName === "vmovups" || opName === "vmovupd") {
     return 1;
   }
   if (opClass.startsWith("sse_") && width === 16) {
