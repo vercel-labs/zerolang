@@ -1,0 +1,240 @@
+/**
+ * LCOV 2.0 tracefile emitter (`zero coverage export --format lcov`).
+ *
+ * Emits real dynamic execution counts only (`TN:tested` by default), writes real
+ * one-instruction-per-line listing files into `--listing-dir` so `genhtml` resolves
+ * every `SF:` path, sanitizes `TN:` to `[A-Za-z0-9_]`, emits LCOV 2.0 `FN:<start>,<end>,<name>`,
+ * uses gapless 0-based per-line block IDs in `BRDA:`, distinguishes `-` (unevaluated
+ * branch) from `0` (evaluated untaken arm) per `geninfo(1)`, and guarantees a `DA:`
+ * record for every `BRDA:` line.
+ */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import {
+  saturatingAdd,
+  type CoverageMap,
+  type CoverageScope,
+  type CovRawBranchCount,
+  type CovRawEntryCount,
+  type CovRawFile,
+  type CovRawInsnCount,
+  type MappedBranch,
+  type MappedLine,
+  type MappedRoutine,
+} from "./types.ts";
+
+export type LcovEmitOptions = {
+  listingDir: string;
+  testName?: string;
+  scope?: CoverageScope;
+  requirePassingTestsOnly?: boolean;
+  /** When true (default), writes real `.hex` listing files into `listingDir`. */
+  writeListings?: boolean;
+  /** When true, emits `SF:` paths relative to cwd when not using an existing `--source` path. */
+  useRelativeSf?: boolean;
+};
+
+export type LcovEmitResult = {
+  text: string;
+  listingFiles: string[];
+  routines: number;
+  linesFound: number;
+  linesHit: number;
+  branchesFound: number;
+  branchesHit: number;
+};
+
+/** Sanitizes `TN:` to `[A-Za-z0-9_]` so LCOV 2.0 emits zero format warnings. */
+export function sanitizeLcovTestName(name: string): string {
+  const cleaned = name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  return cleaned.length > 0 ? cleaned : "tested";
+}
+
+/** Sanitizes a routine/range name into a clean `.hex` filename (no `::` or separators). */
+export function sanitizeListingFilename(rangeId: string): string {
+  const cleaned = rangeId.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
+  const base = cleaned.length > 0 ? cleaned : "routine";
+  return base.endsWith(".hex") ? base : base + ".hex";
+}
+
+function normalizePosixPath(p: string): string {
+  return p.split("\\").join("/");
+}
+
+/**
+ * Emits a deterministic LCOV 2.0 tracefile carrying real dynamic execution counts.
+ */
+export function emitLcovTested(
+  map: CoverageMap,
+  counters: CovRawFile | null,
+  options: LcovEmitOptions,
+): LcovEmitResult {
+  const testName = sanitizeLcovTestName(options.testName ?? "tested");
+  const scope: CoverageScope = options.scope ?? "authored";
+  const requirePassingTestsOnly = options.requirePassingTestsOnly ?? false;
+  const writeListings = options.writeListings ?? true;
+
+  const entryByRange = new Map<string, CovRawEntryCount>();
+  const insnHitsByOffset = new Map<number, CovRawInsnCount>();
+  const branchHitsByKey = new Map<string, CovRawBranchCount>();
+
+  if (counters !== null) {
+    for (let i = 0; i < counters.entries.length; i++) {
+      const e = counters.entries[i] as CovRawEntryCount;
+      entryByRange.set(e.range_id, e);
+    }
+    for (let i = 0; i < counters.insns.length; i++) {
+      const r = counters.insns[i] as CovRawInsnCount;
+      insnHitsByOffset.set(r.image_offset, r);
+    }
+    for (let i = 0; i < counters.branches.length; i++) {
+      const r = counters.branches[i] as CovRawBranchCount;
+      branchHitsByKey.set(String(r.image_offset) + ":" + String(r.arm), r);
+    }
+  }
+
+  const effectiveHits = (testHits: number, fuzzHits: number): number => {
+    if (requirePassingTestsOnly) return testHits;
+    return saturatingAdd(testHits, fuzzHits).value;
+  };
+
+  // Select in-scope routines and sort deterministically by range_id then file_offset.
+  const selected: MappedRoutine[] = [];
+  for (let i = 0; i < map.routines.length; i++) {
+    const r = map.routines[i] as MappedRoutine;
+    if (scope === "all" || r.scope === "authored") {
+      selected.push(r);
+    }
+  }
+  selected.sort((a, b) =>
+    a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
+  );
+
+  if (writeListings && selected.length > 0) {
+    mkdirSync(options.listingDir, { recursive: true });
+  }
+
+  const out: string[] = [];
+  const listingFiles: string[] = [];
+  let totalLf = 0;
+  let totalLh = 0;
+  let totalBrf = 0;
+  let totalBrh = 0;
+
+  for (let ri = 0; ri < selected.length; ri++) {
+    const routine = selected[ri] as MappedRoutine;
+    let sfPath: string;
+    const firstLineFile = routine.lines.length > 0 ? (routine.lines[0] as MappedLine).file : "";
+    const hasExistingSource =
+      firstLineFile.length > 0 &&
+      !firstLineFile.startsWith("listings/") &&
+      existsSync(firstLineFile);
+
+    if (hasExistingSource) {
+      sfPath = normalizePosixPath(options.useRelativeSf === true ? firstLineFile : resolve(firstLineFile));
+    } else {
+      const fileName = sanitizeListingFilename(routine.range_id);
+      const diskPath = join(options.listingDir, fileName);
+      if (writeListings) {
+        const listingLines: string[] = [];
+        for (let i = 0; i < routine.lines.length; i++) {
+          listingLines.push((routine.lines[i] as MappedLine).text);
+        }
+        writeFileSync(diskPath, listingLines.join("\n") + "\n", "utf8");
+      }
+      listingFiles.push(diskPath);
+      sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
+    }
+
+    const entryRec = entryByRange.get(routine.range_id);
+    const entryHits =
+      entryRec === undefined ? 0 : effectiveHits(entryRec.test_entries, entryRec.fuzz_entries);
+
+    out.push("TN:" + testName);
+    out.push("SF:" + sfPath);
+    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + routine.range_id);
+    out.push("FNDA:" + String(entryHits) + "," + routine.range_id);
+    out.push("FNF:1");
+    out.push("FNH:" + (entryHits > 0 ? "1" : "0"));
+
+    const sortedBranches: MappedBranch[] = [];
+    for (let i = 0; i < routine.branches.length; i++) {
+      sortedBranches.push(routine.branches[i] as MappedBranch);
+    }
+    sortedBranches.sort((a, b) =>
+      a.line !== b.line
+        ? a.line - b.line
+        : a.line_block_id !== b.line_block_id
+          ? a.line_block_id - b.line_block_id
+          : a.image_offset - b.image_offset,
+    );
+
+    let brf = 0;
+    let brh = 0;
+    for (let i = 0; i < sortedBranches.length; i++) {
+      const br = sortedBranches[i] as MappedBranch;
+      const insnRec = insnHitsByOffset.get(br.image_offset);
+      const insnHits = insnRec === undefined ? 0 : effectiveHits(insnRec.test_hits, insnRec.fuzz_hits);
+      for (let k = 0; k < br.arms.length; k++) {
+        const arm = br.arms[k]!.arm;
+        const armRec = branchHitsByKey.get(String(br.image_offset) + ":" + String(arm));
+        const armHits = armRec === undefined ? 0 : effectiveHits(armRec.test_hits, armRec.fuzz_hits);
+        brf += 1;
+        if (armHits > 0) brh += 1;
+        // Per geninfo(1): '-' when the branch instruction was never reached, '0' when reached
+        // and not taken, and N >= 1 when taken N times.
+        const takenText = insnHits === 0 && armHits === 0 ? "-" : String(armHits);
+        out.push(
+          "BRDA:" +
+            String(br.line) +
+            "," +
+            String(br.line_block_id) +
+            "," +
+            String(arm) +
+            "," +
+            takenText,
+        );
+      }
+    }
+    out.push("BRF:" + String(brf));
+    out.push("BRH:" + String(brh));
+    totalBrf += brf;
+    totalBrh += brh;
+
+    let lf = 0;
+    let lh = 0;
+    for (let i = 0; i < routine.lines.length; i++) {
+      const line = routine.lines[i] as MappedLine;
+      if (!line.executable || line.insn_offsets.length === 0) continue;
+      lf += 1;
+      let lineHits = -1;
+      for (let j = 0; j < line.insn_offsets.length; j++) {
+        const off = line.insn_offsets[j] as number;
+        const rec = insnHitsByOffset.get(off);
+        const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
+        if (lineHits < 0 || h < lineHits) {
+          lineHits = h;
+        }
+      }
+      const finalHits = lineHits < 0 ? 0 : lineHits;
+      if (finalHits > 0) lh += 1;
+      out.push("DA:" + String(line.line) + "," + String(finalHits));
+    }
+    out.push("LF:" + String(lf));
+    out.push("LH:" + String(lh));
+    out.push("end_of_record");
+    totalLf += lf;
+    totalLh += lh;
+  }
+
+  return {
+    text: out.join("\n") + (out.length > 0 ? "\n" : ""),
+    listingFiles,
+    routines: selected.length,
+    linesFound: totalLf,
+    linesHit: totalLh,
+    branchesFound: totalBrf,
+    branchesHit: totalBrh,
+  };
+}

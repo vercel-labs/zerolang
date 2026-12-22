@@ -1,0 +1,60 @@
+---
+title: Coverage
+description: Machine-code instruction, branch, routine, and hex-line coverage with LCOV 2.0 export and annotated hex view
+summary: Collect out-of-band machine-code counters during zero test and zero fuzz, merge counter files, inspect uncovered hex lines, and export LCOV 2.0 tracefiles.
+related:
+  - /docs/cli/project-commands
+  - /docs/cli/fuzzing
+  - /docs/cli/host-execution
+  - /docs/reference/failure-codes
+---
+
+`zero coverage` measures which verified machine-code bytes, instructions, branch outcomes, routines,
+and hex lines were executed during `zero test` and `zero fuzz`. All counters are collected
+out-of-band by the judging engine without modifying or instrumenting program bytes.
+
+## Workflow
+
+Following `gcov` and `llvm-cov`, counter collection, merging, inspection, and export are separate
+steps (with a one-step `zero coverage --project <dir>` shorthand):
+
+```sh
+# 1. Collect sealed counters during test or fuzz runs
+zero test --project demo --coverage --coverage-dir cov/
+zero fuzz --project demo --iterations 200 --seed 1 --coverage --coverage-dir cov/
+
+# 2. Merge multiple runs with lineage checking and deduplication
+zero coverage merge --project demo --counters cov/ --require-sealed -o merged.covraw.json
+
+# 3. Print JSON or a summary table
+zero coverage report --project demo --counters cov/ --format summary
+
+# 4. Inspect uncovered hex lines and branch outcomes
+zero coverage show --project demo --counters cov/
+zero coverage show --project demo --counters cov/ --only-uncovered --context 2
+
+# 5. Export an LCOV 2.0 tracefile with real listing files for genhtml
+zero coverage export --project demo --counters cov/ --format lcov --listing-dir listings/ -o tested.info
+lcov --rc branch_coverage=1 --summary tested.info
+genhtml --branch-coverage tested.info -o html-report/
+```
+
+## Subcommands
+
+| Command | Summary |
+| --- | --- |
+| `zero coverage report` | Merges verified counters and prints `zerolang-coverage-v1` JSON or an `llvm-cov report` summary table (`--format summary`) |
+| `zero coverage show` | Prints an annotated hex listing marking uncovered executable lines with `#####` and inline branch taken/fallthrough counts (`--only-uncovered`, `--context N`) |
+| `zero coverage export` | Writes an LCOV 2.0 tracefile (`--format lcov`, with real `.hex` listing files in `--listing-dir`) or JSON (`--format json`) to `-o <path>` |
+| `zero coverage merge` | Merges `zerolang-covraw-v1` files or directories, preserving separate test and fuzz counts and rejecting conflicting lineage (`cov-merge-conflict`) |
+| `zero coverage --project <dir>` | One-step shorthand that runs verified leaf test cases (plus optional `--fuzz`) and prints a coverage report |
+
+## Current backend support
+
+- `linux-aarch64` leaves and static ELF64 images collect counters on the built-in AArch64 emulator
+  (during `zero test --coverage`, `zero fuzz --coverage`, and one-step `zero coverage --project`).
+- `linux-x86_64` leaves collect counters on Linux via `guest-exec --code --coverage` with a
+  deterministic `--max-coverage-steps` budget.
+- Requests on a target or host whose coverage backend is not yet wired exit `2` with
+  `cov-backend-unavailable`.
+- `--unverified` is refused on `zero coverage`.

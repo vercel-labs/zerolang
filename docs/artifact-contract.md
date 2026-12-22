@@ -1187,6 +1187,14 @@ refused as `cov-empty-target`.
   (and the one-step shorthand `zero coverage --project <dir>`) merges verified counters,
   checks `tests_digest` against the project's live test suite, and emits `zerolang-coverage-v1`
   JSON or a summary table.
+- `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
+  renders an annotated hex listing marking uncovered executable lines with `#####`,
+  non-executable lines with `-`, and inline branch taken/fallthrough counts.
+- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|json -o <path> [--listing-dir <dir>]`
+  writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
+  in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
+  IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
+  `BRDA` line) or `zerolang-coverage-v1` JSON.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
