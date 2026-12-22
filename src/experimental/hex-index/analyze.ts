@@ -827,6 +827,7 @@ function analyzeWasmModuleHex(
   lineIndex: ByteLineIndex,
   base: number | null,
   mod: WasmDecodedModule,
+  target: "wasm32" | "wasm64",
 ): AnalyzeResult {
   const origin = resolveOrigin(map, base);
 
@@ -1118,7 +1119,7 @@ function analyzeWasmModuleHex(
     analyzed: {
       summary: {
         file: map.file,
-        target: "wasm32",
+        target,
         base: origin,
         basePinned: base !== null,
         totalLines: map.sourceLines.length,
@@ -1144,12 +1145,17 @@ function analyzeWasmModuleHex(
   };
 }
 
-function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult {
+function analyzeWasmHex(
+  map: ByteSourceMap,
+  base: number | null,
+  target: "wasm32" | "wasm64",
+): AnalyzeResult {
   const origin = resolveOrigin(map, base);
   const lineIndex = buildByteLineIndex(map);
+  const memory64 = target === "wasm64";
 
   if (hasWasmHeader(map.bytes)) {
-    const decoded = decodeWasmModule(map.bytes, { simd: true });
+    const decoded = decodeWasmModule(map.bytes, { simd: true, memory64 });
     if (decoded.ok === false) {
       return {
         ok: false,
@@ -1159,7 +1165,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
         offset: origin + decoded.offset,
       };
     }
-    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true });
+    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true, memory64 });
     if (checked.ok === false) {
       const firstOff =
         checked.disagreements.length > 0
@@ -1173,7 +1179,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
         offset: origin + firstOff,
       };
     }
-    return analyzeWasmModuleHex(map, lineIndex, base, decoded.module);
+    return analyzeWasmModuleHex(map, lineIndex, base, decoded.module, target);
   }
 
   // Standalone wasm instruction stream (one routine per code span).
@@ -1188,7 +1194,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
     const spanBytes = map.bytes.slice(span.startByte, span.endByte);
     codeBytes += spanBytes.length;
 
-    const decoded = decodeWasmInstructions(spanBytes, { simd: true, requireEnd: false });
+    const decoded = decodeWasmInstructions(spanBytes, { simd: true, memory64, requireEnd: false });
     if (decoded.ok === false) {
       const failAbs = span.startByte + decoded.offset;
       return {
@@ -1201,6 +1207,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
     }
     const checked = crossCheckWasmInstructions(spanBytes, decoded.insns, {
       simd: true,
+      memory64,
       requireEnd: false,
     });
     if (checked.ok === false) {
@@ -1388,7 +1395,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
     analyzed: {
       summary: {
         file: map.file,
-        target: "wasm32",
+        target,
         base: origin,
         basePinned: base !== null,
         totalLines: map.sourceLines.length,
@@ -1433,8 +1440,8 @@ export function analyzeHexText(
       offset: null,
     };
   }
-  if (target === "wasm32") {
-    return analyzeWasmHex(parsed.map, base);
+  if (target === "wasm32" || target === "wasm64") {
+    return analyzeWasmHex(parsed.map, base, target);
   }
   const arch = archById(target);
   if (arch === null) {

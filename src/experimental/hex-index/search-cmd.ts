@@ -98,7 +98,7 @@ function buildContext(
 
 function normalizeSearchReg(target: HexIndexArchId, rawReg: string): string {
   const lower = rawReg.trim().toLowerCase();
-  if (target === "wasm32") {
+  if (target === "wasm32" || target === "wasm64") {
     return lower;
   }
   const arch = archById(target);

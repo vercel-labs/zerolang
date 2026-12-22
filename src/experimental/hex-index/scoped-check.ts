@@ -212,20 +212,10 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     target !== "linux-x86_64" &&
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
+    target !== "wasm64" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
-  }
-  if (target !== null && isWasm64Target(target)) {
-    return jsonResult(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "target-not-implemented",
-        message: `wasm64 scoped linting is not yet implemented for target ${target}`,
-        file,
-      }),
-    );
   }
   const read = readHexFileBounded(file);
   if (read.ok === false) {
@@ -247,12 +237,15 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     );
   }
 
-  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
-  const scopeTarget = isWasm
-    ? "wasm32"
-    : target === "linux-aarch64"
-      ? "linux-aarch64"
-      : "linux-x86_64";
+  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const scopeTarget = isWasm64
+    ? "wasm64"
+    : isWasm
+      ? "wasm32"
+      : target === "linux-aarch64"
+        ? "linux-aarch64"
+        : "linux-x86_64";
   const resolved = resolveScopeForHexSource(scopeSpec, text, file, scopeTarget, base);
   if (resolved.ok === false) {
     return jsonResult(
@@ -262,7 +255,7 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
   }
 
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base)
+    ? lintWasmSource(parsed.map, base, true, isWasm64)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
@@ -302,20 +295,10 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     target !== "linux-x86_64" &&
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
+    target !== "wasm64" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
-  }
-  if (target !== null && isWasm64Target(target)) {
-    return jsonResult(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "target-not-implemented",
-        message: `wasm64 scoped offset checking is not yet implemented for target ${target}`,
-        file,
-      }),
-    );
   }
   const read = readHexFileBounded(file);
   if (read.ok === false) {
@@ -337,12 +320,15 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     );
   }
 
-  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
-  const scopeTarget = isWasm
-    ? "wasm32"
-    : target === "linux-aarch64"
-      ? "linux-aarch64"
-      : "linux-x86_64";
+  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const scopeTarget = isWasm64
+    ? "wasm64"
+    : isWasm
+      ? "wasm32"
+      : target === "linux-aarch64"
+        ? "linux-aarch64"
+        : "linux-x86_64";
   const resolved = resolveScopeForHexSource(scopeSpec, text, file, scopeTarget, base);
   if (resolved.ok === false) {
     return jsonResult(
@@ -352,7 +338,7 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
   }
 
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -1008,19 +994,7 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
     profile = resolved;
   }
 
-  if (profile !== null && isWasm64Profile(profile)) {
-    return jsonResult(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "target-not-implemented",
-        message: `wasm64 scoped validation is not yet implemented for profile ${profile.id}`,
-        profile: profile.id,
-        target: profile.target,
-      }),
-    );
-  }
-
+  const isWasm64 = profile !== null && isWasm64Profile(profile);
   const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
   let hexText: string | null = null;
   let rawBytes: number[];
@@ -1066,8 +1040,8 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
 
   const resolvedScope =
     hexText !== null
-      ? resolveScopeForHexSource(scopeSpec, hexText, fileArg ?? "<hex>", "wasm32", null)
-      : resolveScopeForWasmBinary(scopeSpec, rawBytes);
+      ? resolveScopeForHexSource(scopeSpec, hexText, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null)
+      : resolveScopeForWasmBinary(scopeSpec, rawBytes, isWasm64);
   if (resolvedScope.ok === false) {
     if (resolvedScope.code === "scope-unsupported") return usageResult(resolvedScope.message);
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));

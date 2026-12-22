@@ -406,6 +406,7 @@ export function resolveScopeForElf(
 export function resolveScopeForWasmBinary(
   spec: ScopeSpec,
   bytes: readonly number[],
+  memory64: boolean = false,
 ): ScopeResolveResult {
   if (spec.kind === "lines") {
     return {
@@ -436,7 +437,7 @@ export function resolveScopeForWasmBinary(
       },
     };
   }
-  const decoded = decodeWasmModule(bytes, { simd: true });
+  const decoded = decodeWasmModule(bytes, { simd: true, memory64 });
   if (decoded.ok === false) {
     return {
       ok: false,
