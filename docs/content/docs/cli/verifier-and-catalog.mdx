@@ -314,10 +314,12 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   jump or indirect call, and no return it cannot vouch for, because the transfer's target is chosen
   at run time and could be a trusted `syscall` instruction. A return is accepted in such a span
   only when a direct `call` at offset 0 enters it, or the loader starts it as the entry, and its
-  body issues no `syscall`, rewrites nothing the return reads (on x86-64 no stack movement and no
-  store through the stack pointer or a register derived from it; on AArch64 no write to `x30`),
-  and carries only a plain `ret`; a catalog placement that matches its bundle keeps the bundle's
-  own returns. `sysenter`,
+  body follows the same rule as with `allowed_syscalls`: no `syscall`, no call, no memory write,
+  no stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
+  "writes only its own data": the return slot can be reached through an alias of the stack
+  pointer built from any register, an `lea`, a 32-bit copy, a spill and reload, or a caller that
+  passes the stack pointer as an argument. A catalog placement that matches its bundle keeps the
+  bundle's own returns. `sysenter`,
   `hvc`, `smc`, and non-zero `svc` immediates are refused everywhere.
 - With `--cet required` on x86-64, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64`
   entry), failing with `elf-cet` otherwise (including on AArch64 images). On AArch64,

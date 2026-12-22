@@ -2033,6 +2033,40 @@ test("push and ret into a catalog syscall site is refused in the envelope layout
   assert.match(result.message, /uncontrolled return at offset \d+ in authored leaf_main could enter/);
 });
 
+/* A return whose slot is rewritten by an alias of the stack pointer is the same attack as
+ * `push <site>; ret` with the push spelled differently. No register-by-register taint of the
+ * stack pointer is sound (the alias can pass through any register, a 32-bit copy, an lea, or a
+ * spill and reload, and a caller can pass the stack pointer as an argument), so a span that
+ * returns may not write memory at all. Each shape is refused with and without an allowlist. */
+for (const [shape, leafHex] of [
+  ["a copy of a copy", "4889e2" + "4889d1" + "488931" + "c3"],
+  ["a 32-bit copy", "89e2" + "89d1" + "8931" + "c3"],
+  ["an lea then a copy", "488d1424" + "4889d1" + "488931" + "c3"],
+  ["a spill then a reload", "488927" + "488b0f" + "488931" + "c3"],
+] as readonly (readonly [string, string])[]) {
+  test("a return reached through " + shape + " cannot enter a catalog syscall site", () => {
+    for (const allowedSyscalls of [undefined, ["read"]]) {
+      const result = verify(
+        bytesOf(image({ codeHex: codeHex({ leafHex, catalogHex: CATALOG_READ }) })),
+        {
+          ranges: [{
+            range_id: "leaf_main",
+            file_offset: LEAF_RANGE_OFFSET,
+            capacity: LEAF_CAPACITY,
+            used_length: parseHex(leafHex).length,
+            allowed_edges: [],
+          }],
+          catalog: [readCatalogRange()],
+          allowedSyscalls,
+        },
+      );
+      assert.equal(result.ok, false, shape + " must be refused");
+      assert.equal(result.code, "elf-syscall", shape);
+      assert.match(result.message, /uncontrolled return/, shape);
+    }
+  });
+}
+
 test("a leaf that returns through the envelope still verifies without allowed_syscalls", () => {
   /* The match for the four refusals above: the envelope calls the leaf, so its plain ret
    * reaches the call site, and no unchecked transfer exists. */
@@ -2043,10 +2077,11 @@ test("a leaf that returns through the envelope still verifies without allowed_sy
 });
 
 test("calling a catalog primitive at its entry still verifies without allowed_syscalls", () => {
-  /* A catalog primitive that returns is the documented way to call one: the call lands on its
-   * first byte, and its ret goes back to the instruction after the call. */
+  /* A catalog primitive is called at its first byte, which is the only entry an audited
+   * primitive sanctions. The caller itself must not return (its body would have to be pure),
+   * so it loops after the call, as a program with an event loop does. */
   const leafHex = callHex(CODE_VA + (LEAF_RANGE_OFFSET - CODE_OFFSET), CODE_VA + (CATALOG_OFFSET - CODE_OFFSET))
-    + "31c0c3";
+    + "ebfe";
   const result = verify(
     bytesOf(image({ codeHex: codeHex({ leafHex, catalogHex: CATALOG_READ }) })),
     {

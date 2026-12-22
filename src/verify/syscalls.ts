@@ -840,79 +840,6 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
   return true;
 }
 
-/**
- * True when `insns` cannot replace the value a return reads: `[rsp]` on x86-64, `x30` on AArch64.
- * On x86-64 the span may not move the stack pointer, store through it, or store through a
- * register derived from it (copied from it, or loaded after the span spilled it); on AArch64 it
- * may not write `x30`. Only a plain `ret` returns. A direct `call` is allowed: its target is
- * static, and a callee that returns is checked by this rule too, so the outer return still
- * reaches the site that called this span. Memory a span writes through any other base is its
- * own data, which is what lets an ordinary leaf write its output and return.
- */
-function preservesReturnTarget(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
-  const stackDerived = new Set<string>();
-  if (arch.id === "linux-x86_64") {
-    stackDerived.add("rsp");
-  }
-  /* Once the span writes the stack pointer's value to memory, anything it later loads may be
-   * that value, so a store through a loaded register is refused too. */
-  let stackValueSpilled = false;
-  for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i] as DecodedInsn;
-    if (isReturnInsn(insn)) {
-      if (arch.id === "linux-x86_64") {
-        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
-          return false;
-        }
-      } else if (arch.id === "linux-aarch64") {
-        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
-          return false;
-        }
-      } else {
-        return false;
-      }
-      continue;
-    }
-    if (insn.branchKind === "call" && insn.branchTarget !== null) {
-      continue;
-    }
-    if (arch.id === "linux-x86_64") {
-      if (insn.stackDelta !== 0 || writesRegister(arch, "rsp", insn)) {
-        return false;
-      }
-      const source = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
-      for (let m = 0; m < insn.memAccess.length; m++) {
-        const access = insn.memAccess[m]!;
-        if (access.kind === "read") {
-          continue;
-        }
-        if (access.base !== null && stackDerived.has(access.base)) {
-          return false;
-        }
-        if (source !== null && stackDerived.has(source)) {
-          stackValueSpilled = true;
-        }
-      }
-      const dst = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : null;
-      if (dst !== null && dst !== "rsp") {
-        const copiesStack =
-          (source === "rsp" && insn.memAccess.length === 0) ||
-          (insn.opName === "lea" && insn.memAccess.length === 1 && (insn.memAccess[0] as MemAccess).base === "rsp");
-        if (copiesStack || (stackValueSpilled && insn.memAccess.length > 0)) {
-          stackDerived.add(dst);
-        }
-      }
-    } else if (arch.id === "linux-aarch64") {
-      if (writesRegister(arch, "x30", insn)) {
-        return false;
-      }
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
 function isIndirectControlFlow(insn: DecodedInsn): boolean {
   if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
     return true;
@@ -1332,7 +1259,10 @@ function analyzeAuthoredSyscalls(
        * below, an unresolved one is refused above) so its own return goes back to the call site
        * that entered it; and a span whose body issues a syscall, which the raw-byte scan refuses
        * with its own code and offset. A span nothing enters needs none either: no static
-       * transfer reaches its return, and the transfer that would is itself refused. */
+       * transfer reaches its return, and the transfer that would is itself refused. The body
+       * rule below is the strict one either way: an alias of the return slot can be built
+       * through any register or through memory, so nothing short of "cannot write at all"
+       * proves the slot. */
       let callOnlyEntry: boolean;
       if (proveConstants) {
         callOnlyEntry =
@@ -1373,8 +1303,10 @@ function analyzeAuthoredSyscalls(
           callOnlyEntry = called && reachedByTransfer === false;
         }
       }
-      const pureBody: boolean =
-        proveConstants ? isPureReturnSafeBody(item.insns, arch) : preservesReturnTarget(item.insns, arch);
+      /* The body rule is the same with and without an allowlist: a return is only sound in a
+       * call-only span that cannot touch the return address, so the span may not call, write
+       * memory or the stack pointer, or issue a syscall. */
+      const pureBody: boolean = isPureReturnSafeBody(item.insns, arch);
       if (callOnlyEntry === false || pureBody === false) {
         return {
           provedBySpan,

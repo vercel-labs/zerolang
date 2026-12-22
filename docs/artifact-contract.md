@@ -76,10 +76,12 @@ There is no parallel source tree, no per-module hex directory, and no build step
   and no return it cannot vouch for: an unresolved target is chosen at run time and could be a
   trusted `syscall` instruction. A return is accepted in such a span only when the span is
   entered solely via direct `call`/`bl` at offset 0, or is the entry the loader starts with its
-  own stack, and its body issues no `syscall`, rewrites nothing the return reads (on x86-64 no
-  stack movement and no store through the stack pointer or a register derived from it; on
-  AArch64 no write to `x30`), and carries only a plain `ret`. A catalog placement that matches
-  its bundle keeps the bundle's own returns.
+  own stack, and its body is held to the rule above: no `syscall`, no call, no memory write, no
+  stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
+  "writes only its own data": the return slot can be reached through an alias of the stack
+  pointer built from any register, through an `lea`, through a 32-bit copy, through a spill and
+  reload, or by a caller that passes the stack pointer as an argument. A catalog placement that
+  matches its bundle keeps the bundle's own returns.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
