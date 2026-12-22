@@ -271,9 +271,10 @@ test("unsupported backend exits 2 with cov-backend-unavailable and --unverified 
     const created = runCli(["new", x64Dir, "--leaf", X64_LEAF_HEX, "--tests-file", testsPath]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
 
-    const x64Cov = runCli(["test", "--project", x64Dir, "--coverage"]);
-    assert.equal(x64Cov.status, 2);
-    assert.equal((JSON.parse(x64Cov.stderr) as { code: string }).code, "cov-backend-unavailable");
+    // Whole-ELF x86-64 fuzz coverage is not wired yet and exits 2 with cov-backend-unavailable.
+    const x64FuzzCov = runCli(["fuzz", "--project", x64Dir, "--iterations", "2", "--coverage"]);
+    assert.equal(x64FuzzCov.status, 2);
+    assert.equal((JSON.parse(x64FuzzCov.stderr) as { error: string }).error, "cov-backend-unavailable");
 
     const unv = runCli(["coverage", "--project", x64Dir, "--unverified"]);
     assert.equal(unv.status, 2);

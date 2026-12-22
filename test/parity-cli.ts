@@ -162,6 +162,9 @@ const STEPS: Step[] = [
   { args: (dir) => ["test", "--project", join(dir, "arm64-cov"), "--coverage", "--coverage-dir", join(dir, "arm64-cov-out")] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "json"] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "summary"] },
+  // Linux x86_64 leaf coverage parity via guest-exec --coverage.
+  { args: (dir) => ["test", "--project", dir, "--coverage", "--coverage-dir", join(dir, "x64-cov-out")] },
+  { args: (dir) => ["coverage", "report", "--project", dir, "--counters", join(dir, "x64-cov-out"), "--format", "json"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
