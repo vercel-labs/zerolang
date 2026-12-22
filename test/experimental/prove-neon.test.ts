@@ -40,6 +40,7 @@ import { verifyLeaf } from "../../src/verify/index.ts";
 import { u64FromLoHi, type U64Word } from "../../src/verify/ir-x64.ts";
 import { NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
 import { classifyExactArm64FormId, EXACT_ARM64_FORM_IDS, liftAndCheckArm64 } from "../../src/verify/lift-arm64.ts";
+import { decodeArm64WithOracle } from "../../src/verify/oracle-arm64.ts";
 import { verifyLeafShadow } from "../../src/verify/shadow-ir.ts";
 import {
   ARM64_SCRATCH_BASE_LO,
@@ -796,4 +797,89 @@ test("read-only lens knows every modeled ARM64 NEON mnemonic", () => {
   for (const m of mnemonics) {
     assert.equal(isMnemonicForArch(AARCH64_ARCH, m), true, `missing ARM64 lens mnemonic: ${m}`);
   }
+});
+
+test("regression: shrn/shrn2/xtn/xtn2 SMT sorts, SP-based SIMD disp alignment, and ld1/st1/ld1r oracle elemSize", () => {
+  // 1. shrn, shrn2, xtn, xtn2 must emit exact 128-bit BV writes (no double 64-bit zero-pad).
+  for (const [label, word] of [
+    ["shrn v0.8b, v1.8h, #4", 0x0f0c8420],
+    ["shrn2 v0.16b, v1.8h, #4", 0x4f0c8420],
+    ["xtn v0.8b, v1.8h", 0x0e212820],
+    ["xtn2 v0.16b, v1.8h", 0x4e212820],
+  ] as const) {
+    const bytes = wordsToBytes([word]);
+    const regs: U64Word[] = [];
+    for (let r = 0; r < 32; r++) regs.push(u64FromLoHi(r === 31 ? ARM64_SCRATCH_BASE_LO + 16 : ARM64_SCRATCH_BASE_LO, 0));
+    const vecs = new Uint32Array(128);
+    vecs[0] = 0x11223344;
+    vecs[1] = 0x55667788;
+    vecs[2] = 0x99aabbcc;
+    vecs[3] = 0xddeeff00;
+    vecs[4] = 0xf010a020;
+    vecs[5] = 0x80304050;
+    vecs[6] = 0x12345678;
+    vecs[7] = 0x9abcdef0;
+    const pre = makeEvalState({ regs, vecs, flags: zeroFlags(), mem: new Uint8Array(ARM64_SCRATCH_SIZE) });
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${label}: decode failed`);
+    if (!dec.ok) return;
+    const lifted = liftAndCheckArm64(dec.insns);
+    assert.equal(lifted.ok, true, `${label}: lift failed`);
+    if (!lifted.ok) return;
+    const step = evalArm64Ir(lifted.lifted[0]!, pre);
+    assert.equal(step.ok, true, `${label}: evalArm64Ir failed`);
+    if (!step.ok) return;
+    const smt = emitArm64DiffCheckSmt2(wordsToBytes([word, 0xd65f03c0]), toSmtDiffState(pre), toSmtDiffState(step.state), []);
+    assert.equal(smt.ok, true, `${label}: emitArm64DiffCheckSmt2 failed: ${smt.ok ? "" : smt.message}`);
+    if (!smt.ok) return;
+    assert.equal(
+      smt.smt2.includes("(concat #x0000000000000000 (concat #x0000000000000000"),
+      false,
+      `${label}: double 64-bit zero-padding in SMT`,
+    );
+    assertValidSmt2(smt.smt2, label);
+    if (HAS_Z3) {
+      assert.equal(z3Status(smt.smt2), "unsat", `${label}: live Z3 sort/semantic check failed`);
+    }
+  }
+
+  // 2. SP-based SIMD load with non-16B displacement (`ldr d0, [sp, #8]` = 0xfd4007e0)
+  // succeeds when SP itself is 16B aligned and faults only when SP is misaligned.
+  const ldrSpBytes = wordsToBytes([0xfd4007e0]);
+  const ldrDec = decodeArm64Leaf(ldrSpBytes);
+  assert.equal(ldrDec.ok, true);
+  if (!ldrDec.ok) return;
+  const ldrLifted = liftAndCheckArm64(ldrDec.insns);
+  assert.equal(ldrLifted.ok, true);
+  if (!ldrLifted.ok) return;
+  const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+  for (let i = 0; i < 8; i++) mem[24 + i] = 0xa0 + i;
+  const baseRegs: U64Word[] = [];
+  for (let r = 0; r < 32; r++) baseRegs.push(u64FromLoHi(ARM64_SCRATCH_BASE_LO, 0));
+  baseRegs[31] = u64FromLoHi(ARM64_SCRATCH_BASE_LO + 16, 0); // sp % 16 === 0, ea = base + 24
+  const stAlignedSp = makeEvalState({ regs: baseRegs, flags: zeroFlags(), mem });
+  const okStep = evalArm64Ir(ldrLifted.lifted[0]!, stAlignedSp);
+  assert.equal(okStep.ok, true, "ldr d0, [sp, #8] with 16B-aligned SP must succeed");
+  if (okStep.ok) {
+    assert.equal(okStep.state.v[0], 0xa3a2a1a0);
+    assert.equal(okStep.state.v[1], 0xa7a6a5a4);
+  }
+  const badRegs = baseRegs.map((w) => u64FromLoHi(w.lo, w.hi));
+  badRegs[31] = u64FromLoHi(ARM64_SCRATCH_BASE_LO + 8, 0); // sp % 16 === 8 -> SP fault
+  const stMisalignedSp = makeEvalState({ regs: badRegs, flags: zeroFlags(), mem });
+  const badStep = evalArm64Ir(ldrLifted.lifted[0]!, stMisalignedSp);
+  assert.equal(badStep.ok, false, "ldr d0, [sp, #8] with misaligned SP must fault");
+
+  // 3. Oracle disassembly for ld1/st1/ld1r reads elemSize from bits 11:10, not 23:22.
+  const ld1Or = decodeArm64WithOracle(wordsToBytes([0x4c407800])); // ld1 {v0.4s}, [x0]
+  assert.equal(ld1Or.ok, true);
+  if (ld1Or.ok) assert.equal(ld1Or.insns[0]!.operands, "{v0.4s}, [x0]");
+
+  const st1Or = decodeArm64WithOracle(wordsToBytes([0x4c007c00])); // st1 {v0.2d}, [x0]
+  assert.equal(st1Or.ok, true);
+  if (st1Or.ok) assert.equal(st1Or.insns[0]!.operands, "{v0.2d}, [x0]");
+
+  const ld1rOr = decodeArm64WithOracle(wordsToBytes([0x4ddfc800])); // ld1r {v0.4s}, [x0], #4
+  assert.equal(ld1rOr.ok, true);
+  if (ld1rOr.ok) assert.equal(ld1rOr.insns[0]!.operands, "{v0.4s}, [x0], #4");
 });

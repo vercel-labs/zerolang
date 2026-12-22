@@ -1276,7 +1276,8 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     else if (opcode === 2) nregs = 4;
     else return failAt(bytes, offset, "unallocated neon_ldst_multi");
     const bytesPerReg = q === 1 ? 16 : 8;
-    const arr = size === 3 && q === 0 ? "1d" : arrName(size, q);
+    const elemSize = (word >>> 10) & 3;
+    const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
     const list: string[] = [];
     for (let i = 0; i < nregs; i++) list.push(vecArr((rd + i) & 31, arr));
     const base = gpr(rn, true, true);
@@ -1291,8 +1292,9 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     const isPost = ((word >>> 23) & 1) !== 0;
     const rm = (word >>> 16) & 31;
     if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1r requires Rm=0");
-    const elemBytes = 1 << size;
-    const arr = size === 3 && q === 0 ? "1d" : arrName(size, q);
+    const elemSize = (word >>> 10) & 3;
+    const elemBytes = 1 << elemSize;
+    const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
     const base = gpr(rn, true, true);
     let ops = "{" + vecArr(rd, arr) + "}, [" + base + "]";
     if (isPost) {

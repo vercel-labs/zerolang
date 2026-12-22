@@ -682,7 +682,15 @@ function u64Shr(v: U64Word, sh: number, signed: boolean): U64Word {
 function evalArm64VecMemOffset(state: Arm64ConcreteState, addr: Arm64Addr, bytes: number, requiredAlign?: 1 | 16): number | null {
   const ea = evalArm64Addr(state, addr);
   if (ea === null) return null;
-  if (requiredAlign === 16 && (ea.lo & 15) !== 0) return null;
+  if (requiredAlign === 16) {
+    if (addr.base === "sp") {
+      // ARMv8-A SP alignment check tests the SP base register itself, not `SP + disp`.
+      const spWord = state.regs[31];
+      if (spWord === undefined || (spWord.lo & 15) !== 0) return null;
+    } else if ((ea.lo & 15) !== 0) {
+      return null;
+    }
+  }
   const diff = subU64(ea, state.memBase);
   if (diff.hi !== 0 || diff.lo + bytes > state.mem.length) return null;
   return diff.lo >>> 0;

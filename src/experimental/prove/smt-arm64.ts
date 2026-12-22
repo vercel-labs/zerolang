@@ -1619,11 +1619,15 @@ function extractLane(vec128: string, laneIdx: number, laneBits: number): string 
   return "((_ extract " + String(hi) + " " + String(lo) + ") " + vec128 + ")";
 }
 
-function concatLanes(lanes: readonly string[], totalBits: number): string {
+function concatLanesRaw(lanes: readonly string[]): string {
   // SMT concat is MSB-first: lane[N-1] .. lane[0]
   const rev: string[] = [];
   for (let i = lanes.length - 1; i >= 0; i--) rev.push(lanes[i] as string);
-  const body = rev.length === 1 ? (rev[0] as string) : "(concat " + rev.join(" ") + ")";
+  return rev.length === 1 ? (rev[0] as string) : "(concat " + rev.join(" ") + ")";
+}
+
+function concatLanes(lanes: readonly string[], totalBits: number): string {
+  const body = concatLanesRaw(lanes);
   if (totalBits === 128) return body;
   return "(concat " + bvZero(128 - totalBits) + " " + body + ")";
 }
@@ -2118,7 +2122,7 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
           const sl = extractLane(vn, i, srcBits);
           narrowLanes.push("((_ extract " + String(dstBits - 1) + " 0) " + sl + ")");
         }
-        const half64 = concatLanes(narrowLanes, 64);
+        const half64 = concatLanesRaw(narrowLanes);
         if (qBit === 0) {
           if (!writeVecNarrowIdx(st, rd, half64, 64)) return unmodeled(ins);
         } else {
@@ -2247,7 +2251,7 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         const sl = extractLane(vn, i, srcBits);
         narrowLanes.push("((_ extract " + String(sh + dstBits - 1) + " " + String(sh) + ") " + sl + ")");
       }
-      const half64 = concatLanes(narrowLanes, 64);
+      const half64 = concatLanesRaw(narrowLanes);
       if (qBit === 0) {
         if (!writeVecNarrowIdx(st, rd, half64, 64)) return unmodeled(ins);
       } else {
