@@ -370,7 +370,45 @@ export function lintRegisterNamesForArch(arch: ArchDescriptor): readonly string[
   return buildRegisterNames(arch);
 }
 
+const ARM64_LINT_MNEMONICS: readonly string[] = [
+  // A64 base scalar forms
+  "add", "adds", "sub", "subs", "adc", "adcs", "sbc", "sbcs", "neg", "negs",
+  "and", "ands", "orr", "orn", "eor", "eon", "bic", "bics", "mvn", "tst", "cmp", "cmn",
+  "mov", "movz", "movn", "movk", "adr", "adrp",
+  "lsl", "lsr", "asr", "ror", "ubfm", "sbfm", "bfm", "ubfx", "sbfx", "bfi", "bfxil", "extr",
+  "uxtb", "uxth", "uxtw", "sxtb", "sxth", "sxtw",
+  "mul", "madd", "msub", "mneg", "umulh", "smulh", "umull", "smull", "udiv", "sdiv",
+  "clz", "cls", "rbit", "rev", "rev16", "rev32", "rev64",
+  "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg", "ccmp", "ccmn",
+  "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw",
+  "str", "strb", "strh", "stur", "sturb", "sturh", "ldp", "stp", "ldnp", "stnp",
+  "b", "bl", "br", "blr", "ret", "cbz", "cbnz", "tbz", "tbnz",
+  "nop", "yield", "wfe", "wfi", "sev", "sevl", "bti", "pacibsp", "autibsp", "xpaclri",
+  // ARMv8.0-A Advanced SIMD (NEON) integer forms
+  "movi", "mvni", "bsl", "bit", "bif",
+  "mla", "mls", "abs", "uqadd", "sqadd", "uqsub", "sqsub",
+  "umin", "umax", "smin", "smax", "uminv", "umaxv", "sminv", "smaxv", "addv", "addp", "saddlv", "uaddlv",
+  "cmeq", "cmgt", "cmhi", "cmge", "cmhs", "cmtst", "cmle", "cmlt",
+  "shl", "sshr", "ushr", "shrn", "shrn2", "sli", "sri", "usra", "ssra", "xtn", "xtn2",
+  "tbl", "tbx", "cnt", "dup", "ins", "umov", "smov", "fmov", "ext",
+  "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
+  "ld1", "st1", "ld1r",
+];
+
+const ARM64_CONDITIONS: readonly string[] = [
+  "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
+];
+
 export function isMnemonicForArch(arch: ArchDescriptor, word: string): boolean {
+  if (arch.id === "linux-aarch64") {
+    if (ARM64_LINT_MNEMONICS.indexOf(word) >= 0) {
+      return true;
+    }
+    if (word.startsWith("b.") && ARM64_CONDITIONS.indexOf(word.slice(2)) >= 0) {
+      return true;
+    }
+    return false;
+  }
   if (arch.id === "linux-x86_64") {
     if (X64_LINT_MNEMONICS.indexOf(word) >= 0) {
       return true;

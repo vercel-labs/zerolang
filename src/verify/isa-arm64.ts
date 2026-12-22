@@ -289,6 +289,8 @@ export const ARM64_NEON_OPS: readonly string[] = [
   "neon_cvt",
   "neon_shuffle",
   "neon_shift",
+  "neon_pairwise",
+  "neon_narrow",
 ];
 
 const REFUSAL_CODE = "opcode-not-allowed";

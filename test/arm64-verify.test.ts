@@ -1068,9 +1068,6 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     "20fc9fc8 c0035fd6", // stlr x0, [x1]; ret
     "41fce0c8 c0035fd6", // casal x0, x1, [x2]; ret
     "4100e0f8 c0035fd6", // ldaddal x0, x1, [x2]; ret
-    "20840c0f c0035fd6", // shrn v0.8b, v1.8h, #4; ret
-    "20bc224e c0035fd6", // addp v0.16b, v1.16b, v2.16b; ret
-    "20b8f15e c0035fd6", // addp d0, v1.2d; ret
   ];
   for (const hex of decodeOnlyWords) {
     for (const profile of ["zerolang-leaf-arm64-v1", "zerolang-neon-arm64-v1"]) {
@@ -1078,6 +1075,19 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
       assert.equal(res.status, 1, `expected ${profile} to refuse ${hex}`);
       assert.equal(parseJsonOut(res.stdout).code, "opcode-not-allowed", `${profile} ${hex}`);
     }
+  }
+  // Narrowing and pairwise NEON forms (`shrn`, `addp`, `xtn`, `sli`, `sri`, `usra`, `ssra`) are refused in leaf-arm64-v1 and admitted in neon-arm64-v1.
+  const neonOnlyWords = [
+    "20840c0f c0035fd6", // shrn v0.8b, v1.8h, #4; ret
+    "20bc224e c0035fd6", // addp v0.16b, v1.16b, v2.16b; ret
+    "20b8f15e c0035fd6", // addp d0, v1.2d; ret
+  ];
+  for (const hex of neonOnlyWords) {
+    const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);
+    assert.equal(leafRes.status, 1, `expected leaf-arm64-v1 to refuse ${hex}`);
+    assert.equal(parseJsonOut(leafRes.stdout).code, "opcode-not-allowed", `leaf-arm64-v1 ${hex}`);
+    const neonRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
+    assert.equal(neonRes.status, 0, `expected neon-arm64-v1 to accept ${hex}: ${neonRes.stdout}`);
   }
 });
 

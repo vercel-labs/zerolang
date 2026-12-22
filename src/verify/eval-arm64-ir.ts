@@ -20,6 +20,7 @@ import {
   type Arm64FlagSpec,
   type Arm64RegPlace,
   type Arm64Stmt,
+  type Arm64VecExpr,
   type Arm64Width,
   type LiftedArm64Insn,
 } from "./ir-arm64.ts";
@@ -34,6 +35,8 @@ export type Arm64Flags = {
 export type Arm64ConcreteState = {
   /** 32 64-bit GPRs: `x0..x30` (indices 0..30) and `sp` (index 31). */
   regs: U64Word[];
+  /** 32 128-bit NEON registers `v0..v31`, stored as 4 little-endian u32 words per register (128 words). */
+  v: Uint32Array;
   flags: Arm64Flags;
   /** Flat linear memory window mapped at `[memBase, memBase + mem.length)`. */
   mem: Uint8Array;
@@ -60,6 +63,7 @@ export function createArm64ConcreteState(
   regs[31] = addU64(memBase, u64FromLoHi(spOff, 0));
   return {
     regs,
+    v: new Uint32Array(128),
     flags: { n: false, z: false, c: false, v: false },
     mem: new Uint8Array(memBytes),
     memBase: { lo: memBase.lo >>> 0, hi: memBase.hi >>> 0 },
@@ -75,10 +79,13 @@ export function cloneArm64ConcreteState(s: Arm64ConcreteState): Arm64ConcreteSta
     const r = s.regs[i] as U64Word;
     regs.push({ lo: r.lo >>> 0, hi: r.hi >>> 0 });
   }
+  const v = new Uint32Array(128);
+  v.set(s.v);
   const mem = new Uint8Array(s.mem.length);
   mem.set(s.mem);
   return {
     regs,
+    v,
     flags: { ...s.flags },
     mem,
     memBase: { lo: s.memBase.lo, hi: s.memBase.hi },
@@ -511,6 +518,632 @@ function storeArm64Mem(state: Arm64ConcreteState, effAddr: U64Word, width: numbe
   return true;
 }
 
+type Vec128 = Uint8Array;
+
+function vecFromReg(state: Arm64ConcreteState, reg: number): Vec128 {
+  const out = new Uint8Array(16);
+  const base = (reg & 31) * 4;
+  for (let w = 0; w < 4; w++) {
+    const word = state.v[base + w] as number;
+    out[w * 4] = word & 0xff;
+    out[w * 4 + 1] = (word >>> 8) & 0xff;
+    out[w * 4 + 2] = (word >>> 16) & 0xff;
+    out[w * 4 + 3] = (word >>> 24) & 0xff;
+  }
+  return out;
+}
+
+function writeVecToReg(state: Arm64ConcreteState, reg: number, vec: Vec128): void {
+  const base = (reg & 31) * 4;
+  for (let w = 0; w < 4; w++) {
+    state.v[base + w] =
+      ((vec[w * 4] as number) |
+        ((vec[w * 4 + 1] as number) << 8) |
+        ((vec[w * 4 + 2] as number) << 16) |
+        ((vec[w * 4 + 3] as number) << 24)) >>> 0;
+  }
+}
+
+function vecReadLaneU32(vec: Vec128, lane: number, size: 0 | 1 | 2): number {
+  const b = lane << size;
+  if (size === 0) return vec[b] as number;
+  if (size === 1) return (vec[b] as number) | ((vec[b + 1] as number) << 8);
+  return (
+    ((vec[b] as number) |
+      ((vec[b + 1] as number) << 8) |
+      ((vec[b + 2] as number) << 16) |
+      ((vec[b + 3] as number) << 24)) >>> 0
+  );
+}
+
+function vecWriteLaneU32(vec: Vec128, lane: number, size: 0 | 1 | 2, val: number): void {
+  const b = lane << size;
+  vec[b] = val & 0xff;
+  if (size >= 1) vec[b + 1] = (val >>> 8) & 0xff;
+  if (size >= 2) {
+    vec[b + 2] = (val >>> 16) & 0xff;
+    vec[b + 3] = (val >>> 24) & 0xff;
+  }
+}
+
+function vecReadLaneU64(vec: Vec128, lane: number): U64Word {
+  const b = lane * 8;
+  const lo =
+    ((vec[b] as number) |
+      ((vec[b + 1] as number) << 8) |
+      ((vec[b + 2] as number) << 16) |
+      ((vec[b + 3] as number) << 24)) >>> 0;
+  const hi =
+    ((vec[b + 4] as number) |
+      ((vec[b + 5] as number) << 8) |
+      ((vec[b + 6] as number) << 16) |
+      ((vec[b + 7] as number) << 24)) >>> 0;
+  return { lo, hi };
+}
+
+function vecWriteLaneU64(vec: Vec128, lane: number, v: U64Word): void {
+  const b = lane * 8;
+  vec[b] = v.lo & 0xff;
+  vec[b + 1] = (v.lo >>> 8) & 0xff;
+  vec[b + 2] = (v.lo >>> 16) & 0xff;
+  vec[b + 3] = (v.lo >>> 24) & 0xff;
+  vec[b + 4] = v.hi & 0xff;
+  vec[b + 5] = (v.hi >>> 8) & 0xff;
+  vec[b + 6] = (v.hi >>> 16) & 0xff;
+  vec[b + 7] = (v.hi >>> 24) & 0xff;
+}
+
+function signExtLane32(val: number, size: 0 | 1 | 2): number {
+  if (size === 0) return (val << 24) >> 24;
+  if (size === 1) return (val << 16) >> 16;
+  return val | 0;
+}
+
+function popcnt8(b: number): number {
+  let x = b & 0xff;
+  x = x - ((x >>> 1) & 0x55);
+  x = (x & 0x33) + ((x >>> 2) & 0x33);
+  return (x + (x >>> 4)) & 0x0f;
+}
+
+function u64CmpUnsigned(a: U64Word, b: U64Word): number {
+  if (a.hi !== b.hi) return a.hi > b.hi ? 1 : -1;
+  if (a.lo !== b.lo) return a.lo > b.lo ? 1 : -1;
+  return 0;
+}
+
+function u64CmpSigned(a: U64Word, b: U64Word): number {
+  const aS = a.hi | 0;
+  const bS = b.hi | 0;
+  if (aS !== bS) return aS > bS ? 1 : -1;
+  if (a.lo !== b.lo) return a.lo > b.lo ? 1 : -1;
+  return 0;
+}
+
+function u64SaturatingAddUnsigned(a: U64Word, b: U64Word): U64Word {
+  const sum = addU64(a, b);
+  if (u64CmpUnsigned(sum, a) < 0) return { lo: 0xffffffff, hi: 0xffffffff };
+  return sum;
+}
+
+function u64SaturatingSubUnsigned(a: U64Word, b: U64Word): U64Word {
+  if (u64CmpUnsigned(a, b) < 0) return { lo: 0, hi: 0 };
+  return subU64(a, b);
+}
+
+function u64SaturatingAddSigned(a: U64Word, b: U64Word): U64Word {
+  const sum = addU64(a, b);
+  const sA = (a.hi >>> 31) & 1;
+  const sB = (b.hi >>> 31) & 1;
+  const sR = (sum.hi >>> 31) & 1;
+  if (sA === sB && sR !== sA) {
+    return sA === 0 ? { lo: 0xffffffff, hi: 0x7fffffff } : { lo: 0, hi: 0x80000000 };
+  }
+  return sum;
+}
+
+function u64SaturatingSubSigned(a: U64Word, b: U64Word): U64Word {
+  const diff = subU64(a, b);
+  const sA = (a.hi >>> 31) & 1;
+  const sB = (b.hi >>> 31) & 1;
+  const sR = (diff.hi >>> 31) & 1;
+  if (sA !== sB && sR !== sA) {
+    return sA === 0 ? { lo: 0xffffffff, hi: 0x7fffffff } : { lo: 0, hi: 0x80000000 };
+  }
+  return diff;
+}
+
+function u64Shl(v: U64Word, sh: number): U64Word {
+  if (sh === 0) return { lo: v.lo >>> 0, hi: v.hi >>> 0 };
+  if (sh >= 64) return { lo: 0, hi: 0 };
+  if (sh < 32) {
+    return { lo: (v.lo << sh) >>> 0, hi: ((v.hi << sh) | (v.lo >>> (32 - sh))) >>> 0 };
+  }
+  return { lo: 0, hi: (v.lo << (sh - 32)) >>> 0 };
+}
+
+function u64Shr(v: U64Word, sh: number, signed: boolean): U64Word {
+  if (sh === 0) return { lo: v.lo >>> 0, hi: v.hi >>> 0 };
+  if (sh >= 64) {
+    const fill = signed && (v.hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+    return { lo: fill, hi: fill };
+  }
+  if (sh < 32) {
+    return {
+      lo: ((v.lo >>> sh) | (v.hi << (32 - sh))) >>> 0,
+      hi: signed ? ((v.hi | 0) >> sh) >>> 0 : (v.hi >>> sh),
+    };
+  }
+  const k = sh - 32;
+  const fill = signed && (v.hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+  return { lo: signed ? ((v.hi | 0) >> k) >>> 0 : (v.hi >>> k), hi: fill };
+}
+
+function evalArm64VecMemOffset(state: Arm64ConcreteState, addr: Arm64Addr, bytes: number, requiredAlign?: 1 | 16): number | null {
+  const ea = evalArm64Addr(state, addr);
+  if (ea === null) return null;
+  if (requiredAlign === 16) {
+    if (addr.base === "sp") {
+      // ARMv8-A SP alignment check tests the SP base register itself, not `SP + disp`.
+      const spWord = state.regs[31];
+      if (spWord === undefined || (spWord.lo & 15) !== 0) return null;
+    } else if ((ea.lo & 15) !== 0) {
+      return null;
+    }
+  }
+  const diff = subU64(ea, state.memBase);
+  if (diff.hi !== 0 || diff.lo + bytes > state.mem.length) return null;
+  return diff.lo >>> 0;
+}
+
+function evalArm64VecExpr(state: Arm64ConcreteState, tmps: Map<number, U64Word>, expr: Arm64VecExpr): Vec128 | null {
+  const out = new Uint8Array(16);
+  switch (expr.kind) {
+    case "readVec":
+      return vecFromReg(state, expr.reg);
+    case "vecLit128": {
+      const ws = [expr.w0, expr.w1, expr.w2, expr.w3];
+      for (let w = 0; w < 4; w++) {
+        const word = ws[w] as number;
+        out[w * 4] = word & 0xff;
+        out[w * 4 + 1] = (word >>> 8) & 0xff;
+        out[w * 4 + 2] = (word >>> 16) & 0xff;
+        out[w * 4 + 3] = (word >>> 24) & 0xff;
+      }
+      return out;
+    }
+    case "vecLoad": {
+      const off = evalArm64VecMemOffset(state, expr.addr, expr.bytes, expr.requiredAlign);
+      if (off === null) return null;
+      for (let i = 0; i < expr.bytes; i++) out[i] = state.mem[off + i] as number;
+      return out;
+    }
+    case "vecLd1r": {
+      const off = evalArm64VecMemOffset(state, expr.addr, expr.elemBytes, expr.requiredAlign);
+      if (off === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      for (let i = 0; i < total; i++) out[i] = state.mem[off + (i % expr.elemBytes)] as number;
+      return out;
+    }
+    case "vecFromGpr": {
+      const v = evalArm64Expr(state, tmps, expr.val);
+      if (v === null) return null;
+      for (let i = 0; i < 4; i++) out[i] = (v.lo >>> (i * 8)) & 0xff;
+      if (expr.bytes === 8) {
+        for (let i = 0; i < 4; i++) out[4 + i] = (v.hi >>> (i * 8)) & 0xff;
+      }
+      return out;
+    }
+    case "vecSetHi64": {
+      const dst = evalArm64VecExpr(state, tmps, expr.dst);
+      const hi = evalArm64Expr(state, tmps, expr.hi64);
+      if (dst === null || hi === null) return null;
+      out.set(dst);
+      vecWriteLaneU64(out, 1, hi);
+      return out;
+    }
+    case "vecBitwise": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = expr.b !== undefined ? evalArm64VecExpr(state, tmps, expr.b) : null;
+      const c = expr.c !== undefined ? evalArm64VecExpr(state, tmps, expr.c) : null;
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      for (let i = 0; i < total; i++) {
+        const av = a[i] as number;
+        const bv = b !== null ? (b[i] as number) : 0;
+        const cv = c !== null ? (c[i] as number) : 0;
+        let r = 0;
+        if (expr.op === "and") r = av & bv;
+        else if (expr.op === "bic") r = av & ~bv;
+        else if (expr.op === "orr") r = av | bv;
+        else if (expr.op === "orn") r = av | ~bv;
+        else if (expr.op === "eor") r = av ^ bv;
+        else if (expr.op === "mvn") r = ~av;
+        else if (expr.op === "bsl") r = (av & cv) | (bv & ~cv);
+        else if (expr.op === "bit") r = (av & bv) | (cv & ~bv);
+        else r = (av & ~bv) | (cv & bv); // bif
+        out[i] = r & 0xff;
+      }
+      return out;
+    }
+    case "vecScalarAddp": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const sum = addU64(vecReadLaneU64(a, 0), vecReadLaneU64(a, 1));
+      vecWriteLaneU64(out, 0, sum);
+      return out;
+    }
+    case "vecArith": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = expr.b !== undefined ? evalArm64VecExpr(state, tmps, expr.b) : null;
+      const c = expr.c !== undefined ? evalArm64VecExpr(state, tmps, expr.c) : null;
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      if (expr.size === 3) {
+        const lanes = expr.q === 1 ? 2 : 1;
+        if (expr.op === "addp") {
+          if (b === null || expr.q === 0) return null;
+          vecWriteLaneU64(out, 0, addU64(vecReadLaneU64(a, 0), vecReadLaneU64(a, 1)));
+          vecWriteLaneU64(out, 1, addU64(vecReadLaneU64(b, 0), vecReadLaneU64(b, 1)));
+          return out;
+        }
+        for (let i = 0; i < lanes; i++) {
+          const av = vecReadLaneU64(a, i);
+          const bv = b !== null ? vecReadLaneU64(b, i) : u64Zero();
+          let rv = u64Zero();
+          if (expr.op === "add") rv = addU64(av, bv);
+          else if (expr.op === "sub") rv = subU64(av, bv);
+          else if (expr.op === "neg") rv = subU64(u64Zero(), av);
+          else if (expr.op === "abs") rv = (av.hi & 0x80000000) !== 0 ? subU64(u64Zero(), av) : av;
+          else if (expr.op === "sqadd") rv = u64SaturatingAddSigned(av, bv);
+          else if (expr.op === "uqadd") rv = u64SaturatingAddUnsigned(av, bv);
+          else if (expr.op === "sqsub") rv = u64SaturatingSubSigned(av, bv);
+          else if (expr.op === "uqsub") rv = u64SaturatingSubUnsigned(av, bv);
+          vecWriteLaneU64(out, i, rv);
+        }
+        return out;
+      }
+      const sz = expr.size;
+      const lanes = total >>> sz;
+      if (expr.op === "addp") {
+        if (b === null) return null;
+        const half = lanes >>> 1;
+        for (let i = 0; i < half; i++) {
+          vecWriteLaneU32(out, i, sz, (vecReadLaneU32(a, i * 2, sz) + vecReadLaneU32(a, i * 2 + 1, sz)) >>> 0);
+          vecWriteLaneU32(out, half + i, sz, (vecReadLaneU32(b, i * 2, sz) + vecReadLaneU32(b, i * 2 + 1, sz)) >>> 0);
+        }
+        return out;
+      }
+      const uMax = sz === 0 ? 0xff : sz === 1 ? 0xffff : 0xffffffff;
+      const sMax = sz === 0 ? 127 : sz === 1 ? 32767 : 2147483647;
+      const sMin = sz === 0 ? -128 : sz === 1 ? -32768 : -2147483648;
+      for (let i = 0; i < lanes; i++) {
+        const av = vecReadLaneU32(a, i, sz);
+        const bv = b !== null ? vecReadLaneU32(b, i, sz) : 0;
+        const cv = c !== null ? vecReadLaneU32(c, i, sz) : 0;
+        let rv = 0;
+        if (expr.op === "add") rv = (av + bv) >>> 0;
+        else if (expr.op === "sub") rv = (av - bv) >>> 0;
+        else if (expr.op === "mul") rv = Math.imul(av, bv) >>> 0;
+        else if (expr.op === "mla") rv = (cv + Math.imul(av, bv)) >>> 0;
+        else if (expr.op === "mls") rv = (cv - Math.imul(av, bv)) >>> 0;
+        else if (expr.op === "neg") rv = (-av) >>> 0;
+        else if (expr.op === "abs") {
+          const sv = signExtLane32(av, sz);
+          rv = (sv < 0 ? -sv : sv) >>> 0;
+        } else if (expr.op === "cnt") rv = popcnt8(av);
+        else if (expr.op === "uqadd") rv = av + bv > uMax ? uMax : (av + bv) >>> 0;
+        else if (expr.op === "uqsub") rv = av < bv ? 0 : (av - bv) >>> 0;
+        else if (expr.op === "sqadd") {
+          const s = signExtLane32(av, sz) + signExtLane32(bv, sz);
+          rv = (s < sMin ? sMin : s > sMax ? sMax : s) >>> 0;
+        } else if (expr.op === "sqsub") {
+          const s = signExtLane32(av, sz) - signExtLane32(bv, sz);
+          rv = (s < sMin ? sMin : s > sMax ? sMax : s) >>> 0;
+        } else if (expr.op === "smax") rv = signExtLane32(av, sz) >= signExtLane32(bv, sz) ? av : bv;
+        else if (expr.op === "smin") rv = signExtLane32(av, sz) <= signExtLane32(bv, sz) ? av : bv;
+        else if (expr.op === "umax") rv = av >= bv ? av : bv;
+        else if (expr.op === "umin") rv = av <= bv ? av : bv;
+        else if (expr.op === "sabd") rv = Math.abs(signExtLane32(av, sz) - signExtLane32(bv, sz)) >>> 0;
+        else if (expr.op === "uabd") rv = (av >= bv ? av - bv : bv - av) >>> 0;
+        vecWriteLaneU32(out, i, sz, rv);
+      }
+      return out;
+    }
+    case "vecAcross": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      const lanes = total >>> expr.size;
+      if (expr.op === "addv") {
+        let sum = 0;
+        for (let i = 0; i < lanes; i++) sum = (sum + vecReadLaneU32(a, i, expr.size)) >>> 0;
+        vecWriteLaneU32(out, 0, expr.size, sum);
+        return out;
+      }
+      if (expr.op === "saddlv" || expr.op === "uaddlv") {
+        const signed = expr.op === "saddlv";
+        if (expr.size === 2) {
+          let sum = u64Zero();
+          for (let i = 0; i < lanes; i++) {
+            const lv = vecReadLaneU32(a, i, 2);
+            const hi = signed && (lv & 0x80000000) !== 0 ? 0xffffffff : 0;
+            sum = addU64(sum, { lo: lv, hi });
+          }
+          vecWriteLaneU64(out, 0, sum);
+          return out;
+        }
+        let sum = 0;
+        for (let i = 0; i < lanes; i++) {
+          const lv = vecReadLaneU32(a, i, expr.size);
+          sum = (sum + (signed ? signExtLane32(lv, expr.size) : lv)) | 0;
+        }
+        vecWriteLaneU32(out, 0, (expr.size + 1) as 1 | 2, sum >>> 0);
+        return out;
+      }
+      const isMin = expr.op === "sminv" || expr.op === "uminv";
+      const isSigned = expr.op === "smaxv" || expr.op === "sminv";
+      let best = vecReadLaneU32(a, 0, expr.size);
+      let bestS = signExtLane32(best, expr.size);
+      for (let i = 1; i < lanes; i++) {
+        const cur = vecReadLaneU32(a, i, expr.size);
+        if (isSigned) {
+          const cs = signExtLane32(cur, expr.size);
+          if (isMin ? cs < bestS : cs > bestS) { best = cur; bestS = cs; }
+        } else {
+          if (isMin ? cur < best : cur > best) best = cur;
+        }
+      }
+      vecWriteLaneU32(out, 0, expr.size, best);
+      return out;
+    }
+    case "vecCmp": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = expr.b !== undefined ? evalArm64VecExpr(state, tmps, expr.b) : null;
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      if (expr.size === 3) {
+        const lanes = expr.q === 1 ? 2 : 1;
+        for (let i = 0; i < lanes; i++) {
+          const av = vecReadLaneU64(a, i);
+          const bv = b !== null ? vecReadLaneU64(b, i) : u64Zero();
+          let cond = false;
+          if (expr.op === "cmeq") cond = av.lo === bv.lo && av.hi === bv.hi;
+          else if (expr.op === "cmtst") cond = ((av.lo & bv.lo) | (av.hi & bv.hi)) !== 0;
+          else if (expr.op === "cmgt") cond = u64CmpSigned(av, bv) > 0;
+          else if (expr.op === "cmge") cond = u64CmpSigned(av, bv) >= 0;
+          else if (expr.op === "cmlt") cond = u64CmpSigned(av, bv) < 0;
+          else if (expr.op === "cmle") cond = u64CmpSigned(av, bv) <= 0;
+          else if (expr.op === "cmhi") cond = u64CmpUnsigned(av, bv) > 0;
+          else if (expr.op === "cmhs") cond = u64CmpUnsigned(av, bv) >= 0;
+          vecWriteLaneU64(out, i, cond ? { lo: 0xffffffff, hi: 0xffffffff } : u64Zero());
+        }
+        return out;
+      }
+      const sz = expr.size;
+      const lanes = total >>> sz;
+      for (let i = 0; i < lanes; i++) {
+        const av = vecReadLaneU32(a, i, sz);
+        const bv = b !== null ? vecReadLaneU32(b, i, sz) : 0;
+        let cond = false;
+        if (expr.op === "cmeq") cond = av === bv;
+        else if (expr.op === "cmtst") cond = (av & bv) !== 0;
+        else if (expr.op === "cmgt") cond = signExtLane32(av, sz) > signExtLane32(bv, sz);
+        else if (expr.op === "cmge") cond = signExtLane32(av, sz) >= signExtLane32(bv, sz);
+        else if (expr.op === "cmlt") cond = signExtLane32(av, sz) < signExtLane32(bv, sz);
+        else if (expr.op === "cmle") cond = signExtLane32(av, sz) <= signExtLane32(bv, sz);
+        else if (expr.op === "cmhi") cond = av > bv;
+        else if (expr.op === "cmhs") cond = av >= bv;
+        vecWriteLaneU32(out, i, sz, cond ? 0xffffffff : 0);
+      }
+      return out;
+    }
+    case "vecDupGpr": {
+      const src = evalArm64Expr(state, tmps, expr.src);
+      if (src === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      if (expr.size === 3) {
+        const lanes = expr.q === 1 ? 2 : 1;
+        for (let i = 0; i < lanes; i++) vecWriteLaneU64(out, i, src);
+        return out;
+      }
+      const lanes = total >>> expr.size;
+      for (let i = 0; i < lanes; i++) vecWriteLaneU32(out, i, expr.size, src.lo);
+      return out;
+    }
+    case "vecDupElem": {
+      const src = evalArm64VecExpr(state, tmps, expr.src);
+      if (src === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      const elemBytes = 1 << expr.size;
+      const srcOff = expr.srcIdx * elemBytes;
+      for (let i = 0; i < total; i += elemBytes) {
+        for (let b = 0; b < elemBytes; b++) out[i + b] = src[srcOff + b] as number;
+      }
+      return out;
+    }
+    case "vecInsGpr": {
+      const dst = evalArm64VecExpr(state, tmps, expr.dst);
+      const src = evalArm64Expr(state, tmps, expr.src);
+      if (dst === null || src === null) return null;
+      out.set(dst);
+      if (expr.size === 3) vecWriteLaneU64(out, expr.dstIdx, src);
+      else vecWriteLaneU32(out, expr.dstIdx, expr.size, src.lo);
+      return out;
+    }
+    case "vecInsElem": {
+      const dst = evalArm64VecExpr(state, tmps, expr.dst);
+      const src = evalArm64VecExpr(state, tmps, expr.src);
+      if (dst === null || src === null) return null;
+      out.set(dst);
+      const elemBytes = 1 << expr.size;
+      for (let b = 0; b < elemBytes; b++) {
+        out[expr.dstIdx * elemBytes + b] = src[expr.srcIdx * elemBytes + b] as number;
+      }
+      return out;
+    }
+    case "vecPerm": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = evalArm64VecExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      const elemBytes = 1 << expr.size;
+      const lanes = total >>> expr.size;
+      const half = lanes >>> 1;
+      const copyElem = (src: Vec128, sIdx: number, dIdx: number): void => {
+        for (let k = 0; k < elemBytes; k++) out[dIdx * elemBytes + k] = src[sIdx * elemBytes + k] as number;
+      };
+      if (expr.op === "uzp1" || expr.op === "uzp2") {
+        const part = expr.op === "uzp2" ? 1 : 0;
+        for (let i = 0; i < half; i++) {
+          copyElem(a, i * 2 + part, i);
+          copyElem(b, i * 2 + part, half + i);
+        }
+      } else if (expr.op === "zip1" || expr.op === "zip2") {
+        const base = expr.op === "zip2" ? half : 0;
+        for (let i = 0; i < half; i++) {
+          copyElem(a, base + i, i * 2);
+          copyElem(b, base + i, i * 2 + 1);
+        }
+      } else {
+        const part = expr.op === "trn2" ? 1 : 0;
+        for (let i = 0; i < half; i++) {
+          copyElem(a, i * 2 + part, i * 2);
+          copyElem(b, i * 2 + part, i * 2 + 1);
+        }
+      }
+      return out;
+    }
+    case "vecExt": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = evalArm64VecExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      for (let i = 0; i < total; i++) {
+        const p = expr.imm4 + i;
+        out[i] = p < total ? (a[p] as number) : (b[p - total] as number);
+      }
+      return out;
+    }
+    case "vecTbl": {
+      const idxVec = evalArm64VecExpr(state, tmps, expr.idx);
+      const fb = expr.fallback !== undefined ? evalArm64VecExpr(state, tmps, expr.fallback) : null;
+      if (idxVec === null) return null;
+      const table = new Uint8Array(expr.len * 16);
+      for (let t = 0; t < expr.len; t++) {
+        const tv = vecFromReg(state, (expr.baseReg + t) & 31);
+        table.set(tv, t * 16);
+      }
+      const total = expr.q === 1 ? 16 : 8;
+      for (let i = 0; i < total; i++) {
+        const idx = idxVec[i] as number;
+        out[i] = idx < expr.len * 16 ? (table[idx] as number) : fb !== null ? (fb[i] as number) : 0;
+      }
+      return out;
+    }
+    case "vecRev": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      const containerBytes = expr.op === "rev64" ? 8 : expr.op === "rev32" ? 4 : 2;
+      const elemBytes = 1 << expr.size;
+      const perBlk = containerBytes / elemBytes;
+      for (let blk = 0; blk < total; blk += containerBytes) {
+        for (let i = 0; i < perBlk; i++) {
+          const src = blk + (perBlk - 1 - i) * elemBytes;
+          const dst = blk + i * elemBytes;
+          for (let k = 0; k < elemBytes; k++) out[dst + k] = a[src + k] as number;
+        }
+      }
+      return out;
+    }
+    case "vecShiftImm": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const dst = expr.dst !== undefined ? evalArm64VecExpr(state, tmps, expr.dst) : null;
+      if (a === null) return null;
+      const total = expr.q === 1 ? 16 : 8;
+      const sh = expr.shift;
+      if (expr.size === 3) {
+        const lanes = expr.q === 1 ? 2 : 1;
+        for (let i = 0; i < lanes; i++) {
+          const av = vecReadLaneU64(a, i);
+          const dv = dst !== null ? vecReadLaneU64(dst, i) : u64Zero();
+          let rv = u64Zero();
+          if (expr.op === "shl") rv = u64Shl(av, sh);
+          else if (expr.op === "sshr") rv = u64Shr(av, sh, true);
+          else if (expr.op === "ushr") rv = u64Shr(av, sh, false);
+          else if (expr.op === "ssra") rv = addU64(dv, u64Shr(av, sh, true));
+          else if (expr.op === "usra") rv = addU64(dv, u64Shr(av, sh, false));
+          else if (expr.op === "sli") {
+            const shifted = u64Shl(av, sh);
+            const keepMask = sh === 0 ? u64Zero() : subU64(u64Shl({ lo: 1, hi: 0 }, sh), { lo: 1, hi: 0 });
+            rv = { lo: ((dv.lo & keepMask.lo) | shifted.lo) >>> 0, hi: ((dv.hi & keepMask.hi) | shifted.hi) >>> 0 };
+          } else {
+            // sri
+            const shifted = u64Shr(av, sh, false);
+            const insMask = sh >= 64 ? u64Zero() : u64Shr({ lo: 0xffffffff, hi: 0xffffffff }, sh, false);
+            rv = { lo: ((dv.lo & ~insMask.lo) | shifted.lo) >>> 0, hi: ((dv.hi & ~insMask.hi) | shifted.hi) >>> 0 };
+          }
+          vecWriteLaneU64(out, i, rv);
+        }
+        return out;
+      }
+      const sz = expr.size;
+      const elemBits = 8 << sz;
+      const laneMask = sz === 0 ? 0xff : sz === 1 ? 0xffff : 0xffffffff;
+      const lanes = total >>> sz;
+      for (let i = 0; i < lanes; i++) {
+        const av = vecReadLaneU32(a, i, sz);
+        const dv = dst !== null ? vecReadLaneU32(dst, i, sz) : 0;
+        let rv = 0;
+        if (expr.op === "shl") rv = (av << sh) >>> 0;
+        else if (expr.op === "ushr") rv = sh >= elemBits ? 0 : (av >>> sh);
+        else if (expr.op === "sshr") rv = sh >= elemBits ? (signExtLane32(av, sz) < 0 ? 0xffffffff : 0) : ((signExtLane32(av, sz) >> sh) >>> 0);
+        else if (expr.op === "usra") rv = (dv + (sh >= elemBits ? 0 : (av >>> sh))) >>> 0;
+        else if (expr.op === "ssra") {
+          const s = sh >= elemBits ? (signExtLane32(av, sz) < 0 ? -1 : 0) : (signExtLane32(av, sz) >> sh);
+          rv = (dv + s) >>> 0;
+        } else if (expr.op === "sli") {
+          const keep = sh === 0 ? 0 : (((1 << sh) - 1) >>> 0);
+          rv = ((dv & keep) | (av << sh)) >>> 0;
+        } else {
+          // sri
+          const insMask = sh >= elemBits ? 0 : (laneMask >>> sh);
+          const keep = (~insMask) & laneMask;
+          const shifted = sh >= elemBits ? 0 : (av >>> sh);
+          rv = ((dv & keep) | shifted) >>> 0;
+        }
+        vecWriteLaneU32(out, i, sz, rv);
+      }
+      return out;
+    }
+    case "vecNarrow": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const dst = expr.dst !== undefined ? evalArm64VecExpr(state, tmps, expr.dst) : null;
+      if (a === null) return null;
+      if (expr.q === 1 && dst !== null) out.set(dst);
+      const dstElemBytes = 1 << expr.dstSize;
+      const nLanes = 8 / dstElemBytes;
+      const dstBase = expr.q === 1 ? 8 : 0;
+      const sh = expr.op === "shrn" ? expr.shift : 0;
+      for (let i = 0; i < nLanes; i++) {
+        let narrowed = 0;
+        if (expr.dstSize === 2) {
+          const s64 = vecReadLaneU64(a, i);
+          narrowed = u64Shr(s64, sh, false).lo;
+        } else {
+          const sv = vecReadLaneU32(a, i, (expr.dstSize + 1) as 1 | 2);
+          narrowed = (sv >>> sh) >>> 0;
+        }
+        for (let b = 0; b < dstElemBytes; b++) {
+          out[dstBase + i * dstElemBytes + b] = (narrowed >>> (b * 8)) & 0xff;
+        }
+      }
+      return out;
+    }
+  }
+}
+
 function evalArm64Expr(state: Arm64ConcreteState, tmps: Map<number, U64Word>, expr: Arm64Expr): U64Word | null {
   switch (expr.kind) {
     case "const":
@@ -523,6 +1156,16 @@ function evalArm64Expr(state: Arm64ConcreteState, tmps: Map<number, U64Word>, ex
       const ea = evalArm64Addr(state, expr.addr);
       if (ea === null) return null;
       return loadArm64Mem(state, ea, expr.width, expr.signed, expr.resultWidth);
+    }
+    case "vecExtractGpr": {
+      const src = evalArm64VecExpr(state, tmps, expr.src);
+      if (src === null) return null;
+      if (expr.size === 3) {
+        return maskW(vecReadLaneU64(src, expr.idx), expr.width);
+      }
+      const raw = vecReadLaneU32(src, expr.idx, expr.size);
+      if (!expr.signed) return maskW({ lo: raw, hi: 0 }, expr.width);
+      return signExtendBits({ lo: raw, hi: 0 }, (8 << expr.size) as 8 | 16 | 32, expr.width);
     }
     case "pcAddr": {
       const base = expr.pageAlign ? (expr.pcOffset & ~4095) : expr.pcOffset;
@@ -738,6 +1381,48 @@ export function evalArm64Ir(lifted: LiftedArm64Insn, state: Arm64ConcreteState):
         const v = evalArm64Expr(next, tmps, stmt.value);
         if (ea === null || v === null || !storeArm64Mem(next, ea, stmt.width, v)) {
           return { ok: false, code: "ir-eval-fault", message: `out-of-bounds store (${String(stmt.width)}B) at offset ${String(lifted.offset)}` };
+        }
+        break;
+      }
+      case "writeVec": {
+        const vec = evalArm64VecExpr(next, tmps, stmt.value);
+        if (vec === null) {
+          return { ok: false, code: "ir-eval-fault", message: `failed to eval writeVec v${String(stmt.reg)} at offset ${String(lifted.offset)}` };
+        }
+        writeVecToReg(next, stmt.reg, vec);
+        break;
+      }
+      case "storeVec": {
+        const off = evalArm64VecMemOffset(next, stmt.addr, stmt.bytes, stmt.requiredAlign);
+        const vec = evalArm64VecExpr(next, tmps, stmt.value);
+        if (off === null || vec === null) {
+          return { ok: false, code: "ir-eval-fault", message: `out-of-bounds storeVec (${String(stmt.bytes)}B) at offset ${String(lifted.offset)}` };
+        }
+        for (let b = 0; b < stmt.bytes; b++) next.mem[off + b] = vec[b] as number;
+        break;
+      }
+      case "loadVecMulti": {
+        const total = stmt.nregs * stmt.bytesPerReg;
+        const off = evalArm64VecMemOffset(next, stmt.addr, total, stmt.requiredAlign);
+        if (off === null) {
+          return { ok: false, code: "ir-eval-fault", message: `out-of-bounds loadVecMulti (${String(total)}B) at offset ${String(lifted.offset)}` };
+        }
+        for (let r = 0; r < stmt.nregs; r++) {
+          const vec = new Uint8Array(16);
+          for (let b = 0; b < stmt.bytesPerReg; b++) vec[b] = next.mem[off + r * stmt.bytesPerReg + b] as number;
+          writeVecToReg(next, (stmt.baseReg + r) & 31, vec);
+        }
+        break;
+      }
+      case "storeVecMulti": {
+        const total = stmt.nregs * stmt.bytesPerReg;
+        const off = evalArm64VecMemOffset(next, stmt.addr, total, stmt.requiredAlign);
+        if (off === null) {
+          return { ok: false, code: "ir-eval-fault", message: `out-of-bounds storeVecMulti (${String(total)}B) at offset ${String(lifted.offset)}` };
+        }
+        for (let r = 0; r < stmt.nregs; r++) {
+          const vec = vecFromReg(next, (stmt.baseReg + r) & 31);
+          for (let b = 0; b < stmt.bytesPerReg; b++) next.mem[off + r * stmt.bytesPerReg + b] = vec[b] as number;
         }
         break;
       }
