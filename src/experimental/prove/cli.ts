@@ -22,6 +22,9 @@ import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } 
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
+import { WASM32_SIMD_PROFILE } from "../../wasm/targets.ts";
+import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import {
@@ -41,15 +44,17 @@ import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
+  verifySideChannelWasm32,
   verifySideChannelX64,
   type Arm64CtModelId,
   type CtModelId,
   type SecretErasureStatus,
   type SideChannelReceipt,
   type SideChannelSuccess,
+  type Wasm32CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+import { emitWasm32ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import {
   clampSolverTimeout,
@@ -819,12 +824,30 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
 
-  const defaultCtModel: CtModelId = target === "linux-aarch64" ? "aarch64-dit-v1" : "x86_64-doitm-v1";
+  const defaultCtModel: CtModelId =
+    target === "wasm32"
+      ? "wasm32-ct-v1"
+      : target === "linux-aarch64"
+        ? "aarch64-dit-v1"
+        : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
-  if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1" && ctModelRaw !== "aarch64-dit-v1") {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1"));
+  if (
+    ctModelRaw !== "x86_64-doitm-v1" &&
+    ctModelRaw !== "x86_64-no-mul-v1" &&
+    ctModelRaw !== "aarch64-dit-v1" &&
+    ctModelRaw !== "wasm32-ct-v1" &&
+    ctModelRaw !== "wasm32-ct-strict-v1"
+  ) {
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
+  const isWasmModel = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
+  if (target === "wasm32" && !isWasmModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
+  }
+  if (target !== "wasm32" && isWasmModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
   if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
   }
@@ -850,7 +873,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") {
+    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -858,12 +881,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support --target linux-x86_64 and linux-aarch64, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, and wasm32, got '${targetRaw}'`,
           }),
         ),
       );
     }
-    if (parsedContract === null) {
+    if ((targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") && parsedContract === null) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -879,7 +902,89 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let sideChannelOk: SideChannelSuccess | null = null;
-  if (targetRaw !== "wasm32") {
+  if (targetRaw === "wasm32") {
+    if (hasSecrets && proofMode !== "functional") {
+      const decWasm = decodeWasmModule(routineBytes, { simd: true });
+      let resolvedWasmSelector: string | number = funcSelector as string;
+      if (decWasm.ok) {
+        const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
+        if (!resFunc.ok) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-func-not-found",
+                proof_mode: proofMode,
+                profile: WASM32_SIMD_PROFILE.id,
+                message: resFunc.message,
+              }),
+            ),
+          );
+        }
+        resolvedWasmSelector = resFunc.funcIndex;
+      }
+      const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
+        profile: WASM32_SIMD_PROFILE,
+        funcSelector: resolvedWasmSelector,
+      });
+      if (!wasmLeafCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: wasmLeafCheck.code,
+              profile: WASM32_SIMD_PROFILE.id,
+              offset: wasmLeafCheck.offset,
+              bytes_hex: wasmLeafCheck.bytesHex,
+              violated_invariant: wasmLeafCheck.violatedInvariant,
+              message: wasmLeafCheck.message,
+            }),
+          ),
+        );
+      }
+      const scRes = verifySideChannelWasm32(
+        routineBytes,
+        funcSelector as string,
+        parsedSpec.spec,
+        hints,
+        ctModel as Wasm32CtModelId,
+      );
+      if (!scRes.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "SIDE_CHANNEL_FAILED",
+              code: scRes.code,
+              proof_mode: proofMode,
+              profile: WASM32_SIMD_PROFILE.id,
+              contract_sha256: contractSha256,
+              offset: scRes.offset,
+              bytes_hex: scRes.bytesHex,
+              op_name: scRes.opName,
+              violated_invariant: scRes.violatedInvariant,
+              detail: scRes.detail,
+              message: scRes.message,
+              side_channel: {
+                checked: true,
+                ok: false,
+                model: ctModel,
+                host_jit_erasure_unverified: true,
+                secret_erasure: "failed",
+              },
+            }),
+          ),
+        );
+      }
+      sideChannelOk = scRes;
+    }
+  } else {
     if (!smtOnlyGate) {
       const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
       if (!leafCheck.ok) {
@@ -1037,6 +1142,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (sideChannelOk === null) {
       return { checked: false };
     }
+    if (sideChannelOk.hostJitErasureUnverified === true) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        cpu_timing_mode_attested: false,
+        host_jit_erasure_unverified: true,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
     return {
       checked: true,
       ok: erasureStatus === "proved",
@@ -1118,7 +1241,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const emitted =
     target === "wasm32"
-      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
+      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
       : target === "linux-aarch64"
         ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
         : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);

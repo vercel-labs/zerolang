@@ -354,6 +354,9 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
       if (fsVal !== null && fsVal.kind !== "null" && (fixedSpan === null || fixedSpan < 0)) {
         return { ok: false, code: "spec-invalid", message: `ptr param '${name}' fixed_span must be non-negative int or null` };
       }
+      if (spanParam !== null && fixedSpan !== null) {
+        return { ok: false, code: "spec-invalid", message: `ptr param '${name}' cannot set both 'span_param' and 'fixed_span'` };
+      }
       const nullVal = objGet(obj, "nullable");
       const nullable = nullVal === null ? false : (asBool(nullVal) ?? false);
       const spanExpr: SpecSpanExpr | null =

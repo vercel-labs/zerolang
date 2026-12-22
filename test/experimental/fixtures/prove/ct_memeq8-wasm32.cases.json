@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "name": "equal_8b",
+      "inputs": {
+        "buf_hex": "00112233445566770011223344556677",
+        "buf_base": 16
+      },
+      "expected": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "diff_first_byte",
+      "inputs": {
+        "buf_hex": "01112233445566770011223344556677",
+        "buf_base": 16
+      },
+      "expected": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "diff_last_byte",
+      "inputs": {
+        "buf_hex": "00112233445566770011223344556678",
+        "buf_base": 16
+      },
+      "expected": {
+        "equal": 0
+      }
+    }
+  ]
+}

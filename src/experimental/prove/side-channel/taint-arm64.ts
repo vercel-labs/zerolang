@@ -381,12 +381,23 @@ function readFlagsByMask(st: Arm64TaintState, mask: number): number {
   return t;
 }
 
+function readsDstReg(insn: DecodedInsn): boolean {
+  if (insn.dstReg === null) return false;
+  const dstNorm = arm64NormalizeReg(insn.dstReg);
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    if (arm64NormalizeReg(insn.readsRegs[i] as string) === dstNorm) return true;
+  }
+  return false;
+}
+
 function isArm64SelfClear(insn: DecodedInsn): boolean {
   if (insn.memAccess.length > 0) return false;
   if (insn.operandModifier === true) return false;
   const op = insn.opName;
-  if (op === "movz" || op === "movn" || op === "movi" || op === "mvni") return true;
-  if ((op === "mov" || op === "fmov") && insn.srcReg !== null && parseArm64Gpr(insn.srcReg) === -2) return true;
+  if ((op === "movz" || op === "movn" || op === "movi" || op === "mvni") && insn.readsRegs.length === 0) return true;
+  if ((op === "mov" || op === "fmov") && insn.srcReg !== null && parseArm64Gpr(insn.srcReg) === -2 && !readsDstReg(insn)) {
+    return true;
+  }
   if ((op === "mov" || op === "orr") && insn.immediate !== null && insn.readsRegs.length === 0) return true;
   if (op === "and" && insn.immediate === 0) return true;
   if (op === "eor" || op === "sub" || op === "subs" || op === "bic" || op === "bics") {
@@ -397,8 +408,9 @@ function isArm64SelfClear(insn: DecodedInsn): boolean {
   return false;
 }
 
-function isArm64PartialPreserve(opName: string): boolean {
-  return (
+function isArm64PartialPreserve(insn: DecodedInsn): boolean {
+  const opName = insn.opName;
+  if (
     opName === "movk" ||
     opName === "bfi" ||
     opName === "bfxil" ||
@@ -407,7 +419,15 @@ function isArm64PartialPreserve(opName: string): boolean {
     opName === "bit" ||
     opName === "bif" ||
     opName === "tbx"
-  );
+  ) {
+    return true;
+  }
+  // NEON lane inserts (e.g. `mov vN.s[i], wM`, `mov vN.s[i], vM.s[j]`, `fmov vN.d[1], xM`)
+  // preserve untouched lanes and include their destination register in readsRegs.
+  if (insn.opClass === "neon_mov" && (opName === "mov" || opName === "fmov") && readsDstReg(insn)) {
+    return true;
+  }
+  return false;
 }
 
 function computeRpo(cfgSucc: readonly (readonly number[])[], count: number): { reachable: boolean[]; rpo: number[] } {
@@ -845,29 +865,26 @@ function stepArm64Insn(
   const tOut = selfClear ? 0 : tIn;
 
   if ((op === "ldp" || op === "ldpsw") && insn.memAccess.length === 2 && insn.writesRegs.length >= 2) {
-    let wIdx = 0;
-    for (let i = 0; i < insn.writesRegs.length && wIdx < 2; i++) {
-      const wr = insn.writesRegs[i] as string;
-      if (addrRegSet.has(wr.toLowerCase())) continue;
-      const mt = readMemTaint(pre, flowState, insn.memAccess[wIdx] as MemAccess, regionsMeta, aliasMatrix);
-      writeRegTaint(next, wr, insn.opWidth, mt, false);
-      wIdx += 1;
+    // decode-arm64 emits writesRegs = [rt1, rt2] (plus [base] at index 2 when writeback !== "none").
+    // Apply each load's taint to both destinations even when a destination overlaps the base register.
+    const mt0 = readMemTaint(pre, flowState, insn.memAccess[0] as MemAccess, regionsMeta, aliasMatrix);
+    const mt1 = readMemTaint(pre, flowState, insn.memAccess[1] as MemAccess, regionsMeta, aliasMatrix);
+    writeRegTaint(next, insn.writesRegs[0] as string, insn.opWidth, mt0, false);
+    writeRegTaint(next, insn.writesRegs[1] as string, insn.opWidth, mt1, false);
+  } else if (op === "stp" && insn.memAccess.length === 2 && insn.readsRegs.length >= 2) {
+    // decode-arm64 emits readsRegs = [rt1, rt2, base].
+    const rt0 = readRegTaint(pre, insn.readsRegs[0] as string, insn.opWidth);
+    const rt1 = readRegTaint(pre, insn.readsRegs[1] as string, insn.opWidth);
+    writeMemTaint(next, flowState, insn.memAccess[0] as MemAccess, rt0, regionsMeta, aliasMatrix, maxStack, budget);
+    if (budget.exceeded) {
+      return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
     }
-  } else if (op === "stp" && insn.memAccess.length === 2) {
-    const dataRegs: string[] = [];
-    for (let i = 0; i < insn.readsRegs.length; i++) {
-      const r = insn.readsRegs[i] as string;
-      if (!addrRegSet.has(r.toLowerCase())) dataRegs.push(r);
-    }
-    for (let k = 0; k < 2; k++) {
-      const rt = k < dataRegs.length ? readRegTaint(pre, dataRegs[k] as string, insn.opWidth) : tOut;
-      writeMemTaint(next, flowState, insn.memAccess[k] as MemAccess, rt, regionsMeta, aliasMatrix, maxStack, budget);
-      if (budget.exceeded) {
-        return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
-      }
+    writeMemTaint(next, flowState, insn.memAccess[1] as MemAccess, rt1, regionsMeta, aliasMatrix, maxStack, budget);
+    if (budget.exceeded) {
+      return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
     }
   } else {
-    const partial = isArm64PartialPreserve(op);
+    const partial = isArm64PartialPreserve(insn);
     for (let i = 0; i < insn.writesRegs.length; i++) {
       const wr = insn.writesRegs[i] as string;
       if (insn.memAccess.length > 0 && addrRegSet.has(wr.toLowerCase()) && wr.toLowerCase() !== (insn.dstReg ?? "").toLowerCase()) {

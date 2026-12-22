@@ -488,3 +488,91 @@ test("AArch64 Tier-2 SMT memory erasure VC: --solver none pending, full 8B wipe 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AArch64 NEON lane insert from zero register does not clear untouched vector lanes", () => {
+  const sParam = [{ reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "s", scope: "value" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params: sParam, clobbers: ["x0", "x1", "flags"], isaProfile: "zerolang-neon-arm64-v1" };
+
+  // Negative 1: dup v0.2d, x1; mov v0.s[0], wzr (INS general); movz x1, #0; movz x0, #0; ret -> ct-secret-reg-not-erased
+  const rInsZero = checkArm64Direct(
+    [0x4e080c20, 0x4e041fe0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rInsZero.ok, false);
+  if (!rInsZero.ok) assert.equal(rInsZero.code, "ct-secret-reg-not-erased");
+
+  // Negative 2: dup v0.2d, x1; fmov v0.d[1], xzr (upper-lane insert); movz x1, #0; movz x0, #0; ret -> ct-secret-reg-not-erased
+  const rFmovHi = checkArm64Direct(
+    [0x4e080c20, 0x9eaf03e0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rFmovHi.ok, false);
+  if (!rFmovHi.ok) assert.equal(rFmovHi.code, "ct-secret-reg-not-erased");
+
+  // Positive 1: full-width movi v0.2d, #0 clears all 128 bits -> passes
+  const rMovi = checkArm64Direct(
+    [0x4e080c20, 0x6f00e400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rMovi.ok, true, rMovi.ok ? "" : rMovi.message);
+
+  // Positive 2: full-width scalar fmov d0, xzr (architecturally zeroes bits[64..127]) -> passes
+  const rFmovFull = checkArm64Direct(
+    [0x4e080c20, 0x9e6703e0, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+    NEON_ARM64_PROFILE,
+  );
+  assert.equal(rFmovFull.ok, true, rFmovFull.ok ? "" : rFmovFull.message);
+});
+
+test("AArch64 ldp without writeback propagates taint when a destination overlaps the base register", () => {
+  const ptrParam = [
+    { reg: "x0", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 8, nullable: false },
+  ];
+  const spec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "p", scope: "pointee" }], returns: [{ name: "r", classification: "public" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = { params: ptrParam, clobbers: ["x0", "x1", "flags"] };
+
+  // Negative 1: ldp x0, x1, [x0] (0xa9400400); cbnz x0, +8 (0xb5000040); movz x1, #0; movz x0, #0; ret -> ct-secret-branch
+  const rBranch = checkArm64Direct(
+    [0xa9400400, 0xb5000040, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rBranch.ok, false);
+  if (!rBranch.ok) assert.equal(rBranch.code, "ct-secret-branch");
+
+  // Negative 2: ldp x1, x0, [x0] (0xa9400001); and x0, x0, #0xff (0x92401c00); movz x1, #0; ret -> ct-secret-return-leak on x0 (rt2)
+  const rLeak = checkArm64Direct(
+    [0xa9400001, 0x92401c00, 0xd2800001, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rLeak.ok, false);
+  if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+
+  // Positive: ldp x0, x1, [x0]; movz x1, #0; movz x0, #0; ret -> passes
+  const rOk = checkArm64Direct(
+    [0xa9400400, 0xd2800001, 0xd2800000, 0xd65f03c0],
+    spec,
+    cOpts,
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
