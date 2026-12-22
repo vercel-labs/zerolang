@@ -20,6 +20,7 @@ import {
   decodeWasmInstructions,
   decodeWasmModule as decodePrimaryWasmModule,
   decodeWasmModuleWithOracle,
+  isWasm64Target,
   materializeWasmTemplate,
   verifyWasmModuleLeaf,
   type WasmLeafVerifyResult,
@@ -64,19 +65,19 @@ function buildMinimalModule(
 }
 
 test("step9 unified wasm decoder agrees with independent oracle and interpreter lowering with 0 mismatches", () => {
-  const corpus: { id: string; bytes: Uint8Array }[] = [];
+  const corpus: { id: string; bytes: Uint8Array; memory64: boolean }[] = [];
 
   for (const tpl of WASM_TEMPLATES) {
     const mat = materializeWasmTemplate(tpl);
     assert.equal(mat.ok, true, `template ${tpl.name} should materialize`);
     if (mat.ok) {
-      corpus.push({ id: `template:${tpl.name}`, bytes: new Uint8Array(mat.bytes) });
+      corpus.push({ id: `template:${tpl.name}`, bytes: new Uint8Array(mat.bytes), memory64: isWasm64Target(tpl.target) });
     }
   }
 
   const generated = generateWasmFuzzCandidates(0x9a55c0de);
   for (const c of generated) {
-    corpus.push({ id: c.id, bytes: c.bytes });
+    corpus.push({ id: c.id, bytes: c.bytes, memory64: false });
   }
 
   // Also mutate random bytes across generated modules to exercise error-path parity vs the oracle.
@@ -86,7 +87,7 @@ test("step9 unified wasm decoder agrees with independent oracle and interpreter 
     const mutated = new Uint8Array(base);
     const pos = Math.floor(rng() * mutated.length);
     mutated[pos] = ((mutated[pos] as number) ^ (1 + Math.floor(rng() * 255))) & 0xff;
-    corpus.push({ id: `mut-${String(m)}`, bytes: mutated });
+    corpus.push({ id: `mut-${String(m)}`, bytes: mutated, memory64: false });
   }
 
   let checkedModules = 0;
@@ -97,8 +98,8 @@ test("step9 unified wasm decoder agrees with independent oracle and interpreter 
   for (const item of corpus) {
     checkedModules += 1;
     const arr = Array.from(item.bytes);
-    const primary = decodePrimaryWasmModule(item.bytes, { simd: true });
-    const oracle = decodeWasmModuleWithOracle(arr, { simd: true });
+    const primary = decodePrimaryWasmModule(item.bytes, { simd: true, memory64: item.memory64 });
+    const oracle = decodeWasmModuleWithOracle(arr, { simd: true, memory64: item.memory64 });
     assert.equal(
       primary.ok,
       oracle.ok,
@@ -108,15 +109,21 @@ test("step9 unified wasm decoder agrees with independent oracle and interpreter 
     const interp = decodeInterpWasmModule(item.bytes);
     if (primary.ok === false) {
       rejectedBoth += 1;
-      assert.equal(
-        interp.ok,
-        false,
-        `${item.id}: unified interpreter decoder accepted module rejected by primary decoder`,
-      );
+      // Note: interpreter decoder enables memory64 unconditionally, so a mutated wasm32 module
+      // that happens to flip limits flags 0x00/0x01 into valid 0x04/0x05 is only comparable
+      // when primary also has memory64 enabled.
+      const primaryWith64 = item.memory64 ? primary : decodePrimaryWasmModule(item.bytes, { simd: true, memory64: true });
+      if (primaryWith64.ok === false) {
+        assert.equal(
+          interp.ok,
+          false,
+          `${item.id}: unified interpreter decoder accepted module rejected by primary decoder`,
+        );
+      }
       continue;
     }
 
-    const cross = crossCheckWasmModule(arr, primary.module, { simd: true });
+    const cross = crossCheckWasmModule(arr, primary.module, { simd: true, memory64: item.memory64 });
     if (cross.ok === false) {
       assert.fail(`${item.id}: primary decoder vs independent oracle disagreed: ${cross.message}`);
     }

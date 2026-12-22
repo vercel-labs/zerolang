@@ -1212,6 +1212,7 @@ function parseWasmCallContextFile(path: string): WasmCallContext | number {
 
 function parseWasmSubRegionsFlags(
   args: readonly string[],
+  allow64: boolean = false,
 ): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; status: number } {
   const inlineArg = flagValue(args, "--memory-subregions");
   const fileArg = flagValue(args, "--memory-subregions-file");
@@ -1219,7 +1220,7 @@ function parseWasmSubRegionsFlags(
     return { ok: false, status: usageError("pass only one of --memory-subregions or --memory-subregions-file") };
   }
   if (inlineArg !== null) {
-    const parsed = parseWasmMemorySubRegionsSpec(inlineArg);
+    const parsed = parseWasmMemorySubRegionsSpec(inlineArg, allow64);
     if (parsed.ok === false) {
       return { ok: false, status: usageError(parsed.message) };
     }
@@ -1237,7 +1238,7 @@ function parseWasmSubRegionsFlags(
         ),
       };
     }
-    const parsed = parseWasmMemorySubRegionsJson(read.text);
+    const parsed = parseWasmMemorySubRegionsJson(read.text, allow64);
     if (parsed.ok === false) {
       return { ok: false, status: usageError(`${fileArg}: ${parsed.message}`) };
     }
@@ -1269,10 +1270,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     return usageError("pass only one of --hex, --file, or --wasm");
   }
 
-  const subRegionsRes = parseWasmSubRegionsFlags(args);
-  if (subRegionsRes.ok === false) return subRegionsRes.status;
-  const memorySubRegions = subRegionsRes.regions;
-
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
     const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
@@ -1284,6 +1281,11 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
   }
+  const isWasm64 = profile.memory.addressType === "i64";
+
+  const subRegionsRes = parseWasmSubRegionsFlags(args, isWasm64);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const memorySubRegions = subRegionsRes.regions;
 
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
@@ -1339,16 +1341,20 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  let signature: WasmFuncType = { params: ["i32", "i32"], results: ["i32"] };
+  const defaultParamTypes: WasmValType[] = isWasm64 ? ["i64", "i64"] : ["i32", "i32"];
+  const defaultResultTypes: WasmValType[] = isWasm64 ? ["i64"] : ["i32"];
+  let signature: WasmFuncType = { params: defaultParamTypes, results: defaultResultTypes };
   if (paramsArg !== null || resultsArg !== null) {
-    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : ["i32", "i32"] as WasmValType[];
-    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : ["i32"] as WasmValType[];
+    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : defaultParamTypes;
+    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : defaultResultTypes;
     if (pList === null) return usageError(`invalid --params value: ${paramsArg}`);
     if (rList === null) return usageError(`invalid --results value: ${resultsArg}`);
     signature = { params: pList, results: rList };
   }
 
-  let memoryPages: number = profile.memory.maxPages;
+  let memoryPages: number = isWasm64
+    ? (profile.memory.maxPages >= 1 ? 1 : 0)
+    : profile.memory.maxPages;
   if (memPagesArg !== null) {
     const parsedPages = parseNonNegativeInt(memPagesArg);
     if (parsedPages === null) return usageError(`invalid --memory-pages value: ${memPagesArg}`);

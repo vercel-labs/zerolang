@@ -814,6 +814,7 @@ function loadWasmCallContext(path: string): { ok: true; ctx: WasmCallContext } |
 
 function loadWasmSubRegionsFlags(
   args: readonly string[],
+  allow64: boolean = false,
 ): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; result: ExperimentalResult } {
   const inlineArg = findFlagValue(args, "--memory-subregions");
   const fileArg = findFlagValue(args, "--memory-subregions-file");
@@ -824,14 +825,14 @@ function loadWasmSubRegionsFlags(
     };
   }
   if (inlineArg !== null) {
-    const parsed = parseWasmMemorySubRegionsSpec(inlineArg);
+    const parsed = parseWasmMemorySubRegionsSpec(inlineArg, allow64);
     if (parsed.ok === false) return { ok: false, result: usageResult(parsed.message) };
     return { ok: true, regions: parsed.regions };
   }
   if (fileArg !== null) {
     const read = readHexFileBounded(fileArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
     if (read.ok === false) return { ok: false, result: usageResult(read.message) };
-    const parsed = parseWasmMemorySubRegionsJson(read.text);
+    const parsed = parseWasmMemorySubRegionsJson(read.text, allow64);
     if (parsed.ok === false) return { ok: false, result: usageResult(`${fileArg}: ${parsed.message}`) };
     return { ok: true, regions: parsed.regions };
   }
@@ -857,10 +858,6 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (sources === 0) return usageResult("verify-wasm-leaf needs --hex \"<bytes>\", --file <path>, or --wasm <path>");
   if (sources > 1) return usageResult("pass only one of --hex, --file, or --wasm");
 
-  const subRegionsRes = loadWasmSubRegionsFlags(args);
-  if (subRegionsRes.ok === false) return subRegionsRes.result;
-  const memorySubRegions = subRegionsRes.regions;
-
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
     const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
@@ -872,19 +869,11 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
   }
+  const isWasm64 = isWasm64Profile(profile);
 
-  if (isWasm64Profile(profile)) {
-    return jsonResult(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "target-not-implemented",
-        message: `wasm64 scoped leaf verification is not yet implemented for profile ${profile.id}`,
-        profile: profile.id,
-        target: profile.target,
-      }),
-    );
-  }
+  const subRegionsRes = loadWasmSubRegionsFlags(args, isWasm64);
+  if (subRegionsRes.ok === false) return subRegionsRes.result;
+  const memorySubRegions = subRegionsRes.regions;
 
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
@@ -905,7 +894,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const resolvedScope = resolveScopeForWasmBinary(scopeSpec, bytes);
+    const resolvedScope = resolveScopeForWasmBinary(scopeSpec, bytes, isWasm64);
     if (resolvedScope.ok === false) {
       if (resolvedScope.code === "scope-unsupported") return usageResult(resolvedScope.message);
       return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
@@ -934,16 +923,20 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     );
   }
 
-  let signature: WasmFuncType = { params: ["i32", "i32"], results: ["i32"] };
+  const defaultParamTypes: WasmValType[] = isWasm64 ? ["i64", "i64"] : ["i32", "i32"];
+  const defaultResultTypes: WasmValType[] = isWasm64 ? ["i64"] : ["i32"];
+  let signature: WasmFuncType = { params: defaultParamTypes, results: defaultResultTypes };
   if (paramsArg !== null || resultsArg !== null) {
-    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : (["i32", "i32"] as WasmValType[]);
-    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : (["i32"] as WasmValType[]);
+    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : defaultParamTypes;
+    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : defaultResultTypes;
     if (pList === null) return usageResult(`invalid --params value: ${String(paramsArg)}`);
     if (rList === null) return usageResult(`invalid --results value: ${String(resultsArg)}`);
     signature = { params: pList, results: rList };
   }
 
-  let memoryPages = profile.memory.maxPages;
+  let memoryPages = isWasm64
+    ? (profile.memory.maxPages >= 1 ? 1 : 0)
+    : profile.memory.maxPages;
   if (memPagesArg !== null) {
     const parsedPages = parseNonNegativeOffset(memPagesArg);
     if (parsedPages === null) return usageResult(`invalid --memory-pages value: ${memPagesArg}`);
@@ -957,7 +950,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     callContext = loaded.ctx;
   }
 
-  const resolvedScope = resolveScopeForHexSource(scopeSpec, text, fileArg ?? "<hex>", "wasm32", null);
+  const resolvedScope = resolveScopeForHexSource(scopeSpec, text, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null);
   if (resolvedScope.ok === false) {
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
   }

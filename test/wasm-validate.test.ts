@@ -15,6 +15,7 @@ import {
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
+  WASM_PROFILES,
   WASM_TEMPLATES,
   decodeWasmModule,
   materializeWasmTemplate,
@@ -586,18 +587,12 @@ test("negative Core + SIMD fixtures fail closed in our validator, interp validat
 });
 
 test("profile policies enforce SIMD, memory bounds, memory.grow, imports, and padded LEB128 containers", () => {
-  // All four shipped wasm32 templates pass with their own profile + requirePadded.
-  const profiles = [
-    WASM32_LEAF_PROFILE,
-    WASM32_SIMD_PROFILE,
-    WASM32_WASI_PROFILE,
-    WASM32_BROWSER_PROFILE,
-  ];
+  // All seven shipped wasm32 and wasm64 templates pass with their own profile + requirePadded.
   for (const tpl of WASM_TEMPLATES) {
     const mat = materializeWasmTemplate(tpl);
     assert.equal(mat.ok, true, tpl.name);
     if (!mat.ok) continue;
-    const profile = profiles.find((p) => p.id === tpl.abi)!;
+    const profile = WASM_PROFILES.find((p) => p.id === tpl.abi)!;
     const res = validateWasmModuleBytes(mat.bytes, { profile, requirePadded: true });
     assert.equal(res.ok, true, `${tpl.name}: ${res.message}`);
     assert.equal(res.facts?.allPaddedSizes, true);

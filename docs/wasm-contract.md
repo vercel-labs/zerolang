@@ -164,13 +164,17 @@ This build implements:
   step counts, and `--source` line mapping.
 
 - Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index`
-  `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` / `validate-wasm`) for both
-  `wasm32-*` and `wasm64-*`, decoding 64-bit Memory64 limits and `memarg` offsets when targeting
-  `wasm64-*` while refusing them under `wasm32-*`.
+  `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` / `validate-wasm` / `verify-wasm-leaf`)
+  for both `wasm32-*` and `wasm64-*`, decoding 64-bit Memory64 limits and `memarg` offsets when
+  targeting `wasm64-*` while refusing them under `wasm32-*`.
+- Static leaf and module verification (`zero verify-wasm-leaf`) and hand-authored padded-slot
+  templates (`wasm64-core`, `wasm64-core-simd`, `wasm64-browser`) for `wasm64-*`, with 64-bit
+  abstract bounds, overflow-free subtraction memory checks, statically bounded `i64` loops,
+  active data segment checks, 64-bit sub-regions, and entry-only `(ptr: i64, len: i64) -> i64`
+  ABI preconditions.
 
-This build does not yet wire `wasm64-*` into the static verifier (`verify-wasm-leaf`, scoped
-`verify-wasm-leaf`, `verify --project`) or prover (`--experimental=prove`); each refuses
-`wasm64` inputs fail-closed.
+This build does not yet wire `wasm64-*` into project creation/verification (`create`, `verify --project`)
+or the prover (`--experimental=prove --target wasm64`); each refuses `wasm64` inputs fail-closed.
 
 This build does not yet wire any wasm target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, and `zero test` on a project
