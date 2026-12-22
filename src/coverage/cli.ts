@@ -577,45 +577,14 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
-  const thresholds: GateThresholds = {
-    minBytesBp,
-    minInsnsBp,
-    minBranchesBp,
-    minRoutinesBp,
-    minLinesBp,
-    maxExcludedBp,
-  };
-  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
-
-  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
-  // Any active gate flag (--min* or --max-excluded) implies sealed-only inputs so unsealed or
-  // script-tier counters can never satisfy a CI gate.
-  const key = readEvaluatorKey();
-  const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map: baseMap,
-    evaluatorKey: key,
-    requireSealed: requireSealed || gateActive,
-    expectedTestsDigest,
-  });
-  if (mergedRes.ok === false) {
-    return refuse(mergedRes.code, mergedRes.message);
-  }
-
-  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json).
+  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json)
+  // BEFORE merging counters so policy-derived budget gates also imply full HMAC seal verification.
   let validatedExclusions: ValidatedExclusions | null = null;
   const defaultExclPath = join(project.dir, "coverage-exclusions.json");
   const effectiveExclPath =
     exclusionsPath !== null ? exclusionsPath : existsSync(defaultExclPath) ? defaultExclPath : null;
   if (exclusionsPolicyPath !== null && effectiveExclPath === null) {
     return refuse("cov-exclusion-policy-mismatch", "--exclusions-policy supplied but no coverage-exclusions.json found");
-  }
-  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
-    return refuse(
-      "cov-exclusion-drift",
-      "counters were sealed with exclusions_digest " +
-        mergedRes.merged.subject.exclusions_digest +
-        " but no coverage-exclusions.json was loaded",
-    );
   }
   if (effectiveExclPath !== null) {
     const exclRes = loadAndValidateExclusions(effectiveExclPath, baseMap, {
@@ -625,6 +594,49 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       return refuse(exclRes.code, exclRes.message);
     }
     validatedExclusions = exclRes.exclusions;
+    if (validatedExclusions.policyMaxExcludedBp !== null) {
+      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
+        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
+      }
+      explicitMaxExcluded = true;
+    }
+  }
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+  const effectiveRequireSealed =
+    requireSealed || gateActive || requirePassingTestsOnly || exclusionsPolicyPath !== null;
+
+  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  // Any active gate flag (--min*, --max-excluded, --exclusions-policy, --gate-require-passing-tests)
+  // implies full HMAC-verified sealed direct counters.
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map: baseMap,
+    evaluatorKey: key,
+    requireSealed: effectiveRequireSealed,
+    expectedTestsDigest,
+  });
+  if (mergedRes.ok === false) {
+    return refuse(mergedRes.code, mergedRes.message);
+  }
+
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return refuse(
+      "cov-exclusion-drift",
+      "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    );
+  }
+  if (validatedExclusions !== null) {
     if (
       mergedRes.merged.subject.exclusions_digest !== null &&
       mergedRes.merged.subject.exclusions_digest !== validatedExclusions.digest
@@ -637,15 +649,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     const execCheck = checkExcludedNotExecuted(validatedExclusions, mergedRes.merged, requirePassingTestsOnly);
     if (execCheck.ok === false) {
       return refuse(execCheck.code, execCheck.message);
-    }
-    if (validatedExclusions.policyMaxExcludedBp !== null) {
-      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
-        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
-      }
-      explicitMaxExcluded = true;
-      if (mergedRes.merged.provenance !== "direct" || mergedRes.merged.seal === null) {
-        return refuse("cov-untrusted-evidence", "exclusions policy budget gate requires sealed direct coverage counters");
-      }
     }
   }
 

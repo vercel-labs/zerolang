@@ -256,6 +256,30 @@ test("CI --min* gates enforce exact integer basis-point boundaries, emit full re
     const unsealedBudget = runCli(["coverage", "report", "--project", projDir, "--counters", unsealedPath, "--max-excluded", "5"]);
     assert.equal(unsealedBudget.status, 1);
     assert.equal((JSON.parse(unsealedBudget.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
+    // Forged non-null HMAC seal MUST fail full cryptographic verification under --min and --gate-require-passing-tests!
+    const forgedPath = join(work, "forged.covraw.json");
+    assert.ok(parsedRes.file.seal !== null);
+    writeFileSync(
+      forgedPath,
+      serializeCovRawFile({ ...parsedRes.file, seal: { ...parsedRes.file.seal, mac: "0".repeat(64) } }) + "\n",
+      "utf8",
+    );
+    const forgedMin = runCli(["coverage", "report", "--project", projDir, "--counters", forgedPath, "--min", "80"]);
+    assert.equal(forgedMin.status, 1);
+    assert.equal((JSON.parse(forgedMin.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
+    const passOnlyUnsealed = runCli([
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      unsealedPath,
+      "--gate-require-passing-tests",
+    ]);
+    assert.equal(passOnlyUnsealed.status, 1);
+    assert.equal((JSON.parse(passOnlyUnsealed.stdout) as { code: string }).code, "cov-untrusted-evidence");
   });
 });
 
@@ -378,6 +402,57 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     assert.equal(shown.status, 0);
     assert.ok(shown.stdout.includes("Excluded: 4"));
     assert.ok(shown.stdout.includes("     X      - |"));
+
+    // 4b. Standalone --exclusions-policy with max_excluded_pct (no --min* / --max-excluded) MUST BOTH
+    // enforce the policy budget AND cryptographically verify HMAC seals (refusing forged non-null seals)!
+    const tightPolPath = join(work, "tight-policy.json");
+    writeFileSync(
+      tightPolPath,
+      JSON.stringify({
+        schema: COVERAGE_EXCLUSIONS_POLICY_SCHEMA,
+        exclusions_digest: expectedDigest,
+        max_exclusions: 4,
+        max_excluded_pct: 5,
+      }),
+      "utf8",
+    );
+    const tightPolRes = runCli([
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--exclusions-policy",
+      tightPolPath,
+    ]);
+    assert.equal(tightPolRes.status, 1);
+    assert.equal((JSON.parse(tightPolRes.stdout) as { code: string }).code, "cov-exclusion-budget-exceeded");
+
+    const sealedCovFile = readdirSync(covDir).find((f) => f.endsWith(".covraw.json"));
+    assert.ok(sealedCovFile !== undefined);
+    const pCov = parseCovRawJson(readFileSync(join(covDir, sealedCovFile), "utf8"));
+    assert.equal(pCov.ok, true);
+    if (!pCov.ok) throw new Error("unreachable");
+    const forgedPolCov = join(work, "forged-pol.covraw.json");
+    assert.ok(pCov.file.seal !== null);
+    writeFileSync(
+      forgedPolCov,
+      serializeCovRawFile({ ...pCov.file, seal: { ...pCov.file.seal, mac: "f".repeat(64) } }) + "\n",
+      "utf8",
+    );
+    const forgedPolRes = runCli([
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      forgedPolCov,
+      "--exclusions-policy",
+      policyPath,
+    ]);
+    assert.equal(forgedPolRes.status, 1);
+    assert.equal((JSON.parse(forgedPolRes.stdout) as { code: string }).code, "cov-untrusted-evidence");
 
     // 5. Wrong --exclusions-policy digest fails closed with cov-exclusion-policy-mismatch
     const badPolicy = join(work, "bad-policy.json");
