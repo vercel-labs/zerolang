@@ -358,6 +358,16 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     }
   }
 
+  const wantCoverage = options.coverage === true;
+  if (wantCoverage && !isArm64EmuBackend(project.file.target)) {
+    return {
+      kind: "refusal",
+      code: "cov-backend-unavailable",
+      detail: "coverage collection during zero fuzz --project is currently available only on the built-in AArch64 emulator backend",
+      status: 2,
+    };
+  }
+
   if (isWasmTarget(project.file.target)) {
     const wasmBytes = Uint8Array.from(project.app);
     const reqTimeout: number | null =
@@ -519,16 +529,6 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     stdoutCap: DEFAULT_LIMITS.stdoutCap,
     stderrCap: DEFAULT_LIMITS.stderrCap,
   });
-
-  const wantCoverage = options.coverage === true;
-  if (wantCoverage && !isArm64EmuBackend(project.file.target)) {
-    return {
-      kind: "refusal",
-      code: "cov-backend-unavailable",
-      detail: "coverage collection during zero fuzz --project is currently available only on the built-in AArch64 emulator backend",
-      status: 2,
-    };
-  }
 
   let covAcc: CoverageAccumulator | null = null;
   let covTruncated = false;

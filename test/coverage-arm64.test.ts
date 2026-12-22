@@ -4,7 +4,7 @@
  * one-step `zero coverage --project`.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -277,5 +277,122 @@ test("unsupported backend exits 2 with cov-backend-unavailable and --unverified 
 
     const unv = runCli(["coverage", "--project", x64Dir, "--unverified"]);
     assert.equal(unv.status, 2);
+  });
+});
+
+test("regression: empty suite refused in one-step coverage, fresh --require-sealed works, --source/--range preserve counters, and wasm fuzz --coverage refuses", () => {
+  withTempKey((work) => {
+    // 1. Empty public suite refused with cov-empty-suite on one-step zero coverage
+    const emptyDir = join(work, "arm64-empty");
+    const cEmpty = runCli(["create", emptyDir, "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", ARM64_COUNT_NL_HEX]);
+    assert.equal(cEmpty.status, 0, cEmpty.stderr || cEmpty.stdout);
+    const emptyOne = runCli(["coverage", "--project", emptyDir]);
+    assert.equal(emptyOne.status, 1);
+    assert.equal((JSON.parse(emptyOne.stdout) as { code: string }).code, "cov-empty-suite");
+
+    // 2. Multi-range AArch64 project: --range and custom --source framing both accept collected counters,
+    //    and one-step --require-sealed succeeds even when the evaluator key file does not exist yet!
+    const multiDir = join(work, "arm64-multi");
+    const testsPath = join(work, "multi-tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "one_nl", stdin_hex: "610a", stdout: "1\n", exit: 0 }] }),
+      "utf8",
+    );
+    const cMulti = runCli([
+      "create",
+      multiDir,
+      "--target",
+      "linux-aarch64",
+      "--range",
+      "r1:0:128",
+      "--range",
+      "r2:128:128",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+      "--tests-file",
+      testsPath,
+    ]);
+    assert.equal(cMulti.status, 0, cMulti.stderr || cMulti.stdout);
+
+    const covDir = join(work, "multi-cov");
+    const ran = runCli(["test", "--project", multiDir, "--range", "r1", "--coverage", "--coverage-dir", covDir]);
+    assert.equal(ran.status, 0, ran.stderr || ran.stdout);
+
+    // Subset --range filter on report must still accept counters collected against full project
+    const subRep = runCli(["coverage", "report", "--project", multiDir, "--range", "r1", "--counters", covDir, "--require-sealed"]);
+    assert.equal(subRep.status, 0, subRep.stderr || subRep.stdout);
+    const subJson = JSON.parse(subRep.stdout) as { routines: { range_id: string }[]; summary: { bytes: { covered: number } } };
+    assert.equal(subJson.routines.length, 1);
+    assert.equal(subJson.routines[0]!.range_id, "r1");
+    assert.equal(subJson.summary.bytes.covered, 40);
+
+    // Differently framed --source file (with extra comment lines and multi-insn line) must still accept collected counters
+    const singleDir = join(work, "arm64-src");
+    const cSingle = runCli([
+      "create",
+      singleDir,
+      "--target",
+      "linux-aarch64",
+      "--range",
+      "leaf_main:0:128",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+      "--tests-file",
+      testsPath,
+    ]);
+    assert.equal(cSingle.status, 0, cSingle.stderr || cSingle.stdout);
+    const sCovDir = join(work, "src-cov");
+    assert.equal(runCli(["test", "--project", singleDir, "--coverage", "--coverage-dir", sCovDir]).status, 0);
+    const customSrc = join(work, "custom.hex");
+    writeFileSync(
+      customSrc,
+      "# header comment 1\n# header comment 2\n0000: " + ARM64_COUNT_NL_HEX + " # all on line 3\n",
+      "utf8",
+    );
+    const srcRep = runCli(["coverage", "report", "--project", singleDir, "--source", customSrc, "--counters", sCovDir]);
+    assert.equal(srcRep.status, 0, srcRep.stderr || srcRep.stdout);
+
+    // Fresh evaluator key (non-existent key path before one-step --require-sealed)
+    const freshKey = join(work, "fresh-eval.key");
+    const prevKey = process.env[KEY_PATH_ENV];
+    process.env[KEY_PATH_ENV] = freshKey;
+    try {
+      const freshOne = runCli(["coverage", "--project", singleDir, "--require-sealed"]);
+      assert.equal(freshOne.status, 0, freshOne.stderr || freshOne.stdout);
+    } finally {
+      process.env[KEY_PATH_ENV] = prevKey;
+    }
+
+    // 3. WebAssembly project with zero fuzz --project --coverage must exit 2 with cov-backend-unavailable
+    const wasmDir = join(work, "wasm-proj");
+    const wasmBytes = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x08, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00,
+      0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+    ]);
+    const cWasm = runCli(["create", wasmDir, "--target", "wasm32-core", "--range", "fn0:0:64", "--leaf", "00 0b"]);
+    if (cWasm.status !== 0) {
+      // Write minimal wasm32-core project manifest directly when create does not accept wasm32-core
+      mkdirSync(join(wasmDir, "tests"), { recursive: true });
+      writeFileSync(join(wasmDir, "app"), wasmBytes);
+      writeFileSync(join(wasmDir, "intent.md"), "# wasm test\n", "utf8");
+      writeFileSync(join(wasmDir, "tests", "public.json"), JSON.stringify({ cases: [] }), "utf8");
+      writeFileSync(
+        join(wasmDir, "project.json"),
+        JSON.stringify({
+          schema: "zerolang-project-v1",
+          target: "wasm32-core",
+          abi: "zerolang-wasm32-leaf-v1",
+          ranges: [{ range_id: "fn0", file_offset: 0, capacity: 64, used_length: wasmBytes.length, allowed_edges: [] }],
+        }),
+        "utf8",
+      );
+    }
+    const wasmFuzz = runCli(["fuzz", "--project", wasmDir, "--iterations", "2", "--coverage"]);
+    assert.equal(wasmFuzz.status, 2);
+    assert.equal((JSON.parse(wasmFuzz.stderr) as { error: string }).error, "cov-backend-unavailable");
   });
 });

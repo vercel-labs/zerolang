@@ -75,7 +75,7 @@ function computeMapDigest(
     );
     for (let j = 0; j < r.insns.length; j++) {
       const insn = r.insns[j] as MappedInsn;
-      hash.update("I:" + String(insn.image_offset) + ":" + String(insn.length) + ":" + String(insn.line) + ":" + insn.bytes_hex + "\n");
+      hash.update("I:" + String(insn.image_offset) + ":" + String(insn.length) + ":" + insn.bytes_hex + "\n");
     }
     for (let j = 0; j < r.branches.length; j++) {
       const br = r.branches[j] as MappedBranch;
@@ -84,7 +84,7 @@ function computeMapDigest(
         const arm = br.arms[k] as BranchArmSpec;
         armSpec += (k > 0 ? "," : "") + String(arm.arm) + "=" + arm.kind + ":" + String(arm.target_offset ?? -1);
       }
-      hash.update("B:" + String(br.image_offset) + ":" + String(br.line) + ":" + String(br.line_block_id) + ":" + armSpec + "\n");
+      hash.update("B:" + String(br.image_offset) + ":" + armSpec + "\n");
     }
   }
   return "sha256:" + hash.digest("hex");

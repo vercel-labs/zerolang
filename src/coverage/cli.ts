@@ -392,14 +392,27 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     sourceMap = srcRes.map;
   }
 
-  const built = buildProjectCoverageMap(project, { sourceMap, rangeFilter });
-  if (built.ok === false) {
-    return refuse(built.code, built.message);
+  // Always validate and merge counters against the full unfiltered verified project map
+  // so display options (--source, --range) never alter counter validation or map_digest.
+  const baseBuilt = buildProjectCoverageMap(project);
+  if (baseBuilt.ok === false) {
+    return refuse(baseBuilt.code, baseBuilt.message);
   }
-  const map = built.map;
-  const expectedTestsDigest = testsDigest(project);
-  const key = readEvaluatorKey();
+  const baseMap = baseBuilt.map;
 
+  let displayMap: CoverageMap = baseMap;
+  if (sourceMap !== null || rangeFilter !== null) {
+    if (rangeFilter !== null && findRange(project, rangeFilter) === null) {
+      return refuse("range-unknown", "no range named " + rangeFilter);
+    }
+    const dispBuilt = buildProjectCoverageMap(project, { sourceMap, rangeFilter });
+    if (dispBuilt.ok === false) {
+      return refuse(dispBuilt.code, dispBuilt.message);
+    }
+    displayMap = dispBuilt.map;
+  }
+
+  const expectedTestsDigest = testsDigest(project);
   const parsedFiles: CovRawFile[] = [];
 
   if (counterInputs.length > 0) {
@@ -412,7 +425,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       const fpath = expanded.files[k] as string;
       const raw = readBoundedRegularFile(fpath);
       if (raw.ok === false) return refuse(raw.code, raw.message);
-      const parsed = parseCovRawJson(raw.text, map);
+      const parsed = parseCovRawJson(raw.text, baseMap);
       if (parsed.ok === false) return refuse(parsed.code, fpath + ": " + parsed.message);
       parsedFiles.push(parsed.file);
     }
@@ -429,7 +442,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       return refuse("range-unknown", "project has no ranges");
     }
 
-    const ranTests = runProjectLeafCasesWithCoverage(project, targetRange, map, TOOL_VERSION);
+    const ranTests = runProjectLeafCasesWithCoverage(project, targetRange, baseMap, TOOL_VERSION);
     if (ranTests.ok === false) {
       if (ranTests.status === EXIT_USAGE) return backendErr(ranTests.code, ranTests.message);
       return refuse(ranTests.code, ranTests.message);
@@ -453,7 +466,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
         if (fuzzRes.report.coverage_file !== undefined) {
           const rawFuzz = readBoundedRegularFile(fuzzRes.report.coverage_file);
           if (rawFuzz.ok === false) return refuse(rawFuzz.code, rawFuzz.message);
-          const parsedFuzz = parseCovRawJson(rawFuzz.text, map);
+          const parsedFuzz = parseCovRawJson(rawFuzz.text, baseMap);
           if (parsedFuzz.ok === false) return refuse(parsedFuzz.code, parsedFuzz.message);
           parsedFiles.push(parsedFuzz.file);
         }
@@ -463,8 +476,10 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
+  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  const key = readEvaluatorKey();
   const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map,
+    map: baseMap,
     evaluatorKey: key,
     requireSealed,
     expectedTestsDigest,
@@ -473,7 +488,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     return refuse(mergedRes.code, mergedRes.message);
   }
 
-  const summaryReport = summarizeCoverage(map, mergedRes.merged, {
+  const summaryReport = summarizeCoverage(displayMap, mergedRes.merged, {
     scope,
     requirePassingTestsOnly,
   });

@@ -301,6 +301,15 @@ export function runProjectLeafCasesWithCoverage(
       results,
     };
   }
+  if (parsed.suite.cases.length === 0) {
+    return {
+      ok: false,
+      status: 1,
+      code: "cov-empty-suite",
+      message: "cannot collect test coverage on a project with no public cases",
+      results,
+    };
+  }
 
   const acc = new CoverageAccumulator(map);
   const leaf = usedBytes(project.app, range);
