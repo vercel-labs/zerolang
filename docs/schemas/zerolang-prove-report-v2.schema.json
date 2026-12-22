@@ -40,7 +40,7 @@
         "wasm_func_index": { "$ref": "#/$defs/nullable_int" },
         "fragment_exits": {
           "type": "array",
-          "items": { "type": "integer", "minimum": 0 }
+          "items": { "type": "integer" }
         }
       }
     },

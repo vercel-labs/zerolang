@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { resolveSolverExecutable } from "./attestation.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 
@@ -615,7 +616,8 @@ function interpretSolverExit(
 }
 
 function probeBinary(bin: ActiveSolver): string | null {
-  const res = spawnSync(bin, ["--version"], {
+  const execCmd = resolveSolverExecutable(bin).command;
+  const res = spawnSync(execCmd, ["--version"], {
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 65536,
@@ -761,8 +763,9 @@ function runSmt2ExactBudget(
         : budgetMs;
   const args = solverArgv(solver, effectiveMs, rlimit);
 
+  const execCmd = resolveSolverExecutable(solver).command;
   const t0 = Date.now();
-  const res = spawnSync(solver, args, {
+  const res = spawnSync(execCmd, args, {
     input: smt2,
     encoding: "utf8",
     timeout: effectiveMs + HARD_KILL_GRACE_MS,
@@ -826,8 +829,9 @@ export function startSmt2Async(
         ? MAX_TIMEOUT_MS
         : budgetMs;
   const args = solverArgv(solver, effectiveMs, rlimit);
+  const execCmd = resolveSolverExecutable(solver).command;
   const t0 = Date.now();
-  const child = spawn(solver, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(execCmd, args, { stdio: ["pipe", "pipe", "pipe"] });
 
   let settled = false;
   let cancelled = false;

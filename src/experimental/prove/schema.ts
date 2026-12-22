@@ -2148,8 +2148,9 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       return { ok: false, code: "receipt-invalid", message: "subject has invalid or missing fields" };
     }
     for (let i = 0; i < sExits.length; i++) {
-      if (!isNonNegInt(sExits[i] ?? null, 0)) {
-        return { ok: false, code: "receipt-invalid", message: `subject.fragment_exits[${String(i)}] must be a non-negative integer` };
+      const ev = sExits[i] ?? null;
+      if (ev === null || ev.kind !== "num" || !Number.isSafeInteger(ev.value)) {
+        return { ok: false, code: "receipt-invalid", message: `subject.fragment_exits[${String(i)}] must be an integer` };
       }
     }
   }

@@ -18,10 +18,12 @@ import {
   computeProofReceiptSeal,
   hashBinaryFileSha256,
   loadTrustedSolverConfig,
+  resolveSolverExecutable,
   routineOnlyPathCoverage,
   verifyProofReceiptSeal,
   type ProofSealPayload,
 } from "../../src/experimental/prove/attestation.ts";
+import { computeProofCacheKey } from "../../src/experimental/prove/cache.ts";
 import { validateProveReportV2 } from "../../src/experimental/prove/schema.ts";
 import { PROOF_RECEIPT_SCHEMA } from "../../src/experimental/prove/types.ts";
 import { KEY_PATH_ENV, openEvaluatorKey } from "../../src/receipt/key.ts";
@@ -208,6 +210,13 @@ test("additive proof receipt v2 fields validate across x86_64, aarch64, wasm32, 
 
     // Negative schema validation checks
     const { receipt } = makeSampleReceipt("linux-aarch64", kRes.key);
+    // Regression: negative fragment_exits offsets MUST be accepted by validateProveReportV2!
+    const negExitReceipt = {
+      ...receipt,
+      subject: { ...receipt.subject, fragment_exits: [-16, 0x24] },
+    };
+    const negV2 = validateProveReportV2(JSON.stringify(negExitReceipt));
+    assert.equal(negV2.ok, true, negV2.ok ? "" : negV2.message);
     assert.equal(validateProveReportV2(JSON.stringify({ ...receipt, seal: "not-a-seal" })).ok, false);
     assert.equal(validateProveReportV2(JSON.stringify({ ...receipt, solver_trusted: "yes" })).ok, false);
     assert.equal(
@@ -237,13 +246,85 @@ test("evaluator-owned solver config pins absolute path and sha256 while bare PAT
     assert.equal(hashed.ok, true);
     if (!hashed.ok) throw new Error("unreachable");
 
-    // 1. Valid evaluator-owned solver config with exact matching digest -> trusted: true!
+    // 1. Valid evaluator-owned solver config with exact matching digest -> trusted: true AND
+    // resolveSolverExecutable returns the exact pinned path (not bare "z3" on PATH)!
     const cfgPath = join(work, "solvers.json");
     writeFileSync(cfgPath, JSON.stringify({ z3: { path: fakeSolver, sha256: hashed.sha256 } }), "utf8");
+    chmodSync(cfgPath, 0o600);
     const attOk = attestSolverBinary("z3", cfgPath);
     assert.equal(attOk.trusted, true);
     assert.equal(attOk.sha256, hashed.sha256);
     assert.equal(attOk.error, null);
+    const resolvedExec = resolveSolverExecutable("z3", cfgPath);
+    assert.equal(resolvedExec.trusted, true);
+    assert.equal(resolvedExec.command, fakeSolver);
+
+    // 1b. Portfolio / crosscheck with ONLY z3 pinned (bitwuzla unpinned) MUST NOT be trusted!
+    const portPartial = attestSolverBinary("portfolio", cfgPath);
+    assert.equal(portPartial.trusted, false);
+    const ccPartial = attestSolverBinary("z3", cfgPath, "bitwuzla");
+    assert.equal(ccPartial.trusted, false);
+
+    // Pinning BOTH z3 AND bitwuzla makes portfolio trusted!
+    const fakeBw = join(work, "fake-bitwuzla");
+    writeFileSync(fakeBw, "#!/bin/sh\necho Bitwuzla\n", "utf8");
+    chmodSync(fakeBw, 0o755);
+    const hashedBw = hashBinaryFileSha256(fakeBw);
+    assert.equal(hashedBw.ok, true);
+    if (!hashedBw.ok) throw new Error("unreachable");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        z3: { path: fakeSolver, sha256: hashed.sha256 },
+        bitwuzla: { path: fakeBw, sha256: hashedBw.sha256 },
+      }),
+      "utf8",
+    );
+    const portBoth = attestSolverBinary("portfolio", cfgPath);
+    assert.equal(portBoth.trusted, true);
+    assert.equal(portBoth.sha256, hashed.sha256);
+    assert.equal(portBoth.secondarySha256, hashedBw.sha256);
+
+    // 1c. World-writable solver config or solver binary MUST be refused as untrusted!
+    chmodSync(cfgPath, 0o666);
+    assert.equal(loadTrustedSolverConfig(cfgPath).ok, false);
+    assert.equal(attestSolverBinary("z3", cfgPath).trusted, false);
+    chmodSync(cfgPath, 0o600);
+    chmodSync(fakeSolver, 0o777);
+    assert.equal(attestSolverBinary("z3", cfgPath).trusted, false);
+    chmodSync(fakeSolver, 0o755);
+
+    // 1d. Replacing a solver binary with a different binary of the same version MUST change computeProofCacheKey!
+    const baseCache = {
+      target: "linux-x86_64" as const,
+      profileId: "zerolang-leaf-v1",
+      proofMode: "functional" as const,
+      ctModel: null,
+      codeSha256: SHA_A,
+      sliceOffset: 0,
+      sliceLength: 3,
+      linkedImageSha256: null,
+      wasmFuncIndex: null,
+      specSha256: SHA_C,
+      hintsSha256: null,
+      contractSha256: null,
+      fragmentExits: [] as number[],
+      callees: [],
+      vcSetSha256: SHA_D,
+      lowering: "x64-ir-v1",
+      irSchema: "zerolang-ir-x64-v1",
+      solverMode: "single" as const,
+      primarySolver: "z3" as const,
+      primarySolverVersion: "4.13.0",
+      secondarySolver: null,
+      secondarySolverVersion: null,
+      crosscheckEnabled: false,
+      timeoutMs: 10000,
+      rlimit: 5000000,
+    };
+    const keyBinA = computeProofCacheKey({ ...baseCache, primarySolverBinarySha256: SHA_A });
+    const keyBinB = computeProofCacheKey({ ...baseCache, primarySolverBinarySha256: SHA_B });
+    assert.notEqual(keyBinA, keyBinB);
 
     // 2. Digest mismatch in solver binary -> trusted: false + explicit error!
     writeFileSync(cfgPath, JSON.stringify({ z3: { path: fakeSolver, sha256: SHA_A } }), "utf8");

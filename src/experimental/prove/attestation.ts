@@ -8,7 +8,9 @@
  *   infeasible_arms, unknown_arms }` — never grants per-arm credit from cutpoint over-approximation
  *   or weakened SAT queries, and never marks an arm infeasible without an unweakened UNSAT proof.
  * - Evaluator-owned solver binary verification (`ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`)
- *   with `solver_binary_sha256` and `solver_trusted` (false when resolved only via bare `PATH`).
+ *   with `solver_binary_sha256` and `solver_trusted`. Both primary and secondary solvers (under
+ *   portfolio or crosscheck) must be pinned and executed directly from their verified absolute paths;
+ *   bare `PATH` lookups always report `solver_trusted: false`.
  * - Evaluator HMAC-SHA256 `seal` using `src/receipt/key.ts`.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -56,9 +58,20 @@ export type TrustedSolverConfig = {
   bitwuzla: TrustedSolverPin | null;
 };
 
+export type ResolvedSolverExec = {
+  /** Executable passed to spawn/spawnSync: verified pinned absolute path when trusted, else bare name. */
+  command: string;
+  path: string | null;
+  sha256: string | null;
+  trusted: boolean;
+  error: string | null;
+};
+
 export type SolverBinaryAttestation = {
   path: string | null;
   sha256: string | null;
+  secondaryPath: string | null;
+  secondarySha256: string | null;
   trusted: boolean;
   error: string | null;
 };
@@ -164,7 +177,6 @@ export function buildEntryWitnessPathCoverage(input: {
   };
 
   const feasible_arms = dedupeArms(input.feasibleArms);
-  // Disjointness invariant: an arm with an entry-reachable witness cannot also be infeasible.
   const feasKeys = new Set<string>();
   for (let i = 0; i < feasible_arms.length; i++) {
     const a = feasible_arms[i] as ProofPathArm;
@@ -200,8 +212,10 @@ export function buildEntryWitnessPathCoverage(input: {
   };
 }
 
-/** Hashes a regular binary file via bounded streaming reads without following symlinks at the leaf. */
-export function hashBinaryFileSha256(absPath: string): { ok: true; sha256: string } | { ok: false; message: string } {
+/** Hashes a regular binary file via bounded streaming reads on the opened descriptor. */
+export function hashBinaryFileSha256(
+  absPath: string,
+): { ok: true; sha256: string; safeMode: boolean } | { ok: false; message: string } {
   if (!isAbsolute(absPath)) {
     return { ok: false, message: "solver binary path must be absolute: " + absPath };
   }
@@ -220,6 +234,7 @@ export function hashBinaryFileSha256(absPath: string): { ok: true; sha256: strin
     if (size <= 0 || size > MAX_SOLVER_BIN_BYTES) {
       return { ok: false, message: "solver binary size out of bounds: " + String(size) };
     }
+    const safeMode = process.platform === "win32" ? true : (st.mode & 0o022) === 0;
     const hash = createHash("sha256");
     const chunk = Buffer.alloc(64 * 1024);
     let total = 0;
@@ -229,7 +244,7 @@ export function hashBinaryFileSha256(absPath: string): { ok: true; sha256: strin
       total += n;
       hash.update(chunk.subarray(0, n));
     }
-    return { ok: true, sha256: "sha256:" + hash.digest("hex") };
+    return { ok: true, sha256: "sha256:" + hash.digest("hex"), safeMode };
   } catch (err) {
     return { ok: false, message: "cannot read solver binary " + absPath + ": " + (err as Error).message };
   } finally {
@@ -243,7 +258,8 @@ export function hashBinaryFileSha256(absPath: string): { ok: true; sha256: strin
 
 /**
  * Loads evaluator-owned trusted solver configuration from `ZEROLANG_SOLVER_CONFIG`
- * or `~/.zerolang/solvers.json`. Returns `{ ok: true, config: null }` if absent.
+ * or `~/.zerolang/solvers.json`. Refuses symlinks, non-regular files, and on POSIX
+ * files owned by another user or writable by group/others.
  */
 export function loadTrustedSolverConfig(
   explicitPath?: string | null,
@@ -273,6 +289,15 @@ export function loadTrustedSolverConfig(
     const st = fstatSync(fd);
     if (!st.isFile()) {
       return { ok: false, message: "trusted solver config is not a regular file: " + cfgPath };
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      const myUid = process.getuid();
+      if (st.uid !== myUid || (st.mode & 0o022) !== 0) {
+        return {
+          ok: false,
+          message: "refusing group/world-writable or foreign-owned solver config: " + cfgPath,
+        };
+      }
     }
     const size = Number(st.size);
     if (size > MAX_SOLVER_CONFIG_BYTES) {
@@ -362,49 +387,97 @@ function findOnPath(binName: string): string | null {
 }
 
 /**
- * Resolves and hashes the solver binary. Only returns `trusted: true` when resolved via
- * evaluator-owned solver configuration with an exact matching `sha256`. Bare `PATH`
- * lookups always report `trusted: false`.
+ * Resolves the exact executable command to spawn for a single solver (`z3` or `bitwuzla`).
+ * When pinned in evaluator-owned config with matching `sha256` and non-group/world-writable
+ * permissions, returns `command: pin.path` and `trusted: true` so the solver process runs
+ * the exact pinned binary rather than an arbitrary binary on `PATH`.
  */
-export function attestSolverBinary(
-  solver: "none" | "z3" | "bitwuzla" | "portfolio",
+export function resolveSolverExecutable(
+  solver: "z3" | "bitwuzla",
   explicitConfigPath?: string | null,
-): SolverBinaryAttestation {
-  if (solver === "none") {
-    return { path: null, sha256: null, trusted: false, error: null };
-  }
-  const primary: "z3" | "bitwuzla" = solver === "bitwuzla" ? "bitwuzla" : "z3";
+): ResolvedSolverExec {
   const cfgRes = loadTrustedSolverConfig(explicitConfigPath);
   if (cfgRes.ok === false) {
-    return { path: null, sha256: null, trusted: false, error: cfgRes.message };
+    return { command: solver, path: null, sha256: null, trusted: false, error: cfgRes.message };
   }
-  const pin = cfgRes.config !== null ? (primary === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
+  const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
   if (pin !== null) {
     const hashed = hashBinaryFileSha256(pin.path);
     if (hashed.ok === false) {
-      return { path: pin.path, sha256: null, trusted: false, error: hashed.message };
+      return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
+    }
+    if (!hashed.safeMode) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: hashed.sha256,
+        trusted: false,
+        error: "refusing group/world-writable pinned solver binary: " + pin.path,
+      };
     }
     if (hashed.sha256 !== pin.sha256) {
       return {
+        command: solver,
         path: pin.path,
         sha256: hashed.sha256,
         trusted: false,
         error: "solver binary digest mismatch against evaluator config",
       };
     }
-    return { path: pin.path, sha256: hashed.sha256, trusted: true, error: null };
+    return { command: pin.path, path: pin.path, sha256: hashed.sha256, trusted: true, error: null };
   }
 
-  // Fallback to bare PATH: record binary SHA-256 for diagnostics, but NEVER mark trusted!
-  const found = findOnPath(primary);
+  const found = findOnPath(solver);
   if (found === null) {
-    return { path: null, sha256: null, trusted: false, error: null };
+    return { command: solver, path: null, sha256: null, trusted: false, error: null };
   }
   const hashed = hashBinaryFileSha256(found);
   if (hashed.ok === false) {
-    return { path: found, sha256: null, trusted: false, error: hashed.message };
+    return { command: solver, path: found, sha256: null, trusted: false, error: hashed.message };
   }
-  return { path: found, sha256: hashed.sha256, trusted: false, error: null };
+  return { command: solver, path: found, sha256: hashed.sha256, trusted: false, error: null };
+}
+
+/**
+ * Attests all participating solver binaries. For `"portfolio"` or when `secondarySolver` is
+ * non-null (e.g. `--crosscheck-solver`), BOTH primary and secondary binaries must be pinned
+ * in evaluator-owned configuration and match their SHA-256 digests for `trusted: true`.
+ */
+export function attestSolverBinary(
+  solver: "none" | "z3" | "bitwuzla" | "portfolio",
+  explicitConfigPath?: string | null,
+  secondarySolver: "z3" | "bitwuzla" | null = null,
+): SolverBinaryAttestation {
+  if (solver === "none") {
+    return { path: null, sha256: null, secondaryPath: null, secondarySha256: null, trusted: false, error: null };
+  }
+  const primary: "z3" | "bitwuzla" = solver === "bitwuzla" ? "bitwuzla" : "z3";
+  const effectiveSecondary: "z3" | "bitwuzla" | null =
+    solver === "portfolio" ? "bitwuzla" : secondarySolver;
+
+  const pAtt = resolveSolverExecutable(primary, explicitConfigPath);
+  if (effectiveSecondary === null) {
+    return {
+      path: pAtt.path,
+      sha256: pAtt.sha256,
+      secondaryPath: null,
+      secondarySha256: null,
+      trusted: pAtt.trusted,
+      error: pAtt.error,
+    };
+  }
+
+  const sAtt = resolveSolverExecutable(effectiveSecondary, explicitConfigPath);
+  const bothTrusted = pAtt.trusted && sAtt.trusted;
+  const combinedErr = pAtt.error !== null ? pAtt.error : sAtt.error;
+  return {
+    path: pAtt.path,
+    sha256: pAtt.sha256,
+    secondaryPath: sAtt.path,
+    secondarySha256: sAtt.sha256,
+    trusted: bothTrusted,
+    error: combinedErr,
+  };
 }
 
 function canonicalSealInput(p: ProofSealPayload): string {

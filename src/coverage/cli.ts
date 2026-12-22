@@ -30,7 +30,7 @@ import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "./collect.ts";
-import { emitCoberturaXml } from "./cobertura.ts";
+import { emitCoberturaXml, type CoberturaEmitResult } from "./cobertura.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import {
   checkExcludedNotExecuted,
@@ -585,31 +585,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
-  const thresholds: GateThresholds = {
-    minBytesBp,
-    minInsnsBp,
-    minBranchesBp,
-    minRoutinesBp,
-    minLinesBp,
-    maxExcludedBp,
-  };
-  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
-
-  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
-  // Any active gate flag (--min* or --max-excluded) implies sealed-only inputs.
-  const key = readEvaluatorKey();
-  const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map: baseMap,
-    evaluatorKey: key,
-    requireSealed: requireSealed || gateActive,
-    allowScriptCounters,
-    expectedTestsDigest,
-  });
-  if (mergedRes.ok === false) {
-    return refuse(mergedRes.code, mergedRes.message);
-  }
-
-  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json).
+  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json)
+  // BEFORE merging counters so policy-derived budget gates also imply full HMAC seal verification.
   let validatedExclusions: ValidatedExclusions | null = null;
   const defaultExclPath = join(project.dir, "coverage-exclusions.json");
   const effectiveExclPath =
@@ -625,6 +602,50 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       return refuse(exclRes.code, exclRes.message);
     }
     validatedExclusions = exclRes.exclusions;
+    if (validatedExclusions.policyMaxExcludedBp !== null) {
+      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
+        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
+      }
+      explicitMaxExcluded = true;
+    }
+  }
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+  const effectiveRequireSealed =
+    requireSealed || gateActive || requirePassingTestsOnly || exclusionsPolicyPath !== null;
+
+  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  // Any active gate flag (--min*, --max-excluded, --exclusions-policy, --gate-require-passing-tests)
+  // implies full HMAC-verified sealed direct counters.
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map: baseMap,
+    evaluatorKey: key,
+    requireSealed: effectiveRequireSealed,
+    allowScriptCounters,
+    expectedTestsDigest,
+  });
+  if (mergedRes.ok === false) {
+    return refuse(mergedRes.code, mergedRes.message);
+  }
+
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return refuse(
+      "cov-exclusion-drift",
+      "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    );
+  }
+  if (validatedExclusions !== null) {
     if (
       mergedRes.merged.subject.exclusions_digest !== null &&
       mergedRes.merged.subject.exclusions_digest !== validatedExclusions.digest
@@ -637,15 +658,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     const execCheck = checkExcludedNotExecuted(validatedExclusions, mergedRes.merged, requirePassingTestsOnly);
     if (execCheck.ok === false) {
       return refuse(execCheck.code, execCheck.message);
-    }
-    if (validatedExclusions.policyMaxExcludedBp !== null) {
-      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
-        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
-      }
-      explicitMaxExcluded = true;
-      if (mergedRes.merged.provenance !== "direct" || mergedRes.merged.seal === null) {
-        return refuse("cov-untrusted-evidence", "exclusions policy budget gate requires sealed direct coverage counters");
-      }
     }
   }
 
@@ -1052,13 +1064,17 @@ function runExportSubcommand(args: readonly string[]): number {
   }
 
   if (format === "cobertura") {
-    const cob = emitCoberturaXml(ctx.displayMap, ctx.merged, {
-      scope,
-      requirePassingTestsOnly,
-      exclusions: ctx.exclusions,
-      toolVersion: TOOL_VERSION,
-    });
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let cob: CoberturaEmitResult;
     try {
+      cob = emitCoberturaXml(ctx.displayMap, ctx.merged, {
+        scope,
+        requirePassingTestsOnly,
+        exclusions: ctx.exclusions,
+        toolVersion: TOOL_VERSION,
+        listingDir: effectiveListingDir,
+        writeListings: true,
+      });
       writeFileSafeNoFollow(outputPath, cob.xml, null);
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
@@ -1072,6 +1088,8 @@ function runExportSubcommand(args: readonly string[]): number {
           action: "export",
           format: "cobertura",
           output: outputPath,
+          listing_dir: effectiveListingDir,
+          listing_files: cob.listingFiles.length,
           routines: cob.routines,
           lines_valid: cob.linesValid,
           lines_covered: cob.linesCovered,
@@ -1338,13 +1356,19 @@ function runWasmCoverageCommand(args: readonly string[]): number {
     return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
   }
   if (format === "cobertura" && outputPath !== null) {
-    const cob = emitCoberturaXml(map, mergedRes.merged, { toolVersion: TOOL_VERSION });
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let cob: CoberturaEmitResult;
     try {
+      cob = emitCoberturaXml(map, mergedRes.merged, {
+        toolVersion: TOOL_VERSION,
+        listingDir: effectiveListingDir,
+        writeListings: true,
+      });
       writeFileSafeNoFollow(outputPath, cob.xml, null);
     } catch (err) {
       return refuse("cov-write-failed", "cannot write Cobertura XML: " + (err as Error).message);
     }
-    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "cobertura", output: outputPath, lines_valid: cob.linesValid, lines_covered: cob.linesCovered, branches_valid: cob.branchesValid, branches_covered: cob.branchesCovered }, null, 2));
+    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "cobertura", output: outputPath, listing_dir: effectiveListingDir, listing_files: cob.listingFiles.length, lines_valid: cob.linesValid, lines_covered: cob.linesCovered, branches_valid: cob.branchesValid, branches_covered: cob.branchesCovered }, null, 2));
     return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
   }
   if (format === "lcov" && outputPath !== null) {

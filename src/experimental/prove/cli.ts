@@ -1493,7 +1493,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
   if (!plan.ok) {
     return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
   }
-  const solverAttest = attestSolverBinary(plan.mode === "portfolio" ? "portfolio" : plan.primary);
+  const solverAttest = attestSolverBinary(
+    plan.mode === "portfolio" ? "portfolio" : plan.primary,
+    null,
+    plan.secondary,
+  );
 
   const cacheKey = computeProofCacheKey({
     target,
@@ -1517,8 +1521,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     solverMode: plan.mode,
     primarySolver: plan.primary,
     primarySolverVersion: plan.primaryVersion,
+    primarySolverBinarySha256: solverAttest.sha256,
     secondarySolver: plan.secondary,
     secondarySolverVersion: plan.secondaryVersion,
+    secondarySolverBinarySha256: solverAttest.secondarySha256,
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
@@ -1533,31 +1539,6 @@ function prepareProve(args: readonly string[]): PreparedProve {
       cached.smt_only === smtOnlyGate
     ) {
       const cacheReceipt: ProofCacheReceipt = { enabled: true, hit: true, key: cacheKey };
-      const cachedSeal = trySealProofReceipt({
-        schema: PROOF_RECEIPT_SCHEMA,
-        lowering,
-        ir_schema: irSchema,
-        ok: true,
-        verdict: cached.verdict,
-        target,
-        proof_mode: cached.proof_mode,
-        profile: cached.profile,
-        code_sha256: emitted.codeSha256,
-        rodata_sha256: rodataSha256,
-        contract_sha256: contractSha256,
-        spec_sha256: specSha256,
-        hints_sha256: hintsSha256,
-        vc_set_sha256: emitted.vcSetSha256,
-        solved_query_set_sha256: cached.solved_query_set_sha256,
-        solver: cached.solver,
-        solver_version: cached.solver_version,
-        solver_mode: cached.solver_mode,
-        solver_binary_sha256: solverAttest.sha256,
-        solver_trusted: solverAttest.trusted,
-        rlimit,
-        subject: proofSubject,
-        path_coverage: pathCoverage,
-      });
       return donePrep(
         jsonOut(
           EXIT_OK,
@@ -1601,7 +1582,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
             side_channel: buildSideChannelReceipt("proved"),
             subject: proofSubject,
             path_coverage: pathCoverage,
-            seal: cachedSeal,
+            // Cache hits never mint a fresh evaluator seal; gate-grade proof credit requires
+            // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
+            seal: null,
           }),
         ),
       );

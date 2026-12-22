@@ -16,6 +16,8 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 
+import { resolveSolverExecutable } from "./attestation.ts";
+
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
 import type { ActiveSolver, AsyncQueryStarter, AsyncSolverHandle, SmtCheckResult } from "./solver.ts";
 
@@ -215,7 +217,8 @@ class PersistentZ3Slot {
     if (this.child !== null) return this.child;
     let c: ChildProcess;
     try {
-      c = spawn("z3", ["-in", "-smt2"], { stdio: ["pipe", "pipe", "pipe"] });
+      const z3Cmd = resolveSolverExecutable("z3").command;
+      c = spawn(z3Cmd, ["-in", "-smt2"], { stdio: ["pipe", "pipe", "pipe"] });
     } catch {
       return null;
     }
