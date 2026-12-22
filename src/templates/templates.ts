@@ -570,6 +570,14 @@ const ELF64_ARM64_HEADER = [
   "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
 ].join("\n");
 
+const ELF64_ARM64_NEON_HEADER = ELF64_ARM64_HEADER.replace(
+  "0090: 00 10 00 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x1000, filesz 0x400",
+  "0090: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; paddr 0x1000, filesz 0x1000",
+).replace(
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000",
+  "00a0: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x1000, align 0x1000",
+);
+
 /**
  * The pinned v1 Linux AArch64 static PIE startup envelope (160 bytes), authored instruction
  * by instruction. Matches `ARM64_PIE_ENVELOPE_HEX` and `ARM64_PIE_ENVELOPE_SHA256` in
@@ -718,6 +726,24 @@ export const TEMPLATES: readonly Template[] = [
     file_offset: 0x1100,
     capacity: 128,
     header_hex: ELF64_ARM64_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-neon-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a Linux AArch64 static PIE ELF64 image with 3,840 bytes for NEON leaf_main (zerolang-neon-arm64-v1)",
+    abi: "zerolang-neon-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 3840,
+    header_hex: ELF64_ARM64_NEON_HEADER,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_ARM64_PIE_ENVELOPE,
     image_size: 0x2000,

@@ -680,19 +680,28 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["ret", "nop"], ["none"], leafArm64Exact);
   addForms(m, "base", ["bti", "paciasp", "autiasp", "pacibsp", "autibsp", "xpaclri", "retaa", "retab"], ["none"], leafArm64Pac);
 
+  const neonArm64Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: true,
+  };
   // NEON and FP forms admitted under zerolang-neon-arm64-v1
   addForms(m, "base", ["ldr", "ldrsw"], ["lit"], neonArm64);
   addForms(m, "neon", [
-    "ldr", "str", "ldur", "stur", "ldp", "stp",
-    "mov", "fmov", "movi", "mvni", "umov", "smov",
-    "add", "sub", "mul", "mla", "mls", "neg", "abs", "cnt",
+    "ldr", "str", "ldur", "stur", "ldp", "stp", "ld1", "st1", "ld1r",
+    "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
+    "add", "sub", "addp", "mul", "mla", "mls", "neg", "abs", "cnt",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
     "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",
     "and", "bic", "orr", "orn", "eor", "mvn", "bsl", "bit", "bif",
     "cmeq", "cmgt", "cmge", "cmhi", "cmhs", "cmlt", "cmle", "cmtst",
     "dup", "ext", "tbl", "tbx", "zip1", "zip2", "uzp1", "uzp2", "trn1", "trn2", "rev16", "rev32", "rev64",
-    "shl", "sshr", "ushr",
+    "shrn", "shrn2", "xtn", "xtn2",
+    "shl", "sshr", "ushr", "sli", "sri", "usra", "ssra",
+  ], ["reg", "mem", "lit"], neonArm64Exact);
+  addForms(m, "neon", [
     "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
     "fmadd", "fmsub", "fnmadd", "fnmsub", "fmla", "fmls",
     "fabs", "fneg", "fsqrt", "fmax", "fmin", "fmaxnm", "fminnm", "fabd",
@@ -708,7 +717,6 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   // Decoded but currently refused in both AArch64 profiles (same as main today)
   addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs", "adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg", "mem"], refusedArm64);
-  addForms(m, "neon", ["addp", "shrn", "shrn2"], ["reg"], refusedArm64);
 
   return m;
 }

@@ -1055,11 +1055,53 @@ function transferInsnArm64(
       markWritten(state, archGprIndex(arch, first.base));
       if (insn.immediate !== null) {
         setReg(state, first.base, shiftVal(getReg(state, first.base, arch), insn.immediate), arch);
+      } else if (insn.srcReg2 !== null) {
+        const lhs = getReg(state, first.base, arch);
+        const rhs = getReg(state, insn.srcReg2, arch);
+        let nextBase: RegVal;
+        if (isPtr(lhs) && !lhs.nullable && isInt(rhs) && lhs.offHi + rhs.hi <= MAX_TRACKED) {
+          nextBase = ptrVal(
+            lhs.offLo + rhs.lo,
+            lhs.offHi + rhs.hi,
+            lhs.offLo === 0 && lhs.offHi === 0 ? rhs.maxMinusLen : null,
+            lhs.base,
+            false,
+            lhs.bases,
+          );
+        } else if (isInt(lhs) && isPtr(rhs) && !rhs.nullable && rhs.offHi + lhs.hi <= MAX_TRACKED) {
+          nextBase = ptrVal(
+            rhs.offLo + lhs.lo,
+            rhs.offHi + lhs.hi,
+            rhs.offLo === 0 && rhs.offHi === 0 ? lhs.maxMinusLen : null,
+            rhs.base,
+            false,
+            rhs.bases,
+          );
+        } else {
+          nextBase = addInts(lhs, rhs, false);
+        }
+        setReg(state, first.base, nextBase, arch);
       } else {
         setReg(state, first.base, topVal(), arch);
       }
     }
     return null;
+  }
+
+  // NEON unsigned lane extract (`umov w, v.b/h/s[i]`): bound by element width.
+  if (op === "umov" && insn.dstReg !== null) {
+    if (insn.srcWidth === 8) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 255, null, null), arch);
+      return null;
+    }
+    if (insn.srcWidth === 16) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 65535, null, null), arch);
+      return null;
+    }
+    if (insn.srcWidth === 32) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 0xffffffff, null, null), arch);
+      return null;
+    }
   }
 
   // Register and immediate moves.

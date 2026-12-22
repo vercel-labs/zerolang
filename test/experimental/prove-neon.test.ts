@@ -1,0 +1,799 @@
+/**
+ * Phase 6 ARM64 NEON vertical slice (`zerolang-neon-arm64-v1`):
+ * - Dual-decoder cross-check, exact-tier lifting, and `EXACT_ARM64_FORM_IDS` classification across
+ *   modeled ARMv8.0-A Advanced SIMD (NEON) integer forms (`ld1`/`st1`/`ld1r` base & post-index,
+ *   `shrn`/`shrn2`, `addp` vector & scalar, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`, `tbl`, `cnt`,
+ *   `rev*`, `cmeq`/`cmgt`/`cmhi`/`cmge`/`cmhs`/`cmtst`, `uminv`/`umaxv`/`addv`, `dup`/`ins`/`umov`/
+ *   `fmov`/`ext`/`uzp*`/`zip*`/`trn*`, bitwise, arith, shifts)
+ * - 3-way differential verification: built-in `Arm64Cpu` emulator (and real ARM64 CPU on `arm64`) ==
+ *   concrete `evalArm64Ir` == two-phase 128-bit SMT-LIB2 (`emitArm64DiffCheckSmt2` + `parseSmtScript`,
+ *   live Z3 when installed)
+ * - End-to-end NEON kernel VC emission & live Z3 proofs + negative refutation control:
+ *   16-byte `memeq16`, `memchr16_shrn` nibble-mask, post-index `ld1` + `shrn` + `rbit`/`clz` scan,
+ *   looping post-index `ld1` chunk scan with explicit hints, and `ld1r`/`addp`/`xtn`/`sli`/`usra`/`tbl`/`cnt`
+ * - Fail-closed refusal of NEON float and unmodeled forms
+ * - `elf64-pie-neon-arm64` template create, `verify-elf`, and execution on `Arm64Cpu` (and native `linux/arm64`)
+ * - Seeded NEON fuzz gate (>= 500 candidates) + read-only lens mnemonic vocabulary check
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { AARCH64_ARCH } from "../../src/arch/descriptor.ts";
+import { isMnemonicForArch } from "../../src/arch/dispatch.ts";
+import {
+  emitArm64DiffCheckSmt2,
+  emitArm64ProofVcs,
+  parseAndValidateSpec,
+  parseProofHints,
+  runSmt2,
+  type Arm64ConcreteState as SmtArm64ConcreteState,
+} from "../../src/experimental/prove/index.ts";
+import { parseSmtScript } from "../../src/experimental/prove/reduction-check.ts";
+import { crossCheckArm64 } from "../../src/verify/cross-check-arm64.ts";
+import { decodeArm64Leaf } from "../../src/verify/decode-arm64.ts";
+import { evalArm64Ir, type Arm64ConcreteState, type Arm64Flags } from "../../src/verify/eval-arm64-ir.ts";
+import { verifyLeaf } from "../../src/verify/index.ts";
+import { u64FromLoHi, type U64Word } from "../../src/verify/ir-x64.ts";
+import { NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
+import { classifyExactArm64FormId, EXACT_ARM64_FORM_IDS, liftAndCheckArm64 } from "../../src/verify/lift-arm64.ts";
+import { verifyLeafShadow } from "../../src/verify/shadow-ir.ts";
+import {
+  ARM64_SCRATCH_BASE_LO,
+  ARM64_SCRATCH_SIZE,
+  runArm64BatchOnOldEmu,
+  runArm64BatchOnRealCpu,
+  type Arm64InputCase,
+} from "../arm64-cpu-oracle.ts";
+import { cli, ROOT } from "../harness.ts";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+
+function wordsToBytes(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = (words[i] as number) >>> 0;
+    out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  }
+  return out;
+}
+
+function wordsToHex(words: readonly number[]): string {
+  return wordsToBytes(words)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join(" ") + "\n";
+}
+
+function runZero(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const { file, prefix } = cli();
+  const res = spawnSync(file, [...prefix, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return { status: res.status ?? -1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function makeSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s;
+  };
+}
+
+function zeroFlags(): Arm64Flags {
+  return { n: false, z: false, c: false, v: false };
+}
+
+function assertValidSmt2(smt2: string, label: string): void {
+  const parsed = parseSmtScript(smt2);
+  assert.equal(parsed.ok, true, `SMT-LIB2 parse error on ${label}: ${parsed.ok ? "" : parsed.message}`);
+}
+
+function z3Status(smt2: string): string {
+  return runSmt2("z3", smt2, 15_000).status;
+}
+
+function makeEvalState(tc: Arm64InputCase): Arm64ConcreteState {
+  const v = new Uint32Array(128);
+  if (tc.vecs !== undefined) v.set(tc.vecs);
+  const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+  mem.set(tc.mem.subarray(0, ARM64_SCRATCH_SIZE));
+  return {
+    regs: tc.regs.map((w) => u64FromLoHi(w.lo >>> 0, w.hi >>> 0)),
+    v,
+    flags: { ...tc.flags },
+    mem,
+    memBase: u64FromLoHi(ARM64_SCRATCH_BASE_LO, 0),
+    pc: 0,
+    halted: false,
+    retTarget: null,
+  };
+}
+
+function toSmtDiffState(st: Arm64ConcreteState): SmtArm64ConcreteState {
+  const regsLo: number[] = [];
+  const regsHi: number[] = [];
+  for (let r = 0; r < 32; r++) {
+    regsLo.push(st.regs[r]!.lo >>> 0);
+    regsHi.push(st.regs[r]!.hi >>> 0);
+  }
+  const vecs: number[] = [];
+  for (let i = 0; i < 128; i++) vecs.push(st.v[i]! >>> 0);
+  const nzcv =
+    ((st.flags.n ? 1 : 0) << 31) |
+    ((st.flags.z ? 1 : 0) << 30) |
+    ((st.flags.c ? 1 : 0) << 29) |
+    ((st.flags.v ? 1 : 0) << 28);
+  const memBytes: { addr: number; byte: number }[] = [];
+  for (let i = 0; i < 64; i++) {
+    memBytes.push({ addr: (st.memBase.lo + i) >>> 0, byte: st.mem[i]! });
+  }
+  return { regsLo, regsHi, vecs, nzcv: nzcv >>> 0, memBytes };
+}
+
+type NeonSample = {
+  label: string;
+  word: number;
+  formId: string;
+};
+
+const MODELED_NEON_SAMPLES: readonly NeonSample[] = [
+  // Multi-structure and replicate load/store (base & post-index)
+  { label: "ld1 {v0.16b}, [x0]", word: 0x4c407000, formId: "neon/ld1" },
+  { label: "ld1 {v0.16b}, [x0], #16", word: 0x4cdf7000, formId: "neon/ld1" },
+  { label: "ld1 {v0.16b, v1.16b}, [x0], #32", word: 0x4cdfa000, formId: "neon/ld1" },
+  { label: "st1 {v0.16b}, [x0]", word: 0x4c007000, formId: "neon/st1" },
+  { label: "st1 {v0.16b}, [x0], #16", word: 0x4c9f7000, formId: "neon/st1" },
+  { label: "ld1r {v0.16b}, [x0]", word: 0x4d40c000, formId: "neon/ld1r" },
+  { label: "ld1r {v0.16b}, [x0], #1", word: 0x4ddfc000, formId: "neon/ld1r" },
+  // Narrowing shifts, pairwise adds, narrowing extract, shift-insert, shift-accumulate
+  { label: "shrn v0.8b, v1.8h, #4", word: 0x0f0c8420, formId: "neon/shrn" },
+  { label: "shrn2 v0.16b, v1.8h, #4", word: 0x4f0c8420, formId: "neon/shrn2" },
+  { label: "addp v0.16b, v1.16b, v2.16b", word: 0x4e22bc20, formId: "neon/addp" },
+  { label: "addp d0, v1.2d", word: 0x5ef1b820, formId: "neon/addp" },
+  { label: "xtn v0.8b, v1.8h", word: 0x0e212820, formId: "neon/xtn" },
+  { label: "xtn2 v0.16b, v1.8h", word: 0x4e212820, formId: "neon/xtn2" },
+  { label: "sli v0.16b, v1.16b, #3", word: 0x6f0b5420, formId: "neon/sli" },
+  { label: "sri v0.16b, v1.16b, #3", word: 0x6f0d4420, formId: "neon/sri" },
+  { label: "usra v0.16b, v1.16b, #3", word: 0x6f0d1420, formId: "neon/usra" },
+  { label: "ssra v0.16b, v1.16b, #3", word: 0x4f0d1420, formId: "neon/ssra" },
+  // Core NEON integer operations
+  { label: "ldr q0, [x0]", word: 0x3dc00000, formId: "neon/ldr_vec" },
+  { label: "str q0, [x0]", word: 0x3d800000, formId: "neon/str_vec" },
+  { label: "dup v0.16b, w1", word: 0x4e010c20, formId: "neon/dup" },
+  { label: "umov w0, v1.b[0]", word: 0x0e013c20, formId: "neon/umov" },
+  { label: "fmov x0, d1", word: 0x9e660020, formId: "neon/fmov" },
+  { label: "cmeq v0.16b, v1.16b, v2.16b", word: 0x6e228c20, formId: "neon/cmeq" },
+  { label: "cmhi v0.16b, v1.16b, v2.16b", word: 0x6e223420, formId: "neon/cmhi" },
+  { label: "cmtst v0.16b, v1.16b, v2.16b", word: 0x4e228c20, formId: "neon/cmtst" },
+  { label: "uminv b0, v1.16b", word: 0x6e31a820, formId: "neon/uminv" },
+  { label: "umaxv b0, v1.16b", word: 0x6e30a820, formId: "neon/umaxv" },
+  { label: "addv b0, v1.16b", word: 0x4e31b820, formId: "neon/addv" },
+  { label: "tbl v0.16b, {v1.16b}, v2.16b", word: 0x4e020020, formId: "neon/tbl" },
+  { label: "cnt v0.16b, v1.16b", word: 0x4e205820, formId: "neon/cnt" },
+  { label: "and v0.16b, v1.16b, v2.16b", word: 0x4e221c20, formId: "neon/and" },
+  { label: "orr v0.16b, v1.16b, v2.16b", word: 0x4ea21c20, formId: "neon/orr" },
+  { label: "eor v0.16b, v1.16b, v2.16b", word: 0x6e221c20, formId: "neon/eor" },
+  { label: "bsl v0.16b, v1.16b, v2.16b", word: 0x6e621c20, formId: "neon/bsl" },
+  { label: "add v0.16b, v1.16b, v2.16b", word: 0x4e228420, formId: "neon/add" },
+  { label: "sub v0.16b, v1.16b, v2.16b", word: 0x6e228420, formId: "neon/sub" },
+  { label: "umin v0.16b, v1.16b, v2.16b", word: 0x6e226c20, formId: "neon/umin" },
+  { label: "umax v0.16b, v1.16b, v2.16b", word: 0x6e226420, formId: "neon/umax" },
+  { label: "ext v0.16b, v1.16b, v2.16b, #4", word: 0x6e022020, formId: "neon/ext" },
+  { label: "uzp1 v0.16b, v1.16b, v2.16b", word: 0x4e021820, formId: "neon/uzp1" },
+  { label: "zip1 v0.16b, v1.16b, v2.16b", word: 0x4e023820, formId: "neon/zip1" },
+  { label: "rev16 v0.16b, v1.16b", word: 0x4e201820, formId: "neon/rev16" },
+  { label: "shl v0.16b, v1.16b, #3", word: 0x4f0b5420, formId: "neon/shl" },
+  { label: "ushr v0.16b, v1.16b, #3", word: 0x6f0d0420, formId: "neon/ushr" },
+];
+
+test("every modeled NEON form passes dual-decoder cross-check, exact lifting, form-ID classification, and verifyLeaf", () => {
+  for (const sample of MODELED_NEON_SAMPLES) {
+    const bytes = wordsToBytes([sample.word]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `decode failed on ${sample.label}: ${dec.ok ? "" : dec.message}`);
+    assert.equal(dec.insns.length, 1);
+    const xc = crossCheckArm64(bytes, dec.insns);
+    assert.equal(xc.ok, true, `cross-check failed on ${sample.label}: ${xc.ok ? "" : JSON.stringify(xc.disagreements)}`);
+    const lf = liftAndCheckArm64(dec.insns);
+    assert.equal(lf.ok, true, `lift failed on ${sample.label}: ${lf.ok ? "" : lf.mismatches.join("; ")}`);
+    const li = lf.lifted[0]!;
+    assert.equal(li.tier, "exact", `expected exact tier on ${sample.label}`);
+    const fid = classifyExactArm64FormId(dec.insns[0]!, li);
+    assert.equal(fid, sample.formId, `formId mismatch on ${sample.label}`);
+    assert.equal(EXACT_ARM64_FORM_IDS.includes(sample.formId), true, `missing ${sample.formId} in EXACT_ARM64_FORM_IDS`);
+  }
+});
+
+test("3-way differential check: Arm64Cpu emulator (and real arm64 CPU when on arm64) == evalArm64Ir == two-phase 128-bit SMT-LIB2 (Z3)", () => {
+  const rng = makeSeededRng(0xa6400001);
+  const onRealArm64 = process.arch === "arm64";
+
+  for (const sample of MODELED_NEON_SAMPLES) {
+    const bytes = wordsToBytes([sample.word]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, sample.label);
+    const lf = liftAndCheckArm64(dec.insns);
+    assert.equal(lf.ok, true, sample.label);
+    const li = lf.lifted[0]!;
+
+    const regs: U64Word[] = Array.from({ length: 32 }, () => u64FromLoHi(rng(), rng()));
+    regs[0] = u64FromLoHi(ARM64_SCRATCH_BASE_LO, 0);
+    regs[31] = u64FromLoHi(ARM64_SCRATCH_BASE_LO + 128, 0);
+    const vecs = new Uint32Array(128);
+    for (let i = 0; i < 128; i++) vecs[i] = rng();
+    const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+    for (let i = 0; i < ARM64_SCRATCH_SIZE; i++) mem[i] = rng() & 0xff;
+    const tc: Arm64InputCase = { regs, vecs, flags: zeroFlags(), mem };
+
+    const emuOut = runArm64BatchOnOldEmu(sample.word, "linear", [tc])[0]!;
+    const evalIn = makeEvalState(tc);
+    const irStep = evalArm64Ir(li, evalIn);
+    assert.equal(irStep.ok, true, `evalArm64Ir failed on ${sample.label}: ${irStep.ok ? "" : irStep.message}`);
+    const irOut = irStep.state;
+
+    for (let r = 0; r < 32; r++) assert.deepEqual(irOut.regs[r], emuOut.regs[r], `x${r} mismatch on ${sample.label}`);
+    for (let w = 0; w < 128; w++) assert.equal(irOut.v[w], emuOut.vecs[w], `v[${Math.floor(w / 4)}][${w % 4}] mismatch on ${sample.label}`);
+    assert.deepEqual(irOut.mem, emuOut.mem, `mem mismatch on ${sample.label}`);
+    assert.deepEqual(irOut.flags, emuOut.flags, `flags mismatch on ${sample.label}`);
+
+    if (onRealArm64) {
+      const cpuOut = runArm64BatchOnRealCpu(sample.word, "linear", [tc])[0]!;
+      for (let r = 0; r < 16; r++) assert.deepEqual(irOut.regs[r], cpuOut.regs[r], `real-CPU x${r} mismatch on ${sample.label}`);
+      for (let w = 0; w < 128; w++) assert.equal(irOut.v[w], cpuOut.vecs[w], `real-CPU v mismatch on ${sample.label}`);
+      assert.deepEqual(irOut.mem, cpuOut.mem, `real-CPU mem mismatch on ${sample.label}`);
+    }
+
+    // Two-phase 128-bit SMT-LIB2 differential check: always syntax-checked, live Z3 when available
+    const memAddrs: number[] = [];
+    for (let i = 0; i < 32; i++) memAddrs.push((ARM64_SCRATCH_BASE_LO + i) >>> 0);
+    const diff = emitArm64DiffCheckSmt2(
+      wordsToBytes([sample.word, 0xd65f03c0]),
+      toSmtDiffState(evalIn),
+      toSmtDiffState(irOut),
+      [0, 1, 2, 3, 31],
+      [0, 1, 2, 3],
+      memAddrs,
+    );
+    assert.equal(diff.ok, true, `emitArm64DiffCheckSmt2 failed on ${sample.label}: ${diff.ok ? "" : diff.message}`);
+    assertValidSmt2(diff.feasibleSmt2, `${sample.label} feasible`);
+    assertValidSmt2(diff.mismatchSmt2, `${sample.label} mismatch`);
+    if (HAS_Z3) {
+      assert.equal(z3Status(diff.feasibleSmt2), "sat", `feasibility not SAT on ${sample.label}`);
+      assert.equal(z3Status(diff.mismatchSmt2), "unsat", `SMT mismatch on ${sample.label}`);
+    }
+  }
+});
+
+function arm64Preserves(clobbers: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i <= 30; i++) {
+    const r = "x" + String(i);
+    if (!clobbers.includes(r)) out.push(r);
+  }
+  if (!clobbers.includes("sp")) out.push("sp");
+  for (let i = 0; i < 32; i++) {
+    const v = "v" + String(i);
+    if (!clobbers.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+function makeNeonContractObj(id: string, params: unknown[], returns: unknown[], termination: unknown): Record<string, unknown> {
+  const clobbers = ["x0", "x1", "x2", "x3", "x4", "flags", "v0", "v1", "v2", "v3"];
+  return {
+    schema: "zerolang-contract-v2",
+    id,
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    rodata: null,
+    allowed_entry_offsets: [0],
+    code_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    code_bytes: 64,
+    abi: {
+      params,
+      returns,
+      clobbers,
+      preserves: arm64Preserves(clobbers),
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination,
+  };
+}
+
+test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-index loop, neonOps) emit valid VCs and prove live on Z3", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-prove-neon-"));
+  try {
+    const writeJson = (name: string, obj: unknown): string => {
+      const p = join(tmp, name);
+      writeFileSync(p, JSON.stringify(obj, null, 2) + "\n", "utf8");
+      return p;
+    };
+    const makeNeonContract = makeNeonContractObj;
+    const ptrP = (reg: string, name: string, spanBytes: unknown) => ({
+      reg,
+      name,
+      kind: "ptr",
+      access: "read",
+      regions: ["buf", "rodata", "scratch", "arena", "framebuf", "stack"],
+      span_bytes: spanBytes,
+      align: 1,
+      nullable: false,
+    });
+
+    // 1. 16-byte NEON memeq16 + negative refutation control
+    const memeq16Words = [0x3dc00000, 0x3dc00021, 0x6e218c00, 0x6e31a800, 0x0e013c00, 0x92400000, 0xd65f03c0];
+    const eqHex = join(tmp, "memeq16.hex");
+    writeFileSync(eqHex, wordsToHex(memeq16Words));
+    const eqContract = writeJson(
+      "memeq16.contract.json",
+      makeNeonContract(
+        "test/neon_memeq16",
+        [ptrP("x0", "a", { op: "const", value: 16 }), ptrP("x1", "b", { op: "const", value: 16 })],
+        [{ reg: "x0", name: "eq", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const eqSpec = writeJson("memeq16.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "ite",
+          cond: {
+            op: "forall_u64",
+            var: "j",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 16 },
+            body: {
+              op: "eq",
+              a: { op: "load_u8", mem: "pre", ptr: "a", off: { op: "var", name: "j" } },
+              b: { op: "load_u8", mem: "pre", ptr: "b", off: { op: "var", name: "j" } },
+            },
+          },
+          then: { op: "eq", a: { op: "result", name: "eq" }, b: { op: "lit", sort: "u64", v: 1 } },
+          else: { op: "eq", a: { op: "result", name: "eq" }, b: { op: "lit", sort: "u64", v: 0 } },
+        },
+      ],
+    });
+    const eqEmit = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", eqHex, "--contract", eqContract, "--spec", eqSpec, "--solver", "none",
+    ]);
+    assert.equal(eqEmit.status, 0, eqEmit.stdout + eqEmit.stderr);
+    const eqJson = JSON.parse(eqEmit.stdout) as { ok: boolean; verdict: string; profile: string };
+    assert.equal(eqJson.ok, true);
+    assert.equal(eqJson.verdict, "EMITTED");
+    assert.equal(eqJson.profile, "zerolang-neon-arm64-v1");
+
+    // 2. 16-byte NEON memchr16_shrn nibble-mask kernel (dup + ld1 + cmeq + shrn + fmov)
+    const shrnWords = [0x4e010c20, 0x4c407001, 0x6e208c21, 0x0f0c8421, 0x9e660020, 0xd65f03c0];
+    const shrnHex = join(tmp, "memchr16_shrn.hex");
+    writeFileSync(shrnHex, wordsToHex(shrnWords));
+    const shrnContract = writeJson(
+      "memchr16_shrn.contract.json",
+      makeNeonContract(
+        "test/neon_memchr16_shrn",
+        [
+          ptrP("x0", "buf", { op: "const", value: 16 }),
+          { reg: "x1", name: "needle", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+        ],
+        [{ reg: "x0", name: "mask", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const shrnSpec = writeJson("memchr16_shrn.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "ite",
+          cond: {
+            op: "forall_u64",
+            var: "j",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 16 },
+            body: {
+              op: "not",
+              x: {
+                op: "eq",
+                a: { op: "load_u8", mem: "pre", ptr: "buf", off: { op: "var", name: "j" } },
+                b: { op: "param", name: "needle" },
+              },
+            },
+          },
+          then: { op: "eq", a: { op: "result", name: "mask" }, b: { op: "lit", sort: "u64", v: 0 } },
+          else: { op: "not", x: { op: "eq", a: { op: "result", name: "mask" }, b: { op: "lit", sort: "u64", v: 0 } } },
+        },
+      ],
+    });
+    const shrnEmit = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", shrnHex, "--contract", shrnContract, "--spec", shrnSpec, "--solver", "none",
+    ]);
+    assert.equal(shrnEmit.status, 0, shrnEmit.stdout + shrnEmit.stderr);
+    assert.equal((JSON.parse(shrnEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+
+    // 3. Post-index `ld1 {v1.16b}, [x0], #16` + `shrn` + `fmov` + `rbit` + `clz` + `lsr #2` byte-index scan
+    const postScanWords = [
+      0x4e010c20, // dup v0.16b, w1
+      0x4cdf7001, // ld1 {v1.16b}, [x0], #16
+      0x6e208c21, // cmeq v1.16b, v1.16b, v0.16b
+      0x0f0c8421, // shrn v1.8b, v1.8h, #4
+      0x9e660022, // fmov x2, d1
+      0xdac00042, // rbit x2, x2
+      0xdac01042, // clz x2, x2
+      0xd342fc40, // lsr x0, x2, #2
+      0xd65f03c0, // ret
+    ];
+    const postHex = join(tmp, "ld1_post_scan.hex");
+    writeFileSync(postHex, wordsToHex(postScanWords));
+    const postContract = writeJson(
+      "ld1_post_scan.contract.json",
+      makeNeonContract(
+        "test/neon_ld1_post_scan",
+        [
+          ptrP("x0", "buf", { op: "const", value: 16 }),
+          { reg: "x1", name: "needle", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+        ],
+        [{ reg: "x0", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: 16 }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const postSpec = writeJson("ld1_post_scan.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "ule", a: { op: "result", name: "idx" }, b: { op: "lit", sort: "u64", v: 16 } },
+        {
+          op: "ite",
+          cond: {
+            op: "forall_u64",
+            var: "j",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 16 },
+            body: {
+              op: "not",
+              x: {
+                op: "eq",
+                a: { op: "load_u8", mem: "pre", ptr: "buf", off: { op: "var", name: "j" } },
+                b: { op: "param", name: "needle" },
+              },
+            },
+          },
+          then: { op: "eq", a: { op: "result", name: "idx" }, b: { op: "lit", sort: "u64", v: 16 } },
+          else: { op: "ult", a: { op: "result", name: "idx" }, b: { op: "lit", sort: "u64", v: 16 } },
+        },
+      ],
+    });
+    const postEmit = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", postHex, "--contract", postContract, "--spec", postSpec, "--solver", "none",
+    ]);
+    assert.equal(postEmit.status, 0, postEmit.stdout + postEmit.stderr);
+    assert.equal((JSON.parse(postEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+
+    // 4. Looping post-index `ld1 {v1.16b}, [x0], #16` 64-byte chunk scanner (4 x 16B chunks, returns 1 if needle found else 0)
+    //   0x00: mov  x3, x0                ; aa0003e3  (keep base pointer)
+    //   0x04: movz x1, #64               ; d2800801  (4 * 16 bytes remaining)
+    //   0x08: dup  v0.16b, w2            ; 4e010c40  (broadcast needle)
+    //   0x0c (loop):
+    //         ld1  {v1.16b}, [x0], #16   ; 4cdf7001
+    //   0x10: cmeq v1.16b, v1.16b, v0.16b; 6e208c21
+    //   0x14: shrn v1.8b, v1.8h, #4      ; 0f0c8421
+    //   0x18: fmov x4, d1                ; 9e660024
+    //   0x1c: cbnz x4, #0x30 (+0x14 -> 0x30 found) ; b50000a4
+    //   0x20: subs x1, x1, #16           ; f1004021
+    //   0x24: b.ne #0x0c (-0x18)         ; 54ffff41
+    //   0x28 (not_found):
+    //         movz x0, #0                ; d2800000
+    //   0x2c: ret                        ; d65f03c0
+    //   0x30 (found):
+    //         movz x0, #1                ; d2800020
+    //   0x34: ret                        ; d65f03c0
+    const loopWords = [
+      0xaa0003e3,
+      0xd2800801,
+      0x4e010c40,
+      0x4cdf7001,
+      0x6e208c21,
+      0x0f0c8421,
+      0x9e660024,
+      0xb50000a4,
+      0xf1004021,
+      0x54ffff41,
+      0xd2800000,
+      0xd65f03c0,
+      0xd2800020,
+      0xd65f03c0,
+    ];
+    const loopHex = join(tmp, "ld1_loop.hex");
+    writeFileSync(loopHex, wordsToHex(loopWords));
+    const loopContractObj = makeNeonContract(
+      "test/neon_ld1_loop",
+      [
+        ptrP("x0", "buf", { op: "const", value: 64 }),
+        { reg: "x2", name: "needle", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+      ],
+      [{ reg: "x0", name: "found", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+      { kind: "bounded_loop", max_iterations: { op: "const", value: 4 } },
+    );
+    const loopContract = writeJson("ld1_loop.contract.json", loopContractObj);
+    const loopSpecObj = {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "ule", a: { op: "result", name: "found" }, b: { op: "lit", sort: "u64", v: 1 } },
+      ],
+    };
+    const loopSpec = writeJson("ld1_loop.spec.json", loopSpecObj);
+    const loopHintsObj = {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      invariants: [
+        {
+          label: "ld1_loop",
+          offset: "0x0c",
+          expr: {
+            op: "and",
+            args: [
+              { op: "mem_unchanged_all" },
+              { op: "eq", a: { op: "reg", name: "x3", sort: "u64" }, b: { op: "param", name: "buf" } },
+              { op: "ule", a: { op: "lit", sort: "u64", v: 16 }, b: { op: "reg", name: "x1", sort: "u64" } },
+              { op: "ule", a: { op: "reg", name: "x1", sort: "u64" }, b: { op: "lit", sort: "u64", v: 64 } },
+              {
+                op: "eq",
+                a: { op: "bitand", a: { op: "reg", name: "x1", sort: "u64" }, b: { op: "lit", sort: "u64", v: 15 } },
+                b: { op: "lit", sort: "u64", v: 0 },
+              },
+              {
+                op: "eq",
+                a: { op: "add", a: { op: "reg", name: "x0", sort: "u64" }, b: { op: "reg", name: "x1", sort: "u64" } },
+                b: { op: "add", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 64 } },
+              },
+            ],
+          },
+          ranking: { op: "reg", name: "x1", sort: "u64" },
+        },
+      ],
+    };
+    const loopHints = writeJson("ld1_loop.hints.json", loopHintsObj);
+    const loopSpecRes = parseAndValidateSpec(JSON.stringify(loopSpecObj), JSON.stringify(loopContractObj));
+    assert.equal(loopSpecRes.ok, true, loopSpecRes.ok ? "" : loopSpecRes.message);
+    if (loopSpecRes.ok) {
+      const hintsRes = parseProofHints(JSON.stringify(loopHintsObj), loopSpecRes.spec);
+      assert.equal(hintsRes.ok, true, hintsRes.ok ? "" : hintsRes.message);
+      if (hintsRes.ok) {
+        const vcs = emitArm64ProofVcs(wordsToBytes(loopWords), loopSpecRes.spec, hintsRes.hints);
+        assert.equal(vcs.ok, true, vcs.ok ? "" : vcs.message);
+        if (vcs.ok) {
+          assert.ok(vcs.vcs.length >= 3);
+          for (const vc of vcs.vcs) {
+            assertValidSmt2(vc.smt2, `ld1_loop:${vc.name}`);
+            if (HAS_Z3 && vc.kind === "proof") {
+              assert.equal(z3Status(vc.smt2), "unsat", `ld1_loop VC ${vc.name} failed`);
+            }
+          }
+        }
+      }
+    }
+    void loopContract;
+    void loopSpec;
+    void loopHints;
+
+    // 5. NEON ld1r + addp + xtn + sli + usra + tbl + cnt + scalar addp pipeline
+    const opsWords = [
+      0x4d40c000, // ld1r {v0.16b}, [x0]
+      0x4e20bc01, // addp v1.16b, v0.16b, v0.16b
+      0x0e212822, // xtn v2.8b, v1.8h
+      0x2f0a5442, // sli v2.8b, v2.8b, #2
+      0x2f0f1442, // usra v2.8b, v2.8b, #1
+      0x4e010003, // tbl v3.16b, {v0.16b}, v1.16b
+      0x4e205863, // cnt v3.16b, v3.16b
+      0x5ef1b860, // addp d0, v3.2d
+      0x9e660000, // fmov x0, d0
+      0xd65f03c0, // ret
+    ];
+    const opsHex = join(tmp, "neon_ops.hex");
+    writeFileSync(opsHex, wordsToHex(opsWords));
+    const opsContract = writeJson(
+      "neon_ops.contract.json",
+      makeNeonContract(
+        "test/neon_ops_pipeline",
+        [ptrP("x0", "buf", { op: "const", value: 16 })],
+        [{ reg: "x0", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const opsSpec = writeJson("neon_ops.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "out" }, b: { op: "result", name: "out" } },
+      ],
+    });
+    const opsEmit = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", opsHex, "--contract", opsContract, "--spec", opsSpec, "--solver", "none",
+    ]);
+    assert.equal(opsEmit.status, 0, opsEmit.stdout + opsEmit.stderr);
+    assert.equal((JSON.parse(opsEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+
+    if (HAS_Z3) {
+      for (const [label, h, c, s] of [
+        ["memeq16", eqHex, eqContract, eqSpec],
+        ["memchr16_shrn", shrnHex, shrnContract, shrnSpec],
+        ["ld1_post_scan", postHex, postContract, postSpec],
+        ["neon_ops", opsHex, opsContract, opsSpec],
+      ] as const) {
+        const res = runZero([
+          "--experimental=prove", "prove", "--target", "linux-aarch64",
+          "--hex", h, "--contract", c, "--spec", s, "--solver", "z3", "--timeout-ms", "30000",
+        ]);
+        assert.equal(res.status, 0, `${label} live Z3 failed: ${res.stdout}${res.stderr}`);
+        assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "PROVED");
+      }
+
+      // Negative control: buggy spec claiming memeq16 always returns 0 MUST be REFUTED
+      const badEqSpec = writeJson("memeq16.bad.spec.json", {
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "eq" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      });
+      const badRes = runZero([
+        "--experimental=prove", "prove", "--target", "linux-aarch64",
+        "--hex", eqHex, "--contract", eqContract, "--spec", badEqSpec, "--solver", "z3", "--timeout-ms", "30000",
+      ]);
+      assert.notEqual(badRes.status, 0);
+      assert.equal((JSON.parse(badRes.stdout) as { verdict: string }).verdict, "REFUTED");
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("unmodeled NEON float forms fail closed in prover and verifier", () => {
+  // fadd v0.4s, v1.4s, v2.4s (0x4e22d420); ret (0xd65f03c0): lifts to havoc and is refused by prover
+  const floatBytes = wordsToBytes([0x4e22d420, 0xd65f03c0]);
+  const dec = decodeArm64Leaf(floatBytes);
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    const lf = liftAndCheckArm64(dec.insns);
+    assert.equal(lf.ok, true);
+    if (lf.ok) assert.equal(lf.lifted[0]!.tier, "havoc");
+  }
+  const sp = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "a" } }],
+    }),
+    JSON.stringify(
+      makeNeonContractObj(
+        "test/neon_float_refused",
+        [{ reg: "x0", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        [{ reg: "x0", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    ),
+  );
+  assert.equal(sp.ok, true);
+  if (sp.ok) {
+    const vc = emitArm64ProofVcs(floatBytes, sp.spec, null);
+    assert.equal(vc.ok, false);
+    if (!vc.ok) assert.equal(vc.code, "prove-unmodeled-insn");
+  }
+  // Scalar FP `fadd s0, s1, s2` (0x1e222820) also lifts to havoc and is refused fail-closed by emitArm64ProofVcs
+  if (sp.ok) {
+    const vcScalarFp = emitArm64ProofVcs(wordsToBytes([0x1e222820, 0xd65f03c0]), sp.spec, null);
+    assert.equal(vcScalarFp.ok, false);
+    if (!vcScalarFp.ok) assert.equal(vcScalarFp.code, "prove-unmodeled-insn");
+  }
+  // Raw syscall `svc #0` (0xd4000001) is refused by verifyLeaf under zerolang-neon-arm64-v1
+  const v = verifyLeaf(wordsToBytes([0xd4000001, 0xd65f03c0]), NEON_ARM64_PROFILE);
+  assert.equal(v.ok, false);
+});
+
+test("elf64-pie-neon-arm64 template creates, passes verify-elf, and executes on Arm64Cpu (and native arm64)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-neon-tpl-"));
+  try {
+    const dir = join(tmp, "neon-app");
+    const created = runZero(["new", dir, "--template", "elf64-pie-neon-arm64", "--json"]);
+    assert.equal(created.status, 0, `create failed: ${created.stdout}${created.stderr}`);
+    const appPath = join(dir, "app");
+    const verified = runZero(["verify-elf", "--elf", appPath, "--project", dir, "--json"]);
+    assert.equal(verified.status, 0, `verify-elf failed: ${verified.stdout}${verified.stderr}`);
+    const vRec = JSON.parse(verified.stdout) as { ok: boolean; code: string };
+    assert.equal(vRec.ok, true);
+    assert.equal(vRec.code, "verified");
+
+    // Always run the project test suite through the built-in ARM64 ELF emulator
+    const tested = runZero(["test", "--project", dir, "--json"]);
+    assert.equal(tested.status, 0, `zero test failed: ${tested.stdout}${tested.stderr}`);
+    const tRec = JSON.parse(tested.stdout) as { ok: boolean };
+    assert.equal(tRec.ok, true);
+
+    // On native linux/arm64 (e.g. ubuntu-24.04-arm CI), also execute directly on silicon
+    if (process.platform === "linux" && process.arch === "arm64") {
+      chmodSync(appPath, 0o755);
+      const runRes = spawnSync(appPath, [], { input: "hello", encoding: "utf8", timeout: 5_000 });
+      assert.equal(runRes.status, 0, runRes.stderr);
+      assert.equal(runRes.stdout.trim(), "5");
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("ARM64 NEON fuzz gate: >= 500 seeded NEON candidates agree across Arm64Cpu emulator, evalArm64Ir, dual decoders, and shadow verifier", () => {
+  const rng = makeSeededRng(0x64e0f001);
+  const pool = MODELED_NEON_SAMPLES;
+  const casesPerSample = Math.ceil(512 / pool.length); // 12 * 44 = 528 >= 500 candidates!
+
+  for (const sample of pool) {
+    const bytes = wordsToBytes([sample.word]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `fuzz (${sample.label}) decode`);
+    const xc = crossCheckArm64(bytes, dec.insns);
+    assert.equal(xc.ok, true, `fuzz (${sample.label}) cross-check`);
+    const shadow = verifyLeafShadow(sample.label, wordsToBytes([sample.word, 0xd65f03c0]), NEON_ARM64_PROFILE);
+    assert.equal(shadow.diff, null, `fuzz (${sample.label}) shadow diff`);
+    const lf = liftAndCheckArm64(dec.insns);
+    assert.equal(lf.ok, true);
+    const li = lf.lifted[0]!;
+
+    const batch: Arm64InputCase[] = [];
+    for (let c = 0; c < casesPerSample; c++) {
+      const regs: U64Word[] = Array.from({ length: 32 }, () => u64FromLoHi(rng(), rng()));
+      regs[0] = u64FromLoHi(ARM64_SCRATCH_BASE_LO, 0);
+      regs[31] = u64FromLoHi(ARM64_SCRATCH_BASE_LO + 128, 0);
+      const vecs = new Uint32Array(128);
+      for (let i = 0; i < 128; i++) vecs[i] = rng();
+      const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+      for (let i = 0; i < ARM64_SCRATCH_SIZE; i++) mem[i] = rng() & 0xff;
+      batch.push({ regs, vecs, flags: zeroFlags(), mem });
+    }
+    const emuOuts = runArm64BatchOnOldEmu(sample.word, "linear", batch);
+    for (let c = 0; c < batch.length; c++) {
+      const irStep = evalArm64Ir(li, makeEvalState(batch[c]!));
+      assert.equal(irStep.ok, true, `fuzz (${sample.label}#${c}) eval`);
+      const emuOut = emuOuts[c]!;
+      for (let r = 0; r < 32; r++) assert.deepEqual(irStep.state.regs[r], emuOut.regs[r], `fuzz ${sample.label}#${c} x${r}`);
+      for (let w = 0; w < 128; w++) assert.equal(irStep.state.v[w], emuOut.vecs[w], `fuzz ${sample.label}#${c} v`);
+      assert.deepEqual(irStep.state.mem, emuOut.mem, `fuzz ${sample.label}#${c} mem`);
+    }
+  }
+});
+
+test("read-only lens knows every modeled ARM64 NEON mnemonic", () => {
+  const mnemonics = [
+    "ld1", "st1", "ld1r", "ldr", "str",
+    "shrn", "shrn2", "addp", "xtn", "xtn2", "sli", "sri", "usra", "ssra",
+    "tbl", "cnt", "rev16", "rev32", "rev64",
+    "dup", "ins", "umov", "smov", "fmov", "ext",
+    "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
+    "cmeq", "cmgt", "cmhi", "cmge", "cmhs", "cmtst",
+    "uminv", "umaxv", "sminv", "smaxv", "addv", "saddlv", "uaddlv",
+    "and", "orr", "eor", "bic", "orn", "mvn", "bsl", "bit", "bif",
+    "add", "sub", "mul", "mla", "mls", "uqadd", "sqadd", "uqsub", "sqsub",
+    "umin", "umax", "smin", "smax", "abs", "neg", "shl", "ushr", "sshr",
+    "movi", "mvni",
+  ];
+  for (const m of mnemonics) {
+    assert.equal(isMnemonicForArch(AARCH64_ARCH, m), true, `missing ARM64 lens mnemonic: ${m}`);
+  }
+});

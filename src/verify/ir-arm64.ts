@@ -66,11 +66,67 @@ export type Arm64BinOp =
   | "umulh"
   | "smulh";
 
+export type Arm64VecBitwiseOp = "and" | "bic" | "orr" | "orn" | "eor" | "mvn" | "bsl" | "bit" | "bif";
+
+export type Arm64VecArithOp =
+  | "add"
+  | "sub"
+  | "addp"
+  | "mul"
+  | "mla"
+  | "mls"
+  | "neg"
+  | "abs"
+  | "cnt"
+  | "sqadd"
+  | "uqadd"
+  | "sqsub"
+  | "uqsub"
+  | "smax"
+  | "umax"
+  | "smin"
+  | "umin"
+  | "sabd"
+  | "uabd";
+
+export type Arm64VecAcrossOp = "addv" | "saddlv" | "uaddlv" | "smaxv" | "umaxv" | "sminv" | "uminv";
+
+export type Arm64VecCmpOp = "cmeq" | "cmgt" | "cmge" | "cmhi" | "cmhs" | "cmlt" | "cmle" | "cmtst";
+
+export type Arm64VecPermOp = "uzp1" | "uzp2" | "trn1" | "trn2" | "zip1" | "zip2";
+
+export type Arm64VecShiftImmOp = "shl" | "sshr" | "ushr" | "sli" | "sri" | "ssra" | "usra";
+
+/** 128-bit AArch64 NEON vector expression (pure value, zero BigInt). */
+export type Arm64VecExpr =
+  | { kind: "readVec"; reg: number }
+  | { kind: "vecLit128"; w0: number; w1: number; w2: number; w3: number }
+  | { kind: "vecLoad"; addr: Arm64Addr; bytes: 1 | 2 | 4 | 8 | 16; requiredAlign?: 1 | 16 }
+  | { kind: "vecLd1r"; addr: Arm64Addr; elemBytes: 1 | 2 | 4 | 8; q: 0 | 1; requiredAlign?: 1 | 16 }
+  | { kind: "vecFromGpr"; val: Arm64Expr; bytes: 4 | 8 }
+  | { kind: "vecSetHi64"; dst: Arm64VecExpr; hi64: Arm64Expr }
+  | { kind: "vecBitwise"; op: Arm64VecBitwiseOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; q: 0 | 1 }
+  | { kind: "vecArith"; op: Arm64VecArithOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
+  | { kind: "vecScalarAddp"; a: Arm64VecExpr }
+  | { kind: "vecAcross"; op: Arm64VecAcrossOp; a: Arm64VecExpr; size: 0 | 1 | 2; q: 0 | 1 }
+  | { kind: "vecCmp"; op: Arm64VecCmpOp; a: Arm64VecExpr; b?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
+  | { kind: "vecDupGpr"; src: Arm64Expr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
+  | { kind: "vecDupElem"; src: Arm64VecExpr; srcIdx: number; size: 0 | 1 | 2 | 3; q: 0 | 1 }
+  | { kind: "vecInsGpr"; dst: Arm64VecExpr; src: Arm64Expr; dstIdx: number; size: 0 | 1 | 2 | 3 }
+  | { kind: "vecInsElem"; dst: Arm64VecExpr; src: Arm64VecExpr; dstIdx: number; srcIdx: number; size: 0 | 1 | 2 | 3 }
+  | { kind: "vecPerm"; op: Arm64VecPermOp; a: Arm64VecExpr; b: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
+  | { kind: "vecExt"; a: Arm64VecExpr; b: Arm64VecExpr; imm4: number; q: 0 | 1 }
+  | { kind: "vecTbl"; baseReg: number; len: 1 | 2 | 3 | 4; idx: Arm64VecExpr; fallback?: Arm64VecExpr; q: 0 | 1 }
+  | { kind: "vecRev"; op: "rev16" | "rev32" | "rev64"; a: Arm64VecExpr; size: 0 | 1 | 2; q: 0 | 1 }
+  | { kind: "vecShiftImm"; op: Arm64VecShiftImmOp; a: Arm64VecExpr; dst?: Arm64VecExpr; size: 0 | 1 | 2 | 3; shift: number; q: 0 | 1 }
+  | { kind: "vecNarrow"; op: "shrn" | "xtn"; a: Arm64VecExpr; dst?: Arm64VecExpr; dstSize: 0 | 1 | 2; shift: number; q: 0 | 1 };
+
 export type Arm64Expr =
   | { kind: "const"; width: Arm64Width; value: U64Word }
   | { kind: "reg"; place: Arm64RegPlace }
   | { kind: "tmp"; id: number; width: Arm64Width }
   | { kind: "load"; addr: Arm64Addr; width: number; signed: boolean; resultWidth: Arm64Width }
+  | { kind: "vecExtractGpr"; src: Arm64VecExpr; size: 0 | 1 | 2 | 3; idx: number; signed: boolean; width: Arm64Width }
   | { kind: "pcAddr"; pcOffset: number; disp: number; pageAlign: boolean }
   | { kind: "unop"; op: Arm64UnOp; width: Arm64Width; x: Arm64Expr }
   | { kind: "binop"; op: Arm64BinOp; width: Arm64Width; a: Arm64Expr; b: Arm64Expr }
@@ -97,7 +153,11 @@ export type Arm64FlagSpec =
 export type Arm64Stmt =
   | { kind: "let"; id: number; width: Arm64Width; expr: Arm64Expr }
   | { kind: "writeReg"; place: Arm64RegPlace; value: Arm64Expr }
+  | { kind: "writeVec"; reg: number; value: Arm64VecExpr }
   | { kind: "store"; addr: Arm64Addr; width: number; value: Arm64Expr }
+  | { kind: "storeVec"; addr: Arm64Addr; bytes: 1 | 2 | 4 | 8 | 16; value: Arm64VecExpr; requiredAlign?: 1 | 16 }
+  | { kind: "loadVecMulti"; baseReg: number; nregs: 1 | 2 | 3 | 4; bytesPerReg: 8 | 16; addr: Arm64Addr; requiredAlign?: 1 | 16 }
+  | { kind: "storeVecMulti"; baseReg: number; nregs: 1 | 2 | 3 | 4; bytesPerReg: 8 | 16; addr: Arm64Addr; requiredAlign?: 1 | 16 }
   | { kind: "setFlags"; spec: Arm64FlagSpec }
   | { kind: "branch"; target: number }
   | { kind: "branchCond"; cc: string; target: number; fallthrough: number }
