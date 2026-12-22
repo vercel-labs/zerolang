@@ -24,6 +24,7 @@ import {
   ENVELOPE_HEX,
   ENVELOPE_SHA256,
   LEAF_VA,
+  MAX_ELF_RANGES,
   NONE_ENVELOPE_DIGEST,
   PIE_ENVELOPE_BYTES,
   PIE_ENVELOPE_HEX,
@@ -1023,6 +1024,34 @@ test("verify-elf refuses a malformed catalog placement list", () => {
   const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
   assert.equal(report.ok, false);
   assert.equal(report.code, "project-invalid");
+});
+
+test("verify-elf refuses a range table past the bound before it resolves a catalog bundle", () => {
+  const dir = projectDir();
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  /* One range past the verifier's bound, every one of them naming a bundle the catalog does
+   * not hold. The bound is the verdict, so the placement pass never runs; were it reached,
+   * the first range would report the missing bundle instead. */
+  const ranges: unknown[] = [];
+  for (let i = 0; i < MAX_ELF_RANGES + 1; i++) {
+    ranges.push({
+      range_id: "catalog/sys/missing@" + String(i),
+      file_offset: CATALOG_OFFSET + i * 8,
+      capacity: 8,
+      used_length: 3,
+      allowed_edges: [],
+      catalog: { id: "sys/missing", version: "0.0.0", bundle_digest: EXIT_BUNDLE_DIGEST },
+    });
+  }
+  spec.ranges = ranges;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec));
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as { ok: boolean; code: string; message: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-region");
+  assert.match(report.message, /-range bound/);
 });
 
 test("syscall and sysenter opcodes split across adjacent executable ranges are refused", () => {
