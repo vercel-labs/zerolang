@@ -195,7 +195,7 @@ function sha256Bytes(bytes: readonly number[]): string {
 
 type ExecLoc =
   | { kind: "at"; offset: number }
-  | { kind: "returned" };
+  | { kind: "returned"; exitedViaCall?: boolean };
 
 type RecordedMemAccess = {
   addr: string;
@@ -2011,13 +2011,6 @@ function applyCalleeSummary(
   siteOffset: number,
   preCallSink: PreCallObligation[] | null,
 ): { ok: true } | { ok: false; code: string; message: string } {
-  const preCtx: LowerCtx = { ...baseCtx, curState: st, vars: new Map<string, string>() };
-  const preGoals: string[] = [];
-  for (let i = 0; i < summary.requires.length; i++) {
-    const req = lowerExprChecked(summary.requires[i] as SpecExpr, preCtx);
-    if (req === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.requires" };
-    preGoals.push(req.term);
-  }
   const curRsp = st.regs.get("rsp") as string;
   const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
   const callerPrivLo = callerPrivBytes > 0 ? "(bvsub s0_rsp " + bv64Int(callerPrivBytes) + ")" : null;
@@ -2025,6 +2018,20 @@ function applyCalleeSummary(
   const calleePrivBytes = summary.stackBytes ?? 0;
   const calleeRsp = isCall ? (retSlotLo as string) : curRsp;
   const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
+  // For non-tail CALL, the callee enters with `rsp = curRsp - 8` (after CALL pushes the 8-byte return address).
+  let calleePreState: SymState = st;
+  if (isCall) {
+    const calleePreRegs = new Map(st.regs);
+    calleePreRegs.set("rsp", calleeRsp);
+    calleePreState = { ...st, regs: calleePreRegs };
+  }
+  const preCtx: LowerCtx = { ...baseCtx, curState: calleePreState, vars: new Map<string, string>() };
+  const preGoals: string[] = [];
+  for (let i = 0; i < summary.requires.length; i++) {
+    const req = lowerExprChecked(summary.requires[i] as SpecExpr, preCtx);
+    if (req === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.requires" };
+    preGoals.push(req.term);
+  }
   const hasCalleePtrParam =
     summary.implicitParams !== undefined && summary.implicitParams.some((ip) => ip.kind === "ptr");
   if (!isCall) {
@@ -2089,11 +2096,11 @@ function applyCalleeSummary(
       fixedSpan: number | null,
     ): string | null => {
       if (spanReg !== null) {
-        const raw = readReg(st, spanReg);
+        const raw = readReg(calleePreState, spanReg);
         if (raw === null) return null;
         if (spanMinusReg !== undefined && spanMinusReg !== null) {
           if (spanSort !== "u64") return null;
-          const minusRaw = readReg(st, spanMinusReg);
+          const minusRaw = readReg(calleePreState, spanMinusReg);
           if (minusRaw === null) return null;
           return "(bvsub " + raw + " " + minusRaw + ")";
         }
@@ -2108,7 +2115,7 @@ function applyCalleeSummary(
     const calleeRetHi = isCall ? curRsp : "(bvadd " + curRsp + " " + bv64Int(8) + ")";
     for (let i = 0; i < summary.implicitParams.length; i++) {
       const ip = summary.implicitParams[i] as NonNullable<CalleeSummaryHint["implicitParams"]>[number];
-      const rawArgTerm = readReg(st, ip.reg);
+      const rawArgTerm = readReg(calleePreState, ip.reg);
       if (rawArgTerm === null) {
         return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter register '${ip.reg}'` };
       }
@@ -2118,7 +2125,7 @@ function applyCalleeSummary(
           if (ip.sort !== "u64") {
             return { ok: false, code: "prove-binding-error", message: `callee implicit parameter '${ip.reg}' minus_reg requires u64 sort` };
           }
-          const minusTerm = readReg(st, ip.minusReg);
+          const minusTerm = readReg(calleePreState, ip.minusReg);
           if (minusTerm === null) {
             return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter minus_reg '${ip.minusReg}'` };
           }
@@ -2185,7 +2192,7 @@ function applyCalleeSummary(
   }
   const preVars = new Map<string, string>();
   for (const [rName, rVal] of st.regs) {
-    preVars.set("__pre_" + rName, rVal);
+    preVars.set("__pre_" + rName, rName === "rsp" ? calleeRsp : rVal);
   }
   const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
   let pushMem: string | null = null;
@@ -2778,7 +2785,32 @@ function stepIrInsn(
           }
         }
         if (fragmentExitSet !== null && fragmentExitSet.has(stmt.target)) {
-          s.loc = { kind: "returned" };
+          // Model CALL's architectural 8-byte return-address push before exiting the fragment:
+          // decrement rsp by 8, require stack bounds on [rsp-8, rsp), and write a symbolic return address.
+          const curRsp = s.regs.get("rsp") as string;
+          const retSlotLo = "(bvsub " + curRsp + " " + bv64Int(8) + ")";
+          s.safetyObligations.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
+          s.memAccesses.push({
+            addr: retSlotLo,
+            width: 8,
+            requiredAlign: 1,
+            write: true,
+            declCount: s.decls.length,
+            defCount: s.defs.length,
+            pathSnapshot: s.path.slice(),
+          });
+          const raSym = "ra_" + String(s.nextSym.n);
+          s.nextSym.n += 1;
+          const raDecl = "(declare-const " + raSym + " (_ BitVec 64))";
+          s.decls.push(raDecl);
+          chargeChars(s.termBudget, raDecl.length);
+          let m = s.mem;
+          for (let b = 0; b < 8; b++) {
+            m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(raSym, b) + ")";
+          }
+          s.mem = bindMem(s, m);
+          s.regs.set("rsp", retSlotLo);
+          s.loc = { kind: "returned", exitedViaCall: true };
           return { ok: true, next: [s] };
         }
         return {
@@ -2832,6 +2864,7 @@ type LowerCtx = {
   nextQuantId: { n: number };
   termBudget: { remaining: number };
   hasInvariants?: boolean;
+  exactMemUnchanged?: boolean;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -3410,7 +3443,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0) {
+      if (privBytes === 0 || ctx.exactMemUnchanged === true) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
@@ -8004,8 +8037,13 @@ export function emitX64ProofVcs(
         const vSym = entry.st.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
         if (vSym === null) return { ok: false, code: "prove-binding-error", message: `vector location '${regName}' unavailable` };
         const byteTerm = "((_ extract 7 0) " + vSym + ")";
-        const repCount = effVecBits / 8;
-        preAsserts.push("(= " + vSym + " ((_ repeat " + String(repCount) + ") " + byteTerm + "))");
+        const declaredBits = extLoc.minBits;
+        const repCount = declaredBits / 8;
+        const targetSlice =
+          declaredBits === effVecBits
+            ? vSym
+            : "((_ extract " + String(declaredBits - 1) + " 0) " + vSym + ")";
+        preAsserts.push("(= " + targetSlice + " ((_ repeat " + String(repCount) + ") " + byteTerm + "))");
         pTerm = byteTerm;
       } else if (extLoc.kind === "vec_lut16") {
         const vSym = entry.st.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
@@ -8341,7 +8379,24 @@ export function emitX64ProofVcs(
       const ex = exits[e] as SymState;
       for (let a = 0; a < ex.memAccesses.length; a++) {
         const acc = ex.memAccesses[a] as RecordedMemAccess;
-        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + String(acc.requiredAlign) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        const dedupKey =
+          acc.addr +
+          "\0" +
+          String(acc.width) +
+          "\0" +
+          (acc.widthExpr ?? "") +
+          "\0" +
+          (acc.maskExpr ?? "") +
+          "\0" +
+          String(acc.elemBytes ?? 0) +
+          "\0" +
+          String(acc.broadcastMaskBits ?? 0) +
+          "\0" +
+          String(acc.requiredAlign) +
+          "\0" +
+          (acc.write ? "w" : "r") +
+          "\0" +
+          acc.pathSnapshot.join("\0");
         if (seen.has(dedupKey)) continue;
         seen.add(dedupKey);
         const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
@@ -8574,10 +8629,14 @@ export function emitX64ProofVcs(
   function lowerPostClauses(curState: SymState): string[] | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
-    // Stack discipline at every `ret`: `rsp` must equal entry `s0_rsp` and the 8-byte caller
-    // return-address slot `[s0_rsp, s0_rsp + 8)` must still hold its original entry bytes.
+    // Stack discipline at exit: `ret` and non-call fragment exits must restore `rsp == s0_rsp`,
+    // while a `call` fragment exit pushes an 8-byte return address so `rsp == s0_rsp - 8`.
     const curRsp = curState.regs.get("rsp") as string;
-    clauses.push("(= " + curRsp + " s0_rsp)");
+    const expectedRsp =
+      curState.loc.kind === "returned" && curState.loc.exitedViaCall === true
+        ? "(bvsub s0_rsp " + bv64Int(8) + ")"
+        : "s0_rsp";
+    clauses.push("(= " + curRsp + " " + expectedRsp + ")");
     for (let si = 0; si < curState.safetyObligations.length; si++) {
       clauses.push(curState.safetyObligations[si] as string);
     }
@@ -8697,6 +8756,7 @@ export function emitX64ProofVcs(
     vecs: string[];
     constGprs: { reg: string; term: string }[];
     constVecs: { reg: string; term: string }[];
+    frameMem: boolean;
   };
   const autoFrameRegsByCutpoint = new Map<number, AutoFrameSpec>();
   if (hints !== null && hints.autoFrame === true && hints.invariants.length > 0) {
@@ -8735,9 +8795,10 @@ export function emitX64ProofVcs(
         preds.push(off);
       }
     }
-    const collectWritten = (nodes: Set<number>): { gprs: Set<string>; vecs: Set<string> } => {
+    const collectWritten = (nodes: Set<number>): { gprs: Set<string>; vecs: Set<string>; writesMem: boolean } => {
       const gprs = new Set<string>();
       const vecs = new Set<string>();
+      let writesMem = false;
       for (const node of nodes) {
         const ins = insnMap.get(node);
         if (ins === undefined) continue;
@@ -8752,13 +8813,23 @@ export function emitX64ProofVcs(
           } else if (st.kind === "writeVec") {
             const v = canonicalVecReg(st.reg);
             if (v !== null) vecs.add(v);
+          } else if (
+            st.kind === "store" ||
+            st.kind === "storeVec" ||
+            st.kind === "storeMask" ||
+            st.kind === "havocMem" ||
+            st.kind === "sideEffect"
+          ) {
+            writesMem = true;
           } else if (st.kind === "push" || st.kind === "pop" || (st.kind === "call" && !fragmentExitSet.has(st.target))) {
             gprs.add("rsp");
+            if (st.kind === "push") writesMem = true;
             if (st.kind === "pop") {
               const base = canonicalX64RegBase(st.dst.reg) ?? st.dst.reg;
               gprs.add(base);
             }
             if (st.kind === "call") {
+              writesMem = true;
               for (const cs of ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]) gprs.add(cs);
               for (let v = 0; v < VEC_REG_LIST.length; v++) vecs.add(VEC_REG_LIST[v] as string);
             }
@@ -8776,7 +8847,7 @@ export function emitX64ProofVcs(
           }
         }
       }
-      return { gprs, vecs };
+      return { gprs, vecs, writesMem };
     };
     const expandEntryTerm = (term: string, defs: readonly string[]): string | null => {
       const defMap = new Map<string, string>();
@@ -8952,25 +9023,39 @@ export function emitX64ProofVcs(
           }
         }
       }
-      autoFrameRegsByCutpoint.set(cutOff, { gprs: framedGprs, vecs: framedVecs, constGprs, constVecs });
+      autoFrameRegsByCutpoint.set(cutOff, {
+        gprs: framedGprs,
+        vecs: framedVecs,
+        constGprs,
+        constVecs,
+        frameMem: !written.writesMem,
+      });
     }
   }
 
   function lowerInv(inv: HintInvariant, curState: SymState, unrollGoals: boolean = false): LoweredExpr | null {
-    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
+    const framed = autoFrameRegsByCutpoint.get(inv.offset);
+    const ctx: LowerCtx = {
+      ...ctxBase,
+      curState,
+      vars: new Map<string, string>(),
+      exactMemUnchanged: framed !== undefined && framed.frameMem,
+    };
     const invStride = inv.unroll !== undefined ? inv.unroll : hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
     const expr = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
     const base = lowerExprChecked(expr, ctx);
     if (base === null) return null;
-    const framed = autoFrameRegsByCutpoint.get(inv.offset);
     const hasFramed =
       framed !== undefined &&
-      (framed.gprs.length > 0 || framed.vecs.length > 0 || framed.constGprs.length > 0 || framed.constVecs.length > 0);
+      (framed.gprs.length > 0 || framed.vecs.length > 0 || framed.constGprs.length > 0 || framed.constVecs.length > 0 || framed.frameMem);
     if (!hasFramed && curState.safetyObligations.length === 0) {
       return base;
     }
     const extra: string[] = [base.term, ...curState.safetyObligations];
     if (hasFramed && framed !== undefined) {
+      if (framed.frameMem && curState.mem !== entry.st.mem) {
+        extra.push("(= " + curState.mem + " " + entry.st.mem + ")");
+      }
       for (let i = 0; i < framed.gprs.length; i++) {
         const g = framed.gprs[i] as string;
         const curG = curState.regs.get(g);
