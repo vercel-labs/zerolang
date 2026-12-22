@@ -144,6 +144,9 @@ export type DecodeResult =
 type LowerFail = { ok: false; error: string; offset: number };
 
 function checkLimits(limits: WasmLimits, maxAllowed: number): LowerFail | null {
+  if (limits.memory64 === true || (limits.minHi ?? 0) > 0 || (limits.maxHi ?? 0) > 0) {
+    return { ok: false, error: "memory64 is not yet supported in the built-in interpreter", offset: 0 };
+  }
   if (limits.min > maxAllowed) {
     return { ok: false, error: `limits min ${String(limits.min)} exceeds maximum ${String(maxAllowed)}`, offset: 0 };
   }
@@ -385,6 +388,9 @@ function lowerFuncBody(
     } else if (op >= 0x20 && op <= 0x26 && imm.kind === "u32") {
       insn.immA = imm.value;
     } else if (op >= 0x28 && op <= 0x3e && imm.kind === "memarg") {
+      if (imm.offsetHi !== 0) {
+        return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
+      }
       insn.immA = imm.offset;
       insn.immB = imm.align;
     } else if ((op === 0x3f || op === 0x40) && imm.kind === "mem_zero") {
@@ -428,9 +434,15 @@ function lowerFuncBody(
       }
     } else if (op === 0xfd) {
       if (imm.kind === "memarg") {
+        if (imm.offsetHi !== 0) {
+          return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
+        }
         insn.immA = imm.offset;
         insn.immB = imm.align;
       } else if (imm.kind === "memarg_lane") {
+        if (imm.offsetHi !== 0) {
+          return { ok: false, error: "64-bit memarg offset is not yet supported in the built-in interpreter", offset: src.offset };
+        }
         insn.immA = imm.offset;
         insn.immB = imm.align;
         insn.paramArity = imm.lane;

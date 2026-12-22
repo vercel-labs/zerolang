@@ -85,7 +85,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
@@ -1626,6 +1626,15 @@ function lintOffsetsCommand(args: Args): number {
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+  if (target !== null && isWasm64Target(target)) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `wasm64 offset checking is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
   }
   let text: string;
   try {

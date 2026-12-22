@@ -6,25 +6,40 @@
  * a shared architecture descriptor registry without modifying x86_64 internals.
  */
 
-export type WasmTargetId = "wasm32-core" | "wasm32-wasi" | "wasm32-browser";
+export type WasmTargetId =
+  | "wasm32-core"
+  | "wasm32-wasi"
+  | "wasm32-browser"
+  | "wasm64-core"
+  | "wasm64-browser";
 
 export const WASM_TARGETS: readonly WasmTargetId[] = [
   "wasm32-core",
   "wasm32-wasi",
   "wasm32-browser",
+  "wasm64-core",
+  "wasm64-browser",
 ];
+
+export type WasmAddressType = "i32" | "i64";
 
 export type WasmProfileId =
   | "zerolang-wasm32-leaf-v1"
   | "zerolang-wasm32-simd-v1"
   | "zerolang-wasm32-wasi-v1"
-  | "zerolang-wasm32-browser-v1";
+  | "zerolang-wasm32-browser-v1"
+  | "zerolang-wasm64-leaf-v1"
+  | "zerolang-wasm64-simd-v1"
+  | "zerolang-wasm64-browser-v1";
 
 export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-leaf-v1",
   "zerolang-wasm32-simd-v1",
   "zerolang-wasm32-wasi-v1",
   "zerolang-wasm32-browser-v1",
+  "zerolang-wasm64-leaf-v1",
+  "zerolang-wasm64-simd-v1",
+  "zerolang-wasm64-browser-v1",
 ];
 
 /** WebAssembly 1.0 binary magic header (`\0asm`). */
@@ -60,8 +75,15 @@ export const WASM_CORE_SIMD_MAX_BYTES = 8192;
 /** Maximum byte size of a `wasm32-wasi` or `wasm32-browser` function slot (8 KiB). */
 export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
 
-/** Default bounded linear memory ceiling in pages for WASI and browser modules (16 MiB). */
+/** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
+
+/** Portable bounded linear memory ceiling in pages for wasm64 browser modules (4 GiB). */
+export const WASM64_BROWSER_MAX_MEMORY_PAGES = 65536;
+
+/** WebAssembly Memory64 spec ceiling in pages (2^48 = 0x1_0000_0000_0000 as u32 lo/hi). */
+export const WASM64_SPEC_MAX_PAGES_LO = 0;
+export const WASM64_SPEC_MAX_PAGES_HI = 0x10000;
 
 export type WasmNumType = "i32" | "i64" | "f32" | "f64";
 export type WasmVecType = "v128";
@@ -128,6 +150,12 @@ export function sectionName(id: number): WasmSectionName | null {
 export type WasmLimits = {
   min: number;
   max: number | null;
+  /** High 32 bits of `min` for 64-bit memory64 limits (0 for wasm32 and tables). */
+  minHi?: number;
+  /** High 32 bits of `max` when `max !== null` (0 for wasm32 and tables). */
+  maxHi?: number | null;
+  /** True when the binary limits flags carry bit 2 (`0x04` or `0x05`, memory64). */
+  memory64?: boolean;
 };
 
 export type WasmFuncType = {
@@ -193,6 +221,7 @@ export type WasmSlotSpec = {
 };
 
 export type WasmMemoryPolicy = {
+  addressType: WasmAddressType;
   maxPages: number;
   requireExplicitMax: boolean;
   allowMemoryGrow: boolean;
@@ -232,7 +261,7 @@ export type WasmProfile = {
 
 export type WasmTargetDescriptor = {
   id: WasmTargetId;
-  arch: "wasm32";
+  arch: "wasm32" | "wasm64";
   container: "wasm";
   defaultAbi: WasmProfileId;
   profiles: readonly WasmProfileId[];

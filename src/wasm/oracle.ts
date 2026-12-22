@@ -80,6 +80,7 @@ export type WasmOracleModuleResult =
 
 export type WasmOracleOptions = {
   simd?: boolean;
+  memory64?: boolean;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -541,7 +542,55 @@ function stepUtf8Name(bytes: readonly number[], pos: number, end: number): Step<
   return { ok: true, value: text, next: stop };
 }
 
-function stepLimitsText(bytes: readonly number[], pos: number, end: number): Step<string> {
+function stepVarU64Text(bytes: readonly number[], pos: number, end: number): Step<string> {
+  const chunks: number[] = [];
+  let idx = pos;
+  while (chunks.length < 10) {
+    if (idx >= end) return err(bytes, "oracle-leb-truncated", idx, `truncated u64 LEB at ${String(pos)}`, idx - pos);
+    const b = bytes[idx] as number;
+    idx += 1;
+    chunks.push(b);
+    if ((b & 0x80) === 0) break;
+    if (chunks.length === 10) {
+      return err(bytes, "oracle-leb-overflow", pos, `u64 LEB exceeds 10 bytes at ${String(pos)}`, 10);
+    }
+  }
+  const count = chunks.length;
+  const last = chunks[count - 1] as number;
+  if (count === 10 && last > 0x01) {
+    return err(bytes, "oracle-leb-overflow", pos, `u64 LEB 10th byte invalid at ${String(pos)}`, 10);
+  }
+  const out: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  let bitPos = 0;
+  for (let c = 0; c < count; c++) {
+    const chunk = (chunks[c] as number) & 0x7f;
+    const width = c === 9 ? 1 : 7;
+    for (let k = 0; k < width; k++) {
+      if ((chunk & (1 << k)) !== 0) {
+        const byteIdx = bitPos >>> 3;
+        const bitIdx = bitPos & 7;
+        out[byteIdx] = (out[byteIdx] as number) | (1 << bitIdx);
+      }
+      bitPos += 1;
+    }
+  }
+  if ((out[4] as number) === 0 && (out[5] as number) === 0 && (out[6] as number) === 0 && (out[7] as number) === 0) {
+    const lo =
+      ((out[0] as number) |
+        ((out[1] as number) << 8) |
+        ((out[2] as number) << 16) |
+        ((out[3] as number) << 24)) >>>
+      0;
+    return { ok: true, value: String(lo), next: idx };
+  }
+  let hex = "0x";
+  for (let i = 7; i >= 0; i--) {
+    hex += hexByte(out[i] as number);
+  }
+  return { ok: true, value: hex, next: idx };
+}
+
+function stepTableLimitsText(bytes: readonly number[], pos: number, end: number): Step<string> {
   const fl = stepU8(bytes, pos, end);
   if (fl.ok === false) return fl;
   if (fl.value !== 0x00 && fl.value !== 0x01) {
@@ -557,11 +606,55 @@ function stepLimitsText(bytes: readonly number[], pos: number, end: number): Ste
   return { ok: true, value: `${String(min.value)}..${String(max.value)}`, next: max.next };
 }
 
-function stepMemArgText(bytes: readonly number[], pos: number, end: number): Step<string> {
+function stepMemoryLimitsText(
+  bytes: readonly number[],
+  pos: number,
+  end: number,
+  allowMemory64: boolean,
+): Step<{ text: string; memory64: boolean }> {
+  const fl = stepU8(bytes, pos, end);
+  if (fl.ok === false) return fl;
+  if (fl.value === 0x00 || fl.value === 0x01) {
+    const min = stepVarU32(bytes, fl.next, end);
+    if (min.ok === false) return min;
+    if (fl.value === 0x00) {
+      return { ok: true, value: { text: `i32:${String(min.value)}..unbounded`, memory64: false }, next: min.next };
+    }
+    const max = stepVarU32(bytes, min.next, end);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: { text: `i32:${String(min.value)}..${String(max.value)}`, memory64: false },
+      next: max.next,
+    };
+  }
+  if (allowMemory64 && (fl.value === 0x04 || fl.value === 0x05)) {
+    const min = stepVarU64Text(bytes, fl.next, end);
+    if (min.ok === false) return min;
+    if (fl.value === 0x04) {
+      return { ok: true, value: { text: `i64:${min.value}..unbounded`, memory64: true }, next: min.next };
+    }
+    const max = stepVarU64Text(bytes, min.next, end);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: { text: `i64:${min.value}..${max.value}`, memory64: true },
+      next: max.next,
+    };
+  }
+  return err(bytes, "oracle-bad-limits", pos, `bad limits flag 0x${hexByte(fl.value)} at ${String(pos)}`);
+}
+
+function stepMemArgText(bytes: readonly number[], pos: number, end: number, isMemory64: boolean): Step<string> {
   const al = stepVarU32(bytes, pos, end);
   if (al.ok === false) return al;
   if (al.value >= 64) {
     return err(bytes, "oracle-bad-memarg", pos, `memarg align ${String(al.value)} invalid at ${String(pos)}`, al.next - pos);
+  }
+  if (isMemory64) {
+    const off = stepVarU64Text(bytes, al.next, end);
+    if (off.ok === false) return off;
+    return { ok: true, value: `align=${String(al.value)} offset=${off.value}`, next: off.next };
   }
   const off = stepVarU32(bytes, al.next, end);
   if (off.ok === false) return off;
@@ -595,7 +688,7 @@ function stepBlockTypeText(bytes: readonly number[], pos: number, end: number): 
   return err(bytes, "oracle-bad-blocktype", pos, `bad blocktype at ${String(pos)}`, 5);
 }
 
-function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag): Step<string> {
+function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag, isMemory64: boolean): Step<string> {
   if (tag === "none") return { ok: true, value: "", next: pos };
   if (tag === "bt") return stepBlockTypeText(bytes, pos, end);
   if (tag === "u32") {
@@ -645,7 +738,7 @@ function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag
     }
     return { ok: true, value: `types=[${types.join(",")}]`, next: cur };
   }
-  if (tag === "ma") return stepMemArgText(bytes, pos, end);
+  if (tag === "ma") return stepMemArgText(bytes, pos, end, isMemory64);
   if (tag === "mz") {
     const b = stepU8(bytes, pos, end);
     if (b.ok === false) return b;
@@ -743,7 +836,7 @@ function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag
   }
   // mal16 / mal8 / mal4 / mal2
   const max = tag === "mal16" ? 16 : tag === "mal8" ? 8 : tag === "mal4" ? 4 : 2;
-  const ma = stepMemArgText(bytes, pos, end);
+  const ma = stepMemArgText(bytes, pos, end, isMemory64);
   if (ma.ok === false) return ma;
   const lane = stepU8(bytes, ma.next, end);
   if (lane.ok === false) return lane;
@@ -753,7 +846,13 @@ function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag
   return { ok: true, value: ma.value + " lane=" + String(lane.value), next: lane.next };
 }
 
-function stepOneInsn(bytes: readonly number[], pos: number, end: number, allowSimd: boolean): Step<WasmOracleInsn> {
+function stepOneInsn(
+  bytes: readonly number[],
+  pos: number,
+  end: number,
+  allowSimd: boolean,
+  isMemory64: boolean = false,
+): Step<WasmOracleInsn> {
   const opStep = stepU8(bytes, pos, end);
   if (opStep.ok === false) return opStep;
   const op = opStep.value;
@@ -787,7 +886,7 @@ function stepOneInsn(bytes: readonly number[], pos: number, end: number, allowSi
     }
   }
 
-  const imm = stepImm(bytes, immStart, end, spec.imm);
+  const imm = stepImm(bytes, immStart, end, spec.imm, isMemory64);
   if (imm.ok === false) return imm;
 
   return {
@@ -803,12 +902,18 @@ function stepOneInsn(bytes: readonly number[], pos: number, end: number, allowSi
   };
 }
 
-function stepExpr(bytes: readonly number[], pos: number, end: number, allowSimd: boolean): Step<WasmOracleInsn[]> {
+function stepExpr(
+  bytes: readonly number[],
+  pos: number,
+  end: number,
+  allowSimd: boolean,
+  isMemory64: boolean = false,
+): Step<WasmOracleInsn[]> {
   const insns: WasmOracleInsn[] = [];
   const stack: string[] = [];
   let cur = pos;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64);
     if (one.ok === false) return one;
     const insn = one.value;
     insns.push(insn);
@@ -847,6 +952,7 @@ export function decodeWasmInstructionsWithOracle(
   options: WasmOracleOptions = {},
 ): WasmOracleInsnResult {
   const allowSimd = options.simd ?? true;
+  const isMemory64 = options.memory64 ?? false;
   const start = options.startOffset ?? 0;
   const end = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
@@ -860,7 +966,7 @@ export function decodeWasmInstructionsWithOracle(
     return err(bytes, "oracle-bad-range", 0, `bad slice [${String(start)}, ${String(end)})`, 0);
   }
   if (requireEnd) {
-    const expr = stepExpr(bytes, start, end, allowSimd);
+    const expr = stepExpr(bytes, start, end, allowSimd, isMemory64);
     if (expr.ok === false) return expr;
     if (expr.next !== end) {
       return err(bytes, "oracle-trailing", expr.next, `trailing bytes after end at ${String(expr.next)}`);
@@ -870,7 +976,7 @@ export function decodeWasmInstructionsWithOracle(
   const insns: WasmOracleInsn[] = [];
   let cur = start;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64);
     if (one.ok === false) return one;
     insns.push(one.value);
     cur = one.next;
@@ -881,9 +987,10 @@ export function decodeWasmInstructionsWithOracle(
 /** Independently decodes a complete `.wasm` binary module. */
 export function decodeWasmModuleWithOracle(
   bytes: readonly number[],
-  options: { simd?: boolean } = {},
+  options: { simd?: boolean; memory64?: boolean } = {},
 ): WasmOracleModuleResult {
   const allowSimd = options.simd ?? true;
+  const allowMemory64 = options.memory64 ?? false;
   if (bytes.length < 8) {
     return err(bytes, "oracle-truncated", 0, `module shorter than 8 bytes`, bytes.length);
   }
@@ -911,6 +1018,8 @@ export function decodeWasmModuleWithOracle(
 
   let pos = 8;
   let prevRank = 0;
+  let mem0Resolved = false;
+  let mem0Is64 = false;
 
   while (pos < bytes.length) {
     const secStart = pos;
@@ -1002,15 +1111,19 @@ export function decodeWasmModuleWithOracle(
           if (rtB.ok === false) return rtB;
           const rt = refTypeLabel(rtB.value);
           if (rt === null) return err(bytes, "oracle-bad-reftype", s, `bad table reftype at ${String(s)}`);
-          const lim = stepLimitsText(bytes, rtB.next, payloadEnd);
+          const lim = stepTableLimitsText(bytes, rtB.next, payloadEnd);
           if (lim.ok === false) return lim;
           s = lim.next;
           importSummaries.push(`table:${mod.value}.${fld.value}:${rt}:${lim.value}`);
         } else if (kind.value === 0x02) {
-          const lim = stepLimitsText(bytes, s, payloadEnd);
+          const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64);
           if (lim.ok === false) return lim;
           s = lim.next;
-          importSummaries.push(`memory:${mod.value}.${fld.value}:${lim.value}`);
+          if (!mem0Resolved) {
+            mem0Resolved = true;
+            mem0Is64 = lim.value.memory64;
+          }
+          importSummaries.push(`memory:${mod.value}.${fld.value}:${lim.value.text}`);
         } else if (kind.value === 0x03) {
           const vtB = stepU8(bytes, s, payloadEnd);
           if (vtB.ok === false) return vtB;
@@ -1044,7 +1157,7 @@ export function decodeWasmModuleWithOracle(
         if (rtB.ok === false) return rtB;
         const rt = refTypeLabel(rtB.value);
         if (rt === null) return err(bytes, "oracle-bad-reftype", s, `bad table reftype at ${String(s)}`);
-        const lim = stepLimitsText(bytes, rtB.next, payloadEnd);
+        const lim = stepTableLimitsText(bytes, rtB.next, payloadEnd);
         if (lim.ok === false) return lim;
         tableSummaries.push(`${rt}:${lim.value}`);
         s = lim.next;
@@ -1054,9 +1167,13 @@ export function decodeWasmModuleWithOracle(
       if (cnt.ok === false) return cnt;
       s = cnt.next;
       for (let i = 0; i < cnt.value; i++) {
-        const lim = stepLimitsText(bytes, s, payloadEnd);
+        const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64);
         if (lim.ok === false) return lim;
-        memorySummaries.push(lim.value);
+        if (!mem0Resolved) {
+          mem0Resolved = true;
+          mem0Is64 = lim.value.memory64;
+        }
+        memorySummaries.push(lim.value.text);
         s = lim.next;
       }
     } else if (id === 6) {
@@ -1202,7 +1319,7 @@ export function decodeWasmModuleWithOracle(
           bCur = vtB.next;
         }
         const insnsStart = bCur;
-        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd);
+        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64);
         if (expr.ok === false) return expr;
         if (expr.next !== bodyEnd) {
           return err(bytes, "oracle-trailing", expr.next, `trailing bytes in func ${String(i)}`);
