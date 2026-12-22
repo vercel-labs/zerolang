@@ -1,0 +1,900 @@
+/**
+ * Verified static coverage mapping (`zerolang-covmap-v1`).
+ *
+ * The executable denominator comes strictly from verified spans (`verifyElf`,
+ * `verifyLeaf`, or `verifyWasmModuleLeaf` across all module functions). Author
+ * comments (`data:` markers, local labels) never exclude executable bytes or
+ * define routines. A `--source` file supplies line numbers only, must match the
+ * verified bytes byte-for-byte, and fails closed if any `data:` marker overlaps
+ * verified executable code.
+ */
+import { createHash } from "node:crypto";
+
+import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { decodeForArch, defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { resolveBundle } from "../catalog/place.ts";
+import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
+import { digestBytes } from "../receipt/receipt.ts";
+import { buildCfg } from "../verify/cfg.ts";
+import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import { hasElfMagic, type ElfLayout } from "../verify/elf.ts";
+import { verifyLeaf } from "../verify/index.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
+import { discoverJumpTables } from "../verify/jump-tables.ts";
+import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
+import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
+import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
+import { isWasm64Target, isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
+import {
+  COVERAGE_MAP_SCHEMA,
+  type BranchArmSpec,
+  type CatalogPinInfo,
+  type CoverageMap,
+  type CoverageMapResult,
+  type MappedBranch,
+  type MappedInsn,
+  type MappedLine,
+  type MappedRoutine,
+  type RoutineScope,
+  type SelectorMode,
+} from "./types.ts";
+
+/** WebAssembly structural block delimiters excluded consistently from insns, bytes, and lines. */
+export function isWasmStructuralDelimiter(opcode: number): boolean {
+  return opcode === 0x02 || opcode === 0x03 || opcode === 0x05 || opcode === 0x0b;
+}
+
+function formatHexOffset(offset: number): string {
+  return offset.toString(16).padStart(4, "0");
+}
+
+function bytesEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if ((a[i] as number) !== (b[i] as number)) return false;
+  }
+  return true;
+}
+
+function computeMapDigest(
+  target: string,
+  imageSha256: string,
+  selectorMode: SelectorMode,
+  routines: readonly MappedRoutine[],
+): string {
+  const hash = createHash("sha256");
+  hash.update(COVERAGE_MAP_SCHEMA + "\n");
+  hash.update(target + "\n" + imageSha256 + "\n" + selectorMode + "\n");
+  for (let i = 0; i < routines.length; i++) {
+    const r = routines[i] as MappedRoutine;
+    hash.update(
+      "R:" + r.range_id + ":" + r.scope + ":" + String(r.file_offset) + ":" + String(r.used_length) + ":" +
+        String(r.entry_image_offset) + ":" + String(r.wasm_func_index ?? -1) + "\n",
+    );
+    for (let j = 0; j < r.insns.length; j++) {
+      const insn = r.insns[j] as MappedInsn;
+      hash.update("I:" + String(insn.image_offset) + ":" + String(insn.length) + ":" + String(insn.line) + ":" + insn.bytes_hex + "\n");
+    }
+    for (let j = 0; j < r.branches.length; j++) {
+      const br = r.branches[j] as MappedBranch;
+      let armSpec = "";
+      for (let k = 0; k < br.arms.length; k++) {
+        const arm = br.arms[k] as BranchArmSpec;
+        armSpec += (k > 0 ? "," : "") + String(arm.arm) + "=" + arm.kind + ":" + String(arm.target_offset ?? -1);
+      }
+      hash.update("B:" + String(br.image_offset) + ":" + String(br.line) + ":" + String(br.line_block_id) + ":" + armSpec + "\n");
+    }
+  }
+  return "sha256:" + hash.digest("hex");
+}
+
+type SourceLinePlacement =
+  | { ok: true; insnLines: number[]; insnSplits: number[][]; lines: MappedLine[]; startLine: number; endLine: number }
+  | { ok: false; code: string; message: string; offset: number | null };
+
+/**
+ * Maps verified instructions to a verified `--source` `ByteSourceMap`, or builds
+ * canonical 1-instruction-per-line framing when `sourceMap` is null.
+ *
+ * Refuses any byte mismatch (`cov-source-mismatch`) and refuses any `data:` marker
+ * overlapping verified executable bytes (`cov-source-contradiction`).
+ */
+function frameRoutineLines(
+  rangeId: string,
+  fileOffset: number,
+  expectedBytes: readonly number[],
+  insns: readonly { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[],
+  sourceMap: ByteSourceMap | null,
+  sourceBaseOffset: number,
+): SourceLinePlacement {
+  if (sourceMap === null) {
+    const file = "listings/" + rangeId + ".hex";
+    const lines: MappedLine[] = [];
+    const insnLines: number[] = [];
+    const insnSplits: number[][] = [];
+    lines.push({
+      file,
+      line: 1,
+      range_id: rangeId,
+      executable: false,
+      insn_offsets: [],
+      text: "# " + rangeId,
+    });
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i]!;
+      const lineNo = i + 2;
+      insnLines.push(lineNo);
+      insnSplits.push([]);
+      lines.push({
+        file,
+        line: lineNo,
+        range_id: rangeId,
+        executable: true,
+        insn_offsets: [insn.image_offset],
+        text: formatHexOffset(insn.offset) + ": " + insn.bytes_hex + " # " + insn.mnemonic,
+      });
+    }
+    const startLine = insns.length > 0 ? 2 : 1;
+    const endLine = insns.length > 0 ? insns.length + 1 : 1;
+    return { ok: true, insnLines, insnSplits, lines, startLine, endLine };
+  }
+
+  // Verify the source bytes match the verified bytes byte-for-byte over the routine span.
+  if (sourceBaseOffset + expectedBytes.length > sourceMap.bytes.length) {
+    return {
+      ok: false,
+      code: "cov-source-mismatch",
+      message: "source " + sourceMap.file + " is shorter than verified range " + rangeId,
+      offset: fileOffset,
+    };
+  }
+  for (let i = 0; i < expectedBytes.length; i++) {
+    if ((sourceMap.bytes[sourceBaseOffset + i] as number) !== (expectedBytes[i] as number)) {
+      return {
+        ok: false,
+        code: "cov-source-mismatch",
+        message: "source " + sourceMap.file + " differs from verified bytes in range " + rangeId + " at byte " + String(i),
+        offset: fileOffset + i,
+      };
+    }
+  }
+
+  // Index source lines carrying bytes inside `[sourceBaseOffset, sourceBaseOffset + expectedBytes.length)`.
+  const spanEnd = sourceBaseOffset + expectedBytes.length;
+  const relevantLines: SourceLine[] = [];
+  for (let i = 0; i < sourceMap.lines.length; i++) {
+    const sl = sourceMap.lines[i] as SourceLine;
+    if (sl.endByte > sourceBaseOffset && sl.startByte < spanEnd) {
+      relevantLines.push(sl);
+    }
+  }
+
+  const insnLines: number[] = [];
+  const insnSplits: number[][] = [];
+  const lineToInsns = new Map<number, number[]>();
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    const start = sourceBaseOffset + insn.offset;
+    const end = start + insn.length;
+    let firstLine = -1;
+    const splits: number[] = [];
+
+    for (let j = 0; j < relevantLines.length; j++) {
+      const sl = relevantLines[j] as SourceLine;
+      if (sl.endByte <= start || sl.startByte >= end) continue;
+      if (sl.spanKind === "data") {
+        return {
+          ok: false,
+          code: "cov-source-contradiction",
+          message:
+            "source " + sourceMap.file + " line " + String(sl.line) +
+            " marks verified executable bytes at offset " + String(insn.image_offset) + " as data",
+          offset: insn.image_offset,
+        };
+      }
+      if (firstLine < 0) {
+        firstLine = sl.line;
+      } else if (splits.indexOf(sl.line) < 0) {
+        splits.push(sl.line);
+      }
+    }
+
+    if (firstLine < 0) {
+      return {
+        ok: false,
+        code: "cov-source-mismatch",
+        message: "source " + sourceMap.file + " has no line covering verified instruction at offset " + String(insn.image_offset),
+        offset: insn.image_offset,
+      };
+    }
+
+    insnLines.push(firstLine);
+    insnSplits.push(splits);
+    const list = lineToInsns.get(firstLine);
+    if (list === undefined) {
+      lineToInsns.set(firstLine, [insn.image_offset]);
+    } else {
+      list.push(insn.image_offset);
+    }
+  }
+
+  const lines: MappedLine[] = [];
+  let startLine = 0;
+  let endLine = 0;
+  for (let i = 0; i < sourceMap.sourceLines.length; i++) {
+    const lineNo = i + 1;
+    const insnOffsets = lineToInsns.get(lineNo);
+    const isExec = insnOffsets !== undefined && insnOffsets.length > 0;
+    if (isExec) {
+      if (startLine === 0) startLine = lineNo;
+      endLine = lineNo;
+    }
+    lines.push({
+      file: sourceMap.file,
+      line: lineNo,
+      range_id: rangeId,
+      executable: isExec,
+      insn_offsets: isExec ? insnOffsets : [],
+      text: sourceMap.sourceLines[i] as string,
+    });
+  }
+
+  return {
+    ok: true,
+    insnLines,
+    insnSplits,
+    lines,
+    startLine: startLine === 0 ? 1 : startLine,
+    endLine: endLine === 0 ? 1 : endLine,
+  };
+}
+
+/** Assigns gapless 0-based `line_block_id` per source line across sorted branches. */
+function assignPerLineBlockIds(branches: MappedBranch[]): void {
+  const nextByLine = new Map<number, number>();
+  for (let i = 0; i < branches.length; i++) {
+    const br = branches[i] as MappedBranch;
+    const cur = nextByLine.get(br.line) ?? 0;
+    br.line_block_id = cur;
+    nextByLine.set(br.line, cur + 1);
+  }
+}
+
+function mapNativeRoutine(input: {
+  arch: ArchDescriptor;
+  rangeId: string;
+  scope: RoutineScope;
+  fileOffset: number;
+  capacity: number;
+  bytes: readonly number[];
+  catalogPin: CatalogPinInfo | null;
+  sourceMap: ByteSourceMap | null;
+  sourceBaseOffset: number;
+}): { ok: true; routine: MappedRoutine } | { ok: false; code: string; message: string; offset: number | null } {
+  if (input.bytes.length === 0) {
+    return {
+      ok: true,
+      routine: {
+        range_id: input.rangeId,
+        scope: input.scope,
+        file_offset: input.fileOffset,
+        used_length: 0,
+        capacity: input.capacity,
+        entry_image_offset: input.fileOffset,
+        wasm_func_index: null,
+        start_line: 1,
+        end_line: 1,
+        catalog_pin: input.catalogPin,
+        insns: [],
+        branches: [],
+        lines: [],
+      },
+    };
+  }
+
+  const decoded = decodeForArch(input.arch, input.bytes);
+  if (decoded.ok === false) {
+    return {
+      ok: false,
+      code: decoded.code,
+      message: "failed to decode verified range " + input.rangeId + ": " + decoded.message,
+      offset: input.fileOffset + decoded.offset,
+    };
+  }
+
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < decoded.insns.length; i++) {
+    indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);
+  }
+
+  const jt = discoverJumpTables(decoded.insns, indexOf, input.bytes.length, null, input.arch);
+  const jumpTargets = jt.ok ? jt.targetsByJmpIndex : null;
+  const cfgRes = buildCfg(decoded.insns, indexOf, input.bytes.length, null, jumpTargets);
+
+  const flatInsns: { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i] as DecodedInsn;
+    flatInsns.push({
+      image_offset: input.fileOffset + insn.offset,
+      offset: insn.offset,
+      length: insn.length,
+      bytes_hex: insn.bytesHex,
+      mnemonic: insn.opName,
+    });
+  }
+
+  const framed = frameRoutineLines(
+    input.rangeId,
+    input.fileOffset,
+    input.bytes,
+    flatInsns,
+    input.sourceMap,
+    input.sourceBaseOffset,
+  );
+  if (framed.ok === false) {
+    return framed;
+  }
+
+  const mappedInsns: MappedInsn[] = [];
+  const mappedBranches: MappedBranch[] = [];
+
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i] as DecodedInsn;
+    const blockId = cfgRes.ok ? (cfgRes.cfg.blocks.of[i] as number) : 0;
+    const lineNo = framed.insnLines[i] as number;
+    const splitLines = framed.insnSplits[i] as number[];
+    const imageOffset = input.fileOffset + insn.offset;
+
+    mappedInsns.push({
+      image_offset: imageOffset,
+      range_id: input.rangeId,
+      offset: insn.offset,
+      length: insn.length,
+      bytes_hex: insn.bytesHex,
+      mnemonic: insn.opName,
+      block_id: blockId,
+      line: lineNo,
+      split_lines: splitLines,
+    });
+
+    if (insn.branchKind === "jcc") {
+      const fallthrough = insn.offset + insn.length;
+      const target = insn.branchTarget;
+      const arms: BranchArmSpec[] = [];
+      if (target !== null && target === fallthrough) {
+        // Degenerate displacement-0 conditional jump: one distinct CFG arc.
+        arms.push({ arm: 0, kind: "fallthrough", target_offset: input.fileOffset + fallthrough });
+      } else {
+        arms.push({ arm: 0, kind: "fallthrough", target_offset: input.fileOffset + fallthrough });
+        arms.push({
+          arm: 1,
+          kind: "taken",
+          target_offset: target === null ? null : input.fileOffset + target,
+        });
+      }
+      mappedBranches.push({
+        image_offset: imageOffset,
+        range_id: input.rangeId,
+        offset: insn.offset,
+        line: lineNo,
+        block_id: blockId,
+        line_block_id: 0,
+        mnemonic: insn.opName,
+        arms,
+      });
+    } else if (jumpTargets !== null && jumpTargets.has(i)) {
+      const uniqueTargetIndices = jumpTargets.get(i) as readonly number[];
+      const arms: BranchArmSpec[] = [];
+      for (let t = 0; t < uniqueTargetIndices.length; t++) {
+        const targetInsn = decoded.insns[uniqueTargetIndices[t] as number] as DecodedInsn;
+        arms.push({
+          arm: t,
+          kind: "table",
+          target_offset: input.fileOffset + targetInsn.offset,
+        });
+      }
+      if (arms.length > 0) {
+        mappedBranches.push({
+          image_offset: imageOffset,
+          range_id: input.rangeId,
+          offset: insn.offset,
+          line: lineNo,
+          block_id: blockId,
+          line_block_id: 0,
+          mnemonic: insn.opName,
+          arms,
+        });
+      }
+    }
+  }
+
+  assignPerLineBlockIds(mappedBranches);
+
+  return {
+    ok: true,
+    routine: {
+      range_id: input.rangeId,
+      scope: input.scope,
+      file_offset: input.fileOffset,
+      used_length: input.bytes.length,
+      capacity: input.capacity,
+      entry_image_offset: input.fileOffset,
+      wasm_func_index: null,
+      start_line: framed.startLine,
+      end_line: framed.endLine,
+      catalog_pin: input.catalogPin,
+      insns: mappedInsns,
+      branches: mappedBranches,
+      lines: framed.lines,
+    },
+  };
+}
+
+function finalizeMap(
+  target: string,
+  project: string,
+  imageSha256: string,
+  selectorMode: SelectorMode,
+  routines: MappedRoutine[],
+): CoverageMapResult {
+  const insnByOffset = new Map<number, MappedInsn>();
+  const branchByOffset = new Map<number, MappedBranch>();
+  const occupiedBytes = new Set<number>();
+  let totalInsns = 0;
+
+  for (let i = 0; i < routines.length; i++) {
+    const r = routines[i] as MappedRoutine;
+    for (let j = 0; j < r.insns.length; j++) {
+      const insn = r.insns[j] as MappedInsn;
+      totalInsns += 1;
+      if (insnByOffset.has(insn.image_offset)) {
+        return {
+          ok: false,
+          code: "cov-overlapping-spans",
+          message: "duplicate executable instruction at image offset " + String(insn.image_offset),
+          offset: insn.image_offset,
+        };
+      }
+      for (let b = 0; b < insn.length; b++) {
+        const byteOff = insn.image_offset + b;
+        if (occupiedBytes.has(byteOff)) {
+          return {
+            ok: false,
+            code: "cov-overlapping-spans",
+            message: "executable byte at image offset " + String(byteOff) + " belongs to multiple instructions",
+            offset: byteOff,
+          };
+        }
+        occupiedBytes.add(byteOff);
+      }
+      insnByOffset.set(insn.image_offset, insn);
+    }
+    for (let j = 0; j < r.branches.length; j++) {
+      const br = r.branches[j] as MappedBranch;
+      branchByOffset.set(br.image_offset, br);
+    }
+  }
+
+  if (totalInsns === 0) {
+    return {
+      ok: false,
+      code: "cov-empty-target",
+      message: "target contains zero verified executable instructions",
+      offset: null,
+    };
+  }
+
+  const mapDigest = computeMapDigest(target, imageSha256, selectorMode, routines);
+  return {
+    ok: true,
+    map: {
+      schema: COVERAGE_MAP_SCHEMA,
+      target,
+      project,
+      image_sha256: imageSha256,
+      map_digest: mapDigest,
+      selector_mode: selectorMode,
+      routines,
+      insn_by_offset: insnByOffset,
+      branch_by_offset: branchByOffset,
+    },
+  };
+}
+
+/**
+ * Builds a verified static `CoverageMap` for a standalone native leaf (`linux-x86_64` or
+ * `linux-aarch64`). Verifies via `verifyLeaf` before mapping.
+ */
+export function buildLeafCoverageMap(
+  bytes: readonly number[],
+  target: string,
+  name: string,
+  sourceMap: ByteSourceMap | null = null,
+  profile: LeafProfile | null = null,
+): CoverageMapResult {
+  const arch = archById(target);
+  if (arch === null) {
+    return { ok: false, code: "cov-target-unsupported", message: "unsupported native target " + target, offset: null };
+  }
+  const effectiveProfile = profile ?? defaultProfileForArch(arch);
+  const verified = verifyLeaf(bytes, effectiveProfile);
+  if (verified.ok === false) {
+    return {
+      ok: false,
+      code: verified.code,
+      message: "leaf failed verification: " + verified.message,
+      offset: verified.offset,
+    };
+  }
+  const mapped = mapNativeRoutine({
+    arch,
+    rangeId: name,
+    scope: "authored",
+    fileOffset: 0,
+    capacity: bytes.length,
+    bytes,
+    catalogPin: null,
+    sourceMap,
+    sourceBaseOffset: 0,
+  });
+  if (mapped.ok === false) {
+    return mapped;
+  }
+  return finalizeMap(target, name, digestBytes(bytes), "distinct-arcs", [mapped.routine]);
+}
+
+export type ProjectMapOptions = {
+  sourceMap?: ByteSourceMap | null;
+  layout?: ElfLayout;
+  rangeFilter?: string | null;
+};
+
+/**
+ * Builds a verified static `CoverageMap` for a native `zerolang` project directory.
+ *
+ * Verifies the ELF image (via `verifyElfAgainstProject`) or every authored leaf range
+ * (via `verifyLeaf`) and checks every placed catalog bundle digest before mapping.
+ */
+export function buildProjectCoverageMap(project: Project, options: ProjectMapOptions = {}): CoverageMapResult {
+  const arch = archById(project.file.target);
+  if (arch === null) {
+    return {
+      ok: false,
+      code: "cov-target-unsupported",
+      message: "project target " + project.file.target + " is not a native ELF project target",
+      offset: null,
+    };
+  }
+  const profile = profileForAbiForArch(arch, project.file.abi);
+  if (profile === null) {
+    return {
+      ok: false,
+      code: "project-invalid",
+      message: "no verifier profile for abi " + project.file.abi,
+      offset: null,
+    };
+  }
+
+  if (hasElfMagic(project.app)) {
+    const verdict = verifyElfAgainstProject(project.app, project.dir, {
+      layout: options.layout ?? "envelope",
+    });
+    if (verdict.status === "refused") {
+      return {
+        ok: false,
+        code: verdict.report.code,
+        message: "ELF image failed verification: " + verdict.report.message,
+        offset: verdict.report.offset,
+      };
+    }
+    if (verdict.status === "project") {
+      return { ok: false, code: verdict.code, message: verdict.message, offset: null };
+    }
+    if (verdict.status === "usage") {
+      return { ok: false, code: "project-invalid", message: verdict.message, offset: null };
+    }
+  } else {
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const range = project.file.ranges[i] as RangeSpec;
+      if (range.catalog !== undefined) continue;
+      const bytes = usedBytes(project.app, range);
+      if (bytes.length === 0) continue;
+      const res = verifyLeaf(bytes, profile);
+      if (res.ok === false) {
+        return {
+          ok: false,
+          code: res.code,
+          message: "range " + range.range_id + " failed verification: " + res.message,
+          offset: res.offset === null ? range.file_offset : range.file_offset + res.offset,
+        };
+      }
+    }
+  }
+
+  const routines: MappedRoutine[] = [];
+  const sourceMap = options.sourceMap ?? null;
+  const rangeFilter = options.rangeFilter ?? null;
+
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    const range = project.file.ranges[i] as RangeSpec;
+    if (rangeFilter !== null && range.range_id !== rangeFilter) {
+      continue;
+    }
+    const bytes = usedBytes(project.app, range);
+    let scope: RoutineScope = "authored";
+    let catalogPin: CatalogPinInfo | null = null;
+
+    if (range.catalog !== undefined) {
+      const resolved = resolveBundle(range.catalog);
+      if (resolved.ok === false) {
+        return { ok: false, code: resolved.code, message: resolved.message, offset: range.file_offset };
+      }
+      if (!bytesEqual(bytes, resolved.bytes)) {
+        return {
+          ok: false,
+          code: "catalog-bytes-mismatch",
+          message: "placed catalog range " + range.range_id + " bytes do not match pinned bundle",
+          offset: range.file_offset,
+        };
+      }
+      scope = "catalog";
+      catalogPin = {
+        id: range.catalog.id,
+        version: range.catalog.version,
+        bundle_digest: range.catalog.bundle_digest,
+      };
+    }
+
+    const useSource = sourceMap !== null && sourceMap.bytes.length === project.app.length ? sourceMap : null;
+    const rangeSource = sourceMap !== null && useSource === null && project.file.ranges.length === 1 ? sourceMap : useSource;
+    const sourceBase = useSource !== null ? range.file_offset : 0;
+
+    if (sourceMap !== null && rangeSource === null) {
+      return {
+        ok: false,
+        code: "cov-source-mismatch",
+        message: "source " + sourceMap.file + " length does not match project image",
+        offset: range.file_offset,
+      };
+    }
+
+    const mapped = mapNativeRoutine({
+      arch,
+      rangeId: range.range_id,
+      scope,
+      fileOffset: range.file_offset,
+      capacity: range.capacity,
+      bytes,
+      catalogPin,
+      sourceMap: rangeSource,
+      sourceBaseOffset: sourceBase,
+    });
+    if (mapped.ok === false) {
+      return mapped;
+    }
+    routines.push(mapped.routine);
+  }
+
+  return finalizeMap(project.file.target, project.dir, digestBytes(project.app), "distinct-arcs", routines);
+}
+
+/**
+ * Builds a verified static `CoverageMap` for a WebAssembly (`wasm32-*` or `wasm64-*`)
+ * module. Verifies ALL defined function roots via `verifyWasmModuleLeaf`, cross-checks
+ * instruction offsets between both shipped wasm decoders, and excludes structural
+ * delimiters (`block`, `loop`, `else`, `end`) consistently across insns, bytes, and lines.
+ */
+export function buildWasmCoverageMap(
+  wasmBytes: Uint8Array,
+  target: string,
+  name: string,
+  sourceMap: ByteSourceMap | null = null,
+): CoverageMapResult {
+  if (!isWasmTarget(target)) {
+    return { ok: false, code: "cov-target-unsupported", message: "unsupported WebAssembly target " + target, offset: null };
+  }
+  const targetInfo = wasmTargetById(target);
+  if (targetInfo === null) {
+    return { ok: false, code: "cov-target-unsupported", message: "unknown WebAssembly target " + target, offset: null };
+  }
+  const wasmAbi = validateWasmTargetAndAbi(target, targetInfo.defaultAbi);
+  if (wasmAbi.ok === false) {
+    return { ok: false, code: wasmAbi.code, message: wasmAbi.message, offset: null };
+  }
+
+  const byteList: number[] = [];
+  for (let i = 0; i < wasmBytes.length; i++) {
+    byteList.push(wasmBytes[i] as number);
+  }
+
+  // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
+  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile });
+  if (verified.ok === false) {
+    return {
+      ok: false,
+      code: verified.code,
+      message: "WebAssembly module failed verification: " + verified.message,
+      offset: verified.offset,
+    };
+  }
+
+  const isMem64 = isWasm64Target(target);
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64 });
+  if (primary.ok === false) {
+    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
+  }
+  const interp = decodeInterpWasmModule(wasmBytes);
+  if (interp.ok === false) {
+    return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
+  }
+
+  if (primary.module.codes.length !== interp.module.codes.length) {
+    return {
+      ok: false,
+      code: "cov-decoder-mismatch",
+      message: "primary and interpreter wasm decoders disagree on function count",
+      offset: null,
+    };
+  }
+
+  // Build export name map: funcIndex -> first exported name.
+  const exportNameByFunc = new Map<number, string>();
+  for (let i = 0; i < primary.module.exports.length; i++) {
+    const exp = primary.module.exports[i]!;
+    if (exp.kind === "func" && !exportNameByFunc.has(exp.index)) {
+      exportNameByFunc.set(exp.index, exp.name);
+    }
+  }
+
+  const routines: MappedRoutine[] = [];
+  for (let ci = 0; ci < primary.module.codes.length; ci++) {
+    const pBody = primary.module.codes[ci]!;
+    const iBody = interp.module.codes[ci]!;
+    if (pBody.insns.length !== iBody.insns.length) {
+      return {
+        ok: false,
+        code: "cov-decoder-mismatch",
+        message: "wasm decoders disagree on instruction count in function " + String(pBody.funcIndex),
+        offset: pBody.bodyOffset,
+      };
+    }
+
+    const routineName = exportNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
+    const flatInsns: { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[] = [];
+    const execPrimary: PrimaryWasmInsn[] = [];
+
+    for (let k = 0; k < pBody.insns.length; k++) {
+      const pi = pBody.insns[k]!;
+      const ii = iBody.insns[k]!;
+      if (pi.offset !== ii.byteOffset || pi.length !== ii.length || pi.opcode !== ii.opcode) {
+        return {
+          ok: false,
+          code: "cov-decoder-mismatch",
+          message:
+            "wasm decoders disagree at function " + String(pBody.funcIndex) +
+            " instruction " + String(k) + " (offset " + String(pi.offset) + " vs " + String(ii.byteOffset) + ")",
+          offset: pi.offset,
+        };
+      }
+      if (isWasmStructuralDelimiter(pi.opcode)) {
+        continue;
+      }
+      execPrimary.push(pi);
+      flatInsns.push({
+        image_offset: pi.offset,
+        offset: pi.offset - pBody.instructionsOffset,
+        length: pi.length,
+        bytes_hex: pi.bytesHex,
+        mnemonic: pi.mnemonic,
+      });
+    }
+
+    const bodySlice: number[] = [];
+    const bodyEnd = pBody.bodyOffset + pBody.bodySize;
+    for (let b = pBody.instructionsOffset; b < bodyEnd && b < byteList.length; b++) {
+      bodySlice.push(byteList[b] as number);
+    }
+
+    const framed = frameRoutineLines(
+      routineName,
+      pBody.instructionsOffset,
+      bodySlice,
+      flatInsns,
+      sourceMap,
+      pBody.instructionsOffset,
+    );
+    if (framed.ok === false) {
+      return framed;
+    }
+
+    const mappedInsns: MappedInsn[] = [];
+    const mappedBranches: MappedBranch[] = [];
+    let execBytes = 0;
+
+    for (let k = 0; k < execPrimary.length; k++) {
+      const pi = execPrimary[k]!;
+      const lineNo = framed.insnLines[k] as number;
+      const splitLines = framed.insnSplits[k] as number[];
+      execBytes += pi.length;
+      mappedInsns.push({
+        image_offset: pi.offset,
+        range_id: routineName,
+        offset: pi.offset - pBody.instructionsOffset,
+        length: pi.length,
+        bytes_hex: pi.bytesHex,
+        mnemonic: pi.mnemonic,
+        block_id: 0,
+        line: lineNo,
+        split_lines: splitLines,
+      });
+
+      if (pi.opcode === 0x04) {
+        mappedBranches.push({
+          image_offset: pi.offset,
+          range_id: routineName,
+          offset: pi.offset - pBody.instructionsOffset,
+          line: lineNo,
+          block_id: 0,
+          line_block_id: 0,
+          mnemonic: pi.mnemonic,
+          arms: [
+            { arm: 0, kind: "else", target_offset: null },
+            { arm: 1, kind: "then", target_offset: null },
+          ],
+        });
+      } else if (pi.opcode === 0x0d) {
+        mappedBranches.push({
+          image_offset: pi.offset,
+          range_id: routineName,
+          offset: pi.offset - pBody.instructionsOffset,
+          line: lineNo,
+          block_id: 0,
+          line_block_id: 0,
+          mnemonic: pi.mnemonic,
+          arms: [
+            { arm: 0, kind: "fallthrough", target_offset: null },
+            { arm: 1, kind: "taken", target_offset: null },
+          ],
+        });
+      } else if (pi.opcode === 0x0e && pi.imm.kind === "br_table") {
+        const arms: BranchArmSpec[] = [];
+        for (let t = 0; t < pi.imm.targets.length; t++) {
+          arms.push({ arm: t, kind: "table", target_offset: null });
+        }
+        arms.push({ arm: pi.imm.targets.length, kind: "default", target_offset: null });
+        mappedBranches.push({
+          image_offset: pi.offset,
+          range_id: routineName,
+          offset: pi.offset - pBody.instructionsOffset,
+          line: lineNo,
+          block_id: 0,
+          line_block_id: 0,
+          mnemonic: pi.mnemonic,
+          arms,
+        });
+      }
+    }
+
+    assignPerLineBlockIds(mappedBranches);
+    routines.push({
+      range_id: routineName,
+      scope: "authored",
+      file_offset: pBody.instructionsOffset,
+      used_length: execBytes,
+      capacity: pBody.bodySize,
+      entry_image_offset: pBody.instructionsOffset,
+      wasm_func_index: pBody.funcIndex,
+      start_line: framed.startLine,
+      end_line: framed.endLine,
+      catalog_pin: null,
+      insns: mappedInsns,
+      branches: mappedBranches,
+      lines: framed.lines,
+    });
+  }
+
+  return finalizeMap(target, name, digestBytes(byteList), "selector-arms", routines);
+}

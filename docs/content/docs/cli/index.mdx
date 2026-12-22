@@ -57,6 +57,7 @@ on the built-in interpreter.
 | `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, or Memory64 module against a target and profile |
 | `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32` or `wasm64` `.wasm` module on the built-in interpreter |
 | `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32` or `wasm64` leaf or module under a profile |
+| `zero coverage merge` | | [Artifact contract](/docs/artifact-contract) | Merges `zerolang-covraw-v1` machine-code counter files with lineage checking |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -110,7 +111,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.15.0 (linux-x86_64)`, where the value

@@ -1143,3 +1143,38 @@ notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
+
+## 15. Machine-code coverage maps and raw counters (`zerolang-covmap-v1`, `zerolang-covraw-v1`)
+
+Coverage denominators come strictly from verified executable spans (`verifyElf`, `verifyLeaf`,
+or `verifyWasmModuleLeaf` across all defined functions in a WebAssembly module). Author
+comments (`data:` markers and local labels) never shrink executable denominators or invent
+routines. When `--source` is supplied, its bytes must match the verified span byte-for-byte
+(`cov-source-mismatch`), and any `data:` marker overlapping verified executable bytes is
+refused as `cov-source-contradiction`. Targets with zero verified executable instructions are
+refused as `cov-empty-target`.
+
+- `zerolang-covmap-v1` records `target`, `project`, `image_sha256`, `map_digest`,
+  `selector_mode` (`"distinct-arcs"` on native targets, `"selector-arms"` on WebAssembly), and
+  verified routines (`insns`, `branches` with gapless per-line `line_block_id`, and `lines`).
+  WebAssembly structural delimiters (`block`, `loop`, `else`, `end`) are excluded consistently
+  from instruction, byte, and line counts, and primary and interpreter decoders must agree on
+  every offset (`cov-decoder-mismatch`).
+- `zerolang-covraw-v1` records `provenance` (`"direct"` or `"script"`), `subject` (`target`,
+  `image_sha256`, `slice_offset`, `slice_length`, `wasm_func_index`, `map_digest`,
+  `selector_mode`, `exclusions_digest`), deterministic content-derived `run_id`, sorted
+  `constituent_run_ids`, `manifest` (`tests_digest`, case and shard counts, completion,
+  truncation, saturation, `tool_version`, `backend`), separate `test_hits` and `fuzz_hits`
+  tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
+  `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
+  `2^53 - 1` (`9007199254740991`).
+- `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
+  validates subject compatibility, checks `tests_digest` against the project when `--project`
+  is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
+  overlapping merges (`cov-merge-conflict`), preserves separate `test_hits` and `fuzz_hits`
+  across nested merges, and seals trusted `direct` merges when the evaluator key is available.
+  Failure codes: `cov-empty-target`, `cov-overlapping-spans`, `cov-source-mismatch`,
+  `cov-source-contradiction`, `cov-decoder-mismatch`, `cov-target-unsupported`,
+  `cov-raw-invalid`, `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`,
+  `cov-merge-conflict`, `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
+
