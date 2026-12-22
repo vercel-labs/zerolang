@@ -90,7 +90,7 @@ with the reason.
 | --- | --- | --- |
 | `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` or `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
 | `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or a `wasm32-*` or `wasm64-*` target |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or a `wasm32-*` target |
 | `--profile <id>` | no | Verifier profile id for the selected target |
 | `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |
 | `--calls <path>` | no | A call-target table. Without it, a direct call is refused because its target cannot be resolved. |
@@ -542,7 +542,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` or `wasm64-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -636,7 +636,7 @@ leave the output alone.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to format |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` or `wasm64-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -732,7 +732,7 @@ a comment.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` or `wasm64-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex, as `lint-offsets` takes it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -833,7 +833,7 @@ reads the range and reports.
 | --- | --- | --- |
 | `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
 | `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
-| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` or `wasm64-*` |
+| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
 | `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
 | `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |
