@@ -57,6 +57,26 @@ test("zero pack writes exact bytes from a .hex source with rulers, gaps, and com
   assert.equal(report.sha256, expectedSha);
 });
 
+test("zero pack counts only gap bytes and reports invalid hex before ruler errors", () => {
+  const dir = fresh();
+  const file = join(dir, "data.hex");
+  const out = join(dir, "data.bin");
+  const args = ["pack", "--file", file, "--out", out];
+  writeFileSync(file, "; data:\n0002: 00\n0006: 01\n");
+  const packed = runCli(args);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+  assert.equal(json(packed).gaps, 5);
+  const expected = Buffer.from([0, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(readFileSync(out), expected);
+
+  writeFileSync(file, "0002: 00\n0000: 01\nzz\n");
+  const refused = runCli(args);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "bad-hex");
+  assert.equal(json(refused).line, 3);
+  assert.deepEqual(readFileSync(out), expected);
+});
+
 test("zero pack --executable sets executable permission bits on the output binary", () => {
   const dir = fresh();
   const hexPath = join(dir, "leaf.hex");

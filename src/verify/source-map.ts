@@ -71,6 +71,8 @@ export type ByteSourceMap = {
 
 export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; error: ParseError };
 
+type GappedMapResult = { ok: true; map: ByteSourceMap; gapBytes: number } | { ok: false; error: ParseError };
+
 export type GapMeasureResult = { ok: true; totalBytes: number } | { ok: false; error: ParseError };
 
 /** The largest cumulative gap or image size a gapped source may describe, in bytes. */
@@ -206,7 +208,11 @@ export function measureHexWithGaps(
     return { ok: false, error: parsed.error };
   }
 
-  const sourceLines = text.split("\n");
+  return measureValidatedLines(text.split("\n"), maxTotalBytes);
+}
+
+/** Check the rulers only after parseHexInput has validated the entire source. */
+function measureValidatedLines(sourceLines: readonly string[], maxTotalBytes: number): GapMeasureResult {
   let cursor = 0;
   let totalGap = 0;
   for (let i = 0; i < sourceLines.length; i++) {
@@ -279,17 +285,18 @@ export function parseHexWithGaps(
   text: string,
   file: string,
   maxTotalBytes: number = MAX_GAP_FILL,
-): ParseMapResult {
-  const measured = measureHexWithGaps(text, maxTotalBytes);
-  if (measured.ok === false) {
-    return { ok: false, error: measured.error };
-  }
+): GappedMapResult {
   const parsed = parseHexInput(text);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
   }
 
   const sourceLines = text.split("\n");
+  const measured = measureValidatedLines(sourceLines, maxTotalBytes);
+  if (measured.ok === false) {
+    return { ok: false, error: measured.error };
+  }
+
   const lines: SourceLine[] = [];
   const written: string[] = [];
   const bytes: number[] = [];
@@ -337,6 +344,7 @@ export function parseHexWithGaps(
 
   return {
     ok: true,
+    gapBytes: bytes.length - parsed.bytes.length,
     map: {
       file,
       bytes,

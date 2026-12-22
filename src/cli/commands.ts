@@ -3221,19 +3221,7 @@ function packCommand(args: Args): number {
       file + " is " + String(input.size) + " bytes, past the " + String(PACK_FILE_MAX_BYTES) + "-byte pack input bound",
     );
   }
-  const text = input.text;
-  const rawParsed = parseHexInput(text);
-  if (rawParsed.ok === false) {
-    emit(JSON.stringify({
-      ok: false,
-      code: rawParsed.error.code,
-      message: rawParsed.error.message,
-      line: rawParsed.error.line,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
-  const parsed = parseHexWithGaps(text, file);
+  const parsed = parseHexWithGaps(input.text, file);
   if (parsed.ok === false) {
     emit(JSON.stringify({
       ok: false,
@@ -3259,7 +3247,7 @@ function packCommand(args: Args): number {
     file,
     out: outPath,
     bytes: bytes.length,
-    gaps: bytes.length - rawParsed.bytes.length,
+    gaps: parsed.gapBytes,
     sha256: digestBytes(bytes),
     executable,
   }, null, 2));

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- `zero pack` parses the input once and reuses the validated bytes to fill and count gaps.
+
 ## 0.15.0
 
 <!-- release:start -->
