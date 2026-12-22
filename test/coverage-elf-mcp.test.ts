@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { isElfCoverageBackendAvailable } from "../src/host/guest-exec.ts";
+import { readFileSync } from "node:fs";
+import { DEFAULT_LIMITS, ELF_DEFAULT_MAX_CODE, ELF_DEFAULT_MAX_INPUT, ELF_DEFAULT_STACK, isElfCoverageBackendAvailable, runElf } from "../src/host/guest-exec.ts";
 import { findTool, toolArgv } from "../src/mcp/tools.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
@@ -221,6 +222,21 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
     assert.equal(allowedScript.status, 0, allowedScript.stderr || allowedScript.stdout);
     assert.ok((JSON.parse(allowedScript.stdout) as { summary: { bytes: { covered: number } } }).summary.bytes.covered > 0);
 
+    // Any --min* gate flag implies sealed-only inputs: script counters that would otherwise pass --min 1 MUST FAIL!
+    const scriptGateRefused = runCli([
+      "coverage",
+      "report",
+      "--project",
+      elfProj,
+      "--counters",
+      scriptCovDir,
+      "--allow-script-counters",
+      "--min",
+      "1",
+    ]);
+    assert.equal(scriptGateRefused.status, 1);
+    assert.equal((JSON.parse(scriptGateRefused.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
     // 3. Read-only MCP Option A tools (`zero_coverage_report` and `zero_coverage_show`)
     const repTool = findTool("zero_coverage_report");
     const showTool = findTool("zero_coverage_show");
@@ -248,5 +264,98 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
     const mcpShowRun = runCli(showArgv);
     assert.equal(mcpShowRun.status, 0, mcpShowRun.stderr || mcpShowRun.stdout);
     assert.ok(mcpShowRun.stdout.includes("Range: r1"));
+
+    // 4. Regression: ZERO_COVERAGE_DIR must NOT write counters when --elf points to a different image than project/app
+    const otherProj = join(work, "arm64-elf-other");
+    const otherTests = join(work, "other-tests.json");
+    writeFileSync(
+      otherTests,
+      JSON.stringify({ cases: [{ name: "len2", stdin_hex: "610a", stdout: "2\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(
+      runCli([
+        "new",
+        otherProj,
+        "--template",
+        "elf64-pie-arm64",
+        "--leaf",
+        ARM64_RET_LEN_HEX,
+        "--tests-file",
+        otherTests,
+      ]).status,
+      0,
+    );
+    const mismatchCovDir = join(work, "mismatch-script-cov");
+    const prevEnv2 = process.env["ZERO_COVERAGE_DIR"];
+    process.env["ZERO_COVERAGE_DIR"] = mismatchCovDir;
+    try {
+      const misRun = runCli([
+        "run-elf",
+        "--elf",
+        join(otherProj, "app"),
+        "--project",
+        elfProj,
+        "--stdin-hex",
+        "610a",
+      ]);
+      // Even if otherProj/app verifies against elfProj's range layout, image bytes differ so ZERO_COVERAGE_DIR must remain empty!
+      assert.equal(misRun.status === 0 || misRun.status === 1, true);
+    } finally {
+      if (prevEnv2 === undefined) delete process.env["ZERO_COVERAGE_DIR"];
+      else process.env["ZERO_COVERAGE_DIR"] = prevEnv2;
+    }
+    let mismatchFiles: string[] = [];
+    try {
+      mismatchFiles = readdirSync(mismatchCovDir).filter((f) => f.endsWith(".covraw.json"));
+    } catch {
+      mismatchFiles = [];
+    }
+    assert.equal(mismatchFiles.length, 0);
+  });
+});
+
+test("regression: whole-ELF guest-exec --elf --coverage reports trap outcome instead of stepping past int3", (t) => {
+  if (!isElfCoverageBackendAvailable("linux-x86_64")) {
+    t.skip("requires Linux x86_64 host with dist/guest-exec");
+    return;
+  }
+  withTempKey((work) => {
+    const projDir = join(work, "x64-trap-elf");
+    const testsPath = join(work, "trap-tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "a", stdin_hex: "61", stdout: "97\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(runCli(["new", projDir, "--leaf", LEAF_SUM_HEX, "--tests-file", testsPath]).status, 0);
+    // Patch the first byte of the verified leaf inside a scratch copy of app to `0xcc` (`int3`) and run unverified with --coverage!
+    const elfBuf = Uint8Array.from(readFileSync(join(projDir, "app")));
+    // Find LEAF_SUM_HEX prefix `31 c0 48 85 f6` inside the ELF image
+    let leafOff = -1;
+    for (let k = 0; k + 5 < elfBuf.length; k++) {
+      if (elfBuf[k] === 0x31 && elfBuf[k + 1] === 0xc0 && elfBuf[k + 2] === 0x48 && elfBuf[k + 3] === 0x85 && elfBuf[k + 4] === 0xf6) {
+        leafOff = k;
+        break;
+      }
+    }
+    assert.ok(leafOff >= 0);
+    elfBuf[leafOff] = 0xcc; // int3 trap!
+    const res = runElf({
+      elf: elfBuf,
+      argv: [],
+      stdin: Uint8Array.from([0x61]),
+      fixtureDir: null,
+      allowSyscalls: "elf-static",
+      limits: DEFAULT_LIMITS,
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: false,
+      unverified: true,
+      collectCoverage: true,
+    });
+    assert.equal(res.error, "", res.detail);
+    assert.equal(res.run.outcome, "trap");
   });
 });

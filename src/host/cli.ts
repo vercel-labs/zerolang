@@ -40,6 +40,7 @@ import {
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
+import { digestBytes } from "../receipt/receipt.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
@@ -878,7 +879,8 @@ function runElfCommand(args: readonly string[]): number {
     const loadedProj = loadProject(projectDir);
     if (loadedProj.ok && isElfCoverageBackendAvailable(loadedProj.project.file.target)) {
       const builtMap = buildProjectCoverageMap(loadedProj.project);
-      if (builtMap.ok) {
+      const executedElfDigest = digestBytes(Array.from(options.elf as Uint8Array));
+      if (builtMap.ok && executedElfDigest === builtMap.map.image_sha256) {
         scriptCovAcc = new CoverageAccumulator(builtMap.map);
         scriptCovAcc.beginCase();
         scriptCovProjectTarget = loadedProj.project.file.target;

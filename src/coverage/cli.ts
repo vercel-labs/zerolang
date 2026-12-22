@@ -583,12 +583,24 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+
   // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  // Any active gate flag (--min* or --max-excluded) implies sealed-only inputs so unsealed or
+  // script-tier counters can never satisfy a CI gate.
   const key = readEvaluatorKey();
   const mergedRes = mergeCovRawFiles(parsedFiles, {
     map: baseMap,
     evaluatorKey: key,
-    requireSealed,
+    requireSealed: requireSealed || gateActive,
     allowScriptCounters,
     expectedTestsDigest,
   });
@@ -630,6 +642,9 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
         maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
       }
       explicitMaxExcluded = true;
+      if (mergedRes.merged.provenance !== "direct" || mergedRes.merged.seal === null) {
+        return refuse("cov-untrusted-evidence", "exclusions policy budget gate requires sealed direct coverage counters");
+      }
     }
   }
 
@@ -639,15 +654,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     exclusions: validatedExclusions,
   });
 
-  const thresholds: GateThresholds = {
-    minBytesBp,
-    minInsnsBp,
-    minBranchesBp,
-    minRoutinesBp,
-    minLinesBp,
-    maxExcludedBp,
-  };
-  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
   if (gateActive) {
     const verdict = evaluateCoverageGate(summaryReport, thresholds, explicitMaxExcluded);
     summaryReport.gate = verdict;

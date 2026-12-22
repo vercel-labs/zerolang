@@ -1916,7 +1916,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
+        if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;

@@ -275,6 +275,11 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
       if (created.isSymbolicLink() || !created.isDirectory()) {
         throw new Error("refusing symlink or non-directory ancestor: " + cur);
       }
+      if (myUid >= 0 && cur !== matchedTrustedRoot && isWithinRoot(cur, matchedTrustedRoot)) {
+        if (created.uid !== myUid || (created.mode & 0o022) !== 0) {
+          throw new Error("refusing shared or untrusted output directory ancestor: " + cur);
+        }
+      }
     }
   }
 
