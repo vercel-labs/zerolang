@@ -306,6 +306,13 @@ export type ElfVerifyOptions = {
   arch?: ArchDescriptor;
   /** Optional ISA profile enforced across authored and non-audited catalog spans. */
   profile?: LeafProfile;
+  /**
+   * Catalog range ids whose bytes the caller has checked against the bundle their placement
+   * record names. Those bytes are the shipped, statically verified bundle's, not bytes a
+   * project wrote, so the syscall policy trusts their stack discipline the way it trusts an
+   * audited primitive's.
+   */
+  pinnedCatalog?: readonly string[];
   /** True when the ELF passes through a pinned CPUID-checking envelope for x86-64-v2/v3. */
   hasCpuGate?: boolean;
   /**
@@ -1594,11 +1601,14 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     capacity: number;
     used: number;
     audited: boolean;
+    /** True when the caller checked a catalog placement's bytes against its named bundle. */
+    pinned: boolean;
     sideEffectClass: string | null;
     seg: LoadSegment;
   };
   const spans: Span[] = [];
   const seenIds = new Set<string>();
+  const pinnedCatalog = new Set<string>(options.pinnedCatalog ?? []);
   if (envelopeSeg !== null) {
     spans.push({
       id: "envelope",
@@ -1608,6 +1618,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       capacity: envelopeLen,
       used: envelopeLen,
       audited: true,
+      pinned: false,
       sideEffectClass: null,
       seg: envelopeSeg,
     });
@@ -1730,6 +1741,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       capacity: range.capacity,
       used: range.used_length,
       audited: false,
+      pinned: false,
       sideEffectClass: null,
       seg,
     });
@@ -1782,6 +1794,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       capacity: range.capacity,
       used: range.used_length,
       audited: false,
+      pinned: pinnedCatalog.has(range.range_id),
       sideEffectClass: range.side_effect_class,
       seg,
     };
@@ -2297,6 +2310,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       vaddr: span.vaddr,
       bytes,
       audited: span.audited,
+      pinned: span.pinned,
       side_effect_class: span.sideEffectClass,
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
