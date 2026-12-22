@@ -9,7 +9,7 @@
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints } from "./schema.ts";
-import type { RoutineSpec, SpecExpr, SpecSort } from "./types.ts";
+import type { RoutineSpec, SpecExpr, SpecSort, U65 } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
@@ -44,6 +44,32 @@ export type RetExprBinding = {
   expr: SpecExpr;
 };
 
+export type CalleeImplicitParam =
+  | { kind: "int"; reg: string; minusReg?: string | null; sort: SpecSort; min: U65 | null; max: U65 | null }
+  | {
+      kind: "ptr";
+      reg: string;
+      access: "read" | "write" | "readwrite";
+      nullable: boolean;
+      spanReg: string | null;
+      spanMinusReg?: string | null;
+      spanSort: SpecSort | null;
+      fixedSpan: number | null;
+    };
+
+/** Verified callee summary bound to a relative call or tail-call branch offset (populated only after proving the callee). */
+export type CalleeSummaryHint = {
+  target: number;
+  tailCall: boolean;
+  clobbers: string[];
+  requires: SpecExpr[];
+  ensures: SpecExpr[];
+  /** Verified private stack bytes (`stackBytes + redZoneBytes`) used by the callee below entry `rsp`. */
+  stackBytes?: number;
+  /** Callee parameter bindings and implicit bounds/pointer preconditions from `calleeSpec.params`. */
+  implicitParams?: CalleeImplicitParam[];
+};
+
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
   target: ProofTarget;
@@ -51,6 +77,8 @@ export type ProofHints = {
   retBindings: RetBinding[];
   retExprs?: RetExprBinding[];
   invariants: HintInvariant[];
+  /** Verified callee summaries attached programmatically after recursively proving `--callee`/`--callee-tail`. */
+  calleeSummaries?: CalleeSummaryHint[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
   /**
