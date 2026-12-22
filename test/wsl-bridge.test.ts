@@ -216,11 +216,7 @@ test("kernel output is cleaned of a byte-order mark, nulls, and padding", () => 
 });
 
 test("a host that runs the guest directly starts the helper itself, with no environment", () => {
-  if (process.platform === "win32") {
-    /* This is the launch decision every other host makes, and the one Windows replaces. */
-    return;
-  }
-  const launch = helperLaunch("/usr/bin/guest-exec", ["--code", "/tmp/code.bin"], "/tmp");
+  const launch = helperLaunch("/usr/bin/guest-exec", ["--code", "/tmp/code.bin"], "/tmp", "linux");
   assert.equal(launch.command, "/usr/bin/guest-exec", "the helper is the program that starts");
   assert.deepEqual(launch.argv, ["--code", "/tmp/code.bin"], "its arguments are the argument vector");
   assert.equal(launch.cwd, "/tmp");
