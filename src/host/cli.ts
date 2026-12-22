@@ -1160,12 +1160,18 @@ function projectFuzzCommand(args: readonly string[]): number {
   let cpuMs: number | null = null;
   let rssBytes: number | null = null;
   let exportName: string | null = null;
+  let wantCoverage = false;
+  let coverageDir: string | null = null;
 
   for (let i = 1; i < args.length; i++) {
     const flag = args[i] as string;
     if (flag === "--json") continue;
     if (flag === "--allow-no-namespaces") {
       requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--coverage") {
+      wantCoverage = true;
       continue;
     }
     const value = args[i + 1];
@@ -1221,6 +1227,9 @@ function projectFuzzCommand(args: readonly string[]): number {
         return EXIT_USAGE;
       }
       rssBytes = n;
+    } else if (flag === "--coverage-dir") {
+      coverageDir = value;
+      wantCoverage = true;
     } else {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -1242,6 +1251,8 @@ function projectFuzzCommand(args: readonly string[]): number {
     cpuMs,
     rssBytes,
     exportName,
+    coverage: wantCoverage,
+    coverageDir,
   });
   if (result.kind === "refusal") {
     if (result.status === EXIT_USAGE) {

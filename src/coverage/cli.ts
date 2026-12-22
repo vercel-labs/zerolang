@@ -1,33 +1,44 @@
 /**
  * CLI handler for `zero coverage`.
  *
- * Implements `zero coverage merge --counters <file-or-dir>... -o <path>` with
- * regular-file-only bounded reads, deterministic directory traversal, verified
- * map checking when `--project` is supplied, and evaluator HMAC sealing.
+ * Subcommands:
+ *   - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
+ *   - `zero coverage report --project <dir> --counters <file-or-dir>... [--range <id>] [--source <hex>]
+ *       [--scope authored|all] [--format json|summary] [--gate-require-passing-tests] [--require-sealed]`
+ *   - `zero coverage --project <dir> [...]` (one-step shorthand: runs verified tests, optionally `--fuzz`,
+ *       merges counters, and prints JSON or summary report)
  */
 import {
   closeSync,
   constants,
   fstatSync,
   lstatSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
-import { loadProject, testsDigest } from "../project/project.ts";
+import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
+import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
+import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import { runProjectLeafCasesWithCoverage } from "./collect.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
-import type { CoverageMap, CovRawFile } from "./types.ts";
+import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
+import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REJECTED = 1;
 const EXIT_USAGE = 2;
+const TOOL_VERSION = "0.15.0";
 
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -39,6 +50,11 @@ function emit(text: string): void {
 
 function usageErr(message: string): number {
   process.stderr.write(JSON.stringify({ ok: false, code: "usage", message }) + "\n");
+  return EXIT_USAGE;
+}
+
+function backendErr(code: string, message: string): number {
+  process.stderr.write(JSON.stringify({ ok: false, code, message }) + "\n");
   return EXIT_USAGE;
 }
 
@@ -112,6 +128,24 @@ function expandCounterPaths(inputs: readonly string[]): { ok: true; files: strin
     }
   }
   return { ok: true, files };
+}
+
+function loadSourceMap(path: string): { ok: true; map: ByteSourceMap } | { ok: false; code: string; message: string } {
+  const read = readBoundedRegularFile(path);
+  if (read.ok === false) return read;
+  const parsed = parseHexWithMap(read.text, path);
+  if (parsed.ok === false) {
+    return { ok: false, code: "cov-source-mismatch", message: path + ": " + parsed.error.message };
+  }
+  return { ok: true, map: parsed.map };
+}
+
+function parseNonNegIntFlag(text: string, flagName: string): number | null {
+  if (!/^[0-9]+$/.test(text)) return null;
+  const n = Number(text);
+  if (!Number.isSafeInteger(n) || n < 0) return null;
+  void flagName;
+  return n;
 }
 
 function runMergeSubcommand(args: readonly string[]): number {
@@ -245,14 +279,229 @@ function runMergeSubcommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
-/** Dispatches `zero coverage <subcommand>`. */
+function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean): number {
+  let projectDir: string | null = null;
+  let rangeFilter: string | null = null;
+  let sourcePath: string | null = null;
+  let scope: CoverageScope = "authored";
+  let format: "json" | "summary" = "json";
+  let requirePassingTestsOnly = false;
+  let requireSealed = false;
+  let wantFuzz = false;
+  let fuzzIterations: number | null = null;
+  let fuzzSeed: number | null = null;
+  const counterInputs: string[] = [];
+
+  let i = 0;
+  while (i < args.length) {
+    const tok = args[i] as string;
+    i += 1;
+    if (tok === "--project") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--project needs a directory path");
+      projectDir = val;
+      i += 1;
+    } else if (tok.startsWith("--project=")) {
+      projectDir = tok.slice("--project=".length);
+    } else if (tok === "--counters") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--counters needs a file or directory path");
+      counterInputs.push(val);
+      i += 1;
+    } else if (tok.startsWith("--counters=")) {
+      counterInputs.push(tok.slice("--counters=".length));
+    } else if (tok === "--range") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--range needs a range id");
+      rangeFilter = val;
+      i += 1;
+    } else if (tok.startsWith("--range=")) {
+      rangeFilter = tok.slice("--range=".length);
+    } else if (tok === "--source") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--source needs a hex file path");
+      sourcePath = val;
+      i += 1;
+    } else if (tok.startsWith("--source=")) {
+      sourcePath = tok.slice("--source=".length);
+    } else if (tok === "--scope") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val !== "authored" && val !== "all") return usageErr("--scope must be authored or all");
+      scope = val;
+      i += 1;
+    } else if (tok.startsWith("--scope=")) {
+      const val = tok.slice("--scope=".length);
+      if (val !== "authored" && val !== "all") return usageErr("--scope must be authored or all");
+      scope = val;
+    } else if (tok === "--format") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val !== "json" && val !== "summary") return usageErr("--format must be json or summary");
+      format = val;
+      i += 1;
+    } else if (tok.startsWith("--format=")) {
+      const val = tok.slice("--format=".length);
+      if (val !== "json" && val !== "summary") return usageErr("--format must be json or summary");
+      format = val;
+    } else if (tok === "--gate-require-passing-tests") {
+      requirePassingTestsOnly = true;
+    } else if (tok === "--require-sealed") {
+      requireSealed = true;
+    } else if (tok === "--fuzz") {
+      wantFuzz = true;
+    } else if (tok === "--iterations") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const n = val !== null ? parseNonNegIntFlag(val, "--iterations") : null;
+      if (n === null || n < 1) return usageErr("--iterations must be a positive integer");
+      fuzzIterations = n;
+      i += 1;
+    } else if (tok === "--seed") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const n = val !== null ? parseNonNegIntFlag(val, "--seed") : null;
+      if (n === null) return usageErr("--seed must be a non-negative integer");
+      fuzzSeed = n;
+      i += 1;
+    } else if (tok === "--unverified") {
+      return usageErr("--unverified is not supported on zero coverage");
+    } else if (tok === "--json") {
+      format = "json";
+    } else {
+      return usageErr("unknown flag for coverage report: " + tok);
+    }
+  }
+
+  if (projectDir === null) {
+    return usageErr("coverage report requires --project <dir>");
+  }
+  if (isExplicitReport && counterInputs.length === 0) {
+    return usageErr("coverage report requires at least one --counters <file-or-dir>");
+  }
+  if (isExplicitReport && wantFuzz) {
+    return usageErr("--fuzz is only valid on one-step zero coverage --project, not coverage report");
+  }
+
+  const loaded = loadProject(projectDir);
+  if (loaded.ok === false) {
+    return refuse(loaded.code, loaded.message);
+  }
+  const project = loaded.project;
+
+  let sourceMap: ByteSourceMap | null = null;
+  if (sourcePath !== null) {
+    const srcRes = loadSourceMap(sourcePath);
+    if (srcRes.ok === false) return refuse(srcRes.code, srcRes.message);
+    sourceMap = srcRes.map;
+  }
+
+  const built = buildProjectCoverageMap(project, { sourceMap, rangeFilter });
+  if (built.ok === false) {
+    return refuse(built.code, built.message);
+  }
+  const map = built.map;
+  const expectedTestsDigest = testsDigest(project);
+  const key = readEvaluatorKey();
+
+  const parsedFiles: CovRawFile[] = [];
+
+  if (counterInputs.length > 0) {
+    const expanded = expandCounterPaths(counterInputs);
+    if (expanded.ok === false) return refuse(expanded.code, expanded.message);
+    if (expanded.files.length === 0) {
+      return refuse("cov-merge-empty", "no counter JSON files found in the given --counters paths");
+    }
+    for (let k = 0; k < expanded.files.length; k++) {
+      const fpath = expanded.files[k] as string;
+      const raw = readBoundedRegularFile(fpath);
+      if (raw.ok === false) return refuse(raw.code, raw.message);
+      const parsed = parseCovRawJson(raw.text, map);
+      if (parsed.ok === false) return refuse(parsed.code, fpath + ": " + parsed.message);
+      parsedFiles.push(parsed.file);
+    }
+  } else {
+    // One-step shorthand: execute public test cases (and optional fuzz) directly in the judging engine.
+    let targetRange: RangeSpec | null = null;
+    if (rangeFilter !== null) {
+      targetRange = findRange(project, rangeFilter);
+      if (targetRange === null) return refuse("range-unknown", "no range named " + rangeFilter);
+    } else if (project.file.ranges.length > 0) {
+      targetRange = project.file.ranges[0] as RangeSpec;
+    }
+    if (targetRange === null) {
+      return refuse("range-unknown", "project has no ranges");
+    }
+
+    const ranTests = runProjectLeafCasesWithCoverage(project, targetRange, map, TOOL_VERSION);
+    if (ranTests.ok === false) {
+      if (ranTests.status === EXIT_USAGE) return backendErr(ranTests.code, ranTests.message);
+      return refuse(ranTests.code, ranTests.message);
+    }
+    parsedFiles.push(ranTests.covraw);
+
+    if (wantFuzz) {
+      const scratchDir = mkdtempSync(join(tmpdir(), "zerolang-cov-fuzz-"));
+      try {
+        const fuzzRes = runProjectFuzz({
+          projectDir: project.dir,
+          iterations: fuzzIterations,
+          seed: fuzzSeed,
+          coverage: true,
+          coverageDir: scratchDir,
+        });
+        if (fuzzRes.kind === "refusal") {
+          if (fuzzRes.status === EXIT_USAGE) return backendErr(fuzzRes.code, fuzzRes.detail);
+          return refuse(fuzzRes.code, fuzzRes.detail);
+        }
+        if (fuzzRes.report.coverage_file !== undefined) {
+          const rawFuzz = readBoundedRegularFile(fuzzRes.report.coverage_file);
+          if (rawFuzz.ok === false) return refuse(rawFuzz.code, rawFuzz.message);
+          const parsedFuzz = parseCovRawJson(rawFuzz.text, map);
+          if (parsedFuzz.ok === false) return refuse(parsedFuzz.code, parsedFuzz.message);
+          parsedFiles.push(parsedFuzz.file);
+        }
+      } finally {
+        rmSync(scratchDir, { recursive: true, force: true });
+      }
+    }
+  }
+
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map,
+    evaluatorKey: key,
+    requireSealed,
+    expectedTestsDigest,
+  });
+  if (mergedRes.ok === false) {
+    return refuse(mergedRes.code, mergedRes.message);
+  }
+
+  const summaryReport = summarizeCoverage(map, mergedRes.merged, {
+    scope,
+    requirePassingTestsOnly,
+  });
+
+  if (format === "summary") {
+    emit(formatSummaryTable(summaryReport));
+  } else {
+    emit(JSON.stringify(summaryReport, null, 2));
+  }
+  return EXIT_OK;
+}
+
+/** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>`. */
 export function coverageCommand(args: readonly string[]): number {
   const sub = args.length > 0 ? (args[0] as string) : "";
   if (sub === "" || sub === "--help" || sub === "-h") {
-    return usageErr("usage: zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]");
+    return usageErr(
+      "usage: zero coverage (report|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir>",
+    );
   }
   if (sub === "merge") {
     return runMergeSubcommand(args.slice(1));
   }
-  return usageErr("unknown coverage subcommand: " + sub + " (available: merge)");
+  if (sub === "report") {
+    return runReportOrOneStep(args.slice(1), true);
+  }
+  if (sub.startsWith("--")) {
+    return runReportOrOneStep(args, false);
+  }
+  return usageErr("unknown coverage subcommand: " + sub + " (available: report, merge)");
 }

@@ -1,0 +1,399 @@
+/**
+ * Per-case dynamic coverage accumulation and sealed `zerolang-covraw-v1` persistence.
+ *
+ * Each case writes into isolated scratch maps and commits into the run's totals only
+ * when the caller certifies the case passed (for `test`) or completed cleanly without
+ * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
+ * limit-stopped runs are discarded and never pollute coverage counts.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { isArm64EmuBackend, runGuest, type RunReply } from "../host/guest-exec.ts";
+import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project/project.ts";
+import { openEvaluatorKey } from "../receipt/key.ts";
+import type { CaseResult } from "../receipt/receipt.ts";
+import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
+import {
+  saturatingAdd,
+  type CoverageMap,
+  type CoverageProvenance,
+  type CoverageSubject,
+  type CovRawBranchCount,
+  type CovRawEntryCount,
+  type CovRawFile,
+  type CovRawInsnCount,
+  type CovRawManifest,
+  type MappedRoutine,
+} from "./types.ts";
+
+export type CaseSourceKind = "test" | "fuzz";
+
+/**
+ * Accumulates verified per-instruction, per-branch, and true routine-entry counts across
+ * cases, saturating at `2^53 - 1` and keeping `test` and `fuzz` counts strictly separate.
+ */
+export class CoverageAccumulator {
+  private readonly map: CoverageMap;
+  private readonly entryOffsetToRange: Map<number, string> = new Map<number, string>();
+
+  private readonly totalEntries: Map<string, CovRawEntryCount> = new Map<string, CovRawEntryCount>();
+  private readonly totalInsns: Map<number, CovRawInsnCount> = new Map<number, CovRawInsnCount>();
+  private readonly totalBranches: Map<string, CovRawBranchCount> = new Map<string, CovRawBranchCount>();
+
+  private readonly caseEntries: Map<string, number> = new Map<string, number>();
+  private readonly caseInsns: Map<number, number> = new Map<number, number>();
+  private readonly caseBranches: Map<string, { offset: number; arm: number; hits: number }> = new Map();
+
+  public saturated: boolean = false;
+  public committedCases: number = 0;
+
+  public constructor(map: CoverageMap) {
+    this.map = map;
+    for (let i = 0; i < map.routines.length; i++) {
+      const r = map.routines[i] as MappedRoutine;
+      this.entryOffsetToRange.set(r.entry_image_offset, r.range_id);
+    }
+  }
+
+  /** Clears per-case scratch counters before starting a new case. */
+  public beginCase(): void {
+    this.caseEntries.clear();
+    this.caseInsns.clear();
+    this.caseBranches.clear();
+  }
+
+  /** Discards per-case scratch counters (used on failed, faulted, or limit-stopped cases). */
+  public discardCase(): void {
+    this.caseEntries.clear();
+    this.caseInsns.clear();
+    this.caseBranches.clear();
+  }
+
+  /** Records one true routine entry event at `imageOffset` (never loop backedges). */
+  public recordEntry(imageOffset: number): void {
+    const rid = this.entryOffsetToRange.get(imageOffset);
+    if (rid === undefined) return;
+    const prev = this.caseEntries.get(rid) ?? 0;
+    const next = saturatingAdd(prev, 1);
+    this.caseEntries.set(rid, next.value);
+    if (next.saturated) this.saturated = true;
+  }
+
+  /** Records one verified instruction execution at `imageOffset`. */
+  public recordInsn(imageOffset: number): void {
+    if (!this.map.insn_by_offset.has(imageOffset)) return;
+    const prev = this.caseInsns.get(imageOffset) ?? 0;
+    const next = saturatingAdd(prev, 1);
+    this.caseInsns.set(imageOffset, next.value);
+    if (next.saturated) this.saturated = true;
+  }
+
+  /** Records one verified conditional branch outcome at `imageOffset`. */
+  public recordBranchDecision(imageOffset: number, taken: boolean): void {
+    const br = this.map.branch_by_offset.get(imageOffset);
+    if (br === undefined) return;
+    // Clamp degenerate 1-arm branches (disp 0) to arm 0; standard 2-way branches use 0=fallthrough, 1=taken.
+    const arm = br.arms.length <= 1 ? 0 : taken ? 1 : 0;
+    const key = String(imageOffset) + ":" + String(arm);
+    const prev = this.caseBranches.get(key);
+    if (prev === undefined) {
+      this.caseBranches.set(key, { offset: imageOffset, arm, hits: 1 });
+    } else {
+      const next = saturatingAdd(prev.hits, 1);
+      prev.hits = next.value;
+      if (next.saturated) this.saturated = true;
+    }
+  }
+
+  /** Builds an `Arm64CoverageSink` for a leaf run anchored at `rangeFileOffset`. */
+  public makeArm64LeafSink(rangeFileOffset: number): Arm64CoverageSink {
+    return {
+      onEntry: (localOff: number) => {
+        this.recordEntry(rangeFileOffset + localOff);
+      },
+      onInsn: (localOff: number) => {
+        this.recordInsn(rangeFileOffset + localOff);
+      },
+      onBranch: (localOff: number, taken: boolean) => {
+        this.recordBranchDecision(rangeFileOffset + localOff, taken);
+      },
+    };
+  }
+
+  /** Builds an `Arm64CoverageSink` for a whole-ELF run using image file offsets directly. */
+  public makeArm64ElfSink(): Arm64CoverageSink {
+    return {
+      onEntry: (fileOff: number) => {
+        this.recordEntry(fileOff);
+      },
+      onInsn: (fileOff: number) => {
+        this.recordInsn(fileOff);
+      },
+      onBranch: (fileOff: number, taken: boolean) => {
+        this.recordBranchDecision(fileOff, taken);
+      },
+    };
+  }
+
+  /** Commits the current case's scratch counts into either `test` or `fuzz` totals. */
+  public commitCase(kind: CaseSourceKind): void {
+    this.caseEntries.forEach((count, rid) => {
+      const prev = this.totalEntries.get(rid);
+      if (prev === undefined) {
+        this.totalEntries.set(rid, {
+          range_id: rid,
+          test_entries: kind === "test" ? count : 0,
+          fuzz_entries: kind === "fuzz" ? count : 0,
+        });
+      } else if (kind === "test") {
+        const res = saturatingAdd(prev.test_entries, count);
+        prev.test_entries = res.value;
+        if (res.saturated) this.saturated = true;
+      } else {
+        const res = saturatingAdd(prev.fuzz_entries, count);
+        prev.fuzz_entries = res.value;
+        if (res.saturated) this.saturated = true;
+      }
+    });
+
+    this.caseInsns.forEach((count, off) => {
+      const prev = this.totalInsns.get(off);
+      if (prev === undefined) {
+        this.totalInsns.set(off, {
+          image_offset: off,
+          test_hits: kind === "test" ? count : 0,
+          fuzz_hits: kind === "fuzz" ? count : 0,
+        });
+      } else if (kind === "test") {
+        const res = saturatingAdd(prev.test_hits, count);
+        prev.test_hits = res.value;
+        if (res.saturated) this.saturated = true;
+      } else {
+        const res = saturatingAdd(prev.fuzz_hits, count);
+        prev.fuzz_hits = res.value;
+        if (res.saturated) this.saturated = true;
+      }
+    });
+
+    this.caseBranches.forEach((rec, key) => {
+      const prev = this.totalBranches.get(key);
+      if (prev === undefined) {
+        this.totalBranches.set(key, {
+          image_offset: rec.offset,
+          arm: rec.arm,
+          test_hits: kind === "test" ? rec.hits : 0,
+          fuzz_hits: kind === "fuzz" ? rec.hits : 0,
+        });
+      } else if (kind === "test") {
+        const res = saturatingAdd(prev.test_hits, rec.hits);
+        prev.test_hits = res.value;
+        if (res.saturated) this.saturated = true;
+      } else {
+        const res = saturatingAdd(prev.fuzz_hits, rec.hits);
+        prev.fuzz_hits = res.value;
+        if (res.saturated) this.saturated = true;
+      }
+    });
+
+    this.committedCases += 1;
+    this.discardCase();
+  }
+
+  /** Finalizes the accumulated counts into a canonical (and optionally sealed) `CovRawFile`. */
+  public finalize(input: {
+    provenance: CoverageProvenance;
+    sliceOffset: number;
+    sliceLength: number;
+    wasmFuncIndex: number | null;
+    exclusionsDigest: string | null;
+    manifest: Omit<CovRawManifest, "saturated">;
+    evaluatorKey: string | null;
+  }): CovRawFile {
+    const entries: CovRawEntryCount[] = [];
+    this.totalEntries.forEach((v) => entries.push(v));
+    const insns: CovRawInsnCount[] = [];
+    this.totalInsns.forEach((v) => insns.push(v));
+    const branches: CovRawBranchCount[] = [];
+    this.totalBranches.forEach((v) => branches.push(v));
+
+    const subject: CoverageSubject = {
+      target: this.map.target,
+      image_sha256: this.map.image_sha256,
+      slice_offset: input.sliceOffset,
+      slice_length: input.sliceLength,
+      wasm_func_index: input.wasmFuncIndex,
+      map_digest: this.map.map_digest,
+      selector_mode: this.map.selector_mode,
+      exclusions_digest: input.exclusionsDigest,
+    };
+
+    return buildCovRawFile({
+      provenance: input.provenance,
+      subject,
+      manifest: {
+        ...input.manifest,
+        saturated: this.saturated,
+      },
+      entries,
+      insns,
+      branches,
+      evaluatorKey: input.evaluatorKey,
+    });
+  }
+}
+
+/**
+ * Writes a `CovRawFile` to `dir` using a deterministic content-derived filename
+ * (`<run_id_hex16>.covraw.json`, avoiding PID-namespace collisions).
+ */
+export function writeCovRawToDir(dir: string, file: CovRawFile): string {
+  mkdirSync(dir, { recursive: true });
+  const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
+  const outPath = join(dir, hex + ".covraw.json");
+  writeFileSync(outPath, serializeCovRawFile(file) + "\n", "utf8");
+  return outPath;
+}
+
+function expectedLeafResult(testCase: TestCase): number | null {
+  const text = testCase.stdout.trim();
+  if (/^-?[0-9]+$/.test(text) === false) {
+    return null;
+  }
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+export type LeafTestCoverageResult =
+  | { ok: true; results: CaseResult[]; covraw: CovRawFile }
+  | { ok: false; status: number; code: string; message: string; results: CaseResult[] };
+
+/**
+ * Runs a project's `tests/public.json` cases against `range` in the judging engine,
+ * committing counters into `test_hits` only for passing cases and sealing the resulting
+ * `zerolang-covraw-v1` file only after every case passes.
+ */
+export function runProjectLeafCasesWithCoverage(
+  project: Project,
+  range: RangeSpec,
+  map: CoverageMap,
+  toolVersion: string,
+): LeafTestCoverageResult {
+  if (!isArm64EmuBackend(project.file.target)) {
+    return {
+      ok: false,
+      status: 2,
+      code: "cov-backend-unavailable",
+      message: "coverage collection for target " + project.file.target + " is currently available only on the built-in AArch64 emulator backend",
+      results: [],
+    };
+  }
+  const parsed = parseSuite(project.tests);
+  const results: CaseResult[] = [];
+  if (parsed.suite === null) {
+    return {
+      ok: false,
+      status: 1,
+      code: "case-invalid",
+      message: parsed.detail === "" ? parsed.error : parsed.detail,
+      results,
+    };
+  }
+
+  const acc = new CoverageAccumulator(map);
+  const leaf = usedBytes(project.app, range);
+  const code = Uint8Array.from(leaf);
+  let truncated = false;
+
+  for (let i = 0; i < parsed.suite.cases.length; i++) {
+    const testCase = parsed.suite.cases[i] as TestCase;
+    const input = hexToBytes(testCase.stdin_hex);
+    if (input === null) {
+      return {
+        ok: false,
+        status: 1,
+        code: "case-invalid",
+        message: testCase.name + ": stdin_hex is not hex",
+        results,
+      };
+    }
+    acc.beginCase();
+    const reply: RunReply = runGuest({
+      code,
+      stdin: input,
+      limits: limitsFor(testCase),
+      trace: false,
+      maxSteps: 0,
+      unverified: false,
+      requireNamespaces: true,
+      targetArch: project.file.target,
+      profileId: project.file.abi,
+      coverage: acc.makeArm64LeafSink(range.file_offset),
+    });
+    if (reply.error !== "") {
+      acc.discardCase();
+      if (reply.error === "cov-backend-unavailable") {
+        return { ok: false, status: 2, code: reply.error, message: reply.detail, results };
+      }
+      return { ok: false, status: 1, code: "host-unavailable", message: reply.error + ": " + reply.detail, results };
+    }
+    const run = reply.run;
+    const expected = expectedLeafResult(testCase);
+    const ok =
+      expected !== null &&
+      run.outcome === "returned" &&
+      run.resultDec === String(expected);
+    if (ok) {
+      acc.commitCase("test");
+    } else {
+      acc.discardCase();
+      if (run.outcome === "timeout" || run.outcome === "cpu-limit" || run.outcome === "step-limit") {
+        truncated = true;
+      }
+    }
+    results.push({
+      name: testCase.name,
+      ok,
+      detail: ok
+        ? "returned " + run.resultDec
+        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+    });
+  }
+
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i] as CaseResult;
+    if (!r.ok) {
+      return { ok: false, status: 1, code: "case-failed", message: r.name + ": " + r.detail, results };
+    }
+  }
+
+  const keyRes = openEvaluatorKey();
+  if (keyRes.ok === false) {
+    return { ok: false, status: 1, code: keyRes.code, message: keyRes.message, results };
+  }
+
+  const covraw = acc.finalize({
+    provenance: "direct",
+    sliceOffset: range.file_offset,
+    sliceLength: range.used_length,
+    wasmFuncIndex: null,
+    exclusionsDigest: null,
+    manifest: {
+      tests_digest: testsDigest(project),
+      expected_cases: parsed.suite.cases.length,
+      completed_cases: acc.committedCases,
+      expected_shards: 1,
+      completed_shards: 1,
+      all_cases_passed: true,
+      complete: !truncated && acc.committedCases === parsed.suite.cases.length,
+      truncated,
+      tool_version: toolVersion,
+      backend: "arm64-emu",
+    },
+    evaluatorKey: keyRes.key,
+  });
+
+  return { ok: true, results, covraw };
+}

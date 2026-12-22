@@ -32,11 +32,15 @@ import {
   ELF_CEILING_MAX_INPUT,
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_STACK,
+  isArm64EmuBackend,
   MAX_DEBUG_SLOTS,
   runElf,
   type GuestLimits,
 } from "../host/guest-exec.ts";
-import { findRange, loadProject } from "../project/project.ts";
+import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { openEvaluatorKey } from "../receipt/key.ts";
+import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
   hasElfMagic,
   verifyElf,
@@ -92,6 +96,8 @@ export type ProjectFuzzReport = {
   allow_syscalls: string | null;
   exception_coverage: ExceptionCoverage;
   fuzz: FuzzReport | WasmFuzzReport;
+  coverage_file?: string;
+  coverage_run_id?: string;
 };
 
 export type ProjectFuzzResult =
@@ -109,6 +115,8 @@ export type ProjectFuzzOptions = {
   cpuMs?: number | null;
   rssBytes?: number | null;
   exportName?: string | null;
+  coverage?: boolean;
+  coverageDir?: string | null;
 };
 
 function defaultConfig(): ProjectFuzzConfig {
@@ -512,6 +520,26 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     stderrCap: DEFAULT_LIMITS.stderrCap,
   });
 
+  const wantCoverage = options.coverage === true;
+  if (wantCoverage && !isArm64EmuBackend(project.file.target)) {
+    return {
+      kind: "refusal",
+      code: "cov-backend-unavailable",
+      detail: "coverage collection during zero fuzz --project is currently available only on the built-in AArch64 emulator backend",
+      status: 2,
+    };
+  }
+
+  let covAcc: CoverageAccumulator | null = null;
+  let covTruncated = false;
+  if (wantCoverage) {
+    const mapRes = buildProjectCoverageMap(project);
+    if (mapRes.ok === false) {
+      return { kind: "refusal", code: mapRes.code, detail: mapRes.message, status: 1 };
+    }
+    covAcc = new CoverageAccumulator(mapRes.map);
+  }
+
   const elfBytes = Uint8Array.from(project.app);
   const fuzzRes = runFuzz({
     elf: elfBytes,
@@ -533,6 +561,26 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     shrink: true,
     fuzzArgv: cfg.fuzzArgv,
     fuzzFile: cfg.fuzzFile,
+    coverageFactory:
+      covAcc !== null
+        ? () => {
+            covAcc.beginCase();
+            return covAcc.makeArm64ElfSink();
+          }
+        : null,
+    onCaseComplete:
+      covAcc !== null
+        ? (outcome: string) => {
+            if (outcome === "exited" || outcome === "returned") {
+              covAcc.commitCase("fuzz");
+            } else {
+              covAcc.discardCase();
+              if (outcome === "timeout" || outcome === "cpu-limit" || outcome === "step-limit") {
+                covTruncated = true;
+              }
+            }
+          }
+        : null,
   });
   if (fuzzRes.kind === "refusal") {
     return { kind: "refusal", code: fuzzRes.error, detail: fuzzRes.detail, status: fuzzRes.status };
@@ -549,18 +597,69 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     requireNamespaces,
   );
 
+  let coverageFile: string | undefined = undefined;
+  let coverageRunId: string | undefined = undefined;
+  if (covAcc !== null) {
+    const keyRes = openEvaluatorKey();
+    if (keyRes.ok === false) {
+      return { kind: "refusal", code: keyRes.code, detail: keyRes.message, status: 1 };
+    }
+    const covRaw = covAcc.finalize({
+      provenance: "direct",
+      sliceOffset: 0,
+      sliceLength: project.app.length,
+      wasmFuncIndex: null,
+      exclusionsDigest: null,
+      manifest: {
+        tests_digest: testsDigest(project),
+        expected_cases: iterations,
+        completed_cases: covAcc.committedCases,
+        expected_shards: 1,
+        completed_shards: 1,
+        all_cases_passed: fuzzRes.report.ok && !covTruncated,
+        complete: fuzzRes.report.ok && !covTruncated && covAcc.committedCases === iterations,
+        truncated: covTruncated,
+        tool_version: "0.15.0",
+        backend: "arm64-emu-fuzz",
+      },
+      evaluatorKey: keyRes.key,
+    });
+    const outDir = options.coverageDir !== undefined && options.coverageDir !== null
+      ? options.coverageDir
+      : join(project.dir, ".zero-coverage");
+    coverageFile = writeCovRawToDir(outDir, covRaw);
+    coverageRunId = covRaw.run_id;
+  }
+
+  const report: ProjectFuzzReport =
+    coverageFile !== undefined && coverageRunId !== undefined
+      ? {
+          ok: fuzzRes.report.ok,
+          code: fuzzRes.report.code,
+          project: project.dir,
+          target: project.file.target,
+          mode: "elf",
+          derived_syscalls: derivedSyscalls,
+          allow_syscalls: chosenSyscalls,
+          exception_coverage: coverage,
+          fuzz: fuzzRes.report,
+          coverage_file: coverageFile,
+          coverage_run_id: coverageRunId,
+        }
+      : {
+          ok: fuzzRes.report.ok,
+          code: fuzzRes.report.code,
+          project: project.dir,
+          target: project.file.target,
+          mode: "elf",
+          derived_syscalls: derivedSyscalls,
+          allow_syscalls: chosenSyscalls,
+          exception_coverage: coverage,
+          fuzz: fuzzRes.report,
+        };
+
   return {
     kind: "report",
-    report: {
-      ok: fuzzRes.report.ok,
-      code: fuzzRes.report.code,
-      project: project.dir,
-      target: project.file.target,
-      mode: "elf",
-      derived_syscalls: derivedSyscalls,
-      allow_syscalls: chosenSyscalls,
-      exception_coverage: coverage,
-      fuzz: fuzzRes.report,
-    },
+    report,
   };
 }

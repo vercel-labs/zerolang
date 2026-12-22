@@ -139,6 +139,8 @@ import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
+import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.15.0";
@@ -230,7 +232,8 @@ export const USAGE = [
   "                                          refill its slack, verified before publication",
   "                                          (--intent-file and --tests-file replace the",
   "                                          criteria the revision is accepted against)",
-  "  zero test --project <dir>               verify every range and run its public cases",
+  "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
+  "                                          verify every range, run public cases, and optionally write counters",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
@@ -273,8 +276,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
-  "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
-  "                                          merge zerolang-covraw-v1 counter files with lineage checking",
+  "  zero coverage (report|merge) --project <dir> --counters <file-or-dir>...",
+  "                                          report or merge zerolang-covraw-v1 machine-code counters",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -2487,7 +2490,12 @@ function testCommand(args: Args): number {
       );
     }
   }
+  const coverageDirFlag = flagValue(args, "coverage-dir");
+  const wantCoverage = hasFlag(args, "coverage") || coverageDirFlag !== null;
   if (suite.kind === "empty") {
+    if (wantCoverage) {
+      return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2497,6 +2505,40 @@ function testCommand(args: Args): number {
       executed: false,
       cases: [],
       message: "every range verifies; the project has no public cases to run",
+    }, null, 2));
+    return EXIT_OK;
+  }
+  if (wantCoverage) {
+    const mapRes = buildProjectCoverageMap(project);
+    if (mapRes.ok === false) {
+      return refuse(mapRes.code, mapRes.message);
+    }
+    const covRan = runProjectLeafCasesWithCoverage(project, range, mapRes.map, VERSION);
+    const covCases: { name: string; ok: boolean; detail: string }[] = [];
+    for (const result of covRan.results) {
+      covCases.push({ name: result.name, ok: result.ok, detail: result.detail });
+    }
+    if (covRan.ok === false) {
+      if (covRan.status === EXIT_USAGE) {
+        process.stderr.write(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message }) + "\n");
+        return EXIT_USAGE;
+      }
+      emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : join(project.dir, ".zero-coverage");
+    const covPath = writeCovRawToDir(outDir, covRan.covraw);
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      ranges: project.file.ranges.length,
+      range_table: rangeTable(project),
+      range: range.range_id,
+      recorded_cases: recorded,
+      executed: true,
+      cases: covCases,
+      coverage_file: covPath,
+      coverage_run_id: covRan.covraw.run_id,
     }, null, 2));
     return EXIT_OK;
   }

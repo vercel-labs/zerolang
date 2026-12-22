@@ -67,6 +67,12 @@ export type EmuLimits = {
   stderrCap: number;
 };
 
+export type Arm64CoverageSink = {
+  onEntry: (offset: number) => void;
+  onInsn: (offset: number) => void;
+  onBranch: (offset: number, taken: boolean) => void;
+};
+
 export type EmuLeafOptions = {
   code: Uint8Array;
   stdin: Uint8Array;
@@ -77,6 +83,7 @@ export type EmuLeafOptions = {
   breakOffsets?: readonly number[];
   watchpoints?: readonly EmuWatchpoint[];
   verified: boolean;
+  coverage?: Arm64CoverageSink | null;
 };
 
 export type EmuElfOptions = {
@@ -93,6 +100,7 @@ export type EmuElfOptions = {
   requireNamespaces: boolean;
   breakOffsets?: readonly number[];
   watchpoints?: readonly EmuWatchpoint[];
+  coverage?: Arm64CoverageSink | null;
 };
 
 export type EmuReply = {
@@ -291,6 +299,10 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   let sig: number | null = null;
   let sigName: string | null = null;
   let fault: GuestFault | null = null;
+  const cov: Arm64CoverageSink | null = opts.coverage ?? null;
+  if (cov !== null) {
+    cov.onEntry(0);
+  }
 
   while (true) {
     const pc: number = cpu.getPc();
@@ -340,6 +352,18 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
 
     const st: number = stepCpu(cpu, mem);
     totalSteps += 1;
+    if (cov !== null && (st === STEP_OK || st === STEP_SVC)) {
+      if (pc >= CODE_BASE && pc < CODE_BASE + opts.code.length) {
+        const execOff: number = pc - CODE_BASE;
+        cov.onInsn(execOff);
+        if (cpu.lastBranchDecision >= 0) {
+          cov.onBranch(execOff, cpu.lastBranchDecision === 1);
+        }
+      }
+      if (cpu.lastCallTarget >= CODE_BASE && cpu.lastCallTarget < CODE_BASE + opts.code.length) {
+        cov.onEntry(cpu.lastCallTarget - CODE_BASE);
+      }
+    }
 
     // Drain any watchpoint hits triggered by this instruction (reported at post-instruction PC).
     if (mem.pendingWatches.length > 0) {
@@ -805,8 +829,15 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
   let sig: number | null = null;
   let sigName: string | null = null;
   let fault: GuestFault | null = null;
+  const cov: Arm64CoverageSink | null = opts.coverage ?? null;
 
   try {
+    if (cov !== null) {
+      const entryOff: number | null = elfOffsetOf(mem.regions, cpu.getPc());
+      if (entryOff !== null) {
+        cov.onEntry(entryOff);
+      }
+    }
     while (true) {
       const pc: number = cpu.getPc();
 
@@ -835,6 +866,21 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
 
       const st: number = stepCpu(cpu, mem);
       totalSteps += 1;
+      if (cov !== null && (st === STEP_OK || st === STEP_SVC)) {
+        const execOff: number | null = elfOffsetOf(mem.regions, pc);
+        if (execOff !== null) {
+          cov.onInsn(execOff);
+          if (cpu.lastBranchDecision >= 0) {
+            cov.onBranch(execOff, cpu.lastBranchDecision === 1);
+          }
+        }
+        if (cpu.lastCallTarget >= 0) {
+          const callOff: number | null = elfOffsetOf(mem.regions, cpu.lastCallTarget);
+          if (callOff !== null) {
+            cov.onEntry(callOff);
+          }
+        }
+      }
 
       if (mem.pendingWatches.length > 0) {
         const postPc: number = cpu.getPc();
