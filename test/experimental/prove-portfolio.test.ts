@@ -342,6 +342,10 @@ test("crosscheckSolversSideBySide and batch execution enforce two-solver agreeme
 test("live side-by-side z3 + bitwuzla: direct flags, portfolio race, and --crosscheck-solver CLI", async () => {
   const z3 = resolveSolver("z3");
   const bw = resolveSolver("bitwuzla");
+  if (process.env["ZERO_REQUIRE_BITWUZLA"] === "1") {
+    assert.equal(z3.ok, true, "ZERO_REQUIRE_BITWUZLA=1 but z3 not found");
+    assert.equal(bw.ok, true, "ZERO_REQUIRE_BITWUZLA=1 but bitwuzla not found");
+  }
   if (!z3.ok || !bw.ok) return;
 
   // 1. Direct bitwuzla unsat + real timeout
