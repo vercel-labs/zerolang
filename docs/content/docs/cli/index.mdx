@@ -54,9 +54,9 @@ on the built-in interpreter.
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 | `zero pack` | | [WebAssembly hex tools](/docs/wasm/hex-tools) | Writes exact raw bytes from an authored `.hex` file to `--out` |
 | `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
-| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, or Memory64 module against a target and profile |
-| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32` or `wasm64` `.wasm` module on the built-in interpreter |
-| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32` or `wasm64` leaf or module under a profile |
+| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core and SIMD module against a target and profile |
+| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `.wasm` module on the built-in interpreter |
+| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a wasm32 leaf or module under a profile |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -69,8 +69,8 @@ change or be removed without a major release.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` (`docs/experimental/hex-index.md`) |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` ([Proving routines](/docs/prove)) |
+| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, and `wasm32` (`docs/experimental/hex-index.md`) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, and `wasm32` ([Proving routines](/docs/prove)) |
 
 ## Exit codes
 
@@ -110,7 +110,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.15.0 (linux-x86_64)`, where the value
