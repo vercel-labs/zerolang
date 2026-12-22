@@ -2374,7 +2374,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
                 secondarySolver: opts.secondarySolver,
                 crosscheckSolver: crosscheckEnabled,
                 parallelism: opts.parallelism,
-                partJobs: effectiveJobs,
+                partJobs: Math.max(1, Math.floor(effectiveJobs / workerCount)),
                 abortSignal: waveAbort,
                 disableLiaFastpath: opts.disableLiaFastpath,
                 collectCounterexample: collectCe,
