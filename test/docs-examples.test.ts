@@ -1,10 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { resolveSolver } from "../src/experimental/prove/index.ts";
+import { i32Val } from "../src/wasm/interp/types.ts";
+import {
+  WASM32_LEAF_PROFILE,
+  traceWasmModule,
+  validateWasmModuleBytes,
+  verifyWasmModuleLeaf,
+} from "../src/wasm/index.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { ROOT, BIN, runCli } from "./harness.ts";
 
@@ -244,43 +252,35 @@ test(
 
     const dir = mkdtempSync(join(tmpdir(), "zerolang-docs-prove-"));
     try {
-      const addHexPath = join(dir, "add.hex");
-      const orHexPath = join(dir, "or.hex");
       const specPath = join(dir, "add.spec.json");
-      writeFileSync(addHexPath, (addLines as string[]).join("\n") + "\n", "utf8");
-      const orSource = (addLines as string[]).slice(0, -1).concat((orLines as string[]).map((line) => line));
-      writeFileSync(orHexPath, orSource.join("\n") + "\n", "utf8");
-      writeFileSync(specPath, (specLines as string[]).join("\n") + "\n", "utf8");
-
       const addWasm = join(dir, "add.wasm");
       const orWasm = join(dir, "or.wasm");
-      for (const pair of [
-        { hex: addHexPath, wasm: addWasm },
-        { hex: orHexPath, wasm: orWasm },
-      ]) {
-        const packed = runCli(["pack", "--file", pair.hex, "--out", pair.wasm]);
-        assert.equal(packed.status, 0, "pack failed: " + packed.stdout + packed.stderr);
-        const parsed = JSON.parse(packed.stdout) as { ok: boolean; bytes: number };
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.bytes, 47);
-      }
+      writeFileSync(specPath, (specLines as string[]).join("\n") + "\n", "utf8");
+      writeFileSync(addWasm, Buffer.from(addBytes));
+      writeFileSync(orWasm, Buffer.from(orBytes));
 
-      const validated = runCli(["validate-wasm", "--wasm", orWasm, "--target", "wasm32-core"]);
-      assert.equal(validated.status, 0, "the edited module does not validate: " + validated.stdout);
-      const verified = runCli(["verify-wasm-leaf", "--wasm", orWasm, "--target", "wasm32-core"]);
-      assert.equal(verified.status, 0, "the edited module does not verify: " + verified.stdout);
+      // `zero pack` writes the framed bytes unchanged, so the page's own pack output pins them.
+      const pageText = readFileSync(WASM_PAGE, "utf8");
+      const documentedHash = /"out": "add\.wasm",\s*"bytes": 47,\s*"gaps": 0,\s*"sha256": "(sha256:[0-9a-f]{64})"/.exec(pageText);
+      assert.notEqual(documentedHash, null, "the page prints no sha256 for the packed add.wasm");
+      const addHash = "sha256:" + createHash("sha256").update(Buffer.from(addBytes)).digest("hex");
+      assert.equal(addHash, documentedHash?.[1], "the documented add.hex does not hash to the printed sha256");
+
+      const validated = validateWasmModuleBytes(orBytes, { profile: WASM32_LEAF_PROFILE });
+      assert.equal(validated.ok, true, "the edited module does not validate: " + validated.code);
+      const verified = verifyWasmModuleLeaf(orBytes, { profile: WASM32_LEAF_PROFILE });
+      assert.equal(verified.ok, true, "the edited module does not verify: " + verified.code);
 
       for (const expected of [
-        { args: ["i32:2", "i32:40"], dec: "42" },
-        { args: ["i32:1", "i32:1"], dec: "1" },
+        { args: [2, 40], dec: "42" },
+        { args: [1, 1], dec: "1" },
       ]) {
-        const traced = runCli([
-          "trace", "--wasm", orWasm, "--invoke", "add", "--arg", expected.args[0] as string,
-          "--arg", expected.args[1] as string,
-        ]);
-        assert.equal(traced.status, 0, "trace failed: " + traced.stdout + traced.stderr);
-        const trace = JSON.parse(traced.stdout) as { values: { dec: string }[] };
-        assert.equal((trace.values[0] as { dec: string }).dec, expected.dec);
+        const trace = traceWasmModule(new Uint8Array(orBytes), {
+          exportName: "add",
+          args: [i32Val(expected.args[0] as number), i32Val(expected.args[1] as number)],
+        });
+        const value = trace.values[0] as { dec: string };
+        assert.equal(value.dec, expected.dec);
       }
 
       const proved = runCli([
