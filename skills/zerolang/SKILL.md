@@ -6,7 +6,8 @@ description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes w
 # zerolang
 
 Author machine code directly as hex bytes with no compiler, assembler, or code-generating script.
-All commands print JSON. Exit codes: `0` pass, `1` refusal or failure, `2` usage error on `stderr`.
+Commands print JSON (pass `--json` to `--version`, `--help`, `host-features`, and `skills`). Exit
+codes: `0` pass, `1` refusal or failure, `2` usage error on `stderr`.
 Never hand-edit `app`, `project.json`, or `receipt.json`.
 
 ## Core loop
@@ -14,15 +15,16 @@ Never hand-edit `app`, `project.json`, or `receipt.json`.
 ```sh
 zero --version --json
 zero --help
-zero new demo [--template elf64-pie|elf64-pie-simd|elf64-pie-cet|elf64-pie-arm64]
-zero verify-leaf [--target <id>] --file leaf.hex
+zero host-features --json
+zero new demo [--template elf64-pie|elf64-pie-simd|elf64-pie-avx2|elf64-pie-avx2-cet|elf64-pie-avx512|elf64-pie-avx512-cet|elf64-pie-cet|elf64-pie-arm64|elf64-pie-neon-arm64]
+zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex
 zero fmt [--target <id>] --file leaf.hex --check
 zero lint [--target <id>] --file leaf.hex
 zero write --project demo --range leaf_main \
   --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json
 zero verify --project demo
 zero test --project demo
-zero run-leaf [--target <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
+zero run-leaf [--target <id>] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
 zero run-elf --elf demo/app --project demo --stdin-hex "616263"
 zero fuzz --project demo --iterations 200 --seed 1
 zero receipt --project demo

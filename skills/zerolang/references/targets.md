@@ -5,9 +5,15 @@
 | Target | Leaf ABI | Trap slack | Profiles | Runtime |
 | --- | --- | --- | --- | --- |
 | `linux-x86_64` (default) | `rdi`=buf, `rsi`=len (`0..4096`), `rax`=ret, callee-saved `rbx`,`rbp`,`r12`-`r15`, 128 B red zone | `0xCC` | `zerolang-leaf-v1`, `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, `zerolang-avx512-v1` | `guest-exec` (Linux x86-64) |
-| `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30`, `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
+| `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30` and `v8`-`v15` (`d8`-`d15`), `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
 | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` | Exported wasm functions, explicit memory `max` | `0x00` (`unreachable`) | `zerolang-wasm32-leaf-v1`, `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1` | Built-in interpreter on all hosts |
+| `wasm64-core`, `wasm64-browser` | Memory64 (`i64` linear memory, explicit `max`) | `0x00` (`unreachable`) | `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, `zerolang-wasm64-browser-v1` | Dual decoding and `validate-wasm` only (`verify-wasm-leaf`, `trace`, hex tools, and `prove` refuse `wasm64`) |
 
+- Run `zero host-features --json` to inspect the host's supported ISA levels (`x86-64-v1` through
+  `x86-64-v4`, or `armv8-a`) and whether each profile can verify and run on this machine. All
+  shipped profiles (including `zerolang-avx2-v1`, `zerolang-avx512-v1`, and `zerolang-neon-arm64-v1`)
+  have `full` scope for verification, projects, ELF images, and proving. Pass `--profile <id>` to
+  `verify-leaf`, `run-leaf`, and `trace-leaf` whenever a leaf uses an extended profile.
 - For `linux-aarch64`, pass `--target linux-aarch64` to `verify-leaf`, `infer-contract`, `run-leaf`,
   `trace-leaf`, `fmt`, `lint`, `lint-offsets`, `offset propose`, and `lsp`.
 - For `wasm32-*` (`wasm32-core`, `wasm32-wasi`, `wasm32-browser`), pass `--target <id>` to hex tools
@@ -91,4 +97,4 @@ zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
 zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
 
-Project commands (`new`, `create`, `edit`, `write`, `test`) do not take `wasm32-*` targets.
+Project commands (`new`, `create`, `edit`, `write`, `test`) do not take `wasm32-*` or `wasm64-*` targets.
