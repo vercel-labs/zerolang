@@ -1066,7 +1066,13 @@ function lowerVecExpr(
       const src = bindBv(s, 128, aRaw);
       const width = expr.width;
       if (expr.laneBits === 128) {
-        return bindBv(s, width, width === 256 ? "(concat " + src + " " + src + ")" : src);
+        const expr128 =
+          width === 512
+            ? "(concat (concat " + src + " " + src + ") (concat " + src + " " + src + "))"
+            : width === 256
+              ? "(concat " + src + " " + src + ")"
+              : src;
+        return bindBv(s, width, expr128);
       }
       const laneBits = expr.laneBits;
       const lane = "((_ extract " + String(laneBits - 1) + " 0) " + src + ")";
@@ -2543,6 +2549,46 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const lo = lowerExprChecked(expr.lo, ctx);
       const hi = lowerExprChecked(expr.hi, ctx);
       if (lo === null || hi === null) return null;
+      // On vector routines (`ctx.curState.vecs !== null`), unroll finite constant-bound
+      // quantifiers of length <= 64 (up to a 512-bit ZMM lane count) into pure QF_ABV so
+      // Z3 bit-blasts 16B/32B/64B SIMD equality/search specs directly instead of timing out
+      // in MBQI. Gated on `ctx.curState.vecs !== null` to keep scalar `vc_set_sha256` unchanged.
+      if (
+        ctx.curState.vecs !== null &&
+        expr.lo.op === "lit" &&
+        expr.hi.op === "lit" &&
+        expr.lo.value.bit64 === 0 &&
+        expr.lo.value.hi === 0 &&
+        expr.hi.value.bit64 === 0 &&
+        expr.hi.value.hi === 0
+      ) {
+        const loN = expr.lo.value.lo >>> 0;
+        const hiN = expr.hi.value.lo >>> 0;
+        if (hiN >= loN && hiN - loN <= 64) {
+          if (hiN === loN) {
+            return { term: expr.quant === "forall" ? "true" : "false", safe: andSafe([lo.safe, hi.safe]) };
+          }
+          const prev = ctx.vars.get(expr.varName);
+          const terms: string[] = [];
+          const safes: string[] = [lo.safe, hi.safe];
+          for (let k = loN; k < hiN; k++) {
+            ctx.vars.set(expr.varName, bv64Int(k));
+            const b = lowerExprChecked(expr.body, ctx);
+            if (b === null) {
+              if (prev === undefined) ctx.vars.delete(expr.varName);
+              else ctx.vars.set(expr.varName, prev);
+              return null;
+            }
+            terms.push(b.term);
+            safes.push(b.safe);
+          }
+          if (prev === undefined) ctx.vars.delete(expr.varName);
+          else ctx.vars.set(expr.varName, prev);
+          const op = expr.quant === "forall" ? "and" : "or";
+          const combined = terms.length === 1 ? (terms[0] as string) : "(" + op + " " + terms.join(" ") + ")";
+          return { term: combined, safe: andSafe(safes) };
+        }
+      }
       const qv = "qv_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const prev = ctx.vars.get(expr.varName);

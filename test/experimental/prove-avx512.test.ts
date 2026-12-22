@@ -685,10 +685,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcBcastZero = emitX64ProofVcs(hexBytes(bcastZeroMaskHex), specZeroBuf, null);
+  const vcBcastZero = emitX64ProofVcs(hexBytes(bcastZeroMaskHex), specZeroBuf, null, false, true);
   assert.equal(vcBcastZero.ok, true, vcBcastZero.ok ? "" : vcBcastZero.message);
   for (const vc of vcBcastZero.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null);
+  const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null, false, true);
   assert.equal(vcBcastOne.ok, true);
   for (const vc of vcBcastOne.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -704,10 +704,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcBcastPartialOk = emitX64ProofVcs(hexBytes(bcastPartialOkHex), spec4, null);
+  const vcBcastPartialOk = emitX64ProofVcs(hexBytes(bcastPartialOkHex), spec4, null, false, true);
   assert.equal(vcBcastPartialOk.ok, true, vcBcastPartialOk.ok ? "" : vcBcastPartialOk.message);
   for (const vc of vcBcastPartialOk.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcBcastPartialOob = emitX64ProofVcs(hexBytes(bcastPartialOobHex), spec4, null);
+  const vcBcastPartialOob = emitX64ProofVcs(hexBytes(bcastPartialOobHex), spec4, null, false, true);
   assert.equal(vcBcastPartialOob.ok, true);
   for (const vc of vcBcastPartialOob.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -721,10 +721,10 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcOk = emitX64ProofVcs(hexBytes(tailOkHex), spec16, null);
+  const vcOk = emitX64ProofVcs(hexBytes(tailOkHex), spec16, null, false, true);
   assert.equal(vcOk.ok, true, vcOk.ok ? "" : vcOk.message);
   for (const vc of vcOk.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const vcOob = emitX64ProofVcs(hexBytes(tailOobHex), spec16, null);
+  const vcOob = emitX64ProofVcs(hexBytes(tailOobHex), spec16, null, false, true);
   assert.equal(vcOob.ok, true);
   for (const vc of vcOob.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -737,7 +737,7 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcUnal = emitX64ProofVcs(alignCode, specUnal, null);
+  const vcUnal = emitX64ProofVcs(alignCode, specUnal, null, false, true);
   assert.equal(vcUnal.ok, true);
   for (const vc of vcUnal.vcs) assertValidSmt2(vc.smt2, vc.name);
   const { spec: specAl } = makeContractAndSpec(
@@ -747,7 +747,7 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
     [],
     [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
   );
-  const vcAl = emitX64ProofVcs(alignCode, specAl, null);
+  const vcAl = emitX64ProofVcs(alignCode, specAl, null, false, true);
   assert.equal(vcAl.ok, true);
   for (const vc of vcAl.vcs) assertValidSmt2(vc.smt2, vc.name);
 
