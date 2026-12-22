@@ -386,6 +386,32 @@ function exactAlign(value: number): number {
   return align;
 }
 
+/**
+ * The tracked value of an AArch64 `and`/`ands` with a bitmask immediate.
+ *
+ * A bitwise AND can only clear bits, so `x & mask <= x`: the upper bound, the upper offset
+ * relation to the span parameter, and the upper polynomial all survive the mask. The mask's
+ * trailing zero bits divide every result, so a mask that clears the low `k` bits
+ * (`x & ~(2^k - 1)`, which the decoder reports as `-(2^k)` when the 64-bit pattern is
+ * sign-extended) makes the result a multiple of `2^k`. That alignment is what lets an
+ * aligned limit (`and x4, x2, #~15`) hand a 16-byte vector load its full access-width slack
+ * when the loop guard compares the block offset against that limit.
+ *
+ * The immediate is the exact pattern the decoder decoded, or null when the pattern cannot be
+ * represented without losing bits; the caller models those cases as unknown.
+ */
+function andMaskCatalogInt(left: IntRegVal, mask: number): IntRegVal {
+  let probe = mask < 0 ? -mask : mask;
+  let trailingZeros = 0;
+  while (trailingZeros < 63 && probe > 0 && probe % 2 === 0) {
+    probe = probe / 2;
+    trailingZeros += 1;
+  }
+  const align = Math.pow(2, Math.min(trailingZeros, 6));
+  const hi = mask >= 0 ? Math.min(left.hi, mask) : left.hi;
+  return mkInt(0, hi, left.relReg, left.relMaxOff, align, null, null, left.symMax ?? left.symExact);
+}
+
 function mkInt(
   lo: number,
   hi: number,
@@ -2410,6 +2436,13 @@ function checkMemAccesses(
       if (rawIdx.lo < 0) {
         return `indexed memory access through ${access.index} may be negative`;
       }
+      // An AArch64 `SXTW` index sign-extends the index's low 32 bits, so a value with bit 31
+      // set becomes a negative 64-bit offset even though the register's canonical interval is
+      // non-negative. The offset is only usable once the index is proven to fit in a
+      // non-negative 32-bit range, which is the leaf verifier's rule in `bounds.ts`.
+      if (access.indexSigned32 === true && rawIdx.hi > 0x7fffffff) {
+        return `signed 32-bit indexed access through ${access.index} may sign-extend negative`;
+      }
       let effHi = rawIdx.hi;
       const capHi = affineCapUpper(arch, state, archNormalizeReg(arch, access.index));
       if (capHi !== null && capHi < effHi) {
@@ -2573,6 +2606,13 @@ function checkClobbers(
       continue;
     }
     if (arch.vectorRegs.indexOf(canon) >= 0) {
+      // AAPCS64 gives `v8`-`v15` (low halves `d8`-`d15`) to the caller, so a catalog routine
+      // may not write them at all. The catalog model tracks no vector state, so it cannot
+      // prove a save and restore the way it does for the callee-saved GPRs; refusing the
+      // write is the fail-closed answer, and it matches the leaf verifier.
+      if (arch.calleeSavedSimd.indexOf(canon) >= 0) {
+        return `writes ${canon}, which AAPCS64 requires a callee to preserve`;
+      }
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
       }
@@ -2901,6 +2941,40 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     return null;
   }
   if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) return null;
+  // AArch64 `cmp` compares `Rn` against `Rm` or an immediate and writes no destination
+  // register, so the two compared values are `srcReg` and `srcReg2`/`immediate`. The decoder
+  // reports `flagEffect: "cmp"` only for the identity forms (`subs xzr, Rn, Rm` without a
+  // shift, and `subs xzr, Rn, #imm`), so no operand modifier has to be applied, and `cmn`
+  // stays unmodeled because the decoder reports it as a plain flag clobber. The fact carries
+  // the instruction width: a 32-bit compare only refines a value the domain already holds
+  // inside 32 bits (a wider one is tracked as unknown, and the refiner then refuses to narrow
+  // it), so a narrow compare never bounds a wider register.
+  if (
+    arch.id === "linux-aarch64" &&
+    insn.flagEffect === "cmp" &&
+    insn.dstReg === null &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 0
+  ) {
+    const lhsReg = archNormalizeReg(arch, insn.srcReg);
+    const narrowSub = insn.opWidth === 32 ? "low32" : null;
+    const rhsReg = insn.srcReg2 !== null ? archNormalizeReg(arch, insn.srcReg2) : null;
+    const rhsImm =
+      rhsReg === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+        ? insn.immediate
+        : null;
+    if (rhsReg === null && rhsImm === null) return null;
+    return {
+      kind: "cmp",
+      width: insn.opWidth,
+      lhsReg,
+      lhsSub: narrowSub,
+      rhsReg,
+      rhsSub: narrowSub,
+      rhsImm,
+      rhsSlotVal: null,
+    };
+  }
   if (insn.flagEffect === "cmp" && insn.dstReg !== null) {
     const lhsReg = archNormalizeReg(arch, insn.dstReg);
     if (insn.memAccess.length === 0) {
@@ -3345,11 +3419,13 @@ function refineCatalogBranch(
   }
 
   // Signed comparisons when operands fit inside signed range [-2^(w-1), 2^(w-1)-1],
-  // or unsigned comparisons when non-negative.
+  // or unsigned comparisons when non-negative. `lt`/`gt` are the AArch64 spellings of the
+  // AT&T `l`/`g` conditions, and `lo`/`hs`/`ls`/`hi` are its unsigned ones.
   let cond = cc;
   const isSignedCond =
     cond === "l" || cond === "nge" || cond === "ge" || cond === "nl" ||
-    cond === "le" || cond === "ng" || cond === "g" || cond === "nle";
+    cond === "le" || cond === "ng" || cond === "g" || cond === "nle" ||
+    cond === "lt" || cond === "gt";
   if (isSignedCond) {
     const sMax = signMax(flags.width);
     const sMin = flags.width === 64 ? -0x80000000 : -(sMax + 1);
@@ -3363,17 +3439,17 @@ function refineCatalogBranch(
     ) {
       return next;
     }
-    if (cond === "l" || cond === "nge") cond = "b";
+    if (cond === "l" || cond === "nge" || cond === "lt") cond = "b";
     else if (cond === "ge" || cond === "nl") cond = "ae";
     else if (cond === "le" || cond === "ng") cond = "be";
     else cond = "a";
   } else if (lRaw.lo < 0 || rLo < 0) {
     return next;
   }
-  if (cond === "c" || cond === "nae") cond = "b";
-  if (cond === "nb" || cond === "nc") cond = "ae";
-  if (cond === "na") cond = "be";
-  if (cond === "nbe") cond = "a";
+  if (cond === "c" || cond === "nae" || cond === "lo") cond = "b";
+  if (cond === "nb" || cond === "nc" || cond === "hs") cond = "ae";
+  if (cond === "na" || cond === "ls") cond = "be";
+  if (cond === "nbe" || cond === "hi") cond = "a";
 
   const updateL = (
     lo: number,
@@ -4165,6 +4241,18 @@ function stepCatalogInsn(
           ok: false,
           code: "stack-imbalance",
           message: `callee-saved register ${saved} was not restored before ret`,
+        };
+      }
+    }
+    // A callee-saved SIMD register cannot be shown restored here, because the catalog model
+    // tracks no vector state, so a contract that lets the routine clobber one is refused at
+    // the return even when the contract was built by hand instead of read from JSON.
+    for (const savedSimd of arch.calleeSavedSimd) {
+      if (contract.abi.clobbers.indexOf(savedSimd) >= 0) {
+        return {
+          ok: false,
+          code: "clobber-violation",
+          message: `callee-saved SIMD register ${savedSimd} is declared in abi.clobbers`,
         };
       }
     }
@@ -5029,6 +5117,14 @@ function stepCatalogInsn(
       }
       // A 64-bit `eon`/`orn` of a value with itself sets every bit, which the tracked range
       // cannot hold: the result stays unknown.
+    } else if (
+      (op === "and" || op === "ands") &&
+      insn.srcReg2 === null &&
+      insn.immediate !== null &&
+      left.tag === "int" &&
+      left.lo >= 0
+    ) {
+      res = andMaskCatalogInt(left, insn.immediate);
     } else if (left.tag === "ptr" || right.tag === "ptr") {
       if (op === "add" || op === "adds") {
         if (left.tag === "ptr" && rightExact !== null) {
@@ -5149,6 +5245,26 @@ function stepCatalogInsn(
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  // AArch64 move-wide: `movz Rd, #imm16, lsl #shift` writes one exact constant, which is the
+  // usual way a scalar leaf seeds a loop counter or an accumulator. `movn` and `movk` are
+  // left unmodeled, because the decoded value is either a sign-wrapped pattern or a merge
+  // into the register's old contents, and both stay unknown.
+  if (
+    arch.id === "linux-aarch64" &&
+    insn.opClass === "mov" &&
+    insn.opName === "movz" &&
+    insn.dstReg !== null &&
+    insn.srcReg === null &&
+    insn.memAccess.length === 0 &&
+    insn.immediate !== null &&
+    insn.immediate >= 0 &&
+    insn.immediate <= MAX_TRACKED
+  ) {
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, mkInt(insn.immediate, insn.immediate));
     finishFlags();
     return { ok: true, state: next };
   }
@@ -5748,6 +5864,54 @@ function stepCatalogInsn(
   return { ok: true, state: next };
 }
 
+/**
+ * The monotone step of an AArch64 counter update, or 0 when the update is not a proven step.
+ *
+ * AArch64 arithmetic is three-address, so a counter update is `add Rd, Rn, Rm` or
+ * `add Rd, Rn, #imm` with `Rd == Rn`; the destination has to be the counter itself, read from
+ * its own value. The step must advance it: an immediate in `1..4096`, or a register proven
+ * `>= 1` after its shift or extension. Neither the update nor the subtraction may wrap or
+ * underflow at the encoded width. A register step that may be zero, or that the model cannot
+ * bound at all, is not a step, so the loop certificate fails closed instead of assuming that
+ * the counter moves.
+ */
+function arm64CatalogStepSign(
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  state: CatState | null,
+  val: CatRegVal,
+  reg: string,
+): number {
+  if (insn.opName !== "add" && insn.opName !== "sub") return 0;
+  if (insn.srcReg === null || archNormalizeReg(arch, insn.srcReg) !== reg) return 0;
+  if (val.tag !== "int" || val.lo < 0) return 0;
+  const width = insn.opWidth === 32 ? 32 : 64;
+  const widthLimit = width === 32 ? 0xffffffff : Number.MAX_SAFE_INTEGER;
+  let stepLo: number;
+  let stepHi: number;
+  if (insn.srcReg2 === null) {
+    if (insn.immediate === null || insn.immediate < 1 || insn.immediate > 4096) return 0;
+    stepLo = insn.immediate;
+    stepHi = insn.immediate;
+  } else {
+    if (state === null) return 0;
+    const modifier = insn.src2Modifier === undefined ? null : insn.src2Modifier;
+    const raw = readGprSub(arch, state, insn.srcReg2, width === 32 ? "low32" : null);
+    const rhs = applyCatalogModifier(raw, modifier, width);
+    if (rhs.tag !== "int" || rhs.lo < 1) return 0;
+    stepLo = rhs.lo;
+    stepHi = rhs.hi;
+  }
+  if (insn.opName === "add") {
+    // No wrap: every value the counter can hold, plus the largest step, stays in the width.
+    if (!isFiniteHi(val.hi) || val.hi + stepHi > widthLimit) return 0;
+    return stepLo >= 1 ? 1 : 0;
+  }
+  // No underflow: the counter cannot pass zero.
+  if (val.lo < stepHi) return 0;
+  return -1;
+}
+
 /** Monotone step direction of `insn` on `reg`: +1 increasing, -1 decreasing, 0 non-monotone. */
 function catalogStepSign(arch: ArchDescriptor, insn: DecodedInsn, state: CatState | null, reg: string): number {
   if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return 0;
@@ -5755,6 +5919,9 @@ function catalogStepSign(arch: ArchDescriptor, insn: DecodedInsn, state: CatStat
   const val = state !== null ? (state.regs[gprIdx(arch, reg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
   const wide = insn.opWidth === 64 || (insn.opWidth === 32 && val.tag === "int" && val.hi <= 0x7fffffff);
   if (!wide) return 0;
+  if (arch.id === "linux-aarch64") {
+    return arm64CatalogStepSign(arch, insn, state, val, reg);
+  }
   if (insn.opName === "inc") return 1;
   if (insn.opName === "dec") return -1;
   if (insn.opName === "add" && insn.srcReg === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= 4096) {
