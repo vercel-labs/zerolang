@@ -710,14 +710,31 @@ function mulU32xU32To64(a: number, b: number): U64Word {
 function loadMemVec(
   state: X64ConcreteState,
   addr: U64Word,
-  bytes: 4 | 8 | 16 | 32 | 64,
+  bytes: 1 | 4 | 8 | 16 | 32 | 64,
   maskReg?: number,
   elemBits?: 8 | 16 | 32 | 64,
+  broadcastMaskBits?: number,
 ): Uint32Array | null {
   const out = new Uint32Array(16);
   if (maskReg !== undefined && maskReg >= 1 && maskReg <= 7) {
     const { k } = ensureZmmAndK(state);
     const mv = k[maskReg] as U64Word;
+    if (broadcastMaskBits !== undefined) {
+      let anyOn = false;
+      for (let i = 0; i < broadcastMaskBits; i++) {
+        if (maskBitOf(mv, i)) {
+          anyOn = true;
+          break;
+        }
+      }
+      if (!anyOn) return out;
+      const off = memOffsetInWindow(state, addr, bytes);
+      if (off === null) return null;
+      for (let i = 0; i < bytes; i++) {
+        setVecByte(out, i, state.mem[off + i] as number);
+      }
+      return out;
+    }
     const elemBytes = (elemBits ?? 8) / 8;
     const nLanes = bytes / elemBytes;
     for (let lane = 0; lane < nLanes; lane++) {
@@ -857,7 +874,7 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
     case "vecLoad": {
       const ea = evalAddr(state, expr.addr);
       if (ea === null) return null;
-      return loadMemVec(state, ea, expr.bytes, expr.maskReg, expr.elemBits);
+      return loadMemVec(state, ea, expr.bytes, expr.maskReg, expr.elemBits, expr.broadcastMaskBits);
     }
     case "vecFromGpr": {
       const v = evalExpr(state, tmps, expr.expr);

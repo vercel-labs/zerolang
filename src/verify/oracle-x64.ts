@@ -1080,6 +1080,10 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   const layout = form.layout;
   const modrmAt = cur.pos;
 
+  if (st.evex && form.mnemonic === "vpsrldq" && (st.aaa !== 0 || st.zeroing)) {
+    return fail(cur, offset, "a masked " + form.mnemonic + " is architecturally undefined");
+  }
+
   const evexHighRm = st.evex && st.x;
   const evexRegIdx = (reg: number): number => reg | (st.evex && st.r2 ? 16 : 0);
   const maskSuf = (): string =>

@@ -166,10 +166,12 @@ export type IrVecExpr =
   | {
       kind: "vecLoad";
       addr: IrAddr;
-      bytes: 4 | 8 | 16 | 32 | 64;
+      bytes: 1 | 4 | 8 | 16 | 32 | 64;
       maskReg?: number;
       zeroing?: boolean;
       elemBits?: 8 | 16 | 32 | 64;
+      /** For masked EVEX memory broadcasts: suppress memory faults only when all `broadcastMaskBits` low mask bits are 0. */
+      broadcastMaskBits?: number;
     }
   | { kind: "vecFromGpr"; expr: IrExpr; bits: 32 | 64 }
   | { kind: "vecBinOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; b: IrVecExpr }

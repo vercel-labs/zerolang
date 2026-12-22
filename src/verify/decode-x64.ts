@@ -1496,41 +1496,43 @@ function decodeVectorLayout(
   const opClass = form.opClass;
   const name = form.mnemonic;
 
-  // EVEX masking and zeroing rules (Intel SDM Vol. 2A):
+  // EVEX masking and zeroing rules (Intel SDM Vol. 2A/2B):
   //   - `z == 1` with `aaa == 0` is `#UD` (already refused in `decodeEvex`).
   //   - `z == 1` is `#UD` on memory-destination stores, compare-to-mask, and gathers.
-  //   - `vpmovb2m` (`mov_to_mask`) takes no opmask (`aaa == 0`, `z == 0`).
+  //   - `vpsrldq` and `vpmovb2m` (`mov_to_mask`) take no opmask (`aaa == 0`, `z == 0` required; `#UD` otherwise).
   const allowsMask =
-    layout === "vec3" ||
-    layout === "movload" ||
-    layout === "movstore" ||
-    layout === "shiftimm" ||
-    layout === "shiftimm_d" ||
-    layout === "pmovzxwd" ||
-    layout === "bcast8" ||
-    layout === "bcast32" ||
-    layout === "bcast64" ||
-    layout === "bcast128" ||
-    layout === "bcast_gpr8" ||
-    layout === "bcast_gpr32" ||
-    layout === "bcast_gpr64" ||
-    layout === "cmp_to_mask" ||
-    layout === "cmp_to_mask_noimm" ||
-    layout === "gather_dd";
+    name !== "vpsrldq" &&
+    (layout === "vec3" ||
+      layout === "movload" ||
+      layout === "movstore" ||
+      layout === "shiftimm" ||
+      layout === "shiftimm_d" ||
+      layout === "pmovzxwd" ||
+      layout === "bcast8" ||
+      layout === "bcast32" ||
+      layout === "bcast64" ||
+      layout === "bcast128" ||
+      layout === "bcast_gpr8" ||
+      layout === "bcast_gpr32" ||
+      layout === "bcast_gpr64" ||
+      layout === "cmp_to_mask" ||
+      layout === "cmp_to_mask_noimm" ||
+      layout === "gather_dd");
   const allowsZeroing =
-    layout === "vec3" ||
-    layout === "movload" ||
-    layout === "movstore" ||
-    layout === "shiftimm" ||
-    layout === "shiftimm_d" ||
-    layout === "pmovzxwd" ||
-    layout === "bcast8" ||
-    layout === "bcast32" ||
-    layout === "bcast64" ||
-    layout === "bcast128" ||
-    layout === "bcast_gpr8" ||
-    layout === "bcast_gpr32" ||
-    layout === "bcast_gpr64";
+    name !== "vpsrldq" &&
+    (layout === "vec3" ||
+      layout === "movload" ||
+      layout === "movstore" ||
+      layout === "shiftimm" ||
+      layout === "shiftimm_d" ||
+      layout === "pmovzxwd" ||
+      layout === "bcast8" ||
+      layout === "bcast32" ||
+      layout === "bcast64" ||
+      layout === "bcast128" ||
+      layout === "bcast_gpr8" ||
+      layout === "bcast_gpr32" ||
+      layout === "bcast_gpr64");
   if (st.evex && st.aaa !== 0 && !allowsMask) {
     return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
   }
@@ -1964,6 +1966,9 @@ function decodeVectorLayout(
   }
 
   if (layout === "bcast128") {
+    if (st.evex && ll === 128) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} requires 256-bit or 512-bit vector length`);
+    }
     if (!need(cur, 1)) {
       return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
     }

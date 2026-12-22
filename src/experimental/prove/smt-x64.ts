@@ -194,6 +194,8 @@ type RecordedMemAccess = {
   maskExpr?: string;
   /** Element lane byte width when `maskExpr !== undefined`. */
   elemBytes?: number;
+  /** When set, memory fault is suppressed if all low `broadcastMaskBits` of `maskExpr` are 0. */
+  broadcastMaskBits?: number;
   declCount: number;
   defCount: number;
   pathSnapshot: string[];
@@ -878,6 +880,7 @@ function lowerVecExpr(
         maskExpr = s.kregs[expr.maskReg as number] as string;
         elemBytes = (expr.elemBits ?? 8) / 8;
       }
+      const broadcastMaskBits = hasMask ? expr.broadcastMaskBits : undefined;
       s.memAccesses.push({
         addr: boundAddr,
         width: expr.bytes,
@@ -885,15 +888,23 @@ function lowerVecExpr(
         write: false,
         maskExpr,
         elemBytes,
+        broadcastMaskBits,
         declCount: s.decls.length,
         defCount: s.defs.length,
         pathSnapshot: s.path.slice(),
       });
-      const raw =
-        maskExpr !== undefined && elemBytes !== undefined
-          ? loadMemBytesLeMasked(s.mem, boundAddr, expr.bytes, maskExpr, elemBytes)
-          : loadMemBytesLe(s.mem, boundAddr, expr.bytes);
       const rawBits = expr.bytes * 8;
+      let raw: string;
+      if (maskExpr !== undefined && broadcastMaskBits !== undefined) {
+        const activeSlice =
+          broadcastMaskBits === 64 ? maskExpr : "((_ extract " + String(broadcastMaskBits - 1) + " 0) " + maskExpr + ")";
+        const anyActive = "(not (= " + activeSlice + " " + bvZeroN(broadcastMaskBits) + "))";
+        raw = "(ite " + anyActive + " " + loadMemBytesLe(s.mem, boundAddr, expr.bytes) + " " + bvZeroN(rawBits) + ")";
+      } else if (maskExpr !== undefined && elemBytes !== undefined) {
+        raw = loadMemBytesLeMasked(s.mem, boundAddr, expr.bytes, maskExpr, elemBytes);
+      } else {
+        raw = loadMemBytesLe(s.mem, boundAddr, expr.bytes);
+      }
       if (rawBits === 128 || rawBits === 256 || rawBits === 512) return bindBv(s, rawBits, raw);
       return bindBv(s, 128, "((_ zero_extend " + String(128 - rawBits) + ") " + raw + ")");
     }
@@ -3818,6 +3829,14 @@ export function emitX64ProofVcs(
       const inRegions = inAny.length === 1 ? (inAny[0] as string) : "(or " + inAny.join(" ") + ")";
       return "(and " + noWrap + " " + inRegions + ")";
     };
+    if (acc.maskExpr !== undefined && acc.broadcastMaskBits !== undefined) {
+      // Masked EVEX memory broadcasts (`vpbroadcastb/d/q`, `vbroadcasti32x4`) suppress faults
+      // iff every low `broadcastMaskBits` bit of `k[maskReg]` is 0.
+      const nBits = acc.broadcastMaskBits;
+      const activeSlice = nBits === 64 ? acc.maskExpr : "((_ extract " + String(nBits - 1) + " 0) " + acc.maskExpr + ")";
+      const anyActive = "(not (= " + activeSlice + " " + bvZeroN(nBits) + "))";
+      return "(=> " + anyActive + " " + spanInRegions(acc.addr, acc.width) + ")";
+    }
     if (acc.maskExpr !== undefined && acc.elemBytes !== undefined) {
       // EVEX masked memory fault suppression: check bounds only for active lanes (`k[i] == 1`),
       // and check alignment only when at least one active lane bit is 1 (Intel SDM Vol. 2A).

@@ -386,7 +386,30 @@ test("Intel SDM #UD zeroing rules, EVEX embedded broadcast, and refused AVX-512 
   assert.equal(decodeLeaf(hexBytes("62 f1 7f c9 7f 07")).ok, false, "{z} on memory store must be refused");
   // 3. #UD: {z} on compare-to-mask -> vpcmpeqb k1{k2}{z}, zmm0, zmm1
   assert.equal(decodeLeaf(hexBytes("62 f1 7d ca 74 c9")).ok, false, "{z} on compare-to-mask must be refused");
-  // 4. EVEX embedded broadcast (b=1) -> 62 f1 75 58 ef 07
+  // 4. #UD: masked vpsrldq (aaa=1), masked vpmovb2m (aaa=2), and 128-bit vbroadcasti32x4 must be refused by both decoders
+  //    AND confirmed to raise SIGILL (#UD) on real AVX-512 silicon!
+  const udCases = [
+    { name: "masked vpsrldq (aaa=1)", hex: "62 f1 7d 49 73 d9 04" },
+    { name: "masked vpmovb2m (aaa=2)", hex: "62 f2 7e 4a 29 c8" },
+    { name: "128-bit vbroadcasti32x4", hex: "62 f2 7d 08 5a 07" },
+  ];
+  for (const uc of udCases) {
+    assert.equal(decodeLeaf(hexBytes(uc.hex)).ok, false, `${uc.name} must be refused by primary decoder`);
+    if (hostSupportsAvx512()) {
+      const r = Array.from({ length: 16 }, () => ({ lo: 0, hi: 0 }));
+      r[4] = { lo: CPU_SCRATCH_BASE_LO + 128, hi: 0 };
+      r[7] = { lo: CPU_SCRATCH_BASE_LO, hi: 0 };
+      const fault = runAvx512FaultCheckOnRealCpu(uc.hex, {
+        regs: r,
+        zmm: new Uint32Array(512),
+        k: Array.from({ length: 8 }, () => ({ lo: 1, hi: 0 })),
+        flags: defaultFlags(),
+        mem: new Uint8Array(128),
+      });
+      assert.equal(fault.signal, "SIGILL", `${uc.name} must raise SIGILL (#UD) on real AVX-512 silicon`);
+    }
+  }
+  // 5. EVEX embedded broadcast (b=1) -> 62 f1 75 58 ef 07
   assert.equal(decodeLeaf(hexBytes("62 f1 75 58 ef 07")).ok, false, "EVEX embedded broadcast must be refused");
   // 5. EVEX gather (vpgatherdd zmm0{k1}, [rdi + zmm1*4]) -> havoc, refused by prover fail-closed
   const gatherHex = "62 f2 7d 49 90 04 8f c3";
@@ -561,7 +584,43 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
       runAvx512FaultCheckOnRealCpu("62 f1 fd 49 6f 07", { regs: aRegs, zmm, k: kOne, flags: defaultFlags(), mem }).signal,
       "SIGSEGV",
     );
+
+    // 1e. Real Xeon: masked memory broadcasts (`vpbroadcastb` & `vbroadcasti32x4`) pointing directly
+    // at PROT_NONE `0x407000` suppress faults when `k1 == 0` (exit 0) and SIGSEGV when `k1 == 1`!
+    const bRegs: U64Word[] = Array.from({ length: 16 }, () => ({ lo: 0, hi: 0 }));
+    bRegs[4] = { lo: CPU_SCRATCH_BASE_LO + 128, hi: 0 };
+    bRegs[7] = { lo: 0x407000, hi: 0 };
+    for (const bcastHex of ["62 f2 7d c9 78 07", "62 f2 7d c9 5a 07"]) {
+      assert.equal(
+        runAvx512FaultCheckOnRealCpu(bcastHex, { regs: bRegs, zmm, k: kZero, flags: defaultFlags(), mem }).status,
+        0,
+        `${bcastHex} with k1=0 must suppress fault on PROT_NONE`,
+      );
+      assert.equal(
+        runAvx512FaultCheckOnRealCpu(bcastHex, { regs: bRegs, zmm, k: kOne, flags: defaultFlags(), mem }).signal,
+        "SIGSEGV",
+        `${bcastHex} with k1=1 must SIGSEGV on PROT_NONE`,
+      );
+    }
   }
+
+  // 2a. --smt-only VC check for masked memory broadcast fault suppression:
+  // `xor eax, eax; kmovq k1, rax; vpbroadcastb zmm0{k1}{z}, [rdi]; vzeroupper; ret` on 0-byte buffer -> PROVES!
+  const bcastZeroMaskHex = "31 c0 c4 e1 fb 92 c8 62 f2 7d c9 78 07 c5 f8 77 c3";
+  const bcastOneMaskHex = "b8 01 00 00 00 c4 e1 fb 92 c8 62 f2 7d c9 78 07 c5 f8 77 31 c0 c3";
+  const { spec: specZeroBuf } = makeContractAndSpec(
+    "test/bcast_zero_mask",
+    [ptrParam("rdi", "buf", "read", 0)],
+    [u64Param("rax", "out")],
+    [],
+    [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  );
+  const vcBcastZero = emitX64ProofVcs(hexBytes(bcastZeroMaskHex), specZeroBuf, null);
+  assert.equal(vcBcastZero.ok, true, vcBcastZero.ok ? "" : vcBcastZero.message);
+  for (const vc of vcBcastZero.vcs) assertValidSmt2(vc.smt2, vc.name);
+  const vcBcastOne = emitX64ProofVcs(hexBytes(bcastOneMaskHex), specZeroBuf, null);
+  assert.equal(vcBcastOne.ok, true);
+  for (const vc of vcBcastOne.vcs) assertValidSmt2(vc.smt2, vc.name);
 
   // 2. --smt-only VC emission + syntax check + live Z3 proof of masked tail load on a 16-byte buffer
   const tailOkHex = "b8 ff ff 00 00 c4 e1 fb 92 c8 62 f1 7f c9 6f 07 c5 f8 77 31 c0 c3";
@@ -604,6 +663,14 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
   for (const vc of vcAl.vcs) assertValidSmt2(vc.smt2, vc.name);
 
   if (HAS_Z3) {
+    for (const vc of vcBcastZero.vcs) {
+      if (vc.kind === "proof") assert.equal(z3Status(vc.smt2), "unsat", `bcast zero-mask VC ${vc.name} failed`);
+    }
+    assert.equal(
+      vcBcastOne.vcs.some((vc) => vc.kind === "proof" && z3Status(vc.smt2) === "sat"),
+      true,
+      "masked memory broadcast with k1=1 on 0-byte buffer must be refuted by Z3",
+    );
     for (const vc of vcOk.vcs) {
       if (vc.kind === "proof") assert.equal(z3Status(vc.smt2), "unsat", `VC ${vc.name} failed`);
     }

@@ -1347,7 +1347,15 @@ function liftAvx512OrBzhi(insn: DecodedInsn, nextOffset: number): LiftedInsn | n
             kind: "vecBroadcast",
             width,
             laneBits: 128,
-            a: { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: 16 },
+            a: {
+              kind: "vecLoad",
+              addr: memToAddr(mem, nextOffset),
+              bytes: 16,
+              maskReg,
+              zeroing,
+              elemBits: 32,
+              broadcastMaskBits: maskReg !== undefined ? width / 32 : undefined,
+            },
           },
           maskReg,
           zeroing,
@@ -1358,13 +1366,16 @@ function liftAvx512OrBzhi(insn: DecodedInsn, nextOffset: number): LiftedInsn | n
     const laneBits: 8 | 32 | 64 | null =
       insn.opName === "vpbroadcastb" ? 8 : insn.opName === "vpbroadcastd" ? 32 : insn.opName === "vpbroadcastq" ? 64 : null;
     if (laneBits === null) return null;
-    const elemBytes = laneBits / 8;
+    const elemBytes = (laneBits / 8) as 1 | 4 | 8;
     if (mem !== null && mem.kind === "read") {
-      const load: IrExpr = { kind: "load", addr: memToAddr(mem, nextOffset), width: elemBytes };
       const src: IrVecExpr = {
-        kind: "vecFromGpr",
-        expr: laneBits === 8 ? { kind: "zext", fromWidth: 8, toWidth: 32, x: load } : load,
-        bits: laneBits === 64 ? 64 : 32,
+        kind: "vecLoad",
+        addr: memToAddr(mem, nextOffset),
+        bytes: elemBytes,
+        maskReg,
+        zeroing,
+        elemBits: laneBits,
+        broadcastMaskBits: maskReg !== undefined ? width / laneBits : undefined,
       };
       return makeExact(insn, [
         {
