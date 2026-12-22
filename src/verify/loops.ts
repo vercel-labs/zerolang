@@ -205,34 +205,29 @@ function stepOf(
     return null;
   }
   const value = state.regs[regIdx] as RegVal;
-  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
-  if (!isWide) {
-    return null;
-  }
-  const imm = insn.immediate;
-  if (insn.opName === "inc") {
-    return { sign: 1, delta: 1, checkedBounds: false };
-  }
-  if (insn.opName === "dec") {
-    return { sign: -1, delta: -1, checkedBounds: false };
-  }
-  if (insn.opName === "add" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: false };
-  }
-  if (insn.opName === "sub" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    const d = -imm;
-    return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: false };
-  }
-  if (insn.opName === "lea" && insn.memAccess.length > 0) {
-    const access = insn.memAccess[0]!;
-    if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
-      return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
+  // Single-instruction BMI1 bitmask drain (`blsr reg, reg`): for any unsigned integer
+  // `1 <= reg <= 2^width - 1` (including bit-31 masks from 256-bit `vpmovmskb`),
+  // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot wrap/underflow.
+  if (
+    insn.opName === "blsr" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    archNormalizeReg(arch, insn.srcReg) === reg &&
+    isInt(value) &&
+    value.lo >= 1 &&
+    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED)
+  ) {
+    const reqSub = insn.opWidth === 32 ? "low32" : "full64";
+    if (insn.dstSubReg === reqSub && insn.srcSubReg === reqSub) {
+      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
     }
   }
-  // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any integer `reg >= 1`,
-  // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot underflow.
-  // Both `lea` and `and` must write the full 32-bit or 64-bit register with matching widths
-  // (a 16-bit `lea` preserves upper bits of `tmp` and can leave a positive counter unchanged).
+  // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any unsigned integer
+  // `1 <= reg <= 2^width - 1`, `0 <= (reg & (reg - 1)) < reg`, so the counter strictly
+  // decreases and cannot wrap/underflow. Both `lea` and `and` must write the full 32-bit
+  // or 64-bit register with matching widths (a 16-bit `lea` preserves upper bits of `tmp`
+  // and can leave a positive counter unchanged).
   if (
     insn.opName === "and" &&
     (insn.opWidth === 32 || insn.opWidth === 64) &&
@@ -265,6 +260,30 @@ function stepOf(
       if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
         return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
       }
+    }
+  }
+  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
+  if (!isWide) {
+    return null;
+  }
+  const imm = insn.immediate;
+  if (insn.opName === "inc") {
+    return { sign: 1, delta: 1, checkedBounds: false };
+  }
+  if (insn.opName === "dec") {
+    return { sign: -1, delta: -1, checkedBounds: false };
+  }
+  if (insn.opName === "add" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+    return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: false };
+  }
+  if (insn.opName === "sub" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+    const d = -imm;
+    return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: false };
+  }
+  if (insn.opName === "lea" && insn.memAccess.length > 0) {
+    const access = insn.memAccess[0]!;
+    if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+      return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
     }
   }
   return null;

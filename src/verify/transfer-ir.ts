@@ -440,11 +440,41 @@ function evalX64IrExpr(
       return topVal();
     case "vecMovemask":
       return intVal(0, expr.width === 256 ? 0xffffffff : 65535, null, null);
+    case "maskToGpr": {
+      if (expr.bits === 8) return intVal(0, 255, null, null);
+      if (expr.bits === 16) return intVal(0, 65535, null, null);
+      if (expr.bits === 32) return intVal(0, 0xffffffff, null, null);
+      return topVal();
+    }
+    case "popcnt":
+      return intVal(0, expr.width, null, null);
+    case "bzhi": {
+      const iv = evalX64IrExpr(state, tmps, tmpSrc, expr.index, profile, arch);
+      if (isInt(iv) && iv.lo >= 0 && iv.hi <= 31) {
+        const hiMask = iv.hi === 0 ? 0 : iv.hi === 31 ? 0x7fffffff : ((1 << iv.hi) - 1);
+        return intVal(0, hiMask, null, null);
+      }
+      return topVal();
+    }
     case "bitscan": {
       const sv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
       const nz = effectiveNonZeroWidth(sv);
+      if (expr.dir === "tzcnt" || expr.dir === "lzcnt") {
+        const hi = nz !== undefined && nz <= expr.width ? expr.width - 1 : expr.width;
+        return intVal(0, hi, null, null);
+      }
       if (nz !== undefined && nz <= expr.width) {
         return intVal(0, expr.width - 1, null, null);
+      }
+      return topVal();
+    }
+    case "bmiUnary": {
+      if (expr.op === "blsr") {
+        const sv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
+        const maxW = expr.width === 32 ? 0xffffffff : MAX_TRACKED;
+        if (isInt(sv) && sv.lo >= 0 && sv.hi <= maxW) {
+          return intVal(0, sv.lo >= 1 ? sv.hi - 1 : sv.hi, null, null);
+        }
       }
       return topVal();
     }
@@ -502,10 +532,14 @@ function flagFactFromX64Spec(
     return null;
   }
   if (spec.kind === "bitscan") {
+    if (spec.op === "tzcnt" || spec.op === "lzcnt") return null;
     const op = cmpOperandFromIrExpr(spec.src, tmpSrc, arch);
     if (op !== null && op.kind === "reg") {
       return { kind: "zeroFlag", width: spec.width, sub: op.sub, reg: op.reg };
     }
+    return null;
+  }
+  if (spec.kind === "bmiUnary" && spec.op === "blsr") {
     return null;
   }
   if (spec.kind === "alu" && spec.op === "sub") {
@@ -697,7 +731,10 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             const srcIdx = insn.srcReg !== null ? archGprIndex(arch, insn.srcReg) : -1;
             const srcVal = srcIdx >= 0 ? (next.regs[srcIdx] as RegVal) : topVal();
             const srcNz = effectiveNonZeroWidth(srcVal);
-            if (insn.memAccess.length === 0 && srcIdx >= 0 && srcNz !== undefined && srcNz <= stmt.value.width) {
+            if (stmt.value.dir === "tzcnt" || stmt.value.dir === "lzcnt") {
+              const provenNonZero = insn.memAccess.length === 0 && srcIdx >= 0 && srcNz !== undefined && srcNz <= stmt.value.width;
+              writeReg(next, reg, stmt.place.sub, intVal(0, provenNonZero ? stmt.value.width - 1 : stmt.value.width, null, null), arch);
+            } else if (insn.memAccess.length === 0 && srcIdx >= 0 && srcNz !== undefined && srcNz <= stmt.value.width) {
               writeReg(next, reg, stmt.place.sub, intVal(0, stmt.value.width - 1, null, null), arch);
             } else if (idx >= 0) {
               next.regs[idx] = topVal();
@@ -710,8 +747,22 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "writeVec":
+        case "writeMask":
           break;
         case "storeVec": {
+          if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.bytes);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            }
+          } else {
+            clobberAllSpills(next.frame);
+          }
+          break;
+        }
+        case "storeMask": {
           if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
             if (stmt.addr.index !== null) {
               clobberAllSpills(next.frame);
@@ -792,6 +843,12 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "setFlags": {
           flagsUpdated = true;
+          if (stmt.spec.kind === "bmiUnary" && stmt.spec.op === "blsr" && insn.dstReg !== null) {
+            const dIdx = archGprIndex(arch, insn.dstReg);
+            const sub = stmt.spec.width === 32 ? "low32" : "full64";
+            newFlags = dIdx >= 0 ? { kind: "zeroFlag", width: stmt.spec.width, sub, reg: dIdx } : null;
+            break;
+          }
           if (stmt.spec.kind === "bitscan") {
             if (
               insn.memAccess.length === 0 &&
@@ -966,6 +1023,14 @@ function evalArm64IrExpr(
       if (!expr.signed) {
         if (expr.width === 1) return intVal(0, 255, null, null);
         if (expr.width === 2) return intVal(0, 65535, null, null);
+      }
+      return topVal();
+    }
+    case "vecExtractGpr": {
+      if (insn.opName === "umov" && !expr.signed) {
+        if (expr.size === 0) return intVal(0, 255, null, null);
+        if (expr.size === 1) return intVal(0, 65535, null, null);
+        if (expr.size === 2) return intVal(0, 0xffffffff, null, null);
       }
       return topVal();
     }
@@ -1329,6 +1394,33 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
                 const sv = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
                 setFrameSpillSlot(next.frame, range.hi, sv);
               }
+            }
+          }
+          break;
+        }
+        case "writeVec":
+        case "loadVecMulti":
+          break;
+        case "storeVec": {
+          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.bytes);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            }
+          }
+          break;
+        }
+        case "storeVecMulti": {
+          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.nregs * stmt.bytesPerReg);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
             }
           }
           break;

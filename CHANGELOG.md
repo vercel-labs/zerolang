@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.14.4
+
+<!-- release:start -->
+
+### Features
+
+- A `zero prove` page documents the command, its modes, the contracts it checks, and the artifacts a proof emits ([#697](https://github.com/vercel-labs/zerolang/pull/697))
+
+### Fixes
+
+- `zero verify-elf` refuses an indirect jump, an indirect call, or a return that could reach a catalog or envelope syscall instruction. While the image holds the pinned envelope, an audited catalog syscall primitive, or a catalog placement whose bytes match its bundle, project code may contain no unresolved transfer, and a return is accepted only in a span entered by a direct `call` at offset 0 that issues no `syscall`, makes no call or memory write, and leaves the stack pointer alone, with or without `allowed_syscalls`. A catalog span whose bytes do not match its bundle is checked as project code, and a placement that cannot be resolved or matched is reported as the placement's own error ([#705](https://github.com/vercel-labs/zerolang/pull/705))
+- A direct branch or call into a catalog or envelope span must land on its first byte, an `rt_sigaction` handler must be `SIG_DFL`, `SIG_IGN`, or behind a null act pointer with the frame base unchanged between the handler store and the call, and an authored `rt_sigreturn` is refused as `elf-syscall` ([#700](https://github.com/vercel-labs/zerolang/pull/700))
+- A read-modify-write of the `rt_sigaction` `sa_handler` field is refused instead of being read as the field's value, because the write replaces the handler the verifier proved ([#698](https://github.com/vercel-labs/zerolang/pull/698))
+
+### Experimental
+
+- `zero prove` proves the SSE2 integer kernels `memchr_sse2`, `memcmp_sse2`, `strnlen_sse2`, and `pmovmskb_drain`, lifts every SSE2 integer form, and models `bsf`/`bsr` with a zero source ([#693](https://github.com/vercel-labs/zerolang/pull/693))
+- Side-channel proofs cover wasm32: the `ct_memeq8-wasm32` fixture discharges a functional and constant-time proof in one run, and a secret `if`, `br_if`, `br_table`, load address, `div_u`, `f32.add`, `clz`, shift count, unerased local or global, and public return are refused ([#683](https://github.com/vercel-labs/zerolang/pull/683))
+- Proof queries run on a pool of persistent solvers behind `--jobs`, with LPT scheduling, deterministic result order, and sibling cancellation ([#702](https://github.com/vercel-labs/zerolang/pull/702))
+- The side-channel analysis models direct calls interprocedurally and tail and indirect jumps, with `ct-secret-indirect-branch`, `ct-secret-stack-not-erased`, and per-callee declassification ([#695](https://github.com/vercel-labs/zerolang/pull/695))
+- Proof results are cached outside the repository, keyed on every soundness-relevant input, with a size cap, LRU eviction, and `--no-cache` and `--clear-cache` ([#699](https://github.com/vercel-labs/zerolang/pull/699))
+- Bit-vector queries are simplified and lowered to integer arithmetic, with an independent check that the lowered query proves the same thing ([#694](https://github.com/vercel-labs/zerolang/pull/694))
+- The side-channel prover admits `rol` and `ror` where the profile allows them and proves the ChaCha20 quarter round against the RFC 8439 vector ([#696](https://github.com/vercel-labs/zerolang/pull/696))
+- Side-channel proofs cover linux-aarch64: the `ct_memeq-arm64` contract discharges a functional and constant-time proof in one run, with refusals for secret branches, addresses, division, `clz`, shift counts, and `fadd`, and erasure rules for partial writes, `ccmp` flags, AAPCS64 upper halves, and stack depth ([#704](https://github.com/vercel-labs/zerolang/pull/704))
+- Verify and prove handle every modeled AVX2 integer form exactly, the SMT model agrees with the concrete evaluator over 256-bit state, a VEX.128 destination zeroes its upper 128 bits where the legacy SSE form preserves them, and the `avx2-memeq32` compare kernel proves under `zerolang-avx2-v1` ([#706](https://github.com/vercel-labs/zerolang/pull/706))
+- The `sse2-pmovmskb_drain` fixture and its contract match the routine again, and the SSE2 prove test no longer times out ([#707](https://github.com/vercel-labs/zerolang/pull/707))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.14.3
 
 <!-- release:start -->

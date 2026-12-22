@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [],
+  "returns": [{ "name": "out", "sort": "u64" }],
+  "requires": [],
+  "ensures": [{ "op": "eq", "a": { "op": "result", "name": "out" }, "b": { "op": "lit", "sort": "u64", "v": 0 } }]
+}

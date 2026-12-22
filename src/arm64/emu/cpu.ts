@@ -464,8 +464,8 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
   // 3. Loads and Stores: op0 = x1x0
   // -------------------------------------------------------------------------
   if ((op0 & 0x5) === 0x4) {
-    // Advanced SIMD ld1/st1
-    if (((word & 0xbf000000) >>> 0) === 0x0c000000) {
+    // Advanced SIMD ld1/st1/ld1r
+    if (((word & 0xbe000000) >>> 0) === 0x0c000000) {
       const st: number = execSimdLoadStore(word, cpu, mem);
       if (st === STEP_OK) cpu.setPc(nextPc);
       return st;

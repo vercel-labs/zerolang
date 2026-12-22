@@ -282,16 +282,17 @@ test("a wasm project with no ranges still fails when the module does not verify"
   assert.equal(parseOut(ok).ok, true);
 });
 
-test("an exception waives only the violation it covers, and a later uncovered store fails the range", () => {
+test("an exception waives only the violation it covers, and a later uncovered read fails the range", () => {
   const dir = fresh("zerolang-sec-waiver-span-");
   assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
   const appPath = join(dir, "app");
   const app = Buffer.from(readFileSync(appPath));
   const leafOff = 0x1100;
-  // `movzx eax, byte [rdi]` is the covered read, `mov [rdi], al` stores to the read-only
-  // input buffer, and `ret` ends the leaf. Only the read has an approved exception.
+  // `movzx eax, byte [rdi]` is the covered read and `movzx ecx, byte [rdi+1]` reads one byte
+  // past it, which no exception covers. A span that returns may not write memory, so the two
+  // violations are reads; only the first has an approved exception.
   const covered = [0x0f, 0xb6, 0x07];
-  const uncovered = [0x88, 0x07];
+  const uncovered = [0x0f, 0xb6, 0x4f, 0x01];
   const code = covered.concat(uncovered, [0xc3]);
   for (let i = 0; i < code.length; i++) {
     app[leafOff + i] = code[i] as number;
@@ -333,13 +334,13 @@ test("an exception waives only the violation it covers, and a later uncovered st
   };
   assert.equal(json.ok, false);
   assert.equal(json.code, "illegal-memory-access");
-  assert.equal(json.ranges[0]?.offset, covered.length, "the failure is the store after the waived read");
+  assert.equal(json.ranges[0]?.offset, covered.length, "the failure is the read after the waived one");
   assert.deepEqual(json.ranges[0]?.waivers, ["covered-read"]);
 
-  // With an exception on the store too, verification continues through the range and both
-  // violations are waived by the exception that covers each one.
+  // With an exception on the second read too, verification continues through the range and
+  // both violations are waived by the exception that covers each one.
   exceptions.exceptions.push({
-    id: "covered-store",
+    id: "covered-second-read",
     range_id: "leaf_main",
     offset: covered.length,
     length: uncovered.length,
@@ -359,7 +360,7 @@ test("an exception waives only the violation it covers, and a later uncovered st
   };
   assert.equal(bothJson.ok, true);
   assert.equal(bothJson.ranges[0]?.code, "waived");
-  assert.deepEqual(bothJson.ranges[0]?.waivers, ["covered-read", "covered-store"]);
+  assert.deepEqual(bothJson.ranges[0]?.waivers, ["covered-read", "covered-second-read"]);
 });
 
 test("many waived spans are verified in one bounded pass", () => {

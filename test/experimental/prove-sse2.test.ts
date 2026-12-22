@@ -6,12 +6,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { ROOT, runCli } from "../harness.ts";
+import { cli, ROOT } from "../harness.ts";
 import { X86_64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch, lintRegisterNamesForArch } from "../../src/arch/dispatch.ts";
 import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
 import { lintSource } from "../../src/lint/lint.ts";
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
 import { parseHexWithMap } from "../../src/verify/source-map.ts";
 import { verifyLeafShadow } from "../../src/verify/shadow-ir.ts";
 import { crossCheck } from "../../src/verify/cross-check.ts";
@@ -33,9 +34,17 @@ function hexBytes(hex: string): number[] {
   return hex.trim().split(/\s+/).map((p) => Number.parseInt(p, 16));
 }
 
-function runZero(args: readonly string[]): { status: number | null; stdout: string; stderr: string } {
-  const res = runCli(args);
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+function runZero(
+  args: readonly string[],
+  timeoutMs: number = 120_000,
+): { status: number | null; stdout: string; stderr: string } {
+  const { file, prefix } = cli();
+  const res = spawnSync(file, [...prefix, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: timeoutMs,
+  });
+  return { status: res.status ?? -1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
 function toDiffState(s: X64ConcreteState): X64DiffConcreteState {
@@ -314,11 +323,65 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
     assert.ok("code_va" in rec && "rodata_va" in rec && "rodata_offset" in rec && "rodata_bytes" in rec && "rodata_sha256" in rec && "elf_segment_align" in rec);
 
     if (HAS_Z3) {
-      const proved = runZero([...baseArgs, "--solver", "z3", "--timeout-ms", "30000"]);
+      // Multi-VC SSE2 kernels (especially memcmp_sse2) can exceed runCli's 30 s spawn cap on busy runners;
+      // runZero uses cli() with a 120 s subprocess timeout while keeping per-VC --timeout-ms 30000.
+      const proved = runZero([...baseArgs, "--solver", "z3", "--timeout-ms", "30000"], 120_000);
       assert.equal(proved.status, 0, `${k.name} live Z3 proof failed: ${proved.stdout}${proved.stderr}`);
       const pRec = JSON.parse(proved.stdout) as { ok: boolean; verdict: string };
       assert.equal(pRec.ok, true);
       assert.equal(pRec.verdict, "PROVED");
+    }
+  }
+
+  // Concrete execution check on sse2-pmovmskb_drain.hex: verify 40 0f b6 c6 reads `sil` (not `dh`)
+  // and returns the last matching index (11) even when `dh` matches a later byte (index 14).
+  const drainText = readFileSync(join(FIXTURES, "sse2-pmovmskb_drain.hex"), "utf8");
+  const drainParsed = parseHexInput(drainText);
+  assert.equal(drainParsed.ok, true);
+  if (drainParsed.ok) {
+    const dec = decodeLeaf(drainParsed.bytes);
+    assert.equal(dec.ok, true);
+    if (dec.ok) {
+      assert.equal(dec.insns[0]!.opName, "movzx");
+      assert.equal(dec.insns[0]!.srcReg, "sil");
+      const lifted = liftAndCheckX64(dec.insns);
+      assert.equal(lifted.ok, true);
+      if (lifted.ok) {
+        const byOff = new Map(lifted.lifted.map((ins) => [ins.offset, ins]));
+        const runDrain = (bufBytes: Uint8Array, rsiLo: number, rdxLo: number): number => {
+          let st: X64ConcreteState = {
+            regs: Array.from({ length: 16 }, () => u64FromLoHi(0, 0)),
+            ymm: new Uint32Array(128),
+            flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false },
+            mem: new Uint8Array(bufBytes),
+            memBase: u64FromLoHi(0x406000, 0),
+            rip: 0,
+            halted: false,
+            indirectTarget: null,
+          };
+          st.regs[gprIndex("rdi")] = u64FromLoHi(0x406000, 0);
+          st.regs[gprIndex("rsi")] = u64FromLoHi(rsiLo, 0);
+          st.regs[gprIndex("rdx")] = u64FromLoHi(rdxLo, 0);
+          for (let step = 0; step < 64 && !st.halted; step++) {
+            const ins = byOff.get(st.rip);
+            assert.ok(ins !== undefined, `missing lifted insn at 0x${st.rip.toString(16)}`);
+            const r = evalX64Ir(ins, st);
+            assert.equal(r.ok, true, r.ok ? "" : r.message);
+            if (!r.ok) break;
+            st = r.state;
+          }
+          assert.equal(st.halted, true);
+          return st.regs[gprIndex("rax")]!.lo;
+        };
+        const buf = new Uint8Array(16).fill(0x20);
+        buf[3] = 0x58;
+        buf[11] = 0x58;
+        buf[14] = 0xaa;
+        // sil = 0x58, dh = 0xaa -> must return 11 (not 14!)
+        assert.equal(runDrain(buf, 0x58, 0x0000aa00), 11);
+        // absent needle 0x99 -> must return 16 even when dh = 0xaa matches index 14
+        assert.equal(runDrain(buf, 0x99, 0x0000aa00), 16);
+      }
     }
   }
 });
@@ -763,10 +826,8 @@ test("security regression: --smt-only enforces MemAccess.requiredAlign on movdqa
         const specFile = join(tmpDir, `${name}.spec.json`);
         writeFileSync(hexFile, hexStr + "\n", "utf8");
         writeFileSync(specFile, specJson, "utf8");
-        const res = spawnSync(
-          process.execPath,
+        const res = runZero(
           [
-            join(ROOT, "src/cli.ts"),
             "--experimental=prove",
             "prove",
             "--hex",
@@ -780,7 +841,7 @@ test("security regression: --smt-only enforces MemAccess.requiredAlign on movdqa
             "--solver",
             "z3",
           ],
-          { encoding: "utf8" },
+          60_000,
         );
         const out = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
         if (expectProved) {

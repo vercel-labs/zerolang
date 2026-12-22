@@ -388,9 +388,17 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
     const elfProfile = profileForAbi(project.file.abi, arch);
+    /* Every placement in `verifiedCatalogRanges` already resolved to its bundle and matched
+     * the live image, so its bytes are the shipped bundle's and the syscall policy may trust
+     * its stack discipline. */
+    const pinnedCatalog: string[] = [];
+    for (const range of verifiedCatalogRanges) {
+      pinnedCatalog.push(range.range_id);
+    }
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
+      pinnedCatalog,
       layout: options.layout ?? "envelope",
       arch,
       profile: elfProfile ?? undefined,

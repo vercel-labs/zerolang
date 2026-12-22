@@ -43,8 +43,10 @@ import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
+  verifySideChannelArm64,
   verifySideChannelWasm32,
   verifySideChannelX64,
+  type Arm64CtModelId,
   type CtModelId,
   type SecretErasureStatus,
   type SideChannelReceipt,
@@ -832,15 +834,21 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
 
-  const defaultCtModel: CtModelId = target === "wasm32" ? "wasm32-ct-v1" : "x86_64-doitm-v1";
+  const defaultCtModel: CtModelId =
+    target === "wasm32"
+      ? "wasm32-ct-v1"
+      : target === "linux-aarch64"
+        ? "aarch64-dit-v1"
+        : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
   if (
     ctModelRaw !== "x86_64-doitm-v1" &&
     ctModelRaw !== "x86_64-no-mul-v1" &&
+    ctModelRaw !== "aarch64-dit-v1" &&
     ctModelRaw !== "wasm32-ct-v1" &&
     ctModelRaw !== "wasm32-ct-strict-v1"
   ) {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
+    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1"));
   }
   const ctModel: CtModelId = ctModelRaw;
   const isWasmModel = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
@@ -849,6 +857,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
   if (target !== "wasm32" && isWasmModel) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
+  if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
+  }
+  if (target !== "linux-aarch64" && ctModel === "aarch64-dit-v1") {
+    return donePrep(usageError("--ct-model 'aarch64-dit-v1' is only valid for --target linux-aarch64"));
   }
 
   const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
@@ -869,7 +883,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
+    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -877,12 +891,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support --target linux-x86_64 and wasm32, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, and wasm32, got '${targetRaw}'`,
           }),
         ),
       );
     }
-    if (targetRaw === "linux-x86_64" && parsedContract === null) {
+    if ((targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") && parsedContract === null) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -890,7 +904,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-contract-required",
-            message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+            message: `${targetRaw} side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs`,
           }),
         ),
       );
@@ -1002,15 +1016,26 @@ function prepareProve(args: readonly string[]): PreparedProve {
         );
       }
       if (hasSecrets && proofMode !== "functional") {
-        const scRes = verifySideChannelX64(
-          leafCheck.insns,
-          leafCheck.states,
-          parsedSpec.spec,
-          parsedContract as RoutineContract,
-          hints,
-          profile,
-          ctModel,
-        );
+        const scRes =
+          targetRaw === "linux-aarch64"
+            ? verifySideChannelArm64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel as Arm64CtModelId,
+              )
+            : verifySideChannelX64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel,
+              );
         if (!scRes.ok) {
           return donePrep(
             jsonOut(
@@ -1228,7 +1253,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     target === "wasm32"
       ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
       : target === "linux-aarch64"
-        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
+        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel")
         : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);
   if (!emitted.ok) {
     return donePrep(

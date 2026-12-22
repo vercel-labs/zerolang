@@ -4,9 +4,11 @@
  * Every decoded x86-64 instruction lifts into one of two explicit tiers:
  *   - `exact`: full bit-accurate micro-operation semantics (registers, sub-register
  *     partial writes and 32-bit zero-extension, memory loads/stores, arithmetic/bitwise/
- *     shift/multiply/sign-extend/zero-extend, flags, condition codes, stack, and control flow).
- *   - `havoc`: explicit over-approximation for unmodeled instructions (such as SSE float
- *     ops, AVX/VEX/EVEX vector ops, syscall, cpuid, bit-scan, atomic, and string ops).
+ *     shift/multiply/sign-extend/zero-extend, flags, condition codes, stack, control flow,
+ *     and scalar bit-scan plus SSE2/AVX2 integer vector lanes).
+ *   - `havoc`: explicit over-approximation for unmodeled instructions (such as SSE/AVX
+ *     float ops, AVX-512/EVEX vector ops, VEX BMI and shuffle forms outside the AVX2
+ *     integer set, syscall, cpuid, atomic, and string ops).
  *     Every read, memory access, and written destination (`havocReg`, `havocMem`, `havocFlags`)
  *     remains explicit in the IR statements so nothing is silently dropped.
  *
@@ -107,9 +109,11 @@ export type IrBinOp =
   | "ror"
   | "imul";
 
-export type IrVecWidth = 128 | 256;
+export type IrVecWidth = 128 | 256 | 512;
 
 export type IrVecLaneBits = 8 | 16 | 32 | 64;
+
+export type IrMaskWidth = 8 | 16 | 32 | 64;
 
 export type IrVecOp =
   | "and"
@@ -127,10 +131,13 @@ export type IrVecOp =
   | "mins"
   | "maxs"
   | "mullw"
+  | "mull"
   | "muludq"
   | "sadbw"
   | "cmpeq"
   | "cmpgt"
+  | "pshufb"
+  | "shl_var"
   | "shl_imm"
   | "shr_imm"
   | "sar_imm"
@@ -139,20 +146,64 @@ export type IrVecOp =
   | "sar_low64"
   | "shl_bytes"
   | "shr_bytes"
+  | "sllv"
+  | "srlv"
+  | "srav"
+  | "pshufb"
   | "pshufd"
   | "pshuflw"
   | "pshufhw"
   | "punpckl"
   | "punpckh"
   | "packss"
-  | "packus";
+  | "packus"
+  | "packusdw"
+  | "permq"
+  | "permd";
 
 export type IrVecExpr =
   | { kind: "vecReg"; reg: string; width: IrVecWidth }
-  | { kind: "vecLoad"; addr: IrAddr; bytes: 4 | 8 | 16 | 32 }
+  | {
+      kind: "vecLoad";
+      addr: IrAddr;
+      bytes: 1 | 4 | 8 | 16 | 32 | 64;
+      maskReg?: number;
+      zeroing?: boolean;
+      elemBits?: 8 | 16 | 32 | 64;
+      /** For masked EVEX memory broadcasts: suppress memory faults only when all `broadcastMaskBits` low mask bits are 0. */
+      broadcastMaskBits?: number;
+    }
   | { kind: "vecFromGpr"; expr: IrExpr; bits: 32 | 64 }
   | { kind: "vecBinOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; b: IrVecExpr }
-  | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number };
+  | { kind: "vecImmOp"; op: IrVecOp; width: IrVecWidth; laneBits: IrVecLaneBits; a: IrVecExpr; imm: number }
+  | { kind: "vecBinImmOp"; op: "palignr" | "perm2i128" | "inserti128"; width: IrVecWidth; a: IrVecExpr; b: IrVecExpr; imm: number }
+  /** Replicates lane 0 of `a` (`laneBits` wide) into every lane of `width`; `laneBits: 128` duplicates the low 128 bits. */
+  | { kind: "vecBroadcast"; width: IrVecWidth; laneBits: 8 | 16 | 32 | 64 | 128; a: IrVecExpr }
+  /** Broadcasts the low `laneBits` of a scalar GPR expression into every lane of `width` (EVEX `vpbroadcastb/d/q` from GPR). */
+  | { kind: "vecBroadcastGpr"; width: IrVecWidth; laneBits: 8 | 32 | 64; val: IrExpr }
+  /** Zero-extends packed 16-bit lanes in the low half of `a` to 32-bit lanes (`vpmovzxwd`). */
+  | { kind: "vecZxwd"; width: IrVecWidth; a: IrVecExpr }
+  /** Takes the low (`high: false`) or high (`high: true`) 128 bits of a 256-bit vector. */
+  | { kind: "vecExtract128"; a: IrVecExpr; high: boolean };
+
+export type IrMaskExpr =
+  | { kind: "maskReg"; reg: number }
+  | { kind: "maskLoad"; addr: IrAddr; bytes: 1 | 2 | 4 | 8 }
+  | { kind: "maskFromGpr"; expr: IrExpr; bits: IrMaskWidth }
+  | { kind: "maskBinOp"; op: "or" | "and" | "andn" | "xor" | "xnor"; bits: IrMaskWidth; a: IrMaskExpr; b: IrMaskExpr }
+  | { kind: "maskNot"; bits: IrMaskWidth; a: IrMaskExpr }
+  | { kind: "maskShift"; dir: "shl" | "shr"; bits: IrMaskWidth; a: IrMaskExpr; imm: number }
+  | {
+      kind: "maskFromVecCmp";
+      op: "eq" | "gt" | "cmpb" | "cmpub" | "testm" | "testnm";
+      width: IrVecWidth;
+      laneBits: 8 | 32 | 64;
+      a: IrVecExpr;
+      b: IrVecExpr;
+      imm?: number;
+      maskReg?: number;
+    }
+  | { kind: "maskFromVecMsb"; width: IrVecWidth; a: IrVecExpr };
 
 export type IrExpr =
   | { kind: "const"; width: RegisterWidth; value: U64Word }
@@ -167,7 +218,11 @@ export type IrExpr =
   | { kind: "select"; width: RegisterWidth; cc: string; ifTrue: IrExpr; ifFalse: IrExpr }
   | { kind: "vecToGpr"; vec: IrVecExpr; bits: 32 | 64 }
   | { kind: "vecMovemask"; vec: IrVecExpr; width: IrVecWidth }
-  | { kind: "bitscan"; dir: "bsf" | "bsr"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
+  | { kind: "maskToGpr"; mask: IrMaskExpr; bits: IrMaskWidth; gprWidth: 32 | 64 }
+  | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr }
+  | { kind: "popcnt"; width: 16 | 32 | 64; x: IrExpr }
+  | { kind: "bitscan"; dir: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
+  | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; x: IrExpr }
   | { kind: "tmp"; id: number; width: RegisterWidth };
 
 export type IrFlagSpec =
@@ -178,15 +233,40 @@ export type IrFlagSpec =
   | { kind: "incdec"; op: "inc" | "dec"; width: RegisterWidth; before: IrExpr; result: IrExpr }
   | { kind: "shift"; op: "shl" | "shr" | "sar" | "rol" | "ror"; width: RegisterWidth; before: IrExpr; count: IrExpr; result: IrExpr }
   | { kind: "imul"; width: RegisterWidth; lhs: IrExpr; rhs: IrExpr; result: IrExpr }
-  | { kind: "bitscan"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "bitscan"; op?: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; src: IrExpr; result: IrExpr }
+  | { kind: "andn"; width: 32 | 64; result: IrExpr }
+  | { kind: "vptest"; width: IrVecWidth; a: IrVecExpr; b: IrVecExpr }
+  | { kind: "kortest"; bits: IrMaskWidth; a: IrMaskExpr; b: IrMaskExpr }
+  | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr; result: IrExpr }
+  | { kind: "popcnt"; width: 16 | 32 | 64; src: IrExpr }
   | { kind: "setFlag"; flag: "cf" | "df"; value: boolean };
 
 export type IrStmt =
   | { kind: "let"; id: number; width: RegisterWidth; expr: IrExpr }
   | { kind: "writeReg"; place: IrRegPlace; value: IrExpr }
-  | { kind: "writeVec"; reg: string; width: IrVecWidth; preserveUpper128: boolean; value: IrVecExpr }
+  | {
+      kind: "writeVec";
+      reg: string;
+      width: IrVecWidth;
+      preserveUpper128: boolean;
+      value: IrVecExpr;
+      maskReg?: number;
+      zeroing?: boolean;
+      elemBits?: 8 | 16 | 32 | 64;
+    }
+  | { kind: "writeMask"; reg: number; value: IrMaskExpr }
+  | { kind: "vzeroUpper" }
   | { kind: "store"; addr: IrAddr; width: number; value: IrExpr }
-  | { kind: "storeVec"; addr: IrAddr; bytes: 4 | 8 | 16 | 32; value: IrVecExpr }
+  | {
+      kind: "storeVec";
+      addr: IrAddr;
+      bytes: 4 | 8 | 16 | 32 | 64;
+      value: IrVecExpr;
+      maskReg?: number;
+      elemBits?: 8 | 16 | 32 | 64;
+    }
+  | { kind: "storeMask"; addr: IrAddr; bytes: 1 | 2 | 4 | 8; value: IrMaskExpr }
   | { kind: "setFlags"; spec: IrFlagSpec }
   | { kind: "push"; value: IrExpr; width: 8 }
   | { kind: "pop"; dst: IrRegPlace; width: 8 }

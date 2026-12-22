@@ -100,6 +100,10 @@ export type DecodedInsn = {
   shiftCountKind?: ShiftCountKind | null;
   /** Explicit control or count register for x86-64 BMI forms (`bzhi`, `bextr`, `shlx`). */
   ctrlReg?: string | null;
+  /** EVEX opmask register index (`1..7` for `k1..k7`) when an EVEX instruction carries a non-zero writemask. */
+  evexMask?: number;
+  /** True when an EVEX instruction carries zeroing masking (`{z}`, P2.7 == 1). */
+  evexZeroing?: boolean;
 };
 
 export type DecodeFailure = {

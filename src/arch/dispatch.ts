@@ -16,6 +16,8 @@ import {
   arm64ProfileVerdictFor,
 } from "../verify/isa-arm64.ts";
 import {
+  AVX2_PROFILE,
+  AVX512_PROFILE,
   FUNC_V2_PROFILE,
   LEAF_PROFILE,
   MODULE_PROFILE,
@@ -115,6 +117,8 @@ export function profileForAbiForArch(arch: ArchDescriptor, abi: string): LeafPro
     if (abi === FUNC_V2_PROFILE.abi) return FUNC_V2_PROFILE;
     if (abi === SIMD_PROFILE.abi) return SIMD_PROFILE;
     if (abi === MODULE_PROFILE.abi) return MODULE_PROFILE;
+    if (abi === AVX2_PROFILE.abi) return AVX2_PROFILE;
+    if (abi === AVX512_PROFILE.abi) return AVX512_PROFILE;
   }
   if (arch.id === "linux-aarch64") {
     if (abi === LEAF_ARM64_PROFILE.abi) return LEAF_ARM64_PROFILE;
@@ -224,10 +228,36 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "shufps", "sqrtps", "sqrtss", "subps", "subss", "ucomiss", "unpckhps", "unpcklps",
   "xorps",
   // AVX2 and AVX-512 forms.
-  "vextracti128", "vmovd", "vmovdqu", "vmovdqu8", "vmovdqu64", "vpaddb", "vpaddq",
-  "vpand", "vpbroadcastb", "vpbroadcasti128", "vpcmpeqb", "vpcmpgtb", "vpcmpneqb",
-  "vpmovmskb", "vpor", "vpsadbw", "vpshufb", "vpsrldq", "vpsrlw", "vpsubb",
-  "vpxor", "vzeroupper", "bzhi", "bextr",
+  "vbroadcasti128", "vbroadcasti32x4", "vextracti128", "vinserti128",
+  "vmovd", "vmovdqa", "vmovdqa64", "vmovdqu", "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovq",
+  "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+  "vpaddusb", "vpaddusw", "vpaddsb", "vpaddsw",
+  "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+  "vpsubusb", "vpsubusw", "vpsubsb", "vpsubsw",
+  "vpand", "vpandd", "vpandq", "vpandn", "vpandnd", "vpandnq", "vpor", "vpord", "vporq", "vpxor", "vpxord", "vpxorq",
+  "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vpbroadcasti128",
+  "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+  "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq", "vpcmpb", "vpcmpub", "vpcmpneqb", "vptest",
+  "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+  "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
+  "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
+  "vpmullw", "vpmulld", "vpmuludq", "vpsadbw", "vpmaddubsw",
+  "vpmovmskb", "vpmovb2m", "vpmovzxwd",
+  "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+  "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+  "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+  "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
+  "vpermq", "vpermd", "vperm2i128",
+  "vpsllw", "vpslld", "vpsllq", "vpsrlw", "vpsrld", "vpsrlq",
+  "vpsraw", "vpsrad", "vpslldq", "vpsrldq",
+  "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+  "vzeroupper",
+  "andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "tzcnt", "lzcnt",
+  "kmovb", "kmovw", "kmovd", "kmovq", "kortestb", "kortestw", "kortestd", "kortestq",
+  "korb", "korw", "kord", "korq", "kandb", "kandw", "kandd", "kandq",
+  "kandnb", "kandnw", "kandnd", "kandnq", "kxorb", "kxorw", "kxord", "kxorq",
+  "kxnorb", "kxnorw", "kxnord", "kxnorq", "knotb", "knotw", "knotd", "knotq",
+  "kshiftlb", "kshiftlw", "kshiftld", "kshiftlq", "kshiftrb", "kshiftrw", "kshiftrd", "kshiftrq",
   // Conditional forms.
   "jcc", "setcc", "cmovcc",
 ];
@@ -346,7 +376,45 @@ export function lintRegisterNamesForArch(arch: ArchDescriptor): readonly string[
   return buildRegisterNames(arch);
 }
 
+const ARM64_LINT_MNEMONICS: readonly string[] = [
+  // A64 base scalar forms
+  "add", "adds", "sub", "subs", "adc", "adcs", "sbc", "sbcs", "neg", "negs",
+  "and", "ands", "orr", "orn", "eor", "eon", "bic", "bics", "mvn", "tst", "cmp", "cmn",
+  "mov", "movz", "movn", "movk", "adr", "adrp",
+  "lsl", "lsr", "asr", "ror", "ubfm", "sbfm", "bfm", "ubfx", "sbfx", "bfi", "bfxil", "extr",
+  "uxtb", "uxth", "uxtw", "sxtb", "sxth", "sxtw",
+  "mul", "madd", "msub", "mneg", "umulh", "smulh", "umull", "smull", "udiv", "sdiv",
+  "clz", "cls", "rbit", "rev", "rev16", "rev32", "rev64",
+  "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg", "ccmp", "ccmn",
+  "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw",
+  "str", "strb", "strh", "stur", "sturb", "sturh", "ldp", "stp", "ldnp", "stnp",
+  "b", "bl", "br", "blr", "ret", "cbz", "cbnz", "tbz", "tbnz",
+  "nop", "yield", "wfe", "wfi", "sev", "sevl", "bti", "pacibsp", "autibsp", "xpaclri",
+  // ARMv8.0-A Advanced SIMD (NEON) integer forms
+  "movi", "mvni", "bsl", "bit", "bif",
+  "mla", "mls", "abs", "uqadd", "sqadd", "uqsub", "sqsub",
+  "umin", "umax", "smin", "smax", "uminv", "umaxv", "sminv", "smaxv", "addv", "addp", "saddlv", "uaddlv",
+  "cmeq", "cmgt", "cmhi", "cmge", "cmhs", "cmtst", "cmle", "cmlt",
+  "shl", "sshr", "ushr", "shrn", "shrn2", "sli", "sri", "usra", "ssra", "xtn", "xtn2",
+  "tbl", "tbx", "cnt", "dup", "ins", "umov", "smov", "fmov", "ext",
+  "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
+  "ld1", "st1", "ld1r",
+];
+
+const ARM64_CONDITIONS: readonly string[] = [
+  "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
+];
+
 export function isMnemonicForArch(arch: ArchDescriptor, word: string): boolean {
+  if (arch.id === "linux-aarch64") {
+    if (ARM64_LINT_MNEMONICS.indexOf(word) >= 0) {
+      return true;
+    }
+    if (word.startsWith("b.") && ARM64_CONDITIONS.indexOf(word.slice(2)) >= 0) {
+      return true;
+    }
+    return false;
+  }
   if (arch.id === "linux-x86_64") {
     if (X64_LINT_MNEMONICS.indexOf(word) >= 0) {
       return true;

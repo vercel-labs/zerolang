@@ -391,11 +391,13 @@ malformed:
 
 ## Current limits
 
-- **No x86-64 SIMD functional proofs:** SSE, AVX, AVX2, and AVX-512 instructions lift to `havoc`
-  tier in `src/verify/lift-x64.ts` and are refused with `UNMODELED` (`prove-unmodeled-insn`) under
-  functional proving. `zerolang-avx512-v1` is `verify-only` and is refused with
-  `profile-verify-only` under `--mode full` and `--mode functional` (it is accepted for
-  `--mode side-channel`).
+- **Unmodeled x86-64 vector and floating-point forms:** `linux-x86_64` models SSE2 integer, AVX2
+  integer + BMI1/BMI2 (`bzhi`) + `popcnt`, and AVX-512 EVEX integer + `k0`–`k7` opmask forms
+  (128/256/512-bit, unmasked, merging `{k1}`, and zeroing `{k1}{z}` with per-lane masked memory
+  fault suppression) across `zerolang-simd-v1`, `zerolang-avx2-v1`, and `zerolang-avx512-v1`.
+  Floating-point, gather/scatter (`vpgather*`), compress/expand, and other unmodeled vector
+  instructions lift to `havoc` tier in `src/verify/lift-x64.ts` and are refused with `UNMODELED`
+  (`prove-unmodeled-insn`) under functional proving.
 - **Side-channel verification is partial:**
   - Supported only on `--target linux-x86_64`. Both `linux-aarch64` and `wasm32` refuse with
     `prove-unsupported-target` when `secrets` is declared and `--mode` is not `functional`.

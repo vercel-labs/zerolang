@@ -51,9 +51,16 @@ test("EVEX vpbroadcastb from GPR decodes R' high registers zmm16..zmm31 in exact
     }
   }
 
-  // Negative: masked EVEX vpbroadcastb (aaa=1) fails closed!
+  // Masked EVEX vpbroadcastb (aaa=1) decodes with evexMask=1 and matches oracle, while {k0}{z} (#UD) fails closed!
   const masked = [0x62, 0x62, 0x7d, 0x49, 0x7a, 0xfa];
-  const bad = decodeLeaf(masked);
+  const mDec = decodeLeaf(masked);
+  assert.equal(mDec.ok, true);
+  if (mDec.ok) {
+    assert.equal(mDec.insns[0]!.evexMask, 1);
+    assert.equal(crossCheck(masked, mDec.insns).ok, true);
+  }
+  const zeroK0 = [0x62, 0x62, 0x7d, 0xc8, 0x7a, 0xfa];
+  const bad = decodeLeaf(zeroK0);
   assert.equal(bad.ok, false);
   assert.equal(bad.code, "opcode-not-allowed");
 });
@@ -169,7 +176,8 @@ test("0grep Phase 6 x86-64 decoder parity: policy profiles stay fail-closed and 
     "8f 08",                   // 8f /1
     "62 d2 7d 48 90 2c 98",    // vpgatherdd with k0 mask
     "62 f2 7d 4d 90 2c 28",    // vpgatherdd dst == index (zmm5 == zmm5)
-    "62 f1 75 4a db ca",       // masked vpandd still refused
+    "62 f1 7d 49 73 d9 04",    // masked vpsrldq (#UD)
+    "62 f2 7e 4a 29 c8",       // masked vpmovb2m (#UD)
   ];
   for (const hex of mustFailDecode) {
     const dec = decodeLeaf(hexBytes(hex));

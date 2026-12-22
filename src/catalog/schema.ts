@@ -329,7 +329,10 @@ function isReg64(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): val
 }
 
 function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
-  return value !== null && arch.vectorRegs.indexOf(value) >= 0;
+  return (
+    value !== null &&
+    (arch.vectorRegs.indexOf(value) >= 0 || arch.vectorRegsExt.indexOf(value) >= 0)
+  );
 }
 
 /** AVX-512 opmask register (`k0`-`k7`): architectural registers a masked routine may write. */
@@ -1038,6 +1041,23 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       for (const saved of arch.calleeSaved) {
         if (preserves.indexOf(saved) < 0) {
           errors.push({ path: "abi.preserves", message: "callee-saved register " + saved + " must be in abi.preserves" });
+        }
+      }
+      // A callee-saved SIMD register (`v8`-`v15`, whose low 64 bits are `d8`-`d15`) belongs to
+      // the caller: a routine may not list it as a clobber, and must list it as preserved.
+      if (trackXmm) {
+        for (const saved of arch.calleeSavedSimd) {
+          if (clobbers.indexOf(saved) >= 0) {
+            errors.push({
+              path: "abi.clobbers",
+              message: "callee-saved SIMD register " + saved + " must not be in abi.clobbers",
+            });
+          } else if (preserves.indexOf(saved) < 0) {
+            errors.push({
+              path: "abi.preserves",
+              message: "callee-saved SIMD register " + saved + " must be in abi.preserves",
+            });
+          }
         }
       }
       for (const ret of returns) {

@@ -120,7 +120,16 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
 - `zerolang-func-v2`: adds explicit local stack frames and multi-region contracts.
 - `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
-- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`).
+- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), BMI1 (`blsr`, `blsmsk`,
+  `blsi`, `andn`), and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts the AVX2 integer set
+  exactly (three-operand bitwise, compare, `vptest`, saturating and modular arithmetic, min/max,
+  multiplies, in-lane shuffles/packs/unpacks, cross-lane permutes and `vinserti128`/`vextracti128`,
+  immediate, register/memory-count, and variable per-lane shifts, `vpmovmskb`, aligned and unaligned
+  moves, broadcasts, `vzeroupper`, `tzcnt`/`lzcnt`, and `blsr`/`blsmsk`/`blsi`/`andn`), so functional
+  proofs model those lanes bit-accurately at 128 and 256 bits. Unmodeled VEX forms such as
+  `vpmaddubsw`, `bzhi`, `bextr`, `shlx`, and every EVEX form stay `havoc` and are refused by the
+  prover. Static PIE ELF64 templates `elf64-pie-avx2` and `elf64-pie-avx2-cet` carry the `x86-64-v3`
+  `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV startup gate.
 - `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`, `k0`–`k7`).
 
 ## Linux AArch64 decoder and profiles

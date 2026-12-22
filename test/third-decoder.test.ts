@@ -642,3 +642,41 @@ test("pushfq/popfq implicit stack accesses and multi-byte nop match Zydis zero-o
     [],
   );
 });
+
+test("vptest, vinserti128, and ymm-by-xmm vector shift operands match Zydis widths and order", () => {
+  // vptest xmm0, xmm1
+  assert.deepEqual(
+    compareAgainstOutside(hexBytes("c4 e2 79 17 c1"), decode("c4 e2 79 17 c1"), outside(0, 5, "vptest", [
+      { kind: "register", name: "xmm0", bits: 128, highByte: false },
+      { kind: "register", name: "xmm1", bits: 128, highByte: false },
+    ])),
+    [],
+  );
+  // vptest ymm0, [rdi]
+  assert.deepEqual(
+    compareAgainstOutside(hexBytes("c4 e2 7d 17 07"), decode("c4 e2 7d 17 07"), outside(0, 5, "vptest", [
+      { kind: "register", name: "ymm0", bits: 256, highByte: false },
+      { kind: "memory", base: "rdi", index: null, scale: 1, disp: 0, bits: 256 },
+    ])),
+    [],
+  );
+  // vinserti128 ymm0, ymm1, xmm2, 1
+  assert.deepEqual(
+    compareAgainstOutside(hexBytes("c4 e3 75 38 c2 01"), decode("c4 e3 75 38 c2 01"), outside(0, 6, "vinserti128", [
+      { kind: "register", name: "ymm0", bits: 256, highByte: false },
+      { kind: "register", name: "ymm1", bits: 256, highByte: false },
+      { kind: "register", name: "xmm2", bits: 128, highByte: false },
+      { kind: "immediate", signed: 1, unsigned: 1n },
+    ])),
+    [],
+  );
+  // vpsllw ymm0, ymm1, xmm2
+  assert.deepEqual(
+    compareAgainstOutside(hexBytes("c5 f5 f1 c2"), decode("c5 f5 f1 c2"), outside(0, 4, "vpsllw", [
+      { kind: "register", name: "ymm0", bits: 256, highByte: false },
+      { kind: "register", name: "ymm1", bits: 256, highByte: false },
+      { kind: "register", name: "xmm2", bits: 128, highByte: false },
+    ])),
+    [],
+  );
+});

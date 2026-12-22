@@ -12,7 +12,7 @@
   "invariants": [
     {
       "label": "drain_loop",
-      "offset": "0x27",
+      "offset": "0x28",
       "expr": {
         "op": "and",
         "args": [

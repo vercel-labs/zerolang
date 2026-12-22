@@ -7,6 +7,7 @@ import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 export type CtModelId =
   | "x86_64-doitm-v1"
   | "x86_64-no-mul-v1"
+  | "aarch64-dit-v1"
   | "wasm32-ct-v1"
   | "wasm32-ct-strict-v1";
 
@@ -114,6 +115,12 @@ export type SideChannelResult = SideChannelSuccess | SideChannelViolation;
  */
 export type CalleeSideChannelSummary = {
   rangeId: string;
+  /**
+   * The offset inside the range this summary was proved for. A proof starts at the entry it
+   * was run from, so a summary of the range's own entry (`0`, the default when the field is
+   * absent) says nothing about an interior offset a call may enter at.
+   */
+  entryOffset?: number;
   codeSha256: string;
   model: CtModelId;
   latencyTableSha256: string;

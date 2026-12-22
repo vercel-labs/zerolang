@@ -243,6 +243,45 @@ export function execSimdLoadStore(word: number, cpu: Arm64Cpu, mem: EmuMemory): 
     }
     return STEP_OK;
   }
+  // Single structure replicate LD1R: [31]=0, [30]=Q, [29:24]=001101, [23]=R, [22]=1, [21]=0, [15:12]=1100
+  if (((word & 0xbf60f000) >>> 0) === 0x0d40c000) {
+    const q: number = (word >>> 30) & 1;
+    const isPost: boolean = ((word >>> 23) & 1) !== 0;
+    const rm: number = (word >>> 16) & 31;
+    if (!isPost && rm !== 0) return ill(cpu);
+    const size: number = (word >>> 10) & 3;
+    const rn: number = (word >>> 5) & 31;
+    const rt: number = word & 31;
+    const baseAddr: number = cpu.getRegAddr(rn, true);
+    if (rn === 31 && (baseAddr & 15) !== 0) {
+      cpu.faultSignal = SIGBUS;
+      cpu.faultCode = BUS_ADRALN;
+      cpu.faultAddr = baseAddr;
+      return STEP_FAULT;
+    }
+    const elemBytes: number = 1 << size;
+    const totalBytes: number = q !== 0 ? 16 : 8;
+    for (let b = 0; b < elemBytes; b++) {
+      const byte: number = mem.readU8(baseAddr + b);
+      if (byte < 0) {
+        const f = mem.lastFault!;
+        cpu.faultSignal = f.signal;
+        cpu.faultCode = f.code;
+        cpu.faultAddr = f.addr;
+        return STEP_FAULT;
+      }
+      VEC_BYTES_A[b] = byte;
+    }
+    for (let i = 0; i < totalBytes; i++) {
+      VEC_BYTES_R[i] = VEC_BYTES_A[i % elemBytes] as number;
+    }
+    writeVecBytes(cpu.v, rt, VEC_BYTES_R, q);
+    if (isPost) {
+      const delta: number = rm === 31 ? elemBytes : cpu.getRegAddr(rm, false);
+      cpu.setRegAddr(rn, baseAddr + delta, true);
+    }
+    return STEP_OK;
+  }
   return ill(cpu);
 }
 
@@ -519,6 +558,17 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
   const size: number = (word >>> 22) & 3;
   const totalBytes: number = q !== 0 ? 16 : 8;
 
+  // Scalar ADDP Dd, Vn.2D: 0101 1110 1111 0001 1011 10 Rn Rd
+  if (((word & 0xfffffc00) >>> 0) === 0x5ef1b800) {
+    const lo0: number = cpu.v[rn * 4] as number;
+    const hi0: number = cpu.v[rn * 4 + 1] as number;
+    const lo1: number = cpu.v[rn * 4 + 2] as number;
+    const hi1: number = cpu.v[rn * 4 + 3] as number;
+    i64Add(lo0, hi0, lo1, hi1);
+    setScalarD(cpu, rd, I64_OUT[0] as number, I64_OUT[1] as number);
+    return STEP_OK;
+  }
+
   // NEON copy (DUP general/element, INS, UMOV, SMOV): [28:21]=01110000, [15]=0, [10]=1
   if (((word & 0x9fe08400) >>> 0) === 0x0e000400) {
     const imm5: number = (word >>> 16) & 0x1f;
@@ -761,6 +811,30 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     const opcode: number = (word >>> 12) & 0x1f;
     readVecBytes(cpu.v, rn, VEC_BYTES_A);
     const lanes: number = totalBytes >>> size;
+    if (opcode === 0x03) {
+      // SADDLV (u=0) / UADDLV (u=1)
+      if (size === 2) {
+        let sumLo: number = 0;
+        let sumHi: number = 0;
+        for (let i = 0; i < lanes; i++) {
+          const laneVal: number = readLane(VEC_BYTES_A, i, 2);
+          const laneHi: number = u === 0 && (laneVal & 0x80000000) !== 0 ? 0xffffffff : 0;
+          i64Add(sumLo, sumHi, laneVal, laneHi);
+          sumLo = I64_OUT[0] as number;
+          sumHi = I64_OUT[1] as number;
+        }
+        setScalarD(cpu, rd, sumLo, sumHi);
+        return STEP_OK;
+      }
+      let sum: number = 0;
+      for (let i = 0; i < lanes; i++) {
+        const v: number = readLane(VEC_BYTES_A, i, size);
+        sum = (sum + (u === 0 ? signExtLane(v, size) : v)) | 0;
+      }
+      const mask: number = size === 0 ? 0xffff : 0xffffffff;
+      setScalarS(cpu, rd, (sum & mask) >>> 0);
+      return STEP_OK;
+    }
     if (opcode === 0x1b && u === 0) {
       // ADDV
       let sum: number = 0;
@@ -804,6 +878,22 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     if (u === 0 && size === 0 && opcode === 5) {
       for (let i = 0; i < totalBytes; i++) VEC_BYTES_R[i] = popcnt32(VEC_BYTES_A[i] as number);
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // XTN / XTN2 (u=0, opcode=0x12, size in 0..2)
+    if (u === 0 && opcode === 0x12 && size <= 2) {
+      const dstElemBytes: number = 1 << size;
+      const srcElemBytes: number = dstElemBytes * 2;
+      const nLanes: number = 8 / dstElemBytes;
+      if (q === 1) readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      else VEC_BYTES_R.fill(0);
+      const dstBase: number = q === 1 ? 8 : 0;
+      for (let i = 0; i < nLanes; i++) {
+        for (let b = 0; b < dstElemBytes; b++) {
+          VEC_BYTES_R[dstBase + i * dstElemBytes + b] = VEC_BYTES_A[i * srcElemBytes + b] as number;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
       return STEP_OK;
     }
     // REV64 (u=0, opcode=0), REV32 (u=1, opcode=0), REV16 (u=0, opcode=1)
@@ -912,6 +1002,160 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       const elemBits: number = 8 << elemSize;
       const immhb: number = (immh << 3) | immb;
       readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      if (opcode === 0x10 && u === 0 && (immh & 8) === 0) {
+        // SHRN / SHRN2: narrows 2*esize -> esize by right shift
+        const srcSize: number = elemSize + 1;
+        const dstElemBytes: number = 1 << elemSize;
+        const nLanes: number = 8 / dstElemBytes;
+        const shift: number = 2 * elemBits - immhb;
+        if (q === 1) readVecBytes(cpu.v, rd, VEC_BYTES_R);
+        else VEC_BYTES_R.fill(0);
+        const dstBase: number = q === 1 ? 8 : 0;
+        for (let i = 0; i < nLanes; i++) {
+          let narrowed: number;
+          if (srcSize === 3) {
+            const lo: number = cpu.v[rn * 4 + i * 2] as number;
+            const hi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+            if (shift < 32) narrowed = ((lo >>> shift) | (hi << (32 - shift))) >>> 0;
+            else narrowed = (hi >>> (shift - 32)) >>> 0;
+          } else {
+            narrowed = (readLane(VEC_BYTES_A, i, srcSize) >>> shift) >>> 0;
+          }
+          for (let b = 0; b < dstElemBytes; b++) {
+            VEC_BYTES_R[dstBase + i * dstElemBytes + b] = (narrowed >>> (b * 8)) & 0xff;
+          }
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+        return STEP_OK;
+      }
+      if (opcode === 0x0a && u === 1) {
+        // SLI: shift left and insert into Vd
+        const shift: number = immhb - elemBits;
+        if (elemSize === 3) {
+          for (let lane = 0; lane < (q !== 0 ? 2 : 1); lane++) {
+            const aLo: number = cpu.v[rn * 4 + lane * 2] as number;
+            const aHi: number = cpu.v[rn * 4 + lane * 2 + 1] as number;
+            const dLo: number = cpu.v[rd * 4 + lane * 2] as number;
+            const dHi: number = cpu.v[rd * 4 + lane * 2 + 1] as number;
+            let rLo: number;
+            let rHi: number;
+            if (shift === 0) {
+              rLo = aLo;
+              rHi = aHi;
+            } else if (shift < 32) {
+              const keepLoMask: number = ((1 << shift) - 1) >>> 0;
+              rLo = ((dLo & keepLoMask) | (aLo << shift)) >>> 0;
+              rHi = ((aHi << shift) | (aLo >>> (32 - shift))) >>> 0;
+            } else {
+              const k: number = shift - 32;
+              const keepHiMask: number = k === 0 ? 0 : (((1 << k) - 1) >>> 0);
+              rLo = dLo;
+              rHi = ((dHi & keepHiMask) | (aLo << k)) >>> 0;
+            }
+            cpu.v[rd * 4 + lane * 2] = rLo;
+            cpu.v[rd * 4 + lane * 2 + 1] = rHi;
+          }
+          if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+          return STEP_OK;
+        }
+        readVecBytes(cpu.v, rd, VEC_BYTES_B);
+        const lanes: number = totalBytes >>> elemSize;
+        const keepMask: number = shift === 0 ? 0 : (((1 << shift) - 1) >>> 0);
+        for (let i = 0; i < lanes; i++) {
+          const av: number = readLane(VEC_BYTES_A, i, elemSize);
+          const dv: number = readLane(VEC_BYTES_B, i, elemSize);
+          writeLane(VEC_BYTES_R, i, elemSize, ((dv & keepMask) | (av << shift)) >>> 0);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+      if (opcode === 0x08 && u === 1) {
+        // SRI: shift right and insert into Vd
+        const shift: number = elemBits * 2 - immhb;
+        if (elemSize === 3) {
+          for (let lane = 0; lane < (q !== 0 ? 2 : 1); lane++) {
+            const aLo: number = cpu.v[rn * 4 + lane * 2] as number;
+            const aHi: number = cpu.v[rn * 4 + lane * 2 + 1] as number;
+            const dLo: number = cpu.v[rd * 4 + lane * 2] as number;
+            const dHi: number = cpu.v[rd * 4 + lane * 2 + 1] as number;
+            let rLo: number;
+            let rHi: number;
+            if (shift >= 64) {
+              rLo = dLo;
+              rHi = dHi;
+            } else if (shift < 32) {
+              const keepHiMask: number = (~((1 << (32 - shift)) - 1)) >>> 0;
+              rLo = ((aLo >>> shift) | (aHi << (32 - shift))) >>> 0;
+              rHi = ((dHi & keepHiMask) | (aHi >>> shift)) >>> 0;
+            } else {
+              const k: number = shift - 32;
+              const keepLoMask: number = k === 0 ? 0 : (~((1 << (32 - k)) - 1)) >>> 0;
+              rLo = ((dLo & keepLoMask) | (aHi >>> k)) >>> 0;
+              rHi = dHi;
+            }
+            cpu.v[rd * 4 + lane * 2] = rLo;
+            cpu.v[rd * 4 + lane * 2 + 1] = rHi;
+          }
+          if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+          return STEP_OK;
+        }
+        readVecBytes(cpu.v, rd, VEC_BYTES_B);
+        const lanes: number = totalBytes >>> elemSize;
+        const laneMask: number = elemSize === 0 ? 0xff : elemSize === 1 ? 0xffff : 0xffffffff;
+        const insMask: number = shift >= elemBits ? 0 : (laneMask >>> shift);
+        const keepMask: number = (~insMask) & laneMask;
+        for (let i = 0; i < lanes; i++) {
+          const av: number = readLane(VEC_BYTES_A, i, elemSize);
+          const dv: number = readLane(VEC_BYTES_B, i, elemSize);
+          const shifted: number = shift >= elemBits ? 0 : (av >>> shift);
+          writeLane(VEC_BYTES_R, i, elemSize, ((dv & keepMask) | shifted) >>> 0);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+      if (opcode === 0x02) {
+        // SSRA (u=0) / USRA (u=1): shift right and accumulate into Vd
+        const shift: number = elemBits * 2 - immhb;
+        if (elemSize === 3) {
+          for (let lane = 0; lane < (q !== 0 ? 2 : 1); lane++) {
+            const lo: number = cpu.v[rn * 4 + lane * 2] as number;
+            const hi: number = cpu.v[rn * 4 + lane * 2 + 1] as number;
+            let sLo: number;
+            let sHi: number;
+            if (shift >= 64) {
+              const fill: number = u === 0 && (hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+              sLo = fill; sHi = fill;
+            } else if (shift < 32) {
+              sLo = ((lo >>> shift) | (hi << (32 - shift))) >>> 0;
+              sHi = u === 0 ? ((hi | 0) >> shift) >>> 0 : (hi >>> shift);
+            } else {
+              const k: number = shift - 32;
+              sLo = u === 0 ? ((hi | 0) >> k) >>> 0 : (hi >>> k);
+              sHi = u === 0 && (hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+            }
+            i64Add(cpu.v[rd * 4 + lane * 2] as number, cpu.v[rd * 4 + lane * 2 + 1] as number, sLo, sHi);
+            cpu.v[rd * 4 + lane * 2] = I64_OUT[0] as number;
+            cpu.v[rd * 4 + lane * 2 + 1] = I64_OUT[1] as number;
+          }
+          if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+          return STEP_OK;
+        }
+        readVecBytes(cpu.v, rd, VEC_BYTES_B);
+        const lanes: number = totalBytes >>> elemSize;
+        for (let i = 0; i < lanes; i++) {
+          const av: number = readLane(VEC_BYTES_A, i, elemSize);
+          const dv: number = readLane(VEC_BYTES_B, i, elemSize);
+          let sh: number;
+          if (shift >= elemBits) {
+            sh = u === 0 && signExtLane(av, elemSize) < 0 ? 0xffffffff : 0;
+          } else {
+            sh = u === 0 ? ((signExtLane(av, elemSize) >> shift) >>> 0) : (av >>> shift);
+          }
+          writeLane(VEC_BYTES_R, i, elemSize, (dv + sh) >>> 0);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
       if (opcode === 0x0a && u === 0) {
         // SHL
         const shift: number = immhb - elemBits;
@@ -1006,6 +1250,80 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       return STEP_OK;
     }
 
+    // Integer ADDP (u=0,op=0x17)
+    if (opcode === 0x17 && u === 0) {
+      if (size === 3) {
+        if (q === 0) return ill(cpu);
+        i64Add(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number, cpu.v[rn * 4 + 2] as number, cpu.v[rn * 4 + 3] as number);
+        const lo0 = I64_OUT[0] as number;
+        const hi0 = I64_OUT[1] as number;
+        i64Add(cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number, cpu.v[rm * 4 + 2] as number, cpu.v[rm * 4 + 3] as number);
+        cpu.v[rd * 4] = lo0;
+        cpu.v[rd * 4 + 1] = hi0;
+        cpu.v[rd * 4 + 2] = I64_OUT[0] as number;
+        cpu.v[rd * 4 + 3] = I64_OUT[1] as number;
+        return STEP_OK;
+      }
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      const half: number = lanes >>> 1;
+      for (let i = 0; i < half; i++) {
+        const a0: number = readLane(VEC_BYTES_A, i * 2, size);
+        const a1: number = readLane(VEC_BYTES_A, i * 2 + 1, size);
+        writeLane(VEC_BYTES_R, i, size, (a0 + a1) >>> 0);
+        const b0: number = readLane(VEC_BYTES_B, i * 2, size);
+        const b1: number = readLane(VEC_BYTES_B, i * 2 + 1, size);
+        writeLane(VEC_BYTES_R, half + i, size, (b0 + b1) >>> 0);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Saturating add/sub: SQADD (u=0,op=1), UQADD (u=1,op=1), SQSUB (u=0,op=5), UQSUB (u=1,op=5)
+    if ((opcode === 0x01 || opcode === 0x05) && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      const isSub: boolean = opcode === 0x05;
+      const uMax: number = size === 0 ? 0xff : size === 1 ? 0xffff : 0xffffffff;
+      const sMax: number = size === 0 ? 127 : size === 1 ? 32767 : 2147483647;
+      const sMin: number = size === 0 ? -128 : size === 1 ? -32768 : -2147483648;
+      for (let i = 0; i < lanes; i++) {
+        const a: number = readLane(VEC_BYTES_A, i, size);
+        const b: number = readLane(VEC_BYTES_B, i, size);
+        let res: number;
+        if (u === 1) {
+          const sum = isSub ? a - b : a + b;
+          res = sum < 0 ? 0 : sum > uMax ? uMax : sum;
+        } else {
+          const sum = isSub ? signExtLane(a, size) - signExtLane(b, size) : signExtLane(a, size) + signExtLane(b, size);
+          const clamped = sum < sMin ? sMin : sum > sMax ? sMax : sum;
+          res = clamped >>> 0;
+        }
+        writeLane(VEC_BYTES_R, i, size, res);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Absolute difference: SABD (u=0,op=0x0e), UABD (u=1,op=0x0e)
+    if (opcode === 0x0e && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      for (let i = 0; i < lanes; i++) {
+        const a: number = readLane(VEC_BYTES_A, i, size);
+        const b: number = readLane(VEC_BYTES_B, i, size);
+        const diff = u === 1
+          ? (a >= b ? a - b : b - a)
+          : Math.abs(signExtLane(a, size) - signExtLane(b, size));
+        writeLane(VEC_BYTES_R, i, size, diff >>> 0);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
     // Integer ADD (u=0,op=0x10) / SUB (u=1,op=0x10)
     if (opcode === 0x10) {
       if (size === 3) {
@@ -1055,7 +1373,33 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     }
 
     // Integer comparisons: CMGT(u=0,op=6), CMHI(u=1,op=6), CMGE(u=0,op=7), CMHS(u=1,op=7), CMEQ(u=1,op=0x11), CMTST(u=0,op=0x11)
-    if ((opcode === 6 || opcode === 7 || opcode === 0x11) && size <= 2) {
+    if ((opcode === 6 || opcode === 7 || opcode === 0x11) && (size <= 2 || q === 1)) {
+      if (size === 3) {
+        for (let i = 0; i < 2; i++) {
+          const aLo: number = cpu.v[rn * 4 + i * 2] as number;
+          const aHi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+          const bLo: number = cpu.v[rm * 4 + i * 2] as number;
+          const bHi: number = cpu.v[rm * 4 + i * 2 + 1] as number;
+          let cond: boolean = false;
+          if (opcode === 0x11) {
+            cond = u === 1 ? (aLo === bLo && aHi === bHi) : (((aLo & bLo) | (aHi & bHi)) !== 0);
+          } else if (u === 1) {
+            const gt = aHi !== bHi ? aHi > bHi : aLo > bLo;
+            const eq = aHi === bHi && aLo === bLo;
+            cond = opcode === 6 ? gt : (gt || eq);
+          } else {
+            const aS = aHi | 0;
+            const bS = bHi | 0;
+            const gt = aS !== bS ? aS > bS : aLo > bLo;
+            const eq = aHi === bHi && aLo === bLo;
+            cond = opcode === 6 ? gt : (gt || eq);
+          }
+          const mask: number = cond ? 0xffffffff : 0;
+          cpu.v[rd * 4 + i * 2] = mask;
+          cpu.v[rd * 4 + i * 2 + 1] = mask;
+        }
+        return STEP_OK;
+      }
       readVecBytes(cpu.v, rn, VEC_BYTES_A);
       readVecBytes(cpu.v, rm, VEC_BYTES_B);
       const lanes: number = totalBytes >>> size;

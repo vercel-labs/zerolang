@@ -110,8 +110,8 @@ test("step5 havoc tier enforcement: NEON/FP, svc, atomics, barriers, sysreg, and
     { name: "paciasp", word: 0xd503233f },
     { name: "retaa", word: 0xd65f0bff },
     { name: "fadd s0, s1, s2", word: 0x1e222820 },
-    { name: "add v0.16b, v1.16b, v2.16b", word: 0x4e228420 },
-    { name: "cmeq v0.16b, v1.16b, v2.16b", word: 0x6e228c20 },
+    { name: "fadd v0.4s, v1.4s, v2.4s", word: 0x4e22d420 },
+    { name: "fcmeq v0.4s, v1.4s, v2.4s", word: 0x4e22e420 },
   ];
 
   const st = createArm64ConcreteState();
@@ -268,7 +268,7 @@ test("step5 review fixes: UXTW/SXTW wN memory indices, stackDelta derivation on 
     { name: "ldp x29, x30, [sp], #16", word: 0xa8c17bfd, expectedDelta: 16, tier: "exact" },
     { name: "str x0, [sp, #-16]!", word: 0xf81f0fe0, expectedDelta: -16, tier: "exact" },
     { name: "ldr x0, [sp], #16", word: 0xf84107e0, expectedDelta: 16, tier: "exact" },
-    { name: "stp q0, q1, [sp, #-32]!", word: 0xadbf07e0, expectedDelta: -32, tier: "havoc" },
+    { name: "stp q0, q1, [sp, #-32]!", word: 0xadbf07e0, expectedDelta: -32, tier: "exact" },
   ];
   for (const fx of stackWords) {
     const insns = decodeArm64Words([fx.word]);

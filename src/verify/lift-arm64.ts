@@ -35,6 +35,13 @@ import type {
   Arm64RegPlace,
   Arm64Stmt,
   Arm64UnOp,
+  Arm64VecAcrossOp,
+  Arm64VecArithOp,
+  Arm64VecBitwiseOp,
+  Arm64VecCmpOp,
+  Arm64VecExpr,
+  Arm64VecPermOp,
+  Arm64VecShiftImmOp,
   Arm64Width,
   LiftedArm64Insn,
 } from "./ir-arm64.ts";
@@ -210,25 +217,572 @@ function hasNonGprArm64Reg(regs: readonly string[]): boolean {
   return false;
 }
 
+function readVec(reg: number): Arm64VecExpr {
+  return { kind: "readVec", reg: reg & 31 };
+}
+
+function decodeModImm128(q: 0 | 1, op: number, cmode: number, imm8: number): { w0: number; w1: number; w2: number; w3: number } | null {
+  if (cmode === 15) return null; // FP FMOV immediate stays havoc
+  let lo0 = 0;
+  let hi0 = 0;
+  if (cmode === 14) {
+    if (op === 0) {
+      const b = imm8 & 0xff;
+      const w = (b | (b << 8) | (b << 16) | (b << 24)) >>> 0;
+      lo0 = w;
+      hi0 = w;
+    } else {
+      let lo = 0;
+      let hi = 0;
+      for (let i = 0; i < 4; i++) {
+        if (((imm8 >>> i) & 1) !== 0) lo = (lo | (0xff << (i * 8))) >>> 0;
+        if (((imm8 >>> (i + 4)) & 1) !== 0) hi = (hi | (0xff << (i * 8))) >>> 0;
+      }
+      lo0 = lo >>> 0;
+      hi0 = hi >>> 0;
+    }
+  } else if (cmode <= 7) {
+    const shift = ((cmode >>> 1) & 3) * 8;
+    const raw = (imm8 << shift) >>> 0;
+    const w = op === 1 && (cmode & 1) === 0 ? (~raw) >>> 0 : raw;
+    lo0 = w;
+    hi0 = w;
+  } else if (cmode <= 11) {
+    const shift = ((cmode >>> 1) & 1) * 8;
+    const raw16 = ((imm8 << shift) & 0xffff) >>> 0;
+    const h = op === 1 && (cmode & 1) === 0 ? ((~raw16) & 0xffff) >>> 0 : raw16;
+    const w = (h | (h << 16)) >>> 0;
+    lo0 = w;
+    hi0 = w;
+  } else {
+    // cmode 12 (MSL #8) or 13 (MSL #16)
+    const onesShift = cmode === 12 ? 8 : 16;
+    const raw = (((imm8 << onesShift) | ((1 << onesShift) - 1)) >>> 0);
+    const w = op === 1 ? (~raw) >>> 0 : raw;
+    lo0 = w;
+    hi0 = w;
+  }
+  return q === 1 ? { w0: lo0, w1: hi0, w2: lo0, w3: hi0 } : { w0: lo0, w1: hi0, w2: 0, w3: 0 };
+}
+
+/**
+ * Lifts integer AArch64 Advanced SIMD (NEON) instructions and SIMD memory forms into exact IR.
+ * Returns `null` for floating-point NEON/FP instructions so they stay in the `havoc` tier.
+ */
+function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null {
+  // Refuse all floating-point instruction classes fail-closed.
+  if (
+    insn.opClass === "neon_fp_arith" ||
+    insn.opClass === "neon_cvt" ||
+    insn.opClass === "neon_cmovcc"
+  ) {
+    return null;
+  }
+  if (insn.opClass === "neon_cmp" && (insn.opName.startsWith("fcm") || insn.opName.startsWith("fac"))) {
+    return null;
+  }
+
+  // Advanced SIMD LD1 / ST1 multiple structures (1..4 regs, base or post-index)
+  if ((insn.opName === "ld1" || insn.opName === "st1") && insn.memAccess.length === 1) {
+    const qBit = wBit(word, 30);
+    const isPost = wBit(word, 23) === 1;
+    const isLoad = wBit(word, 22) === 1;
+    const rm = wBits(word, 20, 16);
+    const opcode = wBits(word, 15, 12);
+    const rn = wBits(word, 9, 5);
+    const rt = wBits(word, 4, 0);
+    const nregs: 1 | 2 | 3 | 4 | 0 = opcode === 7 ? 1 : opcode === 10 ? 2 : opcode === 6 ? 3 : opcode === 2 ? 4 : 0;
+    if (nregs === 0) return null;
+    const bytesPerReg: 8 | 16 = qBit === 1 ? 16 : 8;
+    const baseReg = arm64GprName(rn, true, true);
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    const addr = memToArm64Addr(insn.memAccess[0] as MemAccess, insn.offset);
+    const stmts: Arm64Stmt[] = [
+      isLoad
+        ? { kind: "loadVecMulti", baseReg: rt, nregs, bytesPerReg, addr, requiredAlign: reqAlign }
+        : { kind: "storeVecMulti", baseReg: rt, nregs, bytesPerReg, addr, requiredAlign: reqAlign },
+    ];
+    if (isPost) {
+      const deltaExpr: Arm64Expr =
+        rm === 31
+          ? { kind: "const", width: 64, value: u64FromSignedInt(nregs * bytesPerReg) }
+          : regExpr(arm64GprName(rm, true, false), 64);
+      stmts.push({
+        kind: "writeReg",
+        place: makePlace(baseReg, 64),
+        value: { kind: "binop", op: "add", width: 64, a: regExpr(baseReg, 64), b: deltaExpr },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // Advanced SIMD LD1R replicate
+  if (insn.opName === "ld1r" && insn.memAccess.length === 1) {
+    const qBit = wBit(word, 30) as 0 | 1;
+    const isPost = wBit(word, 23) === 1;
+    const rm = wBits(word, 20, 16);
+    const size = wBits(word, 11, 10);
+    const rn = wBits(word, 9, 5);
+    const rt = wBits(word, 4, 0);
+    const elemBytes = (1 << size) as 1 | 2 | 4 | 8;
+    const baseReg = arm64GprName(rn, true, true);
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    const addr = memToArm64Addr(insn.memAccess[0] as MemAccess, insn.offset);
+    const stmts: Arm64Stmt[] = [
+      { kind: "writeVec", reg: rt, value: { kind: "vecLd1r", addr, elemBytes, q: qBit, requiredAlign: reqAlign } },
+    ];
+    if (isPost) {
+      const deltaExpr: Arm64Expr =
+        rm === 31
+          ? { kind: "const", width: 64, value: u64FromSignedInt(elemBytes) }
+          : regExpr(arm64GprName(rm, true, false), 64);
+      stmts.push({
+        kind: "writeReg",
+        place: makePlace(baseReg, 64),
+        value: { kind: "binop", op: "add", width: 64, a: regExpr(baseReg, 64), b: deltaExpr },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // SIMD Load/Store pair (`ldp`/`stp` s/d/q)
+  if (insn.opClass === "neon_mov" && (insn.opName === "ldp" || insn.opName === "stp") && insn.memAccess.length === 2) {
+    const m0 = insn.memAccess[0] as MemAccess;
+    const m1 = insn.memAccess[1] as MemAccess;
+    const bytes = m0.width as 4 | 8 | 16;
+    const rt = wBits(word, 4, 0);
+    const rt2 = wBits(word, 14, 10);
+    const rn = wBits(word, 9, 5);
+    const baseReg = arm64GprName(rn, true, true);
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    const a0 = memToArm64Addr(m0, insn.offset);
+    const a1 = memToArm64Addr(m1, insn.offset);
+    const stmts: Arm64Stmt[] = [];
+    if (insn.opName === "ldp") {
+      stmts.push({ kind: "writeVec", reg: rt, value: { kind: "vecLoad", addr: a0, bytes, requiredAlign: reqAlign } });
+      stmts.push({ kind: "writeVec", reg: rt2, value: { kind: "vecLoad", addr: a1, bytes, requiredAlign: reqAlign } });
+    } else {
+      stmts.push({ kind: "storeVec", addr: a0, bytes, value: readVec(rt), requiredAlign: reqAlign });
+      stmts.push({ kind: "storeVec", addr: a1, bytes, value: readVec(rt2), requiredAlign: reqAlign });
+    }
+    if ((insn.writeback === "pre" || insn.writeback === "post") && insn.immediate !== null) {
+      stmts.push({
+        kind: "writeReg",
+        place: makePlace(baseReg, 64),
+        value: {
+          kind: "binop",
+          op: "add",
+          width: 64,
+          a: regExpr(baseReg, 64),
+          b: { kind: "const", width: 64, value: u64FromSignedInt(insn.immediate) },
+        },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // SIMD Load/Store single register (`ldr`/`str`/`ldur`/`stur` b/h/s/d/q)
+  if (insn.opClass === "neon_mov" && insn.memAccess.length === 1) {
+    const m = insn.memAccess[0] as MemAccess;
+    const bytes = m.width as 1 | 2 | 4 | 8 | 16;
+    const rt = wBits(word, 4, 0);
+    const rn = wBits(word, 9, 5);
+    const baseReg = arm64GprName(rn, true, true);
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    let indexExtend: Arm64ExtendKind | null = null;
+    if (m.index !== null) {
+      const opt = wBits(word, 15, 13);
+      if (opt === 2) indexExtend = "uxtw";
+      else if (opt === 3) indexExtend = "uxtx";
+      else if (opt === 6) indexExtend = "sxtw";
+      else if (opt === 7) indexExtend = "sxtx";
+    }
+    const addr = memToArm64Addr(m, insn.offset, indexExtend);
+    const stmts: Arm64Stmt[] = [];
+    if (m.kind === "read") {
+      stmts.push({ kind: "writeVec", reg: rt, value: { kind: "vecLoad", addr, bytes, requiredAlign: reqAlign } });
+    } else {
+      stmts.push({ kind: "storeVec", addr, bytes, value: readVec(rt), requiredAlign: reqAlign });
+    }
+    if ((insn.writeback === "pre" || insn.writeback === "post") && insn.immediate !== null) {
+      stmts.push({
+        kind: "writeReg",
+        place: makePlace(baseReg, 64),
+        value: {
+          kind: "binop",
+          op: "add",
+          width: 64,
+          a: regExpr(baseReg, 64),
+          b: { kind: "const", width: 64, value: u64FromSignedInt(insn.immediate) },
+        },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // Scalar FMOV GPR <-> FP/SIMD bitcast (exact bit transfer, no FP arithmetic)
+  if (wBits(word, 30, 24) === 0x1e && wBit(word, 21) === 1 && wBits(word, 15, 10) === 0) {
+    const sf = wBit(word, 31);
+    const ftype = wBits(word, 23, 22);
+    const rmode = wBits(word, 20, 19);
+    const opcode = wBits(word, 18, 16);
+    const rn = wBits(word, 9, 5);
+    const rd = wBits(word, 4, 0);
+    if (rmode === 1 && ftype === 2 && sf === 1 && (opcode === 6 || opcode === 7)) {
+      if (opcode === 6) {
+        // FMOV Xd, Vn.D[1]
+        const dst = makePlace(arm64GprName(rd, true, false), 64);
+        return makeExact(insn, [
+          { kind: "writeReg", place: dst, value: { kind: "vecExtractGpr", src: readVec(rn), size: 3, idx: 1, signed: false, width: 64 } },
+        ]);
+      }
+      // FMOV Vd.D[1], Xn
+      return makeExact(insn, [
+        { kind: "writeVec", reg: rd, value: { kind: "vecSetHi64", dst: readVec(rd), hi64: regExpr(arm64GprName(rn, true, false), 64) } },
+      ]);
+    }
+    if (rmode === 0 && (opcode === 6 || opcode === 7) && (ftype === 0 || ftype === 1)) {
+      const is64 = ftype === 1;
+      if ((sf === 1) !== is64) return null;
+      if (opcode === 6) {
+        // FMOV Wd/Xd, Sn/Dn
+        const dst = makePlace(arm64GprName(rd, is64, false), is64 ? 64 : 32);
+        return makeExact(insn, [
+          {
+            kind: "writeReg",
+            place: dst,
+            value: { kind: "vecExtractGpr", src: readVec(rn), size: is64 ? 3 : 2, idx: 0, signed: false, width: is64 ? 64 : 32 },
+          },
+        ]);
+      }
+      // FMOV Sd/Dd, Wn/Xn
+      return makeExact(insn, [
+        {
+          kind: "writeVec",
+          reg: rd,
+          value: { kind: "vecFromGpr", val: regExpr(arm64GprName(rn, is64, false), is64 ? 64 : 32), bytes: is64 ? 8 : 4 },
+        },
+      ]);
+    }
+    return null;
+  }
+
+  // Scalar ADDP Dd, Vn.2D: 0101 1110 1111 0001 1011 10 Rn Rd
+  if (((word & 0xfffffc00) >>> 0) === 0x5ef1b800) {
+    const rn = wBits(word, 9, 5);
+    const rd = wBits(word, 4, 0);
+    return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecScalarAddp", a: readVec(rn) } }]);
+  }
+
+  // Advanced SIMD vector encodings: bit 31 = 0, bits[28:24] = 01110
+  if (wBit(word, 31) === 0 && wBits(word, 28, 24) === 0x0e) {
+    const q = wBit(word, 30) as 0 | 1;
+    const uBit = wBit(word, 29);
+    const size = wBits(word, 23, 22) as 0 | 1 | 2 | 3;
+    const rm = wBits(word, 20, 16);
+    const rn = wBits(word, 9, 5);
+    const rd = wBits(word, 4, 0);
+
+    // Three same: bit 21 = 1, bit 10 = 1
+    if (wBit(word, 21) === 1 && wBit(word, 10) === 1) {
+      const opcode = wBits(word, 15, 11);
+      if (opcode === 3) {
+        const op: Arm64VecBitwiseOp =
+          uBit === 0
+            ? size === 0 ? "and" : size === 1 ? "bic" : size === 2 ? "orr" : "orn"
+            : size === 0 ? "eor" : size === 1 ? "bsl" : size === 2 ? "bit" : "bif";
+        const needsC = op === "bsl" || op === "bit" || op === "bif";
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value: needsC
+              ? { kind: "vecBitwise", op, a: readVec(rn), b: readVec(rm), c: readVec(rd), q }
+              : { kind: "vecBitwise", op, a: readVec(rn), b: readVec(rm), q },
+          },
+        ]);
+      }
+      if (opcode === 6 || opcode === 7 || opcode === 17) {
+        if (size === 3 && q === 0) return null;
+        const cmpOp: Arm64VecCmpOp =
+          opcode === 6 ? (uBit === 0 ? "cmgt" : "cmhi") : opcode === 7 ? (uBit === 0 ? "cmge" : "cmhs") : uBit === 1 ? "cmeq" : "cmtst";
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecCmp", op: cmpOp, a: readVec(rn), b: readVec(rm), size, q } },
+        ]);
+      }
+      if (opcode === 16 || (opcode === 23 && uBit === 0) || opcode === 1 || opcode === 5) {
+        if (size === 3 && q === 0) return null;
+        const arithOp: Arm64VecArithOp =
+          opcode === 16
+            ? (uBit === 0 ? "add" : "sub")
+            : opcode === 23
+              ? "addp"
+              : opcode === 1
+                ? (uBit === 0 ? "sqadd" : "uqadd")
+                : (uBit === 0 ? "sqsub" : "uqsub");
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecArith", op: arithOp, a: readVec(rn), b: readVec(rm), size, q } },
+        ]);
+      }
+      if (size <= 2 && (opcode === 12 || opcode === 13 || opcode === 14 || opcode === 18 || (opcode === 19 && uBit === 0))) {
+        const arithOp: Arm64VecArithOp =
+          opcode === 12
+            ? (uBit === 0 ? "smax" : "umax")
+            : opcode === 13
+              ? (uBit === 0 ? "smin" : "umin")
+              : opcode === 14
+                ? (uBit === 0 ? "sabd" : "uabd")
+                : opcode === 19
+                  ? "mul"
+                  : (uBit === 0 ? "mla" : "mls");
+        const needsC = arithOp === "mla" || arithOp === "mls";
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value: needsC
+              ? { kind: "vecArith", op: arithOp, a: readVec(rn), b: readVec(rm), c: readVec(rd), size, q }
+              : { kind: "vecArith", op: arithOp, a: readVec(rn), b: readVec(rm), size, q },
+          },
+        ]);
+      }
+      return null;
+    }
+
+    // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1
+    if (wBits(word, 23, 21) === 0 && wBit(word, 15) === 0 && wBit(word, 10) === 1) {
+      const imm5 = wBits(word, 20, 16);
+      const imm4 = wBits(word, 14, 11);
+      if (imm5 === 0) return null;
+      const sz = (imm5 & 1) !== 0 ? 0 : (imm5 & 2) !== 0 ? 1 : (imm5 & 4) !== 0 ? 2 : 3;
+      const idx = imm5 >>> (sz + 1);
+      if (uBit === 1 && q === 1) {
+        const srcIdx = imm4 >>> sz;
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecInsElem", dst: readVec(rd), src: readVec(rn), dstIdx: idx, srcIdx, size: sz } },
+        ]);
+      }
+      if (uBit === 0 && imm4 === 0) {
+        if (sz === 3 && q === 0) return null;
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecDupElem", src: readVec(rn), srcIdx: idx, size: sz, q } },
+        ]);
+      }
+      if (uBit === 0 && imm4 === 1) {
+        if (sz === 3 && q === 0) return null;
+        const gprW: Arm64Width = sz === 3 ? 64 : 32;
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecDupGpr", src: regExpr(arm64GprName(rn, sz === 3, false), gprW), size: sz, q } },
+        ]);
+      }
+      if (uBit === 0 && imm4 === 3 && q === 1) {
+        const gprW: Arm64Width = sz === 3 ? 64 : 32;
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecInsGpr", dst: readVec(rd), src: regExpr(arm64GprName(rn, sz === 3, false), gprW), dstIdx: idx, size: sz } },
+        ]);
+      }
+      if (uBit === 0 && (imm4 === 5 || imm4 === 7)) {
+        const signed = imm4 === 5;
+        const is64 = q === 1;
+        const dst = makePlace(arm64GprName(rd, is64, false), is64 ? 64 : 32);
+        return makeExact(insn, [
+          { kind: "writeReg", place: dst, value: { kind: "vecExtractGpr", src: readVec(rn), size: sz, idx, signed, width: is64 ? 64 : 32 } },
+        ]);
+      }
+      return null;
+    }
+
+    // Permute (UZP1/TRN1/ZIP1/UZP2/TRN2/ZIP2): bit 29=0, bit 21=0, bit 15=0, bits[11:10]=10
+    if (uBit === 0 && wBit(word, 21) === 0 && wBit(word, 15) === 0 && wBits(word, 11, 10) === 2) {
+      const opcode = wBits(word, 14, 12);
+      if (size === 3 && q === 0) return null;
+      const permMap: Record<number, Arm64VecPermOp> = { 1: "uzp1", 2: "trn1", 3: "zip1", 5: "uzp2", 6: "trn2", 7: "zip2" };
+      const permOp = permMap[opcode];
+      if (permOp === undefined) return null;
+      return makeExact(insn, [
+        { kind: "writeVec", reg: rd, value: { kind: "vecPerm", op: permOp, a: readVec(rn), b: readVec(rm), size, q } },
+      ]);
+    }
+
+    // EXT: bit 29=1, bits[23:21]=000, bit 15=0, bit 10=0
+    if (uBit === 1 && wBits(word, 23, 21) === 0 && wBit(word, 15) === 0 && wBit(word, 10) === 0) {
+      const imm4 = wBits(word, 14, 11);
+      if (q === 0 && imm4 >= 8) return null;
+      return makeExact(insn, [
+        { kind: "writeVec", reg: rd, value: { kind: "vecExt", a: readVec(rn), b: readVec(rm), imm4, q } },
+      ]);
+    }
+
+    // TBL / TBX: bit 29=0, bits[23:21]=000, bit 15=0, bits[11:10]=00
+    if (uBit === 0 && wBits(word, 23, 21) === 0 && wBit(word, 15) === 0 && wBits(word, 11, 10) === 0) {
+      const len = (wBits(word, 14, 13) + 1) as 1 | 2 | 3 | 4;
+      const isTbx = wBit(word, 12) === 1;
+      return makeExact(insn, [
+        {
+          kind: "writeVec",
+          reg: rd,
+          value: isTbx
+            ? { kind: "vecTbl", baseReg: rn, len, idx: readVec(rm), fallback: readVec(rd), q }
+            : { kind: "vecTbl", baseReg: rn, len, idx: readVec(rm), q },
+        },
+      ]);
+    }
+
+    // Two-register misc: bits[21:17] = 10000, bits[11:10] = 10
+    if (wBits(word, 21, 17) === 0x10 && wBits(word, 11, 10) === 2) {
+      const opcode = wBits(word, 16, 12);
+      if (uBit === 0 && opcode === 0 && size <= 2) {
+        return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecRev", op: "rev64", a: readVec(rn), size: size as 0 | 1 | 2, q } }]);
+      }
+      if (uBit === 1 && opcode === 0 && size <= 1) {
+        return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecRev", op: "rev32", a: readVec(rn), size: size as 0 | 1, q } }]);
+      }
+      if (uBit === 0 && opcode === 1 && size === 0) {
+        return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecRev", op: "rev16", a: readVec(rn), size: 0, q } }]);
+      }
+      if (opcode === 5 && size === 0) {
+        if (uBit === 0) {
+          return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecArith", op: "cnt", a: readVec(rn), size: 0, q } }]);
+        }
+        return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecBitwise", op: "mvn", a: readVec(rn), q } }]);
+      }
+      if (uBit === 0 && opcode === 18 && size <= 2) {
+        const dstSize = size as 0 | 1 | 2;
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value:
+              q === 1
+                ? { kind: "vecNarrow", op: "xtn", a: readVec(rn), dst: readVec(rd), dstSize, shift: 0, q: 1 }
+                : { kind: "vecNarrow", op: "xtn", a: readVec(rn), dstSize, shift: 0, q: 0 },
+          },
+        ]);
+      }
+      if (size === 3 && q === 0) return null;
+      if (opcode === 11) {
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecArith", op: uBit === 0 ? "abs" : "neg", a: readVec(rn), size, q } },
+        ]);
+      }
+      if (opcode === 8 || opcode === 9 || (opcode === 10 && uBit === 0)) {
+        const cmpOp: Arm64VecCmpOp =
+          opcode === 8 ? (uBit === 0 ? "cmgt" : "cmge") : opcode === 9 ? (uBit === 0 ? "cmeq" : "cmle") : "cmlt";
+        return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecCmp", op: cmpOp, a: readVec(rn), size, q } }]);
+      }
+      return null;
+    }
+
+    // Across lanes: bits[21:17] = 11000, bits[11:10] = 10
+    if (wBits(word, 21, 17) === 0x18 && wBits(word, 11, 10) === 2) {
+      const opcode = wBits(word, 16, 12);
+      if (!(size === 0 || size === 1 || (size === 2 && q === 1))) return null;
+      let acOp: Arm64VecAcrossOp | null = null;
+      if (opcode === 3) acOp = uBit === 0 ? "saddlv" : "uaddlv";
+      else if (opcode === 10) acOp = uBit === 0 ? "smaxv" : "umaxv";
+      else if (opcode === 26) acOp = uBit === 0 ? "sminv" : "uminv";
+      else if (opcode === 27 && uBit === 0) acOp = "addv";
+      if (acOp === null) return null;
+      return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecAcross", op: acOp, a: readVec(rn), size, q } }]);
+    }
+  }
+
+  // Advanced SIMD modified immediate & shift by immediate: bit 31=0, bits[28:23]=011110, bit 10=1
+  if (wBit(word, 31) === 0 && wBits(word, 28, 23) === 0x1e && wBit(word, 10) === 1) {
+    const q = wBit(word, 30) as 0 | 1;
+    const uBit = wBit(word, 29);
+    const immh = wBits(word, 22, 19);
+    const immb = wBits(word, 18, 16);
+    const rn = wBits(word, 9, 5);
+    const rd = wBits(word, 4, 0);
+
+    if (immh === 0) {
+      // Modified immediate: MOVI / MVNI / ORR / BIC
+      const cmode = wBits(word, 15, 12);
+      const o2 = wBit(word, 11);
+      if (o2 !== 0) return null;
+      const imm8 = (immb << 5) | rn;
+      const lit = decodeModImm128(q, uBit, cmode, imm8);
+      if (lit === null) return null;
+      const litExpr: Arm64VecExpr = { kind: "vecLit128", w0: lit.w0, w1: lit.w1, w2: lit.w2, w3: lit.w3 };
+      if ((cmode <= 11) && (cmode & 1) === 1) {
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecBitwise", op: uBit === 0 ? "orr" : "bic", a: readVec(rd), b: litExpr, q } },
+        ]);
+      }
+      return makeExact(insn, [{ kind: "writeVec", reg: rd, value: litExpr }]);
+    }
+
+    const opcode = wBits(word, 15, 11);
+    const immhb = (immh << 3) | immb;
+    if (opcode === 16 && uBit === 0 && (immh & 8) === 0) {
+      // SHRN / SHRN2
+      const dstSize: 0 | 1 | 2 = (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
+      const esize = 8 << dstSize;
+      const shift = 2 * esize - immhb;
+      return makeExact(insn, [
+        {
+          kind: "writeVec",
+          reg: rd,
+          value:
+            q === 1
+              ? { kind: "vecNarrow", op: "shrn", a: readVec(rn), dst: readVec(rd), dstSize, shift, q: 1 }
+              : { kind: "vecNarrow", op: "shrn", a: readVec(rn), dstSize, shift, q: 0 },
+        },
+      ]);
+    }
+    if ((immh & 8) !== 0 && q === 0) return null;
+    const sz: 0 | 1 | 2 | 3 = (immh & 8) !== 0 ? 3 : (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
+    const esize = 8 << sz;
+    let shOp: Arm64VecShiftImmOp | null = null;
+    let shift = 0;
+    let readsDst = false;
+    if (opcode === 10 && uBit === 0) { shOp = "shl"; shift = immhb - esize; }
+    else if (opcode === 10 && uBit === 1) { shOp = "sli"; shift = immhb - esize; readsDst = true; }
+    else if (opcode === 8 && uBit === 1) { shOp = "sri"; shift = 2 * esize - immhb; readsDst = true; }
+    else if (opcode === 2) { shOp = uBit === 0 ? "ssra" : "usra"; shift = 2 * esize - immhb; readsDst = true; }
+    else if (opcode === 0) { shOp = uBit === 0 ? "sshr" : "ushr"; shift = 2 * esize - immhb; }
+    if (shOp === null) return null;
+    return makeExact(insn, [
+      {
+        kind: "writeVec",
+        reg: rd,
+        value: readsDst
+          ? { kind: "vecShiftImm", op: shOp, a: readVec(rn), dst: readVec(rd), size: sz, shift, q }
+          : { kind: "vecShiftImm", op: shOp, a: readVec(rn), size: sz, shift, q },
+      },
+    ]);
+  }
+
+  return null;
+}
+
 /** Lifts one decoded AArch64 instruction into `exact` or explicit `havoc` IR. */
 export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   const word = parseArm64WordHex(insn.bytesHex);
   const nextOffset = insn.offset + insn.length;
 
-  // Explicit havoc tier for NEON/FP (including scalar FP literal loads `ldr sN/dN/qN`),
-  // syscalls, atomics, barriers, sysregs, PAC, and wide vector ops.
+  // Explicit havoc tier for syscalls, atomics, barriers, sysregs, and PAC.
   if (
-    insn.opClass.startsWith("neon_") ||
     insn.opClass === "syscall" ||
     insn.opClass === "atomic" ||
     insn.opClass === "barrier" ||
     insn.opClass === "sysreg" ||
-    insn.opClass === "pac" ||
+    insn.opClass === "pac"
+  ) {
+    return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+  }
+
+  // NEON / SIMD / FP instructions: lift integer NEON exact, keep FP NEON havoc.
+  if (
+    insn.opClass.startsWith("neon_") ||
     insn.opWidth === 128 ||
     insn.srcWidth === 128 ||
     hasNonGprArm64Reg(insn.writesRegs) ||
     hasNonGprArm64Reg(insn.readsRegs)
   ) {
+    const neonLifted = liftArm64Neon(insn, word);
+    if (neonLifted !== null) return neonLifted;
     return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
   }
 
@@ -823,6 +1377,75 @@ function collectAddrReads(addr: Arm64Addr, reads: string[]): void {
   if (addr.index !== null) addRegUnique(reads, addr.index);
 }
 
+function collectVecExprSemantics(expr: Arm64VecExpr, reads: string[], mems: MemAccess[]): void {
+  switch (expr.kind) {
+    case "readVec":
+      addRegUnique(reads, `v${String(expr.reg)}`);
+      return;
+    case "vecLit128":
+      return;
+    case "vecLoad":
+      collectAddrReads(expr.addr, reads);
+      mems.push(addrToMemAccess(expr.addr, expr.bytes, "read"));
+      return;
+    case "vecLd1r":
+      collectAddrReads(expr.addr, reads);
+      mems.push(addrToMemAccess(expr.addr, expr.elemBytes, "read"));
+      return;
+    case "vecFromGpr":
+      collectExprSemantics(expr.val, reads, mems);
+      return;
+    case "vecSetHi64":
+      collectVecExprSemantics(expr.dst, reads, mems);
+      collectExprSemantics(expr.hi64, reads, mems);
+      return;
+    case "vecBitwise":
+    case "vecArith":
+      collectVecExprSemantics(expr.a, reads, mems);
+      if (expr.b !== undefined) collectVecExprSemantics(expr.b, reads, mems);
+      if (expr.c !== undefined) collectVecExprSemantics(expr.c, reads, mems);
+      return;
+    case "vecScalarAddp":
+    case "vecAcross":
+    case "vecRev":
+      collectVecExprSemantics(expr.a, reads, mems);
+      return;
+    case "vecCmp":
+      collectVecExprSemantics(expr.a, reads, mems);
+      if (expr.b !== undefined) collectVecExprSemantics(expr.b, reads, mems);
+      return;
+    case "vecDupGpr":
+      collectExprSemantics(expr.src, reads, mems);
+      return;
+    case "vecDupElem":
+      collectVecExprSemantics(expr.src, reads, mems);
+      return;
+    case "vecInsGpr":
+      collectVecExprSemantics(expr.dst, reads, mems);
+      collectExprSemantics(expr.src, reads, mems);
+      return;
+    case "vecInsElem":
+      collectVecExprSemantics(expr.dst, reads, mems);
+      collectVecExprSemantics(expr.src, reads, mems);
+      return;
+    case "vecPerm":
+    case "vecExt":
+      collectVecExprSemantics(expr.a, reads, mems);
+      collectVecExprSemantics(expr.b, reads, mems);
+      return;
+    case "vecTbl":
+      for (let i = 0; i < expr.len; i++) addRegUnique(reads, `v${String((expr.baseReg + i) & 31)}`);
+      collectVecExprSemantics(expr.idx, reads, mems);
+      if (expr.fallback !== undefined) collectVecExprSemantics(expr.fallback, reads, mems);
+      return;
+    case "vecShiftImm":
+    case "vecNarrow":
+      collectVecExprSemantics(expr.a, reads, mems);
+      if (expr.dst !== undefined) collectVecExprSemantics(expr.dst, reads, mems);
+      return;
+  }
+}
+
 function collectExprSemantics(expr: Arm64Expr, reads: string[], mems: MemAccess[]): void {
   switch (expr.kind) {
     case "const":
@@ -835,6 +1458,9 @@ function collectExprSemantics(expr: Arm64Expr, reads: string[], mems: MemAccess[
     case "load":
       collectAddrReads(expr.addr, reads);
       mems.push(addrToMemAccess(expr.addr, expr.width, "read"));
+      return;
+    case "vecExtractGpr":
+      collectVecExprSemantics(expr.src, reads, mems);
       return;
     case "unop":
     case "shiftMod":
@@ -960,6 +1586,25 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
         collectAddrReads(stmt.addr, readsRegs);
         collectExprSemantics(stmt.value, readsRegs, memAccess);
         memAccess.push(addrToMemAccess(stmt.addr, stmt.width, "write"));
+        break;
+      case "writeVec":
+        collectVecExprSemantics(stmt.value, readsRegs, memAccess);
+        addRegUnique(writesRegs, `v${String(stmt.reg)}`);
+        break;
+      case "storeVec":
+        collectAddrReads(stmt.addr, readsRegs);
+        collectVecExprSemantics(stmt.value, readsRegs, memAccess);
+        memAccess.push(addrToMemAccess(stmt.addr, stmt.bytes, "write"));
+        break;
+      case "loadVecMulti":
+        collectAddrReads(stmt.addr, readsRegs);
+        memAccess.push(addrToMemAccess(stmt.addr, stmt.nregs * stmt.bytesPerReg, "read"));
+        for (let k = 0; k < stmt.nregs; k++) addRegUnique(writesRegs, `v${String((stmt.baseReg + k) & 31)}`);
+        break;
+      case "storeVecMulti":
+        collectAddrReads(stmt.addr, readsRegs);
+        memAccess.push(addrToMemAccess(stmt.addr, stmt.nregs * stmt.bytesPerReg, "write"));
+        for (let k = 0; k < stmt.nregs; k++) addRegUnique(readsRegs, `v${String((stmt.baseReg + k) & 31)}`);
         break;
       case "setFlags":
         if (stmt.spec.kind === "add" || stmt.spec.kind === "sub" || stmt.spec.kind === "adc" || stmt.spec.kind === "sbc") {
@@ -1272,11 +1917,109 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "jcc/tbz",
   "jcc/tbnz",
   "ret/ret",
+  // NEON integer exact-tier forms (`zerolang-neon-arm64-v1`)
+  "neon/ldr_vec",
+  "neon/str_vec",
+  "neon/ldp_vec",
+  "neon/stp_vec",
+  "neon/ld1",
+  "neon/st1",
+  "neon/ld1r",
+  "neon/fmov",
+  "neon/movi",
+  "neon/mvni",
+  "neon/dup",
+  "neon/ins",
+  "neon/umov",
+  "neon/smov",
+  "neon/and",
+  "neon/bic",
+  "neon/orr",
+  "neon/orn",
+  "neon/eor",
+  "neon/mvn",
+  "neon/bsl",
+  "neon/bit",
+  "neon/bif",
+  "neon/add",
+  "neon/sub",
+  "neon/addp",
+  "neon/mul",
+  "neon/mla",
+  "neon/mls",
+  "neon/neg",
+  "neon/abs",
+  "neon/cnt",
+  "neon/sqadd",
+  "neon/uqadd",
+  "neon/sqsub",
+  "neon/uqsub",
+  "neon/smax",
+  "neon/umax",
+  "neon/smin",
+  "neon/umin",
+  "neon/sabd",
+  "neon/uabd",
+  "neon/addv",
+  "neon/saddlv",
+  "neon/uaddlv",
+  "neon/smaxv",
+  "neon/umaxv",
+  "neon/sminv",
+  "neon/uminv",
+  "neon/cmeq",
+  "neon/cmgt",
+  "neon/cmge",
+  "neon/cmhi",
+  "neon/cmhs",
+  "neon/cmlt",
+  "neon/cmle",
+  "neon/cmtst",
+  "neon/ext",
+  "neon/tbl",
+  "neon/tbx",
+  "neon/zip1",
+  "neon/zip2",
+  "neon/uzp1",
+  "neon/uzp2",
+  "neon/trn1",
+  "neon/trn2",
+  "neon/rev16",
+  "neon/rev32",
+  "neon/rev64",
+  "neon/shrn",
+  "neon/shrn2",
+  "neon/xtn",
+  "neon/xtn2",
+  "neon/shl",
+  "neon/sshr",
+  "neon/ushr",
+  "neon/sli",
+  "neon/sri",
+  "neon/ssra",
+  "neon/usra",
 ];
 
 /** Classifies an `exact`-tier ARM64 instruction into its canonical form ID in `EXACT_ARM64_FORM_IDS`. */
 export function classifyExactArm64FormId(insn: DecodedInsn, lifted: LiftedArm64Insn): string | null {
   if (lifted.tier !== "exact") return null;
+  if (insn.opClass.startsWith("neon_")) {
+    if (insn.opName === "ld1") return "neon/ld1";
+    if (insn.opName === "st1") return "neon/st1";
+    if (insn.opName === "ld1r") return "neon/ld1r";
+    if (insn.opName === "ldp") return "neon/ldp_vec";
+    if (insn.opName === "stp") return "neon/stp_vec";
+    if (insn.opName === "ldr" || insn.opName === "ldur") return "neon/ldr_vec";
+    if (insn.opName === "str" || insn.opName === "stur") return "neon/str_vec";
+    if (insn.opName === "mov" && insn.memAccess.length === 0) {
+      const s0 = lifted.stmts[0];
+      if (s0 !== undefined && s0.kind === "writeVec" && (s0.value.kind === "vecInsGpr" || s0.value.kind === "vecInsElem")) {
+        return "neon/ins";
+      }
+      return "neon/orr";
+    }
+    return `neon/${insn.opName}`;
+  }
   const w = insn.opWidth === 32 ? "32" : "64";
 
   if (insn.opClass === "nop") return "nop";
