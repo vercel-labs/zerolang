@@ -7,7 +7,7 @@
  */
 import type { DecodedInsn, MemAccess } from "../../../arch/insn.ts";
 import type { RoutineContract } from "../../../catalog/schema.ts";
-import { resolveCallTarget, type CallTarget } from "../../../verify/calls.ts";
+import { resolveCallTarget, type CallContext, type CallTarget } from "../../../verify/calls.ts";
 import { buildCfg } from "../../../verify/cfg.ts";
 import {
   frameAccessRange,
@@ -828,30 +828,43 @@ type StepOutcome = { ok: true; next: TaintState } | SideChannelViolation;
 function findCalleeSummary(
   summaries: readonly CalleeSideChannelSummary[] | undefined,
   rangeId: string,
+  entryOffset: number,
 ): CalleeSideChannelSummary | null {
   if (summaries === undefined) return null;
   for (let i = 0; i < summaries.length; i++) {
     const s = summaries[i] as CalleeSideChannelSummary;
-    if (s.rangeId === rangeId) return s;
+    /* A summary proves the entry it was run from and nothing before it. A call that enters
+     * an interior offset skips whatever the range's own entry does first, so the entry-0
+     * summary is not the proof for that call: the offset has to match. */
+    if (s.rangeId === rangeId && (s.entryOffset ?? 0) === entryOffset) return s;
   }
   return null;
+}
+
+/** The offset a resolved call or tail call enters its target at. */
+function callEntryOffset(insn: DecodedInsn, ctx: CallContext, target: CallTarget): number {
+  const rel = insn.branchTarget;
+  if (rel === null) return -1;
+  return ctx.callerVa + rel - target.entryVa;
 }
 
 function validateCalleeSummary(
   insn: DecodedInsn,
   target: CallTarget,
   summary: CalleeSideChannelSummary | null,
+  entryOffset: number,
   model: CtModelId,
   expectedLatSha: string,
   expectedTransferSha: string,
 ): SideChannelViolation | null {
+  const entry = entryOffset === 0 ? "" : " for entry +" + String(entryOffset);
   if (summary === null) {
     return fail(
       "ct-callee-unverified",
       insn,
       "interprocedural",
       target.rangeId,
-      `callee '${target.rangeId}' has no verified side-channel summary at 0x${insn.offset.toString(16)}`,
+      `callee '${target.rangeId}' has no verified side-channel summary${entry} at 0x${insn.offset.toString(16)}`,
     );
   }
   if (!summary.constantTime || summary.secretErasure !== "proved") {
@@ -1165,8 +1178,9 @@ function stepTaintInsn(
       return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
     }
     const target = resolved.target;
-    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
-    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    const entryOffset = callEntryOffset(insn, callCtx, target);
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateCalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
     if (sumErr !== null) return sumErr;
     const validSum = summary as CalleeSideChannelSummary;
 
@@ -1199,8 +1213,9 @@ function stepTaintInsn(
       return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
     }
     const target = resolved.target;
-    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId);
-    const sumErr = validateCalleeSummary(insn, target, summary, model, expectedLatSha, expectedTransferSha);
+    const entryOffset = callEntryOffset(insn, callCtx, target);
+    const summary = findCalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateCalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
     if (sumErr !== null) return sumErr;
     const validSum = summary as CalleeSideChannelSummary;
     if (enforceCt) {
