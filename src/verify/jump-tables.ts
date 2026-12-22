@@ -191,7 +191,7 @@ function isFullZeroExtDef(insn: DecodedInsn): boolean {
 
 function isSimpleRegCopy(arch: ArchDescriptor, insn: DecodedInsn, dst: string): string | null {
   if (
-    (insn.opName === "mov" || insn.opName === "movzx") &&
+    (insn.opName === "mov" || insn.opName === "movzx" || (arch.id === "linux-aarch64" && insn.opName === "uxtb")) &&
     insn.memAccess.length === 0 &&
     insn.dstReg !== null &&
     insn.srcReg !== null &&
@@ -233,11 +233,11 @@ function findIndexUpperBound(
     }
     const insn = insns[pos] as DecodedInsn;
 
-    // Direct unsigned bitmask: `and idx, mask` (full 32-bit zero-extending or 64-bit write).
+    // Direct unsigned bitmask: `and idx, mask` (x86-64 2-op or AArch64 3-op `and idx, src, #mask`).
     if (
       insn.opName === "and" &&
       insn.dstReg !== null &&
-      insn.srcReg === null &&
+      (arch.id === "linux-aarch64" ? insn.srcReg2 === null : insn.srcReg === null) &&
       insn.memAccess.length === 0 &&
       insn.immediate !== null &&
       isFullZeroExtDef(insn) &&
@@ -250,25 +250,32 @@ function findIndexUpperBound(
       return implicitCap;
     }
 
-    // Unsigned range check: `cmp idx, K` (32-bit or 64-bit) followed by `jae`/`ja`.
+    // Unsigned range check: `cmp idx, K` (32-bit or 64-bit) followed by `jae`/`ja` (x86-64) or `b.hs`/`b.hi` (AArch64).
+    const isUnsignedGe = arch.id === "linux-aarch64" ? insn.condition === "hs" : insn.condition === "ae";
+    const isUnsignedGt = arch.id === "linux-aarch64" ? insn.condition === "hi" : insn.condition === "a";
     if (
       insn.opClass === "jcc" &&
-      (insn.condition === "ae" || insn.condition === "a") &&
+      (isUnsignedGe || isUnsignedGt) &&
       pos > 0
     ) {
       const prev = insns[pos - 1] as DecodedInsn;
+      const cmpReg = arch.id === "linux-aarch64" ? prev.srcReg : prev.dstReg;
+      const cmpFullOrLow32 =
+        arch.id === "linux-aarch64"
+          ? (prev.opWidth === 64 && prev.srcSubReg === "full64") || (prev.opWidth === 32 && prev.srcSubReg === "low32")
+          : isFullZeroExtDef(prev);
       if (
         prev.opName === "cmp" &&
-        prev.dstReg !== null &&
-        prev.srcReg === null &&
+        cmpReg !== null &&
+        (arch.id === "linux-aarch64" ? prev.srcReg2 === null : prev.srcReg === null) &&
         prev.memAccess.length === 0 &&
         prev.immediate !== null &&
-        isFullZeroExtDef(prev) &&
-        archNormalizeReg(arch, prev.dstReg) === tracked
+        cmpFullOrLow32 &&
+        archNormalizeReg(arch, cmpReg) === tracked
       ) {
         const imm = prev.immediateU32 !== null ? prev.immediateU32 : prev.immediate;
         if (imm >= 0) {
-          const maxIdx = insn.condition === "ae" ? imm - 1 : imm;
+          const maxIdx = isUnsignedGe ? imm - 1 : imm;
           if (maxIdx >= 0 && maxIdx < MAX_JUMP_TABLE_ENTRIES) {
             return implicitCap !== null && implicitCap < maxIdx ? implicitCap : maxIdx;
           }
@@ -276,12 +283,12 @@ function findIndexUpperBound(
       }
     }
 
-    // Follow a full-width zero-extending register move backwards (`mov eax, edi` or `movzx eax, dil`).
+    // Follow a full-width zero-extending register move backwards (`mov eax, edi`, `movzx eax, dil`, `uxtb x0, w1`).
     if (writesReg(arch, insn, tracked)) {
       const src = isSimpleRegCopy(arch, insn, tracked);
       if (src !== null) {
-        if (insn.opName === "movzx" && insn.srcWidth === 8) {
-          // `movzx r32/r64, r8` zero-extends into full 64-bit register, bounding to 0..255.
+        if ((insn.opName === "movzx" && insn.srcWidth === 8) || (arch.id === "linux-aarch64" && insn.opName === "uxtb")) {
+          // Zero-extending byte copy bounds the register to 0..255.
           if (implicitCap === null || 255 < implicitCap) {
             implicitCap = 255;
           }
@@ -323,6 +330,17 @@ function findRipLeaBackwards(
       return null;
     }
     if (
+      arch.id === "linux-aarch64" &&
+      insn.opClass === "adr" &&
+      insn.opName === "adr" &&
+      insn.dstReg !== null &&
+      isFull64Def(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === reg &&
+      insn.immediate !== null
+    ) {
+      return { leaIndex: i, va: codeVa + insn.offset + insn.immediate };
+    }
+    if (
       insn.opName === "lea" &&
       insn.dstReg !== null &&
       isFull64Def(insn) &&
@@ -362,6 +380,7 @@ function matchTableLoad(
   if (insn.memAccess.length !== 1) return null;
   const m = insn.memAccess[0]!;
   if (m.kind !== "read" || m.ripRelative || m.base === null || m.index === null) return null;
+  if (m.indexSigned32 === true) return null;
   const baseReg = archNormalizeReg(arch, m.base);
   const indexReg = archNormalizeReg(arch, m.index);
   if (expectedBase !== null && baseReg !== expectedBase) return null;
@@ -369,7 +388,26 @@ function matchTableLoad(
 
   let encoding: JumpTableEncoding | null = null;
   let entrySize = 0;
-  if ((insn.opName === "movsx" || insn.opName === "movsxd") && isFull64Def(insn) && m.width === 4 && m.scale === 4) {
+  if (arch.id === "linux-aarch64") {
+    if (insn.opName === "ldrsw" && isFull64Def(insn) && m.width === 4 && m.scale === 4) {
+      encoding = "rel32s";
+      entrySize = 4;
+    } else if (insn.opName === "ldr" && insn.opWidth === 32 && insn.dstSubReg === "low32" && m.width === 4 && m.scale === 4) {
+      encoding = "rel32u";
+      entrySize = 4;
+    } else if (insn.opName === "ldrh" && isFullZeroExtDef(insn) && m.width === 2 && m.scale === 2) {
+      encoding = "rel16u";
+      entrySize = 2;
+    } else if (insn.opName === "ldrb" && isFullZeroExtDef(insn) && m.width === 1 && m.scale === 1) {
+      encoding = "rel8u";
+      entrySize = 1;
+    } else if (insn.opName === "ldr" && isFull64Def(insn) && m.width === 8 && m.scale === 8) {
+      encoding = "abs64";
+      entrySize = 8;
+    } else {
+      return null;
+    }
+  } else if ((insn.opName === "movsx" || insn.opName === "movsxd") && isFull64Def(insn) && m.width === 4 && m.scale === 4) {
     encoding = "rel32s";
     entrySize = 4;
   } else if (insn.opName === "mov" && insn.opWidth === 32 && insn.dstSubReg === "low32" && m.width === 4 && m.scale === 4) {
@@ -446,8 +484,12 @@ function matchDispatch(
     }
     if (!writesReg(arch, insn, targetReg)) continue;
 
-    // Form B: `mov targetReg, qword ptr [base + index*8 + disp]; jmp targetReg`
-    if (insn.opName === "mov" && insn.opWidth === 64 && insn.memAccess.length === 1) {
+    // Form B: `mov targetReg, qword ptr [base + index*8 + disp]; jmp targetReg` (or arm64 `ldr xT, [xBase, xIdx, lsl #3]; br xT`)
+    if (
+      (insn.opName === "mov" || (arch.id === "linux-aarch64" && insn.opName === "ldr")) &&
+      insn.opWidth === 64 &&
+      insn.memAccess.length === 1
+    ) {
       const m = matchTableLoad(arch, insns, i, targetReg, null, codeVa);
       if (m !== null && m.encoding === "abs64") {
         return {
@@ -464,11 +506,25 @@ function matchDispatch(
       return null;
     }
 
-    // Form C: `add targetReg, otherReg` (or `lea targetReg, [regA + regB]`) where one summand is
-    // `baseReg` from `lea baseReg, [rip+disp]` and the other is `offReg` loaded from `[baseReg + idx*s]`.
+    // Form C: `add targetReg, otherReg` (x86-64 2-op or AArch64 3-op `add targetReg, regA, regB`) or
+    // `lea targetReg, [regA + regB]` where one summand is `baseReg` and the other is `offReg`.
     let regA: string | null = null;
     let regB: string | null = null;
     if (
+      arch.id === "linux-aarch64" &&
+      insn.opName === "add" &&
+      isFull64Def(insn) &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.srcReg2 !== null &&
+      insn.srcSubReg === "full64" &&
+      insn.memAccess.length === 0 &&
+      (insn.src2Modifier === null || insn.src2Modifier === undefined) &&
+      archNormalizeReg(arch, insn.dstReg) === targetReg
+    ) {
+      regA = archNormalizeReg(arch, insn.srcReg);
+      regB = archNormalizeReg(arch, insn.srcReg2);
+    } else if (
       insn.opName === "add" &&
       isFull64Def(insn) &&
       insn.dstReg !== null &&
