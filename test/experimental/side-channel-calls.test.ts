@@ -1043,7 +1043,8 @@ test("memory-form vpsllvd refuses secret count data at public address and accept
   if (!probeVr.ok) return;
   const flowStates = probeVr.states.slice(0, dec.insns.length);
 
-  // Negative: `cnt` pointee is secret (rdi pointer itself is public) -> ct-secret-var-latency under BOTH models
+  // Negative under x86_64-no-mul-v1: `cnt` pointee is secret (rdi pointer itself is public) -> ct-secret-var-latency;
+  // under x86_64-doitm-v1, EVEX vpsllvd matches AVX2 vpsllvd (fixed_all on Intel DOITM list) and passes once zmm0 is erased.
   const secCntSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -1055,11 +1056,12 @@ test("memory-form vpsllvd refuses secret count data at public address and accept
   );
   assert.equal(secCntSpec.ok, true);
   if (secCntSpec.ok) {
-    for (const model of ["x86_64-doitm-v1", "x86_64-no-mul-v1"] as const) {
-      const rBad = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, model);
-      assert.equal(rBad.ok, false);
-      if (!rBad.ok) assert.equal(rBad.code, "ct-secret-var-latency");
-    }
+    const rNoMul = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+    assert.equal(rNoMul.ok, false);
+    if (!rNoMul.ok) assert.equal(rNoMul.code, "ct-secret-var-latency");
+
+    const rDoitm = verifySideChannelX64(dec.insns, flowStates, secCntSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-doitm-v1");
+    assert.equal(rDoitm.ok, true, rDoitm.ok ? "" : rDoitm.message);
   }
 
   // Positive: `cnt` pointee is public (only `other` in rsi is secret, erased before ret via sub esi, esi) -> passes
