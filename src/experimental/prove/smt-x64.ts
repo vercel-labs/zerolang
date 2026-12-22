@@ -2625,6 +2625,16 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     if (sr === null) {
       return { ok: false, code: "prove-binding-error", message: `delta ret_binding names unknown result '${resultName}'` };
     }
+    if (sr.abiReg !== undefined) {
+      // The contract pins this result's register. A difference there would redefine the value the
+      // ABI declares, so refuse it here as well as in the hints parser: a programmatic caller
+      // that builds ProofHints directly must not be able to obtain a proof contradicting the ABI.
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': a 'minus_param' binding cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+      };
+    }
     if (sr.sort !== "u64") {
       return {
         ok: false,

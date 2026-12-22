@@ -196,3 +196,20 @@ test("delta bindings: a contract-pinned result refuses minus_param", () => {
   assert.equal(parsed.ok, false, "a pinned result must not be redefined as a difference");
   assert.equal((parsed as { code: string }).code, "hints-contract-mismatch");
 });
+
+test("delta bindings: emitX64ProofVcs itself refuses a delta on a contract-pinned result", () => {
+  // A programmatic caller can build ProofHints without the hints parser, so the refusal has to
+  // live in the VC builder too.
+  const spec = specOf("bindings-delta.spec.json");
+  const pinned = { ...spec, returns: [{ name: "index", sort: "u64" as const, abiReg: "rax" }] };
+  const hints = {
+    schema: "zerolang-proof-hints-v1" as const,
+    target: "linux-x86_64" as const,
+    regBindings: [{ param: "p", reg: "rdi" }],
+    retBindings: [{ result: "index", loc: "rax", minusParam: "p" }],
+    invariants: [],
+  };
+  const emitted = emitX64ProofVcs(hexBytes(readFixture("bindings-delta.hex")), pinned as typeof spec, hints, false, true);
+  assert.equal(emitted.ok, false, "a pinned result must not be redefined as a difference");
+  assert.equal((emitted as { code: string }).code, "prove-invalid-bindings");
+});
