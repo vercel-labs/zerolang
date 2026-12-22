@@ -296,19 +296,37 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   becomes `elf-coverage`, and a non-trap byte past a range's used length becomes `elf-padding`.
 - The used bytes of every authored range decode as instructions. Bytes that do not frame as
   instructions are `elf-inline-data`.
+- Every instruction is checked against the project's ISA profile, except a `syscall` instruction,
+  whose site the syscall policy approves on its own. An instruction outside the profile is
+  `elf-isa-profile-violation`, and that includes every AVX-512, mask-register, and gather
+  instruction, which no ELF image may carry. An x86-64 image whose instructions need x86-64-v2 or
+  x86-64-v3 must set the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit (`elf-isa-note-missing`) and
+  must carry the pinned CPUID-checking startup envelope (`elf-missing-cpu-gate`). A verify-only
+  profile such as `zerolang-avx512-v1` is refused for an image as `profile-verify-only`.
+- A RIP-relative access that requires alignment above one byte is checked at the address the image
+  loads at, against the segment's own `p_align`, and is refused as `unaligned-memory-access` when
+  the address or the mapping cannot keep it aligned.
 - A raw syscall instruction (`syscall` `0f 05` on x86-64, `svc #0` on AArch64) appears only in the
   envelope, in a catalog range whose contract mode is `audited_syscall_primitive` with a
   `syscall:*` side effect, or in an authored range when `project.json` declares `allowed_syscalls`.
   With `allowed_syscalls`, every authored site must start a decoded syscall instruction, no
   non-padding span may contain an indirect jump, indirect call, or uncontrolled return (`ret` is
-  allowed only in a call-only pure leaf that preserves its return address), every direct branch or
-  call target from any envelope, catalog, or authored span must land on an instruction boundary and
-  start a new basic block, and the syscall-number register (`rax` on x86-64, `x8` on AArch64) must
+  allowed only in a call-only pure leaf that preserves its return address), and the syscall-number
+  register (`rax` on x86-64, `x8` on AArch64) must
   be statically proved to hold a constant in `allowed_syscalls` at the call site. An `rt_sigaction`
-  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, because a code address
-  would enter a site with the interrupted registers instead of the proved constant. Any unproved,
+  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or its act argument proved
+  null, because a code address would enter a site with the interrupted registers instead of the
+  proved constant. The handler value is read from one full-width store at the start of the field in
+  the same basic block as the call, and the frame base may not change in that block; a
+  read-modify-write, a partial or overlapping store, or a rewrite through an indexed frame address,
+  the stack pointer, or an unknown base register is refused. An authored `rt_sigreturn` is refused
+  too, because it restores a register context the verifier cannot model. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared
-  site fails closed with `elf-syscall`. Without `allowed_syscalls` the same rule protects the sites
+  site fails closed with `elf-syscall`. Independently of `allowed_syscalls`, every direct branch or
+  call target from an envelope, catalog, or authored span must land on an instruction boundary and
+  start a new basic block, and a transfer from outside the pinned envelope or an audited catalog
+  span must land on that span's first byte, because any other entry runs its audited path with
+  registers the audit did not describe. Without `allowed_syscalls` the same rule protects the sites
   that remain: while the image holds the envelope, an audited catalog syscall primitive, or a
   catalog placement whose bytes match its bundle, a span the project wrote may contain no indirect
   jump or indirect call, and no return it cannot vouch for, because the transfer's target is chosen

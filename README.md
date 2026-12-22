@@ -106,8 +106,8 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
 | WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32) |
-| CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
-| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64 and wasm32) |
+| CLI commands | 32 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
+| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, and wasm32, with functional and side-channel proofs) |
 | Catalog bundles | 94 across 10 domains (83 x86-64, 11 AArch64, totaling 16,188 code bytes and 375 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
@@ -127,8 +127,8 @@ verification history:
 
 - **Native targets:** Linux `x86_64` and Linux `aarch64`, ELF64, statically linked,
   position-independent, no `PT_INTERP`, no dynamic section, `W^X` segments, and a non-executable
-  stack. Templates `elf64-pie`, `elf64-pie-cet`, and `elf64-pie-arm64` ship with pinned startup
-  envelopes.
+  stack. Templates `elf64-pie`, `elf64-pie-simd`, `elf64-pie-cet`, and `elf64-pie-arm64` ship with
+  pinned startup envelopes.
 - **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` modules, specified in
   `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
@@ -179,15 +179,25 @@ The verifier fails closed on any fact it cannot prove:
 - **CFG, loop, memory, and call proofs:** builds a reducible CFG with dominators, runs forward
   abstract interpretation preserving branch length guards, certifies bounded loop termination,
   checks constant jump tables, verifies declared bounded recursion, enforces stack and callee-saved
-  register invariants, and checks reads and writes against declared regions and stack bounds. On
-  WebAssembly, `verify-wasm-leaf` also checks reference types, memory sub-regions, WASI memory
-  effects, indirect calls, and `memory.grow`.
+  register invariants, and checks reads and writes against declared regions and stack bounds. It
+  proves the alignment every access requires, from 2 to 64 bytes, across the stack, the
+  RIP-relative constant segment, and pointer regions, and refuses an access whose alignment it
+  cannot prove as `unaligned-memory-access`. On WebAssembly, `verify-wasm-leaf` also checks
+  reference types, memory sub-regions, WASI memory effects, indirect calls, and `memory.grow`.
 - **Whole-project verification and auditing:** `zero verify --project <dir>` checks the ELF64
   container (x86-64 and AArch64, including `W^X`, NX stack, guard gaps, CET IBT/SHSTK, and AArch64
-  BTI/PAC), verifies every authored and placed catalog range, audits `exceptions.json`, and
-  optionally lints `--source`. `zero audit` audits `exceptions.json` and inline `@unsafe` markers
-  against live image bytes. `zero infer-contract` infers and verifies a `zerolang-contract-v1`
-  signature from machine-code bytes.
+  BTI/PAC), applies the project's ISA profile and `GNU_PROPERTY` CPU-level note, verifies every
+  authored and placed catalog range, audits `exceptions.json`, and optionally lints `--source`.
+  `zero audit` audits `exceptions.json` and inline `@unsafe` markers against live image bytes.
+  `zero infer-contract` infers and verifies a `zerolang-contract-v1` signature from machine-code
+  bytes.
+- **Syscall policy for ELF images:** a project may declare `allowed_syscalls`, a list of up to 128
+  canonical Linux syscall names. `zero verify-elf` accepts an authored `syscall` or `svc #0` only at
+  a decoded instruction whose number register holds a statically proved constant in that list, and
+  refuses every indirect jump, indirect call, and uncontrolled return that could reach a trusted
+  syscall site. A span may return only when a direct `call` at offset 0 enters it, or the loader
+  starts it as the entry, and it issues no syscall, makes no call or memory write, and leaves the
+  stack pointer alone. `zero write`, `zero rollback`, and `zero catalog place` keep the list.
 - **Direct call contracts:** `zero verify-leaf --calls <table.json>` and placed catalog bundles
   (`zero catalog place`) resolve direct calls against pinned contracts, check preconditions, and
   apply postconditions in O(1).
@@ -219,6 +229,9 @@ PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
 - `zero fuzz` runs a native ELF (`--elf`), a project (`--project`), or a WebAssembly module
   (`--wasm`) on deterministic seeded inputs, shrinks each fault to the shortest crashing input, and
   maps faulting instructions to `--source`.
+- `zero host-features` reports the host CPU features and, for each ISA profile, whether this host
+  can verify and run it. The run commands pass the CPU level the verified code needs to the guest
+  and refuse with `cpu-feature-missing` on a host below it.
 - **Crash triage:** every fault reports `regions`, an address-derived `faultClass`
   (`null-near-deref`, `input-oob-past-end`, `input-write-readonly`, `stack-guard-overflow`,
   `code-write-wx`, or `unmapped`), up to 64 bytes of `stackDump`, and with `--source` maps the
@@ -236,7 +249,9 @@ Experimental commands may change or be removed without a major release:
   files across `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` filtering on check
   commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
-  functional-correctness proving (`zero prove`) for `linux-x86_64` and `wasm32` routines. See
+  functional-correctness proving (`zero prove`) for `linux-x86_64`, `linux-aarch64`, and `wasm32`
+  routines, with constant-time and secret-erasure proofs on all three targets. Proofs run on a
+  solver pool behind `--jobs` and cache solved results outside the repository. See
   `docs/experimental/prove.md`.
 
 ## Routine catalog

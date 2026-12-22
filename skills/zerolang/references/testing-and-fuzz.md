@@ -64,9 +64,15 @@ zero --experimental=hex-index search --file prog.hex --mnemonic call
 zero --experimental=hex-index slice --file prog.hex --routine main
 zero --experimental=hex-index lint --file prog.hex --scope main
 
-# prove: zerolang-spec-v1 check/fmt/eval and SMT-LIB2 proofs (linux-x86_64 and wasm32 only)
+# prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
+#        (linux-x86_64, linux-aarch64, wasm32)
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
 zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec spec.json --solver auto
+zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
 ```
+
+Parallelism and caching: `--jobs <1..32>` sets solver queries in flight, and solved results are
+cached outside the repository (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`,
+`--cache-max-mb`, and `--clear-cache`. A receipt records `cache: { enabled, hit, key }`.

@@ -5,7 +5,7 @@
 ```text
 project/
   app                     executable image (named ranges + trap slack)
-  project.json            schema, target, ABI, ranges, catalog_ranges
+  project.json            schema, target, ABI, ranges, catalog_ranges, optional allowed_syscalls
   intent.md               behavior, non-goals, limits, rulings
   tests/public.json       literal test cases
   exceptions.json         optional reviewed byte-pinned waivers
@@ -17,6 +17,7 @@ project/
 | Template | Target | `leaf_main` offset | Envelope |
 | --- | --- | --- | --- |
 | `elf64-pie` | `linux-x86_64` | `0x1100` (4352), 128 B | 147 B pinned PIE envelope at `0x1000` |
+| `elf64-pie-simd` | `linux-x86_64` | `0x1100` (4352), 3840 B | Same envelope; `zerolang-simd-v1` profile |
 | `elf64-pie-cet` | `linux-x86_64` | `0x1100` (4352), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps |
 | `elf64-pie-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | 160 B pinned AArch64 PIE envelope at `0x1000` |
 
@@ -26,6 +27,9 @@ project/
 # Create from template or raw multi-range layout
 zero new demo --template elf64-pie-arm64
 zero create multi --range caller:4096:64 --range helper:4160:64 --leaf "31 c0 c3"
+
+# Move a raw-range project to another ISA profile (refused for an ELF project and a verify-only profile)
+zero project-abi --project demo --abi zerolang-simd-v1
 
 # Inspect bytes and verifier abstract state before every instruction
 zero observe --project demo --range leaf_main --flow
