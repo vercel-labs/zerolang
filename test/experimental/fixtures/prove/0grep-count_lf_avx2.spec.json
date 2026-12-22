@@ -1,0 +1,174 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "p",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "state",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "readwrite",
+      "fixed_span": 512
+    }
+  ],
+  "returns": [
+    {
+      "name": "total",
+      "sort": "u64"
+    }
+  ],
+  "folds": [
+    {
+      "name": "lf_count",
+      "elem": "u8",
+      "ptr": "p",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "elem"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 10
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x0001000000000000"
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "ule",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "p"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "state"
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "state"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 512
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "p"
+          }
+        }
+      ]
+    }
+  ],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "total"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "load_u64",
+          "mem": "pre",
+          "ptr": "state",
+          "off": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 16
+          }
+        },
+        "b": {
+          "op": "fold_at",
+          "name": "lf_count",
+          "index": {
+            "op": "param",
+            "name": "len"
+          }
+        }
+      }
+    }
+  ],
+  "stack_bytes": 136
+}
