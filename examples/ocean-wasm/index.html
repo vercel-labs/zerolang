@@ -416,6 +416,14 @@ async function start() {
     }
   }
 
+  // Repeating the last frame's time leaves the wave fields unchanged, so only the uniforms need uploading.
+  function redrawCamera() {
+    exp.step_frame(renderW, renderH, window.__ocean.tMs, flags);
+    device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
+    encodeAndSubmitPass();
+    window.__ocean.flags = flags;
+  }
+
   function resolvePendingResize(now) {
     if (resizePending) {
       resizePending = false;
@@ -757,6 +765,7 @@ async function start() {
         paused = false;
       }
     }
+    if (paused && wavesUploaded && flags !== window.__ocean.flags) redrawCamera();
   });
 
   if (!manual) {
