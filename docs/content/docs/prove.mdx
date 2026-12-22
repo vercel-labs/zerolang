@@ -126,7 +126,9 @@ concrete machine locations and supplies loop cutpoints:
    - The solver runner discharges each VC under the selected solver plan and writes a
      `zerolang-proof-receipt-v2` JSON report binding `code_sha256`, `contract_sha256`,
      `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solved_query_set_sha256`, `solver`,
-     `solver_mode`, `crosscheck`, and `side_channel`.
+     `solver_mode`, `crosscheck`, and `side_channel` (which binds `model`, `assumed_cpu_feature`,
+     `doitm_list_revision` under `x86_64-doitm-v1`, `cpu_timing_mode_attested: false`,
+     `latency_table_sha256`, and `transfer_tables_sha256`).
 
 ## Worked example: `check_timeout` in `examples/pingpong`
 

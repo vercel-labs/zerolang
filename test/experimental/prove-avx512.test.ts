@@ -1049,10 +1049,10 @@ test("side-channel CT rules refuse secret opmasks on masked memory ops and secre
   const regRegRes = runCt(regRegHex, true);
   assert.equal(regRegRes.ok, true, regRegRes.ok ? "" : regRegRes.message);
 
-  // 5. Secret `vpsllvd` shift count MUST be refused, while immediate `vpsrlw` MUST be allowed
+  // 5. Secret `vpsllvd` shift count MUST be refused under x86_64-no-mul-v1, while immediate `vpsrlw` MUST be allowed
   const varShiftHex =
     "62 f2 7d 48 7c c6 62 f1 7d 48 ef c9 62 f2 75 48 47 c0 62 f1 7d 48 ef c0 c5 f8 77 31 f6 83 c6 00 31 c0 c3";
-  const secVarShift = runCt(varShiftHex, true);
+  const secVarShift = runCt(varShiftHex, true, "x86_64-no-mul-v1");
   assert.equal(secVarShift.ok, false);
   if (!secVarShift.ok) assert.equal(secVarShift.code, "ct-secret-var-latency");
 

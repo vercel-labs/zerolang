@@ -96,6 +96,7 @@ export type SideChannelSuccess = {
   ok: true;
   model: CtModelId;
   assumedCpuFeature: string;
+  doitmListRevision?: string | null;
   cpuTimingModeAttested: false;
   hostJitErasureUnverified?: boolean;
   latencyTableSha256: string;
@@ -146,6 +147,7 @@ export type SideChannelReceipt = {
   skipped_by_mode?: boolean;
   model?: CtModelId;
   assumed_cpu_feature?: string;
+  doitm_list_revision?: string | null;
   cpu_timing_mode_attested?: false;
   host_jit_erasure_unverified?: boolean;
   latency_table_sha256?: string;
