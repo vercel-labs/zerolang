@@ -5,10 +5,12 @@
  * `zero audit` integration.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
 
 import {
   COVERAGE_EXCLUSIONS_POLICY_SCHEMA,
@@ -594,5 +596,26 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     assert.equal(jsonAncRes.status, 1);
     assert.equal((JSON.parse(jsonAncRes.stdout) as { code: string }).code, "cov-write-failed");
     assert.equal(existsSync(join(jsonOutside, "sub")), false);
+
+    // 12. Live TOCTOU race test + macOS /tmp and /var alias normalization
+    if (process.platform === "linux") {
+      const raceSub = join(work, "gate-race-sub");
+      const raceMoved = join(work, "gate-race-moved");
+      const raceVictim = join(work, "gate-race-victim");
+      mkdirSync(raceSub, { recursive: true });
+      mkdirSync(raceVictim, { recursive: true });
+      const handle = openSafeDirFd(raceSub, work);
+      try {
+        renameSync(raceSub, raceMoved);
+        symlinkSync(raceVictim, raceSub);
+        writeFileInSafeDirFd(handle, "anchored.json", "{\"ok\":true}\n");
+      } finally {
+        if (handle.fd >= 0) closeSync(handle.fd);
+      }
+      assert.equal(readFileSync(join(raceMoved, "anchored.json"), "utf8"), "{\"ok\":true}\n");
+      assert.equal(readdirSync(raceVictim).length, 0);
+    }
+    assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
+    assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
   });
 });
