@@ -45,8 +45,8 @@ export type RetExprBinding = {
 };
 
 export type CalleeImplicitParam =
-  | { kind: "int"; reg: string; sort: SpecSort; min: U65 | null; max: U65 | null }
-  | { kind: "ptr"; reg: string; access: "read" | "write" | "readwrite"; nullable: boolean; spanReg: string | null; spanSort: SpecSort | null; fixedSpan: number | null };
+  | { kind: "int"; reg: string; minusReg?: string | null; sort: SpecSort; min: U65 | null; max: U65 | null }
+  | { kind: "ptr"; reg: string; access: "read" | "write" | "readwrite"; nullable: boolean; spanReg: string | null; spanMinusReg?: string | null; spanSort: SpecSort | null; fixedSpan: number | null };
 
 /** Verified callee summary bound to a relative call or tail-call branch offset (populated only after proving the callee). */
 export type CalleeSummaryHint = {

@@ -41,7 +41,7 @@ import {
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type ProofTarget } from "./hints.ts";
+import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type ProofTarget } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
@@ -215,7 +215,7 @@ function resolveParamRegBinding(
   spec: RoutineSpec,
   hints: ProofHints | null,
   paramName: string,
-): { ok: true; reg: string } | { ok: false; message: string } {
+): { ok: true; reg: string; minusReg: string | null } | { ok: false; message: string } {
   const idx = spec.params.findIndex((p) => p.name === paramName);
   if (idx < 0) return { ok: false, message: `parameter '${paramName}' not found in spec` };
   const p = spec.params[idx] as SpecParam;
@@ -223,19 +223,145 @@ function resolveParamRegBinding(
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as (typeof hints.regBindings)[number];
-      if (rb.param === paramName) return { ok: true, reg: rb.reg };
+      if (rb.param === paramName) return { ok: true, reg: rb.reg, minusReg: rb.minusReg ?? null };
     }
   }
   if (p.abiReg !== undefined) {
     const sub = subRegForSort(p.abiReg, sort);
-    return sub !== null ? { ok: true, reg: sub } : { ok: true, reg: p.abiReg };
+    return sub !== null ? { ok: true, reg: sub, minusReg: null } : { ok: true, reg: p.abiReg, minusReg: null };
   }
   if (idx < SYSV_ARG_REGS.length) {
     const base = SYSV_ARG_REGS[idx] as string;
     const sub = subRegForSort(base, sort);
-    return sub !== null ? { ok: true, reg: sub } : { ok: true, reg: base };
+    return sub !== null ? { ok: true, reg: sub, minusReg: null } : { ok: true, reg: base, minusReg: null };
   }
   return { ok: false, message: `parameter '${paramName}' has no x86-64 register binding` };
+}
+
+function calleeParamToCallerExpr(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  paramName: string,
+  usePreVars: boolean,
+): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
+  const cp = calleeSpec.params.find((p) => p.name === paramName);
+  if (cp === undefined) return { ok: false, message: `callee parameter '${paramName}' not found in spec` };
+  const bRes = resolveParamRegBinding(calleeSpec, calleeHints, paramName);
+  if (!bRes.ok) return bRes;
+  const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
+  if (bRes.minusReg !== null) {
+    if (sort !== "u64") {
+      return { ok: false, message: `callee parameter '${paramName}' minus_reg requires u64 sort` };
+    }
+    if (!usePreVars) {
+      return {
+        ok: true,
+        expr: {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "reg", name: bRes.reg, sort: "u64" },
+          b: { op: "reg", name: bRes.minusReg, sort: "u64" },
+        },
+      };
+    }
+    const base = canonicalX64RegBase(bRes.reg);
+    const minusBase = canonicalX64RegBase(bRes.minusReg);
+    if (base === null || minusBase === null || base !== bRes.reg || minusBase !== bRes.minusReg) {
+      return { ok: false, message: `callee parameter '${paramName}' minus_reg requires 64-bit GPRs` };
+    }
+    return {
+      ok: true,
+      expr: {
+        op: "bin",
+        binOp: "sub",
+        a: { op: "var", name: "__pre_" + base },
+        b: { op: "var", name: "__pre_" + minusBase },
+      },
+    };
+  }
+  if (!usePreVars) {
+    return { ok: true, expr: { op: "reg", name: bRes.reg, sort } };
+  }
+  const base = canonicalX64RegBase(bRes.reg);
+  if (base === null) {
+    return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' has no 64-bit base` };
+  }
+  const expectedSub = subRegForSort(base, sort);
+  if (expectedSub !== bRes.reg) {
+    return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' is unsupported in pre-call snapshot` };
+  }
+  const preVar: SpecExpr = { op: "var", name: "__pre_" + base };
+  if (sort === "u64") return { ok: true, expr: preVar };
+  return { ok: true, expr: { op: "trunc", target: sort, x: preVar } };
+}
+
+function substCalleeParamsForCaller(
+  expr: SpecExpr,
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  usePreVars: boolean,
+): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
+  switch (expr.op) {
+    case "lit":
+      return { ok: true, expr };
+    case "param":
+      return calleeParamToCallerExpr(calleeSpec, calleeHints, expr.name, usePreVars);
+    case "bin": {
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      if (!a.ok) return a;
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "bin", binOp: expr.binOp, a: a.expr, b: b.expr } };
+    }
+    case "bitnot": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "bitnot", x: x.expr } };
+    }
+    case "zext": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } };
+    }
+    case "trunc": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "trunc", target: expr.target, x: x.expr } };
+    }
+    case "cmp": {
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      if (!a.ok) return a;
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "cmp", cmpOp: expr.cmpOp, a: a.expr, b: b.expr } };
+    }
+    case "and":
+    case "or": {
+      const args: SpecExpr[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const sub = substCalleeParamsForCaller(expr.args[i] as SpecExpr, calleeSpec, calleeHints, usePreVars);
+        if (!sub.ok) return sub;
+        args.push(sub.expr);
+      }
+      return { ok: true, expr: { op: expr.op, args } };
+    }
+    case "not": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "not", x: x.expr } };
+    }
+    case "ite": {
+      const cond = substCalleeParamsForCaller(expr.cond, calleeSpec, calleeHints, usePreVars);
+      if (!cond.ok) return cond;
+      const thenExpr = substCalleeParamsForCaller(expr.thenExpr, calleeSpec, calleeHints, usePreVars);
+      if (!thenExpr.ok) return thenExpr;
+      const elseExpr = substCalleeParamsForCaller(expr.elseExpr, calleeSpec, calleeHints, usePreVars);
+      if (!elseExpr.ok) return elseExpr;
+      return { ok: true, expr: { op: "ite", cond: cond.expr, thenExpr: thenExpr.expr, elseExpr: elseExpr.expr } };
+    }
+    default:
+      return { ok: false, message: `unsupported expression '${expr.op}' in callee frame_outside bound` };
+  }
 }
 
 function buildCalleeScalarBoundObligations(
@@ -246,9 +372,9 @@ function buildCalleeScalarBoundObligations(
   for (let i = 0; i < calleeSpec.params.length; i++) {
     const cp = calleeSpec.params[i] as SpecParam;
     if (cp.kind !== "int" || (cp.min === null && cp.max === null)) continue;
-    const bRes = resolveParamRegBinding(calleeSpec, calleeHints, cp.name);
-    if (!bRes.ok) return { ok: false, code: "prove-callee-binding-mismatch", message: bRes.message };
-    const regExpr: SpecExpr = { op: "reg", name: bRes.reg, sort: cp.sort };
+    const exprRes = calleeParamToCallerExpr(calleeSpec, calleeHints, cp.name, false);
+    if (!exprRes.ok) return { ok: false, code: "prove-callee-binding-mismatch", message: exprRes.message };
+    const regExpr = exprRes.expr;
     if (cp.min !== null) {
       obligations.push({ op: "cmp", cmpOp: "uge", a: regExpr, b: { op: "lit", sort: cp.sort, raw: "", value: cp.min, boolValue: false } });
     }
@@ -438,9 +564,10 @@ function proveVerifiedCallee(
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: bRes.message })) };
     }
     if (cp.kind === "int") {
-      implicitParams.push({ kind: "int", reg: bRes.reg, sort: cp.sort, min: cp.min, max: cp.max });
+      implicitParams.push({ kind: "int", reg: bRes.reg, minusReg: bRes.minusReg, sort: cp.sort, min: cp.min, max: cp.max });
     } else {
       let spanReg: string | null = null;
+      let spanMinusReg: string | null = null;
       let spanSort: SpecSort | null = null;
       if (cp.spanParam !== null) {
         const spObj = cParsedSpec.spec.params.find((x) => x.name === cp.spanParam) ?? null;
@@ -452,6 +579,7 @@ function proveVerifiedCallee(
           };
         }
         spanReg = spBind.reg;
+        spanMinusReg = spBind.minusReg;
         spanSort = spObj.sort;
       }
       if (spanReg === null && cp.fixedSpan === null) {
@@ -466,6 +594,7 @@ function proveVerifiedCallee(
         access: cp.access,
         nullable: cp.nullable,
         spanReg,
+        spanMinusReg,
         spanSort,
         fixedSpan: cp.fixedSpan,
       });
@@ -518,17 +647,17 @@ function proveVerifiedCallee(
   ];
 
   const expectedInputBindings: CalleeExpectedInputBinding[] = [
-    { calleeParam: cFold.ptr, expectedReg: "rdi" },
-    { calleeParam: cFold.count, expectedReg: "rsi" },
+    { calleeParam: cFold.ptr, expectedReg: "rdi", expectedMinusReg: null },
+    { calleeParam: cFold.count, expectedReg: "rsi", expectedMinusReg: null },
   ];
 
   for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
     const rq = cParsedSpec.spec.requires[i] as SpecExpr;
     if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
       const pNameRq = rq.a.name;
-      const bRes = resolveParamRegBinding(cParsedSpec.spec, cHints, pNameRq);
-      if (bRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
-        requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: bRes.reg, sort: rq.b.sort }, b: rq.b });
+      const exprRes = calleeParamToCallerExpr(cParsedSpec.spec, cHints, pNameRq, false);
+      if (exprRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
+        requires.push({ op: "cmp", cmpOp: "eq", a: exprRes.expr, b: rq.b });
       }
     }
   }
@@ -565,33 +694,61 @@ function proveVerifiedCallee(
   } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
     const stPtr = stateFrame.ptr;
     const callerStBind = resolveParamRegBinding(callerSpec, callerHints, stPtr);
-    if (!callerStBind.ok) {
-      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: callerStBind.message })) };
+    if (!callerStBind.ok || callerStBind.minusReg !== null) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-callee-binding-mismatch",
+            message: callerStBind.ok ? `state pointer '${stPtr}' cannot use minus_reg` : callerStBind.message,
+          }),
+        ),
+      };
     }
-    expectedInputBindings.push({ calleeParam: stPtr, expectedReg: callerStBind.reg });
-    const preLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
-    const curLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
+    const offPreRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, false);
+    const lenPreRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, false);
+    const offPostRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, true);
+    const lenPostRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, true);
+    if (!offPreRes.ok || !lenPreRes.ok || !offPostRes.ok || !lenPostRes.ok) {
+      const msg = !offPreRes.ok ? offPreRes.message : !lenPreRes.ok ? lenPreRes.message : !offPostRes.ok ? offPostRes.message : (lenPostRes as { ok: false; message: string }).message;
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: msg })),
+      };
+    }
+    expectedInputBindings.push({ calleeParam: stPtr, expectedReg: callerStBind.reg, expectedMinusReg: null });
+    const calleePreLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
+    const calleeCurLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
     claimedCalleeEnsures.push(stateFrame);
     claimedCalleeEnsures.push({
       op: "cmp",
       cmpOp: "eq",
-      a: curLoad,
-      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
+      a: calleeCurLoad,
+      b: { op: "bin", binOp: "add", a: calleePreLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
     });
+    const callerStateFramePre: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPreRes.expr, len: lenPreRes.expr };
+    const callerStateFramePost: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPostRes.expr, len: lenPostRes.expr };
+    const preLoadReq: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: offPreRes.expr };
+    const curLoadReq: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: offPreRes.expr };
+    const preLoadEns: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: offPostRes.expr };
+    const curLoadEns: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: offPostRes.expr };
     requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: callerStBind.reg, sort: "u64" }, b: { op: "param", name: stPtr } });
-    requires.push(stateFrame);
+    requires.push(callerStateFramePre);
     requires.push({
       op: "cmp",
       cmpOp: "eq",
-      a: curLoad,
-      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: fName, index: offExpr } },
+      a: curLoadReq,
+      b: { op: "bin", binOp: "add", a: preLoadReq, b: { op: "fold_at", name: fName, index: offExpr } },
     });
-    ensures.push(stateFrame);
+    ensures.push(callerStateFramePost);
     ensures.push({
       op: "cmp",
       cmpOp: "eq",
-      a: curLoad,
-      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: fName, index: lenExpr } },
+      a: curLoadEns,
+      b: { op: "bin", binOp: "add", a: preLoadEns, b: { op: "fold_at", name: fName, index: lenExpr } },
     });
   } else {
     return {

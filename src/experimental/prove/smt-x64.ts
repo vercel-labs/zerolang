@@ -2041,10 +2041,21 @@ function applyCalleeSummary(
   }
   const calleePrivBytes = summary.stackBytes ?? 0;
   if (summary.implicitParams !== undefined) {
-    const readImplicitSpan64 = (spanReg: string | null, spanSort: SpecSort | null, fixedSpan: number | null): string | null => {
+    const readImplicitSpan64 = (
+      spanReg: string | null,
+      spanMinusReg: string | null | undefined,
+      spanSort: SpecSort | null,
+      fixedSpan: number | null,
+    ): string | null => {
       if (spanReg !== null) {
         const raw = readReg(st, spanReg);
         if (raw === null) return null;
+        if (spanMinusReg !== undefined && spanMinusReg !== null) {
+          if (spanSort !== "u64") return null;
+          const minusRaw = readReg(st, spanMinusReg);
+          if (minusRaw === null) return null;
+          return "(bvsub " + raw + " " + minusRaw + ")";
+        }
         if (spanSort === "u32") return "((_ zero_extend 32) " + raw + ")";
         if (spanSort === "u8") return "((_ zero_extend 56) " + raw + ")";
         return raw;
@@ -2060,15 +2071,27 @@ function applyCalleeSummary(
     }
     for (let i = 0; i < summary.implicitParams.length; i++) {
       const ip = summary.implicitParams[i] as NonNullable<CalleeSummaryHint["implicitParams"]>[number];
-      const argTerm = readReg(st, ip.reg);
-      if (argTerm === null) {
+      const rawArgTerm = readReg(st, ip.reg);
+      if (rawArgTerm === null) {
         return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter register '${ip.reg}'` };
       }
       if (ip.kind === "int") {
+        let argTerm = rawArgTerm;
+        if (ip.minusReg !== undefined && ip.minusReg !== null) {
+          if (ip.sort !== "u64") {
+            return { ok: false, code: "prove-binding-error", message: `callee implicit parameter '${ip.reg}' minus_reg requires u64 sort` };
+          }
+          const minusTerm = readReg(st, ip.minusReg);
+          if (minusTerm === null) {
+            return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter minus_reg '${ip.minusReg}'` };
+          }
+          argTerm = "(bvsub " + rawArgTerm + " " + minusTerm + ")";
+        }
         if (ip.min !== null) preGoals.push("(bvuge " + argTerm + " " + u65ToSmt(ip.min, ip.sort) + ")");
         if (ip.max !== null) preGoals.push("(bvule " + argTerm + " " + u65ToSmt(ip.max, ip.sort) + ")");
       } else {
-        const spanTerm = readImplicitSpan64(ip.spanReg, ip.spanSort, ip.fixedSpan);
+        const argTerm = rawArgTerm;
+        const spanTerm = readImplicitSpan64(ip.spanReg, ip.spanMinusReg, ip.spanSort, ip.fixedSpan);
         if (spanTerm === null) {
           return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${ip.reg}' has no bounded span` };
         }
@@ -5402,7 +5425,25 @@ function buildFoldWithFrameAndPsadbwParts(
         const rspPre = preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0);
         const rspInv = preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("select ") < 0);
         const relFa = faInsts.filter((f) => f.indexOf(byteAddr) >= 0);
-        parts.push(makePart([...rspPre, ...rspInv, ...memChainDefs, ...relFa], gj));
+        const relFaDefs: string[] = [];
+        const seenRelDef = new Set<string>(memChainDefs);
+        const qSyms: string[] = [];
+        const relToks = relFa.join("\n").match(/\bt_\d+\b/g);
+        if (relToks !== null) {
+          for (let ti = 0; ti < relToks.length; ti++) qSyms.push(relToks[ti] as string);
+        }
+        while (qSyms.length > 0) {
+          const sym = qSyms.pop() as string;
+          const df = genDefBySym.get(sym);
+          if (df === undefined || seenRelDef.has(df)) continue;
+          seenRelDef.add(df);
+          relFaDefs.push(df);
+          const subToks = df.match(/\bt_\d+\b/g);
+          if (subToks !== null) {
+            for (let ti = 0; ti < subToks.length; ti++) qSyms.push(subToks[ti] as string);
+          }
+        }
+        parts.push(makePart([...rspPre, ...rspInv, ...memChainDefs, ...relFaDefs, ...relFa], gj));
         continue;
       }
       const splitTopEqGen = (s: string): { lhs: string; rhs: string } | null => {
@@ -6415,7 +6456,10 @@ function buildSingleScalarQuantQfParts(
       hasGoalForall &&
       sg.indexOf("(select ") >= 0
     ) {
-      const skAddr = "(bvadd " + primaryPtr + " " + sk + ")";
+      const skAddr =
+        primaryPtr !== null && sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0
+          ? "(bvadd " + primaryPtr + " " + sk + ")"
+          : sk;
       splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + simdLoadBase + ") " + sg + ")", laneAddr: null });
       for (let k = 0; k < simdStride; k++) {
         const rhs = k === 0 ? simdLoadBase : "(bvadd " + simdLoadBase + " " + bvHexLit(k, 64) + ")";
@@ -8810,35 +8854,34 @@ export function emitX64ProofVcs(
         }
       }
       // Infer loop-invariant prologue constants for registers written before `cutOff` but not in `loopNodes`.
+      // When other cutpoints can reach `cutOff` (e.g., `simd_loop -> scalar_tail`), exclude any register written
+      // after an ancestor cutpoint and require agreement across all entry exits reaching `cutOff` or its ancestors.
+      const postCutNodes = new Set<number>();
+      const ancestorCuts = new Set<number>();
+      for (let o = 0; o < hints.invariants.length; o++) {
+        const otherCut = (hints.invariants[o] as HintInvariant).offset;
+        if (otherCut === cutOff) continue;
+        if (!canReachCut.has(otherCut)) continue;
+        ancestorCuts.add(otherCut);
+        const reachFromOther = reachFrom(otherCut);
+        for (const node of reachFromOther) {
+          if (canReachCut.has(node)) postCutNodes.add(node);
+        }
+      }
+      const postCutWritten = collectWritten(postCutNodes);
       const entryExitsToCut: SymState[] = [];
       for (let e = 0; e < entryRun.exits.length; e++) {
         const ex = entryRun.exits[e] as SymState;
-        if (ex.loc.kind === "at" && (ex.loc.offset === cutOff || canReachCut.has(ex.loc.offset))) {
+        if (ex.loc.kind === "at" && (ex.loc.offset === cutOff || ancestorCuts.has(ex.loc.offset))) {
           entryExitsToCut.push(ex);
         }
       }
       const constGprs: { reg: string; term: string }[] = [];
       const constVecs: { reg: string; term: string }[] = [];
       if (entryExitsToCut.length > 0) {
-        // Compute registers written inside ANY cutpoint's loop body so a register clobbered by an
-        // upstream loop (e.g. `0x85 -> 0x6a`) is never misclassified as a prologue-only constant.
-        const anyLoopWrittenGprs = new Set<string>(loopWritten.gprs);
-        const anyLoopWrittenVecs = new Set<string>(loopWritten.vecs);
-        for (let oi = 0; oi < hints.invariants.length; oi++) {
-          const otherOff = (hints.invariants[oi] as HintInvariant).offset;
-          if (otherOff === cutOff || !canReachCut.has(otherOff)) continue;
-          const otherNodes = new Set<number>();
-          const reachFromOther = reachFrom(otherOff);
-          for (const node of reachFromOther) {
-            if (canReachCut.has(node)) otherNodes.add(node);
-          }
-          const ow = collectWritten(otherNodes);
-          for (const g of ow.gprs) anyLoopWrittenGprs.add(g);
-          for (const v of ow.vecs) anyLoopWrittenVecs.add(v);
-        }
         for (let r = 0; r < REG64_LIST.length; r++) {
           const g = REG64_LIST[r] as string;
-          if (!written.gprs.has(g) || anyLoopWrittenGprs.has(g)) continue;
+          if (!written.gprs.has(g) || loopWritten.gprs.has(g) || postCutWritten.gprs.has(g)) continue;
           let agreed: string | null = null;
           let okAll = true;
           for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -8855,7 +8898,7 @@ export function emitX64ProofVcs(
         if (effVecBits !== 0) {
           for (let v = 0; v < vecList.length; v++) {
             const vr = vecList[v] as string;
-            if (!written.vecs.has(vr) || anyLoopWrittenVecs.has(vr)) continue;
+            if (!written.vecs.has(vr) || loopWritten.vecs.has(vr) || postCutWritten.vecs.has(vr)) continue;
             let agreed: string | null = null;
             let okAll = true;
             for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -8882,42 +8925,44 @@ export function emitX64ProofVcs(
     const base = lowerExprChecked(expr, ctx);
     if (base === null) return null;
     const framed = autoFrameRegsByCutpoint.get(inv.offset);
-    if (
-      framed === undefined ||
-      (framed.gprs.length === 0 && framed.vecs.length === 0 && framed.constGprs.length === 0 && framed.constVecs.length === 0)
-    ) {
+    const hasFramed =
+      framed !== undefined &&
+      (framed.gprs.length > 0 || framed.vecs.length > 0 || framed.constGprs.length > 0 || framed.constVecs.length > 0);
+    if (!hasFramed && curState.safetyObligations.length === 0) {
       return base;
     }
     const extra: string[] = [base.term, ...curState.safetyObligations];
-    for (let i = 0; i < framed.gprs.length; i++) {
-      const g = framed.gprs[i] as string;
-      const curG = curState.regs.get(g);
-      const entG = entry.st.regs.get(g);
-      if (curG !== undefined && entG !== undefined && curG !== entG) {
-        extra.push("(= " + curG + " " + entG + ")");
-      }
-    }
-    for (let i = 0; i < framed.constGprs.length; i++) {
-      const cg = framed.constGprs[i] as { reg: string; term: string };
-      const curG = curState.regs.get(cg.reg);
-      if (curG !== undefined && curG !== cg.term) {
-        extra.push("(= " + curG + " " + cg.term + ")");
-      }
-    }
-    if (curState.vecs !== null && entry.st.vecs !== null) {
-      for (let i = 0; i < framed.vecs.length; i++) {
-        const vr = framed.vecs[i] as string;
-        const curV = curState.vecs.get(vr);
-        const entV = entry.st.vecs.get(vr);
-        if (curV !== undefined && entV !== undefined && curV !== entV) {
-          extra.push("(= " + curV + " " + entV + ")");
+    if (hasFramed && framed !== undefined) {
+      for (let i = 0; i < framed.gprs.length; i++) {
+        const g = framed.gprs[i] as string;
+        const curG = curState.regs.get(g);
+        const entG = entry.st.regs.get(g);
+        if (curG !== undefined && entG !== undefined && curG !== entG) {
+          extra.push("(= " + curG + " " + entG + ")");
         }
       }
-      for (let i = 0; i < framed.constVecs.length; i++) {
-        const cv = framed.constVecs[i] as { reg: string; term: string };
-        const curV = curState.vecs.get(cv.reg);
-        if (curV !== undefined && curV !== cv.term) {
-          extra.push("(= " + curV + " " + cv.term + ")");
+      for (let i = 0; i < framed.constGprs.length; i++) {
+        const cg = framed.constGprs[i] as { reg: string; term: string };
+        const curG = curState.regs.get(cg.reg);
+        if (curG !== undefined && curG !== cg.term) {
+          extra.push("(= " + curG + " " + cg.term + ")");
+        }
+      }
+      if (curState.vecs !== null && entry.st.vecs !== null) {
+        for (let i = 0; i < framed.vecs.length; i++) {
+          const vr = framed.vecs[i] as string;
+          const curV = curState.vecs.get(vr);
+          const entV = entry.st.vecs.get(vr);
+          if (curV !== undefined && entV !== undefined && curV !== entV) {
+            extra.push("(= " + curV + " " + entV + ")");
+          }
+        }
+        for (let i = 0; i < framed.constVecs.length; i++) {
+          const cv = framed.constVecs[i] as { reg: string; term: string };
+          const curV = curState.vecs.get(cv.reg);
+          if (curV !== undefined && curV !== cv.term) {
+            extra.push("(= " + curV + " " + cv.term + ")");
+          }
         }
       }
     }
@@ -9178,6 +9223,7 @@ export type X64DiffConcreteState = {
 export type CalleeExpectedInputBinding = {
   calleeParam: string;
   expectedReg: string;
+  expectedMinusReg?: string | null;
 };
 
 /**
@@ -9236,7 +9282,34 @@ export function emitCalleeSummaryEntailmentVcs(
         message: `callee parameter '${eb.calleeParam}' is bound to '${actualReg}', not caller-assumed '${eb.expectedReg}'`,
       };
     }
+    const actualMinus = cBindings.paramDelta.get(eb.calleeParam) ?? null;
+    const expectedMinus = eb.expectedMinusReg ?? null;
+    if (actualMinus !== expectedMinus) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' minus_reg binding is '${String(actualMinus)}', not caller-assumed '${String(expectedMinus)}'`,
+      };
+    }
   }
+  const readBoundParamTerm = (
+    st: SymState,
+    paramBindings: Map<string, string>,
+    paramDelta: Map<string, string>,
+    paramName: string,
+  ): string | null => {
+    const rn = paramBindings.get(paramName);
+    if (rn === undefined) return null;
+    const t = readReg(st, rn);
+    if (t === null) return null;
+    const minus = paramDelta.get(paramName);
+    if (minus !== undefined) {
+      const mt = readReg(st, minus);
+      if (mt === null) return null;
+      return "(bvsub " + t + " " + mt + ")";
+    }
+    return t;
+  };
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
   const cEntry = freshState("ce0", 0, nextSym, termBudget, 0, false);
@@ -9244,10 +9317,8 @@ export function emitCalleeSummaryEntailmentVcs(
   const cParamTerms = new Map<string, string>();
   for (let i = 0; i < calleeSpec.params.length; i++) {
     const p = calleeSpec.params[i] as SpecParam;
-    const rn = cBindings.paramBindings.get(p.name);
-    if (rn === undefined) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' unbound` };
-    const t = readReg(cEntry.st, rn);
-    if (t === null) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' invalid reg '${rn}'` };
+    const t = readBoundParamTerm(cEntry.st, cBindings.paramBindings, cBindings.paramDelta, p.name);
+    if (t === null) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' invalid or unbound` };
     cParamTerms.set(p.name, t);
   }
   const cFoldNames = new Map<string, string>();
@@ -9319,10 +9390,8 @@ export function emitCalleeSummaryEntailmentVcs(
     const rParamTerms = new Map<string, string>();
     for (let i = 0; i < callerSpec.params.length; i++) {
       const p = callerSpec.params[i] as SpecParam;
-      const rn = rBindings.paramBindings.get(p.name);
-      if (rn === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' unbound` };
-      const t = readReg(rEntry.st, rn);
-      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' invalid reg` };
+      const t = readBoundParamTerm(rEntry.st, rBindings.paramBindings, rBindings.paramDelta, p.name);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' invalid or unbound` };
       rParamTerms.set(p.name, t);
     }
     const rHeader: string[] = ["(set-option :produce-models false)", ...rEntry.decls, ...rCall.decls];
@@ -9386,10 +9455,8 @@ export function emitCalleeSummaryEntailmentVcs(
     const cAtCallParamTerms = new Map<string, string>();
     for (let i = 0; i < calleeSpec.params.length; i++) {
       const p = calleeSpec.params[i] as SpecParam;
-      const rn = cBindings.paramBindings.get(p.name);
-      if (rn === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' unbound` };
-      const t = readReg(rCall.st, rn);
-      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' invalid reg` };
+      const t = readBoundParamTerm(rCall.st, cBindings.paramBindings, cBindings.paramDelta, p.name);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' invalid or unbound` };
       cAtCallParamTerms.set(p.name, t);
     }
     const cAtCallCtx: LowerCtx = {
