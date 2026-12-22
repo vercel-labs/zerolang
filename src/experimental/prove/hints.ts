@@ -19,16 +19,22 @@ export type ProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32";
 export type RegBinding = {
   param: string;
   reg: string;
+  /** When set, the parameter is the difference `reg - minusReg` at entry (64-bit only). */
+  minusReg?: string;
 };
 
 export type RetBinding = {
   result: string;
   loc: string;
+  /** When set, the result is the difference `loc - minusParam` (64-bit results only). */
+  minusParam?: string;
 };
 
 export type HintInvariant = {
   label: string | null;
   offset: number;
+  /** Per-invariant goal-side quantifier stride; overrides the root `forall_stride`. */
+  unroll?: number;
   expr: SpecExpr;
   ranking: SpecExpr | null;
 };
@@ -41,6 +47,13 @@ export type ProofHints = {
   invariants: HintInvariant[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
+  /**
+   * Goal-side quantifier stride. When set, every `forall` in an invariant is discharged as
+   * `forall j < hi - stride` plus the `stride` concrete instances in `[hi - stride, hi)`, so a
+   * loop that advances a cursor by a constant block leaves the solver ground byte facts at a
+   * concrete offset instead of a case split at a symbolic index. Default: no unrolling.
+   */
+  forallStride?: number;
 };
 
 export type HintsParseResult =
@@ -48,11 +61,11 @@ export type HintsParseResult =
   | { ok: false; code: string; message: string };
 
 const ALLOWED_ROOT_KEYS: readonly string[] = [
-  "schema", "target", "reg_bindings", "ret_bindings", "invariants", "auto_frame",
+  "schema", "target", "reg_bindings", "ret_bindings", "invariants", "auto_frame", "forall_stride",
 ];
 
 const ALLOWED_INV_KEYS: readonly string[] = [
-  "label", "offset", "expr", "ranking",
+  "label", "offset", "expr", "ranking", "unroll",
 ];
 
 const VALID_X64_REGS: readonly string[] = [
@@ -164,6 +177,24 @@ export function validateX64LocForSort(
     };
   }
   return { ok: true, key: "reg:" + base };
+}
+
+/**
+ * Finds any directed cycle in a register delta-binding graph (`reg -> minus_reg`).
+ * Since each parameter binds a distinct architectural register, every node has out-degree <= 1;
+ * a cycle constrains independent parameters to sum to zero mod 2^64.
+ */
+export function findDeltaRegCycle(edges: Map<string, string>): string | null {
+  for (const [startBase] of edges) {
+    const visited = new Set<string>();
+    let cur: string | undefined = startBase;
+    while (cur !== undefined) {
+      if (visited.has(cur)) return cur;
+      visited.add(cur);
+      cur = edges.get(cur);
+    }
+  }
+  return null;
 }
 
 export function isValidArm64Flag(name: string): boolean {
@@ -408,6 +439,38 @@ function parseOffset(v: JsonValue | null): number | null {
   return null;
 }
 
+/**
+ * A binding value is either a plain location string, or an object that names a base
+ * location plus one register or parameter to subtract from it. The object form exists so a
+ * proof can bind a kernel whose ABI passes an end pointer and returns a pointer while the
+ * spec speaks in offsets: `len = r12 - rdi`, `index = rdi - p`.
+ */
+function parseBindingValue(
+  value: JsonValue | undefined,
+  minusKey: "minus_reg" | "minus_param",
+  primaryKey: "reg",
+): { ok: true; loc: string; minus: string | null } | { ok: false; message: string } {
+  if (value === undefined) return { ok: false, message: "missing binding" };
+  const asString = () => (value.kind === "str" ? value.value : null);
+  const plain = asString();
+  if (plain !== null) return { ok: true, loc: plain, minus: null };
+  const obj = value.kind === "obj" ? value : null;
+  if (obj === null) return { ok: false, message: `must be a string or an object with '${primaryKey}' and optional '${minusKey}'` };
+  for (let i = 0; i < obj.keys.length; i++) {
+    const k = obj.keys[i] as string;
+    if (k !== primaryKey && k !== minusKey) {
+      return { ok: false, message: `unexpected key '${k}'; allowed keys are '${primaryKey}' and '${minusKey}'` };
+    }
+  }
+  const locRaw = objGet(obj, primaryKey);
+  const loc = locRaw !== null && locRaw.kind === "str" ? locRaw.value : null;
+  if (loc === null) return { ok: false, message: `'${primaryKey}' must be a string` };
+  const minusRaw = objGet(obj, minusKey);
+  if (minusRaw === null) return { ok: true, loc, minus: null };
+  if (minusRaw.kind !== "str") return { ok: false, message: `'${minusKey}' must be a string` };
+  return { ok: true, loc, minus: minusRaw.value };
+}
+
 function hasParam(spec: RoutineSpec, name: string): boolean {
   for (let i = 0; i < spec.params.length; i++) {
     if ((spec.params[i] as RoutineSpec["params"][number]).name === name) return true;
@@ -452,11 +515,41 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       return { ok: false, code: "hints-invalid", message: "reg_bindings must be an object" };
     }
     const seenParamBase = new Map<string, string>();
+    const deltaEdges = new Map<string, string>();
     for (let i = 0; i < rb.keys.length; i++) {
       const pname = rb.keys[i] as string;
-      const rval = asString(rb.values[i] as JsonValue);
+      const parsed = parseBindingValue(rb.values[i] as JsonValue, "minus_reg", "reg");
+      if (!parsed.ok) {
+        return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: ${parsed.message}` };
+      }
+      const rval = parsed.loc;
       if (!hasParam(spec, pname)) {
         return { ok: false, code: "hints-unknown-param", message: `reg_bindings names undeclared param '${pname}'` };
+      }
+      if (parsed.minus !== null) {
+        if (target !== "linux-x86_64") {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' is only supported for linux-x86_64` };
+        }
+        const regBase = canonicalX64RegBase(rval);
+        const minusBase = canonicalX64RegBase(parsed.minus);
+        if (!validateX64LocForSort(parsed.minus, "u64", false).ok || regBase === null || minusBase === null) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must be a valid 64-bit x86-64 GPR` };
+        }
+        if (regBase === minusBase) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}']: 'minus_reg' must differ from 'reg'` };
+        }
+        for (let j = 0; j < spec.params.length; j++) {
+          const sp = spec.params[j] as RoutineSpec["params"][number];
+          if (sp.name !== pname) continue;
+          if (sp.kind !== "int" || sp.sort !== "u64") {
+            return {
+              ok: false,
+              code: "hints-invalid-reg",
+              message: `reg_bindings['${pname}']: a 'minus_reg' binding needs a u64 integer parameter`,
+            };
+          }
+          break;
+        }
       }
       const validLoc =
         rval !== null &&
@@ -539,6 +632,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           const sp = spec.params[j] as RoutineSpec["params"][number];
           if (sp.name !== pname) continue;
           const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          if (sp.abiReg !== undefined && parsed.minus !== null) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `reg_bindings['${pname}']: 'minus_reg' cannot be applied to a parameter the contract pins to '${sp.abiReg}'`,
+            };
+          }
           if (sp.abiReg !== undefined) {
             const cBase = canonicalX64RegBase(sp.abiReg);
             const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
@@ -561,8 +661,19 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           break;
         }
         seenParamBase.set(base, pname);
+        if (parsed.minus !== null) {
+          deltaEdges.set(base, canonicalX64RegBase(parsed.minus) as string);
+        }
       }
-      regBindings.push({ param: pname, reg: rval });
+      regBindings.push(parsed.minus === null ? { param: pname, reg: rval } : { param: pname, reg: rval, minusReg: parsed.minus });
+    }
+    const cycleReg = findDeltaRegCycle(deltaEdges);
+    if (cycleReg !== null) {
+      return {
+        ok: false,
+        code: "hints-invalid-reg",
+        message: `reg_bindings: cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+      };
     }
   }
 
@@ -576,9 +687,36 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     const seenRetLoc = new Map<string, string>();
     for (let i = 0; i < retObj.keys.length; i++) {
       const rname = retObj.keys[i] as string;
-      const lval = asString(retObj.values[i] as JsonValue);
+      const parsedRet = parseBindingValue(retObj.values[i] as JsonValue, "minus_param", "reg");
+      if (!parsedRet.ok) {
+        return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: ${parsedRet.message}` };
+      }
+      const lval = parsedRet.loc;
       if (!hasReturn(spec, rname)) {
         return { ok: false, code: "hints-unknown-result", message: `ret_bindings names undeclared result '${rname}'` };
+      }
+      if (parsedRet.minus !== null) {
+        if (target !== "linux-x86_64") {
+          return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' is only supported for linux-x86_64` };
+        }
+        if (isValidX64Flag(lval)) {
+          return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' cannot be applied to a flag` };
+        }
+        if (!hasParam(spec, parsedRet.minus)) {
+          return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}']: 'minus_param' names undeclared param '${parsedRet.minus}'` };
+        }
+        for (let j = 0; j < spec.returns.length; j++) {
+          const sr = spec.returns[j] as RoutineSpec["returns"][number];
+          if (sr.name !== rname) continue;
+          if (sr.sort !== "u64") {
+            return {
+              ok: false,
+              code: "hints-invalid-reg",
+              message: `ret_bindings['${rname}']: a 'minus_param' binding needs a u64 result`,
+            };
+          }
+          break;
+        }
       }
       const validRet =
         lval !== null &&
@@ -611,6 +749,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         for (let j = 0; j < spec.returns.length; j++) {
           const sr = spec.returns[j] as RoutineSpec["returns"][number];
           if (sr.name !== rname) continue;
+          if (sr.abiReg !== undefined && parsedRet.minus !== null) {
+            // A contract pins this result's register; a difference there would redefine the
+            // proved value instead of reading it, so deltas are refused for pinned results.
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `ret_bindings['${rname}']: 'minus_param' cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+            };
+          }
           if (sr.abiReg !== undefined) {
             const cBase = canonicalX64RegBase(sr.abiReg);
             const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
@@ -659,8 +806,23 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
       }
       seenRetLoc.set(locKey, rname);
-      retBindings.push({ result: rname, loc: lval });
+      retBindings.push(
+        parsedRet.minus === null ? { result: rname, loc: lval } : { result: rname, loc: lval, minusParam: parsedRet.minus },
+      );
     }
+  }
+
+  let forallStride: number | null = null;
+  const rawStride = objGet(root, "forall_stride");
+  if (rawStride !== null) {
+    const n = rawStride.kind === "num" ? rawStride.value : null;
+    if (n === null || !Number.isInteger(n) || n < 1 || n > 64) {
+      return { ok: false, code: "hints-invalid", message: "forall_stride must be an integer in [1, 64]" };
+    }
+    if (target !== "linux-x86_64") {
+      return { ok: false, code: "hints-invalid", message: "forall_stride is only supported for linux-x86_64" };
+    }
+    forallStride = n;
   }
 
   const invariants: HintInvariant[] = [];
@@ -724,7 +886,19 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
         ranking = rRes.expr;
       }
-      invariants.push({ label, offset: off, expr: exprRes.expr, ranking });
+      let unroll: number | null = null;
+      const rawUnroll = objGet(item, "unroll");
+      if (rawUnroll !== null) {
+        const n = rawUnroll.kind === "num" ? rawUnroll.value : null;
+        if (n === null || !Number.isInteger(n) || n < 1 || n > 64) {
+          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll must be an integer in [1, 64]` };
+        }
+        if (target !== "linux-x86_64") {
+          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll is only supported for linux-x86_64` };
+        }
+        unroll = n;
+      }
+      invariants.push(unroll === null ? { label, offset: off, expr: exprRes.expr, ranking } : { label, offset: off, expr: exprRes.expr, ranking, unroll });
     }
   }
 
@@ -746,6 +920,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       retBindings,
       invariants,
       autoFrame,
+      ...(forallStride === null ? {} : { forallStride }),
     },
   };
 }

@@ -30,7 +30,7 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, findDeltaRegCycle, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -2255,7 +2255,11 @@ type LowerCtx = {
   entryState: SymState;
   curState: SymState;
   paramBindings: Map<string, string>;
+  /** Parameter name -> register subtracted from its bound register at entry (`len = r12 - rdi`). */
+  paramDelta: Map<string, string>;
   retBindings: Map<string, string>;
+  /** Result name -> parameter subtracted from its return register (`index = rdi - p`). */
+  retDelta: Map<string, string>;
   letTerms: Map<string, string>;
   vars: Map<string, string>;
   accTerm: string | null;
@@ -2348,7 +2352,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       }
       return "u64";
     }
-    case "reg": return expr.sort;
+    case "reg":
+    case "entry_reg": return expr.sort;
   }
 }
 
@@ -2357,6 +2362,216 @@ type LoweredExpr = {
   /** SMT Bool obligation that no `udiv`/`urem` evaluated by this expression divides by zero (`"true"` when none). */
   safe: string;
 };
+
+function u64Lit(v: number): SpecExpr {
+  return { op: "lit", sort: "u64", raw: String(v), value: { lo: v, hi: 0, bit64: 0 }, boolValue: false };
+}
+
+/** Copy `expr`, replacing every free occurrence of the bound variable `name`. */
+function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr {
+  switch (expr.op) {
+    case "var":
+      return expr.name === name ? replacement : expr;
+    case "param":
+    case "result":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return expr;
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "bitnot":
+      return { op: "bitnot", x: substVar(expr.x, name, replacement) };
+    case "zext":
+      return { op: "zext", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "trunc":
+      return { op: "trunc", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "and":
+      return { op: "and", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "not":
+      return { op: "not", x: substVar(expr.x, name, replacement) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: substVar(expr.cond, name, replacement),
+        thenExpr: substVar(expr.thenExpr, name, replacement),
+        elseExpr: substVar(expr.elseExpr, name, replacement),
+      };
+    case "load":
+      return { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) };
+    case "frame_outside":
+      return {
+        op: "frame_outside",
+        ptr: expr.ptr,
+        off: substVar(expr.off, name, replacement),
+        len: substVar(expr.len, name, replacement),
+      };
+    case "fold_at":
+      return { op: "fold_at", name: expr.name, index: substVar(expr.index, name, replacement) };
+    case "vec_broadcast_eq":
+      return { op: "vec_broadcast_eq", reg: expr.reg, value: substVar(expr.value, name, replacement) };
+    case "quant": {
+      // A nested quantifier that rebinds the same name shadows it.
+      if (expr.varName === name) return expr;
+      return {
+        op: "quant",
+        quant: expr.quant,
+        varName: expr.varName,
+        lo: substVar(expr.lo, name, replacement),
+        hi: substVar(expr.hi, name, replacement),
+        body: substVar(expr.body, name, replacement),
+      };
+    }
+  }
+}
+
+/**
+ * Discharge a `forall` goal as a prefix quantifier plus its constant-size remainder.
+ *
+ * A loop that scans a `stride`-byte block per iteration needs `forall j < hi` where the
+ * predecessor state only supplies `forall j < hi - stride`. Left as one quantifier, the solver
+ * has to case-split the new block at a *symbolic* index, which is the bitvector-index problem it
+ * cannot do; unrolled, the remainder becomes `stride` concrete instances whose bodies are ground
+ * loads at concrete offsets, and the prefix quantifier matches the assumption exactly.
+ *
+ * The rewrite is sound in the only direction that matters (`R` is what gets proved, and
+ * `R => forall j < hi`): every `j` below `hi` is either below `hi - stride` or one of the
+ * `stride` instances, and each instance is guarded by its own range check so an instance that
+ * falls outside `[lo, hi)` is vacuous rather than an extra obligation.
+ */
+function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
+  switch (expr.op) {
+    case "quant": {
+      if (expr.quant !== "forall") {
+        return { op: "quant", quant: expr.quant, varName: expr.varName, lo: expr.lo, hi: expr.hi, body: expr.body };
+      }
+      const strideLit = u64Lit(stride);
+      // `hi - stride` is only a smaller bound when `hi >= stride`; below that it wraps and the
+      // prefix quantifier would demand the body over nearly the whole address space. Clamp it to
+      // `lo` instead of guarding with a disjunction: a disjunctive quantifier inside the goal is
+      // far harder for the solver than a quantifier with an ite bound, and the clamped form makes
+      // the prefix range empty exactly when the remainder covers everything.
+      const prefixHi: SpecExpr = {
+        op: "ite",
+        cond: { op: "cmp", cmpOp: "ule", a: strideLit, b: expr.hi },
+        thenExpr: { op: "bin", binOp: "sub", a: expr.hi, b: strideLit },
+        elseExpr: expr.lo,
+      };
+      const prefix: SpecExpr = {
+        op: "quant",
+        quant: "forall",
+        varName: expr.varName,
+        lo: expr.lo,
+        hi: prefixHi,
+        body: unrollForallGoals(expr.body, stride),
+      };
+      const parts: SpecExpr[] = [prefix];
+      for (let k = 0; k < stride; k++) {
+        const at: SpecExpr = {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "bin", binOp: "add", a: expr.hi, b: u64Lit(k) },
+          b: u64Lit(stride),
+        };
+        const inRange: SpecExpr = {
+          op: "and",
+          args: [
+            { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+            { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+          ],
+        };
+        parts.push({ op: "or", args: [{ op: "not", x: inRange }, substVar(expr.body, expr.varName, at)] });
+      }
+      return { op: "and", args: parts };
+    }
+    case "and":
+      return { op: "and", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "not":
+      return { op: "not", x: unrollForallGoals(expr.x, stride) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: unrollForallGoals(expr.cond, stride),
+        thenExpr: unrollForallGoals(expr.thenExpr, stride),
+        elseExpr: unrollForallGoals(expr.elseExpr, stride),
+      };
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    default:
+      return expr;
+  }
+}
+
+/**
+ * Flatten `base + off` into signed terms, cancel `+base` against a `-base` term, and fold the
+ * literal terms. A `load_u8(ptr, sub(X, ptr))` then becomes the address `X` instead of the
+ * opaque `ptr + (X - ptr)`, which is what lets a hint instance at `(cursor - p) - stride + k`
+ * match the byte the routine loaded at `cursor + k`: without the cancellation the two SMT
+ * terms denote the same address but never look alike, and a quantified VC stops being decided.
+ */
+function linearAddress(base: string, ptrName: string, off: SpecExpr): SpecExpr | null {
+  // Exactly `ptr + (T - ptr) = T`, and nothing else. Anything richer (several `-ptr` terms, a
+  // literal to fold, a nested difference) is left unfolded: the rewrite must be the identity in
+  // 64-bit modular arithmetic for every state, and a looser fold can change the address the SMT
+  // load names.
+  if (off.op !== "bin" || off.binOp !== "sub") return null;
+  const rhs = off.b;
+  if (rhs.op !== "param" || rhs.name !== ptrName) return null;
+  if (countPtrOccurrences(off.a, ptrName) !== 0) return null;
+  void base;
+  return off.a;
+}
+
+/** How many times `ptrName` appears as a `param` inside an expression tree. */
+function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
+  switch (expr.op) {
+    case "param":
+      return expr.name === ptrName ? 1 : 0;
+    case "and":
+    case "or":
+      return expr.args.reduce((n, a) => n + countPtrOccurrences(a, ptrName), 0);
+    case "not":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "ite":
+      return countPtrOccurrences(expr.cond, ptrName) + countPtrOccurrences(expr.thenExpr, ptrName) + countPtrOccurrences(expr.elseExpr, ptrName);
+    case "bin":
+    case "cmp":
+      return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
+    case "bitnot":
+    case "zext":
+    case "trunc":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "load":
+      return countPtrOccurrences(expr.off, ptrName);
+    case "frame_outside":
+      return countPtrOccurrences(expr.off, ptrName) + countPtrOccurrences(expr.len, ptrName);
+    case "fold_at":
+      return countPtrOccurrences(expr.index, ptrName);
+    case "vec_broadcast_eq":
+      return countPtrOccurrences(expr.value, ptrName);
+    case "quant":
+      return countPtrOccurrences(expr.lo, ptrName) + countPtrOccurrences(expr.hi, ptrName) + countPtrOccurrences(expr.body, ptrName);
+    default:
+      return 0;
+  }
+}
 
 function andSafe(parts: readonly string[]): string {
   const nonTrivial: string[] = [];
@@ -2384,7 +2599,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const regName = ctx.paramBindings.get(expr.name);
       if (regName === undefined) return null;
       const t = readReg(ctx.entryState, regName);
-      return t === null ? null : { term: t, safe: "true" };
+      if (t === null) return null;
+      const minusReg = ctx.paramDelta.get(expr.name);
+      if (minusReg === undefined) return { term: t, safe: "true" };
+      const m = readReg(ctx.entryState, minusReg);
+      return m === null ? null : { term: "(bvsub " + t + " " + m + ")", safe: "true" };
     }
     case "result": {
       const loc = ctx.retBindings.get(expr.name);
@@ -2394,7 +2613,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
       if (loc === "of") return { term: ctx.curState.of, safe: "true" };
       const t = readReg(ctx.curState, loc);
-      return t === null ? null : { term: t, safe: "true" };
+      if (t === null) return null;
+      const minusParam = ctx.retDelta.get(expr.name);
+      if (minusParam === undefined) return { term: t, safe: "true" };
+      const pReg = ctx.paramBindings.get(minusParam);
+      if (pReg === undefined) return null;
+      const m = readReg(ctx.entryState, pReg);
+      return m === null ? null : { term: "(bvsub " + t + " " + m + ")", safe: "true" };
     }
     case "var": {
       const t = ctx.vars.get(expr.name) ?? null;
@@ -2538,12 +2763,18 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "load": {
       const baseReg = ctx.paramBindings.get(expr.ptr);
-      if (baseReg === undefined) return null;
+      if (baseReg === undefined || ctx.paramDelta.has(expr.ptr)) return null;
       const base = readReg(ctx.entryState, baseReg);
       const off = lowerExprChecked(expr.off, ctx);
       if (base === null || off === null) return null;
       const mem = expr.mem === "pre" ? ctx.entryState.mem : ctx.curState.mem;
-      return { term: loadMem(mem, "(bvadd " + base + " " + off.term + ")", expr.width), safe: off.safe };
+      const folded = linearAddress(base, expr.ptr, expr.off);
+      let addrTerm = "(bvadd " + base + " " + off.term + ")";
+      if (folded !== null) {
+        const f = lowerExprChecked(folded, ctx);
+        if (f !== null) addrTerm = f.term;
+      }
+      return { term: loadMem(mem, addrTerm, expr.width), safe: off.safe };
     }
     case "quant": {
       const lo = lowerExprChecked(expr.lo, ctx);
@@ -2630,7 +2861,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "frame_outside": {
       const baseReg = ctx.paramBindings.get(expr.ptr);
-      if (baseReg === undefined) return null;
+      if (baseReg === undefined || ctx.paramDelta.has(expr.ptr)) return null;
       const base = readReg(ctx.entryState, baseReg);
       const off = lowerExprChecked(expr.off, ctx);
       const len = lowerExprChecked(expr.len, ctx);
@@ -2656,6 +2887,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     case "reg": {
       if (!validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
       const t = readReg(ctx.curState, expr.name);
+      return t === null ? null : { term: t, safe: "true" };
+    }
+    case "entry_reg": {
+      if (!validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
+      const t = readReg(ctx.entryState, expr.name);
       return t === null ? null : { term: t, safe: "true" };
     }
     case "flag": {
@@ -2711,7 +2947,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
 const ABI_RET_REGS: readonly string[] = ["rax", "rdx"];
 
 type BindingsResult =
-  | { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> }
+  | {
+      ok: true;
+      paramBindings: Map<string, string>;
+      paramDelta: Map<string, string>;
+      retBindings: Map<string, string>;
+      retDelta: Map<string, string>;
+    }
   | { ok: false; code: string; message: string };
 
 /**
@@ -2724,6 +2966,10 @@ type BindingsResult =
 function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsResult {
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
+  /** Parameter -> register subtracted from its bound register at entry. */
+  const hintParamMinus = new Map<string, string>();
+  /** Result -> parameter subtracted from its return register. */
+  const hintRetMinus = new Map<string, string>();
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
@@ -2731,6 +2977,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate reg_binding for parameter '${rb.param}'` };
       }
       hintParamMap.set(rb.param, rb.reg);
+      if (rb.minusReg !== undefined && rb.minusReg !== null) hintParamMinus.set(rb.param, rb.minusReg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const rb = hints.retBindings[i] as ProofHints["retBindings"][number];
@@ -2738,6 +2985,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate ret_binding for result '${rb.result}'` };
       }
       hintRetMap.set(rb.result, rb.loc);
+      if (rb.minusParam !== undefined && rb.minusParam !== null) hintRetMinus.set(rb.result, rb.minusParam);
     }
   }
 
@@ -2864,7 +3112,99 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     retBindings.set(r.name, chosenLoc);
   }
 
-  return { ok: true, paramBindings, retBindings };
+  // `len = r12 - rdi` / `index = rdi - p`: a delta is a 64-bit offset, so it needs a u64
+  // parameter or result, and its subtrahend must be a plain register binding.
+  const deltaEdges = new Map<string, string>();
+  for (const [paramName, minusReg] of hintParamMinus) {
+    const sp = findParam(spec, paramName);
+    if (sp === null) {
+      return { ok: false, code: "prove-binding-error", message: `delta reg_binding names unknown parameter '${paramName}'` };
+    }
+    if (sp.kind !== "int" || sp.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': a 'minus_reg' binding needs a u64 integer parameter`,
+      };
+    }
+    if (sp.abiReg !== undefined) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': a 'minus_reg' binding cannot be combined with contract register '${sp.abiReg}'`,
+      };
+    }
+    const reg = paramBindings.get(paramName);
+    if (reg === undefined) {
+      return { ok: false, code: "prove-binding-error", message: `no register binding for '${paramName}'` };
+    }
+    const regBase = canonicalX64RegBase(reg);
+    const minusCheck = validateX64LocForSort(minusReg, "u64", false);
+    const minusBase = canonicalX64RegBase(minusReg);
+    if (!minusCheck.ok || regBase === null || minusBase === null || regBase === minusBase) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${paramName}': 'minus_reg' '${minusReg}' must be a distinct 64-bit architectural register`,
+      };
+    }
+    deltaEdges.set(regBase, minusBase);
+  }
+  const cycleReg = findDeltaRegCycle(deltaEdges);
+  if (cycleReg !== null) {
+    return {
+      ok: false,
+      code: "prove-invalid-bindings",
+      message: `cyclic 'minus_reg' delta bindings involving register '${cycleReg}'`,
+    };
+  }
+  for (const [resultName, minusParam] of hintRetMinus) {
+    const sr = findResult(spec, resultName);
+    if (sr === null) {
+      return { ok: false, code: "prove-binding-error", message: `delta ret_binding names unknown result '${resultName}'` };
+    }
+    if (sr.abiReg !== undefined) {
+      // The contract pins this result's register. A difference there would redefine the value the
+      // ABI declares, so refuse it here as well as in the hints parser: a programmatic caller
+      // that builds ProofHints directly must not be able to obtain a proof contradicting the ABI.
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': a 'minus_param' binding cannot be applied to a result the contract pins to '${sr.abiReg}'`,
+      };
+    }
+    if (sr.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': a 'minus_param' binding needs a u64 result`,
+      };
+    }
+    const sp = findParam(spec, minusParam);
+    if (sp === null) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' names unknown parameter '${minusParam}'`,
+      };
+    }
+    if (hintParamMinus.has(minusParam)) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' '${minusParam}' must itself be a plain register binding`,
+      };
+    }
+    if (sp.kind === "int" && sp.sort !== "u64") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${resultName}': 'minus_param' '${minusParam}' must be a u64 or pointer parameter`,
+      };
+    }
+  }
+
+  return { ok: true, paramBindings, paramDelta: hintParamMinus, retBindings, retDelta: hintRetMinus };
 }
 
 function runAcyclic(
@@ -3766,7 +4106,7 @@ export function emitX64ProofVcs(
 
   const bindings = buildBindings(spec, hints);
   if (!bindings.ok) return bindings;
-  const { paramBindings, retBindings } = bindings;
+  const { paramBindings, paramDelta, retBindings, retDelta } = bindings;
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
   const entry = freshState("s0", 0, nextSym, termBudget, vecBits, usesKmask);
@@ -3777,11 +4117,25 @@ export function emitX64ProofVcs(
   ];
   const preAsserts: string[] = [];
 
+  /** A parameter's entry value: its bound register, minus the `minus_reg` delta when bound that way. */
+  const paramTerm = (name: string): string | null => {
+    const reg = paramBindings.get(name);
+    if (reg === undefined) return null;
+    const raw = readReg(entry.st, reg);
+    if (raw === null) return null;
+    const minus = paramDelta.get(name);
+    if (minus === undefined) return raw;
+    const m = readReg(entry.st, minus);
+    return m === null ? null : "(bvsub " + raw + " " + m + ")";
+  };
+
   const readSpan64 = (spanParamName: string): string | null => {
     const spReg = paramBindings.get(spanParamName);
     if (spReg === undefined) return null;
-    const raw = readReg(entry.st, spReg);
-    if (raw === null) return null;
+    const computed = paramTerm(spanParamName);
+    if (computed === null) return null;
+    if (paramDelta.has(spanParamName)) return computed;
+    const raw = computed;
     const spObj = findParam(spec, spanParamName);
     if (spObj !== null && spObj.kind === "int") {
       if (spObj.sort === "u32") return "((_ zero_extend 32) " + raw + ")";
@@ -3796,7 +4150,7 @@ export function emitX64ProofVcs(
     const p = spec.params[i] as SpecParam;
     const regName = paramBindings.get(p.name);
     if (regName === undefined) return { ok: false, code: "prove-binding-error", message: `no register binding for '${p.name}'` };
-    const pTerm = readReg(entry.st, regName);
+    const pTerm = paramTerm(p.name);
     if (pTerm === null) return { ok: false, code: "prove-binding-error", message: `invalid register '${regName}'` };
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
@@ -4075,7 +4429,9 @@ export function emitX64ProofVcs(
     entryState: entry.st,
     curState: entry.st,
     paramBindings,
+    paramDelta,
     retBindings,
+    retDelta,
     letTerms: new Map<string, string>(),
     vars: new Map<string, string>(),
     accTerm: null,
@@ -4097,10 +4453,8 @@ export function emitX64ProofVcs(
     const fnName = "fold_" + String(i);
     foldFnNames.set(f.name, fnName);
     baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
-    const cntReg = paramBindings.get(f.count);
-    const ptrReg = paramBindings.get(f.ptr);
-    const cntTerm = cntReg !== undefined ? readReg(entry.st, cntReg) : null;
-    const ptrTerm = ptrReg !== undefined ? readReg(entry.st, ptrReg) : null;
+    const cntTerm = readSpan64(f.count);
+    const ptrTerm = paramDelta.has(f.ptr) ? null : paramTerm(f.ptr);
     if (cntTerm === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
     }
@@ -4126,8 +4480,7 @@ export function emitX64ProofVcs(
     const stepIdx = "fn_" + String(i);
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     const ptr2Name = f.ptr2 ?? null;
-    const ptr2Reg = ptr2Name !== null ? paramBindings.get(ptr2Name) : undefined;
-    const ptr2Term = ptr2Reg !== undefined ? readReg(entry.st, ptr2Reg) : null;
+    const ptr2Term = ptr2Name !== null ? (paramDelta.has(ptr2Name) ? null : paramTerm(ptr2Name)) : null;
     if (ptr2Name !== null && ptr2Term === null) {
       return { ok: false, code: "prove-lower-error", message: `fold '${f.name}' references unbound ptr2 '${ptr2Name}'` };
     }
@@ -4254,8 +4607,10 @@ export function emitX64ProofVcs(
       }
     }
     if (!eraseOnly) {
+      const postStride = hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
       for (let i = 0; i < spec.ensures.length; i++) {
-        const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
+        const ensure = spec.ensures[i] as SpecExpr;
+        const c = lowerExprChecked(postStride === null ? ensure : unrollForallGoals(ensure, postStride), ctx);
         if (c === null) return null;
         clauses.push(andSafe([c.safe, c.term]));
       }
@@ -4432,9 +4787,11 @@ export function emitX64ProofVcs(
     }
   }
 
-  function lowerInv(inv: HintInvariant, curState: SymState): LoweredExpr | null {
+  function lowerInv(inv: HintInvariant, curState: SymState, unrollGoals: boolean = false): LoweredExpr | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
-    const base = lowerExprChecked(inv.expr, ctx);
+    const invStride = inv.unroll !== undefined ? inv.unroll : hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
+    const expr = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
+    const base = lowerExprChecked(expr, ctx);
     if (base === null) return null;
     const framed = autoFrameRegsByCutpoint.get(inv.offset);
     if (framed === undefined || (framed.gprs.length === 0 && framed.vecs.length === 0)) {
@@ -4488,7 +4845,7 @@ export function emitX64ProofVcs(
       const dstOff = ex.loc.offset;
       const inv = invByOffset.get(dstOff);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-      const invLowered = lowerInv(inv, ex);
+      const invLowered = lowerInv(inv, ex, true);
       goal = invLowered === null ? null : andSafe([invLowered.safe, invLowered.term]);
       tag = "inv_" + dstOff.toString(16);
     }
@@ -4610,7 +4967,7 @@ export function emitX64ProofVcs(
           const dstOff = ex.loc.offset;
           const dstInv = invByOffset.get(dstOff);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-          const postInvLowered = lowerInv(dstInv, ex);
+          const postInvLowered = lowerInv(dstInv, ex, true);
           if (postInvLowered === null) {
             return termBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }

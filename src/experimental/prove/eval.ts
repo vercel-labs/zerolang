@@ -298,6 +298,9 @@ function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
 
 function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
   switch (expr.op) {
+    case "entry_reg":
+      // Concrete evaluation has no entry state; a hints-only entry reference never reaches here.
+      return { ok: false, code: "eval-unsupported", message: "entry_reg cannot be evaluated concretely" };
     case "param": {
       const sc = findScalar(env.caseData.scalars, expr.name);
       if (sc !== null) return { ok: true, val: { sort: sc.sort, u: sc.value, b: sc.boolValue } };

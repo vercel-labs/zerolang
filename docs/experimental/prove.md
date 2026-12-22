@@ -45,7 +45,21 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
   bind `doitm_list_revision` (`2024-03`) alongside `latency_table_sha256`.
   Per-architecture `proof.json` hints support vector
   predicates (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`) and opt-in fixed-point
-  loop auto-framing (`"auto_frame": true`, default `false`). For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
+  loop auto-framing (`"auto_frame": true`, default `false`). `reg_bindings` and `ret_bindings`
+  normally name one register each, and may instead carry a subtractive delta so a kernel whose ABI
+  passes an end pointer and returns a pointer can still prove a spec written in offsets:
+  `"len": {"reg": "r12", "minus_reg": "rdi"}` binds `len = r12 - rdi` at entry, and
+  `"index": {"reg": "rdi", "minus_param": "p"}` binds `index = rdi - p` at return. Deltas need a
+  `u64` parameter or result (never a flag, and never the subtrahend of a pointer parameter
+  binding), a distinct subtrahend register, and `linux-x86_64`. Hint invariants may also mention
+  `entry_reg` (`{"op": "entry_reg", "name": "rsp", "sort": "u64"}`), a register's value at routine
+  entry, so a routine that pushes its own frame before its loop can pin that frame at the
+  cutpoint (`rsp == entry.rsp - 16`); `entry_reg` and the vector predicates are refused in
+  portable `spec.json`. `forall_stride` (root, x86-64 only) and a per-invariant `unroll` discharge
+  a goal `forall j < hi` as `forall j < hi - stride` plus the `stride` instances in
+  `[hi - stride, hi)`, which turns the block a loop just consumed into concrete byte facts
+  instead of a case split at a symbolic index; the prefix is clamped when `hi < stride`, and the
+  instances carry their own range guards, so the rewritten goal still implies the original. For `linux-aarch64`, verifies with `verifyLeaf` under `--profile`
   (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
   `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models exact AArch64 32-bit
   `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and ARMv8.0-A integer NEON

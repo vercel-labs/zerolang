@@ -42,6 +42,8 @@ function cmpSymbol(op: SpecCmpOp): string {
 
 export function formatExpr(expr: SpecExpr): string {
   switch (expr.op) {
+    case "entry_reg":
+      return "entry." + expr.name;
     case "param":
       return expr.name;
     case "result":

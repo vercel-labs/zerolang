@@ -2408,6 +2408,9 @@ function smtSortOf(s: SpecSort): string {
 function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
   const spec = ctx.spec;
   switch (expr.op) {
+    case "entry_reg":
+      // `entry_reg` is an x86-64 hints-only reference; AArch64 hints never carry one.
+      return "u64";
     case "param": {
       const p = findParam(spec, expr.name);
       return p !== null && p.kind === "int" ? p.sort : "u64";
@@ -2542,6 +2545,9 @@ function lowerExprChecked(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
 
 function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
   switch (expr.op) {
+    case "entry_reg":
+      // Fail closed: only the x86-64 prover models entry-register references.
+      return null;
     case "param": {
       const t = readParamTerm(ctx.entryState, ctx.spec, ctx.paramBindings, expr.name);
       return t === null ? null : { term: t, safe: "true" };
@@ -2797,10 +2803,24 @@ function buildBindings(
     }
     for (let i = 0; i < hints.regBindings.length; i++) {
       const b = hints.regBindings[i] as (typeof hints.regBindings)[number];
+      if (b.minusReg !== undefined && b.minusReg !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `param '${b.param}': 'minus_reg' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintParamMap.set(b.param, b.reg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const b = hints.retBindings[i] as (typeof hints.retBindings)[number];
+      if (b.minusParam !== undefined && b.minusParam !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${b.result}': 'minus_param' delta bindings are only supported for linux-x86_64`,
+        };
+      }
       hintRetMap.set(b.result, b.loc);
     }
   }
