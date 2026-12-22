@@ -229,6 +229,17 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
+      // AArch64 `adr` and `br` are admitted ONLY when a JumpTableContext is present and
+      // `verifyStructure` certifies every `br` (and its backing `adr`) as a read-only
+      // constant jump table; `x18` references are still refused immediately.
+      const deferArm64JumpTable =
+        arch.id === "linux-aarch64" &&
+        jumpTableCtx !== null &&
+        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+          (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
+      if (deferArm64JumpTable) {
+        continue;
+      }
       return {
         ok: false,
         result: {
