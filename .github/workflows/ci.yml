@@ -55,7 +55,7 @@ jobs:
         run: pnpm run test:node
 
       - name: Test the scriptc --strict binary
-        run: pnpm run test:strict
+        run: pnpm run test:strict:run
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
