@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { runProjectLeafCasesWithCoverage } from "../src/coverage/collect.ts";
 import { parseCovRawJson } from "../src/coverage/covraw.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
-import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
+import { DEFAULT_LIMITS, isLeafCoverageBackendAvailable, runGuest } from "../src/host/guest-exec.ts";
 import { loadProject } from "../src/project/project.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
@@ -171,4 +171,37 @@ test("x86-64 guest-exec --max-coverage-steps fails closed with cov-truncated whe
       assert.equal(truncRes.status, 1);
     }
   });
+});
+
+test("x86-64 guest-exec marks coverage truncated when distinct transitions exceed 4096 edge slots", (t) => {
+  if (!isLeafCoverageBackendAvailable("linux-x86_64")) {
+    t.skip("requires Linux x86_64 host with dist/guest-exec");
+    return;
+  }
+  // 4097 single-byte NOPs (0x90) + xor eax, eax (31 c0) + ret (c3) = 4099 instructions,
+  // producing 4098 distinct (from, to) transitions (> COV_MAX_EDGES = 4096).
+  const code = new Uint8Array(4097 + 3);
+  code.fill(0x90, 0, 4097);
+  code[4097] = 0x31;
+  code[4098] = 0xc0;
+  code[4099] = 0xc3;
+
+  const ran = runGuest({
+    code,
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: false,
+    targetArch: "linux-x86_64",
+    collectCoverage: true,
+    maxCoverageSteps: 10000,
+  });
+  assert.equal(ran.error, "", ran.detail);
+  assert.equal(ran.run.outcome, "returned");
+  assert.ok(ran.run.coverage !== undefined);
+  assert.equal(ran.run.coverage.edges.length, 4096);
+  assert.equal(ran.run.coverage.truncated, true);
+  assert.equal(ran.run.coverage.saturated, false);
 });

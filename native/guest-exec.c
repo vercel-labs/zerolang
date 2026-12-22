@@ -1597,7 +1597,7 @@ static void cov_record_edge(run_state *st, uint32_t from, uint32_t to) {
     cov_edge *e = &st->cov_edges[idx];
     if (!e->used) {
       if (st->cov_edge_count >= COV_MAX_EDGES) {
-        st->cov_saturated = 1;
+        st->cov_truncated = 1;
         return;
       }
       e->from = from;
@@ -1612,7 +1612,7 @@ static void cov_record_edge(run_state *st, uint32_t from, uint32_t to) {
       return;
     }
   }
-  st->cov_saturated = 1;
+  st->cov_truncated = 1;
 }
 
 static int cov_edge_cmp(const void *a, const void *b) {
