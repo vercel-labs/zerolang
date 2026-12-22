@@ -1,0 +1,252 @@
+/**
+ * Positive and negative tests for whole-ELF `guest-exec --elf --coverage`, multi-range
+ * project test cases, the `ZERO_COVERAGE_DIR` unsealed script tier (`--allow-script-counters`
+ * vs `cov-script-untrusted` / `cov-untrusted-evidence`), and read-only MCP Option A tools
+ * (`zero_coverage_report` and `zero_coverage_show`).
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { isElfCoverageBackendAvailable } from "../src/host/guest-exec.ts";
+import { findTool, toolArgv } from "../src/mcp/tools.ts";
+import { KEY_PATH_ENV } from "../src/receipt/key.ts";
+import { runCli } from "./harness.ts";
+
+const LEAF_SUM_HEX =
+  "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
+const ARM64_COUNT_NL_HEX =
+  "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6";
+const ARM64_RET_LEN_HEX = "e00301aa c0035fd6";
+
+function withTempKey<T>(fn: (work: string) => T): T {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-cov-elf-mcp-"));
+  const keyFile = join(work, "eval.key");
+  const prev = process.env[KEY_PATH_ENV];
+  process.env[KEY_PATH_ENV] = keyFile;
+  try {
+    return fn(work);
+  } finally {
+    if (prev === undefined) delete process.env[KEY_PATH_ENV];
+    else process.env[KEY_PATH_ENV] = prev;
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test("whole-ELF x86-64 guest-exec --elf --coverage works during zero fuzz --project --coverage", (t) => {
+  if (!isElfCoverageBackendAvailable("linux-x86_64")) {
+    t.skip("requires Linux x86_64 host with dist/guest-exec");
+    return;
+  }
+  withTempKey((work) => {
+    const projDir = join(work, "x64-elf-fuzz");
+    const testsPath = join(work, "tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "a", stdin_hex: "61", stdout: "97\n", exit: 0 }] }),
+      "utf8",
+    );
+    const created = runCli(["new", projDir, "--leaf", LEAF_SUM_HEX, "--tests-file", testsPath]);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+
+    const fuzzCovDir = join(work, "x64-fuzz-cov");
+    const fuzzRes = runCli([
+      "fuzz",
+      "--project",
+      projDir,
+      "--iterations",
+      "4",
+      "--seed",
+      "7",
+      "--coverage",
+      "--coverage-dir",
+      fuzzCovDir,
+    ]);
+    assert.equal(fuzzRes.status, 0, fuzzRes.stderr || fuzzRes.stdout);
+    const fuzzJson = JSON.parse(fuzzRes.stdout) as { ok: boolean; coverage_file?: string };
+    assert.equal(fuzzJson.ok, true);
+    assert.ok(fuzzJson.coverage_file !== undefined);
+
+    const rep = runCli([
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      fuzzCovDir,
+      "--require-sealed",
+    ]);
+    assert.equal(rep.status, 0, rep.stderr || rep.stdout);
+    const repJson = JSON.parse(rep.stdout) as {
+      ok: boolean;
+      summary: { bytes: { covered: number; total: number }; routines: { covered: number } };
+    };
+    assert.equal(repJson.ok, true);
+    assert.ok(repJson.summary.bytes.covered > 0);
+    assert.equal(repJson.summary.routines.covered, 1);
+  });
+});
+
+test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP coverage tools work end-to-end", () => {
+  withTempKey((work) => {
+    // 1. Multi-range AArch64 project with per-case `range` targeting two ranges in one test --coverage run
+    const multiDir = join(work, "arm64-multi-case");
+    const multiTests = join(work, "multi-tests.json");
+    writeFileSync(
+      multiTests,
+      JSON.stringify({
+        cases: [
+          { name: "r1_nl", range: "r1", stdin_hex: "610a", stdout: "1\n", exit: 0 },
+          { name: "r2_len", range: "r2", stdin_hex: "616263", stdout: "3\n", exit: 0 },
+        ],
+      }),
+      "utf8",
+    );
+    const cMulti = runCli([
+      "create",
+      multiDir,
+      "--target",
+      "linux-aarch64",
+      "--range",
+      "r1:0:128",
+      "--range",
+      "r2:128:128",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+    ]);
+    assert.equal(cMulti.status, 0, cMulti.stderr || cMulti.stdout);
+    const r2Write = runCli([
+      "write",
+      "--project",
+      multiDir,
+      "--range",
+      "r2",
+      "--leaf",
+      ARM64_RET_LEN_HEX,
+      "--intent",
+      "return input length",
+    ]);
+    assert.equal(r2Write.status, 0, r2Write.stderr || r2Write.stdout);
+    // Remove current revision pointer and install the multi-range public test suite.
+    rmSync(join(multiDir, "revisions"), { recursive: true, force: true });
+    rmSync(join(multiDir, "current.json"), { force: true });
+    writeFileSync(
+      join(multiDir, "tests", "public.json"),
+      JSON.stringify({
+        cases: [
+          { name: "r1_nl", range: "r1", stdin_hex: "610a", stdout: "1\n", exit: 0 },
+          { name: "r2_len", range: "r2", stdin_hex: "616263", stdout: "3\n", exit: 0 },
+        ],
+      }),
+      "utf8",
+    );
+
+    const mCov = join(work, "multi-cov");
+    const ran = runCli(["test", "--project", multiDir, "--range", "r1", "--coverage", "--coverage-dir", mCov]);
+    assert.equal(ran.status, 0, ran.stderr || ran.stdout);
+
+    const mRep = runCli(["coverage", "report", "--project", multiDir, "--counters", mCov, "--require-sealed"]);
+    assert.equal(mRep.status, 0, mRep.stderr || mRep.stdout);
+    const mRepJson = JSON.parse(mRep.stdout) as {
+      summary: { routines: { covered: number; total: number } };
+    };
+    assert.equal(mRepJson.summary.routines.total, 2);
+    assert.equal(mRepJson.summary.routines.covered, 2);
+
+    // 2. ZERO_COVERAGE_DIR script tier on verified `zero run-elf --project` produces unsealed script counters
+    const elfProj = join(work, "arm64-elf-script");
+    const elfTests = join(work, "elf-tests.json");
+    writeFileSync(
+      elfTests,
+      JSON.stringify({ cases: [{ name: "one_nl", stdin_hex: "610a", stdout: "1\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(
+      runCli([
+        "new",
+        elfProj,
+        "--template",
+        "elf64-pie-arm64",
+        "--leaf",
+        ARM64_COUNT_NL_HEX,
+        "--tests-file",
+        elfTests,
+      ]).status,
+      0,
+    );
+    const scriptCovDir = join(work, "script-cov");
+    const prevCovEnv = process.env["ZERO_COVERAGE_DIR"];
+    process.env["ZERO_COVERAGE_DIR"] = scriptCovDir;
+    try {
+      const elfRun = runCli(["run-elf", "--elf", join(elfProj, "app"), "--project", elfProj, "--stdin-hex", "610a"]);
+      assert.equal(elfRun.status, 0, elfRun.stderr || elfRun.stdout);
+    } finally {
+      if (prevCovEnv === undefined) delete process.env["ZERO_COVERAGE_DIR"];
+      else process.env["ZERO_COVERAGE_DIR"] = prevCovEnv;
+    }
+    const files = readdirSync(scriptCovDir).filter((f) => f.endsWith(".covraw.json"));
+    assert.equal(files.length, 1);
+
+    // Default report MUST refuse unsealed script counters with cov-script-untrusted
+    const refusedScript = runCli(["coverage", "report", "--project", elfProj, "--counters", scriptCovDir]);
+    assert.equal(refusedScript.status, 1);
+    assert.equal((JSON.parse(refusedScript.stdout) as { code: string }).code, "cov-script-untrusted");
+
+    // --require-sealed MUST still refuse script counters with cov-untrusted-evidence even with --allow-script-counters
+    const sealedScript = runCli([
+      "coverage",
+      "report",
+      "--project",
+      elfProj,
+      "--counters",
+      scriptCovDir,
+      "--require-sealed",
+      "--allow-script-counters",
+    ]);
+    assert.equal(sealedScript.status, 1);
+    assert.equal((JSON.parse(sealedScript.stdout) as { code: string }).code, "cov-untrusted-evidence");
+
+    // Non-gate developer inspection with --allow-script-counters succeeds!
+    const allowedScript = runCli([
+      "coverage",
+      "report",
+      "--project",
+      elfProj,
+      "--counters",
+      scriptCovDir,
+      "--allow-script-counters",
+    ]);
+    assert.equal(allowedScript.status, 0, allowedScript.stderr || allowedScript.stdout);
+    assert.ok((JSON.parse(allowedScript.stdout) as { summary: { bytes: { covered: number } } }).summary.bytes.covered > 0);
+
+    // 3. Read-only MCP Option A tools (`zero_coverage_report` and `zero_coverage_show`)
+    const repTool = findTool("zero_coverage_report");
+    const showTool = findTool("zero_coverage_show");
+    assert.ok(repTool !== null);
+    assert.ok(showTool !== null);
+    assert.equal(findTool("zero_coverage_merge"), null);
+    assert.equal(findTool("zero_coverage_export"), null);
+
+    const repArgv = toolArgv(repTool, {
+      project: multiDir,
+      counters: [mCov],
+      require_sealed: true,
+      min: "100",
+    });
+    const mcpRepRun = runCli(repArgv);
+    assert.equal(mcpRepRun.status, 0, mcpRepRun.stderr || mcpRepRun.stdout);
+    assert.equal((JSON.parse(mcpRepRun.stdout) as { ok: boolean }).ok, true);
+
+    const showArgv = toolArgv(showTool, {
+      project: multiDir,
+      counters: [mCov],
+      only_uncovered: true,
+      context: 1,
+    });
+    const mcpShowRun = runCli(showArgv);
+    assert.equal(mcpShowRun.status, 0, mcpShowRun.stderr || mcpShowRun.stdout);
+    assert.ok(mcpShowRun.stdout.includes("Range: r1"));
+  });
+});

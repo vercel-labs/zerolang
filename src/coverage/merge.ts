@@ -25,6 +25,8 @@ export type MergeCovRawOptions = {
   map?: CoverageMap | null;
   evaluatorKey?: string | null;
   requireSealed?: boolean;
+  /** When true, allow unsealed `provenance: "script"` counters for non-gate developer workflows. */
+  allowScriptCounters?: boolean;
   expectedTestsDigest?: string | null;
   toolVersion?: string;
 };
@@ -87,6 +89,7 @@ export function mergeCovRawFiles(
   const map = options.map ?? null;
   const evaluatorKey = options.evaluatorKey ?? null;
   const requireSealed = options.requireSealed ?? false;
+  const allowScriptCounters = options.allowScriptCounters ?? false;
   const expectedTestsDigest = options.expectedTestsDigest ?? null;
 
   // Validate every input against optional seal policy, map, and subject compatibility.
@@ -133,6 +136,16 @@ export function mergeCovRawFiles(
           ok: false,
           code: "cov-untrusted-evidence",
           message: "counter file " + String(i) + " has provenance " + f.provenance + " and is not gate-grade",
+        };
+      }
+      if (f.provenance === "script" && !allowScriptCounters) {
+        return {
+          ok: false,
+          code: "cov-script-untrusted",
+          message:
+            "counter file " +
+            String(i) +
+            " has unsealed script provenance; pass --allow-script-counters for non-gate developer inspection",
         };
       }
     } else if (evaluatorKey !== null) {

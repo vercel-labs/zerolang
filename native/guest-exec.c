@@ -1732,6 +1732,20 @@ static int image_offset_of(uint64_t address, uint64_t *off) {
   return 0;
 }
 
+/* Map a virtual address inside an executable text/code region back to its file offset. */
+static int text_file_offset_of(uint64_t address, uint64_t *off) {
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec region = g_share->region[i];
+    if (region.name != REG_CODE && region.name != REG_TEXT) continue;
+    uint64_t region_end = 0;
+    if (add_u64(region.base, region.len, &region_end) != 0) continue;
+    if (address < region.base || address >= region_end) continue;
+    if (add_u64(region.file_off, address - region.base, off) != 0) return 0;
+    return 1;
+  }
+  return 0;
+}
+
 /* Record one stop in the report. A slot that keeps firing on a hot instruction past the
  * cap is counted but not named again, so a loop cannot fill the reply. */
 static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t rip, uint64_t addr) {
@@ -1936,26 +1950,33 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       return;
     }
 
-    if (inside && counts_as_a_step) {
-      if (st->trace != NULL) {
-        if (st->steps >= max_steps) {
-          st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap(pid, st);
-          return;
-        }
-        /* One entry per instruction: the state the machine is in as it executes it. */
-        guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+    if (inside && counts_as_a_step && st->trace != NULL) {
+      if (st->steps >= max_steps) {
+        st->outcome = OUT_STEP_LIMIT;
+        kill_and_reap(pid, st);
+        return;
       }
-      if (st->cov_insns != NULL) {
+      /* One entry per instruction: the state the machine is in as it executes it. */
+      guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+    }
+    if (st->cov_insns != NULL) {
+      uint64_t cov_off = 0;
+      int cov_inside = 0;
+      if (program) {
+        cov_inside = text_file_offset_of(rip, &cov_off);
+      } else if (inside) {
+        cov_inside = 1;
+        cov_off = rip - base;
+      }
+      if (cov_inside && counts_as_a_step) {
         if (st->cov_steps >= st->cov_max_steps) {
           st->cov_truncated = 1;
           st->outcome = OUT_STEP_LIMIT;
           kill_and_reap(pid, st);
           return;
         }
-        uint64_t rel = rip - base;
-        if (rel < st->cov_code_len) {
-          uint32_t off = (uint32_t)rel;
+        if (cov_off < st->cov_code_len) {
+          uint32_t off = (uint32_t)cov_off;
           st->cov_steps++;
           cov_inc(&st->cov_insns[off], &st->cov_saturated);
           if (st->cov_have_prev) {
@@ -1964,9 +1985,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           st->cov_prev_off = off;
           st->cov_have_prev = 1;
         }
+      } else if (!cov_inside) {
+        st->cov_have_prev = 0;
       }
-    } else if (!inside && st->cov_insns != NULL) {
-      st->cov_have_prev = 0;
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
@@ -2675,7 +2696,6 @@ int main(int argc, char **argv) {
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
-  if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
   if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
 #if !defined(__x86_64__) && !defined(__aarch64__)
   if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");

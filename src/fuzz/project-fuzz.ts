@@ -33,11 +33,14 @@ import {
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_STACK,
   isArm64EmuBackend,
+  isElfCoverageBackendAvailable,
   MAX_DEBUG_SLOTS,
   runElf,
   type GuestLimits,
 } from "../host/guest-exec.ts";
+import type { GuestCoverage } from "../host/protocol.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
+import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
@@ -359,11 +362,13 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
   }
 
   const wantCoverage = options.coverage === true;
-  if (wantCoverage && !isArm64EmuBackend(project.file.target)) {
+  if (wantCoverage && !isElfCoverageBackendAvailable(project.file.target)) {
     return {
       kind: "refusal",
       code: "cov-backend-unavailable",
-      detail: "coverage collection during zero fuzz --project is currently available only on the built-in AArch64 emulator backend",
+      detail:
+        "coverage collection during zero fuzz --project is not available on this host for target " +
+        project.file.target,
       status: 2,
     };
   }
@@ -530,12 +535,23 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     stderrCap: DEFAULT_LIMITS.stderrCap,
   });
 
+  const useArm64EmuCov = wantCoverage && isArm64EmuBackend(project.file.target);
+  const useNativeElfCov = wantCoverage && !useArm64EmuCov;
   let covAcc: CoverageAccumulator | null = null;
+  let covExclusionsDigest: string | null = null;
   let covTruncated = false;
   if (wantCoverage) {
     const mapRes = buildProjectCoverageMap(project);
     if (mapRes.ok === false) {
       return { kind: "refusal", code: mapRes.code, detail: mapRes.message, status: 1 };
+    }
+    const projectExclPath = join(project.dir, "coverage-exclusions.json");
+    if (existsSync(projectExclPath)) {
+      const exclRes = loadAndValidateExclusions(projectExclPath, mapRes.map);
+      if (exclRes.ok === false) {
+        return { kind: "refusal", code: exclRes.code, detail: exclRes.message, status: 1 };
+      }
+      covExclusionsDigest = exclRes.exclusions.digest;
     }
     covAcc = new CoverageAccumulator(mapRes.map);
   }
@@ -562,16 +578,24 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     fuzzArgv: cfg.fuzzArgv,
     fuzzFile: cfg.fuzzFile,
     coverageFactory:
-      covAcc !== null
+      covAcc !== null && useArm64EmuCov
         ? () => {
             covAcc.beginCase();
             return covAcc.makeArm64ElfSink();
           }
         : null,
+    collectNativeCoverage: useNativeElfCov,
     onCaseComplete:
       covAcc !== null
-        ? (outcome: string) => {
-            if (outcome === "exited" || outcome === "returned") {
+        ? (outcome: string, nativeCov?: GuestCoverage) => {
+            if (useNativeElfCov) {
+              covAcc.beginCase();
+              if (nativeCov !== undefined) {
+                if (nativeCov.truncated) covTruncated = true;
+                covAcc.recordNativeElfCoverage(nativeCov);
+              }
+            }
+            if ((outcome === "exited" || outcome === "returned") && (nativeCov === undefined || !nativeCov.truncated)) {
               covAcc.commitCase("fuzz");
             } else {
               covAcc.discardCase();
@@ -609,7 +633,7 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
       sliceOffset: 0,
       sliceLength: project.app.length,
       wasmFuncIndex: null,
-      exclusionsDigest: null,
+      exclusionsDigest: covExclusionsDigest,
       manifest: {
         tests_digest: testsDigest(project),
         expected_cases: iterations,
@@ -620,14 +644,25 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
         complete: fuzzRes.report.ok && !covTruncated && covAcc.committedCases === iterations,
         truncated: covTruncated,
         tool_version: "0.15.0",
-        backend: "arm64-emu-fuzz",
+        backend: useArm64EmuCov
+          ? "arm64-emu-fuzz"
+          : project.file.target === "linux-aarch64"
+            ? "guest-exec-arm64-fuzz"
+            : "guest-exec-x64-fuzz",
       },
       evaluatorKey: keyRes.key,
     });
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
       : join(project.dir, ".zero-coverage");
-    coverageFile = writeCovRawToDir(outDir, covRaw);
+    const rootBound =
+      options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+    try {
+      coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };
+    }
     coverageRunId = covRaw.run_id;
   }
 

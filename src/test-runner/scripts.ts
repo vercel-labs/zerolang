@@ -17,6 +17,7 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 
+import { ensureSafeDirNoSymlink } from "../coverage/safe-io.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
 
@@ -547,7 +548,11 @@ function discoverScriptsInDir(
   return { ok: true };
 }
 
-export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAULT_SUITE_TIMEOUT_MS): ScriptRunReport {
+export function runProjectTestScripts(
+  dirPath: string,
+  timeoutMs: number = DEFAULT_SUITE_TIMEOUT_MS,
+  coverageDir: string | null = null,
+): ScriptRunReport {
   const startedAt = Date.now();
   const limitMs = clampTimeout(timeoutMs);
 
@@ -767,6 +772,26 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   childEnv.ZEROLANG_TEST_TS = join(harnessDir, "index.ts");
   childEnv.ZEROLANG_CLI = join(zRoot, "src", "cli.ts");
   childEnv.ZEROLANG_ROOT = zRoot;
+  let safeCovDir: string | null = null;
+  if (coverageDir !== null && coverageDir.trim().length > 0) {
+    try {
+      safeCovDir = ensureSafeDirNoSymlink(coverageDir.trim(), null);
+      childEnv.ZERO_COVERAGE_DIR = safeCovDir;
+    } catch (err) {
+      rmSync(isolatedHome, { recursive: true, force: true });
+      return {
+        ok: false,
+        code: "cov-write-failed",
+        message: "cannot prepare coverage directory: " + (err instanceof Error ? err.message : String(err)),
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
+    }
+  }
 
   const usePytest = hasPy && detectPytest(sandbox, childEnv, isolatedHome);
 
@@ -798,7 +823,8 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
       let spawnArgs = cmdArgs;
       if (sandbox.kind === "bwrap") {
         spawnCmd = "bwrap";
-        spawnArgs = [...sandbox.bwrapPrefix, "--", cmd, ...cmdArgs];
+        const extraBind: string[] = safeCovDir !== null ? ["--bind", safeCovDir, safeCovDir] : [];
+        spawnArgs = [...sandbox.bwrapPrefix, ...extraBind, "--", cmd, ...cmdArgs];
       } else if (sandbox.kind === "seatbelt") {
         spawnCmd = "/usr/bin/sandbox-exec";
         spawnArgs = ["-p", sandbox.seatbeltProfile, cmd, ...cmdArgs];

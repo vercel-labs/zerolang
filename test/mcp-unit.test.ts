@@ -179,7 +179,7 @@ test("resultEnvelope and errorEnvelope match scriptc MCP response shapes", () =>
 // Tool registry invariants and safety exclusions
 // ---------------------------------------------------------------------------
 
-test("MCP_TOOLS defines the seven expected tools with unique portable names", () => {
+test("MCP_TOOLS defines the nine expected read-only tools with unique portable names", () => {
   const names = MCP_TOOLS.map(toolName);
   assert.deepEqual(names, [
     "zero_verify",
@@ -189,6 +189,8 @@ test("MCP_TOOLS defines the seven expected tools with unique portable names", ()
     "zero_offset_propose",
     "zero_hex_index_search",
     "zero_hex_index_slice",
+    "zero_coverage_report",
+    "zero_coverage_show",
   ]);
   assert.equal(new Set(names).size, names.length);
   for (const name of names) {
@@ -196,6 +198,9 @@ test("MCP_TOOLS defines the seven expected tools with unique portable names", ()
     assert.notEqual(findTool(name), null);
   }
   assert.equal(findTool("zero_nonexistent"), null);
+  // Option A: side-effecting coverage subcommands are intentionally not registered.
+  assert.equal(findTool("zero_coverage_merge"), null);
+  assert.equal(findTool("zero_coverage_export"), null);
 });
 
 test("every tool definition has closed inputSchema, shared outputSchema, and readOnly annotations", () => {
@@ -240,6 +245,8 @@ test("excluded execution and file-writing flags are absent from tool schemas", (
   assert.equal(testProps.includes("scripts"), false);
   assert.equal(testProps.includes("dir"), false);
   assert.equal(testProps.includes("timeout_ms"), false);
+  assert.equal(testProps.includes("coverage"), false);
+  assert.equal(testProps.includes("coverage_dir"), false);
 
   const proveProps = Object.keys(
     asObject((asObject(toolDefinition(requireTool("zero_prove"))["inputSchema"]) as JsonObject)["properties"]) as JsonObject,

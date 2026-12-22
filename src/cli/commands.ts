@@ -2397,7 +2397,12 @@ function testCommand(args: Args): number {
       }
       timeoutMs = Math.trunc(parsedT);
     }
-    const report = runProjectTestScripts(candidateDir, timeoutMs);
+    const scriptCovDirFlag = flagValue(args, "coverage-dir");
+    const wantScriptCov = hasFlag(args, "coverage") || scriptCovDirFlag !== null;
+    const effectiveScriptCovDir = wantScriptCov
+      ? scriptCovDirFlag ?? join(candidateDir, ".zero-coverage-scripts")
+      : null;
+    const report = runProjectTestScripts(candidateDir, timeoutMs, effectiveScriptCovDir);
     emit(JSON.stringify(report, null, 2));
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
