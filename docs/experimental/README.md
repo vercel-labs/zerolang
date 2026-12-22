@@ -50,7 +50,7 @@ Two experimental features are included:
   `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` output filtering on check commands
   (`docs/experimental/hex-index.md`).
 - `prove`: check, render, concretely evaluate, and prove `zerolang-spec-v1` routine specifications
-  for `linux-x86_64` and `wasm32` (`docs/experimental/prove.md`).
+  for `linux-x86_64`, `linux-aarch64`, and `wasm32` (`docs/experimental/prove.md`).
 
 ## Without an opt-in
 

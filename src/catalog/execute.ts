@@ -234,7 +234,10 @@ function hostProblem(error: string): boolean {
     error === "namespaces-unavailable" ||
     error === "isolation-unavailable" ||
     error === "guest-spawn" ||
-    error === "guest-nonsense"
+    error === "guest-nonsense" ||
+    error === "wsl-missing" ||
+    error === "wsl-no-distribution" ||
+    error === "wsl-not-wsl2"
   );
 }
 

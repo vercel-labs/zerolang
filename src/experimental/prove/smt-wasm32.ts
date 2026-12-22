@@ -1939,15 +1939,26 @@ export function emitWasm32ProofVcs(
     return { ok: false, code: "hints-unsupported-target", message: `wasm32 prover requires hints.target 'wasm32', got '${hints.target}'` };
   }
 
-  const validated = validateWasmModuleBytes(moduleBytes, { simd: true });
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: false });
   if (!validated.ok) {
     return { ok: false, code: "prove-invalid-module", message: `invalid wasm32 module (${validated.code}): ${validated.message}` };
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: false });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
   const mod = decoded.module;
+  for (let i = 0; i < mod.imports.length; i++) {
+    const im = mod.imports[i] as (typeof mod.imports)[number];
+    if (im.desc.kind === "memory" && im.desc.memoryType.limits.memory64 === true) {
+      return { ok: false, code: "prove-unsupported-target", message: "wasm64 (memory64) modules are not yet supported by the wasm32 prover" };
+    }
+  }
+  for (let i = 0; i < mod.memories.length; i++) {
+    if ((mod.memories[i] as (typeof mod.memories)[number]).limits.memory64 === true) {
+      return { ok: false, code: "prove-unsupported-target", message: "wasm64 (memory64) modules are not yet supported by the wasm32 prover" };
+    }
+  }
   const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
     return { ok: false, code: "prove-func-not-found", message: resolved.message };

@@ -984,7 +984,13 @@ function stepWasmInsn(
     if (val.taint !== 0) {
       next.memTaint = 1;
       next.wroteSecretMem = 1;
-      const memOffset = ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane" ? ins.imm.offset : 0;
+      if (ins.imm.kind !== "memarg" && ins.imm.kind !== "memarg_lane") {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `store '${m}' missing memarg immediate at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (ins.imm.offsetHi !== 0) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `64-bit memarg offset is not yet supported in wasm32 side-channel verifier at offset 0x${ins.offset.toString(16)}`);
+      }
+      const memOffset = ins.imm.offset;
       const width = storeWidthBytes(m);
       if (!isAuthorizedSecretStore(addr.provKind, addr.provParam, addr.provOff, memOffset, width, spec, secrets, fixedPtrBases)) {
         next.unauthorizedSecretWrite = 1;
@@ -1113,11 +1119,22 @@ export function verifySideChannelWasm32(
   if (hints !== null && hints.target !== "wasm32") {
     return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `wasm32 side-channel verifier requires hints.target 'wasm32', got '${hints.target}'`);
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: false });
   if (!decoded.ok) {
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }
   const mod = decoded.module;
+  for (let i = 0; i < mod.imports.length; i++) {
+    const im = mod.imports[i] as (typeof mod.imports)[number];
+    if (im.desc.kind === "memory" && im.desc.memoryType.limits.memory64 === true) {
+      return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not yet supported by the wasm32 side-channel verifier");
+    }
+  }
+  for (let i = 0; i < mod.memories.length; i++) {
+    if ((mod.memories[i] as (typeof mod.memories)[number]).limits.memory64 === true) {
+      return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not yet supported by the wasm32 side-channel verifier");
+    }
+  }
   const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
     return fail("ct-binding-mismatch", null, "entry-binding", funcSelector, resolved.message);

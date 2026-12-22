@@ -27,8 +27,8 @@ zero validate-wasm (--wasm <path> | --hex "<bytes>" | --file <path>) [--target <
 | `--wasm <path>` | none | The module as a `.wasm` file |
 | `--hex <bytes>` | none | The whole module as hex bytes |
 | `--file <path>` | none | A framed hex source holding the module |
-| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, or `wasm32-browser`, with its default profile |
-| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` |
+| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`, with its default profile |
+| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` or `zerolang-wasm64-leaf-v1` |
 | `--require-padded` | off | Every section length and function `body_size` must be a 5-byte padded LEB128 |
 | `--no-simd` | off | Refuse `v128` instructions |
 

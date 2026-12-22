@@ -1,6 +1,6 @@
 {
   "name": "zerolang",
-  "version": "0.14.4",
+  "version": "0.15.0",
   "private": true,
   "description": "The toolchain for agent-written machine code",
   "license": "Apache-2.0",
@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "check:experimental": "node scripts/check-experimental-isolation.ts",
     "build": "pnpm run build:guest && scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero",
-    "build:guest": "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c",
+    "build:guest": "node scripts/build-guest.ts",
     "postinstall": "node scripts/fix-scriptc-modes.mjs",
     "test": "pnpm run test:node && pnpm run test:strict && pnpm run test:parity",
     "test:node": "node --test test/*.test.ts test/experimental/*.test.ts",

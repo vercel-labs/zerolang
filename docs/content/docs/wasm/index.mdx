@@ -194,6 +194,9 @@ profile unless `--profile` names one.
 | `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
 | `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
 | `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B (`memory64`) |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B (`memory64`) |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | <Num>8192</Num> B | yes | none | 65,536 pages, 4 GiB (`memory64`) |
 
 Every profile requires an explicit `max` on every memory and caps a module at
 <Num>1048576</Num> bytes. `--require-padded` also requires every section length and every function
@@ -208,7 +211,13 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
 ## What a build of zero does with a wasm32 target
 
 - `validate-wasm` takes a `.wasm` file, the whole module as hex (`--hex`), or a framed hex source
-  (`--file`).
+  (`--file`). `wasm64-core` and `wasm64-browser` modules require an explicit `--target wasm64-*` or
+  `wasm64` profile (`memory64` limits `0x05`, refusing 32-bit memories as
+  `memory-address-type-mismatch`, `table64`, shared memory, and multi-memory). Unprofiled
+  `validate-wasm` refuses `memory64` as `wasm-invalid-limits`.
+- `wasm64-*` targets are not yet wired into `verify-wasm-leaf`, `trace`, `fuzz --wasm`,
+  `profile --wasm`, hex tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `hex-index`),
+  `verify --project`, or `--experimental=prove`. Each refuses `wasm64` inputs fail-closed.
 - `trace` takes a `.wasm` file or the whole module as hex (`--hex`).
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
   source (`--file`), checking the instruction allowlist, bounded loops, direct and indirect calls,
