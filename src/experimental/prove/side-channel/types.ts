@@ -115,6 +115,12 @@ export type SideChannelResult = SideChannelSuccess | SideChannelViolation;
  */
 export type CalleeSideChannelSummary = {
   rangeId: string;
+  /**
+   * The offset inside the range this summary was proved for. A proof starts at the entry it
+   * was run from, so a summary of the range's own entry (`0`, the default when the field is
+   * absent) says nothing about an interior offset a call may enter at.
+   */
+  entryOffset?: number;
   codeSha256: string;
   model: CtModelId;
   latencyTableSha256: string;

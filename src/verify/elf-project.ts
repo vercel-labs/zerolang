@@ -19,9 +19,11 @@ import {
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
+  type PlacementProblem,
 } from "../catalog/place.ts";
 import { loadProject, profileForAbi, projectPath } from "../project/project.ts";
 import {
+  MAX_ELF_RANGES,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -153,26 +155,48 @@ export function verifyElfAgainstProject(
 
   const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
   const elfProfile = profileForAbi(loaded.project.file.abi, arch);
+  /* Resolving a bundle validates it and statically verifies its routines, and the verifier
+   * refuses a range table past `MAX_ELF_RANGES` before it reads a single placement. So the
+   * same bound is applied here, in front of the pre-pass: a project that declares more
+   * ranges than the bound is refused without resolving any bundle, so neither the number of
+   * ranges nor their names decide how much catalog work an image costs. */
+  const overRangeBound =
+    loaded.project.file.ranges.length > MAX_ELF_RANGES ||
+    (catalog.ranges !== null && catalog.ranges.length > MAX_ELF_RANGES);
   /* A placement whose bytes already match the bundle its record names holds the bundle's
    * own bytes, not the project's, so the syscall policy may trust its stack discipline. A
    * placement that does not match keeps no such trust and is refused below, as before. */
   const pinnedCatalog: string[] = [];
   const resolvedByRange = new Map<string, CatalogBundle>();
-  for (const range of loaded.project.file.ranges) {
-    if (range.catalog === undefined) {
-      continue;
-    }
-    const resolved = resolveBundle(range.catalog);
-    if (resolved.ok === false) {
-      /* The range names a bundle that is not in this catalog or does not verify. That is a
-       * fact about the project, not the image, and the post-pass below reports it with the
-       * bundle's own code; report it before the image policy so a placement problem is never
-       * reported as a syscall problem. */
-      return { status: "project", code: resolved.code, message: resolved.message };
-    }
-    resolvedByRange.set(range.range_id, resolved);
-    if (placedRangeProblem(image, range, resolved) === null) {
-      pinnedCatalog.push(range.range_id);
+  /* One resolution per named bundle: a project may place the same bundle in many ranges,
+   * and each of those ranges names a bundle that only has to be validated once. */
+  const resolvedByRecord = new Map<string, CatalogBundle | PlacementProblem>();
+  if (!overRangeBound) {
+    for (const range of loaded.project.file.ranges) {
+      if (range.catalog === undefined) {
+        continue;
+      }
+      const record = range.catalog;
+      /* `resolveBundle` reads the catalog entry `id@version` names and ignores the record's
+       * digest, which `placedRangeProblem` checks afterwards, so the id and the version are
+       * the whole identity of a resolution. */
+      const key = record.id + "@" + record.version;
+      let resolved = resolvedByRecord.get(key);
+      if (resolved === undefined) {
+        resolved = resolveBundle(record);
+        resolvedByRecord.set(key, resolved);
+      }
+      if (resolved.ok === false) {
+        /* The range names a bundle that is not in this catalog or does not verify. That is a
+         * fact about the project, not the image, and the post-pass below reports it with the
+         * bundle's own code; report it before the image policy so a placement problem is never
+         * reported as a syscall problem. */
+        return { status: "project", code: resolved.code, message: resolved.message };
+      }
+      resolvedByRange.set(range.range_id, resolved);
+      if (placedRangeProblem(image, range, resolved) === null) {
+        pinnedCatalog.push(range.range_id);
+      }
     }
   }
   const report: ElfVerifyResult = verifyElf(image, {
