@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.16.0
+
+<!-- release:start -->
+
+### Features
+
+- `zero trace`, `zero fuzz --wasm`, `zero profile --wasm`, `zero fmt`, `zero lint`, `zero lint-offsets`, `zero offset propose`, `zero verify-wasm-leaf`, and `--experimental=hex-index` support `wasm64-core` and `wasm64-browser` Memory64 modules across 64-bit loads, stores, SIMD memory operations, data segments, `memory.size`, `memory.grow`, and bulk memory operations, with `--max-memory` capped at 4 GiB (64 MiB default unchanged), 32-bit address truncation removed from watchpoints and memory reads, three Memory64 templates (`wasm64-core`, `wasm64-core-simd`, `wasm64-browser`), Memory64 four-engine lockstep and V8 soundness fuzzing, and updated WebAssembly documentation, README, and `skills/zerolang` references ([#725](https://github.com/vercel-labs/zerolang/pull/725), [#730](https://github.com/vercel-labs/zerolang/pull/730), [#731](https://github.com/vercel-labs/zerolang/pull/731), [#739](https://github.com/vercel-labs/zerolang/pull/739))
+- `catalog/sys-arm64/` adds seven audited AArch64 syscall bundles (`futex_wait`, `futex_wake`, `mmap_guarded`, `mprotect_guarded`, `seccomp_install`, `spawn_worker`, and `write_all` at `@0.0.0`), bringing the catalog to 102 bundles across 10 domains (83 `linux-x86_64` and 19 `linux-aarch64`, totaling 16,792 code bytes, with 98 statically verified without exception), and `zero verify-elf` refuses audited returns that overwrite `x30` ([#743](https://github.com/vercel-labs/zerolang/pull/743))
+- Static PIE ELF64 templates `elf64-pie-bti-arm64` (128-byte `leaf_main` slot) and `elf64-pie-neon-bti-arm64` (3,840-byte `leaf_main` slot) ship for `linux-aarch64` with 64 KiB segment guard gaps and a `PT_GNU_PROPERTY` note declaring `GNU_PROPERTY_AARCH64_FEATURE_1_BTI | PAC` ([#744](https://github.com/vercel-labs/zerolang/pull/744))
+- `zero verify-leaf` and `zero verify-elf` verify constant read-only jump tables on `linux-aarch64`, checking `adr` base loading, `uxtb`, bitmask, or `cmp` with `b.hs`/`b.hi` index bounds, `ldrsw` or `ldr` relative table entries, and plain `add` dispatch ([#745](https://github.com/vercel-labs/zerolang/pull/745))
+
+### Fixes
+
+- The built-in AArch64 emulator supports `futex` wait and wake semantics (validating finite `timespec` timeouts and advancing the guest clock during waits) and `clone` and `seccomp` syscall dispatch, with expanded coverage in `test/arm64-builtin-emu.test.ts` and `test/fuzz.test.ts` ([#741](https://github.com/vercel-labs/zerolang/pull/741))
+- `zero lsp` reuses the cached document byte map across hover and diagnostic lookups ([#737](https://github.com/vercel-labs/zerolang/pull/737))
+- CI enables `NODE_COMPILE_CACHE` within the verify job and runs `test/docs-examples.test.ts` under `ZERO_REQUIRE_Z3=1` in both Z3 proof jobs so documented `wasm32` and `wasm64` proof examples execute live on Z3 ([#738](https://github.com/vercel-labs/zerolang/pull/738), [#746](https://github.com/vercel-labs/zerolang/pull/746))
+
+### Experimental
+
+- `zero prove` adds a deterministic proof stability regression gate (`scripts/prove-stability-gate.ts`) and per-query `--rlimit` step limits, pins Bitwuzla 0.11.1 next to Z3 5.4.1 in CI, records solver step counts, and fails closed on any verdict flip or step-count growth above 10% against a 5-cold-run baseline ([#724](https://github.com/vercel-labs/zerolang/pull/724))
+- `zerolang-proof-receipt-v2` freezes its JSON Schema (`docs/schemas/zerolang-prove-report-v2.schema.json`) and reference documentation (`docs/experimental/prove-report-v2.md`) with runtime validation, and extracts `REFUTED` counterexamples strictly from the unweakened condition or a verified strengthening ([#723](https://github.com/vercel-labs/zerolang/pull/723))
+- `zero prove --target wasm64` adds Memory64 functional SMT proving (`wasm64-v1`: 64-bit linear memory, exact 66-bit load and store end checks, 65-bit `memory.fill` bounds, `i64` sub-word loads, stores, shifts, and `i64.ctz`, and SIMD128) and 64-bit constant-time verification under `wasm64-ct-v1` and `wasm64-ct-strict-v1` ([#732](https://github.com/vercel-labs/zerolang/pull/732))
+- `zero prove --target linux-aarch64` adds loop hints, strided quantifier unrolling, `auto_frame`, `ret_exprs`, `entry_reg`, `--fragment-exit`, and `--smt-only` mode with SMT memory read and write bounds, return integrity (`x30`/`sp`), and 16-byte stack alignment checks ([#742](https://github.com/vercel-labs/zerolang/pull/742))
+- `zero prove` adds x86-64 subtractive pointer-delta parameter and result bindings (`minus_reg`, `minus_param`), `entry_reg` and `forall_stride`/per-invariant `unroll` hints, exact `repne scasb` and `divU64` lifting, verified `--callee` and `--callee-tail` call summaries, and live Z3 proofs for all 18 0grep kernels (6 scalar kernels, `find_lf_sse2`, 7 AVX-512 kernels including `slim_teddy_4b_avx512`, `single_lit_icase_prefilter_avx2`, `count_lf_sse2`, `count_lf_avx2`, and `zstd_wildcopy_overlap`). Companion soundness fixes scope reduction case-split coverage to original VC symbols, infer `auto_frame` prologue constants across all incoming paths and split 128-bit SSE2 loads per lane (restoring the SSE2 catalog proofs and adding `prove-sse2.test.ts` and `prove-callee-div-soundness.test.ts` to CI prove jobs), substitute callee parameters at the call site inside stateful `frame_outside` bounds, preserve division trap-freedom obligations across cutpoints regardless of `auto_frame` and record `divU64` writes in `auto_frame`, enforce `minus_reg` bindings in callee entailment, retain callee and entailment evidence in receipts and cache keys, check callee private stack bounds against the caller's permitted stack, and require return-slot separation for all pointer parameters including read-only pointers ([#714](https://github.com/vercel-labs/zerolang/pull/714), [#729](https://github.com/vercel-labs/zerolang/pull/729), [#749](https://github.com/vercel-labs/zerolang/pull/749), [#752](https://github.com/vercel-labs/zerolang/pull/752))
+
+### Contributors
+
+- @ctate
+- @kvnloo
+- @vincentkoc
+
+<!-- release:end -->
+
 ## 0.15.0
 
 <!-- release:start -->
