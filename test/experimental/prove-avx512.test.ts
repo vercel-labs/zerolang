@@ -31,7 +31,13 @@ import { X86_64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch } from "../../src/arch/dispatch.ts";
 import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
-import { parseAndValidateSpec, verifySideChannelX64, type RoutineSpec } from "../../src/experimental/prove/index.ts";
+import {
+  parseAndValidateSpec,
+  parseProofHints,
+  verifySideChannelX64,
+  type ProofHints,
+  type RoutineSpec,
+} from "../../src/experimental/prove/index.ts";
 import { parseSmtScript } from "../../src/experimental/prove/reduction-check.ts";
 import { emitX64DiffCheckSmt2, emitX64ProofVcs, type X64DiffConcreteState } from "../../src/experimental/prove/smt-x64.ts";
 import { runSmt2 } from "../../src/experimental/prove/solver.ts";
@@ -740,14 +746,44 @@ test("masked memory fault suppression and vmovdqa64 alignment verified on both r
   const vcUnal = emitX64ProofVcs(alignCode, specUnal, null, false, true);
   assert.equal(vcUnal.ok, true);
   for (const vc of vcUnal.vcs) assertValidSmt2(vc.smt2, vc.name);
-  const { spec: specAl } = makeContractAndSpec(
-    "test/vmovdqa64_al",
-    [ptrParam("rdi", "buf", "read", 64, 64)],
-    [u64Param("rax", "out")],
-    [],
-    [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+  const specAlParsed = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [
+        { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 64 } },
+        {
+          op: "eq",
+          a: { op: "bitand", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 63 } },
+          b: { op: "lit", sort: "u64", v: 0 },
+        },
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }),
+    null,
   );
-  const vcAl = emitX64ProofVcs(alignCode, specAl, null, false, true);
+  assert.equal(specAlParsed.ok, true, specAlParsed.ok ? "" : specAlParsed.message);
+  const hintsAlParsed = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { buf: "rdi", len: "rsi" },
+      ret_bindings: { out: "rax" },
+    }),
+    (specAlParsed as { ok: true; spec: RoutineSpec }).spec,
+  );
+  assert.equal(hintsAlParsed.ok, true, hintsAlParsed.ok ? "" : hintsAlParsed.message);
+  const vcAl = emitX64ProofVcs(
+    alignCode,
+    (specAlParsed as { ok: true; spec: RoutineSpec }).spec,
+    (hintsAlParsed as { ok: true; hints: ProofHints }).hints,
+    false,
+    true,
+  );
   assert.equal(vcAl.ok, true);
   for (const vc of vcAl.vcs) assertValidSmt2(vc.smt2, vc.name);
 
@@ -915,7 +951,7 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "62 f1 7d 48 eb c0", // vpord zmm0, zmm0, zmm0
       "62 f2 7d 48 00 c0", // vpshufb zmm0, zmm0, zmm0
       "62 f1 7d 48 74 c8", // vpcmpeqb k1, zmm0, zmm0
-      "c4 e1 f5 45 c9", // korq k1, k1, k1
+      "c4 e1 f4 45 c9", // korq k1, k1, k1
       "c4 e1 f8 98 c9", // kortestq k1, k1
       "c4 e1 fb 93 c1", // kmovq rax, k1
       "c5 f8 77", // vzeroupper
