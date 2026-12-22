@@ -3,6 +3,7 @@
  * uncovered executable lines, `-` for non-executable lines) and `llvm-cov show`
  * (`--show-branches=count`).
  */
+import type { ValidatedExclusions } from "./exclusions.ts";
 import { pctTenths } from "./summary.ts";
 import {
   saturatingAdd,
@@ -23,6 +24,7 @@ export type HexViewOptions = {
   onlyUncovered?: boolean;
   contextLines?: number;
   requirePassingTestsOnly?: boolean;
+  exclusions?: ValidatedExclusions | null;
 };
 
 function padLeft(text: string, width: number): string {
@@ -60,6 +62,10 @@ export function renderHexView(
   const onlyUncovered = options.onlyUncovered ?? false;
   const contextLines = options.contextLines !== undefined && options.contextLines >= 0 ? options.contextLines : 2;
   const requirePassingTestsOnly = options.requirePassingTestsOnly ?? false;
+  const excludedSet: ReadonlySet<number> =
+    options.exclusions !== undefined && options.exclusions !== null
+      ? options.exclusions.excludedInsnOffsets
+      : new Set<number>();
 
   const insnHitsByOffset = new Map<number, CovRawInsnCount>();
   const branchHitsByKey = new Map<string, CovRawBranchCount>();
@@ -88,8 +94,13 @@ export function renderHexView(
 
     let bytesTotal = 0;
     let bytesTested = 0;
+    let bytesExcluded = 0;
     for (let i = 0; i < routine.insns.length; i++) {
       const insn = routine.insns[i] as MappedInsn;
+      if (excludedSet.has(insn.image_offset)) {
+        bytesExcluded += insn.length;
+        continue;
+      }
       bytesTotal += insn.length;
       const rec = insnHitsByOffset.get(insn.image_offset);
       const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
@@ -121,11 +132,20 @@ export function renderHexView(
         continue;
       }
       let minHits = -1;
+      let nonExcl = 0;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
+        if (excludedSet.has(off)) continue;
+        nonExcl += 1;
         const rec = insnHitsByOffset.get(off);
         const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
         if (minHits < 0 || h < minHits) minHits = h;
+      }
+      if (nonExcl === 0) {
+        lineStatus.push("X");
+        lineHitsText.push("-");
+        lineHasGap.push(false);
+        continue;
       }
       const hits = minHits < 0 ? 0 : minHits;
       const isUncov = hits === 0;
@@ -179,7 +199,7 @@ export function renderHexView(
       "  Proved: 0 (0.0%)" +
       "  Tested-only: " + String(bytesTested) + " (" + fmtPct(pctTenths(bytesTested, bytesTotal)) + ")" +
       "  Uncovered: " + String(bytesUncov) + " (" + fmtPct(pctTenths(bytesUncov, bytesTotal)) + ")" +
-      "  Excluded: 0",
+      "  Excluded: " + String(bytesExcluded),
     );
     out.push("");
     out.push("line  status   hits | hex source");

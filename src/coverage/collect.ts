@@ -6,7 +6,7 @@
  * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
  * limit-stopped runs are discarded and never pollute coverage counts.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
@@ -17,6 +17,7 @@ import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
 import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
+import { loadAndValidateExclusions } from "./exclusions.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -444,12 +445,22 @@ export function runProjectLeafCasesWithCoverage(
     return { ok: false, status: 1, code: keyRes.code, message: keyRes.message, results };
   }
 
+  let exclusionsDigest: string | null = null;
+  const projectExclPath = join(project.dir, "coverage-exclusions.json");
+  if (existsSync(projectExclPath)) {
+    const exclRes = loadAndValidateExclusions(projectExclPath, map);
+    if (exclRes.ok === false) {
+      return { ok: false, status: 1, code: exclRes.code, message: exclRes.message, results };
+    }
+    exclusionsDigest = exclRes.exclusions.digest;
+  }
+
   const covraw = acc.finalize({
     provenance: "direct",
     sliceOffset: range.file_offset,
     sliceLength: range.used_length,
     wasmFuncIndex: null,
-    exclusionsDigest: null,
+    exclusionsDigest,
     manifest: {
       tests_digest: testsDigest(project),
       expected_cases: parsed.suite.cases.length,

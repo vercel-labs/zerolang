@@ -11,6 +11,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdtempSync,
@@ -30,6 +31,17 @@ import { readEvaluatorKey } from "../receipt/key.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { runProjectLeafCasesWithCoverage } from "./collect.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
+import {
+  checkExcludedNotExecuted,
+  loadAndValidateExclusions,
+  type ValidatedExclusions,
+} from "./exclusions.ts";
+import {
+  evaluateCoverageGate,
+  hasAnyMinThreshold,
+  parseThresholdBp,
+  type GateThresholds,
+} from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap } from "./map.ts";
@@ -285,6 +297,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
   let projectDir: string | null = null;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
+  let exclusionsPath: string | null = null;
+  let exclusionsPolicyPath: string | null = null;
   let scope: CoverageScope = "authored";
   let format: "json" | "summary" = "json";
   let requirePassingTestsOnly = false;
@@ -292,6 +306,13 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
   let wantFuzz = false;
   let fuzzIterations: number | null = null;
   let fuzzSeed: number | null = null;
+  let minBytesBp: number | null = null;
+  let minInsnsBp: number | null = null;
+  let minBranchesBp: number | null = null;
+  let minRoutinesBp: number | null = null;
+  let minLinesBp: number | null = null;
+  let maxExcludedBp = 0;
+  let explicitMaxExcluded = false;
   const counterInputs: string[] = [];
 
   let i = 0;
@@ -326,6 +347,83 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       i += 1;
     } else if (tok.startsWith("--source=")) {
       sourcePath = tok.slice("--source=".length);
+    } else if (tok === "--exclusions") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
+      exclusionsPath = val;
+      i += 1;
+    } else if (tok.startsWith("--exclusions=")) {
+      exclusionsPath = tok.slice("--exclusions=".length);
+    } else if (tok === "--exclusions-policy") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
+      exclusionsPolicyPath = val;
+      i += 1;
+    } else if (tok.startsWith("--exclusions-policy=")) {
+      exclusionsPolicyPath = tok.slice("--exclusions-policy=".length);
+    } else if (tok === "--min" || tok === "--min-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr(tok + " must be a percentage in 0..100 (up to 2 decimals)");
+      minBytesBp = bp;
+      i += 1;
+    } else if (tok.startsWith("--min=") || tok.startsWith("--min-bytes=")) {
+      const raw = tok.slice(tok.indexOf("=") + 1);
+      const bp = parseThresholdBp(raw);
+      if (bp === null) return usageErr("--min must be a percentage in 0..100 (up to 2 decimals)");
+      minBytesBp = bp;
+    } else if (tok === "--min-insns") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-insns must be a percentage in 0..100");
+      minInsnsBp = bp;
+      i += 1;
+    } else if (tok.startsWith("--min-insns=")) {
+      const bp = parseThresholdBp(tok.slice("--min-insns=".length));
+      if (bp === null) return usageErr("--min-insns must be a percentage in 0..100");
+      minInsnsBp = bp;
+    } else if (tok === "--min-branches") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-branches must be a percentage in 0..100");
+      minBranchesBp = bp;
+      i += 1;
+    } else if (tok.startsWith("--min-branches=")) {
+      const bp = parseThresholdBp(tok.slice("--min-branches=".length));
+      if (bp === null) return usageErr("--min-branches must be a percentage in 0..100");
+      minBranchesBp = bp;
+    } else if (tok === "--min-routines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-routines must be a percentage in 0..100");
+      minRoutinesBp = bp;
+      i += 1;
+    } else if (tok.startsWith("--min-routines=")) {
+      const bp = parseThresholdBp(tok.slice("--min-routines=".length));
+      if (bp === null) return usageErr("--min-routines must be a percentage in 0..100");
+      minRoutinesBp = bp;
+    } else if (tok === "--min-lines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-lines must be a percentage in 0..100");
+      minLinesBp = bp;
+      i += 1;
+    } else if (tok.startsWith("--min-lines=")) {
+      const bp = parseThresholdBp(tok.slice("--min-lines=".length));
+      if (bp === null) return usageErr("--min-lines must be a percentage in 0..100");
+      minLinesBp = bp;
+    } else if (tok === "--max-excluded") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--max-excluded must be a percentage in 0..100");
+      maxExcludedBp = bp;
+      explicitMaxExcluded = true;
+      i += 1;
+    } else if (tok.startsWith("--max-excluded=")) {
+      const bp = parseThresholdBp(tok.slice("--max-excluded=".length));
+      if (bp === null) return usageErr("--max-excluded must be a percentage in 0..100");
+      maxExcludedBp = bp;
+      explicitMaxExcluded = true;
     } else if (tok === "--scope") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val !== "authored" && val !== "all") return usageErr("--scope must be authored or all");
@@ -490,21 +588,83 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json).
+  let validatedExclusions: ValidatedExclusions | null = null;
+  const defaultExclPath = join(project.dir, "coverage-exclusions.json");
+  const effectiveExclPath =
+    exclusionsPath !== null ? exclusionsPath : existsSync(defaultExclPath) ? defaultExclPath : null;
+  if (exclusionsPolicyPath !== null && effectiveExclPath === null) {
+    return refuse("cov-exclusion-policy-mismatch", "--exclusions-policy supplied but no coverage-exclusions.json found");
+  }
+  if (effectiveExclPath !== null) {
+    const exclRes = loadAndValidateExclusions(effectiveExclPath, baseMap, {
+      policyPath: exclusionsPolicyPath,
+    });
+    if (exclRes.ok === false) {
+      return refuse(exclRes.code, exclRes.message);
+    }
+    validatedExclusions = exclRes.exclusions;
+    if (
+      mergedRes.merged.subject.exclusions_digest !== null &&
+      mergedRes.merged.subject.exclusions_digest !== validatedExclusions.digest
+    ) {
+      return refuse(
+        "cov-exclusion-drift",
+        "exclusions digest disagrees with sealed counter subject exclusions_digest",
+      );
+    }
+    const execCheck = checkExcludedNotExecuted(validatedExclusions, mergedRes.merged, requirePassingTestsOnly);
+    if (execCheck.ok === false) {
+      return refuse(execCheck.code, execCheck.message);
+    }
+    if (validatedExclusions.policyMaxExcludedBp !== null) {
+      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
+        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
+      }
+      explicitMaxExcluded = true;
+    }
+  }
+
   const summaryReport = summarizeCoverage(displayMap, mergedRes.merged, {
     scope,
     requirePassingTestsOnly,
+    exclusions: validatedExclusions,
   });
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+  if (gateActive) {
+    const verdict = evaluateCoverageGate(summaryReport, thresholds, explicitMaxExcluded);
+    summaryReport.gate = verdict;
+    if (!verdict.passed) {
+      summaryReport.ok = false;
+      summaryReport.code = verdict.code;
+    }
+  }
 
   if (format === "summary") {
     emit(formatSummaryTable(summaryReport));
   } else {
     emit(JSON.stringify(summaryReport, null, 2));
   }
-  return EXIT_OK;
+  return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 type LoadedReportContext =
-  | { ok: true; baseMap: CoverageMap; displayMap: CoverageMap; merged: CovRawFile }
+  | {
+      ok: true;
+      baseMap: CoverageMap;
+      displayMap: CoverageMap;
+      merged: CovRawFile;
+      exclusions: ValidatedExclusions | null;
+    }
   | { ok: false; status: number; code: string; message: string };
 
 function loadProjectCountersContext(input: {
@@ -512,6 +672,9 @@ function loadProjectCountersContext(input: {
   counterInputs: readonly string[];
   rangeFilter: string | null;
   sourcePath: string | null;
+  exclusionsPath: string | null;
+  exclusionsPolicyPath: string | null;
+  requirePassingTestsOnly: boolean;
   requireSealed: boolean;
 }): LoadedReportContext {
   const loaded = loadProject(input.projectDir);
@@ -572,13 +735,41 @@ function loadProjectCountersContext(input: {
     return { ok: false, status: EXIT_REJECTED, code: mergedRes.code, message: mergedRes.message };
   }
 
-  return { ok: true, baseMap, displayMap, merged: mergedRes.merged };
+  let exclusions: ValidatedExclusions | null = null;
+  const defaultExclPath = join(project.dir, "coverage-exclusions.json");
+  const effectiveExclPath =
+    input.exclusionsPath !== null ? input.exclusionsPath : existsSync(defaultExclPath) ? defaultExclPath : null;
+  if (input.exclusionsPolicyPath !== null && effectiveExclPath === null) {
+    return {
+      ok: false,
+      status: EXIT_REJECTED,
+      code: "cov-exclusion-policy-mismatch",
+      message: "--exclusions-policy supplied but no coverage-exclusions.json found",
+    };
+  }
+  if (effectiveExclPath !== null) {
+    const exclRes = loadAndValidateExclusions(effectiveExclPath, baseMap, {
+      policyPath: input.exclusionsPolicyPath,
+    });
+    if (exclRes.ok === false) {
+      return { ok: false, status: EXIT_REJECTED, code: exclRes.code, message: exclRes.message };
+    }
+    exclusions = exclRes.exclusions;
+    const execCheck = checkExcludedNotExecuted(exclusions, mergedRes.merged, input.requirePassingTestsOnly);
+    if (execCheck.ok === false) {
+      return { ok: false, status: EXIT_REJECTED, code: execCheck.code, message: execCheck.message };
+    }
+  }
+
+  return { ok: true, baseMap, displayMap, merged: mergedRes.merged, exclusions };
 }
 
 function runShowSubcommand(args: readonly string[]): number {
   let projectDir: string | null = null;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
+  let exclusionsPath: string | null = null;
+  let exclusionsPolicyPath: string | null = null;
   let scope: CoverageScope = "authored";
   let onlyUncovered = false;
   let contextLines = 2;
@@ -627,6 +818,16 @@ function runShowSubcommand(args: readonly string[]): number {
       const val = tok.slice("--scope=".length);
       if (val !== "authored" && val !== "all") return usageErr("--scope must be authored or all");
       scope = val;
+    } else if (tok === "--exclusions") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
+      exclusionsPath = val;
+      i += 1;
+    } else if (tok === "--exclusions-policy") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
+      exclusionsPolicyPath = val;
+      i += 1;
     } else if (tok === "--only-uncovered") {
       onlyUncovered = true;
     } else if (tok === "--context") {
@@ -654,6 +855,9 @@ function runShowSubcommand(args: readonly string[]): number {
     counterInputs,
     rangeFilter,
     sourcePath,
+    exclusionsPath,
+    exclusionsPolicyPath,
+    requirePassingTestsOnly,
     requireSealed,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
@@ -664,6 +868,7 @@ function runShowSubcommand(args: readonly string[]): number {
       onlyUncovered,
       contextLines,
       requirePassingTestsOnly,
+      exclusions: ctx.exclusions,
     }),
   );
   return EXIT_OK;
@@ -673,6 +878,8 @@ function runExportSubcommand(args: readonly string[]): number {
   let projectDir: string | null = null;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
+  let exclusionsPath: string | null = null;
+  let exclusionsPolicyPath: string | null = null;
   let scope: CoverageScope = "authored";
   let format: "lcov" | "json" = "lcov";
   let outputPath: string | null = null;
@@ -723,6 +930,16 @@ function runExportSubcommand(args: readonly string[]): number {
       i += 1;
     } else if (tok.startsWith("--listing-dir=")) {
       listingDir = tok.slice("--listing-dir=".length);
+    } else if (tok === "--exclusions") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
+      exclusionsPath = val;
+      i += 1;
+    } else if (tok === "--exclusions-policy") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
+      exclusionsPolicyPath = val;
+      i += 1;
     } else if (tok === "--test-name") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--test-name needs a name");
@@ -771,6 +988,9 @@ function runExportSubcommand(args: readonly string[]): number {
     counterInputs,
     rangeFilter,
     sourcePath,
+    exclusionsPath,
+    exclusionsPolicyPath,
+    requirePassingTestsOnly,
     requireSealed,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
@@ -779,12 +999,12 @@ function runExportSubcommand(args: readonly string[]): number {
     const summaryReport = summarizeCoverage(ctx.displayMap, ctx.merged, {
       scope,
       requirePassingTestsOnly,
+      exclusions: ctx.exclusions,
     });
     try {
-      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", null);
+      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : String(err);
-      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
+      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
     return EXIT_OK;
@@ -799,6 +1019,7 @@ function runExportSubcommand(args: readonly string[]): number {
       scope,
       requirePassingTestsOnly,
       writeListings: true,
+      exclusions: ctx.exclusions,
     });
     writeFileSafeNoFollow(outputPath, lcov.text, null);
   } catch (err) {
