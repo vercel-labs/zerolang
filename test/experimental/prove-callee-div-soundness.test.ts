@@ -521,3 +521,300 @@ test("Review regression: divU64 before a loop cutpoint with auto_frame: true doe
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("High Finding 1: caller must prove callee private stack region fits inside caller permitted stack", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-callee-stack-bounds-"));
+  try {
+    // Callee at 0x00 (17 bytes, padded to 0x20): declares stack_bytes: 192 and touches [rsp - 192, rsp).
+    //   00: 48 81 ec c0 00 00 00  sub rsp, 192
+    //   07: 48 81 c4 c0 00 00 00  add rsp, 192
+    //   0e: 31 c0                 xor eax, eax
+    //   10: c3                    ret
+    //   11..1f: 90 x 15
+    // Caller A (call) at 0x20 (6 bytes):
+    //   20: e8 db ff ff ff        call 0x00   ; next=0x25, target=0x00, rel32 = -0x25 = 0xffffffdb
+    //   25: c3                    ret
+    // Caller B (tail jmp) at 0x26 (2 bytes):
+    //   26: eb d8                 jmp 0x00    ; next=0x28, target=0x00, rel8 = -0x28 = 0xd8
+    const calleeHex = "48 81 ec c0 00 00 00 48 81 c4 c0 00 00 00 31 c0 c3";
+    const linkedHex =
+      calleeHex +
+      " 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90" +
+      " e8 db ff ff ff c3 eb d8";
+    const calleePath = join(tmpDir, "callee.hex");
+    const linkedPath = join(tmpDir, "linked.hex");
+    writeFileSync(calleePath, calleeHex + "\n", "utf8");
+    writeFileSync(linkedPath, linkedHex + "\n", "utf8");
+
+    const foldDef = {
+      name: "lf_count",
+      elem: "u8",
+      ptr: "buf",
+      count: "len",
+      init: { op: "lit", sort: "u64", v: 0 },
+      step: {
+        op: "add",
+        a: { op: "acc" },
+        b: {
+          op: "ite",
+          cond: { op: "eq", a: { op: "elem" }, b: { op: "lit", sort: "u8", v: 10 } },
+          then: { op: "lit", sort: "u64", v: 1 },
+          else: { op: "lit", sort: "u64", v: 0 },
+        },
+      },
+    };
+    const mkSpec = (stackBytes: number): string =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: stackBytes,
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        folds: [foldDef],
+        requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+        ],
+      });
+    const calleeSpecPath = join(tmpDir, "callee.spec.json");
+    const badCallSpecPath = join(tmpDir, "caller_small_stack.spec.json");
+    const badTailSpecPath = join(tmpDir, "caller_zero_stack.spec.json");
+    const goodCallSpecPath = join(tmpDir, "caller_ok_stack.spec.json");
+    const hintsPath = join(tmpDir, "hints.proof.json");
+    writeFileSync(calleeSpecPath, mkSpec(192), "utf8");
+    writeFileSync(badCallSpecPath, mkSpec(136), "utf8");
+    writeFileSync(badTailSpecPath, mkSpec(136), "utf8");
+    writeFileSync(goodCallSpecPath, mkSpec(200), "utf8");
+    writeFileSync(
+      hintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { buf: "rdi", len: "rsi" },
+        ret_bindings: { out: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+
+    // Negative control A: caller declares stack_bytes: 136 < 8 + 192 for non-tail call -> MUST REFUTE.
+    const badCallRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPath,
+      "--offset", "0x20",
+      "--length", "6",
+      "--spec", badCallSpecPath,
+      "--hints", hintsPath,
+      "--callee", `-0x20:${calleePath}:${calleeSpecPath}:${hintsPath}`,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "20000",
+      "--json",
+    ]);
+    assert.notEqual(badCallRes.status, 0, `expected caller with stack_bytes: 136 calling stack_bytes: 192 callee to fail: ${badCallRes.stdout}`);
+    const badCallJson = JSON.parse(badCallRes.stdout) as { ok: boolean; verdict: string; code?: string };
+    assert.equal(badCallJson.ok, false, `badCallRes=${badCallRes.stdout}`);
+    assert.equal(badCallJson.verdict, "REFUTED", `badCallRes=${badCallRes.stdout}`);
+    assert.equal(badCallJson.code, "prove-refuted", `badCallRes=${badCallRes.stdout}`);
+
+    // Negative control B: caller declares stack_bytes: 136 < 192 for tail call -> MUST REFUTE.
+    const badTailRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPath,
+      "--offset", "0x26",
+      "--length", "2",
+      "--spec", badTailSpecPath,
+      "--hints", hintsPath,
+      "--callee-tail", `-0x26:${calleePath}:${calleeSpecPath}:${hintsPath}`,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "20000",
+      "--json",
+    ]);
+    assert.notEqual(badTailRes.status, 0, `expected tail-calling caller with stack_bytes: 136 and stack_bytes: 192 callee to fail: ${badTailRes.stdout}`);
+    const badTailJson = JSON.parse(badTailRes.stdout) as { ok: boolean; verdict: string; code?: string };
+    assert.equal(badTailJson.ok, false, `badTailRes=${badTailRes.stdout}`);
+    assert.equal(badTailJson.verdict, "REFUTED", `badTailRes=${badTailRes.stdout}`);
+    assert.equal(badTailJson.code, "prove-refuted", `badTailRes=${badTailRes.stdout}`);
+
+    // Positive control: caller declares stack_bytes: 200 (8-byte return slot + 192-byte callee stack) -> MUST PROVE.
+    const goodCallRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPath,
+      "--offset", "0x20",
+      "--length", "6",
+      "--spec", goodCallSpecPath,
+      "--hints", hintsPath,
+      "--callee", `-0x20:${calleePath}:${calleeSpecPath}:${hintsPath}`,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "20000",
+      "--json",
+    ]);
+    assert.equal(goodCallRes.status, 0, `expected caller with stack_bytes: 200 calling stack_bytes: 192 callee to prove: ${goodCallRes.stdout} ${goodCallRes.stderr}`);
+    const goodCallJson = JSON.parse(goodCallRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(goodCallJson.ok, true);
+    assert.equal(goodCallJson.verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("High Finding 2: return-slot separation is enforced for read-only pointer parameters at callee call sites", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-callee-ro-retslot-"));
+  try {
+    // Callee at 0x00 (3 bytes, padded to 0x04): stack_bytes: 0, read-only aux pointer in rdx (fixed_span: 8).
+    //   00: 31 c0          xor eax, eax
+    //   02: c3             ret
+    //   03: 90             nop
+    // Bad caller at 0x04 (11 bytes): passes read-only rdx = rsp - 8 (the 8-byte return-address slot!) to callee.
+    //   04: 48 8d 54 24 f8 lea rdx, [rsp - 8]
+    //   09: e8 f2 ff ff ff call 0x00      ; next=0x0e, target=0x00, rel32 = -0x0e = 0xfffffff2
+    //   0e: c3             ret
+    // Good caller at 0x0f (11 bytes): passes read-only rdx = rsp - 16 (inside caller stack, disjoint from [rsp - 8, rsp)).
+    //   0f: 48 8d 54 24 f0 lea rdx, [rsp - 16]
+    //   14: e8 e7 ff ff ff call 0x00      ; next=0x19, target=0x00, rel32 = -0x19 = 0xffffffe7
+    //   19: c3             ret
+    const calleeHex = "31 c0 c3";
+    const linkedHex =
+      "31 c0 c3 90 " +
+      "48 8d 54 24 f8 e8 f2 ff ff ff c3 " +
+      "48 8d 54 24 f0 e8 e7 ff ff ff c3";
+    const calleePath = join(tmpDir, "callee.hex");
+    const linkedPath = join(tmpDir, "linked.hex");
+    writeFileSync(calleePath, calleeHex + "\n", "utf8");
+    writeFileSync(linkedPath, linkedHex + "\n", "utf8");
+
+    const foldDef = {
+      name: "lf_count",
+      elem: "u8",
+      ptr: "buf",
+      count: "len",
+      init: { op: "lit", sort: "u64", v: 0 },
+      step: {
+        op: "add",
+        a: { op: "acc" },
+        b: {
+          op: "ite",
+          cond: { op: "eq", a: { op: "elem" }, b: { op: "lit", sort: "u8", v: 10 } },
+          then: { op: "lit", sort: "u64", v: 1 },
+          else: { op: "lit", sort: "u64", v: 0 },
+        },
+      },
+    };
+    const calleeSpecPath = join(tmpDir, "callee.spec.json");
+    writeFileSync(
+      calleeSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 0,
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+          { name: "aux", kind: "ptr", elem: "u8", access: "read", fixed_span: 8, nullable: false },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        folds: [foldDef],
+        requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const calleeHintsPath = join(tmpDir, "callee.proof.json");
+    writeFileSync(
+      calleeHintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { buf: "rdi", len: "rsi", aux: "rdx" },
+        ret_bindings: { out: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+    const callerSpecPath = join(tmpDir, "caller.spec.json");
+    writeFileSync(
+      callerSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 136,
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        folds: [foldDef],
+        requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const callerHintsPath = join(tmpDir, "caller.proof.json");
+    writeFileSync(
+      callerHintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { buf: "rdi", len: "rsi" },
+        ret_bindings: { out: "rax" },
+        invariants: [],
+      }),
+      "utf8",
+    );
+
+    // Negative control: read-only aux pointer aliases [rsp - 8, rsp) return slot -> MUST REFUTE.
+    const badRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPath,
+      "--offset", "0x04",
+      "--length", "11",
+      "--spec", callerSpecPath,
+      "--hints", callerHintsPath,
+      "--callee", `-0x04:${calleePath}:${calleeSpecPath}:${calleeHintsPath}`,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "20000",
+      "--json",
+    ]);
+    assert.notEqual(badRes.status, 0, `expected read-only pointer into call return slot to be refused: ${badRes.stdout}`);
+    const badJson = JSON.parse(badRes.stdout) as { ok: boolean; verdict: string; code?: string; counterexample?: { vc_name: string } };
+    assert.equal(badJson.ok, false, `badRes=${badRes.stdout}`);
+    assert.equal(badJson.verdict, "REFUTED", `badRes=${badRes.stdout}`);
+    assert.equal(badJson.code, "prove-refuted", `badRes=${badRes.stdout}`);
+    assert.ok(badJson.counterexample?.vc_name.startsWith("vc_entry_precall_"), `expected pre-call refutation: ${badRes.stdout}`);
+
+    // Positive control: read-only aux pointer at [rsp - 16, rsp - 8) is disjoint from return slot -> MUST PROVE.
+    const goodRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPath,
+      "--offset", "0x0f",
+      "--length", "11",
+      "--spec", callerSpecPath,
+      "--hints", callerHintsPath,
+      "--callee", `-0x0f:${calleePath}:${calleeSpecPath}:${calleeHintsPath}`,
+      "--smt-only", "--no-cache",
+      "--solver", "z3",
+      "--timeout-ms", "20000",
+      "--json",
+    ]);
+    assert.equal(goodRes.status, 0, `expected read-only pointer disjoint from call return slot to prove: ${goodRes.stdout} ${goodRes.stderr}`);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(goodJson.ok, true);
+    assert.equal(goodJson.verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

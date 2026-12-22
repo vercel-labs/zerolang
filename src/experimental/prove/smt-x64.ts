@@ -2019,7 +2019,14 @@ function applyCalleeSummary(
     preGoals.push(req.term);
   }
   const curRsp = st.regs.get("rsp") as string;
+  const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
+  const callerPrivLo = callerPrivBytes > 0 ? "(bvsub s0_rsp " + bv64Int(callerPrivBytes) + ")" : null;
   const retSlotLo = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : null;
+  const calleePrivBytes = summary.stackBytes ?? 0;
+  const calleeRsp = isCall ? (retSlotLo as string) : curRsp;
+  const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
+  const hasCalleePtrParam =
+    summary.implicitParams !== undefined && summary.implicitParams.some((ip) => ip.kind === "ptr");
   if (!isCall) {
     preGoals.push("(= " + curRsp + " s0_rsp)");
     if (st.mem !== "s0_mem") {
@@ -2028,9 +2035,15 @@ function applyCalleeSummary(
         preGoals.push("(= (select " + st.mem + " " + ra + ") (select s0_mem " + ra + "))");
       }
     }
-  } else if (preCallSink !== null) {
+  } else {
+    preGoals.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + (retSlotLo as string) + " " + callerPrivLo + ") (bvule " + curRsp + " s0_rsp))"
+        : "false",
+    );
     st.memAccesses.push({
-      addr: "(bvsub " + curRsp + " " + bv64Int(8) + ")",
+      addr: retSlotLo as string,
       width: 8,
       requiredAlign: 1,
       write: true,
@@ -2039,7 +2052,35 @@ function applyCalleeSummary(
       pathSnapshot: st.path.slice(),
     });
   }
-  const calleePrivBytes = summary.stackBytes ?? 0;
+  if (calleePrivBytes > 0 || hasCalleePtrParam) {
+    preGoals.push("(bvuge " + calleeRsp + " " + bv64Int(calleePrivBytes + 16) + ")");
+    preGoals.push("(bvule " + calleeRsp + " #xffffffffffff0000)");
+  }
+  if (calleePrivLo !== null) {
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + calleePrivLo + " " + callerPrivLo + ") (bvule " + calleeRsp + " s0_rsp))"
+        : "false",
+    );
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: false,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: true,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+  }
   if (summary.implicitParams !== undefined) {
     const readImplicitSpan64 = (
       spanReg: string | null,
@@ -2063,12 +2104,8 @@ function applyCalleeSummary(
       if (fixedSpan !== null) return bv64Int(fixedSpan);
       return null;
     };
-    const calleeRsp = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : curRsp;
-    const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
-    if (calleePrivBytes > 0) {
-      if (isCall) preGoals.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
-      preGoals.push("(bvuge " + calleeRsp + " " + bv64Int(calleePrivBytes + 16) + ")");
-    }
+    const calleeStackLo = calleePrivLo ?? calleeRsp;
+    const calleeRetHi = isCall ? curRsp : "(bvadd " + curRsp + " " + bv64Int(8) + ")";
     for (let i = 0; i < summary.implicitParams.length; i++) {
       const ip = summary.implicitParams[i] as NonNullable<CalleeSummaryHint["implicitParams"]>[number];
       const rawArgTerm = readReg(st, ip.reg);
@@ -2098,12 +2135,12 @@ function applyCalleeSummary(
         if (!ip.nullable) preGoals.push("(not (= " + argTerm + " " + bv64Int(0) + "))");
         const endExpr = "(bvadd " + argTerm + " " + spanTerm + ")";
         preGoals.push("(bvuge " + endExpr + " " + argTerm + ")");
-        if (calleePrivLo !== null) {
-          preGoals.push("(or (bvule " + endExpr + " " + calleePrivLo + ") (bvuge " + argTerm + " " + calleeRsp + ") (= " + spanTerm + " " + bv64Int(0) + "))");
-        }
-        if (retSlotLo !== null && (ip.access === "write" || ip.access === "readwrite")) {
-          preGoals.push("(or (bvule " + endExpr + " " + retSlotLo + ") (bvuge " + argTerm + " " + curRsp + ") (= " + spanTerm + " " + bv64Int(0) + "))");
-        }
+        // Match the isolated callee proof's `[privLo, s0_rsp + 8)` separation for every pointer
+        // parameter (read, write, and readwrite), covering both the callee's private stack and
+        // its 8-byte return-address slot.
+        preGoals.push(
+          "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+        );
         if (ip.access === "read" || ip.access === "readwrite") {
           st.memAccesses.push({
             addr: argTerm,
@@ -2130,10 +2167,6 @@ function applyCalleeSummary(
         }
       }
     }
-  } else if (calleePrivBytes > 0) {
-    const calleeRsp = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : curRsp;
-    if (isCall) preGoals.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
-    preGoals.push("(bvuge " + calleeRsp + " " + bv64Int(calleePrivBytes + 16) + ")");
   }
   if (preCallSink !== null) {
     if (preGoals.length > 0) {
@@ -2227,7 +2260,6 @@ function applyCalleeSummary(
     if (ens === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.ensures" };
     st.path.push(ens.term);
   }
-  const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
   const minCallBytes = (isCall ? 8 : 0) + Math.max(calleePrivBytes, 128);
   const preCallMem = st.mem;
   const nextMem = "um_" + String(st.nextSym.n);
