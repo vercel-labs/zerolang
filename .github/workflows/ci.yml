@@ -53,12 +53,17 @@ jobs:
         run: pnpm run build
 
       - name: Test under Node
+        # The tests and parity checks start the CLI in fresh Node processes.
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/zero-node-cache
         run: pnpm run test:node
 
       - name: Test the scriptc --strict binary
         run: pnpm run test:strict:run
 
       - name: Node vs scriptc --strict parity
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/zero-node-cache
         run: pnpm run test:parity
 
   crosscheck:
