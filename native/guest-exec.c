@@ -2677,8 +2677,8 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
   if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
   if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
-#if !defined(__x86_64__)
-  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is currently supported on linux-x86_64 only");
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");
 #endif
   if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
   if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;

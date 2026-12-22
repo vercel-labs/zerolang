@@ -4,7 +4,7 @@
  * ingestion from `native/guest-exec.c`.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -78,6 +78,10 @@ test("isNativeGuestCoverageBackend accepts matching Linux x86_64 and aarch64 hos
   assert.equal(isNativeGuestCoverageBackend("linux-aarch64", "darwin", "arm64", true), false);
   assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "win32", "x64", true), false);
   assert.equal(isNativeGuestCoverageBackend("wasm32-core", "linux", "arm64", true), false);
+
+  // Confirm native/guest-exec.c enables --coverage on both __x86_64__ and __aarch64__ builds.
+  const guestSrc = readFileSync("native/guest-exec.c", "utf8");
+  assert.ok(guestSrc.includes("#if !defined(__x86_64__) && !defined(__aarch64__)"));
 });
 
 test("AArch64 native guest-exec (from, to) ingestion matches built-in arm64-emu counters bit-for-bit across single, multi-case, and loop-at-zero leaves", () => {
