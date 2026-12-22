@@ -6,7 +6,7 @@
  * Also probes and records real hardware CPUID leaves + XCR0 via `cpuid` / `xgetbv`,
  * and enforces fail-closed CPU feature checks (missing CPU features fail instead of skipping).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,11 +14,28 @@ import { join } from "node:path";
 import type { U64Word } from "../src/verify/ir-x64.ts";
 import { u64FromLoHi } from "../src/verify/ir-x64.ts";
 import type { X64Flags } from "../src/verify/eval-x64-ir.ts";
-import { CODE_VA, DATA_VA, elfImage } from "./elf-fixture.ts";
+import { CODE_OFFSET, CODE_VA, DATA_VA, elfImage, elfMultiPageImage } from "./elf-fixture.ts";
 
-export const CPU_SCRATCH_BASE_LO = DATA_VA + 0x200; // 0x402200
-export const CPU_SCRATCH_SIZE = 64;
-const RECORD_BYTES = 208; // 16*8 regs + 8 rflags + 64 mem + 8 meta
+/** Disjoint multi-page layout (Section 7.1):
+ *   0x401000 (RX):        code (prologue, IUT, epilogue)
+ *   0x402000 (RW):        input record (800 B: 128B regs + 8B rflags + 128B mem + 24B meta + 512B ymm @ +0x120)
+ *   0x403000 (PROT_NONE): guard page
+ *   0x404000 (RW):        output record (800 B) + metadata (out_meta @ +0x400, host_rsp @ +0x408)
+ *   0x405000 (PROT_NONE): guard page
+ *   0x406000 (RW):        4 KiB guest scratch page (default base 0x406000; guard-boundary base 0x406f80)
+ *   0x407000 (PROT_NONE): guard page
+ */
+export const IN_PAGE_VA = DATA_VA; // 0x402000
+export const GUARD1_VA = 0x403000;
+export const OUT_PAGE_VA = 0x404000;
+export const GUARD2_VA = 0x405000;
+export const SCRATCH_PAGE_VA = 0x406000;
+export const GUARD3_VA = 0x407000;
+
+export const CPU_SCRATCH_BASE_LO = SCRATCH_PAGE_VA; // 0x406000
+export const CPU_SCRATCH_GUARD_BASE_LO = GUARD3_VA - 128; // 0x406f80 (right-aligned against 0x407000 PROT_NONE!)
+export const CPU_SCRATCH_SIZE = 128;
+const RECORD_BYTES = 0x320; // 800 bytes: 128B regs + 8B rflags + 128B mem + 24B pad/meta + 512B ymm (32B-aligned @ +0x120)
 
 export type CpuFeatureName =
   | "lm"
@@ -81,13 +98,17 @@ export type CpuHarnessMode = "linear" | "branch" | "call" | "indirect" | "ret";
 export type CpuInputCase = {
   /** 16 GPRs in canonical `gprIndex` order: rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8..r15. */
   regs: U64Word[];
+  /** Optional 16 × 256-bit vector registers (`128` u32 LE words); defaults to all zeros. */
+  ymm?: Uint32Array;
   flags: X64Flags;
-  /** Initial 64 bytes of guest scratch memory mapped at `0x402200..0x40223f`. */
+  /** Initial up to 128 bytes of guest scratch memory mapped at `scratchBase`. */
   mem: Uint8Array;
 };
 
 export type CpuOutputCase = {
   regs: U64Word[];
+  /** Post-instruction 16 × 256-bit vector registers (`128` u32 LE words; upper 128 valid when host supports AVX). */
+  ymm: Uint32Array;
   flags: X64Flags;
   rawRflags: number;
   mem: Uint8Array;
@@ -256,145 +277,273 @@ export function checkCpuFeatures(
   return missing.length === 0 ? { ok: true } : { ok: false, missing };
 }
 
-/**
- * Hand-written fixed-address x86-64 batched harness prologue (runs at `0x401000`).
- *
- * Exact byte length:
- *   read loop + copy in_mem -> 0x402200 + save host rsp + load RFLAGS + load all 16 GPRs
- *   (loads `rsp` LAST via `mov reg, [abs32]`, touching zero flags and zero other regs).
- */
-const HARNESS_PROLOGUE_HEX = [
-  // 0x00: read_start: r12 = 0x402000, r13 = 0
-  "49 c7 c4 00 20 40 00", // 7:  mov r12, 0x402000
-  "45 31 ed", // 3:  xor r13d, r13d
-  // 0x0a: read_loop: sys_read(0, r12+r13, 208-r13)
-  "31 c0", // 2:  xor eax, eax (sys_read = 0)
-  "31 ff", // 2:  xor edi, edi (fd = 0)
-  "4b 8d 34 2c", // 4:  lea rsi, [r12 + r13]
-  "ba d0 00 00 00", // 5:  mov edx, 208
-  "4c 29 ea", // 3:  sub rdx, r13
-  "0f 05", // 2:  syscall
-  "48 85 c0", // 3:  test rax, rax
-  "7f 10", // 2:  jg +16 (to read_more at 0x31)
-  // 0x21: EOF or error: if r13 == 0 exit(0) else exit(1)
-  "45 85 ed", // 3:  test r13d, r13d
-  "0f 95 c0", // 3:  setne al
-  "0f b6 f8", // 3:  movzx edi, al
-  "b8 e7 00 00 00", // 5:  mov eax, 231 (sys_exit_group)
-  "0f 05", // 2:  syscall
-  // Wait: 3+3+3+5+2 = 16 bytes -> jg target should be +16 = 0x10! Fixed below.
-  // 0x31: read_more:
-  "49 01 c5", // 3:  add r13, rax
-  "49 81 fd d0 00 00 00", // 7:  cmp r13, 208
-  "72 cd", // 2:  jb -51 (0x3d - 0x33 = 0x0a! Checked below!)
-  // Clear out_meta at 0x4021c8
-  "48 c7 04 25 c8 21 40 00 00 00 00 00", // 12: mov qword [0x4021c8], 0
-  // Copy 64 bytes in_mem (0x402088) -> guest scratch (0x402200)
-  "fc", // 1:  cld
-  "bf 00 22 40 00", // 5:  mov edi, 0x402200
-  "be 88 20 40 00", // 5:  mov esi, 0x402088
-  "b9 08 00 00 00", // 5:  mov ecx, 8
-  "f3 48 a5", // 3:  rep movsq
-  // Save host rsp -> [0x4021f0]
-  "48 89 24 25 f0 21 40 00", // 8:  mov [0x4021f0], rsp
-  // Load guest RFLAGS from [0x402080]
-  "ff 34 25 80 20 40 00", // 7:  push qword [0x402080]
-  "9d", // 1:  popfq
-  // Load all 16 GPRs (rax, rcx, rdx, rbx, rbp, rsi, rdi, r8..r15, rsp LAST) without touching flags:
-  "48 8b 04 25 00 20 40 00", // mov rax, [0x402000]
-  "48 8b 0c 25 08 20 40 00", // mov rcx, [0x402008]
-  "48 8b 14 25 10 20 40 00", // mov rdx, [0x402010]
-  "48 8b 1c 25 18 20 40 00", // mov rbx, [0x402018]
-  "48 8b 2c 25 28 20 40 00", // mov rbp, [0x402028]
-  "48 8b 34 25 30 20 40 00", // mov rsi, [0x402030]
-  "48 8b 3c 25 38 20 40 00", // mov rdi, [0x402038]
-  "4c 8b 04 25 40 20 40 00", // mov r8,  [0x402040]
-  "4c 8b 0c 25 48 20 40 00", // mov r9,  [0x402048]
-  "4c 8b 14 25 50 20 40 00", // mov r10, [0x402050]
-  "4c 8b 1c 25 58 20 40 00", // mov r11, [0x402058]
-  "4c 8b 24 25 60 20 40 00", // mov r12, [0x402060]
-  "4c 8b 2c 25 68 20 40 00", // mov r13, [0x402068]
-  "4c 8b 34 25 70 20 40 00", // mov r14, [0x402070]
-  "4c 8b 3c 25 78 20 40 00", // mov r15, [0x402078]
-  "48 8b 24 25 20 20 40 00", // mov rsp, [0x402020]
-]
-  .join(" ")
-  .replace("7f 11", "7f 10");
+const VEC_LOAD_AVX_HEX = [
+  "c4 c1 7d 6f 84 24 20 01 00 00", // vmovdqa ymm0,  [r12 + 0x120]
+  "c4 c1 7d 6f 8c 24 40 01 00 00", // vmovdqa ymm1,  [r12 + 0x140]
+  "c4 c1 7d 6f 94 24 60 01 00 00", // vmovdqa ymm2,  [r12 + 0x160]
+  "c4 c1 7d 6f 9c 24 80 01 00 00", // vmovdqa ymm3,  [r12 + 0x180]
+  "c4 c1 7d 6f a4 24 a0 01 00 00", // vmovdqa ymm4,  [r12 + 0x1a0]
+  "c4 c1 7d 6f ac 24 c0 01 00 00", // vmovdqa ymm5,  [r12 + 0x1c0]
+  "c4 c1 7d 6f b4 24 e0 01 00 00", // vmovdqa ymm6,  [r12 + 0x1e0]
+  "c4 c1 7d 6f bc 24 00 02 00 00", // vmovdqa ymm7,  [r12 + 0x200]
+  "c4 41 7d 6f 84 24 20 02 00 00", // vmovdqa ymm8,  [r12 + 0x220]
+  "c4 41 7d 6f 8c 24 40 02 00 00", // vmovdqa ymm9,  [r12 + 0x240]
+  "c4 41 7d 6f 94 24 60 02 00 00", // vmovdqa ymm10, [r12 + 0x260]
+  "c4 41 7d 6f 9c 24 80 02 00 00", // vmovdqa ymm11, [r12 + 0x280]
+  "c4 41 7d 6f a4 24 a0 02 00 00", // vmovdqa ymm12, [r12 + 0x2a0]
+  "c4 41 7d 6f ac 24 c0 02 00 00", // vmovdqa ymm13, [r12 + 0x2c0]
+  "c4 41 7d 6f b4 24 e0 02 00 00", // vmovdqa ymm14, [r12 + 0x2e0]
+  "c4 41 7d 6f bc 24 00 03 00 00", // vmovdqa ymm15, [r12 + 0x300]
+].join(" ");
 
-/**
- * Hand-written fixed-address x86-64 batched harness epilogue.
- * Captures all 16 GPRs, restores host rsp, captures exact RFLAGS, clears DF,
- * copies 64 bytes of guest scratch memory, writes the 208-byte output record to stdout,
- * and jumps back to `0x401000`.
- */
-const HARNESS_EPILOGUE_PREFIX_HEX = [
-  // Store all 16 GPRs -> 0x402100..0x40217f without touching ANY flag:
-  "48 89 04 25 00 21 40 00", // mov [0x402100], rax
-  "48 89 0c 25 08 21 40 00", // mov [0x402108], rcx
-  "48 89 14 25 10 21 40 00", // mov [0x402110], rdx
-  "48 89 1c 25 18 21 40 00", // mov [0x402118], rbx
-  "48 89 24 25 20 21 40 00", // mov [0x402120], rsp
-  "48 89 2c 25 28 21 40 00", // mov [0x402128], rbp
-  "48 89 34 25 30 21 40 00", // mov [0x402130], rsi
-  "48 89 3c 25 38 21 40 00", // mov [0x402138], rdi
-  "4c 89 04 25 40 21 40 00", // mov [0x402140], r8
-  "4c 89 0c 25 48 21 40 00", // mov [0x402148], r9
-  "4c 89 14 25 50 21 40 00", // mov [0x402150], r10
-  "4c 89 1c 25 58 21 40 00", // mov [0x402158], r11
-  "4c 89 24 25 60 21 40 00", // mov [0x402160], r12
-  "4c 89 2c 25 68 21 40 00", // mov [0x402168], r13
-  "4c 89 34 25 70 21 40 00", // mov [0x402170], r14
-  "4c 89 3c 25 78 21 40 00", // mov [0x402178], r15
-  // Restore host rsp (touches zero flags)
-  "48 8b 24 25 f0 21 40 00", // mov rsp, [0x4021f0]
-  // Capture exact post-IUT RFLAGS into [0x402180], then clear DF for host string copy
-  "9c", // pushfq
-  "8f 04 25 80 21 40 00", // pop qword [0x402180]
-  "fc", // cld
-  // Copy 64 bytes guest scratch (0x402200) -> out_mem (0x402188)
-  "bf 88 21 40 00", // mov edi, 0x402188
-  "be 00 22 40 00", // mov esi, 0x402200
-  "b9 08 00 00 00", // mov ecx, 8
-  "f3 48 a5", // rep movsq
-  // Write 208 bytes from 0x402100 to fd 1 (looping on short writes)
-  "49 c7 c4 00 21 40 00", // mov r12, 0x402100
-  "45 31 ed", // xor r13d, r13d
-  // write_loop:
-  "b8 01 00 00 00", // mov eax, 1 (sys_write)
-  "bf 01 00 00 00", // mov edi, 1 (fd = 1)
-  "4b 8d 34 2c", // lea rsi, [r12 + r13]
-  "ba d0 00 00 00", // mov edx, 208
-  "4c 29 ea", // sub rdx, r13
-  "0f 05", // syscall
-  "48 85 c0", // test rax, rax
-  "7f 0c", // jg +12
-  "b8 e7 00 00 00 bf 02 00 00 00 0f 05", // exit_group(2) (12 bytes)
-  "49 01 c5", // add r13, rax
-  "49 81 fd d0 00 00 00", // cmp r13, 208
-  "72 cd", // jb -51 (back to write_loop: 5+5+4+5+3+2+3+2+12+3+7+2 = 53 -> -53 = 0xcb! Fixed below.)
-]
-  .join(" ")
-  .replace("72 cd", "72 cb");
+const VEC_STORE_AVX_HEX = [
+  "c4 c1 7d 7f 84 24 20 01 00 00", // vmovdqa [r12 + 0x120], ymm0
+  "c4 c1 7d 7f 8c 24 40 01 00 00", // vmovdqa [r12 + 0x140], ymm1
+  "c4 c1 7d 7f 94 24 60 01 00 00", // vmovdqa [r12 + 0x160], ymm2
+  "c4 c1 7d 7f 9c 24 80 01 00 00", // vmovdqa [r12 + 0x180], ymm3
+  "c4 c1 7d 7f a4 24 a0 01 00 00", // vmovdqa [r12 + 0x1a0], ymm4
+  "c4 c1 7d 7f ac 24 c0 01 00 00", // vmovdqa [r12 + 0x1c0], ymm5
+  "c4 c1 7d 7f b4 24 e0 01 00 00", // vmovdqa [r12 + 0x1e0], ymm6
+  "c4 c1 7d 7f bc 24 00 02 00 00", // vmovdqa [r12 + 0x200], ymm7
+  "c4 41 7d 7f 84 24 20 02 00 00", // vmovdqa [r12 + 0x220], ymm8
+  "c4 41 7d 7f 8c 24 40 02 00 00", // vmovdqa [r12 + 0x240], ymm9
+  "c4 41 7d 7f 94 24 60 02 00 00", // vmovdqa [r12 + 0x260], ymm10
+  "c4 41 7d 7f 9c 24 80 02 00 00", // vmovdqa [r12 + 0x280], ymm11
+  "c4 41 7d 7f a4 24 a0 02 00 00", // vmovdqa [r12 + 0x2a0], ymm12
+  "c4 41 7d 7f ac 24 c0 02 00 00", // vmovdqa [r12 + 0x2c0], ymm13
+  "c4 41 7d 7f b4 24 e0 02 00 00", // vmovdqa [r12 + 0x2e0], ymm14
+  "c4 41 7d 7f bc 24 00 03 00 00", // vmovdqa [r12 + 0x300], ymm15
+].join(" ");
+
+const VEC_LOAD_SSE_HEX = [
+  "66 41 0f 6f 84 24 20 01 00 00", // movdqa xmm0,  [r12 + 0x120]
+  "66 41 0f 6f 8c 24 40 01 00 00", // movdqa xmm1,  [r12 + 0x140]
+  "66 41 0f 6f 94 24 60 01 00 00", // movdqa xmm2,  [r12 + 0x160]
+  "66 41 0f 6f 9c 24 80 01 00 00", // movdqa xmm3,  [r12 + 0x180]
+  "66 41 0f 6f a4 24 a0 01 00 00", // movdqa xmm4,  [r12 + 0x1a0]
+  "66 41 0f 6f ac 24 c0 01 00 00", // movdqa xmm5,  [r12 + 0x1c0]
+  "66 41 0f 6f b4 24 e0 01 00 00", // movdqa xmm6,  [r12 + 0x1e0]
+  "66 41 0f 6f bc 24 00 02 00 00", // movdqa xmm7,  [r12 + 0x200]
+  "66 45 0f 6f 84 24 20 02 00 00", // movdqa xmm8,  [r12 + 0x220]
+  "66 45 0f 6f 8c 24 40 02 00 00", // movdqa xmm9,  [r12 + 0x240]
+  "66 45 0f 6f 94 24 60 02 00 00", // movdqa xmm10, [r12 + 0x260]
+  "66 45 0f 6f 9c 24 80 02 00 00", // movdqa xmm11, [r12 + 0x280]
+  "66 45 0f 6f a4 24 a0 02 00 00", // movdqa xmm12, [r12 + 0x2a0]
+  "66 45 0f 6f ac 24 c0 02 00 00", // movdqa xmm13, [r12 + 0x2c0]
+  "66 45 0f 6f b4 24 e0 02 00 00", // movdqa xmm14, [r12 + 0x2e0]
+  "66 45 0f 6f bc 24 00 03 00 00", // movdqa xmm15, [r12 + 0x300]
+].join(" ");
+
+const VEC_STORE_SSE_HEX = [
+  "66 41 0f 7f 84 24 20 01 00 00", // movdqa [r12 + 0x120], xmm0
+  "66 41 0f 7f 8c 24 40 01 00 00", // movdqa [r12 + 0x140], xmm1
+  "66 41 0f 7f 94 24 60 01 00 00", // movdqa [r12 + 0x160], xmm2
+  "66 41 0f 7f 9c 24 80 01 00 00", // movdqa [r12 + 0x180], xmm3
+  "66 41 0f 7f a4 24 a0 01 00 00", // movdqa [r12 + 0x1a0], xmm4
+  "66 41 0f 7f ac 24 c0 01 00 00", // movdqa [r12 + 0x1c0], xmm5
+  "66 41 0f 7f b4 24 e0 01 00 00", // movdqa [r12 + 0x1e0], xmm6
+  "66 41 0f 7f bc 24 00 02 00 00", // movdqa [r12 + 0x200], xmm7
+  "66 45 0f 7f 84 24 20 02 00 00", // movdqa [r12 + 0x220], xmm8
+  "66 45 0f 7f 8c 24 40 02 00 00", // movdqa [r12 + 0x240], xmm9
+  "66 45 0f 7f 94 24 60 02 00 00", // movdqa [r12 + 0x260], xmm10
+  "66 45 0f 7f 9c 24 80 02 00 00", // movdqa [r12 + 0x280], xmm11
+  "66 45 0f 7f a4 24 a0 02 00 00", // movdqa [r12 + 0x2a0], xmm12
+  "66 45 0f 7f ac 24 c0 02 00 00", // movdqa [r12 + 0x2c0], xmm13
+  "66 45 0f 7f b4 24 e0 02 00 00", // movdqa [r12 + 0x2e0], xmm14
+  "66 45 0f 7f bc 24 00 03 00 00", // movdqa [r12 + 0x300], xmm15
+].join(" ");
+
+function buildPrologueHex(useAvx: boolean, guardAlignedScratch: boolean): string {
+  const scratchMovEdi = guardAlignedScratch ? "bf 80 6f 40 00" : "bf 00 60 40 00";
+  return [
+    // 0x00: read_start: r12 = 0x402000 (IN_PAGE_VA), r13 = 0
+    "49 c7 c4 00 20 40 00", // 7:  mov r12, 0x402000
+    "45 31 ed", // 3:  xor r13d, r13d
+    // 0x0a: read_loop: sys_read(0, r12+r13, 800-r13)
+    "31 c0", // 2:  xor eax, eax (sys_read = 0)
+    "31 ff", // 2:  xor edi, edi (fd = 0)
+    "4b 8d 34 2c", // 4:  lea rsi, [r12 + r13]
+    "ba 20 03 00 00", // 5:  mov edx, 0x320 (800)
+    "4c 29 ea", // 3:  sub rdx, r13
+    "0f 05", // 2:  syscall
+    "48 85 c0", // 3:  test rax, rax
+    "7f 10", // 2:  jg +16 (to read_more at 0x31)
+    // 0x21: EOF or error: if r13 == 0 exit(0) else exit(1)
+    "45 85 ed", // 3:  test r13d, r13d
+    "0f 95 c0", // 3:  setne al
+    "0f b6 f8", // 3:  movzx edi, al
+    "b8 e7 00 00 00", // 5:  mov eax, 231 (sys_exit_group)
+    "0f 05", // 2:  syscall
+    // 0x31: read_more:
+    "49 01 c5", // 3:  add r13, rax
+    "49 81 fd 20 03 00 00", // 7:  cmp r13, 0x320 (800)
+    "72 cd", // 2:  jb -51 (back to 0x0a)
+    // Clear out_meta at 0x404108
+    "48 c7 04 25 08 41 40 00 00 00 00 00", // 12: mov qword [0x404108], 0
+    // Copy 128 bytes in_mem (0x402088) -> guest scratch (0x406000 or 0x406f80)
+    "fc", // 1:  cld
+    scratchMovEdi, // 5:  mov edi, scratchBase
+    "be 88 20 40 00", // 5:  mov esi, 0x402088
+    "b9 10 00 00 00", // 5:  mov ecx, 16 (16 * 8 = 128 bytes)
+    "f3 48 a5", // 3:  rep movsq
+    // Save host rsp -> [0x404408]
+    "48 89 24 25 08 44 40 00", // 8:  mov [0x404408], rsp
+    // Load all 16 vector registers from [r12 + 0x120..0x31f] (r12 is still 0x402000!)
+    useAvx ? VEC_LOAD_AVX_HEX : VEC_LOAD_SSE_HEX,
+    // Load guest RFLAGS from [0x402080]
+    "ff 34 25 80 20 40 00", // 7:  push qword [0x402080]
+    "9d", // 1:  popfq
+    // Load all 16 GPRs (rsp LAST) without touching flags:
+    "48 8b 04 25 00 20 40 00", // mov rax, [0x402000]
+    "48 8b 0c 25 08 20 40 00", // mov rcx, [0x402008]
+    "48 8b 14 25 10 20 40 00", // mov rdx, [0x402010]
+    "48 8b 1c 25 18 20 40 00", // mov rbx, [0x402018]
+    "48 8b 2c 25 28 20 40 00", // mov rbp, [0x402028]
+    "48 8b 34 25 30 20 40 00", // mov rsi, [0x402030]
+    "48 8b 3c 25 38 20 40 00", // mov rdi, [0x402038]
+    "4c 8b 04 25 40 20 40 00", // mov r8,  [0x402040]
+    "4c 8b 0c 25 48 20 40 00", // mov r9,  [0x402048]
+    "4c 8b 14 25 50 20 40 00", // mov r10, [0x402050]
+    "4c 8b 1c 25 58 20 40 00", // mov r11, [0x402058]
+    "4c 8b 24 25 60 20 40 00", // mov r12, [0x402060]
+    "4c 8b 2c 25 68 20 40 00", // mov r13, [0x402068]
+    "4c 8b 34 25 70 20 40 00", // mov r14, [0x402070]
+    "4c 8b 3c 25 78 20 40 00", // mov r15, [0x402078]
+    "48 8b 24 25 20 20 40 00", // mov rsp, [0x402020]
+  ].join(" ");
+}
+
+function buildEpilogueHex(useAvx: boolean, guardAlignedScratch: boolean): string {
+  const scratchMovEsi = guardAlignedScratch ? "be 80 6f 40 00" : "be 00 60 40 00";
+  return [
+    // Store all 16 GPRs -> 0x404000..0x40407f without touching ANY flag:
+    "48 89 04 25 00 40 40 00", // mov [0x404000], rax
+    "48 89 0c 25 08 40 40 00", // mov [0x404008], rcx
+    "48 89 14 25 10 40 40 00", // mov [0x404010], rdx
+    "48 89 1c 25 18 40 40 00", // mov [0x404018], rbx
+    "48 89 24 25 20 40 40 00", // mov [0x404020], rsp
+    "48 89 2c 25 28 40 40 00", // mov [0x404028], rbp
+    "48 89 34 25 30 40 40 00", // mov [0x404030], rsi
+    "48 89 3c 25 38 40 40 00", // mov [0x404038], rdi
+    "4c 89 04 25 40 40 40 00", // mov [0x404040], r8
+    "4c 89 0c 25 48 40 40 00", // mov [0x404048], r9
+    "4c 89 14 25 50 40 40 00", // mov [0x404050], r10
+    "4c 89 1c 25 58 40 40 00", // mov [0x404058], r11
+    "4c 89 24 25 60 40 40 00", // mov [0x404060], r12
+    "4c 89 2c 25 68 40 40 00", // mov [0x404068], r13
+    "4c 89 34 25 70 40 40 00", // mov [0x404070], r14
+    "4c 89 3c 25 78 40 40 00", // mov [0x404078], r15
+    // Restore host rsp (touches zero flags)
+    "48 8b 24 25 08 44 40 00", // mov rsp, [0x404408]
+    // Capture exact post-IUT RFLAGS into [0x404080], then clear DF
+    "9c", // pushfq
+    "8f 04 25 80 40 40 00", // pop qword [0x404080]
+    "fc", // cld
+    // Store all 16 vector registers -> [r12 + 0x120..0x31f] where r12 = 0x404000
+    "49 c7 c4 00 40 40 00", // mov r12, 0x404000
+    useAvx ? VEC_STORE_AVX_HEX : VEC_STORE_SSE_HEX,
+    // Copy 128 bytes guest scratch -> out_mem (0x404088)
+    "bf 88 40 40 00", // mov edi, 0x404088
+    scratchMovEsi, // mov esi, scratchBase
+    "b9 10 00 00 00", // mov ecx, 16
+    "f3 48 a5", // rep movsq
+    // Write 800 bytes from 0x404000 to fd 1 (r12 is already 0x404000)
+    "45 31 ed", // xor r13d, r13d
+    // write_loop:
+    "b8 01 00 00 00", // mov eax, 1 (sys_write)
+    "bf 01 00 00 00", // mov edi, 1 (fd = 1)
+    "4b 8d 34 2c", // lea rsi, [r12 + r13]
+    "ba 20 03 00 00", // mov edx, 0x320 (800)
+    "4c 29 ea", // sub rdx, r13
+    "0f 05", // syscall
+    "48 85 c0", // test rax, rax
+    "7f 0c", // jg +12
+    "b8 e7 00 00 00 bf 02 00 00 00 0f 05", // exit_group(2) (12 bytes)
+    "49 01 c5", // add r13, rax
+    "49 81 fd 20 03 00 00", // cmp r13, 0x320 (800)
+    "72 cb", // jb -53
+  ].join(" ");
+}
 
 /** Absolute indirect jump back to loop start `0x401000` (position-independent of IUT length!). */
 const HARNESS_LOOP_BACK_HEX = "b8 00 10 40 00 ff e0"; // mov eax, 0x401000; jmp rax
 
-/** 10-byte not-taken stub (`mov byte [0x4021c8], 0; jmp +8`) + 8-byte taken stub (`mov byte [0x4021c8], 1`). */
-const BRANCH_STUBS_HEX = "c6 04 25 c8 21 40 00 00 eb 08 c6 04 25 c8 21 40 00 01";
+/** 10-byte not-taken stub (`mov byte [0x404108], 0; jmp +8`) + 8-byte taken stub (`mov byte [0x404108], 1`). */
+const BRANCH_STUBS_HEX = "c6 04 25 08 41 40 00 00 eb 08 c6 04 25 08 41 40 00 01";
 /** 8-byte taken stub for `call rel32` (`call +0` lands directly on this stub). */
-const CALL_STUB_HEX = "c6 04 25 c8 21 40 00 01";
+const CALL_STUB_HEX = "c6 04 25 08 41 40 00 01";
 
 function hexByteLength(hex: string): number {
   const clean = hex.replace(/\s+/g, "");
   return clean.length / 2;
 }
 
+function parseHexBytes(hex: string): number[] {
+  const clean = hex.replace(/\s+/g, "");
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 2) out.push(parseInt(clean.slice(i, i + 2), 16));
+  return out;
+}
+
+let cachedHostAvx: boolean | null = null;
+export function hostSupportsAvx(): boolean {
+  if (cachedHostAvx === null) {
+    cachedHostAvx = probeHostCpuid().features.avx;
+  }
+  return cachedHostAvx;
+}
+
 /** Exact virtual address where the IUT begins in the harness (`0x401000 + prologue length`). */
-export const HARNESS_IUT_VA = CODE_VA + hexByteLength(HARNESS_PROLOGUE_HEX);
+export const HARNESS_IUT_VA = CODE_VA + hexByteLength(buildPrologueHex(true, false));
 
 /** Computes the exact virtual address of the taken stub for `indirect` / `ret` modes. */
 export function harnessTakenTargetVa(iutHex: string): number {
   return HARNESS_IUT_VA + hexByteLength(iutHex) + 10;
+}
+
+function buildDisjointHarnessElf(iutHex: string, mode: CpuHarnessMode, guardAlignedScratch: boolean): Uint8Array {
+  const useAvx = hostSupportsAvx();
+  const middleHex =
+    mode === "linear"
+      ? iutHex
+      : mode === "call"
+        ? `${iutHex} ${CALL_STUB_HEX}`
+        : `${iutHex} ${BRANCH_STUBS_HEX}`;
+  const codeBytes = parseHexBytes(
+    `${buildPrologueHex(useAvx, guardAlignedScratch)} ${middleHex} ${buildEpilogueHex(useAvx, guardAlignedScratch)} ${HARNESS_LOOP_BACK_HEX}`,
+  );
+  return elfMultiPageImage(CODE_VA, [
+    { flags: 5, vaddr: CODE_VA, fileOffset: CODE_OFFSET, bytes: codeBytes, memorySize: 0x1000 },
+    { flags: 6, vaddr: IN_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+    // 0x403000 left unmapped (4 KiB guard gap)
+    { flags: 6, vaddr: OUT_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+    // 0x405000 left unmapped (4 KiB guard gap)
+    { flags: 6, vaddr: SCRATCH_PAGE_VA, fileOffset: 0, memorySize: 0x1000 },
+    // 0x407000 left unmapped (4 KiB guard gap directly after scratch page)
+  ]);
+}
+
+function encodeInputRecords(cases: readonly CpuInputCase[]): Buffer {
+  const inputBuf = Buffer.alloc(cases.length * RECORD_BYTES);
+  const inDv = new DataView(inputBuf.buffer, inputBuf.byteOffset, inputBuf.byteLength);
+  for (let c = 0; c < cases.length; c++) {
+    const tc = cases[c] as CpuInputCase;
+    const base = c * RECORD_BYTES;
+    for (let r = 0; r < 16; r++) {
+      const w = tc.regs[r] as U64Word;
+      inDv.setUint32(base + r * 8, w.lo >>> 0, true);
+      inDv.setUint32(base + r * 8 + 4, w.hi >>> 0, true);
+    }
+    inDv.setUint32(base + 0x80, packFlagsToRflags(tc.flags), true);
+    inDv.setUint32(base + 0x84, 0, true);
+    inputBuf.set(tc.mem.subarray(0, Math.min(tc.mem.length, CPU_SCRATCH_SIZE)), base + 0x88);
+    if (tc.ymm !== undefined) {
+      for (let w = 0; w < 128; w++) {
+        inDv.setUint32(base + 0x120 + w * 4, tc.ymm[w]! >>> 0, true);
+      }
+    }
+  }
+  return inputBuf;
 }
 
 function packFlagsToRflags(f: X64Flags): number {
@@ -421,39 +570,17 @@ function unpackRflagsToFlags(r: number): X64Flags {
 
 /**
  * Executes a batch of concrete input states through a single hand-authored x86-64 instruction
- * directly on the host Linux x86-64 CPU and returns every post-instruction state.
+ * directly on the host Linux x86-64 CPU in the disjoint multi-page guard-page harness.
  */
 export function runBatchOnRealCpu(
   iutHex: string,
   mode: CpuHarnessMode,
   cases: readonly CpuInputCase[],
+  opts: { guardAlignedScratch?: boolean } = {},
 ): CpuOutputCase[] {
   if (cases.length === 0) return [];
-  const middleHex =
-    mode === "linear"
-      ? iutHex
-      : mode === "call"
-        ? `${iutHex} ${CALL_STUB_HEX}`
-        : `${iutHex} ${BRANCH_STUBS_HEX}`;
-
-  const codeHex = `${HARNESS_PROLOGUE_HEX} ${middleHex} ${HARNESS_EPILOGUE_PREFIX_HEX} ${HARNESS_LOOP_BACK_HEX}`;
-  // Data page needs 0x240 bytes (576 bytes, covering 0x402000..0x40223f).
-  const elf = elfImage({ codeHex, dataHex: "00".repeat(0x240), dataWrite: true });
-
-  const inputBuf = Buffer.alloc(cases.length * RECORD_BYTES);
-  const inDv = new DataView(inputBuf.buffer, inputBuf.byteOffset, inputBuf.byteLength);
-  for (let c = 0; c < cases.length; c++) {
-    const tc = cases[c] as CpuInputCase;
-    const base = c * RECORD_BYTES;
-    for (let r = 0; r < 16; r++) {
-      const w = tc.regs[r] as U64Word;
-      inDv.setUint32(base + r * 8, w.lo >>> 0, true);
-      inDv.setUint32(base + r * 8 + 4, w.hi >>> 0, true);
-    }
-    inDv.setUint32(base + 0x80, packFlagsToRflags(tc.flags), true);
-    inDv.setUint32(base + 0x84, 0, true);
-    inputBuf.set(tc.mem.subarray(0, CPU_SCRATCH_SIZE), base + 0x88);
-  }
+  const elf = buildDisjointHarnessElf(iutHex, mode, opts.guardAlignedScratch === true);
+  const inputBuf = encodeInputRecords(cases);
 
   const dir = mkdtempSync(join(tmpdir(), "zl-cpu-"));
   try {
@@ -482,9 +609,14 @@ export function runBatchOnRealCpu(
       const rawRflags = outDv.getUint32(base + 0x80, true);
       const mem = new Uint8Array(CPU_SCRATCH_SIZE);
       mem.set(out.subarray(base + 0x88, base + 0x88 + CPU_SCRATCH_SIZE));
-      const branchTaken = out[base + 0xc8] !== 0;
+      const branchTaken = out[base + 0x108] !== 0;
+      const ymm = new Uint32Array(128);
+      for (let w = 0; w < 128; w++) {
+        ymm[w] = outDv.getUint32(base + 0x120 + w * 4, true);
+      }
       results.push({
         regs,
+        ymm,
         flags: unpackRflagsToFlags(rawRflags),
         rawRflags,
         mem,
@@ -492,6 +624,29 @@ export function runBatchOnRealCpu(
       });
     }
     return results;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs a single concrete input case on the real CPU and returns its exit status / terminating
+ * signal (e.g. `SIGSEGV` for `#GP` unaligned `movdqa` or `PROT_NONE` guard-page overrun).
+ */
+export function runFaultCheckOnRealCpu(
+  iutHex: string,
+  tc: CpuInputCase,
+  opts: { guardAlignedScratch?: boolean } = {},
+): { status: number | null; signal: NodeJS.Signals | null } {
+  const elf = buildDisjointHarnessElf(iutHex, "linear", opts.guardAlignedScratch === true);
+  const inputBuf = encodeInputRecords([tc]);
+  const dir = mkdtempSync(join(tmpdir(), "zl-cpu-fault-"));
+  try {
+    const bin = join(dir, "runner");
+    writeFileSync(bin, elf);
+    chmodSync(bin, 0o755);
+    const res = spawnSync(bin, { input: inputBuf });
+    return { status: res.status, signal: res.signal };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

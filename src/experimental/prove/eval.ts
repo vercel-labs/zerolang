@@ -608,7 +608,11 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
     }
     case "reg":
     case "flag":
-      return err("eval-invalid", "machine register/flag ops are only valid in per-arch proof hints");
+    case "vec_broadcast_eq":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return err("eval-invalid", "machine register/flag/vector ops are only valid in per-arch proof hints");
   }
 }
 

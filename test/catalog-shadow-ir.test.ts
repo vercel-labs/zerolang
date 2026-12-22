@@ -103,20 +103,30 @@ test("step7 catalog shadow mode: 84/94 bundles match (80 accepted + 4 refused), 
 });
 
 test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via IR with 0 shadow diffs", () => {
-  const newlyProved = [
+  const exactSse2 = [
     "catalog/core/memchr_sse2@0.0.0",
     "catalog/core/memcmp_sse2@0.0.0",
     "catalog/core/strnlen_sse2@0.0.0",
-    "catalog/rast/zbuf_clear@0.0.0",
-    "catalog/img/linear_to_srgb@0.0.0",
   ];
-  for (const rel of newlyProved) {
+  for (const rel of exactSse2) {
     const res = verifyCatalogBundleShadow(join(ROOT, rel));
     assert.equal(res.diff, null, `${rel} had shadow diff`);
     assert.equal(res.oldResult.ok, true);
     assert.equal(res.irResult.ok, true);
     assert.equal(res.irResult.code, "verified");
-    assert.ok(res.irResult.havocCount > 0, `${rel} should exercise havoc-tier SSE/SIMD ops`);
+    assert.equal(res.irResult.havocCount, 0, `${rel} should now lift completely to exact-tier SSE2 IR`);
+  }
+  const havocFpSimd = [
+    "catalog/rast/zbuf_clear@0.0.0",
+    "catalog/img/linear_to_srgb@0.0.0",
+  ];
+  for (const rel of havocFpSimd) {
+    const res = verifyCatalogBundleShadow(join(ROOT, rel));
+    assert.equal(res.diff, null, `${rel} had shadow diff`);
+    assert.equal(res.oldResult.ok, true);
+    assert.equal(res.irResult.ok, true);
+    assert.equal(res.irResult.code, "verified");
+    assert.ok(res.irResult.havocCount > 0, `${rel} should exercise havoc-tier FP SIMD ops`);
   }
 });
 

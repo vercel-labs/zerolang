@@ -32,11 +32,14 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   checkCpuFeatures,
   CPU_SCRATCH_BASE_LO,
+  CPU_SCRATCH_GUARD_BASE_LO,
   CPU_SCRATCH_SIZE,
   HARNESS_IUT_VA,
   harnessTakenTargetVa,
+  hostSupportsAvx,
   probeHostCpuid,
   runBatchOnRealCpu,
+  runFaultCheckOnRealCpu,
   type CpuFeatureName,
   type CpuHarnessMode,
   type CpuInputCase,
@@ -49,6 +52,7 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
+  | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
   | "shift" // count==0: all preserved; count==1: all defined; count>1 && count<width: CF,PF,ZF,SF,DF (OF undef); count>=width: PF,ZF,SF,DF (CF,OF undef)
   | "rotate"; // count&mask==0: all preserved; count&mask==1: CF,OF,PF,ZF,SF,DF; else: CF,PF,ZF,SF,DF (OF undef)
 
@@ -638,6 +642,175 @@ function buildFormCatalog(): FormSpec[] {
     },
   ];
 
+  // Populate non-zero sentinel upper 128 bits across all 16 YMM registers so legacy SSE2 ops
+  // are proved on real hardware to preserve ymmN[255:128]!
+  function baseYmm(): Uint32Array {
+    const y = new Uint32Array(128);
+    for (let r = 0; r < 16; r++) {
+      y[r * 8 + 4] = (0xdead0000 | r) >>> 0;
+      y[r * 8 + 5] = (0xbeef1000 | (r << 4)) >>> 0;
+      y[r * 8 + 6] = (0xcafe2000 | (r << 8)) >>> 0;
+      y[r * 8 + 7] = (0xfeed3000 | (r << 12)) >>> 0;
+    }
+    return y;
+  }
+
+  function sseCases(extra?: (y: Uint32Array, mem: Uint8Array, regs: U64Word[]) => void): CpuInputCase[] {
+    const out: CpuInputCase[] = [];
+    const patterns: [number, number, number, number, number, number, number, number][] = [
+      [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000],
+      [0xffffffff, 0x80008000, 0x7fff7fff, 0x00ff0080, 0x00010001, 0x00010000, 0x80007fff, 0x01020304],
+      [0x12345678, 0x9abcdef0, 0xfedcba98, 0x76543210, 0x807f01ff, 0x0000ffff, 0xffff8000, 0x00000000],
+      [0x80000000, 0x7fffffff, 0x00000001, 0xfffffffe, 0x00000002, 0x00000000, 0x00000001, 0x00000000],
+      // Negative 16-bit values for packuswb/packsswb/pminsw/pmaxsw + odd lanes for pmuludq + full 64-bit shift count 65536
+      [0xff808000, 0x0100007f, 0x00ff7fff, 0xffff0000, 0x00010000, 0x00000000, 0x00000000, 0x00000001],
+      [0xdeadbeef, 0xcafebabe, 0x01234567, 0x89abcdef, 0x00000003, 0x00000001, 0xffffffff, 0x80000000],
+    ];
+    for (const p of patterns) {
+      const regs = baseRegs();
+      const ymm = baseYmm();
+      ymm[0] = p[0] >>> 0; ymm[1] = p[1] >>> 0; ymm[2] = p[2] >>> 0; ymm[3] = p[3] >>> 0;
+      ymm[8] = p[4] >>> 0; ymm[9] = p[5] >>> 0; ymm[10] = p[6] >>> 0; ymm[11] = p[7] >>> 0;
+      const mem = emptyMem();
+      const dv = new DataView(mem.buffer, mem.byteOffset, mem.byteLength);
+      dv.setUint32(0, p[4] >>> 0, true);
+      dv.setUint32(4, p[5] >>> 0, true);
+      dv.setUint32(8, p[6] >>> 0, true);
+      dv.setUint32(12, p[7] >>> 0, true);
+      if (extra) extra(ymm, mem, regs);
+      out.push({ regs, ymm, flags: ZERO_FLAGS, mem });
+    }
+    return out;
+  }
+
+  function bitscanCases(width: 16 | 32 | 64, memForm: boolean): CpuInputCase[] {
+    const vals: U64Word[] = [
+      u64FromLoHi(0x00000000, 0x00000000),
+      // Zero low-16 slice with non-zero bit 16 (tests strict 16-bit slice zero check!)
+      u64FromLoHi(0x00010000, 0x00000000),
+      u64FromLoHi(0x00000000, 0x00000001),
+      u64FromLoHi(0x00000001, 0x00000000),
+      u64FromLoHi(0x00008000, 0x00000000),
+      u64FromLoHi(0x80000000, 0x00000000),
+      u64FromLoHi(0x00000000, 0x80000000),
+      u64FromLoHi(0x00100020, 0x00400080),
+      u64FromLoHi(0xffffffff, 0xffffffff),
+    ];
+    return vals.map((v) => {
+      const regs = baseRegs();
+      // Pre-fill rax with non-zero upper 48 bits to test 16-bit merge and 32-bit zero-extension!
+      regs[gprIndex("rax")] = u64FromLoHi(0x12345678, 0xdeadbeef);
+      regs[gprIndex("rbx")] = v;
+      const mem = emptyMem();
+      if (memForm) writeMemU64(mem, 0, v);
+      return { regs, ymm: baseYmm(), flags: { cf: true, pf: true, zf: width === 16, sf: true, df: false, of: true }, mem };
+    });
+  }
+
+  const SSE2: readonly CpuFeatureName[] = ["lm", "sse", "sse2"];
+
+  forms.push(
+    // Scalar bitscans (16/32/64-bit bsf/bsr)
+    { formId: "bitscan/bsf_r16_r16", hex: "66 0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/bsf_r32_r32", hex: "0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/bsf_r64_r64", hex: "48 0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/bsf_r64_m64", hex: "48 0f bc 07", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, true) },
+    { formId: "bitscan/bsr_r16_r16", hex: "66 0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/bsr_r32_r32", hex: "0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/bsr_r64_r64", hex: "48 0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/bsr_r64_m64", hex: "48 0f bd 07", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, true) },
+    // SSE2 moves and bridges
+    { formId: "sse2/movdqa_xmm_xmm", hex: "66 0f 6f c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqa_xmm_m128", hex: "66 0f 6f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqa_m128_xmm", hex: "66 0f 7f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_xmm_xmm", hex: "f3 0f 6f c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_xmm_m128", hex: "f3 0f 6f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_m128_xmm", hex: "f3 0f 7f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movd_xmm_r32", hex: "66 0f 6e c3", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rbx")] = u64FromLoHi(0x89abcdef, 0x11223344); }) },
+    { formId: "sse2/movd_xmm_m32", hex: "66 0f 6e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movd_r32_xmm", hex: "66 0f 7e c0", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rax")] = u64FromLoHi(0x11111111, 0xdeadbeef); }) },
+    { formId: "sse2/movd_m32_xmm", hex: "66 0f 7e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_r64", hex: "66 48 0f 6e c3", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rbx")] = u64FromLoHi(0x89abcdef, 0x01234567); }) },
+    { formId: "sse2/movq_r64_xmm", hex: "66 48 0f 7e c0", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_xmm", hex: "f3 0f 7e c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_m64", hex: "f3 0f 7e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_m64_xmm", hex: "66 0f d6 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmovmskb_r32_xmm", hex: "66 0f d7 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rax")] = u64FromLoHi(0xdeadbeef, 0xfeedface); }) },
+    // SSE2 bitwise
+    { formId: "sse2/pand_xmm_xmm", hex: "66 0f db c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pand_xmm_m128", hex: "66 0f db 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pandn_xmm_xmm", hex: "66 0f df c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/por_xmm_xmm", hex: "66 0f eb c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pxor_xmm_xmm", hex: "66 0f ef c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 arithmetic
+    { formId: "sse2/paddb_xmm_xmm", hex: "66 0f fc c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddw_xmm_xmm", hex: "66 0f fd c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddd_xmm_xmm", hex: "66 0f fe c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddd_xmm_m128", hex: "66 0f fe 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddq_xmm_xmm", hex: "66 0f d4 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubb_xmm_xmm", hex: "66 0f f8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubw_xmm_xmm", hex: "66 0f f9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubd_xmm_xmm", hex: "66 0f fa c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubq_xmm_xmm", hex: "66 0f fb c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddusb_xmm_xmm", hex: "66 0f dc c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddusw_xmm_xmm", hex: "66 0f dd c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubusb_xmm_xmm", hex: "66 0f d8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubusw_xmm_xmm", hex: "66 0f d9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddsb_xmm_xmm", hex: "66 0f ec c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddsw_xmm_xmm", hex: "66 0f ed c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubsb_xmm_xmm", hex: "66 0f e8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubsw_xmm_xmm", hex: "66 0f e9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pminub_xmm_xmm", hex: "66 0f da c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmaxub_xmm_xmm", hex: "66 0f de c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pminsw_xmm_xmm", hex: "66 0f ea c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmaxsw_xmm_xmm", hex: "66 0f ee c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmullw_xmm_xmm", hex: "66 0f d5 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmuludq_xmm_xmm", hex: "66 0f f4 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psadbw_xmm_xmm", hex: "66 0f f6 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 compares
+    { formId: "sse2/pcmpeqb_xmm_xmm", hex: "66 0f 74 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqb_xmm_m128", hex: "66 0f 74 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqw_xmm_xmm", hex: "66 0f 75 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqd_xmm_xmm", hex: "66 0f 76 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtb_xmm_xmm", hex: "66 0f 64 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtw_xmm_xmm", hex: "66 0f 65 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtd_xmm_xmm", hex: "66 0f 66 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 shifts (immediate + full 64-bit register count including 65536 and 1<<32)
+    { formId: "sse2/psllw_xmm_imm", hex: "66 0f 71 f0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslld_xmm_imm", hex: "66 0f 72 f0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllq_xmm_imm", hex: "66 0f 73 f0 25", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlw_xmm_imm", hex: "66 0f 71 d0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrld_xmm_imm", hex: "66 0f 72 d0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlq_xmm_imm", hex: "66 0f 73 d0 25", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psraw_xmm_imm", hex: "66 0f 71 e0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrad_xmm_imm", hex: "66 0f 72 e0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslldq_xmm_imm", hex: "66 0f 73 f8 03", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrldq_xmm_imm", hex: "66 0f 73 d8 03", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllw_xmm_xmm", hex: "66 0f f1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslld_xmm_xmm", hex: "66 0f f2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllq_xmm_xmm", hex: "66 0f f3 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlw_xmm_xmm", hex: "66 0f d1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrld_xmm_xmm", hex: "66 0f d2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlq_xmm_xmm", hex: "66 0f d3 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psraw_xmm_xmm", hex: "66 0f e1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrad_xmm_xmm", hex: "66 0f e2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 shuffles, unpacks, packs
+    { formId: "sse2/pshufd_xmm_xmm_imm", hex: "66 0f 70 c1 93", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pshuflw_xmm_xmm_imm", hex: "f2 0f 70 c1 b1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pshufhw_xmm_xmm_imm", hex: "f3 0f 70 c1 4e", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklbw_xmm_xmm", hex: "66 0f 60 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhbw_xmm_xmm", hex: "66 0f 68 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklwd_xmm_xmm", hex: "66 0f 61 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhwd_xmm_xmm", hex: "66 0f 69 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckldq_xmm_xmm", hex: "66 0f 62 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhdq_xmm_xmm", hex: "66 0f 6a c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklqdq_xmm_xmm", hex: "66 0f 6c c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhqdq_xmm_xmm", hex: "66 0f 6d c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packsswb_xmm_xmm", hex: "66 0f 63 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packuswb_xmm_xmm", hex: "66 0f 67 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packssdw_xmm_xmm", hex: "66 0f 6b c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+  );
+
   return forms;
 }
 
@@ -655,6 +828,12 @@ function compareFlags(
     if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
     if (modelFlags.sf !== cpuFlags.sf) return `SF model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
     if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "bitscan") {
+    // Per Intel SDM Vol. 2A `BSF`/`BSR`: ZF is defined (`src_slice == 0`); CF/OF/SF/PF/AF are undefined.
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
     return null;
   }
 
@@ -751,8 +930,11 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
   for (let i = 0; i < cases.length; i++) {
     const tc = cases[i] as CpuInputCase;
     const cpu = cpuOuts[i] as (typeof cpuOuts)[number];
+    const ymmIn = new Uint32Array(128);
+    if (tc.ymm !== undefined) ymmIn.set(tc.ymm);
     const modelIn: X64ConcreteState = {
       regs: tc.regs.map((w) => ({ lo: w.lo >>> 0, hi: w.hi >>> 0 })),
+      ymm: ymmIn,
       flags: { ...tc.flags },
       mem: new Uint8Array(tc.mem),
       memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
@@ -768,11 +950,11 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
     );
     const model = modelRes.state;
 
-    // 1. Compare all 16 GPRs bit-for-bit.
+    // 1. Compare all 16 GPRs bit-for-bit (masking undefined dst on zero-source bsf/bsr).
+    const bsfZeroDst = spec.flagPolicy === "bitscan" && model.flags.zf ? gprIndex("rax") : -1;
     for (let r = 0; r < 16; r++) {
-      // Note: `ret` in `evalX64Ir` sets `halted = true` without popping guest `rsp` (leaf contract),
-      // while the real CPU `ret` pops the return address (`rsp += 8`). Check `ret` explicitly below.
       if (spec.mode === "ret" && r === gprIndex("rsp")) continue;
+      if (r === bsfZeroDst) continue;
       const m = model.regs[r] as U64Word;
       const c = cpu.regs[r] as U64Word;
       if (m.lo !== c.lo || m.hi !== c.hi) {
@@ -781,6 +963,21 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
             `model=${m.hi.toString(16).padStart(8, "0")}_${m.lo.toString(16).padStart(8, "0")} ` +
             `cpu=${c.hi.toString(16).padStart(8, "0")}_${c.lo.toString(16).padStart(8, "0")}`,
         );
+      }
+    }
+
+    // 1b. Compare all 16 vector registers bit-for-bit (256-bit ymm when host has AVX, 128-bit xmm otherwise).
+    const wordsPerReg = hostSupportsAvx() ? 8 : 4;
+    for (let vr = 0; vr < 16; vr++) {
+      for (let wi = 0; wi < wordsPerReg; wi++) {
+        const mw = model.ymm[vr * 8 + wi]!;
+        const cw = cpu.ymm[vr * 8 + wi]!;
+        if (mw !== cw) {
+          assert.fail(
+            `${spec.formId} (${spec.hex}) case ${String(i)} YMM${String(vr)}[word ${String(wi)}] mismatch: ` +
+              `model=0x${mw.toString(16).padStart(8, "0")} cpu=0x${cw.toString(16).padStart(8, "0")}`,
+          );
+        }
       }
     }
 
@@ -970,6 +1167,7 @@ test("step3 model vs real x86-64 CPU: all 16 condition codes (jcc, setcc, cmovcc
     const cpu = runBatchOnRealCpu(hex, "linear", [tc])[0]!;
     const modelRes = evalX64Ir(lifted, {
       regs: tc.regs.map((w) => ({ lo: w.lo, hi: w.hi })),
+      ymm: new Uint32Array(128),
       flags: { ...tc.flags },
       mem: new Uint8Array(tc.mem),
       memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
@@ -980,6 +1178,43 @@ test("step3 model vs real x86-64 CPU: all 16 condition codes (jcc, setcc, cmovcc
     assert.equal(modelRes.ok, true);
     assert.deepEqual(modelRes.state.regs[gprIndex("rax")], cpu.regs[gprIndex("rax")]);
     assert.equal(cpu.regs[gprIndex("rax")]!.lo, HARNESS_IUT_VA + 7 + 0x10);
+  }
+});
+
+test("step3 guard-page boundary and #GP alignment faults on real x86-64 CPU", () => {
+  // 1. Right-aligned 16-byte load at 0x407000 - 16 against PROT_NONE guard page 0x407000 succeeds.
+  {
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_GUARD_BASE_LO + 112, 0); // 0x406ff0 = 0x407000 - 16
+    const mem = emptyMem();
+    for (let i = 0; i < 16; i++) mem[112 + i] = (0xa0 + i) & 0xff;
+    const out = runBatchOnRealCpu("f3 0f 6f 07", "linear", [{ regs, flags: ZERO_FLAGS, mem }], {
+      guardAlignedScratch: true,
+    })[0]!;
+    assert.equal(out.ymm[0], 0xa3a2a1a0);
+    assert.equal(out.ymm[3], 0xafaeada0 + 0x0c);
+  }
+  // 2. 1-byte overrun at 0x407000 - 15 into PROT_NONE guard page 0x407000 traps with SIGSEGV.
+  {
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_GUARD_BASE_LO + 113, 0); // 0x406ff1 -> spills 1 byte into 0x407000
+    const fault = runFaultCheckOnRealCpu("f3 0f 6f 07", { regs, flags: ZERO_FLAGS, mem: emptyMem() }, {
+      guardAlignedScratch: true,
+    });
+    assert.equal(fault.signal, "SIGSEGV", `expected SIGSEGV on guard-page overrun, got status=${String(fault.status)} signal=${String(fault.signal)}`);
+  }
+  // 3. Misaligned movdqa xmm0, [rdi] at 0x406004 traps with SIGSEGV (#GP), while aligned 0x406000 succeeds.
+  {
+    const regsOk = baseRegs();
+    regsOk[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO, 0);
+    const okRes = runFaultCheckOnRealCpu("66 0f 6f 07", { regs: regsOk, flags: ZERO_FLAGS, mem: emptyMem() });
+    assert.equal(okRes.status, 0);
+    assert.equal(okRes.signal, null);
+
+    const regsBad = baseRegs();
+    regsBad[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO + 4, 0);
+    const badRes = runFaultCheckOnRealCpu("66 0f 6f 07", { regs: regsBad, flags: ZERO_FLAGS, mem: emptyMem() });
+    assert.equal(badRes.signal, "SIGSEGV", `expected SIGSEGV (#GP) on misaligned movdqa, got status=${String(badRes.status)} signal=${String(badRes.signal)}`);
   }
 });
 
@@ -1028,5 +1263,5 @@ test("step3 catalog completeness: every exact-tier instruction across all 83 cat
       assert.ok(id !== null && known.has(id), `${f} @${String(insn.offset)} (${insn.opClass}/${insn.opName}): unclassified form ${String(id)}`);
     }
   }
-  assert.equal(exactCount, 2039);
+  assert.equal(exactCount, 2150);
 });

@@ -193,13 +193,20 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "movmskps", "movdqa", "movdqu", "movd", "movq",
   "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
   "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-  "minps", "minss", "maxps", "maxss", "paddd", "psubd", "paddq", "psadbw",
-  "andps", "andnps", "orps", "xorps", "pand", "por", "pxor",
-  "comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpgtb",
-  "shufps", "unpcklps", "unpckhps", "punpcklqdq", "pshufd", "pshufb",
-  "psrlw", "psrldq", "pmovmskb",
+  "minps", "minss", "maxps", "maxss",
+  "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+  "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
+  "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+  "andps", "andnps", "orps", "xorps", "pand", "pandn", "por", "pxor",
+  "comiss", "ucomiss", "cmpps", "cmpss",
+  "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+  "shufps", "unpcklps", "unpckhps",
+  "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+  "pshufd", "pshuflw", "pshufhw", "pshufb",
+  "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
+  "pmovmskb",
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
-  "packssdw", "packuswb",
+  "packsswb", "packssdw", "packuswb",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -438,11 +445,11 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
   addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
 
-  // SSE / SSE2 forms admitted under zerolang-simd-v1 (havoc tier today; FP stays havoc)
-  const simdIntHavoc: FormPolicyEntry = {
+  // SSE2 integer forms promoted to exact tier under zerolang-simd-v1 (x86-64-v1); FP stays havoc.
+  const simdIntExact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-simd-v1",
     requiredCpuLevel: "x86-64-v1",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   };
   const simdFpHavoc: FormPolicyEntry = {
@@ -453,13 +460,17 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "sse", [
     "movdqa", "movdqu", "movd", "movq",
-    "pand", "por", "pxor",
-    "paddd", "psubd", "paddq", "psadbw",
-    "pcmpeqb", "pcmpgtb",
-    "punpcklqdq", "pshufd",
-    "psrlw", "psrldq", "pmovmskb",
-    "packssdw", "packuswb",
-  ], ["reg", "mem"], simdIntHavoc);
+    "pand", "pandn", "por", "pxor",
+    "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+    "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
+    "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+    "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+    "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+    "pshufd", "pshuflw", "pshufhw",
+    "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
+    "pmovmskb",
+    "packsswb", "packssdw", "packuswb",
+  ], ["reg", "mem"], simdIntExact);
   addForms(m, "sse", [
     "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps", "movmskps",
     "andps", "andnps", "orps", "xorps",
@@ -480,11 +491,11 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     ctEligible: true,
   });
 
-  // Scalar bitscan / popcnt currently admitted under zerolang-avx2-v1
+  // Scalar bitscan bsf/bsr promoted to exact tier under zerolang-simd-v1 (baseline x86-64-v1)
   addForms(m, "base", ["bsf", "bsr"], ["reg", "mem"], {
-    verifyProfileMin: "zerolang-avx2-v1",
+    verifyProfileMin: "zerolang-simd-v1",
     requiredCpuLevel: "x86-64-v1",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
   addForms(m, "base", ["popcnt"], ["reg", "mem"], {

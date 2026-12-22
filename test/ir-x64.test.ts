@@ -110,10 +110,10 @@ test("step2 catalog corpus: all 83 x86-64 catalog bundles lift and match decodeL
   }
 
   assert.equal(totalInsns, 4393);
-  assert.equal(exactInsns, 2039);
-  assert.equal(havocInsns, 2354);
-  assert.equal(havocBundles.size, 59);
-  assert.equal(havocOps.size, 43);
+  assert.equal(exactInsns, 2150);
+  assert.equal(havocInsns, 2243);
+  assert.equal(havocBundles.size, 56);
+  assert.equal(havocOps.size, 35);
 });
 
 test("step2 examples corpus: x86-64 caller example lifts and matches decodeLeaf semantic fields", () => {
@@ -136,6 +136,7 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "nop", hex: "90" },
     { name: "pause", hex: "f3 90" },
     { name: "endbr64", hex: "f3 0f 1e fa" },
+    { name: "bsf rax, rcx", hex: "48 0f bc c1" },
     { name: "clc", hex: "f8" },
     { name: "stc", hex: "f9" },
     { name: "cld", hex: "fc" },
@@ -194,7 +195,7 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "mul rcx", hex: "48 f7 e1" },
     { name: "div rcx", hex: "48 f7 f1" },
     { name: "idiv ecx", hex: "f7 f9" },
-    { name: "bsf rax, rcx", hex: "48 0f bc c1" },
+    { name: "tzcnt rax, rcx", hex: "f3 48 0f bc c1" },
     { name: "popcnt rax, rcx", hex: "f3 48 0f b8 c1" },
     { name: "bt rax, 3", hex: "48 0f ba e0 03" },
     { name: "lock add [rdi], eax", hex: "f0 01 07" },

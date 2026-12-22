@@ -39,6 +39,8 @@ export type ProofHints = {
   regBindings: RegBinding[];
   retBindings: RetBinding[];
   invariants: HintInvariant[];
+  /** Opt-in sound fixed-point loop auto-framing (default false). */
+  autoFrame?: boolean;
 };
 
 export type HintsParseResult =
@@ -46,7 +48,7 @@ export type HintsParseResult =
   | { ok: false; code: string; message: string };
 
 const ALLOWED_ROOT_KEYS: readonly string[] = [
-  "schema", "target", "reg_bindings", "ret_bindings", "invariants",
+  "schema", "target", "reg_bindings", "ret_bindings", "invariants", "auto_frame",
 ];
 
 const ALLOWED_INV_KEYS: readonly string[] = [
@@ -269,6 +271,35 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
     }
     if (target === "wasm32") {
       return `flag '${expr.name}' is not valid for target wasm32`;
+    }
+    return null;
+  }
+  if (expr.op === "vec_broadcast_eq" || expr.op === "vec_eq" || expr.op === "vec_lane" || expr.op === "vec_lane_sum") {
+    if (target === "linux-x86_64") {
+      const m = /^(xmm|ymm)(\d+)$/.exec(expr.reg);
+      const n = m !== null ? Number.parseInt(m[2] as string, 10) : -1;
+      if (m === null || n < 0 || n > 15) {
+        return `vector register '${expr.reg}' is not a valid x86-64 xmm0..xmm15 or ymm0..ymm15 register`;
+      }
+      if (expr.op === "vec_eq") {
+        if (expr.reg.startsWith("xmm") && expr.hex.length !== 32) {
+          return `vec_eq on '${expr.reg}' requires 32 hex chars (128 bits)`;
+        }
+        if (expr.reg.startsWith("ymm") && expr.hex.length !== 64) {
+          return `vec_eq on '${expr.reg}' requires 64 hex chars (256 bits)`;
+        }
+      }
+    } else if (target === "linux-aarch64") {
+      const m = /^v(\d+)$/.exec(expr.reg);
+      const n = m !== null ? Number.parseInt(m[1] as string, 10) : -1;
+      if (m === null || n < 0 || n > 31) {
+        return `vector register '${expr.reg}' is not a valid aarch64 v0..v31 register`;
+      }
+    } else {
+      return `vector hint op '${expr.op}' is not valid for target wasm32`;
+    }
+    if (expr.op === "vec_broadcast_eq") {
+      return validateHintExprMachineRefs(expr.value, target);
     }
     return null;
   }
@@ -697,6 +728,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     }
   }
 
+  let autoFrame = false;
+  const rawAutoFrame = objGet(root, "auto_frame");
+  if (rawAutoFrame !== null) {
+    if (rawAutoFrame.kind !== "bool") {
+      return { ok: false, code: "hints-invalid", message: "auto_frame must be a boolean" };
+    }
+    autoFrame = rawAutoFrame.value;
+  }
+
   return {
     ok: true,
     hints: {
@@ -705,6 +745,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       regBindings,
       retBindings,
       invariants,
+      autoFrame,
     },
   };
 }

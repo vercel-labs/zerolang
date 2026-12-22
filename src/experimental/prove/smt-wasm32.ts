@@ -1245,6 +1245,13 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
     case "frame_outside":
     case "flag":
       return "bool";
+    case "vec_broadcast_eq":
+    case "vec_eq":
+      return "bool";
+    case "vec_lane":
+      return expr.sort;
+    case "vec_lane_sum":
+      return "u64";
     case "ite": return exprSort(expr.thenExpr, spec);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -1595,6 +1602,10 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "reg":
       return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
     case "flag":
+    case "vec_broadcast_eq":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
       return null;
   }
 }

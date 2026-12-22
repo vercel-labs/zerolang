@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "exists_u64",
+        "var": "j",
+        "lo": { "op": "lit", "sort": "u64", "v": 0 },
+        "hi": { "op": "param", "name": "len" },
+        "body": {
+          "op": "eq",
+          "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "var", "name": "j" } },
+          "b": { "op": "param", "name": "needle" }
+        }
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          { "op": "ult", "a": { "op": "result", "name": "index" }, "b": { "op": "param", "name": "len" } },
+          {
+            "op": "eq",
+            "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "result", "name": "index" } },
+            "b": { "op": "param", "name": "needle" }
+          },
+          {
+            "op": "forall_u64",
+            "var": "k",
+            "lo": { "op": "lit", "sort": "u64", "v": 0 },
+            "hi": { "op": "result", "name": "index" },
+            "body": {
+              "op": "ne",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "var", "name": "k" } },
+              "b": { "op": "param", "name": "needle" }
+            }
+          }
+        ]
+      },
+      "else": {
+        "op": "eq",
+        "a": { "op": "result", "name": "index" },
+        "b": { "op": "param", "name": "len" }
+      }
+    }
+  ]
+}
