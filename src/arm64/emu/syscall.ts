@@ -39,6 +39,7 @@ const AT_FDCWD_32: number = -100;
 const EPERM: number = 1;
 const ENOENT: number = 2;
 const EBADF: number = 9;
+const EAGAIN: number = 11;
 const ENOMEM: number = 12;
 const EACCES: number = 13;
 const EFAULT: number = 14;
@@ -49,6 +50,7 @@ const EFBIG: number = 27;
 const ENOSPC: number = 28;
 const EROFS: number = 30;
 const ENOSYS: number = 38;
+const ETIMEDOUT: number = 110;
 
 const O_ACCMODE: number = 3;
 const O_WRONLY: number = 1;
@@ -113,6 +115,7 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "rt_sigprocmask", nr: 135 },
   { name: "rt_sigreturn", nr: 139 },
   { name: "uname", nr: 160 },
+  { name: "prctl", nr: 167 },
   { name: "getpid", nr: 172 },
   { name: "getuid", nr: 174 },
   { name: "geteuid", nr: 175 },
@@ -123,11 +126,13 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "brk", nr: 214 },
   { name: "munmap", nr: 215 },
   { name: "mremap", nr: 216 },
+  { name: "clone", nr: 220 },
   { name: "mmap", nr: 222 },
   { name: "fadvise64", nr: 223 },
   { name: "mprotect", nr: 226 },
   { name: "madvise", nr: 233 },
   { name: "prlimit64", nr: 261 },
+  { name: "seccomp", nr: 277 },
   { name: "getrandom", nr: 278 },
   { name: "statx", nr: 291 },
   { name: "rseq", nr: 293 },
@@ -1015,6 +1020,54 @@ export class Arm64SyscallEnv {
         if (!mem.writeGuestBytes(a3, buf, 16)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       }
       this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // futex (98): single-threaded FUTEX_WAIT / FUTEX_WAKE semantics
+    if (nr === 98) {
+      const cmd: number = (a1 & 0x7f) >>> 0;
+      if ((a0 & 3) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (cmd === 0) {
+        // FUTEX_WAIT: compare 32-bit word at uaddr with expected value (a2)
+        const raw = mem.readGuestBytes(a0, 4, 4);
+        if (raw === null) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+        const cur: number = getU32Le(raw, 0);
+        const expected: number = a2 >>> 0;
+        if (cur !== expected) {
+          this.setRet(cpu, -EAGAIN);
+        } else {
+          this.setRet(cpu, a3 !== 0 ? -ETIMEDOUT : -EAGAIN);
+        }
+        return SYS_RESULT_CONTINUE;
+      }
+      if (cmd === 1) {
+        // FUTEX_WAKE: verify uaddr is readable; 0 other threads waiting
+        const raw = mem.readGuestBytes(a0, 4, 4);
+        if (raw === null) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, -ENOSYS);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // prctl (167): accept PR_SET_NO_NEW_PRIVS(38, 1, 0, 0, 0)
+    if (nr === 167) {
+      const a4: number = u64ToAddr(cpu.getRegLo(4, false), cpu.getRegHi(4, false));
+      if (a0 === 38 && a1 === 1 && a2 === 0 && a3 === 0 && a4 === 0) {
+        this.setRet(cpu, 0);
+      } else {
+        this.setRet(cpu, -EINVAL);
+      }
       return SYS_RESULT_CONTINUE;
     }
 

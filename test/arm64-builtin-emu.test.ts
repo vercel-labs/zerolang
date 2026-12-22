@@ -874,3 +874,125 @@ test("tight mmap and 4 MiB write syscall loops stop near --timeout-ms", () => {
   assert.ok(jWriteLoop.wallUs < 1_000_000, `4 MiB write loop ran ${String(jWriteLoop.wallUs)} us (> 1s for 100ms timeout)`);
   assert.ok(wallWriteMs < 5_000, `4 MiB write loop CLI took ${String(Math.round(wallWriteMs))} ms`);
 });
+
+test("PAC retaa and retab execute in verified leaves and fail closed when unpaired", () => {
+  // Positive 1: `paciasp; mov x0, x1; add x0, x0, #1; retaa`
+  const retaaHex = "3f2303d5 e00301aa 00040091 ff0b5fd6";
+  const rIa = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(retaaHex),
+    "--stdin-hex", "616263",
+    "--json",
+  ]);
+  assert.equal(rIa.status, 0, rIa.stdout + rIa.stderr);
+  const jIa = JSON.parse(rIa.stdout) as { outcome: string; resultDec: string; verified: boolean };
+  assert.equal(jIa.outcome, "returned");
+  assert.equal(jIa.verified, true);
+  assert.equal(jIa.resultDec, "4");
+
+  // Positive 2: `pacibsp; mov x0, x1; retab`
+  const retabHex = "7f2303d5 e00301aa ff0f5fd6";
+  const rIb = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(retabHex),
+    "--stdin-hex", "6162636465",
+    "--json",
+  ]);
+  assert.equal(rIb.status, 0, rIb.stdout + rIb.stderr);
+  const jIb = JSON.parse(rIb.stdout) as { outcome: string; resultDec: string; verified: boolean };
+  assert.equal(jIb.outcome, "returned");
+  assert.equal(jIb.verified, true);
+  assert.equal(jIb.resultDec, "5");
+
+  // Negative: unpaired `retaa` without `paciasp` is refused before execution.
+  const badHex = "e00301aa ff0b5fd6";
+  const rBad = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(badHex),
+    "--stdin-hex", "",
+    "--json",
+  ]);
+  assert.equal(rBad.status, 1);
+  const jBad = JSON.parse(rBad.stdout) as { ok: boolean; error: string; code: string };
+  assert.equal(jBad.ok, false);
+  assert.equal(jBad.error, "unverified");
+  assert.equal(jBad.code, "pac-mismatch");
+});
+
+test("arm64 emulator handles futex wait/wake and prctl PR_SET_NO_NEW_PRIVS", () => {
+  // 1. FUTEX_WAIT value mismatch -> -EAGAIN (-11 => exit 245)
+  const FUTEX_WAIT_MISMATCH =
+    "ff4300d1 e9008052 e90300b9 e0030091 010080d2 220180d2 030080d2 480c80d2 010000d4 c80b80d2 010000d4";
+  const fwPath = join(scratch, "futex-wait-mismatch.elf");
+  writeFileSync(fwPath, arm64Elf({ codeHex: FUTEX_WAIT_MISMATCH }));
+  const rFw = runCli(["run-elf", "--unverified", "--elf", fwPath, "--allow-syscalls", "futex,exit_group", "--json"]);
+  assert.equal(rFw.status, 0, rFw.stdout + rFw.stderr);
+  assert.equal((JSON.parse(rFw.stdout) as { exit: number }).exit, 245);
+
+  // 2. FUTEX_WAKE on valid stack word -> 0
+  const FUTEX_WAKE_OK =
+    "ff4300d1 ff0300b9 e0030091 210080d2 220080d2 480c80d2 010000d4 c80b80d2 010000d4";
+  const fwkPath = join(scratch, "futex-wake-ok.elf");
+  writeFileSync(fwkPath, arm64Elf({ codeHex: FUTEX_WAKE_OK }));
+  const rFwk = runCli(["run-elf", "--unverified", "--elf", fwkPath, "--allow-syscalls", "futex,exit_group", "--json"]);
+  assert.equal(rFwk.status, 0, rFwk.stdout + rFwk.stderr);
+  assert.equal((JSON.parse(rFwk.stdout) as { exit: number }).exit, 0);
+
+  // 3. Negative: FUTEX_WAIT on unaligned address (sp + 1) -> -EINVAL (-22 => exit 234)
+  const FUTEX_UNALIGNED =
+    "ff4300d1 e0070091 010080d2 020080d2 030080d2 480c80d2 010000d4 c80b80d2 010000d4";
+  const fuPath = join(scratch, "futex-unaligned.elf");
+  writeFileSync(fuPath, arm64Elf({ codeHex: FUTEX_UNALIGNED }));
+  const rFu = runCli(["run-elf", "--unverified", "--elf", fuPath, "--allow-syscalls", "futex,exit_group", "--json"]);
+  assert.equal(rFu.status, 0, rFu.stdout + rFu.stderr);
+  assert.equal((JSON.parse(rFu.stdout) as { exit: number }).exit, 234);
+
+  // 4. prctl(PR_SET_NO_NEW_PRIVS=38, 1, 0, 0, 0) -> 0 when allowed, seccomp when undeclared
+  const PRCTL_NNP =
+    "c00480d2 210080d2 020080d2 030080d2 040080d2 e81480d2 010000d4 c80b80d2 010000d4";
+  const prPath = join(scratch, "prctl-nnp.elf");
+  writeFileSync(prPath, arm64Elf({ codeHex: PRCTL_NNP }));
+  const rPrOk = runCli(["run-elf", "--unverified", "--elf", prPath, "--allow-syscalls", "prctl,exit_group", "--json"]);
+  assert.equal(rPrOk.status, 0, rPrOk.stdout + rPrOk.stderr);
+  assert.equal((JSON.parse(rPrOk.stdout) as { exit: number }).exit, 0);
+  const rPrSec = runCli(["run-elf", "--unverified", "--elf", prPath, "--allow-syscalls", "exit_group", "--json"]);
+  assert.equal(rPrSec.status, 1);
+  assert.equal((JSON.parse(rPrSec.stdout) as { outcome: string }).outcome, "seccomp");
+});
+
+test("zero test runs public cases under zerolang-neon-arm64-v1 profile", () => {
+  const projDir = join(scratch, "neon-project-test");
+  const testsPath = join(scratch, "neon-public.json");
+  writeFileSync(
+    testsPath,
+    JSON.stringify({
+      cases: [
+        { name: "empty", stdin_hex: "", stdout: "0\n", exit: 0 },
+        { name: "four-bytes", stdin_hex: "61626364", stdout: "4\n", exit: 0 },
+      ],
+    }),
+  );
+  // NEON leaf: `movi v0.16b, #0; mov x0, x1; ret` (requires zerolang-neon-arm64-v1, rejected by leaf-arm64-v1)
+  const neonLeaf = "00 e4 00 4f e0 03 01 aa c0 03 5f d6";
+  const created = runCli([
+    "create",
+    projDir,
+    "--target", "linux-aarch64",
+    "--template", "elf64-pie-neon-arm64",
+    "--leaf", neonLeaf,
+    "--tests-file", testsPath,
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const tested = runCli(["test", "--project", projDir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  const body = JSON.parse(tested.stdout) as { ok: boolean; executed: boolean; cases: { name: string; ok: boolean }[] };
+  assert.equal(body.ok, true);
+  assert.equal(body.executed, true);
+  assert.equal(body.cases.length, 2);
+  assert.equal(body.cases[0]?.ok, true);
+  assert.equal(body.cases[1]?.ok, true);
+});
