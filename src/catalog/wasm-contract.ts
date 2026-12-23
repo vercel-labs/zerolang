@@ -419,26 +419,47 @@ export function intersectWasmProfileWithContract(
   return { ok: true, profile };
 }
 
-function resolveExportFuncType(mod: WasmDecodedModule, exportName: string): WasmFuncType | null {
+type DefinedExportResolution =
+  | { ok: true; funcIndex: number; localIndex: number; funcType: WasmFuncType }
+  | { ok: false; message: string };
+
+function countImportedFuncs(mod: WasmDecodedModule): number {
+  let count = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") count += 1;
+  }
+  return count;
+}
+
+function resolveDefinedExportFunc(mod: WasmDecodedModule, exportName: string): DefinedExportResolution {
+  const importedFuncs = countImportedFuncs(mod);
   for (let i = 0; i < mod.exports.length; i++) {
     const exp = mod.exports[i]!;
     if (exp.kind !== "func" || exp.name !== exportName) continue;
-    let importedFuncs = 0;
-    for (let j = 0; j < mod.imports.length; j++) {
-      const imp = mod.imports[j]!;
-      if (imp.desc.kind !== "func") continue;
-      if (importedFuncs === exp.index) {
-        return mod.types[imp.desc.typeIndex] ?? null;
-      }
-      importedFuncs += 1;
+    if (exp.index < importedFuncs) {
+      return {
+        ok: false,
+        message: `contract export "${exportName}" resolves to imported function ${String(exp.index)}, but catalog routines must export a locally defined function`,
+      };
     }
     const localIdx = exp.index - importedFuncs;
-    if (localIdx < 0 || localIdx >= mod.functions.length) return null;
+    if (localIdx < 0 || localIdx >= mod.functions.length || localIdx >= mod.codes.length) {
+      return {
+        ok: false,
+        message: `contract export "${exportName}" function index ${String(exp.index)} has no defined body`,
+      };
+    }
     const typeIdx = mod.functions[localIdx];
-    if (typeIdx === undefined) return null;
-    return mod.types[typeIdx] ?? null;
+    const funcType = typeIdx !== undefined ? (mod.types[typeIdx] ?? null) : null;
+    if (funcType === null) {
+      return {
+        ok: false,
+        message: `contract export "${exportName}" has unknown type index ${String(typeIdx ?? -1)}`,
+      };
+    }
+    return { ok: true, funcIndex: exp.index, localIndex: localIdx, funcType };
   }
-  return null;
+  return { ok: false, message: `contract export "${exportName}" is not an exported function in the module` };
 }
 
 function resolveMemory0(mod: WasmDecodedModule): WasmMemoryType | null {
@@ -489,11 +510,12 @@ export function checkWasmModuleMatchesContract(
   contract: WasmRoutineContract,
   facts: WasmLeafFacts | null,
 ): { ok: true } | { ok: false; message: string } {
-  // 1. Exported function existence and exact ABI signature match
-  const funcType = resolveExportFuncType(mod, contract.export);
-  if (funcType === null) {
-    return { ok: false, message: `contract export "${contract.export}" is not an exported function in the module` };
+  // 1. Exported function must be locally defined (never a re-exported import) and match declared ABI
+  const definedExp = resolveDefinedExportFunc(mod, contract.export);
+  if (definedExp.ok === false) {
+    return { ok: false, message: definedExp.message };
   }
+  const funcType = definedExp.funcType;
   if (funcType.params.length !== contract.abi.params.length) {
     return {
       ok: false,
@@ -564,9 +586,16 @@ export function checkWasmModuleMatchesContract(
     }
   }
 
-  // 3. Enforce contract memory.side_effect_class across every instruction and data segment
+  // 3. Enforce contract memory.side_effect_class across every instruction, import, and data segment
   const se = contract.memory.side_effect_class;
+  const importedFuncs = countImportedFuncs(mod);
   if (se === "pure") {
+    if (importedFuncs > 0) {
+      return {
+        ok: false,
+        message: `side_effect_class "pure" forbids imported functions (${String(importedFuncs)} function import(s) found)`,
+      };
+    }
     for (let i = 0; i < mod.data.length; i++) {
       if (mod.data[i]!.mode === "active") {
         return { ok: false, message: `side_effect_class "pure" forbids active data segments` };
@@ -579,6 +608,12 @@ export function checkWasmModuleMatchesContract(
       const insns = mod.codes[c]!.insns;
       for (let i = 0; i < insns.length; i++) {
         const insn = insns[i]!;
+        if (insn.opcode === 0x10 && insn.imm.kind === "u32" && insn.imm.value < importedFuncs) {
+          return {
+            ok: false,
+            message: `side_effect_class "pure" forbids calling imported function ${String(insn.imm.value)}`,
+          };
+        }
         const bad = isPureForbiddenOp(insn.opcode, insn.subOpcode);
         if (bad !== null) {
           return {

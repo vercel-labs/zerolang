@@ -2,7 +2,8 @@
  * Fail-closed parser and executor for `zerolang-wasm-cases-v1` public test suites
  * sealed inside WebAssembly catalog bundles (`tests/public.json`).
  *
- * Uses closed `parseJson` trees and the built-in WebAssembly interpreter so every
+ * Uses closed `parseJson` trees and the built-in WebAssembly interpreter under bounded
+ * case counts, step counts, aggregate fuel, and aggregate wall-clock limits so every
  * code path compiles statically under `scriptc --strict`.
  */
 import { join } from "node:path";
@@ -21,6 +22,16 @@ import { readContainedRegularFile } from "./validate.ts";
 import type { WasmRoutineContract } from "./wasm-contract.ts";
 
 export const WASM_CASES_SCHEMA = "zerolang-wasm-cases-v1";
+export const MAX_WASM_PUBLIC_CASES = 128;
+export const MAX_WASM_STEPS_PER_CASE = 64;
+export const MAX_WASM_TOTAL_STEPS = 512;
+export const MAX_WASM_SUITE_FUEL = 10_000_000;
+export const MAX_WASM_SUITE_WALL_MS = 5_000;
+
+export type WasmCasesBudget = {
+  maxSuiteFuel?: number;
+  maxSuiteWallMs?: number;
+};
 
 type MemPatch = {
   offset: number;
@@ -138,8 +149,16 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
   if (casesArr === null || casesArr.length === 0) {
     return { ok: false, code: "suite-invalid", message: "tests/public.json cases must be a non-empty array" };
   }
+  if (casesArr.length > MAX_WASM_PUBLIC_CASES) {
+    return {
+      ok: false,
+      code: "suite-invalid",
+      message: `tests/public.json has ${String(casesArr.length)} cases, exceeding cap of ${String(MAX_WASM_PUBLIC_CASES)}`,
+    };
+  }
 
   const out: WasmPublicCase[] = [];
+  let totalSteps = 0;
   for (let i = 0; i < casesArr.length; i++) {
     const obj = asObj(casesArr[i] ?? null);
     if (obj === null) {
@@ -177,6 +196,13 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
       if (stepsArr === null || stepsArr.length === 0) {
         return { ok: false, code: "case-invalid", message: `case "${name}".steps must be a non-empty array` };
       }
+      if (stepsArr.length > MAX_WASM_STEPS_PER_CASE) {
+        return {
+          ok: false,
+          code: "case-invalid",
+          message: `case "${name}".steps has ${String(stepsArr.length)} entries, exceeding cap of ${String(MAX_WASM_STEPS_PER_CASE)}`,
+        };
+      }
       for (let s = 0; s < stepsArr.length; s++) {
         const sObj = asObj(stepsArr[s] ?? null);
         if (sObj === null) {
@@ -205,6 +231,14 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
       }
       steps.push({ args: cArgs.args, expected: cExp });
     }
+    totalSteps += steps.length;
+    if (totalSteps > MAX_WASM_TOTAL_STEPS) {
+      return {
+        ok: false,
+        code: "suite-invalid",
+        message: `tests/public.json total steps exceed cap of ${String(MAX_WASM_TOTAL_STEPS)}`,
+      };
+    }
     out.push({ name, memWrites: mw.patches, steps, memChecks: mc.patches });
   }
 
@@ -230,7 +264,8 @@ function checkMemPatches(mem: Uint8Array, checks: readonly MemPatch[]): string |
 
 /**
  * Execute every public case sealed in `tests/public.json` for a WebAssembly catalog bundle.
- * Fails closed on unreadable/malformed fixtures or any case mismatch.
+ * Enforces case/step caps, an aggregate suite fuel budget, and an aggregate wall-clock deadline,
+ * stopping immediately (fail closed) on the first timeout or budget exhaustion.
  */
 export function runWasmPublicCases(
   dirPath: string,
@@ -238,6 +273,7 @@ export function runWasmPublicCases(
   sealedFiles: ReadonlySet<string>,
   contract: WasmRoutineContract,
   modBytes: readonly number[],
+  budget: WasmCasesBudget = {},
 ): WasmCasesRunResult {
   const emptyReport: CaseReport = { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
   if (!sealedFiles.has("tests/public.json")) {
@@ -261,6 +297,16 @@ export function runWasmPublicCases(
     (imp) => imp.desc.kind === "memory" && imp.desc.memoryType.limits.shared === true,
   );
 
+  let remainingFuel =
+    budget.maxSuiteFuel !== undefined && budget.maxSuiteFuel > 0
+      ? Math.min(budget.maxSuiteFuel, MAX_WASM_SUITE_FUEL)
+      : MAX_WASM_SUITE_FUEL;
+  const maxWallMs =
+    budget.maxSuiteWallMs !== undefined && budget.maxSuiteWallMs > 0
+      ? Math.min(budget.maxSuiteWallMs, MAX_WASM_SUITE_WALL_MS)
+      : MAX_WASM_SUITE_WALL_MS;
+  const suiteDeadlineMs = Date.now() + maxWallMs;
+
   const outcomes: CaseOutcome[] = [];
   let executed = 0;
   let failed = 0;
@@ -268,6 +314,15 @@ export function runWasmPublicCases(
 
   for (let i = 0; i < parsedSuite.cases.length; i++) {
     const tc = parsedSuite.cases[i]!;
+    const remainingWallMs = suiteDeadlineMs - Date.now();
+    if (remainingFuel <= 0 || remainingWallMs <= 0) {
+      failed += 1;
+      const reason = remainingWallMs <= 0 ? "suite wall-clock budget exhausted" : "suite instruction fuel budget exhausted";
+      if (firstFailure === "") firstFailure = `${tc.name}: ${reason}`;
+      outcomes.push({ name: tc.name, executed: false, ok: false, detail: reason });
+      break;
+    }
+
     executed += 1;
 
     if (hasImportedSharedMem) {
@@ -283,12 +338,22 @@ export function runWasmPublicCases(
         threadPlan: [{ tid: 0, exportName: contract.export, args: step.args }],
         initialWrites: tc.memWrites,
         nsPerStep: 100,
+        aggregateFuel: remainingFuel,
+        timeoutMs: remainingWallMs,
       });
       if (!runRes.ok) {
         failed += 1;
         if (firstFailure === "") firstFailure = `${tc.name}: ${runRes.message}`;
         outcomes.push({ name: tc.name, executed: true, ok: false, detail: runRes.message });
         continue;
+      }
+      remainingFuel = Math.max(0, remainingFuel - runRes.totalSteps);
+      if (runRes.status === "timeout" || runRes.status === "out-of-fuel") {
+        failed += 1;
+        const detail = `aborted suite on ${runRes.status}`;
+        if (firstFailure === "") firstFailure = `${tc.name}: ${detail}`;
+        outcomes.push({ name: tc.name, executed: true, ok: false, detail });
+        break;
       }
       const w0 = runRes.workers[0];
       if (runRes.status !== "completed" || w0 === undefined || w0.status !== "returned") {
@@ -317,7 +382,11 @@ export function runWasmPublicCases(
       continue;
     }
 
-    const instRes = instantiateModule(mod);
+    const instRes = instantiateModule(mod, {
+      limits: { fuel: remainingFuel, timeoutMs: remainingWallMs },
+      imports: null,
+      hooks: null,
+    });
     if (!instRes.ok) {
       failed += 1;
       const detail = `instantiation failed: ${instRes.detail}`;
@@ -346,9 +415,24 @@ export function runWasmPublicCases(
     }
 
     let stepErr: string | null = null;
+    let budgetTripped = false;
+    let prevFuel = inst.fuelConsumed;
     for (let s = 0; s < tc.steps.length; s++) {
+      if (remainingFuel <= 0 || Date.now() >= suiteDeadlineMs) {
+        stepErr = "suite time or fuel budget exhausted";
+        budgetTripped = true;
+        break;
+      }
       const step = tc.steps[s]!;
       const callRes = callExport(inst, contract.export, step.args);
+      const deltaFuel = Math.max(0, inst.fuelConsumed - prevFuel);
+      prevFuel = inst.fuelConsumed;
+      remainingFuel = Math.max(0, remainingFuel - deltaFuel);
+      if (callRes.status === "stopped" && (callRes.reason === "timeout" || callRes.reason === "out-of-fuel")) {
+        stepErr = `step ${String(s)} aborted suite on ${callRes.reason}`;
+        budgetTripped = true;
+        break;
+      }
       if (callRes.status !== "returned") {
         stepErr = `step ${String(s)} did not return (${callRes.status})`;
         break;
@@ -370,6 +454,7 @@ export function runWasmPublicCases(
       failed += 1;
       if (firstFailure === "") firstFailure = `${tc.name}: ${stepErr}`;
       outcomes.push({ name: tc.name, executed: true, ok: false, detail: stepErr });
+      if (budgetTripped) break;
     } else {
       outcomes.push({ name: tc.name, executed: true, ok: true, detail: "passed" });
     }
