@@ -122,19 +122,6 @@ export function runFmt(argv: readonly string[]): number {
     return usageError(`unknown target "${target}"`);
   }
 
-  if (
-    target !== null &&
-    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
-  ) {
-    emit(JSON.stringify({
-      ok: false,
-      code: "target-not-implemented",
-      message: `WebAssembly threads formatting is not yet implemented for target ${target}`,
-      file,
-    }, null, 2));
-    return EXIT_REFUSED;
-  }
-
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -154,10 +141,12 @@ export function runFmt(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const formatted = isWasm
-    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64)
+    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? formatArm64Source(parsed.map, text)
       : formatSource(parsed.map, text);

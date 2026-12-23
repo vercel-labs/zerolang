@@ -25,6 +25,7 @@ import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
 const LEAF_SUM_HEX =
@@ -183,6 +184,32 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     // Reached branch arm never taken emits '0' (not '-')
     assert.ok(infoText.includes("BRDA:3,0,1,0\n"));
 
+    // 2b. A `--source` line holding both executed and unexecuted instructions stays a hit
+    // line, so `lcov` accepts a tracefile whose function is hit.
+    const mixedSrcPath = join(work, "mixed-source.hex");
+    writeFileSync(mixedSrcPath, "0000: " + ARM64_COUNT_NL_HEX + "\n", "utf8");
+    const mixedInfoPath = join(work, "mixed-source.info");
+    const mixedExport = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--require-sealed",
+      "--source",
+      mixedSrcPath,
+      "--format",
+      "lcov",
+      "-o",
+      mixedInfoPath,
+    ]);
+    assert.equal(mixedExport.status, 0, mixedExport.stderr || mixedExport.stdout);
+    const mixedInfoText = readFileSync(mixedInfoPath, "utf8");
+    assert.ok(mixedInfoText.includes("FNDA:1,leaf_main\n"), mixedInfoText);
+    assert.ok(!mixedInfoText.includes("DA:1,0\n"), mixedInfoText);
+    assert.ok(mixedInfoText.includes("LF:1\nLH:1\n"), mixedInfoText);
+
     // 3. Round-trip through real lcov and genhtml when installed
     if (hasCommand("lcov")) {
       const sumRes = spawnSync("lcov", ["--rc", "branch_coverage=1", "--summary", infoPath], { encoding: "utf8" });
@@ -190,6 +217,8 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
       const combined = (sumRes.stdout ?? "") + (sumRes.stderr ?? "");
       assert.ok(combined.includes("9 of 10 lines"), combined);
       assert.ok(combined.includes("4 of 6 branches"), combined);
+      const mixedSum = spawnSync("lcov", ["--rc", "branch_coverage=1", "--summary", mixedInfoPath], { encoding: "utf8" });
+      assert.equal(mixedSum.status, 0, mixedSum.stderr || mixedSum.stdout);
     }
     if (hasCommand("genhtml")) {
       const htmlDir = join(work, "html-out");
@@ -501,6 +530,99 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
         // Range A gets block 0 (arms 0,1) and Range B gets block 1 (arms 0,1) — zero collisions!
         assert.equal(brdaLines.filter((l) => l.startsWith("BRDA:1,0,")).length, 2, sharedLcov.text);
         assert.equal(brdaLines.filter((l) => l.startsWith("BRDA:1,1,")).length, 2, sharedLcov.text);
+      }
+
+      // Mixed --source line regression (PR #791): a line holding both executed and
+      // unexecuted instructions is a hit line, so a hit function never ends up with LH:0,
+      // which makes `lcov` refuse the whole tracefile as inconsistent.
+      const mixedSrc = join(work, "mixed-line.hex");
+      writeFileSync(mixedSrc, "0000: 48 85 f6 74 02 31 c0 c3\n", "utf8");
+      const mixedSourceMap = parseHexWithMap("0000: 48 85 f6 74 02 31 c0 c3\n", mixedSrc);
+      assert.equal(mixedSourceMap.ok, true);
+      const mixedBytes = [0x48, 0x85, 0xf6, 0x74, 0x02, 0x31, 0xc0, 0xc3];
+      const mixedLeaf = mixedSourceMap.ok
+        ? buildLeafCoverageMap(mixedBytes, "linux-x86_64", "rng_mixed", mixedSourceMap.map)
+        : null;
+      assert.equal(mixedLeaf !== null && mixedLeaf.ok, true);
+      if (mixedLeaf !== null && mixedLeaf.ok) {
+        const mixedRoutine = mixedLeaf.map.routines[0]!;
+        const mixedSubject = {
+          target: "linux-x86_64",
+          image_sha256: mixedLeaf.map.image_sha256,
+          slice_offset: 0,
+          slice_length: mixedBytes.length,
+          wasm_func_index: null,
+          map_digest: mixedLeaf.map.map_digest,
+          selector_mode: "distinct-arcs" as const,
+          exclusions_digest: null,
+        };
+        const mixedCov = buildCovRawFile({
+          provenance: "direct",
+          subject: mixedSubject,
+          manifest: {
+            tests_digest: null,
+            expected_cases: 1,
+            completed_cases: 1,
+            expected_shards: 1,
+            completed_shards: 1,
+            all_cases_passed: true,
+            complete: true,
+            truncated: false,
+            saturated: false,
+            tool_version: "0.0.0",
+            backend: "test",
+          },
+          entries: [{ range_id: "rng_mixed", test_entries: 3, fuzz_entries: 0 }],
+          // The compare and the branch ran three times; the taken arm and the return did not.
+          insns: [
+            { image_offset: 0, test_hits: 3, fuzz_hits: 0 },
+            { image_offset: 3, test_hits: 3, fuzz_hits: 0 },
+            { image_offset: 5, test_hits: 0, fuzz_hits: 0 },
+            { image_offset: 7, test_hits: 0, fuzz_hits: 0 },
+          ],
+          branches: [],
+          evaluatorKey: null,
+        });
+        const mixedMap = { ...mixedLeaf.map, routines: [mixedRoutine] };
+        const mixedLcov = emitLcovTested(mixedMap, mixedCov, {
+          listingDir: join(work, "unused-listings"),
+          writeListings: false,
+        });
+        assert.ok(mixedLcov.text.includes("FNDA:3,rng_mixed\n"), mixedLcov.text);
+        assert.ok(mixedLcov.text.includes("DA:1,3\n"), mixedLcov.text);
+        assert.ok(mixedLcov.text.includes("LF:1\nLH:1\n"), mixedLcov.text);
+        assert.equal(mixedLcov.linesHit, 1);
+
+        // An entry counter with no instruction counter still yields a hit line: the entry
+        // instruction sits on it, and a hit function with no hit line is what lcov refuses.
+        const entryOnlyCov = buildCovRawFile({
+          provenance: "direct",
+          subject: mixedSubject,
+          manifest: {
+            tests_digest: null,
+            expected_cases: 1,
+            completed_cases: 1,
+            expected_shards: 1,
+            completed_shards: 1,
+            all_cases_passed: true,
+            complete: true,
+            truncated: false,
+            saturated: false,
+            tool_version: "0.0.0",
+            backend: "test",
+          },
+          entries: [{ range_id: "rng_mixed", test_entries: 5, fuzz_entries: 0 }],
+          insns: [],
+          branches: [],
+          evaluatorKey: null,
+        });
+        const entryOnlyLcov = emitLcovTested(mixedMap, entryOnlyCov, {
+          listingDir: join(work, "unused-listings"),
+          writeListings: false,
+        });
+        assert.ok(entryOnlyLcov.text.includes("FNDA:5,rng_mixed\n"), entryOnlyLcov.text);
+        assert.ok(entryOnlyLcov.text.includes("DA:1,5\n"), entryOnlyLcov.text);
+        assert.ok(entryOnlyLcov.text.includes("LH:1\n"), entryOnlyLcov.text);
       }
     }
   });

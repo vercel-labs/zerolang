@@ -95,6 +95,9 @@ zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq -
 zero --experimental=prove spec-check --spec add64.spec.json --target wasm64
 zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
 zero --experimental=prove prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
+# WebAssembly Threads (unshared single-thread-atomics only; shared memory is unconditionally refused)
+zero --experimental=prove prove --target wasm32-threads --wasm atomic_unshared.wasm --func f --spec spec.json --blocking-context main --solver auto
+zero --experimental=prove prove --target wasm64-threads --wasm atomic64_unshared.wasm --func f --spec spec64.json --mode full --ct-model wasm64-threads-ct-v1 --solver auto
 ```
 
 Parallelism, determinism, and caching: `--jobs <1..32>` sets solver queries in flight, `--rlimit <n>`

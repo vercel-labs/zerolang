@@ -1256,6 +1256,17 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const paramsArg = flagValue(args, "--params");
   const resultsArg = flagValue(args, "--results");
   const memPagesArg = flagValue(args, "--memory-pages");
+  const assumeLeafAbi = args.includes("--assume-leaf-abi");
+  const workerOnly = args.includes("--worker-only");
+  const ptrAlignArg = flagValue(args, "--ptr-align");
+  let ptrAlign: 1 | 2 | 4 | 8 = 1;
+  if (ptrAlignArg !== null) {
+    if (ptrAlignArg === "1") ptrAlign = 1;
+    else if (ptrAlignArg === "2") ptrAlign = 2;
+    else if (ptrAlignArg === "4") ptrAlign = 4;
+    else if (ptrAlignArg === "8") ptrAlign = 8;
+    else return usageError(`--ptr-align must be 1, 2, 4, or 8, got "${ptrAlignArg}"`);
+  }
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1308,7 +1319,14 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    const result = verifyWasmModuleLeaf(bytes, {
+      profile,
+      funcSelector: funcArg,
+      memorySubRegions,
+      assumeLeafAbi,
+      ptrAlign,
+      workerOnly,
+    });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }

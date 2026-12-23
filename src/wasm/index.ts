@@ -227,10 +227,13 @@ export {
   verifyWasmModuleLeaf,
   type WasmCallContext,
   type WasmCalleeSpec,
+  type WasmLeafAssumptions,
   type WasmLeafFacts,
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
+  type WasmMemoryAccessKind,
   type WasmMemorySubRegion,
+  type WasmMemorySubRegionAccess,
   type WasmTableBound,
 } from "./verify-leaf.ts";
 

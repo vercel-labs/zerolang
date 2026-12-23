@@ -11,16 +11,16 @@
  * its buffer, an unaligned span, an integer above its declared range, a post image for a
  * read-only span, and duplicate names are all refusals, never warnings.
  */
-import { asArr, asObj, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "./json.ts";
+import { asArr, asObj, asBool, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "./json.ts";
 import type { ContractParam, ContractReturn, RoutineContract } from "./schema.ts";
 
 export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
-export type CaseF32 = { kind: "f32"; hex: string };
-export type CaseVec4F = { kind: "vec4f"; hex: string };
+export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
+export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
 
-export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | CaseF32 | CaseVec4F;
+export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | { kind: "null" } | CaseF32 | CaseVec4F;
 
 export type CatalogCase = {
   name: string;
@@ -28,6 +28,8 @@ export type CatalogCase = {
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, string>;
+  /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
+  coverage: boolean;
 };
 
 export type ParsedCases = { cases: readonly CatalogCase[] };
@@ -94,6 +96,33 @@ function mulAddDec(dec: string, mul: number, add: number): string {
 }
 
 /** A non-negative integer no larger than u64 max, as a canonical decimal string. */
+function subDec(a: string, b: string): string {
+  let borrow = 0;
+  let out = "";
+  let i = a.length - 1;
+  let j = b.length - 1;
+  while (i >= 0) {
+    let d = Number(a.charAt(i)) - borrow - (j >= 0 ? Number(b.charAt(j)) : 0);
+    if (d < 0) {
+      d += 10;
+      borrow = 1;
+    } else {
+      borrow = 0;
+    }
+    out = String(d) + out;
+    i -= 1;
+    j -= 1;
+  }
+  return stripZeros(out);
+}
+
+/** A signed 64-bit value as the unsigned 64-bit pattern its register holds. */
+function u64FromSigned(value: number): string | null {
+  const abs = Math.abs(value);
+  if (!Number.isSafeInteger(abs)) return null;
+  return subDec("18446744073709551616", String(abs));
+}
+
 function scalarDec(raw: JsonValue): string | null {
   if (raw.kind !== "obj") {
     const num = asSafeInt(raw);
@@ -174,6 +203,11 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
 
 function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Record<string, string>): CaseReturnExpectation | null {
   if (ret.kind === "int") {
+    if (raw.kind === "num" && raw.value < 0) {
+      if (!ret.signed) return null;
+      const dec = u64FromSigned(raw.value);
+      return dec === null ? null : { kind: "u64", dec };
+    }
     const dec = scalarDec(raw);
     return dec === null ? null : { kind: "u64", dec };
   }
@@ -181,6 +215,10 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
   if (obj === null) return null;
   const keys = sortedKeys(obj);
   if (ret.kind === "ptr") {
+    if (keys.length === 1 && keys[0] === "null") {
+      const isNull = objGet(obj, "null");
+      return ret.nullable && isNull !== null && isNull.kind === "bool" && isNull.value === true ? { kind: "null" } : null;
+    }
     if (keys.length !== 2 || keys[0] !== "buffer" || keys[1] !== "offset") return null;
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));
@@ -198,12 +236,25 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     return { kind: "param", param };
   }
   const bytesKind = ret.kind === "f32" ? 4 : 16;
-  if (keys.length !== 1 || keys[0] !== "bytes") return null;
+  /* A float return may name a tolerance, because a routine the contract calls approximate
+   * cannot be compared byte for byte against a reference computed in exact arithmetic. */
+  const allowed = ["bytes", "tolerance"];
+  for (const key of keys) {
+    if (!allowed.includes(key)) return null;
+  }
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
   const bytes = hexBytes(hex);
   if (bytes === null || bytes.length !== bytesKind) return null;
-  return ret.kind === "f32" ? { kind: "f32", hex } : { kind: "vec4f", hex };
+  const toleranceRaw = objGet(obj, "tolerance");
+  let tolerance: number | undefined = undefined;
+  if (toleranceRaw !== null) {
+    const number = typeof toleranceRaw === "object" && toleranceRaw.kind === "num" ? (toleranceRaw as { value: number }).value : null;
+    if (number === null || !(number >= 0) || !Number.isFinite(number)) return null;
+    tolerance = number;
+  }
+  if (ret.kind === "f32") return { kind: "f32", hex, tolerance };
+  return { kind: "vec4f", hex, tolerance };
 }
 
 /** Parses one bundle's `tests/public.json` against its contract, refusing anything ambiguous. */
@@ -233,7 +284,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const item = asObj(list[i] as JsonValue);
     if (item === null) return refuse("case-object", at + " must be an object");
     for (const key of item.keys) {
-      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post") {
+      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post" && key !== "coverage") {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
     }
@@ -276,9 +327,13 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     if (returnsRaw !== null) {
       const rObj = asObj(returnsRaw);
       if (rObj === null) return refuse("case-returns", at + " returns must be an object");
+      const coverage = asBool(objGet(item, "coverage"));
       for (const r of contract.abi.returns) {
         const valueRaw = objGet(rObj, r.name);
-        if (valueRaw === null) return refuse("case-missing-return", at + " is missing return " + r.name);
+        if (valueRaw === null) {
+          if (coverage === true) continue;
+          return refuse("case-missing-return", at + " is missing return " + r.name);
+        }
         const parsed = parseReturnExpectation(valueRaw, r, buffers);
         if (parsed === null) return refuse("case-return-value", at + " has an invalid expectation for return " + r.name);
         returns[r.name] = parsed;
@@ -309,7 +364,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
     }
 
-    out.push({ name, buffers, params, returns, post });
+    out.push({ name, buffers, params, returns, post, coverage: asBool(objGet(item, "coverage")) === true });
   }
   return { ok: true, value: { cases: out } };
 }

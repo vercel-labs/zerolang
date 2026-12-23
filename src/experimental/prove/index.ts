@@ -111,7 +111,12 @@ export {
   tryCheckedLowerQfBvToQfAuflia,
   tryLowerQfBvToQfAuflia,
 } from "./lia-translate.ts";
-export { emitWasm32ProofVcs, emitWasm64ProofVcs } from "./smt-wasm32.ts";
+export {
+  emitWasm32ProofVcs,
+  emitWasm32ThreadsProofVcs,
+  emitWasm64ProofVcs,
+  emitWasm64ThreadsProofVcs,
+} from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
   clampSolverRlimit,
@@ -164,6 +169,7 @@ export {
 export {
   ARM64_LATENCY_TABLE,
   WASM32_LATENCY_TABLE,
+  WASM_THREADS_ATOMIC_LATENCY_ROWS,
   X64_LATENCY_TABLE,
   arm64ConditionFlagsMask,
   assumedCpuFeatureForArm64Model,
@@ -183,9 +189,12 @@ export {
   transferTablesWasm32Sha256,
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm32Threads,
   verifySideChannelWasm64,
+  verifySideChannelWasm64Threads,
   type Wasm64CtModelId,
   type WasmCtModelId,
+  type WasmThreadsCtModelId,
   verifySideChannelX64,
   type Arm64CtModelId,
   type Arm64LatencyRow,

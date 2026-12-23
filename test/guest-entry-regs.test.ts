@@ -128,3 +128,33 @@ test("the default input stays read-only, so a store faults without the flag", ()
   assert.equal(reply.run.outcome, "fault", "the helper must not quietly writable-map the leaf input");
   assert.notEqual(reply.run.signal, null);
 });
+
+// movaps xmm0, xmm1 ; ret
+const COPY_XMM1 = [0x0f, 0x28, 0xc1, 0xc3];
+
+test("a vector readback as the last argument is a flag, not a missing value", () => {
+  const args = guestArguments(leaf(COPY_XMM1, { readVecs: true }), "/tmp/code.bin", "/tmp/x/stdin.bin");
+  assert.equal(args[args.length - 1], "--read-vecs");
+  const reply = runOrSkip(leaf(COPY_XMM1, { readVecs: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "", reply.detail);
+  assert.notEqual(reply.run.vectors, undefined);
+  assert.equal(reply.run.vectors?.length, 16);
+});
+
+test("a readback reports the guest's registers, not the entry table", () => {
+  const value = "01000000000000000000000000000000";
+  const reply = runOrSkip(leaf(COPY_XMM1, { vecs: { xmm1: value }, readVecs: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "", reply.detail);
+  assert.equal(reply.run.vectors?.[0], value, "xmm0 is the guest's copy of xmm1");
+  assert.equal(reply.run.vectors?.[1], value);
+});
+
+test("a readback without entry vectors still reports what the guest left", () => {
+  const reply = runOrSkip(leaf(COPY_XMM1, { readVecs: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "", reply.detail);
+  assert.equal(reply.run.vectors?.length, 16);
+  assert.match(reply.run.vectors?.[0] ?? "", /^[0-9a-f]{32}$/);
+});

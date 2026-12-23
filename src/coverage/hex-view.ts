@@ -52,6 +52,9 @@ function formatArmLabel(arm: BranchArmSpec, routineBase: number): string {
 /**
  * Renders a deterministic plain-ASCII annotated hex listing marking uncovered executable
  * lines with `#####` and printing inline branch outcomes beneath every conditional branch.
+ * A line is uncovered only when none of its counted instructions executed, and its hit
+ * count is the highest count of those instructions, as in the `DA:` record of the LCOV
+ * export.
  */
 export function renderHexView(
   map: CoverageMap,
@@ -131,23 +134,25 @@ export function renderHexView(
         lineHasGap.push(false);
         continue;
       }
-      let minHits = -1;
-      let nonExcl = 0;
+      // The line's count is how often it executed, so it is the highest count of any
+      // counted instruction on it, matching the `DA:` record `coverage export --format lcov`
+      // writes for the same line. A branch inside the line can skip its tail, and the
+      // instructions before it still executed.
+      let lineHits = -1;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
         if (excludedSet.has(off)) continue;
-        nonExcl += 1;
         const rec = insnHitsByOffset.get(off);
         const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
-        if (minHits < 0 || h < minHits) minHits = h;
+        if (h > lineHits) lineHits = h;
       }
-      if (nonExcl === 0) {
+      if (lineHits < 0) {
         lineStatus.push("X");
         lineHitsText.push("-");
         lineHasGap.push(false);
         continue;
       }
-      const hits = minHits < 0 ? 0 : minHits;
+      const hits = lineHits;
       const isUncov = hits === 0;
       lineStatus.push(isUncov ? "#####" : "T");
       lineHitsText.push(String(hits));

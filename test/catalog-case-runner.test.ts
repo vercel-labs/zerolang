@@ -106,18 +106,22 @@ test("case planner shares one buffer between two spans and keeps their offsets d
   assert.equal(ret.param, "dst");
 });
 
-test("case planner refuses a parameter shape the backends cannot marshal yet", () => {
+test("a vector parameter is planned into its xmm register, not refused", () => {
   const one = oneCase("math/vec3_dot@0.0.0", {
     name: "dot",
     params: {
-      a: { bytes: "00000000 00000000 00000000 00000000".replace(/ /g, "") },
-      b: { bytes: "00000000 00000000 00000000 00000000".replace(/ /g, "") },
+      a: { bytes: "0000803f000000000000000000000000" },
+      b: { bytes: "0000803f000000000000000000000000" },
     },
-    returns: { dot: { bytes: "00000000" } },
+    returns: { dot: { bytes: "0000803f" } },
   });
   const planned = planCase(one, loadContract("math/vec3_dot@0.0.0"));
-  assert.equal(planned.ok, false);
-  if (!planned.ok) assert.equal(planned.code, "case-unsupported");
+  assert.equal(planned.ok, true);
+  if (!planned.ok) return;
+  assert.deepEqual(Object.keys(planned.plan.vecs).sort(), ["xmm0", "xmm1"]);
+  assert.equal(planned.plan.vecs["xmm0"]?.[0], 0x00);
+  assert.equal(planned.plan.vecs["xmm0"]?.[3], 0x3f);
+  assert.equal(planned.plan.returnRegs["dot"], "xmm0");
 });
 
 test("u64 split and join are exact at the 64-bit boundaries", () => {

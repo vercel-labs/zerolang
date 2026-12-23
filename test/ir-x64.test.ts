@@ -176,6 +176,7 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "jmp rcx", hex: "ff e1" },
     { name: "call rel32", hex: "e8 00 00 00 00" },
     { name: "ret", hex: "c3" },
+    { name: "div rcx", hex: "48 f7 f1" },
   ];
 
   for (const fx of exactFixtures) {
@@ -196,7 +197,6 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "syscall", hex: "0f 05" },
     { name: "cpuid", hex: "0f a2" },
     { name: "mul rcx", hex: "48 f7 e1" },
-    { name: "div rcx", hex: "48 f7 f1" },
     { name: "idiv ecx", hex: "f7 f9" },
     { name: "vpmaddubsw ymm0, ymm1, ymm2", hex: "c4 e2 75 04 c2" },
     { name: "bextr rax, rcx, rdx", hex: "c4 e2 e8 f7 c1" },

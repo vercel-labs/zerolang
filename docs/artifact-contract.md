@@ -1150,6 +1150,18 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
+Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
+`"wasm64-threads-v1"`, covering unshared `single-thread-atomics` modules only) additionally
+require eight closed-key fields — `concurrency_model` (`"single-thread-atomics"`),
+`shared_memory` (`false`), `atomics_count` (integer >= 0), `proof_scope`
+(`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
+`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
+`host_memory_model_unverified` (`true`) — all bound into the proof cache key and forbidden on
+legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Phase 1 `prove` and
+`--mode side-channel` (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`) certificates apply strictly
+to unshared linear-memory modules and unconditionally refuse shared-memory modules
+(`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`).
+
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is
 reported and fails the range, and a range whose every violation is covered reports
@@ -1223,7 +1235,8 @@ refused as `cov-empty-target`.
   writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
   in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
   IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
-  `BRDA` line) or `zerolang-coverage-v1` JSON.
+  `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
+  function that is hit always has at least one hit line) or `zerolang-coverage-v1` JSON.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially

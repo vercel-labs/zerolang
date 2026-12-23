@@ -233,6 +233,12 @@ export type GuestRequest = {
   profileId?: string;
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
+  maxInput?: number;
+  /** Initial vector registers, by `xmm0`..`xmm15`, each 32 hex characters. */
+  vecs?: Record<string, string>;
+  /** True to report the vector registers the stub stored after the call. */
+  readVecs?: boolean;
   /**
    * Entry registers for a catalog case, in helper syntax: `rdi=0x2a,rsi=...`. The default
    * run sets rdi to the input buffer and rsi to its length, so naming registers is how a
@@ -510,6 +516,19 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
       args.push("--max-coverage-steps");
       args.push(String(Math.trunc(req.maxCoverageSteps)));
     }
+  }
+  if (req.vecs !== undefined) {
+    const named: string[] = [];
+    for (const [reg, value] of Object.entries(req.vecs)) named.push(reg + "=" + value);
+    if (named.length > 0) {
+      args.push("--vecs");
+      args.push(named.join(","));
+    }
+  }
+  if (req.readVecs === true) args.push("--read-vecs");
+  if (req.maxInput !== undefined) {
+    args.push("--max-input");
+    args.push(String(req.maxInput));
   }
   if (req.regs !== undefined) {
     const pairs: string[] = [];
