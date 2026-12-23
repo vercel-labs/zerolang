@@ -24,6 +24,18 @@
  */
 import type { DecodedInsn } from "../arch/insn.ts";
 
+export type CallDiagnostic = {
+  callee: {
+    id: string;
+    version: string;
+    range_id: string;
+    entry_va: number;
+  };
+  expected: string;
+  observed: string;
+  hint: string;
+};
+
 export type Violation = {
   ok: false;
   code: string;
@@ -31,6 +43,7 @@ export type Violation = {
   bytesHex: string;
   violatedInvariant: string;
   message: string;
+  callDiagnostic?: CallDiagnostic;
 };
 
 export const MAX_LOOP_BODY_ENTRIES = 262_144;

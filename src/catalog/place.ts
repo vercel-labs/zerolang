@@ -196,17 +196,87 @@ export function readBundle(dir: string): CatalogBundle | PlacementProblem {
   return readBundleDir(dir, true);
 }
 
-/** The bundle a placement record names, re-digested and statically verified, or a refusal. */
+type ResolvedBundleCacheEntry = {
+  bundle: CatalogBundle;
+  manifestMtimeMs: number;
+  manifestSize: number;
+};
+
+const MAX_RESOLVED_BUNDLE_CACHE = 512;
+const resolvedBundleCache = new Map<string, ResolvedBundleCacheEntry>();
+let resolvedBundleCacheHits = 0;
+let resolvedBundleCacheMisses = 0;
+
+/** Resets the in-process `resolveBundle` cache and hit/miss counters (for tests). */
+export function clearResolvedBundleCache(): void {
+  resolvedBundleCache.clear();
+  resolvedBundleCacheHits = 0;
+  resolvedBundleCacheMisses = 0;
+}
+
+/** Snapshot of in-process `resolveBundle` cache statistics. */
+export function resolvedBundleCacheStats(): { hits: number; misses: number; size: number } {
+  return {
+    hits: resolvedBundleCacheHits,
+    misses: resolvedBundleCacheMisses,
+    size: resolvedBundleCache.size,
+  };
+}
+
+/**
+ * The bundle a placement record names, re-digested and statically verified, or a refusal.
+ *
+ * Verified bundles are memoized in-process keyed by resolved directory, id, version, and
+ * `bundle_digest`, guarded by `manifest.json` size and mtime so on-disk mutations or digest
+ * mismatches always fail closed without reusing stale verification results.
+ */
 export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementProblem {
   const dir = join(catalogRoot(), record.id + "@" + record.version);
-  if (existsSync(join(dir, "manifest.json")) === false) {
+  const manifestPath = join(dir, "manifest.json");
+  if (existsSync(manifestPath) === false) {
     return {
       ok: false,
       code: "bundle-unknown",
       message: `the catalog holds no ${record.id}@${record.version}`,
     };
   }
-  return readBundleDir(dir, false);
+  let manifestMtimeMs = -1;
+  let manifestSize = -1;
+  try {
+    const st = statSync(manifestPath);
+    if (st.isFile()) {
+      manifestMtimeMs = st.mtimeMs;
+      manifestSize = st.size;
+    }
+  } catch {
+    manifestMtimeMs = -1;
+  }
+  const cacheKey = dir + "\0" + record.id + "\0" + record.version + "\0" + record.bundle_digest;
+  if (manifestMtimeMs >= 0) {
+    const cached = resolvedBundleCache.get(cacheKey);
+    if (
+      cached !== undefined &&
+      cached.manifestMtimeMs === manifestMtimeMs &&
+      cached.manifestSize === manifestSize &&
+      cached.bundle.bundle_digest === record.bundle_digest
+    ) {
+      resolvedBundleCacheHits += 1;
+      return cached.bundle;
+    }
+  }
+  resolvedBundleCacheMisses += 1;
+  const resolved = readBundleDir(dir, false);
+  if (resolved.ok === true && manifestMtimeMs >= 0 && resolved.bundle_digest === record.bundle_digest) {
+    if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
+      resolvedBundleCache.clear();
+    }
+    resolvedBundleCache.set(cacheKey, {
+      bundle: resolved,
+      manifestMtimeMs,
+      manifestSize,
+    });
+  }
+  return resolved;
 }
 
 /** The record a project range keeps for the bundle placed into it. */
