@@ -432,7 +432,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
 
   while (true) {
     const pc: number = cpu.getPc();
-    if (pc === RETURN_SENTINEL) {
+    if (pc === RETURN_SENTINEL && cpu.lastInsnWasRet) {
       outcome = "returned";
       ok = true;
       exit = 0;

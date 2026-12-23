@@ -635,3 +635,160 @@ test("foreign run-leaf: fail-closed negatives, subject-digest verification bound
     }
   });
 });
+
+test("foreign run-leaf security regression: ET_EXEC absolute jump tables are refused and BR to ARM64 return sentinel faults", () => {
+  withTempDir((dir) => {
+    // 1. Crafted AArch64 ET_EXEC whose `abs64` jump-table entry 0 equals `0x18000000` (ARM64 emulator
+    //    `RETURN_SENTINEL`). Because foreign symbols are relocated at runtime, verified execution MUST
+    //    refuse `abs64` jump tables (`unproven-indirect-jump`), and even `--unverified` `br x2` to
+    //    `0x18000000` MUST fault rather than reporting `outcome: "returned"`.
+    const adrX1 = (imm: number) => (((imm & 3) << 29) | (0x10 << 24) | (((imm >>> 2) & 0x7ffff) << 5) | 1) >>> 0;
+    const armCode = arm64Words([
+      0x92400000,      // 0x00 (0x17fffff0): and x0, x0, #1
+      adrX1(0x100c),   // 0x04 (0x17fffff4): adr x1, +0x100c (-> 0x18001000)
+      0xf8607822,      // 0x08 (0x17fffff8): ldr x2, [x1, x0, lsl #3]
+      0xd61f0040,      // 0x0c (0x17fffffc): br x2
+      0xd2800540,      // 0x10 (0x18000000): mov x0, #42
+      0xd65f03c0,      // 0x14 (0x18000004): ret
+    ]);
+    const armRo = [
+      0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, // 0x18000000
+      0x04, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, // 0x18000004
+    ];
+    const armBuf = new Uint8Array(0x4000);
+    const dv = new DataView(armBuf.buffer);
+    armBuf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+    dv.setUint16(16, 2, true); // ET_EXEC
+    dv.setUint16(18, 183, true); // EM_AARCH64
+    dv.setUint32(20, 1, true);
+    dv.setBigUint64(24, 0x17fffff0n, true);
+    dv.setBigUint64(32, 64n, true);
+    dv.setBigUint64(40, 0x3500n, true);
+    dv.setUint16(52, 64, true);
+    dv.setUint16(54, 56, true);
+    dv.setUint16(56, 2, true);
+    dv.setUint16(58, 64, true);
+    dv.setUint16(60, 6, true);
+    dv.setUint16(62, 5, true);
+
+    dv.setUint32(64 + 0, 1, true);
+    dv.setUint32(64 + 4, 5, true);
+    dv.setBigUint64(64 + 8, 0x1000n, true);
+    dv.setBigUint64(64 + 16, 0x17fff000n, true);
+    dv.setBigUint64(64 + 24, 0x17fff000n, true);
+    dv.setBigUint64(64 + 32, 0x1008n, true);
+    dv.setBigUint64(64 + 40, 0x1008n, true);
+    dv.setBigUint64(64 + 48, 0x1000n, true);
+    armBuf.set(armCode, 0x1ff0);
+
+    dv.setUint32(64 + 56 + 0, 1, true);
+    dv.setUint32(64 + 56 + 4, 4, true);
+    dv.setBigUint64(64 + 56 + 8, 0x3000n, true);
+    dv.setBigUint64(64 + 56 + 16, 0x18001000n, true);
+    dv.setBigUint64(64 + 56 + 24, 0x18001000n, true);
+    dv.setBigUint64(64 + 56 + 32, 0x10n, true);
+    dv.setBigUint64(64 + 56 + 40, 0x10n, true);
+    dv.setBigUint64(64 + 56 + 48, 0x1000n, true);
+    armBuf.set(armRo, 0x3000);
+
+    armBuf.set(Buffer.from("abs_jump\0"), 0x3201);
+    dv.setUint32(0x3100 + 24, 1, true);
+    armBuf[0x3100 + 28] = (1 << 4) | 2;
+    dv.setUint16(0x3100 + 30, 1, true);
+    dv.setBigUint64(0x3100 + 32, 0x17fffff0n, true);
+    dv.setBigUint64(0x3100 + 40, BigInt(armCode.length), true);
+    const shn = "\0.text\0.rodata\0.symtab\0.strtab\0.shstrtab\0";
+    armBuf.set(Buffer.from(shn), 0x3300);
+    const wSh = (i: number, n: number, t: number, fl: bigint, a: bigint, o: bigint, s: bigint, l: number, inf: number, es: bigint) => {
+      const b = 0x3500 + i * 64;
+      dv.setUint32(b, n, true);
+      dv.setUint32(b + 4, t, true);
+      dv.setBigUint64(b + 8, fl, true);
+      dv.setBigUint64(b + 16, a, true);
+      dv.setBigUint64(b + 24, o, true);
+      dv.setBigUint64(b + 32, s, true);
+      dv.setUint32(b + 40, l, true);
+      dv.setUint32(b + 44, inf, true);
+      dv.setBigUint64(b + 48, 8n, true);
+      dv.setBigUint64(b + 56, es, true);
+    };
+    wSh(1, shn.indexOf(".text"), 1, 6n, 0x17fffff0n, 0x1ff0n, BigInt(armCode.length), 0, 0, 0n);
+    wSh(2, shn.indexOf(".rodata"), 1, 2n, 0x18001000n, 0x3000n, 16n, 0, 0, 0n);
+    wSh(3, shn.indexOf(".symtab"), 2, 0n, 0n, 0x3100n, 48n, 4, 1, 24n);
+    wSh(4, shn.indexOf(".strtab"), 3, 0n, 0n, 0x3200n, 16n, 0, 0, 0n);
+    wSh(5, shn.indexOf(".shstrtab"), 3, 0n, 0n, 0x3300n, BigInt(shn.length), 0, 0, 0n);
+
+    const armElfPath = join(dir, "et-exec-abs-arm64.elf");
+    writeFileSync(armElfPath, armBuf);
+
+    // Verified run MUST refuse the ET_EXEC `abs64` jump table before execution.
+    const rVerified = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", armElfPath,
+      "--symbol", "abs_jump",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "0",
+    ]);
+    assert.equal(rVerified.status, 1);
+    const jVerified = JSON.parse(rVerified.stdout);
+    assert.equal(jVerified.ok, false);
+    assert.equal(jVerified.error, "unverified");
+    assert.equal(jVerified.code, "unproven-indirect-jump");
+
+    // Defense-in-depth: even under `--unverified`, `br x2` jumping to `0x18000000` (`RETURN_SENTINEL`)
+    // MUST fault cleanly instead of reporting `outcome: "returned"`.
+    const rUnverified = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--unverified",
+      "--elf", armElfPath,
+      "--symbol", "abs_jump",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "0",
+    ]);
+    assert.equal(rUnverified.status, 1);
+    const jUnverified = JSON.parse(rUnverified.stdout);
+    assert.equal(jUnverified.ok, false);
+    assert.equal(jUnverified.outcome, "fault");
+
+    // 2. Crafted x86-64 ET_EXEC with an `abs64` jump table (`and rdi, 1; lea rax, [rip + disp32]; jmp qword ptr [rax + rdi*8]`):
+    //    `codeVa = 0x401000`, `roVa = 0x402000`.
+    //    0x00: 48 83 e7 01             and rdi, 1
+    //    0x04: 48 8d 05 f5 0f 00 00    lea rax, [rip + 0xff5] (-> 0x40100b + 0xff5 = 0x402000)
+    //    0x0b: ff 24 f8                jmp qword ptr [rax + rdi*8]
+    //    0x0e: b8 2a 00 00 00          mov eax, 42
+    //    0x13: c3                      ret
+    const x64Code = hexBytes("48 83 e7 01 48 8d 05 f5 0f 00 00 ff 24 f8 b8 2a 00 00 00 c3");
+    const x64Ro = [
+      0x0e, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, // 0x40100e
+      0x13, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, // 0x401013
+    ];
+    const x64Elf = buildElf64WithOptionalRodata({
+      machine: "x64",
+      symbolName: "x64_abs_jump",
+      codeVa: 0x401000,
+      codeBytes: x64Code,
+      roVa: 0x402000,
+      roBytes: x64Ro,
+    });
+    // Flip e_type from ET_DYN (3) to ET_EXEC (2)
+    new DataView(x64Elf.buffer).setUint16(16, 2, true);
+    const x64ElfPath = join(dir, "et-exec-abs-x64.elf");
+    writeFileSync(x64ElfPath, x64Elf);
+
+    const rX64 = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", x64ElfPath,
+      "--symbol", "x64_abs_jump",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "0",
+    ]);
+    assert.equal(rX64.status, 1);
+    const jX64 = JSON.parse(rX64.stdout);
+    assert.equal(jX64.ok, false);
+    assert.equal(jX64.error, "unverified");
+    assert.equal(jX64.code, "unproven-indirect-jump");
+  });
+});

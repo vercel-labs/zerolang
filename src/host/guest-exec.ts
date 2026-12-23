@@ -773,7 +773,10 @@ export function runGuest(req: GuestRequest): RunReply {
       foreignJumpTableCtx = {
         codeVa: f.resolvedSymbol.vaddr,
         roRegions: f.resolvedSymbol.roRegions,
-        isPie: f.resolvedSymbol.elfType === "ET_DYN",
+        // Both native guest-exec and the built-in AArch64 emulator relocate foreign leaf
+        // symbols to a fresh runtime base while preserving relative VAs, so absolute-VA
+        // jump tables (`abs64`) are invalid even when the source ELF is ET_EXEC.
+        isPie: true,
       };
       foreignAbiCtx = f.abiCtx;
     }
