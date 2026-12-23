@@ -2869,6 +2869,7 @@ type LowerCtx = {
   termBudget: { remaining: number };
   hasInvariants?: boolean;
   exactMemUnchanged?: boolean;
+  callerStackWindow?: ProveCallerStackWindow | null;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -3209,6 +3210,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (loc === "zf") return { term: ctx.curState.zf, safe: "true" };
       if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
       if (loc === "of") return { term: ctx.curState.of, safe: "true" };
+      const retExt = parseExtendedParamLoc(loc);
+      if (retExt !== null && retExt.kind === "stack_u64") {
+        return { term: readStackU64(ctx.curState.mem, "s0_rsp", retExt.disp), safe: "true" };
+      }
       const t = readReg(ctx.curState, loc);
       if (t === null) return null;
       const minusParam = ctx.retDelta.get(expr.name);
@@ -3447,15 +3452,27 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0 || ctx.exactMemUnchanged === true) {
+      const cw = ctx.callerStackWindow ?? null;
+      const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
+      if ((privBytes === 0 && !hasWritableCaller) || ctx.exactMemUnchanged === true) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
-      const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      if (privBytes > 0) {
+        const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + "))");
+      }
+      if (hasWritableCaller && cw !== null) {
+        const cLo = cw.forbiddenPrefixBytes === 0 ? rsp0 : "(bvadd " + rsp0 + " " + bv64Int(cw.forbiddenPrefixBytes) + ")";
+        const cHi = "(bvadd " + rsp0 + " " + bv64Int(cw.forbiddenPrefixBytes + cw.windowBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + cLo + ") (bvuge " + fa + " " + cHi + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -3664,6 +3681,14 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
             message: `parameter '${p.name}': '${chosenReg}' requires a pointer parameter with fixed_span 16`,
           };
         }
+      } else if (chosenExt.kind === "stack_u64") {
+        if (pSort !== "u64") {
+          return {
+            ok: false,
+            code: "prove-invalid-bindings",
+            message: `parameter '${p.name}': '${chosenReg}' requires a u64 or ptr parameter`,
+          };
+        }
       } else {
         if (p.kind !== "int" || p.sort !== "u8") {
           return {
@@ -3759,7 +3784,13 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       };
     }
 
-    const retSortCheck = validateX64LocForSort(chosenLoc, r.sort, true);
+    const retExt = parseExtendedParamLoc(chosenLoc);
+    const retSortCheck =
+      retExt !== null && retExt.kind === "stack_u64"
+        ? r.sort === "u64"
+          ? { ok: true as const, key: retExt.key }
+          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+        : validateX64LocForSort(chosenLoc, r.sort, true);
     if (!retSortCheck.ok) {
       return {
         ok: false,
@@ -8453,6 +8484,22 @@ export function decodeReachableX64(
   return insns.length > 0 ? { ok: true, insns } : { ok: false, offset: linear.offset, message: linear.message };
 }
 
+function readStackU64(mem: string, rspBase: string, disp: number): string {
+  const bytes8: string[] = [];
+  for (let b = 7; b >= 0; b--) {
+    const off = disp + b;
+    const addr = off === 0 ? rspBase : "(bvadd " + rspBase + " " + bv64Int(off) + ")";
+    bytes8.push("(select " + mem + " " + addr + ")");
+  }
+  return "(concat " + bytes8.join(" ") + ")";
+}
+
+export type ProveCallerStackWindow = {
+  forbiddenPrefixBytes: number;
+  windowBytes: number;
+  writable: boolean;
+};
+
 export function emitX64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -8460,6 +8507,7 @@ export function emitX64ProofVcs(
   eraseOnly: boolean = false,
   smtOnly: boolean = false,
   fragmentExits: readonly number[] = [],
+  callerStackWindow: ProveCallerStackWindow | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -8717,7 +8765,7 @@ export function emitX64ProofVcs(
     const regName = paramBindings.get(p.name);
     if (regName === undefined) continue;
     const extLoc: ExtendedParamLoc | null = parseExtendedParamLoc(regName);
-    if (extLoc !== null && extLoc.kind !== "stack_u8") {
+    if (extLoc !== null && extLoc.kind !== "stack_u8" && extLoc.kind !== "stack_u64") {
       if (extLoc.minBits > effVecBits) effVecBits = extLoc.minBits;
     }
   }
@@ -8776,6 +8824,11 @@ export function emitX64ProofVcs(
         const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 1) + ")";
         extStackReadRegions.push({ lo: addr, hi: addrHi });
         pTerm = "(select s0_mem " + addr + ")";
+      } else if (extLoc.kind === "stack_u64") {
+        const addr = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
+        const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 8) + ")";
+        extStackReadRegions.push({ lo: addr, hi: addrHi });
+        pTerm = readStackU64("s0_mem", "s0_rsp", extLoc.disp);
       }
     } else {
       const raw = readReg(entry.st, regName);
@@ -8838,11 +8891,21 @@ export function emitX64ProofVcs(
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
   const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
-  const retAddrHi = "(bvadd s0_rsp " + bv64Int(8) + ")";
+  const callerWindowTop =
+    callerStackWindow !== null && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : 8;
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(callerWindowTop) + ")";
   // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
-  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty caller
-  // buffer pointers must never alias this stack + return-address region.
-  if (privBytes > 0 || hasPtrParam || extStackReadRegions.length > 0) {
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)` and optional foreign ABI
+  // caller stack window `[s0_rsp + forbiddenPrefixBytes, s0_rsp + callerWindowTop)`). Non-empty caller
+  // buffer pointers must never alias this stack region.
+  if (
+    privBytes > 0 ||
+    hasPtrParam ||
+    extStackReadRegions.length > 0 ||
+    (callerStackWindow !== null && callerStackWindow.windowBytes > 0)
+  ) {
     preAsserts.push("(bvuge s0_rsp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_rsp #xffffffffffff0000)");
     for (let i = 0; i < spec.params.length; i++) {
@@ -8869,6 +8932,17 @@ export function emitX64ProofVcs(
   // Allowed memory spans for per-access bounds obligations under `--smt-only`.
   const readRegions: { lo: string; hi: string }[] = [...extStackReadRegions];
   const writeRegions: { lo: string; hi: string }[] = [];
+  if (callerStackWindow !== null && callerStackWindow.windowBytes > 0) {
+    const cLo =
+      callerStackWindow.forbiddenPrefixBytes === 0
+        ? "s0_rsp"
+        : "(bvadd s0_rsp " + bv64Int(callerStackWindow.forbiddenPrefixBytes) + ")";
+    const cHi = "(bvadd s0_rsp " + bv64Int(callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes) + ")";
+    readRegions.push({ lo: cLo, hi: cHi });
+    if (callerStackWindow.writable) {
+      writeRegions.push({ lo: cLo, hi: cHi });
+    }
+  }
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     if (p.kind !== "ptr") continue;
@@ -9223,6 +9297,7 @@ export function emitX64ProofVcs(
     spec,
     entryState: entry.st,
     curState: entry.st,
+    callerStackWindow,
     paramBindings,
     paramTerms,
     paramDelta,

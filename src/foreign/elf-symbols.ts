@@ -1468,6 +1468,9 @@ export function buildSymbolSubjectAndProvenance(
     checked_reloc_count: resolved.checkedRelocCount,
     reloc_audit_digest: resolved.relocAuditDigest,
     ro_region_count: resolved.roRegions.length,
+    abi_id: subject.abi_id,
+    signature_id: subject.signature_id,
+    caller_stack_bytes: subject.caller_stack_bytes,
     verification_subject_digest: subject.verification_subject_digest,
   };
 

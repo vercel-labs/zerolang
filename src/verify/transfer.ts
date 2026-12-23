@@ -329,6 +329,14 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
     return null;
   }
   const range = frameAccessRange(state.frame, access.disp, access.width);
+  if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+    const entryOff = access.disp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      return cs.value;
+    }
+    return null;
+  }
   if (frameSlotDepth(range.lo) !== range.hi) {
     return null;
   }
@@ -382,6 +390,21 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
       continue;
     }
     const range = frameAccessRange(state.frame, access.disp, access.width);
+    if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+      const entryLo = access.disp - state.frame.rspOffset;
+      const entryHi = entryLo + access.width;
+      const stored = access.width === 8 ? frameStoredValue(state, insn) : null;
+      for (const [off, prev] of state.frame.callerSlots.entries()) {
+        if (entryLo < off + 8 && entryHi > off) {
+          if (entryLo === off && access.width === 8) {
+            state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+          } else {
+            state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+          }
+        }
+      }
+      continue;
+    }
     const whole = access.width === 8 && frameSlotDepth(range.lo) === range.hi;
     const stored = whole ? frameStoredValue(state, insn) : null;
     let depth = frameSlotDepth(range.lo);
@@ -667,6 +690,20 @@ function recordArm64FrameStoreAt(
   width: number,
   stored: RegVal | null,
 ): void {
+  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+    const entryLo = disp - state.frame.rspOffset;
+    const entryHi = entryLo + width;
+    for (const [off, prev] of state.frame.callerSlots.entries()) {
+      if (entryLo < off + 8 && entryHi > off) {
+        if (entryLo === off && width === 8) {
+          state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+        } else {
+          state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+        }
+      }
+    }
+    return;
+  }
   const range = frameAccessRange(state.frame, disp, width);
   const whole = width === 8 && frameSlotDepth(range.lo) === range.hi;
   let depth = frameSlotDepth(range.lo);
@@ -698,6 +735,14 @@ function bitCeilMask(n: number): number {
 
 function readArm64FrameSlotAt(state: FlowState, disp: number, width: number): RegVal | null {
   if (width !== 8) {
+    return null;
+  }
+  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+    const entryOff = disp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      return cs.value;
+    }
     return null;
   }
   const range = frameAccessRange(state.frame, disp, width);
@@ -897,6 +942,16 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
   }
 
   writeReg(state, insn.dstReg, insn.dstSubReg, result, arch);
+}
+
+function writesXmm15Alias(writesRegs: readonly string[]): boolean {
+  for (let i = 0; i < writesRegs.length; i++) {
+    const r = writesRegs[i] as string;
+    if (r === "xmm15" || r === "ymm15" || r === "zmm15") {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isReturnInsn(insn: DecodedInsn): boolean {
@@ -1897,6 +1952,17 @@ export function syncWalks(
       }
     }
   }
+  if (after.frame.callerSlots !== undefined && after.frame.callerSlots.size > 0) {
+    for (const [off, cs] of after.frame.callerSlots.entries()) {
+      if (!cs.initialized) {
+        continue;
+      }
+      const synced = syncValueWalks(before, after, insn, writtenMask, cs.value, arch);
+      if (synced !== cs.value) {
+        after.frame.callerSlots.set(off, { initialized: true, value: synced });
+      }
+    }
+  }
 }
 
 /** Bitmask of the GPR indices 0..31 named in `regs`. */
@@ -2444,7 +2510,40 @@ export function applyInsn(
     };
   }
 
+  if (next.frame.xmm15Dirty !== undefined && writesXmm15Alias(insn.writesRegs)) {
+    if (insn.opName !== "vzeroupper") {
+      const legacySelfZero =
+        (insn.opName === "xorps" || insn.opName === "xorpd" || insn.opName === "pxor") &&
+        insn.dstReg === "xmm15" &&
+        insn.srcReg === "xmm15" &&
+        insn.memAccess.length === 0;
+      const vexSelfZero =
+        (insn.opName === "vpxor" ||
+          insn.opName === "vpxord" ||
+          insn.opName === "vpxorq" ||
+          insn.opName === "vxorps" ||
+          insn.opName === "vxorpd") &&
+        (insn.dstReg === "xmm15" || insn.dstReg === "ymm15" || insn.dstReg === "zmm15") &&
+        insn.srcReg !== null &&
+        insn.srcReg === insn.srcReg2 &&
+        insn.memAccess.length === 0 &&
+        (insn.evexMask === undefined || insn.evexMask === null);
+      next.frame.xmm15Dirty = !(legacySelfZero || vexSelfZero);
+    }
+  }
+
   if (isReturnInsn(insn)) {
+    if (next.frame.xmm15Dirty === true) {
+      return {
+        ok: false,
+        violation: bad(
+          "abi-violation",
+          insn,
+          "go-internal xmm15 zero register",
+          "xmm15 is not zero at this return under go-internal ABI",
+        ),
+      };
+    }
     for (const name of profile.calleeSaved) {
       const idx = archGprIndex(arch, name);
       const value = getRegIdx(next, idx);
