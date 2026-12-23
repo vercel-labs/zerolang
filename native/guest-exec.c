@@ -746,7 +746,9 @@ static const char *g_dump_input_path = NULL;
  * receipt was written against. */
 static int g_rw_input = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
+#if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
+#endif
 static shared_page g_share_snap;
 
 enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
@@ -1580,6 +1582,7 @@ static void child_run(const guest_plan *plan) {
     g_entry_regs[i] = value;
   }
   g_entry_vecs_given = plan->entry_vecs_given != 0;
+  g_store_vecs = g_read_vecs;
   if (plan->entry_vecs_given != 0) memcpy(g_entry_vecs, plan->entry_vecs, sizeof g_entry_vecs);
 #else
   /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
@@ -1979,6 +1982,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+#if GUEST_SUPPORTS_ENTRY_REGS
           if (g_read_vecs) {
             if (read_vecs(pid, st->vectors) != 0) {
               st->outcome = OUT_SETUP;
@@ -1987,6 +1991,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             }
             st->have_vectors = 1;
           }
+#endif
           if (g_dump_input_path != NULL && dump_input_region(pid, g_dump_input_path, g_share->input_len) != 0) {
             st->outcome = OUT_SETUP;
             kill_and_reap(pid, st);
@@ -2980,6 +2985,14 @@ int main(int argc, char **argv) {
       rw_input = 1;
       continue;
     }
+    if (strcmp(a, "--read-vecs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      g_read_vecs = 1;
+      continue;
+#else
+      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
     if (strcmp(a, "--require-namespaces") == 0) {
       require_namespaces = 1;
       continue;
@@ -3012,15 +3025,6 @@ int main(int argc, char **argv) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       const char *vec_code = "usage";
       if (parse_entry_vecs(v, entry_vec_values, &entry_vecs_given, &vec_code) != 0) return fail(2, vec_code, v);
-#else
-      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
-#endif
-    }
-    else if (strcmp(a, "--read-vecs") == 0) {
-#if GUEST_SUPPORTS_ENTRY_REGS
-      /* A flag with no value: continuing here keeps the next argument from being skipped. */
-      g_read_vecs = 1;
-      continue;
 #else
       return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
 #endif

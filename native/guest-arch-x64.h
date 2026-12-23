@@ -64,6 +64,10 @@ static uint64_t g_entry_regs[GUEST_ENTRY_REG_COUNT] __attribute__((used));
 static uint8_t g_entry_vecs[GUEST_ENTRY_VEC_COUNT][16] __attribute__((used)) __attribute__((aligned(16)));
 static uint8_t g_ret_vecs[GUEST_ENTRY_VEC_COUNT][16] __attribute__((used)) __attribute__((aligned(16)));
 static int g_entry_vecs_given __attribute__((used));
+/* Set when the parent asked for the registers after the call. Kept apart from the flag that
+ * loads them, so a readback alone reports what the guest left there rather than a table the
+ * stub never wrote. */
+static int g_store_vecs __attribute__((used));
 
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
@@ -107,7 +111,7 @@ __asm__(".text\n"
         "guest_trap_after_setup:\n"
         "  int3\n"
         "  callq *g_entry_code(%rip)\n"
-        "  cmpl $0, g_entry_vecs_given(%rip)\n"
+        "  cmpl $0, g_store_vecs(%rip)\n"
         "  je 2f\n"
         "  movdqu %xmm0, g_ret_vecs+0(%rip)\n"
         "  movdqu %xmm1, g_ret_vecs+16(%rip)\n"
