@@ -295,12 +295,14 @@ export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
         const mat = mod.materializeWasmTemplate(tpl);
         if (mat.ok) {
           const isMemory64 = typeof tpl.target === "string" && tpl.target.startsWith("wasm64-");
+          const isThreads = typeof tpl.target === "string" && tpl.target.endsWith("-threads");
           items.push({
             source: `template:${tpl.name}`,
             kind: "module",
             bytes: mat.bytes,
             validate: true,
             memory64: isMemory64,
+            threads: isThreads,
           });
         }
       }

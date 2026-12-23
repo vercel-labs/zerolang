@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -142,6 +142,9 @@ import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
+import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir } from "../coverage/safe-io.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.16.0";
@@ -234,7 +237,8 @@ export const USAGE = [
   "                                          refill its slack, verified before publication",
   "                                          (--intent-file and --tests-file replace the",
   "                                          criteria the revision is accepted against)",
-  "  zero test --project <dir>               verify every range and run its public cases",
+  "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
+  "                                          verify every range, run public cases, and optionally write counters",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
@@ -278,8 +282,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
-  "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
-  "                                          merge zerolang-covraw-v1 counter files with lineage checking",
+  "  zero coverage (report|merge) --project <dir> --counters <file-or-dir>...",
+  "                                          report or merge zerolang-covraw-v1 machine-code counters",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -1681,18 +1685,6 @@ function lintOffsetsCommand(args: Args): number {
   ) {
     return usageError(`unknown target "${target}"`);
   }
-  if (
-    target !== null &&
-    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
-  ) {
-    emit(JSON.stringify({
-      ok: false,
-      code: "target-not-implemented",
-      message: `WebAssembly threads offset checking is not yet implemented for target ${target}`,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -1710,10 +1702,12 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -2524,7 +2518,12 @@ function testCommand(args: Args): number {
       );
     }
   }
+  const coverageDirFlag = flagValue(args, "coverage-dir");
+  const wantCoverage = hasFlag(args, "coverage") || coverageDirFlag !== null;
   if (suite.kind === "empty") {
+    if (wantCoverage) {
+      return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2534,6 +2533,54 @@ function testCommand(args: Args): number {
       executed: false,
       cases: [],
       message: "every range verifies; the project has no public cases to run",
+    }, null, 2));
+    return EXIT_OK;
+  }
+  if (wantCoverage) {
+    const mapRes = buildProjectCoverageMap(project);
+    if (mapRes.ok === false) {
+      return refuse(mapRes.code, mapRes.message);
+    }
+    const covRan = runProjectLeafCasesWithCoverage(project, range, mapRes.map, VERSION);
+    const covCases: { name: string; ok: boolean; detail: string }[] = [];
+    for (const result of covRan.results) {
+      covCases.push({ name: result.name, ok: result.ok, detail: result.detail });
+    }
+    if (covRan.ok === false) {
+      if (covRan.status === EXIT_USAGE) {
+        process.stderr.write(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message }) + "\n");
+        return EXIT_USAGE;
+      }
+      emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    let rootBound: string | null = null;
+    if (coverageDirFlag !== null) {
+      const relCov = relative(resolve(project.dir), resolve(outDir));
+      if (relCov === "" || (!relCov.startsWith("..") && !relCov.startsWith(sep))) {
+        rootBound = project.dir;
+      }
+    }
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      ranges: project.file.ranges.length,
+      range_table: rangeTable(project),
+      range: range.range_id,
+      recorded_cases: recorded,
+      executed: true,
+      cases: covCases,
+      coverage_file: covPath,
+      coverage_run_id: covRan.covraw.run_id,
     }, null, 2));
     return EXIT_OK;
   }

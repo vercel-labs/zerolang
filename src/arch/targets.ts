@@ -10,8 +10,8 @@ import { SUPPORTED_ARCHS, type ArchId } from "./descriptor.ts";
 import { WASM_TARGETS, type WasmTargetId } from "../wasm/types.ts";
 
 /** Umbrella WebAssembly architecture names accepted by `--target` and `--arch`. */
-export type WasmArchId = "wasm32" | "wasm64";
-export const WASM_ARCHS: readonly WasmArchId[] = ["wasm32", "wasm64"];
+export type WasmArchId = "wasm32" | "wasm64" | "wasm32-threads" | "wasm64-threads";
+export const WASM_ARCHS: readonly WasmArchId[] = ["wasm32", "wasm64", "wasm32-threads", "wasm64-threads"];
 
 /** Targets accepted by `zero prove --target` and normalized by `hex-index`. */
 export type ProofTarget = ArchId | WasmArchId;
@@ -36,7 +36,9 @@ export type CtModelId =
   | "wasm32-ct-v1"
   | "wasm32-ct-strict-v1"
   | "wasm64-ct-v1"
-  | "wasm64-ct-strict-v1";
+  | "wasm64-ct-strict-v1"
+  | "wasm32-threads-ct-v1"
+  | "wasm64-threads-ct-v1";
 
 export const CT_MODEL_IDS: readonly CtModelId[] = [
   "x86_64-doitm-v1",
@@ -46,31 +48,43 @@ export const CT_MODEL_IDS: readonly CtModelId[] = [
   "wasm32-ct-strict-v1",
   "wasm64-ct-v1",
   "wasm64-ct-strict-v1",
+  "wasm32-threads-ct-v1",
+  "wasm64-threads-ct-v1",
 ];
 
 /**
  * Canonical `--target` values accepted by source-level CLI commands (`lint`, `fmt`,
  * `lint-offsets`, `offset propose`, `hex-index search`, `hex-index slice`):
- * Linux targets from `SUPPORTED_ARCHS`, umbrella `wasm32`/`wasm64`, and every
- * concrete target in `WASM_TARGETS`.
+ * Linux targets from `SUPPORTED_ARCHS`, umbrella `wasm32`/`wasm64`/`wasm32-threads`/`wasm64-threads`,
+ * and every concrete target in `WASM_TARGETS`.
  */
 export type CliTargetValue = ArchId | WasmArchId | WasmTargetId;
 
 function buildCliTargetValues(): readonly CliTargetValue[] {
   const out: CliTargetValue[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (v: CliTargetValue): void => {
+    if (!seen.has(v)) {
+      seen.add(v);
+      out.push(v);
+    }
+  };
   for (let i = 0; i < SUPPORTED_ARCHS.length; i += 1) {
-    out.push(SUPPORTED_ARCHS[i] as ArchId);
+    pushUnique(SUPPORTED_ARCHS[i] as ArchId);
   }
   for (let i = 0; i < WASM_ARCHS.length; i += 1) {
     const arch = WASM_ARCHS[i] as WasmArchId;
-    out.push(arch);
+    pushUnique(arch);
     const prefix = arch + "-";
     for (let j = 0; j < WASM_TARGETS.length; j += 1) {
       const target = WASM_TARGETS[j] as WasmTargetId;
       if (target.startsWith(prefix)) {
-        out.push(target);
+        pushUnique(target);
       }
     }
+  }
+  for (let j = 0; j < WASM_TARGETS.length; j += 1) {
+    pushUnique(WASM_TARGETS[j] as WasmTargetId);
   }
   return out;
 }

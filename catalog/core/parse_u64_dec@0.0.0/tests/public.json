@@ -1,109 +1,320 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "empty",
-      "input_hex": "",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 1,
-      "expected_rcx": 0
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 1,
+        "consumed": 0
+      }
     },
     {
       "name": "zero",
-      "input_hex": "30",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 0,
-      "expected_rcx": 1
+      "buffers": {
+        "buf": "30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 0,
+        "consumed": 1
+      }
     },
     {
       "name": "leading_zeros",
-      "input_hex": "303030303030303030303030303030303030303030303432",
-      "expected_rax_hex": "000000000000002a",
-      "expected_rdx": 0,
-      "expected_rcx": 24
+      "buffers": {
+        "buf": "303030303030303030303030303030303030303030303432"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "val": {
+          "u64": "0x2a"
+        },
+        "status": 0,
+        "consumed": 24
+      }
     },
     {
       "name": "one",
-      "input_hex": "31",
-      "expected_rax_hex": "0000000000000001",
-      "expected_rdx": 0,
-      "expected_rcx": 1
+      "buffers": {
+        "buf": "31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "val": {
+          "u64": "0x1"
+        },
+        "status": 0,
+        "consumed": 1
+      }
     },
     {
       "name": "int64_max",
-      "input_hex": "39323233333732303336383534373735383037",
-      "expected_rax_hex": "7fffffffffffffff",
-      "expected_rdx": 0,
-      "expected_rcx": 19
+      "buffers": {
+        "buf": "39323233333732303336383534373735383037"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "val": {
+          "u64": "0x7fffffffffffffff"
+        },
+        "status": 0,
+        "consumed": 19
+      }
     },
     {
       "name": "uint64_max",
-      "input_hex": "3138343436373434303733373039353531363135",
-      "expected_rax_hex": "ffffffffffffffff",
-      "expected_rdx": 0,
-      "expected_rcx": 20
+      "buffers": {
+        "buf": "3138343436373434303733373039353531363135"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "val": {
+          "u64": "0xffffffffffffffff"
+        },
+        "status": 0,
+        "consumed": 20
+      }
     },
     {
       "name": "uint64_max_with_leading_zeros",
-      "input_hex": "303030303138343436373434303733373039353531363135",
-      "expected_rax_hex": "ffffffffffffffff",
-      "expected_rdx": 0,
-      "expected_rcx": 24
+      "buffers": {
+        "buf": "303030303138343436373434303733373039353531363135"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "val": {
+          "u64": "0xffffffffffffffff"
+        },
+        "status": 0,
+        "consumed": 24
+      }
     },
     {
       "name": "overflow_max_plus_1",
-      "input_hex": "3138343436373434303733373039353531363136",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 3,
-      "expected_rcx": 19
+      "buffers": {
+        "buf": "3138343436373434303733373039353531363136"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 3,
+        "consumed": 19
+      }
     },
     {
       "name": "overflow_prefix_above_div10",
-      "input_hex": "3138343436373434303733373039353531363230",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 3,
-      "expected_rcx": 19
+      "buffers": {
+        "buf": "3138343436373434303733373039353531363230"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 3,
+        "consumed": 19
+      }
     },
     {
       "name": "overflow_21_digits",
-      "input_hex": "313834343637343430373337303935353136313530",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 3,
-      "expected_rcx": 20
+      "buffers": {
+        "buf": "313834343637343430373337303935353136313530"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 3,
+        "consumed": 20
+      }
     },
     {
       "name": "bad_digit_minus",
-      "input_hex": "2d31",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 2,
-      "expected_rcx": 0
+      "buffers": {
+        "buf": "2d31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2,
+        "consumed": 0
+      }
     },
     {
       "name": "bad_digit_plus",
-      "input_hex": "2b31",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 2,
-      "expected_rcx": 0
+      "buffers": {
+        "buf": "2b31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2,
+        "consumed": 0
+      }
     },
     {
       "name": "bad_digit_slash",
-      "input_hex": "31322f33",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 2,
-      "expected_rcx": 2
+      "buffers": {
+        "buf": "31322f33"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2,
+        "consumed": 2
+      }
     },
     {
       "name": "bad_digit_colon",
-      "input_hex": "31323a33",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 2,
-      "expected_rcx": 2
+      "buffers": {
+        "buf": "31323a33"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2,
+        "consumed": 2
+      }
     },
     {
       "name": "bad_digit_trailing_newline",
-      "input_hex": "3132330a",
-      "expected_rax_hex": "0000000000000000",
-      "expected_rdx": 2,
-      "expected_rcx": 3
+      "buffers": {
+        "buf": "3132330a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2,
+        "consumed": 3
+      }
     }
   ]
 }

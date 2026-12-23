@@ -152,17 +152,29 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). Downstream consumers (`verify-wasm-leaf`, built-in interpreter, hex tools,
-  `hex-index`, `prove`, `side-channel`, and `coverage`) currently refuse threads targets and
-  shared/atomic modules fail-closed (`target-not-implemented` / `cov-target-unsupported`).
-- The static verifier for `wasm32-*` and `wasm64-*` functions (`zero verify-wasm-leaf`), checking
-  the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
-  reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
-  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
-  preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
-  `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
-- The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
-  wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
+  or profile). `zero coverage` currently refuses threads targets fail-closed
+  (`cov-target-unsupported`); raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
+  module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
+  raw bodies carry no memory/sharedness/import context.
+- The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
+  (`zero verify-wasm-leaf --wasm`), checking the profile's instruction allowlist, bounded `i32`
+  and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
+  sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI memory effects
+  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, 2-pass sound `alignMod` atomic
+  alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
+  refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
+  refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
+  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed; threads
+  results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
+  templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
+  `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,
+  `wasm32-browser-threads`, `wasm64-core-threads`, and `wasm64-browser-threads`.
+- The TypeScript interpreter, which steps `wasm32`, `wasm64` (Memory64), and WebAssembly Threads
+  (`0x03`/`0x07` shared linear memory and all 67 `0xfe` atomic opcodes in single-thread mode,
+  with exact alignment -> bounds -> sharedness trap checking, bidirectional import sharedness
+  checks, deterministic wall-clock-independent virtual `wait` budgets, and a seeded shared-memory
+  interference injector) with fuel, wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory`
+  ceiling), and call-depth limits.
   `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
   and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset to
   a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
@@ -173,13 +185,22 @@ This build implements:
   step counts, and `--source` line mapping.
 - Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `pack`, and
   `--experimental=hex-index` `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` /
-  `validate-wasm` / `verify-wasm-leaf`) for both `wasm32-*` and `wasm64-*`, decoding 64-bit
-  Memory64 limits and `memarg` offsets when targeting `wasm64-*` while refusing them under
-  `wasm32-*`.
-- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64`),
+  `validate-wasm` / `verify-wasm-leaf`) for `wasm32-*`, `wasm64-*`, and the opt-in WebAssembly
+  Threads targets (`wasm32-threads`, `wasm64-threads`, `wasm{32,64}-{core,browser}-threads`),
+  decoding 64-bit Memory64 limits/`memarg` offsets when targeting `wasm64-*` and `0xfe` atomic
+  instructions (with exact-natural-alignment lint, non-minimal `0xfe` LEB128 advisories, and
+  atomic read/write search classification) when targeting threads while refusing them under
+  legacy targets (scoped `verify-wasm-leaf` stays refused for threads).
+- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64|wasm32-threads|wasm64-threads`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
-  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
-  provenance, and `host_jit_erasure_unverified: true` receipts (`lowering: "wasm64-v1"`).
+  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` / `wasm32-threads-ct-v1` /
+  `wasm64-threads-ct-v1` constant-time models, 64-bit `(lo, hi)` taint provenance, and
+  `host_jit_erasure_unverified: true` receipts (`lowering: "wasm32-v1"`, `"wasm64-v1"`,
+  `"wasm32-threads-v1"`, `"wasm64-threads-v1"`). Phase 1 `wasm32-threads` and `wasm64-threads`
+  proving and constant-time checks cover **unshared linear-memory (`single-thread-atomics`) modules
+  only** and unconditionally refuse shared-memory modules (`prove-shared-memory-unsupported` /
+  `ct-shared-memory-unsupported`); proofs or CT certificates on an unshared module make no claim
+  about the same bytes in a shared module.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,

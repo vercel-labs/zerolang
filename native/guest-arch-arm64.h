@@ -12,6 +12,8 @@
 #include <sys/uio.h>
 
 #define GUEST_ARCH_NAME "linux-aarch64"
+#define GUEST_SUPPORTS_ENTRY_REGS 0
+#define GUEST_ENTRY_REG_COUNT 0
 #define GUEST_ELF_MACHINE 183
 #define GUEST_AUDIT_ARCH AUDIT_ARCH_AARCH64
 

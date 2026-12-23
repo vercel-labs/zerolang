@@ -1,0 +1,236 @@
+/**
+ * Contract-driven planning for catalog cases.
+ *
+ * A plan turns one `zerolang-catalog-cases-v2` case into the exact machine state its
+ * contract names: a single input image holding every named buffer, one register value per
+ * parameter, and the expected return values and post images to compare afterwards. The
+ * planner is pure, so both execution backends (guest-exec for Linux x86-64 and the built-in
+ * AArch64 emulator) consume the same plan and a test can check the layout without a guest.
+ */
+import { parseHexInput } from "../verify/parse-hex.ts";
+import type { CaseParamArg, CaseReturnExpectation, CatalogCase } from "./cases.ts";
+import type { ContractParam, RoutineContract } from "./schema.ts";
+
+export type PlannedRegister = { name: string; kind: "int"; reg: string; lo: number; hi: number };
+export type PlannedSpan = { name: string; kind: "span"; reg: string; offset: number; len: number };
+/** A float or four-float parameter, which the ABI passes in a vector register. */
+export type PlannedVector = { name: string; kind: "vec"; reg: string; bytes: number[] };
+export type PlannedParam = PlannedRegister | PlannedSpan | PlannedVector;
+
+export type PlannedBuffer = { name: string; offset: number; bytes: number[]; writable: boolean };
+
+export type PlannedExpectation =
+  | { name: string; kind: "null" }
+  | { name: string; kind: "int"; dec: string; lo: number; hi: number }
+  | { name: string; kind: "ptr"; buffer: string; offset: number }
+  | { name: string; kind: "param"; param: string }
+  | { name: string; kind: "f32" | "vec4f"; bytes: number[]; tolerance?: number };
+
+export type CasePlan = {
+  name: string;
+  image: number[];
+  buffers: PlannedBuffer[];
+  params: PlannedParam[];
+  returns: PlannedExpectation[];
+  /** The contract register each named return is read from. */
+  returnRegs: Record<string, string>;
+  /** Initial vector registers, by name, each padded to the 16-byte register width. */
+  vecs: Record<string, number[]>;
+  post: { buffer: string; bytes: number[] }[];
+  target: string;
+};
+
+export type PlanResult = { ok: true; plan: CasePlan } | { ok: false; code: string; message: string };
+
+const BUFFER_ALIGN = 16;
+
+function bytesOf(hex: string): number[] | null {
+  if (hex.trim().length === 0) return [];
+  const parsed = parseHexInput(hex);
+  return parsed.ok ? parsed.bytes : null;
+}
+
+/** Splits a canonical decimal string into 64-bit low and high words without BigInt. */
+export function splitU64(dec: string): { lo: number; hi: number } {
+  let hi = 0;
+  let rem = "";
+  for (const ch of dec) {
+    const cur = rem + ch;
+    const q = Math.floor(Number(cur) / 4294967296);
+    const r = Number(cur) - q * 4294967296;
+    hi = hi * 10 + q;
+    rem = String(r);
+  }
+  return { lo: Number(rem), hi };
+}
+
+function alignUp(value: number, align: number): number {
+  return align <= 1 ? value : Math.ceil(value / align) * align;
+}
+
+function isWritable(param: ContractParam): boolean {
+  return (param.kind === "ptr" || param.kind === "struct_ptr") && (param.access === "write" || param.access === "readwrite");
+}
+
+/**
+ * Plans one case against its contract. Buffers are laid out in declaration order, each
+ * aligned to the strictest alignment any parameter pointing into it declares. A parameter
+ * shape the backends cannot marshal yet is refused as `case-unsupported`, never skipped.
+ */
+export function planCase(one: CatalogCase, contract: RoutineContract): PlanResult {
+  const byName = new Map<string, ContractParam>();
+  for (const p of contract.abi.params) byName.set(p.name, p);
+
+  const bufferNames = Object.keys(one.buffers);
+  const alignFor = new Map<string, number>();
+  for (const p of contract.abi.params) {
+    const arg = one.params[p.name];
+    if (arg === undefined || arg.kind !== "span") continue;
+    const current = alignFor.get(arg.buffer) ?? BUFFER_ALIGN;
+    const own = p.kind === "ptr" || p.kind === "struct_ptr" ? p.align : 1;
+    alignFor.set(arg.buffer, Math.max(current, own, BUFFER_ALIGN));
+  }
+
+  const buffers: PlannedBuffer[] = [];
+  const image: number[] = [];
+  for (const name of bufferNames) {
+    const bytes = bytesOf(one.buffers[name] as string);
+    if (bytes === null) return { ok: false, code: "case-buffer-hex", message: `buffer ${name} is not hexadecimal` };
+    const offset = alignUp(image.length, alignFor.get(name) ?? BUFFER_ALIGN);
+    while (image.length < offset) image.push(0);
+    for (const byte of bytes) image.push(byte);
+    let writable = false;
+    for (const p of contract.abi.params) {
+      const arg = one.params[p.name];
+      if (arg !== undefined && arg.kind === "span" && arg.buffer === name && isWritable(p)) writable = true;
+    }
+    buffers.push({ name, offset, bytes, writable });
+  }
+
+  const params: PlannedParam[] = [];
+  const vecs: Record<string, number[]> = {};
+  for (const p of contract.abi.params) {
+    const arg = one.params[p.name] as CaseParamArg;
+    if (arg.kind === "u64") {
+      const split = splitU64(arg.dec);
+      params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
+      continue;
+    }
+    if (arg.kind === "span") {
+      const buffer = buffers.find((b) => b.name === arg.buffer);
+      if (buffer === undefined) return { ok: false, code: "case-missing-buffer", message: `parameter ${p.name} points at an undeclared buffer` };
+      params.push({ name: p.name, kind: "span", reg: p.reg, offset: buffer.offset + arg.offset, len: arg.len });
+      continue;
+    }
+    if (arg.kind === "f32" || arg.kind === "vec4f") {
+      const bytes = bytesOf(arg.hex);
+      if (bytes === null) return { ok: false, code: "case-param-hex", message: `parameter ${p.name} is not hexadecimal` };
+      const width = p.kind === "f32" ? 4 : 16;
+      if (bytes.length !== width) {
+        return { ok: false, code: "case-param-width", message: `parameter ${p.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
+      }
+      while (bytes.length < 16) bytes.push(0);
+      vecs[p.reg] = bytes;
+      params.push({ name: p.name, kind: "vec", reg: p.reg, bytes });
+      continue;
+    }
+    return { ok: false, code: "case-unsupported", message: `parameter ${p.name} is not a shape the backends marshal` };
+  }
+
+  const returns: PlannedExpectation[] = [];
+  const returnRegs: Record<string, string> = {};
+  for (const r of contract.abi.returns) {
+    const expected: CaseReturnExpectation | undefined = one.returns[r.name];
+    if (expected === undefined) continue;
+    if (expected.kind === "u64") {
+      const split = splitU64(expected.dec);
+      returns.push({ name: r.name, kind: "int", dec: expected.dec, lo: split.lo, hi: split.hi });
+      returnRegs[r.name] = r.reg;
+      continue;
+    }
+    if (expected.kind === "span") {
+      returns.push({ name: r.name, kind: "ptr", buffer: expected.buffer, offset: expected.offset });
+      returnRegs[r.name] = r.reg;
+      continue;
+    }
+    if (expected.kind === "param") {
+      returns.push({ name: r.name, kind: "param", param: expected.param });
+      returnRegs[r.name] = r.reg;
+      continue;
+    }
+    if (expected.kind === "null") {
+      returns.push({ name: r.name, kind: "null" });
+      returnRegs[r.name] = r.reg;
+      continue;
+    }
+    const bytes = bytesOf(expected.hex);
+    if (bytes === null) return { ok: false, code: "case-return-hex", message: `return ${r.name} is not hexadecimal` };
+    const width = expected.kind === "f32" ? 4 : 16;
+    if (bytes.length !== width) {
+      return { ok: false, code: "case-return-width", message: `return ${r.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
+    }
+    returns.push({ name: r.name, kind: expected.kind, bytes, tolerance: expected.tolerance });
+    returnRegs[r.name] = r.reg;
+  }
+
+  const post: { buffer: string; bytes: number[] }[] = [];
+  for (const name of Object.keys(one.post)) {
+    const bytes = bytesOf(one.post[name] as string);
+    if (bytes === null) return { ok: false, code: "case-post-hex", message: `post image for ${name} is not hexadecimal` };
+    post.push({ buffer: name, bytes });
+  }
+
+  /* The guest right-aligns this image against the top of its input region, so the base moves
+   * with the image length: a length that is not a multiple of the strictest alignment would
+   * hand an aligned routine a misaligned pointer even though every declared offset is aligned.
+   * Padding at the end keeps the base aligned and changes no buffer's bytes. */
+  let imageAlign = BUFFER_ALIGN;
+  for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
+  while (image.length % imageAlign !== 0) image.push(0);
+
+  return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, vecs, post, target: contract.target } };
+}
+
+/** Reads the 64-bit value a register holds, low and high words. */
+export function joinU64(lo: number, hi: number): { dec: string } {
+  // hi * 2^32 + lo as a decimal string, without BigInt.
+  let dec = "1";
+  for (let i = 0; i < 32; i++) dec = mulAdd(dec, 2, 0);
+  dec = mulAdd(dec, hi, lo);
+  return { dec };
+}
+
+function mulAdd(dec: string, mul: number, add: number): string {
+  let carry = add;
+  let out = "";
+  for (let i = dec.length - 1; i >= 0; i--) {
+    const v = Number(dec.charAt(i)) * mul + carry;
+    out = String(v % 10) + out;
+    carry = Math.floor(v / 10);
+  }
+  while (carry > 0) {
+    out = String(carry % 10) + out;
+    carry = Math.floor(carry / 10);
+  }
+  return out.replace(/^0+(?=.)/, "");
+}
+
+/** Why a case could not run, in the categories the report keeps separate. */
+export type CaseStatus = "executed" | "unsupported" | "empty" | "failed" | "host_unavailable";
+
+export type CaseOutcome = {
+  name: string;
+  status: CaseStatus;
+  detail: string;
+};
+
+export type CaseSuiteReport = {
+  bundle: string;
+  target: string;
+  executed: number;
+  unsupported: number;
+  empty: number;
+  failed: number;
+  hostUnavailable: number;
+  cases: CaseOutcome[];
+};
