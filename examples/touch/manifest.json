@@ -8,5 +8,6 @@
     "src/x86_64/touch.hex": "sha256:552cc13841b341988af9c213fd208962e9ac6b0b7d2417b3f7be42d3018b186d",
     "tests/touch.test.ts": "sha256:49a8289c9fa93c93a0853d9b774142b1187a3eec0122d5f3960c4c6fc0ff9bf1"
   },
-  "bundle_digest": "sha256:ec0290169482bcf5c0dfb5504946427a7ef84df1a99d6f44889cba1e3920d34a"
+  "bundle_digest": "sha256:8c866c677f29d276dab3604d33e04a92665591d8e2caed3524bb9f69208af62c",
+  "tests_digest": "sha256:74f1b0d2e85d6e0de3420a8a5cfa5bd2e2842b957979dde50a834d5eb5d030dc"
 }
