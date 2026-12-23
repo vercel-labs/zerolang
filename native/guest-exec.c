@@ -105,9 +105,7 @@
 #include <sys/syscall.h>
 #include <sys/user.h>
 #include <sys/wait.h>
-#if defined(__aarch64__)
 #include <sys/auxv.h>
-#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -616,7 +614,7 @@ typedef struct {
 } elf_segment;
 
 typedef struct {
-  uint64_t entry, phoff, phentsize, phnum;
+  uint64_t entry, phoff, phentsize, phnum, phdr_va;
   int count;
   elf_segment segment[MAX_SEGMENTS];
 } elf_image;
@@ -944,6 +942,30 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       }
     }
   }
+  int phdr_mapped = 0;
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    if ((seg->flags & PF_R) == 0) continue;
+    uint64_t raw_file_off = 0, seg_file_end = 0;
+    if (add_u64(seg->file_off, seg->page_off, &raw_file_off) != 0 ||
+        add_u64(seg->file_off, seg->file_size, &seg_file_end) != 0) {
+      *error = "elf-segment";
+      return -1;
+    }
+    if (img->phoff >= raw_file_off && ph_end <= seg_file_end) {
+      uint64_t delta = img->phoff - seg->file_off;
+      if (add_u64(seg->base, delta, &img->phdr_va) != 0) {
+        *error = "elf-phdr-unmapped";
+        return -1;
+      }
+      phdr_mapped = 1;
+      break;
+    }
+  }
+  if (!phdr_mapped) {
+    *error = "elf-phdr-unmapped";
+    return -1;
+  }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
     uint64_t seg_end = 0;
@@ -1089,10 +1111,11 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     close(fd);
   }
 
-  /* argc, argv, the null that ends it, the null that ends an empty environment, and 13
-   * auxiliary pairs plus AT_NULL. The count is fixed, so the vector's address is known
-   * before any of it is written. */
-  const uint64_t aux_pairs = 14;
+  /* argc, argv, the null that ends it, the null that ends an empty environment, and 17
+   * auxiliary pairs plus AT_NULL. AT_SYSINFO_EHDR is intentionally omitted so runtimes
+   * fall back to real supervised syscalls rather than an unmapped vDSO page. The count
+   * is fixed, so the vector's address is known before any of it is written. */
+  const uint64_t aux_pairs = 18;
   const uint64_t words = 1 + (uint64_t)plan->argc + 1 + 1 + 2 * aux_pairs;
   top &= ~(uint64_t)15;
   uint64_t vec_bytes = 0, min_bytes = 0;
@@ -1105,17 +1128,20 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     sp -= 8; /* the ABI enters with a 16-byte aligned stack */
   }
   if (sp - base < 64) return -1;
-  uint64_t phdr = 0;
-  if (add_u64(img->segment[0].base, img->phoff, &phdr) != 0) return -1;
+  long clktck = sysconf(_SC_CLK_TCK);
+  uint64_t hz = clktck > 0 ? (uint64_t)clktck : (uint64_t)100;
+  uint64_t hwcap = (uint64_t)getauxval(AT_HWCAP);
+  uint64_t hwcap2 = (uint64_t)getauxval(AT_HWCAP2);
+  uint64_t execfn = plan->argc > 0 ? argp[0] : 0;
   uint64_t *w = (uint64_t *)(uintptr_t)sp;
   uint64_t k = 0;
   w[k++] = (uint64_t)plan->argc;
   for (int i = 0; i < plan->argc; i++) w[k++] = argp[i];
   w[k++] = 0;
   w[k++] = 0; /* envp is empty: the guest is given no environment */
-  w[k++] = 4; w[k++] = PAGE;                              /* AT_PHENT */
+  w[k++] = 4; w[k++] = img->phentsize;                    /* AT_PHENT */
   w[k++] = 5; w[k++] = img->phnum;                        /* AT_PHNUM */
-  w[k++] = 3; w[k++] = phdr;                              /* AT_PHDR */
+  w[k++] = 3; w[k++] = img->phdr_va;                      /* AT_PHDR */
   w[k++] = 6; w[k++] = PAGE;                              /* AT_PAGESZ */
   w[k++] = 9; w[k++] = img->entry;                        /* AT_ENTRY */
   w[k++] = 7; w[k++] = 0;                                 /* AT_BASE: no loader */
@@ -1124,9 +1150,13 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
   w[k++] = 12; w[k++] = (uint64_t)geteuid();              /* AT_EUID */
   w[k++] = 13; w[k++] = (uint64_t)getgid();               /* AT_GID */
   w[k++] = 14; w[k++] = (uint64_t)getegid();              /* AT_EGID */
+  w[k++] = 16; w[k++] = hwcap;                            /* AT_HWCAP */
+  w[k++] = 17; w[k++] = hz;                               /* AT_CLKTCK */
   w[k++] = 23; w[k++] = 0;                                /* AT_SECURE */
-  w[k++] = 25; w[k++] = random_bytes;                      /* AT_RANDOM */
-  w[k++] = 0; w[k++] = 0;                                  /* AT_NULL */
+  w[k++] = 25; w[k++] = random_bytes;                     /* AT_RANDOM */
+  w[k++] = 26; w[k++] = hwcap2;                           /* AT_HWCAP2 */
+  w[k++] = 31; w[k++] = execfn;                           /* AT_EXECFN */
+  w[k++] = 0; w[k++] = 0;                                 /* AT_NULL */
   if (k != words) return -1; /* the count above and the vector written here disagree */
   *sp_out = sp;
   return 0;
