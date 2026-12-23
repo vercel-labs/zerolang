@@ -1226,6 +1226,8 @@ export function prepareCallByIndex(
   inst.fuelRemaining = inst.limits.fuel;
   inst.fuelConsumed = 0;
   inst.steps = 0;
+  inst.virtualWaitNsLo = 0;
+  inst.virtualWaitNsHi = 0;
   const now = Date.now();
   inst.startWallMs = now;
   inst.deadlineWallMs = inst.limits.timeoutMs < 0 ? -1 : now + inst.limits.timeoutMs;
@@ -3810,28 +3812,33 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     const expHi = width === 8 ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
     const addrLo = (valA[inst.sp - 3] as number) >>> 0;
     const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
-    inst.sp -= 3;
     const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
-    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    if (!acc.ok) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    }
     if (mem.isShared !== true) {
+      inst.sp -= 3;
       return {
         kind: "trap",
         trap: "atomic-wait-on-unshared-memory",
         detail: "atomic wait on non-shared memory",
       };
     }
-    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
     readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
     const curLo = ATOMIC_OLD_OUT[0] as number;
     const curHi = ATOMIC_OLD_OUT[1] as number;
     const equal = width === 4 ? curLo === expLo : curLo === expLo && curHi === expHi;
     let result = 1; // 1 = not-equal
     if (equal) {
+      const isNegativeTimeout = (timeoutHi & 0x80000000) !== 0;
       if (inst.interference !== null && inst.interference.injectWaitNotify) {
-        result = (nextInterfereU32(inst.interference) & 1) === 0 ? 0 : 2;
+        // Per WebAssembly Threads spec, a negative timeout (infinite wait) can never return 2 (timed-out).
+        result = isNegativeTimeout ? 0 : (nextInterfereU32(inst.interference) & 1) === 0 ? 0 : 2;
       } else if (timeoutLo === 0 && timeoutHi === 0) {
         result = 2; // 2 = timed-out immediately
-      } else if ((timeoutHi & 0x80000000) !== 0) {
+      } else if (isNegativeTimeout) {
+        // Leave operands on the stack and PC unchanged so resuming after an external write works cleanly.
         return {
           kind: "stop",
           reason: "blocked-wait",
@@ -3858,7 +3865,8 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
         result = 2; // 2 = timed-out within virtual budget
       }
     }
-    const out = inst.sp;
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
+    const out = inst.sp - 3;
     inst.sp = out + 1;
     valTag[out] = VAL_I32;
     valA[out] = result >>> 0;

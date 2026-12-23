@@ -51,6 +51,8 @@ import {
   i64Val,
   instantiateModule,
   parseI64Text,
+  prepareCall,
+  run,
   I64_OUT,
   type ImportEntry,
   type WasmValue,
@@ -277,13 +279,57 @@ test("deterministic single-thread wait32/wait64 handles finite virtual budget, o
     if (r.status === "stopped") assert.equal(r.reason, "timeout");
   }
 
-  // Negative timeout (-1): stops immediately with "blocked-wait" (never hangs!)
+  // Negative timeout (-1): stops immediately with "blocked-wait" preserving operand stack and PC,
+  // so mutating memory externally and resuming cleanly re-executes wait and returns 1 (not-equal).
   const inst4 = instantiateModule(dec.module, { limits: null, imports: null, hooks: null });
   assert.equal(inst4.ok, true);
   if (inst4.ok) {
-    const r = callExport(inst4.instance, "wait_inf", []);
+    assert.equal(prepareCall(inst4.instance, "wait_inf", []).ok, true);
+    const r = run(inst4.instance);
     assert.equal(r.status, "stopped");
     if (r.status === "stopped") assert.equal(r.reason, "blocked-wait");
+    assert.equal(inst4.instance.sp, 3, "stopped wait must preserve all 3 operands on the stack");
+    // External write changes [0] from 0 -> 1, then resuming completes cleanly with 1 (not-equal).
+    inst4.instance.memories[0]!.bytes[0] = 1;
+    const resumed = run(inst4.instance);
+    assert.equal(resumed.status, "returned");
+    if (resumed.status === "returned") {
+      assert.equal(resumed.values.length, 1);
+      assert.equal(resumed.values[0]!.a, 1);
+    }
+  }
+
+  // Independent export calls reset virtualWaitNs per invocation so repeated valid calls never accumulate.
+  const inst5 = instantiateModule(dec.module, {
+    limits: { maxVirtualWaitNs: 1_000_000_000 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(inst5.ok, true);
+  if (inst5.ok) {
+    for (let k = 0; k < 5; k++) {
+      const r = callExport(inst5.instance, "wait_finite", [i64Val(400_000_000, 0)]);
+      assert.equal(r.status, "returned", `independent call #${String(k)} should stay within budget`);
+      if (r.status === "returned") assert.equal(r.values[0]!.a, 4);
+    }
+  }
+
+  // Interference injector MUST never return 2 (timed-out) for negative-timeout (infinite) waits.
+  for (let seed = 1; seed <= 32; seed++) {
+    const instInf = instantiateModule(dec.module, {
+      limits: null,
+      imports: null,
+      hooks: null,
+      interference: { seed, mutateBytes: false, injectWaitNotify: true, growMemory: false },
+    });
+    assert.equal(instInf.ok, true);
+    if (instInf.ok) {
+      const r = callExport(instInf.instance, "wait_inf", []);
+      assert.equal(r.status, "returned");
+      if (r.status === "returned") {
+        assert.equal(r.values[0]!.a, 0, `seed ${String(seed)}: negative-timeout wait must return 0 (woken), never 2`);
+      }
+    }
   }
 });
 
