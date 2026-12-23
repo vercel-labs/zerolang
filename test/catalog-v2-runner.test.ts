@@ -695,3 +695,38 @@ test("a case that expects pipe bytes fails when the routine writes none", () => 
   assert.equal(report.failed, 1, JSON.stringify(report.cases));
   assert.match(report.cases[0]?.detail ?? "", /the pipe holds nothing, the case expects cafebabe/);
 });
+
+// mov rbx, 40 ; loop: mov eax, 1 ; syscall ; dec rbx ; jnz loop ; ret -- writes the descriptor and
+// buffer the case names forty times, far past what a case can capture
+const WRITE_PAST_THE_CAPTURE = [
+  0x48, 0xc7, 0xc3, 0x28, 0x00, 0x00, 0x00, // mov rbx, 40
+  0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (write)
+  0x0f, 0x05, // syscall
+  0x48, 0xff, 0xcb, // dec rbx
+  0x75, 0xf4, // jnz -12
+  0xc3, // ret
+];
+
+test("a routine that writes past the capture cannot satisfy a shorter expectation", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "writes_more_than_the_capture",
+          syscalls: ["write"],
+          pipe_out: "abab",
+          buffers: { buf: "ab".repeat(4096) },
+          params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4096 }, count: 4096 },
+          returns: { bytes_written: 4096 },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("sys/write@0.0.0");
+  const report = runPublicCases(contract.id, WRITE_PAST_THE_CAPTURE, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(report.cases[0]?.detail ?? "", /wrote more than the 65536 bytes a case can capture/);
+});

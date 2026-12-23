@@ -480,9 +480,18 @@ function sameValue(a: string | null, b: string): boolean {
   return left !== null && right !== null && left === right;
 }
 
+/** One byte past the expectation, so a write that goes on past it is visible. */
+function pipeOutCap(plan: CasePlan): number {
+  const expected = plan.pipeOut === undefined ? 0 : plan.pipeOut.length / 2;
+  return expected + 1;
+}
+
 /** What the routine wrote to its pipe, against what the case says it must write. */
 function checkPipeOut(plan: CasePlan, reply: RunReply): string {
   if (plan.pipeOut === undefined) return "";
+  if (reply.run.pipeOutTruncated === true) {
+    return "the routine wrote more than the " + String(65536) + " bytes a case can capture";
+  }
   const got = reply.run.pipeOut ?? "";
   if (got === plan.pipeOut) return "";
   return "the pipe holds " + (got === "" ? "nothing" : got) + ", the case expects " + plan.pipeOut;
@@ -735,6 +744,7 @@ function runV2Cases(
         leafSyscalls: last.syscalls,
         pipeIn: last.pipeIn,
         pipeOut: last.pipeOut !== undefined,
+        pipeOutCap: pipeOutCap(last),
         rwInput: true,
         dumpInput: last.post.length > 0,
       });
@@ -842,6 +852,7 @@ function runV2Cases(
         leafSyscalls: plan.syscalls,
         pipeIn: plan.pipeIn,
         pipeOut: plan.pipeOut !== undefined,
+        pipeOutCap: pipeOutCap(plan),
         dumpInput: plan.post.length > 0 || many,
       });
       if (reply.error !== "") {

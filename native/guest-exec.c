@@ -866,6 +866,9 @@ static uint64_t g_input_addr = 0;
  * carries between them. Each call names its own entry registers; a call with none reuses the
  * previous set, which is what a case that only changes one value wants. */
 #define MAX_CALLS 64
+/* What a case can capture from the pipe its routine writes: the same bound a buffer has. A
+ * routine that writes past it is reported as truncating, never silently cut short. */
+#define MAX_PIPE_OUT 65536u
 static int g_calls = 1;
 #if GUEST_SUPPORTS_ENTRY_REGS
 static uint64_t g_call_regs[MAX_CALLS][GUEST_ENTRY_REG_COUNT];
@@ -878,6 +881,7 @@ static int g_call_rows = 0;
 static const char *g_pipe_in_hex = NULL;
 static int g_pipe_in_none = 0;
 static int g_pipe_out_wanted = 0;
+static uint64_t g_pipe_out_cap = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -1915,7 +1919,7 @@ typedef struct {
 } cov_edge;
 
 typedef struct {
-  int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
+  int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd, pipe_fd;
   int offset_known, hw_armed;
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
@@ -1923,8 +1927,6 @@ typedef struct {
   /* Each call a re-entrant run made, in order, and how many there were. */
   int calls_done;
   uint64_t call_results[MAX_CALLS];
-  uint8_t pipe_out[4096];
-  size_t pipe_out_len;
   int have_pipe_out;
   int have_vectors;
   uint8_t vectors[16][16];
@@ -1937,7 +1939,7 @@ typedef struct {
   uint64_t cov_steps, cov_max_steps;
   uint32_t cov_prev_off;
   int cov_have_prev, cov_truncated, cov_saturated;
-  capture out, err;
+  capture out, err, pipe_out;
 } run_state;
 
 static inline void cov_inc(uint64_t *slot, int *saturated) {
@@ -2007,7 +2009,7 @@ static void kill_and_reap(int pid, run_state *st) {
   st->reaped = 1;
 }
 
-typedef struct { capture *out, *err; int out_fd, err_fd; } pipes;
+typedef struct { capture *out, *err, *pipe; int out_fd, err_fd, pipe_fd; } pipes;
 
 /* Wait for one stop or exit, draining the pipes meanwhile.
  * 1 = stopped or exited, 0 = deadline passed, -1 = the child is gone.
@@ -2017,7 +2019,7 @@ typedef struct { capture *out, *err; int out_fd, err_fd; } pipes;
  * microsecond range. A child running under a plain continue needs no polling either, but
  * the deadline still has to be checked, so there the parent sleeps briefly. */
 static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *timed_out, int spin) {
-  struct pollfd fds[2] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}};
+  struct pollfd fds[3] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}, {pl->pipe_fd, POLLIN, 0}};
   /* A stop that arrives within a few hundred yields is the common case: the guest went
    * straight from a resumed stop into the next trap. Yielding first keeps that round trip
    * in the microsecond range instead of paying a poll timeout for it. A guest that runs
@@ -2029,6 +2031,9 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
     if (r < 0 && errno != EINTR) return -1;
     drain(pl->out_fd, pl->out);
     drain(pl->err_fd, pl->err);
+    /* The pipe is drained while the guest runs, not after it: a routine that writes more than
+     * the capture holds would otherwise block on a full pipe and be killed at the deadline. */
+    if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
     if (now_us() > deadline) {
       *timed_out = 1;
       return 0;
@@ -2037,7 +2042,7 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
       yields--;
       sched_yield();
     } else {
-      poll(fds, 2, 1);
+      poll(fds, 3, 1);
     }
   }
 }
@@ -2162,7 +2167,7 @@ static int dump_input_region(int pid, const char *path, uint64_t len) {
  * it can write still cannot forge its verdict. */
 static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, uint64_t code_file_len,
                       int single_step, int program, run_state *st) {
-  pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
+  pipes pl = {&st->out, &st->err, &st->pipe_out, st->out_fd, st->err_fd, st->pipe_fd};
   /* Where the last stop left the guest, which is where the next instruction starts. A
    * SIGTRAP is traced back to the instruction that raised it from here. */
   uint64_t prev_rip = program ? guest_stub_after_trap(guest_elf_trap)
@@ -3408,6 +3413,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--pipe-in") == 0) g_pipe_in_hex = v;
+    else if (strcmp(a, "--pipe-out-cap") == 0) g_pipe_out_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
     else if (strcmp(a, "--calls") == 0) {
       char *end = NULL;
@@ -3823,8 +3829,9 @@ int main(int argc, char **argv) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "pipes");
   }
-  for (int i = 0; i < 2; i++) {
-    int fd = i == 0 ? out_pipe[0] : err_pipe[0];
+  for (int i = 0; i < 3; i++) {
+    int fd = i == 0 ? out_pipe[0] : i == 1 ? err_pipe[0] : case_out[0];
+    if (fd < 0) continue;
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
       cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "setup", "nonblock");
@@ -3901,8 +3908,14 @@ int main(int argc, char **argv) {
   st.outcome = OUT_NONE;
   st.out.limit = stdout_cap;
   st.err.limit = stderr_cap;
+  /* The capture stops one byte past what the case expects, which is enough to tell a longer write
+   * from a matching one. The absolute ceiling still applies. */
+  st.pipe_out.limit = g_pipe_out_cap == 0 || g_pipe_out_cap > MAX_PIPE_OUT ? MAX_PIPE_OUT : g_pipe_out_cap;
   st.out_fd = out_pipe[0];
   st.err_fd = err_pipe[0];
+  /* The pipe the routine writes is drained by the same loop that drains its output, so a routine
+   * that writes more than the capture holds never blocks on a full pipe. */
+  st.pipe_fd = case_out[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
   if (coverage) {
     st.cov_insns = calloc(code_len > 0 ? (size_t)code_len : 1u, sizeof(uint64_t));
@@ -3927,15 +3940,11 @@ int main(int argc, char **argv) {
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
   if (case_out[0] >= 0) {
-    if (fcntl(case_out[0], F_SETFL, O_NONBLOCK) == 0) {
-      ssize_t got = read(case_out[0], st.pipe_out, sizeof st.pipe_out);
-      if (got > 0) {
-        st.pipe_out_len = (size_t)got;
-        st.have_pipe_out = 1;
-      }
-    }
+    drain(case_out[0], &st.pipe_out);
+    st.have_pipe_out = 1;
     close(case_out[0]);
     case_out[0] = -1;
+    st.pipe_fd = -1;
   }
   if (case_in[0] >= 0) {
     close(case_in[0]);
@@ -4030,8 +4039,10 @@ int main(int argc, char **argv) {
            (long long)(int64_t)st.result);
   if (st.have_pipe_out) {
     out_addf(&b, ",\"pipeOut\":\"");
-    for (size_t i = 0; i < st.pipe_out_len; i++) out_addf(&b, "%02x", st.pipe_out[i]);
+    for (uint64_t i = 0; i < st.pipe_out.len; i++) out_addf(&b, "%02x", st.pipe_out.data[i]);
     out_addf(&b, "\"");
+    /* A routine that wrote past the capture is reported, so a shorter expectation cannot pass. */
+    if (st.pipe_out.truncated) out_addf(&b, ",\"pipeOutTruncated\":true");
   }
   if (g_calls > 1) {
     /* One entry per call, in order, so a case can check what each call of a re-entrant run
