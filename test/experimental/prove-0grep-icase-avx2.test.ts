@@ -15,7 +15,7 @@ const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0
 const REQUIRE_Z3 = process.env.ZERO_REQUIRE_Z3 === "1";
 
 function runProve(args: readonly string[], timeoutMs = 300_000) {
-  const zeroBin = process.env.ZERO_TEST_BIN;
+  const zeroBin = process.env.ZERO_BIN || process.env.ZERO_TEST_BIN;
   if (zeroBin !== undefined && zeroBin.length > 0) {
     return spawnSync(zeroBin, args, { cwd: ROOT, encoding: "utf8", timeout: timeoutMs });
   }
@@ -37,6 +37,72 @@ test("divU64 exact-tier lift and fail-closed decodeReachableX64 dead-gap check",
   assert.equal(okPad.ok, true);
   const badPad = decodeReachableX64([0xeb, 0x01, 0xcc, 0xc3]);
   assert.equal(badPad.ok, false);
+});
+
+test("--smt-only CLI pre-check uses decodeReachableX64 for dead padding and still fails closed", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-smt-only-reachable-"));
+  try {
+    const specPath = join(tmpDir, "id.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+
+    // Positive: `jmp +1; db 0x00; mov rax, rdi; ret` — linear decodeLeaf desyncs on `00 48 89 f8 c3`
+    // (`00 c5 fd d7` pattern), whereas `decodeReachableX64` accepts dead 0x00 alignment padding.
+    // Use `eb 01 00 c5 fd d7 c4 c3` (`jmp +1; db 0x00; vpmovmskb eax, ymm4; ret`) where linear
+    // decodeLeaf specifically desyncs on `00 c5 fd d7` (`opcode d7 is outside the v1 leaf allowlist`).
+    const okPadHex = join(tmpDir, "ok-pad.hex");
+    writeFileSync(okPadHex, "eb 01 00 c5 fd d7 c4 c3\n", "utf8");
+    const okRes = runProve([
+      "--experimental=prove", "prove",
+      "--hex", okPadHex, "--spec", specPath,
+      "--smt-only", "--solver", "none", "--json",
+    ]);
+    assert.equal(okRes.status, 0, `expected exit 0 with dead 0x00 padding: ${okRes.stdout} ${okRes.stderr}`);
+    const okJson = JSON.parse(okRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.verdict, "EMITTED");
+
+    // Negative 1: non-padding dead byte (`0xcc` int3) after `jmp +1` must fail closed with `decode-error`.
+    const badPadHex = join(tmpDir, "bad-pad.hex");
+    writeFileSync(badPadHex, "eb 01 cc c5 fd d7 c4 c3\n", "utf8");
+    const badPadRes = runProve([
+      "--experimental=prove", "prove",
+      "--hex", badPadHex, "--spec", specPath,
+      "--smt-only", "--solver", "none", "--json",
+    ]);
+    assert.equal(badPadRes.status, 1, `expected exit 1 on non-padding dead byte: ${badPadRes.stdout}`);
+    const badPadJson = JSON.parse(badPadRes.stdout) as { ok: boolean; verdict: string; code: string; verify_code: string };
+    assert.equal(badPadJson.ok, false);
+    assert.equal(badPadJson.verdict, "VERIFY_FAILED");
+    assert.equal(badPadJson.code, "prove-verify-failed");
+    assert.equal(badPadJson.verify_code, "decode-error");
+
+    // Negative 2: forbidden opcode (`syscall`, `0f 05`) reachable after dead 0x00 padding must be refused.
+    const badOpHex = join(tmpDir, "bad-op.hex");
+    writeFileSync(badOpHex, "eb 01 00 0f 05 c3\n", "utf8");
+    const badOpRes = runProve([
+      "--experimental=prove", "prove",
+      "--hex", badOpHex, "--spec", specPath,
+      "--smt-only", "--solver", "none", "--json",
+    ]);
+    assert.equal(badOpRes.status, 1, `expected exit 1 on reachable forbidden syscall: ${badOpRes.stdout}`);
+    const badOpJson = JSON.parse(badOpRes.stdout) as { ok: boolean; verdict: string; code: string; verify_code: string };
+    assert.equal(badOpJson.ok, false);
+    assert.equal(badOpJson.verdict, "VERIFY_FAILED");
+    assert.equal(badOpJson.code, "prove-verify-failed");
+    assert.equal(badOpJson.verify_code, "opcode-not-allowed");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("0grep single_lit_icase_prefilter_avx2 proves with checked reductions and refutes broken postcondition", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {

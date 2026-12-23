@@ -22,7 +22,6 @@ import {
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
-import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
@@ -1915,7 +1914,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ),
         );
       }
-      const decCheck = decodeLeaf(routineBytes);
+      const decCheck = decodeReachableX64(routineBytes);
       if (!decCheck.ok) {
         return donePrep(
           jsonOut(
