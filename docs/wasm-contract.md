@@ -152,15 +152,24 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). Downstream consumers (`verify-wasm-leaf`, `prove`, `side-channel`, and `coverage`)
-  currently refuse threads targets and shared/atomic modules fail-closed
-  (`target-not-implemented` / `cov-target-unsupported`).
-- The static verifier for `wasm32-*` and `wasm64-*` functions (`zero verify-wasm-leaf`), checking
-  the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
-  reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
-  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
-  preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
-  `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
+  or profile). Downstream consumers (`prove`, `side-channel`, and `coverage`) currently refuse
+  threads targets and shared/atomic modules fail-closed
+  (`target-not-implemented` / `cov-target-unsupported`); raw standalone `verify-wasm-leaf`
+  (`--hex` / `--file` without a module header and `hex-index --scope verify-wasm-leaf`) also
+  refuses threads profiles because raw bodies carry no memory/sharedness/import context.
+- The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
+  (`zero verify-wasm-leaf --wasm`), checking the profile's instruction allowlist, bounded `i32`
+  and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
+  sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI memory effects
+  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, 2-pass sound `alignMod` atomic
+  alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
+  refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
+  refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
+  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed; threads
+  results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
+  templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
+  `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,
+  `wasm32-browser-threads`, `wasm64-core-threads`, and `wasm64-browser-threads`.
 - The TypeScript interpreter, which steps `wasm32`, `wasm64` (Memory64), and WebAssembly Threads
   (`0x03`/`0x07` shared linear memory and all 67 `0xfe` atomic opcodes in single-thread mode,
   with exact alignment -> bounds -> sharedness trap checking, bidirectional import sharedness

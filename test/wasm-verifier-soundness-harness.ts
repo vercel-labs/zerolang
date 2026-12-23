@@ -21,11 +21,15 @@
  */
 import {
   WASM32_BROWSER_PROFILE,
+  WASM32_BROWSER_THREADS_PROFILE,
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
+  WASM32_THREADS_PROFILE,
   WASM64_BROWSER_PROFILE,
+  WASM64_BROWSER_THREADS_PROFILE,
   WASM64_LEAF_PROFILE,
   WASM64_SIMD_PROFILE,
+  WASM64_THREADS_PROFILE,
   crossCheckWasmModule,
   decodeWasmModule as decodePrimaryWasmModule,
   verifyWasmModuleLeaf,
@@ -50,7 +54,8 @@ export type WasmFuzzFamily =
   | "loops"
   | "control-flow"
   | "subregions-bulk"
-  | "calls-tables";
+  | "calls-tables"
+  | "atomics-shared";
 
 export type WasmFuzzCandidate = {
   id: string;
@@ -59,7 +64,7 @@ export type WasmFuzzCandidate = {
   exportName: string;
   profile: WasmProfile;
   subRegions?: readonly WasmMemorySubRegion[];
-  /** Number of i32 parameters on the exported entry point (default 2: ptr, len). */
+  /** Number of i32/i64 parameters on the exported entry point (default 2: ptr, len). */
   paramCount: number;
   /** Whether params (0, 1) follow the `(ptr, len)` leaf ABI precondition. */
   ptrLenAbi: boolean;
@@ -67,6 +72,10 @@ export type WasmFuzzCandidate = {
   memBytes: number;
   /** Optional explicit extra input tuples to test in addition to the default boundary grid. */
   extraInputs?: readonly (readonly number[])[];
+  /** Optional threads-specific verification options (`assumeLeafAbi`, `ptrAlign`, `workerOnly`). */
+  assumeLeafAbi?: boolean;
+  ptrAlign?: 1 | 2 | 4 | 8;
+  workerOnly?: boolean;
 };
 
 export type WasmSoundnessBypass = {
@@ -99,7 +108,15 @@ export type WasmFuzzCampaignReport = {
 
 export type WasmVerifierFn = (
   moduleBytes: readonly number[],
-  options?: WasmLeafVerifyOptions,
+  options?: {
+    profile?: WasmProfile;
+    funcSelector?: string | number | null;
+    memorySubRegions?: readonly WasmMemorySubRegion[];
+    skipOracle?: boolean;
+    assumeLeafAbi?: boolean;
+    ptrAlign?: 1 | 2 | 4 | 8;
+    workerOnly?: boolean;
+  },
 ) => WasmLeafVerifyResult;
 
 // ---------------------------------------------------------------------------
@@ -998,6 +1015,8 @@ const FORBIDDEN_TRAPS = new Set<string>([
   "out-of-bounds-memory-access",
   "call-stack-exhausted",
   "host-trap",
+  "unaligned-atomic-access",
+  "atomic-wait-on-unshared-memory",
 ]);
 
 function buildInputTuples(cand: WasmFuzzCandidate, rng: () => number): number[][] {
@@ -1048,7 +1067,7 @@ function isWritableByte(addr: number, cand: WasmFuzzCandidate): boolean {
   if (cand.subRegions === undefined || cand.subRegions.length === 0) return true;
   for (let i = 0; i < cand.subRegions.length; i++) {
     const r = cand.subRegions[i]!;
-    if (r.access === "read_write" && addr >= r.base && addr < r.base + r.size) {
+    if ((r.access === "read_write" || r.access === "atomic_only") && addr >= r.base && addr < r.base + r.size) {
       return true;
     }
   }
@@ -1081,6 +1100,9 @@ export function checkWasmCandidateSoundness(
   const vRes = verifier(arrBytes, {
     profile: cand.profile,
     memorySubRegions: cand.subRegions,
+    assumeLeafAbi: cand.assumeLeafAbi,
+    ptrAlign: cand.ptrAlign,
+    workerOnly: cand.workerOnly,
   });
 
   if (vRes.ok === false) {
@@ -1094,7 +1116,8 @@ export function checkWasmCandidateSoundness(
 
   // 1. Primary decoder + independent oracle must agree with 0 mismatches.
   const isMemory64 = cand.profile.memory.addressType === "i64";
-  const prim = decodePrimaryWasmModule(cand.bytes, { simd: true, memory64: isMemory64 });
+  const isThreads = cand.profile.threads === true;
+  const prim = decodePrimaryWasmModule(cand.bytes, { simd: true, memory64: isMemory64, threads: isThreads });
   if (prim.ok === false) {
     return {
       accepted: true,
@@ -1108,7 +1131,7 @@ export function checkWasmCandidateSoundness(
       },
     };
   }
-  const cross = crossCheckWasmModule(arrBytes, prim.module, { simd: true, memory64: isMemory64 });
+  const cross = crossCheckWasmModule(arrBytes, prim.module, { simd: true, memory64: isMemory64, threads: isThreads });
   if (cross.ok === false) {
     return {
       accepted: true,
@@ -1340,6 +1363,68 @@ export function checkWasmCandidateSoundness(
     }
   }
 
+  // For verified threads candidates, also run the seeded shared-memory interference injector
+  // (`mutateBytes + injectWaitNotify + growMemory`); fuel stops MUST fail as non-terminating!
+  if (isThreads && inputs.length > 0) {
+    const infInst = instantiateModule(interpDec.module, {
+      limits: {
+        fuel: 500_000,
+        timeoutMs: 10_000,
+        maxMemoryBytes: Math.max(4 * 1024 * 1024, cand.memBytes),
+        maxCallDepth: 128,
+        maxValueStack: 65536,
+        maxTableElements: 65536,
+      },
+      imports: null,
+      hooks: null,
+      interference: {
+        seed: (seed ^ 0x5f3759df) >>> 0,
+        mutateBytes: true,
+        injectWaitNotify: true,
+        growMemory: true,
+      },
+    });
+    if (infInst.ok) {
+      const sampleArgs = inputs[0]!;
+      const wasmArgs: WasmValue[] = isMemory64
+        ? sampleArgs.map((v) => {
+            const uv = v < 0 ? 0 : v;
+            return i64Val(uv % 0x100000000, Math.floor(uv / 0x100000000) >>> 0);
+          })
+        : sampleArgs.map((v) => i32Val(v >>> 0));
+      const infRun = callExport(infInst.instance, cand.exportName, wasmArgs);
+      executedRuns += 1;
+      if (infRun.status === "stopped") {
+        return {
+          accepted: true,
+          executedRuns,
+          oracleCheckedInsns: cross.checkedInstructions,
+          bypass: {
+            candidateId: cand.id,
+            family: cand.family,
+            kind: "non-terminating",
+            detail: `interfered threads run stopped (${infRun.reason}) after ${String(infRun.steps)} steps`,
+            inputs: sampleArgs,
+          },
+        };
+      }
+      if (infRun.status === "trapped" && FORBIDDEN_TRAPS.has(infRun.trap)) {
+        return {
+          accepted: true,
+          executedRuns,
+          oracleCheckedInsns: cross.checkedInstructions,
+          bypass: {
+            candidateId: cand.id,
+            family: cand.family,
+            kind: "forbidden-trap",
+            detail: `interfered threads run trapped with ${infRun.trap}: ${infRun.detail}`,
+            inputs: sampleArgs,
+          },
+        };
+      }
+    }
+  }
+
   return {
     accepted: true,
     executedRuns,
@@ -1360,6 +1445,7 @@ export function runWasmFuzzCampaign(
     "control-flow": { total: 0, accepted: 0 },
     "subregions-bulk": { total: 0, accepted: 0 },
     "calls-tables": { total: 0, accepted: 0 },
+    "atomics-shared": { total: 0, accepted: 0 },
   };
   let accepted = 0;
   let refused = 0;
@@ -1866,6 +1952,374 @@ export function runWasm64FuzzCampaign(
     "control-flow": { total: 0, accepted: 0 },
     "subregions-bulk": { total: 0, accepted: 0 },
     "calls-tables": { total: 0, accepted: 0 },
+    "atomics-shared": { total: 0, accepted: 0 },
+  };
+  let accepted = 0;
+  let refused = 0;
+  let executedRuns = 0;
+  let oracleCheckedInsns = 0;
+  const bypasses: WasmSoundnessBypass[] = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]!;
+    byFamily[cand.family].total += 1;
+    const res = checkWasmCandidateSoundness(cand, verifier, seed + i * 7919, checkV8);
+    executedRuns += res.executedRuns;
+    oracleCheckedInsns += res.oracleCheckedInsns;
+    if (res.accepted) {
+      accepted += 1;
+      byFamily[cand.family].accepted += 1;
+    } else {
+      refused += 1;
+    }
+    if (res.bypass !== null) {
+      bypasses.push(res.bypass);
+    }
+  }
+
+  return {
+    seed,
+    total: candidates.length,
+    accepted,
+    refused,
+    executedRuns,
+    oracleCheckedInsns,
+    byFamily,
+    bypasses,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Family 6 (`atomics-shared`): WebAssembly Threads & Atomics Soundness Fuzzing
+// ---------------------------------------------------------------------------
+
+function tSec(id: number, body: readonly number[]): number[] {
+  return [id, ...uleb(body.length), ...body];
+}
+
+function tUtf8(s: string): number[] {
+  const b = Array.from(Buffer.from(s, "utf8"));
+  return [...uleb(b.length), ...b];
+}
+
+function i32ConstBytes(n: number): number[] {
+  return [0x41, ...sleb(n)];
+}
+
+function buildThreadsModule(opts: {
+  memory64: boolean;
+  shared: boolean;
+  minPages: number;
+  maxPages: number;
+  params: readonly number[];
+  results: readonly number[];
+  locals?: readonly [number, number][];
+  body: readonly number[];
+}): Uint8Array {
+  const flags = (opts.memory64 ? 0x04 : 0x00) | (opts.shared ? 0x02 : 0x00) | 0x01;
+  const typeSec = tSec(1, [
+    0x01,
+    0x60,
+    ...uleb(opts.params.length),
+    ...opts.params,
+    ...uleb(opts.results.length),
+    ...opts.results,
+  ]);
+  const funcSec = tSec(3, [0x01, 0x00]);
+  const memSec = tSec(5, [0x01, flags, ...uleb(opts.minPages), ...uleb(opts.maxPages)]);
+  const expSec = tSec(7, [
+    0x02,
+    ...tUtf8("memory"), 0x02, 0x00,
+    ...tUtf8("entry"), 0x00, 0x00,
+  ]);
+  const locs = opts.locals ?? [];
+  const locBytes: number[] = [...uleb(locs.length)];
+  for (const [cnt, vt] of locs) {
+    locBytes.push(...uleb(cnt), vt);
+  }
+  const fnBytes = [...locBytes, ...opts.body, 0x0b];
+  const codeSec = tSec(10, [0x01, ...uleb(fnBytes.length), ...fnBytes]);
+  return Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec]);
+}
+
+export function generateWasmThreadsFuzzCandidates(seed: number): WasmFuzzCandidate[] {
+  const rng = makeRng(seed);
+  const out: WasmFuzzCandidate[] = [];
+  const memBytes = 65536;
+
+  // 1. Aligned vs misaligned stride loops (32-bit and 64-bit)
+  for (let i = 0; i < 16; i++) {
+    const is64 = (i & 1) === 1;
+    const step = pick(rng, [1, 2, 4, 8] as const);
+    const addrType = is64 ? I64 : I32;
+    const cnst = (v: number): number[] => (is64 ? i64ConstBytes(BigInt(v)) : i32ConstBytes(v));
+    const addOp = is64 ? 0x7c : 0x6a;
+    const ltU = is64 ? 0x54 : 0x49;
+    const loadSub = is64 ? 0x11 : 0x10;
+    const loadAlign = is64 ? 3 : 2;
+    const body = [
+      ...cnst(0), 0x21, 2, // local 2 = idx = 0
+      0x03, 0x40,
+        0x20, 2, 0xfe, loadSub, loadAlign, 0x00, 0x1a,
+        0x20, 2, ...cnst(step), addOp, 0x22, 2,
+        ...cnst(128), ltU, 0x0d, 0x00,
+      0x0b,
+      ...cnst(step),
+    ];
+    out.push({
+      id: `thr-stride-${String(i)}-s${String(step)}`,
+      family: "atomics-shared",
+      bytes: buildThreadsModule({
+        memory64: is64,
+        shared: true,
+        minPages: 1,
+        maxPages: 4,
+        params: [addrType, addrType],
+        results: [addrType],
+        locals: [[1, addrType]],
+        body,
+      }),
+      exportName: "entry",
+      profile: is64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: false,
+      memBytes,
+    });
+  }
+
+  // 2. Astra's delayed misalignment (`a = 0; b = 0; loop { atomic_load32(a); a = b; b = 1; br_if }`)
+  for (let i = 0; i < 6; i++) {
+    const is64 = (i & 1) === 1;
+    const addrType = is64 ? I64 : I32;
+    const cnst = (v: number): number[] => (is64 ? i64ConstBytes(BigInt(v)) : i32ConstBytes(v));
+    const addOp = is64 ? 0x7c : 0x6a;
+    const ltU = is64 ? 0x54 : 0x49;
+    const body = [
+      0x03, 0x40,
+        0x20, 2, 0xfe, 0x10, 0x02, 0x00, 0x1a, // i32.atomic.load(a)
+        0x20, 3, 0x21, 2, // a = b
+        ...cnst(1), 0x21, 3, // b = 1 (next iter a becomes 1 -> unaligned!)
+        0x20, 4, ...cnst(1), addOp, 0x22, 4, ...cnst(4), ltU, 0x0d, 0x00,
+      0x0b,
+      ...cnst(0),
+    ];
+    out.push({
+      id: `thr-delayed-misalign-${String(i)}`,
+      family: "atomics-shared",
+      bytes: buildThreadsModule({
+        memory64: is64,
+        shared: true,
+        minPages: 1,
+        maxPages: 2,
+        params: [addrType, addrType],
+        results: [addrType],
+        locals: [[3, addrType]],
+        body,
+      }),
+      exportName: "entry",
+      profile: is64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: false,
+      memBytes,
+    });
+  }
+
+  // 3. Shift-by-32/64 & unknown shift vs valid shift-by-2/3
+  for (let i = 0; i < 12; i++) {
+    const is64 = (i & 1) === 1;
+    const addrType = is64 ? I64 : I32;
+    const cnst = (v: number): number[] => (is64 ? i64ConstBytes(BigInt(v)) : i32ConstBytes(v));
+    const shlOp = is64 ? 0x86 : 0x74;
+    const andOp = is64 ? 0x83 : 0x71;
+    const mode = i % 3;
+    const shiftExpr = mode === 0 ? cnst(is64 ? 64 : 32) : mode === 1 ? [0x20, 1] : cnst(is64 ? 3 : 2);
+    const body = [
+      0x20, 0, ...cnst(0x3f), andOp,
+      ...shiftExpr, shlOp,
+      0xfe, is64 ? 0x11 : 0x10, is64 ? 0x03 : 0x02, 0x00,
+    ];
+    out.push({
+      id: `thr-shift-${String(i)}-m${String(mode)}`,
+      family: "atomics-shared",
+      bytes: buildThreadsModule({
+        memory64: is64,
+        shared: true,
+        minPages: 1,
+        maxPages: 2,
+        params: [addrType, addrType],
+        results: [addrType],
+        body,
+      }),
+      exportName: "entry",
+      profile: is64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: false,
+      memBytes,
+      extraInputs: [[1, 0], [3, 0], [1, 32], [1, 64]],
+    });
+  }
+
+  // 4. Dominating alignment guard vs guard-then-reassignment / guard-then-reload
+  for (let i = 0; i < 12; i++) {
+    const mode = i % 3; // 0 = valid guard, 1 = guard-then-reassign, 2 = guard-then-reload
+    const body =
+      mode === 0
+        ? [
+            0x20, 0, ...i32ConstBytes(0xfffc), 0x71, 0x22, 0, // mask bounds to [0, 0xfffc]
+            0x20, 0, ...i32ConstBytes(3), 0x71, 0x45, // (p & 3) == 0
+            0x04, I32,
+              0x20, 0, 0xfe, 0x10, 0x02, 0x00,
+            0x05,
+              ...i32ConstBytes(0),
+            0x0b,
+          ]
+        : mode === 1
+          ? [
+              0x20, 0, ...i32ConstBytes(0xff), 0x71, 0x21, 0,
+              0x20, 0, ...i32ConstBytes(3), 0x71, 0x45,
+              0x04, I32,
+                0x20, 0, ...i32ConstBytes(1), 0x6a, 0x21, 0, // reassign breaks guard!
+                0x20, 0, 0xfe, 0x10, 0x02, 0x00,
+              0x05,
+                ...i32ConstBytes(0),
+              0x0b,
+            ]
+          : [
+              0x20, 0, ...i32ConstBytes(0xff), 0x71, 0x21, 0,
+              0x20, 0, ...i32ConstBytes(3), 0x71, 0x45,
+              0x04, I32,
+                0x20, 0, 0x2d, 0x00, 0x00, // reload from memory -> alignMod = 1!
+                0xfe, 0x10, 0x02, 0x00,
+              0x05,
+                ...i32ConstBytes(0),
+              0x0b,
+            ];
+    out.push({
+      id: `thr-guard-${String(i)}-m${String(mode)}`,
+      family: "atomics-shared",
+      bytes: buildThreadsModule({
+        memory64: false,
+        shared: true,
+        minPages: 1,
+        maxPages: 2,
+        params: [I32, I32],
+        results: [I32],
+        body,
+      }),
+      exportName: "entry",
+      profile: WASM32_THREADS_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: false,
+      memBytes,
+      extraInputs: [[0, 0], [1, 0], [4, 0], [7, 0]],
+    });
+  }
+
+  // 5. Sole-exported `(tid, arg)` worker negative control + bounded CAS + bounded wait + `atomic_only` subregions
+  out.push({
+    id: "thr-worker-sole-export-no-abi",
+    family: "atomics-shared",
+    bytes: buildThreadsModule({
+      memory64: false,
+      shared: true,
+      minPages: 1,
+      maxPages: 2,
+      params: [I32, I32],
+      results: [I32],
+      // Assumes param 0 is in-bounds ptr without --assume-leaf-abi: MUST be refused!
+      body: [0x20, 0, 0x2d, 0x00, 0x00],
+    }),
+    exportName: "entry",
+    profile: WASM32_THREADS_PROFILE,
+    paramCount: 2,
+    ptrLenAbi: false,
+    memBytes,
+    extraInputs: [[65536, 1]],
+  });
+
+  // Valid bounded atomic CAS + bounded finite wait + notify + fence on shared memory (wasm32 & wasm64)
+  for (const is64 of [false, true]) {
+    const addrType = is64 ? I64 : I32;
+    const cnst = (v: number): number[] => (is64 ? i64ConstBytes(BigInt(v)) : i32ConstBytes(v));
+    const addOp = is64 ? 0x7c : 0x6a;
+    const ltU = is64 ? 0x54 : 0x49;
+    const eqOp = is64 ? 0x51 : 0x46;
+    const body = [
+      0x02, 0x40,
+        0x03, 0x40,
+          ...cnst(0), 0xfe, is64 ? 0x11 : 0x10, is64 ? 0x03 : 0x02, 0x00,
+          0x22, 3,
+          ...cnst(0), 0x20, 3, 0x20, 3, ...cnst(1), addOp,
+          0xfe, is64 ? 0x49 : 0x48, is64 ? 0x03 : 0x02, 0x00,
+          eqOp, 0x0d, 0x01,
+          0x20, 2, ...cnst(1), addOp, 0x22, 2, ...cnst(8), ltU, 0x0d, 0x00,
+        0x0b,
+      0x0b,
+      ...cnst(8), ...cnst(99), ...i64ConstBytes(0n), 0xfe, is64 ? 0x02 : 0x01, is64 ? 0x03 : 0x02, 0x00, 0x1a,
+      ...cnst(8), ...i32ConstBytes(1), 0xfe, 0x00, 0x02, 0x00, 0x1a,
+      0xfe, 0x03, 0x00,
+      0x20, 3,
+    ];
+    out.push({
+      id: `thr-valid-cas-wait-${is64 ? "64" : "32"}`,
+      family: "atomics-shared",
+      bytes: buildThreadsModule({
+        memory64: is64,
+        shared: true,
+        minPages: 1,
+        maxPages: 4,
+        params: [addrType, addrType],
+        results: [addrType],
+        locals: [[2, addrType]],
+        body,
+      }),
+      exportName: "entry",
+      profile: is64 ? WASM64_BROWSER_THREADS_PROFILE : WASM32_BROWSER_THREADS_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: false,
+      memBytes,
+      workerOnly: true,
+      subRegions: [{ name: "shared_atomics", base: 0, size: 65536, access: "atomic_only" }],
+    });
+  }
+
+  // Negative: non-atomic store to `atomic_only` sub-region MUST be refused!
+  out.push({
+    id: "thr-non-atomic-store-atomic-only",
+    family: "atomics-shared",
+    bytes: buildThreadsModule({
+      memory64: false,
+      shared: true,
+      minPages: 1,
+      maxPages: 2,
+      params: [I32, I32],
+      results: [I32],
+      body: [...i32ConstBytes(0), ...i32ConstBytes(1), 0x36, 0x02, 0x00, ...i32ConstBytes(0)],
+    }),
+    exportName: "entry",
+    profile: WASM32_THREADS_PROFILE,
+    paramCount: 2,
+    ptrLenAbi: false,
+    memBytes,
+    subRegions: [{ name: "atomics", base: 0, size: 65536, access: "atomic_only" }],
+  });
+
+  return out;
+}
+
+export function runWasmThreadsFuzzCampaign(
+  seed: number,
+  verifier: WasmVerifierFn = verifyWasmModuleLeaf,
+  checkV8: boolean = true,
+): WasmFuzzCampaignReport {
+  const candidates = generateWasmThreadsFuzzCandidates(seed);
+  const byFamily: Record<WasmFuzzFamily, { total: number; accepted: number }> = {
+    "mem-bounds": { total: 0, accepted: 0 },
+    loops: { total: 0, accepted: 0 },
+    "control-flow": { total: 0, accepted: 0 },
+    "subregions-bulk": { total: 0, accepted: 0 },
+    "calls-tables": { total: 0, accepted: 0 },
+    "atomics-shared": { total: 0, accepted: 0 },
   };
   let accepted = 0;
   let refused = 0;

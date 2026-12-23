@@ -464,7 +464,7 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
     WASM64_BROWSER_THREADS_PROFILE,
   ]) {
     assert.equal(verifyWasmLeaf([0x00, 0x0b], { profile: prof, signature: { params: [], results: [] } }).code, "target-not-implemented");
-    assert.equal(verifyWasmModuleLeaf(featureFree, { profile: prof }).code, "target-not-implemented");
+    assert.notEqual(verifyWasmModuleLeaf(featureFree, { profile: prof }).code, "target-not-implemented");
     assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], prof.target).ok, true);
     const covRes = buildWasmCoverageMap(new Uint8Array(featureFree), prof.target, "feature-free");
     assert.equal(covRes.ok, false);
@@ -542,9 +542,10 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
   assert.equal(cliValUnprof.status, 1);
   assert.equal((JSON.parse(cliValUnprof.stdout) as { code: string }).code, "wasm-invalid-limits");
 
-  const cliVerify = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-core-threads"]);
-  assert.equal(cliVerify.status, 1);
-  assert.equal((JSON.parse(cliVerify.stdout) as { code: string }).code, "target-not-implemented");
+  // Raw standalone verify-wasm-leaf (--hex) still refuses threads target fail-closed
+  const cliVerifyRaw = runCli(["verify-wasm-leaf", "--hex", "01 0b", "--target", "wasm32-core-threads"]);
+  assert.equal(cliVerifyRaw.status, 1);
+  assert.equal((JSON.parse(cliVerifyRaw.stdout) as { code: string }).code, "target-not-implemented");
 
   for (const t of ["wasm32-core-threads", "wasm64-browser-threads", "wasm32-threads", "wasm64-threads"]) {
     const rFmt = runCli(["fmt", "--file", hexPath, "--target", t]);
