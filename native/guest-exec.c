@@ -731,6 +731,33 @@ typedef struct {
   elf_segment segment[MAX_SEGMENTS];
 } elf_image;
 
+#define MAX_FOREIGN_RODATA 32
+#define MAX_FOREIGN_RODATA_TOTAL ((uint64_t)16 * 1024 * 1024)
+#define MAX_FOREIGN_VA_SPAN ((uint64_t)256 * 1024 * 1024)
+#define MAX_FOREIGN_CALLER_STACK ((uint64_t)4096)
+
+enum {
+  FOREIGN_ABI_NONE = 0,
+  FOREIGN_ABI_SYSV,
+  FOREIGN_ABI_AAPCS64,
+  FOREIGN_ABI_GO_INTERNAL,
+  FOREIGN_ABI_GO_ABI0,
+};
+
+enum {
+  FOREIGN_SIG_NONE = 0,
+  FOREIGN_SIG_BUF_LEN_TO_U64,
+  FOREIGN_SIG_BYTES_SLICE_TO_U64,
+  FOREIGN_SIG_STRING_TO_U64,
+  FOREIGN_SIG_U64_TO_U64,
+};
+
+typedef struct {
+  uint64_t va;
+  const uint8_t *data;
+  uint64_t len;
+} foreign_rodata_rec;
+
 /* Everything one run is made of: the bytes, the input, and, in whole-program mode, the
  * parsed image, its arguments, and the directory the guest may read. */
 typedef struct {
@@ -749,6 +776,15 @@ typedef struct {
   const char *fixture_dir;
   const char *output_dir;
   uint64_t cpu_ms, rss_bytes;
+  /* Opt-in foreign leaf ABI + relative-VA RODATA layout (zero/NONE for default .hex leaves). */
+  int foreign_abi;
+  int foreign_sig;
+  uint64_t caller_stack_bytes;
+  uint64_t u64_arg;
+  int code_va_given;
+  uint64_t code_va;
+  int foreign_ro_count;
+  foreign_rodata_rec foreign_ro[MAX_FOREIGN_RODATA];
 #if GUEST_SUPPORTS_ENTRY_REGS
   /* Bits mark the entries `--regs` named; unnamed entries keep the leaf defaults. */
   uint32_t entry_regs_given;
@@ -1723,6 +1759,68 @@ static void child_run(const guest_plan *plan) {
     for (int i = 0; i < plan->elf->count; i++) {
       if (add_u64(mapped, plan->elf->segment[i].len, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
     }
+  } else if (plan->foreign_ro_count > 0 || plan->code_va_given != 0) {
+    /* Map the leaf code and every verified read-only RODATA region inside one contiguous
+     * PROT_NONE virtual reservation so every relative VA (RIP-relative / ADRP) is preserved
+     * verbatim while all gap pages and outer guards stay PROT_NONE. */
+    uint64_t pmask = ~(PAGE - 1);
+    uint64_t code_va = plan->code_va_given != 0 ? plan->code_va : 0;
+    uint64_t code_end = 0;
+    if (add_u64(code_va, plan->code_len, &code_end) != 0) _exit(CHILD_ELF_LAYOUT);
+    uint64_t code_page_lo = code_va & pmask;
+    uint64_t code_page_hi = 0;
+    if (round_up_page(code_end, &code_page_hi) != 0 || code_page_hi <= code_page_lo) _exit(CHILD_ELF_LAYOUT);
+    uint64_t span_lo = code_page_lo;
+    uint64_t span_hi = code_page_hi;
+    uint64_t ro_lo[MAX_FOREIGN_RODATA];
+    uint64_t ro_hi[MAX_FOREIGN_RODATA];
+    for (int r = 0; r < plan->foreign_ro_count; r++) {
+      uint64_t rva = plan->foreign_ro[r].va;
+      uint64_t rlen = plan->foreign_ro[r].len;
+      uint64_t rend = 0;
+      if (rlen == 0 || add_u64(rva, rlen, &rend) != 0) _exit(CHILD_ELF_LAYOUT);
+      ro_lo[r] = rva & pmask;
+      if (round_up_page(rend, &ro_hi[r]) != 0 || ro_hi[r] <= ro_lo[r]) _exit(CHILD_ELF_LAYOUT);
+      if (ro_lo[r] < code_page_hi && code_page_lo < ro_hi[r]) _exit(CHILD_ELF_LAYOUT);
+      for (int q = 0; q < r; q++) {
+        if (ro_lo[r] < ro_hi[q] && ro_lo[q] < ro_hi[r]) _exit(CHILD_ELF_LAYOUT);
+      }
+      if (ro_lo[r] < span_lo) span_lo = ro_lo[r];
+      if (ro_hi[r] > span_hi) span_hi = ro_hi[r];
+    }
+    uint64_t span_bytes = span_hi - span_lo;
+    uint64_t total_res = 0;
+    if (span_bytes == 0 || span_bytes > MAX_FOREIGN_VA_SPAN ||
+        add_u64(span_bytes, 2 * PAGE, &total_res) != 0)
+      _exit(CHILD_ELF_LAYOUT);
+    void *res = mmap(NULL, total_res, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (res == MAP_FAILED) _exit(CHILD_ELF_LAYOUT);
+    uint64_t res_inner = (uint64_t)(uintptr_t)((uint8_t *)res + PAGE);
+    /* Unsigned wrap-safe translation: `va_mapped = res_inner + (va - span_lo)`. */
+    uint64_t code_map_addr = res_inner + (code_page_lo - span_lo);
+    uint64_t code_map_len = code_page_hi - code_page_lo;
+    uint64_t code_entry_addr = res_inner + (code_va - span_lo);
+    if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_WRITE) != 0) _exit(121);
+#if GUEST_ELF_MACHINE == 62
+    memset((void *)(uintptr_t)code_map_addr, 0xcc, code_map_len);
+#endif
+    memcpy((void *)(uintptr_t)code_entry_addr, plan->code, plan->code_len);
+    __builtin___clear_cache((char *)(uintptr_t)code_entry_addr,
+                            (char *)(uintptr_t)code_entry_addr + plan->code_len);
+    if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_EXEC) != 0) _exit(121);
+    g_share->code_base = code_entry_addr;
+    g_share->code_len = plan->code_len;
+    add_region(REG_CODE, PERM_RX, code_map_addr, code_map_len, 0);
+    for (int r = 0; r < plan->foreign_ro_count; r++) {
+      uint64_t rmap_addr = res_inner + (ro_lo[r] - span_lo);
+      uint64_t rmap_len = ro_hi[r] - ro_lo[r];
+      uint64_t rdata_addr = res_inner + (plan->foreign_ro[r].va - span_lo);
+      if (mprotect((void *)(uintptr_t)rmap_addr, rmap_len, PROT_READ | PROT_WRITE) != 0) _exit(CHILD_ELF_LAYOUT);
+      memcpy((void *)(uintptr_t)rdata_addr, plan->foreign_ro[r].data, plan->foreign_ro[r].len);
+      if (mprotect((void *)(uintptr_t)rmap_addr, rmap_len, PROT_READ) != 0) _exit(CHILD_ELF_LAYOUT);
+      add_region(REG_RODATA, PERM_R, rmap_addr, rmap_len, 0);
+    }
+    if (add_u64(mapped, total_res, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
   } else {
     uint64_t code_total = 0, code_pages = 0;
     if (round_up_page(plan->code_len, &code_pages) != 0) _exit(121);
@@ -1802,6 +1900,10 @@ static void child_run(const guest_plan *plan) {
 
   g_entry_code = (void *)(uintptr_t)g_share->code_base;
 #if GUEST_SUPPORTS_ENTRY_REGS
+  g_foreign_rbx = 0;
+  g_foreign_load_rbx = 0;
+  g_foreign_zero_xmm15 = 0;
+  g_foreign_ret_stack_off = -1;
   for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_entry_regs[i] = 0;
   g_entry_regs[0] = (uint64_t)(uintptr_t)buf;
   g_entry_regs[1] = plan->input_len;
@@ -1814,11 +1916,110 @@ static void child_run(const guest_plan *plan) {
   g_entry_vecs_given = plan->entry_vecs_given != 0;
   g_store_vecs = g_read_vecs;
   if (plan->entry_vecs_given != 0) memcpy(g_entry_vecs, plan->entry_vecs, sizeof g_entry_vecs);
+  if (plan->foreign_abi != FOREIGN_ABI_NONE) {
+    uint64_t reserve = (plan->caller_stack_bytes + 15ULL) & ~(uint64_t)15;
+    if (reserve >= stack_bytes / 2) _exit(123);
+    uint8_t *entry_sp = (uint8_t *)stack_top - reserve;
+    if (reserve > 0) memset(entry_sp, 0, reserve);
+    stack_top = (void *)entry_sp;
+    g_share->stack_top = (uint64_t)(uintptr_t)stack_top;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_entry_regs[i] = 0;
+    if (plan->foreign_abi == FOREIGN_ABI_SYSV) {
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_regs[0] = plan->u64_arg; /* rdi */
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_regs[0] = (uint64_t)(uintptr_t)buf; /* rdi */
+        g_entry_regs[1] = plan->input_len;          /* rsi */
+        g_entry_regs[2] = plan->input_len;          /* rdx = cap */
+      } else {
+        g_entry_regs[0] = (uint64_t)(uintptr_t)buf; /* rdi */
+        g_entry_regs[1] = plan->input_len;          /* rsi */
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL) {
+      g_foreign_load_rbx = 1;
+      g_foreign_zero_xmm15 = 1;
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_regs[6] = plan->u64_arg; /* rax */
+        g_foreign_rbx = 0;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_regs[6] = (uint64_t)(uintptr_t)buf; /* rax */
+        g_foreign_rbx = plan->input_len;            /* rbx */
+        g_entry_regs[3] = plan->input_len;          /* rcx = cap */
+      } else {
+        g_entry_regs[6] = (uint64_t)(uintptr_t)buf; /* rax */
+        g_foreign_rbx = plan->input_len;            /* rbx */
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_ABI0) {
+      g_foreign_load_rbx = 1;
+      g_foreign_rbx = 0;
+      /* `callq` pushes 8-byte return PC at `entry_sp - 8`, so inside the callee
+       * `[callee_rsp + 8]` maps to `entry_sp + 0`. After `ret`, `rsp == entry_sp`. */
+      uint64_t *slots = (uint64_t *)entry_sp;
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        slots[0] = plan->u64_arg;
+        g_foreign_ret_stack_off = 8;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        slots[2] = plan->input_len;
+        g_foreign_ret_stack_off = 24;
+      } else {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        g_foreign_ret_stack_off = 16;
+      }
+    }
+  }
 #else
-  /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
-   * so the leaf ABI values still have to be written here. */
+  /* The AArch64 stub loads x0, x1, and x2 from these symbols. */
   g_entry_buf = buf;
   g_entry_len = plan->input_len;
+  g_entry_x2 = 0;
+  g_foreign_ret_stack_off = -1;
+  if (plan->foreign_abi != FOREIGN_ABI_NONE) {
+    uint64_t prefix = (plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL || plan->foreign_abi == FOREIGN_ABI_GO_ABI0) ? 8ULL : 0ULL;
+    uint64_t reserve = (prefix + plan->caller_stack_bytes + 15ULL) & ~(uint64_t)15;
+    if (reserve >= stack_bytes / 2) _exit(123);
+    uint8_t *entry_sp = (uint8_t *)stack_top - reserve;
+    if (reserve > 0) memset(entry_sp, 0, reserve);
+    stack_top = (void *)entry_sp;
+    g_share->stack_top = (uint64_t)(uintptr_t)stack_top;
+    if (plan->foreign_abi == FOREIGN_ABI_AAPCS64 || plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL) {
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_buf = (void *)(uintptr_t)plan->u64_arg;
+        g_entry_len = 0;
+        g_entry_x2 = 0;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_buf = buf;
+        g_entry_len = plan->input_len;
+        g_entry_x2 = plan->input_len;
+      } else {
+        g_entry_buf = buf;
+        g_entry_len = plan->input_len;
+        g_entry_x2 = 0;
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_ABI0) {
+      g_entry_buf = NULL;
+      g_entry_len = 0;
+      g_entry_x2 = 0;
+      /* On AArch64 `blr` does not push LR, so `[callee_sp + 0..7]` is the reserved caller LR slot
+       * and args start at `entry_sp + 8`. */
+      uint64_t *slots = (uint64_t *)(entry_sp + 8);
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        slots[0] = plan->u64_arg;
+        g_foreign_ret_stack_off = 16;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        slots[2] = plan->input_len;
+        g_foreign_ret_stack_off = 32;
+      } else {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        g_foreign_ret_stack_off = 24;
+      }
+    }
+  }
 #endif
   g_entry_stack = stack_top;
 
@@ -3652,6 +3853,16 @@ int main(int argc, char **argv) {
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
+  int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
+  uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
+  int code_va_given = 0;
+  int foreign_ro_count = 0;
+  uint64_t foreign_ro_vas[MAX_FOREIGN_RODATA];
+  const char *foreign_ro_paths[MAX_FOREIGN_RODATA];
+  uint8_t *foreign_ro_bufs[MAX_FOREIGN_RODATA];
+  uint64_t foreign_ro_lens[MAX_FOREIGN_RODATA];
+  memset(foreign_ro_bufs, 0, sizeof foreign_ro_bufs);
+  memset(foreign_ro_lens, 0, sizeof foreign_ro_lens);
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
@@ -3816,6 +4027,49 @@ int main(int argc, char **argv) {
        * refused rather than moved. */
       if (slot->addr % (uint64_t)slot->len != 0) return fail(2, "watch-address-unaligned", v);
       g_hw.count++;
+    } else if (strcmp(a, "--foreign-abi") == 0) {
+      if (strcmp(v, "sysv") == 0) {
+        if (GUEST_ELF_MACHINE != 62) return fail(2, "unsupported-foreign-abi", v);
+        foreign_abi = FOREIGN_ABI_SYSV;
+      } else if (strcmp(v, "aapcs64") == 0) {
+        if (GUEST_ELF_MACHINE != 183) return fail(2, "unsupported-foreign-abi", v);
+        foreign_abi = FOREIGN_ABI_AAPCS64;
+      } else if (strcmp(v, "go-internal") == 0) {
+        foreign_abi = FOREIGN_ABI_GO_INTERNAL;
+      } else if (strcmp(v, "go-abi0") == 0) {
+        foreign_abi = FOREIGN_ABI_GO_ABI0;
+      } else {
+        return fail(2, "unsupported-foreign-abi", v);
+      }
+    } else if (strcmp(a, "--foreign-sig") == 0) {
+      if (strcmp(v, "buf-len-to-u64") == 0) foreign_sig = FOREIGN_SIG_BUF_LEN_TO_U64;
+      else if (strcmp(v, "bytes-slice-to-u64") == 0) foreign_sig = FOREIGN_SIG_BYTES_SLICE_TO_U64;
+      else if (strcmp(v, "string-to-u64") == 0) foreign_sig = FOREIGN_SIG_STRING_TO_U64;
+      else if (strcmp(v, "u64-to-u64") == 0) foreign_sig = FOREIGN_SIG_U64_TO_U64;
+      else return fail(2, "unsupported-foreign-signature", v);
+    } else if (strcmp(a, "--caller-stack-bytes") == 0) {
+      if (parse_u64(v, &caller_stack_bytes) != 0 || caller_stack_bytes > MAX_FOREIGN_CALLER_STACK ||
+          (caller_stack_bytes % 8) != 0)
+        return fail(2, "invalid-caller-stack-bytes", v);
+    } else if (strcmp(a, "--u64-arg") == 0) {
+      if (parse_u64(v, &u64_arg) != 0) return fail(2, "usage", v);
+    } else if (strcmp(a, "--code-va") == 0) {
+      if (parse_u64(v, &code_va) != 0) return fail(2, "usage", v);
+      code_va_given = 1;
+    } else if (strcmp(a, "--rodata") == 0) {
+      if (foreign_ro_count >= MAX_FOREIGN_RODATA) return fail(2, "elf-rodata-limit", a);
+      const char *colon = strchr(v, ':');
+      if (colon == NULL || colon == v || colon[1] == '\0') return fail(2, "usage", v);
+      char va_buf[64];
+      size_t va_len = (size_t)(colon - v);
+      if (va_len >= sizeof va_buf) return fail(2, "usage", v);
+      memcpy(va_buf, v, va_len);
+      va_buf[va_len] = '\0';
+      uint64_t rva = 0;
+      if (parse_u64(va_buf, &rva) != 0) return fail(2, "usage", v);
+      foreign_ro_vas[foreign_ro_count] = rva;
+      foreign_ro_paths[foreign_ro_count] = colon + 1;
+      foreign_ro_count++;
     } else return fail(2, "usage", a);
 
     i++;
@@ -3835,6 +4089,35 @@ int main(int argc, char **argv) {
   }
   if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
+  if (elf_path != NULL &&
+      (foreign_abi != FOREIGN_ABI_NONE || foreign_sig != FOREIGN_SIG_NONE || caller_stack_bytes != 0 ||
+       code_va_given != 0 || foreign_ro_count > 0)) {
+    return fail(2, "leaf-only", "--foreign-abi/--rodata");
+  }
+  if (foreign_sig != FOREIGN_SIG_NONE && foreign_abi == FOREIGN_ABI_NONE) {
+    foreign_abi = GUEST_ELF_MACHINE == 183 ? FOREIGN_ABI_AAPCS64 : FOREIGN_ABI_SYSV;
+  }
+  if (foreign_abi != FOREIGN_ABI_NONE && foreign_sig == FOREIGN_SIG_NONE) {
+    foreign_sig = FOREIGN_SIG_BUF_LEN_TO_U64;
+  }
+  if (foreign_abi == FOREIGN_ABI_GO_ABI0) {
+    uint64_t min_abi0 = foreign_sig == FOREIGN_SIG_U64_TO_U64
+                            ? 16
+                            : (foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64 ? 32 : 24);
+    if (caller_stack_bytes < min_abi0) return fail(2, "caller-stack-oob", "--caller-stack-bytes too small for go-abi0");
+  }
+  uint64_t total_ro_bytes = 0;
+  for (int r = 0; r < foreign_ro_count; r++) {
+    int ro_too_large = 0;
+    uint64_t rlen = 0;
+    uint8_t *rbuf = read_file(foreign_ro_paths[r], MAX_FOREIGN_RODATA_TOTAL, &rlen, &ro_too_large);
+    if (rbuf == NULL) return fail(2, "rodata-unreadable", foreign_ro_paths[r]);
+    if (ro_too_large || rlen == 0 || add_u64(total_ro_bytes, rlen, &total_ro_bytes) != 0 ||
+        total_ro_bytes > MAX_FOREIGN_RODATA_TOTAL)
+      return fail(2, "elf-rodata-limit", foreign_ro_paths[r]);
+    foreign_ro_bufs[r] = rbuf;
+    foreign_ro_lens[r] = rlen;
+  }
   /* A target without the entry-register helpers cannot re-enter a leaf, so it refuses the flag
    * outright. This check must sit outside the positive guard, or it would be compiled away on
    * exactly the architecture it exists for. */
@@ -3843,6 +4126,7 @@ int main(int argc, char **argv) {
 #endif
 #if GUEST_SUPPORTS_ENTRY_REGS
   if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (foreign_abi != FOREIGN_ABI_NONE && entry_regs_mask != 0) return fail(2, "usage", "--foreign-abi cannot be combined with --regs");
   if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
   if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
   if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
@@ -4227,6 +4511,18 @@ int main(int argc, char **argv) {
     plan.output_dir = output_staged ? output_stage : NULL;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
+    plan.foreign_abi = foreign_abi;
+    plan.foreign_sig = foreign_sig;
+    plan.caller_stack_bytes = caller_stack_bytes;
+    plan.u64_arg = u64_arg;
+    plan.code_va_given = code_va_given;
+    plan.code_va = code_va;
+    plan.foreign_ro_count = foreign_ro_count;
+    for (int r = 0; r < foreign_ro_count; r++) {
+      plan.foreign_ro[r].va = foreign_ro_vas[r];
+      plan.foreign_ro[r].data = foreign_ro_bufs[r];
+      plan.foreign_ro[r].len = foreign_ro_lens[r];
+    }
 #if GUEST_SUPPORTS_ENTRY_REGS
     plan.entry_vecs_given = entry_vecs_given;
     memcpy(plan.entry_vecs, entry_vec_values, sizeof plan.entry_vecs);

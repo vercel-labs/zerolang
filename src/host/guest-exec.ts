@@ -21,7 +21,12 @@ import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
+import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
+import type { JumpTableContext } from "../verify/jump-tables.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
+import { buildSymbolSubjectAndProvenance, type ResolvedElfSymbol } from "../foreign/elf-symbols.ts";
+import type { ForeignAbiId, ForeignSignatureId } from "../foreign/abi.ts";
+import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 import {
   guestCompiler,
@@ -197,6 +202,17 @@ export function debugRefusal(
   };
 }
 
+export type ForeignRunLeafContext = {
+  resolvedSymbol: ResolvedElfSymbol;
+  abiId: ForeignAbiId;
+  signatureId: ForeignSignatureId;
+  callerStackBytes: number;
+  u64Arg?: number;
+  abiCtx: ForeignAbiVerifyContext;
+  subject: ForeignSymbolSubject;
+  provenance: ElfSymbolProvenance;
+};
+
 export type GuestRequest = {
   code: Uint8Array;
   stdin: Uint8Array;
@@ -232,6 +248,10 @@ export type GuestRequest = {
   targetArch?: string;
   /** Optional ISA profile ID used to verify the leaf (defaults to the target's leaf profile). */
   profileId?: string;
+  /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
+  foreign?: ForeignRunLeafContext;
+  /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
+  foreignRoFiles?: readonly { va: number; path: string }[];
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
@@ -578,6 +598,26 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
       args.push(pairs.join(","));
     }
   }
+  if (req.foreign !== undefined) {
+    const f = req.foreign;
+    if (f.abiId !== "zerolang-leaf-v1") {
+      args.push("--foreign-abi", f.abiId);
+      args.push("--foreign-sig", f.signatureId);
+      if (f.callerStackBytes > 0) {
+        args.push("--caller-stack-bytes", String(f.callerStackBytes));
+      }
+      if (f.u64Arg !== undefined) {
+        args.push("--u64-arg", "0x" + f.u64Arg.toString(16));
+      }
+    }
+    args.push("--code-va", "0x" + f.resolvedSymbol.vaddr.toString(16));
+    if (req.foreignRoFiles !== undefined) {
+      for (let r = 0; r < req.foreignRoFiles.length; r++) {
+        const rf = req.foreignRoFiles[r] as { va: number; path: string };
+        args.push("--rodata", "0x" + rf.va.toString(16) + ":" + guestPath(rf.path));
+      }
+    }
+  }
   if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
     args.push("--pipe-in");
     args.push(req.pipeIn);
@@ -703,7 +743,43 @@ export function runGuest(req: GuestRequest): RunReply {
         },
       };
     }
-    const verifiedRun = verifyLeafWithStates(Array.from(req.code), profile);
+    let foreignJumpTableCtx: JumpTableContext | null = null;
+    let foreignAbiCtx: ForeignAbiVerifyContext | null = null;
+    if (req.foreign !== undefined) {
+      const f = req.foreign;
+      const recomputed = buildSymbolSubjectAndProvenance(f.resolvedSymbol, {
+        profileId: profile.id,
+        abiId: f.abiId,
+        signatureId: f.signatureId,
+        callerStackBytes: f.callerStackBytes,
+      });
+      if (recomputed.subject.verification_subject_digest !== f.subject.verification_subject_digest) {
+        return {
+          run: emptyRun(),
+          error: "subject-digest-mismatch",
+          detail: "ForeignSymbolSubject verification_subject_digest drifted before host execution",
+          verified: false,
+          verification: null,
+        };
+      }
+      foreignJumpTableCtx = {
+        codeVa: f.resolvedSymbol.vaddr,
+        roRegions: f.resolvedSymbol.roRegions,
+        isPie: f.resolvedSymbol.elfType === "ET_DYN",
+      };
+      foreignAbiCtx = f.abiCtx;
+    }
+    const verifiedRun = verifyLeafWithStates(
+      Array.from(req.code),
+      profile,
+      null,
+      null,
+      null,
+      "bytes",
+      null,
+      foreignJumpTableCtx,
+      foreignAbiCtx,
+    );
     verification = verifiedRun.result;
     if (!verifiedRun.ok) {
       return {
@@ -744,6 +820,23 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
+    const emuForeign =
+      req.foreign !== undefined
+        ? {
+            abiId: (req.foreign.abiId === "zerolang-leaf-v1" ? "aapcs64" : req.foreign.abiId) as
+              | "aapcs64"
+              | "go-internal"
+              | "go-abi0",
+            signatureId: req.foreign.signatureId,
+            callerStackBytes: req.foreign.callerStackBytes,
+            u64Arg: req.foreign.u64Arg,
+            codeVa: req.foreign.resolvedSymbol.vaddr,
+            roRegions: req.foreign.resolvedSymbol.roRegions.map((reg) => ({
+              va: reg.va,
+              bytes: reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes),
+            })),
+          }
+        : null;
     const emu = runArm64LeafEmu({
       code: req.code,
       stdin: req.stdin,
@@ -755,6 +848,7 @@ export function runGuest(req: GuestRequest): RunReply {
       watchpoints: req.watchpoints,
       verified: verification !== null,
       coverage: req.coverage ?? null,
+      foreign: emuForeign,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
   }
@@ -783,11 +877,24 @@ export function runGuest(req: GuestRequest): RunReply {
   const stdinPath: string = join(dir, "stdin.bin");
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
+  const foreignRoFiles: { va: number; path: string }[] = [];
+  if (req.foreign !== undefined) {
+    const roRegions = req.foreign.resolvedSymbol.roRegions;
+    for (let r = 0; r < roRegions.length; r++) {
+      const reg = roRegions[r]!;
+      if (reg.bytes.length === 0) continue;
+      const roPath = join(dir, "rodata-" + String(r) + ".bin");
+      const buf = reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes);
+      writeFileSync(roPath, buf);
+      foreignRoFiles.push({ va: reg.va, path: roPath });
+    }
+  }
 
   const launchReq: GuestRequest = {
     ...req,
     requireIsa: computedRequireIsa !== undefined ? computedRequireIsa : req.requireIsa,
     collectCoverage: wantCov ? true : req.collectCoverage,
+    foreignRoFiles: foreignRoFiles.length > 0 ? foreignRoFiles : undefined,
   };
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
   const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
