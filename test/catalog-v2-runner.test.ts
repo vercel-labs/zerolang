@@ -9,6 +9,7 @@ import { validateContract, type RoutineContract } from "../src/catalog/schema.ts
 import { CASES_SCHEMA_V2, parseCases } from "../src/catalog/cases.ts";
 import { planCase } from "../src/catalog/case-runner.ts";
 import { runPublicCases } from "../src/catalog/execute.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 function realContract(id: string): RoutineContract {
   const parsed = parseJson(readFileSync(join(ROOT, "catalog", id, "contract.json"), "utf8"));
@@ -265,4 +266,106 @@ test("a tolerant post image that is not whole 32-bit lanes is refused", () => {
   assert.equal(parsed.ok, false);
   if (parsed.ok) return;
   assert.match(parsed.message, /not a whole number of 32-bit lanes/);
+});
+
+/** The catalog's own memset bytes, so the test runs the routine the fixture names. */
+function catalogCode(id: string): readonly number[] {
+  const parsed = parseHexInput(readFileSync(join(ROOT, "catalog", id, "x86_64/code.hex"), "utf8"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.error.code);
+  if (!parsed.ok) throw new Error("code did not parse");
+  return parsed.bytes;
+}
+
+test("a case with steps carries the image from one call to the next", () => {
+  const contract = realContract("core/memset@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_writes",
+          buffers: { dst: "00".repeat(16), src: "" },
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 16 }, byte: 0x41, len: 4 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "41".repeat(4) + "00".repeat(12) },
+            },
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 16 }, byte: 0x42, len: 2 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "42".repeat(2) + "41".repeat(2) + "00".repeat(12) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases(contract.id, catalogCode("core/memset@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.executed, 1, JSON.stringify(report.cases));
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+test("a word buffer holds a real address into the pinned image", () => {
+  /* The header names the start of the region, so the routine reads the address the image
+   * actually landed at. If the pin were ignored the pointer would not be this region. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "reads_its_own_pointer",
+          buffers: { region: "00".repeat(8), header: { size: 8, words: ["region+0"] } },
+          params: {
+            dst: { buffer: "header", offset: 0, len: 8 },
+            src: { buffer: "header", offset: 0, len: 8 },
+            len: 8,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { header: { size: 8, words: ["region+0"] } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memcpy@0.0.0");
+  const report = runPublicCases(contract.id, NO_WRITE_RETURNING_DST, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+function refused(message: string, cases: unknown[]): string {
+  const parsed = parseJson(JSON.stringify(casesFile(cases)));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return "";
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  if (result.ok) return "";
+  assert.match(result.message, new RegExp(message));
+  return result.message;
+}
+
+test("a case that names steps and also top-level params is refused", () => {
+  const message = refused("names steps and also top-level", [
+    {
+      name: "both",
+      buffers: { dst: "00" },
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      steps: [{ params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 }, returns: {} }],
+    },
+  ]);
+  assert.notEqual(message, "");
+});
+
+test("a word buffer that points at a buffer the case does not declare is refused", () => {
+  const message = refused("points buffer header at undeclared buffer elsewhere", [
+    {
+      name: "dangling",
+      buffers: { header: { size: 8, words: ["elsewhere+0"] } },
+      params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+    },
+  ]);
+  assert.notEqual(message, "");
 });

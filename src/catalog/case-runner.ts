@@ -8,7 +8,7 @@
  * AArch64 emulator) consume the same plan and a test can check the layout without a guest.
  */
 import { parseHexInput } from "../verify/parse-hex.ts";
-import type { CaseParamArg, CaseReturnExpectation, CatalogCase } from "./cases.ts";
+import type { BufferSpec, BufferWord, CaseParamArg, CaseReturnExpectation, CatalogCase } from "./cases.ts";
 import type { ContractParam, RoutineContract } from "./schema.ts";
 
 export type PlannedRegister = { name: string; kind: "int"; reg: string; lo: number; hi: number };
@@ -39,6 +39,8 @@ export type CasePlan = {
   post: { buffer: string; bytes: number[] }[];
   /** When set, post images are compared as float lanes within this tolerance. */
   postTolerance?: number;
+  /** Set when the image holds pointers into itself, so the run must land where the case says. */
+  inputAddr?: number;
   target: string;
 };
 
@@ -79,6 +81,58 @@ function isWritable(param: ContractParam): boolean {
  * aligned to the strictest alignment any parameter pointing into it declares. A parameter
  * shape the backends cannot marshal yet is refused as `case-unsupported`, never skipped.
  */
+/**
+ * Every call a case makes, in order. A single-call case yields one plan; a case with steps
+ * yields one plan per step, all over the same buffer layout, so the image a step leaves
+ * behind is the image the next step reads.
+ */
+export function planCaseSteps(
+  one: CatalogCase,
+  contract: RoutineContract,
+): { ok: true; plans: CasePlan[] } | { ok: false; code: string; message: string } {
+  if (one.steps === undefined) {
+    const planned = planCase(one, contract);
+    if (!planned.ok) return planned;
+    return { ok: true, plans: [planned.plan] };
+  }
+  const plans: CasePlan[] = [];
+  for (const step of one.steps) {
+    const planned = planCase(
+      {
+        name: one.name,
+        buffers: one.buffers,
+        params: step.params,
+        returns: step.returns,
+        post: step.post,
+        postTolerance: step.postTolerance,
+        coverage: one.coverage,
+      },
+      contract,
+    );
+    if (!planned.ok) return planned;
+    plans.push(planned.plan);
+  }
+  return { ok: true, plans };
+}
+
+
+/** Where a pinned run places its image, matching the helper's right-aligned mapping. */
+const PAGE_BYTES = 4096;
+/* A hole in a leaf run's address space, well clear of the code, stack and input defaults. */
+const INPUT_PIN = 0x2000_0000_0000;
+function inputBaseFor(pin: number, length: number): number {
+  const pages = length === 0 ? 0 : Math.ceil(length / PAGE_BYTES) * PAGE_BYTES;
+  return pin + PAGE_BYTES + pages - length;
+}
+
+/** True when any buffer or post image in the case holds a pointer into the image. */
+function needsInputAddress(one: CatalogCase): boolean {
+  const hasWords = (spec: BufferSpec): boolean => typeof spec !== "string";
+  for (const name of Object.keys(one.buffers)) if (hasWords(one.buffers[name] as BufferSpec)) return true;
+  for (const name of Object.keys(one.post)) if (hasWords(one.post[name] as BufferSpec)) return true;
+  return false;
+}
+
 export function planCase(one: CatalogCase, contract: RoutineContract): PlanResult {
   const byName = new Map<string, ContractParam>();
   for (const p of contract.abi.params) byName.set(p.name, p);
@@ -96,7 +150,8 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   const buffers: PlannedBuffer[] = [];
   const image: number[] = [];
   for (const name of bufferNames) {
-    const bytes = bytesOf(one.buffers[name] as string);
+    const spec = one.buffers[name] as BufferSpec;
+    const bytes = typeof spec === "string" ? bytesOf(spec) : new Array<number>(spec.size).fill(0);
     if (bytes === null) return { ok: false, code: "case-buffer-hex", message: `buffer ${name} is not hexadecimal` };
     const offset = alignUp(image.length, alignFor.get(name) ?? BUFFER_ALIGN);
     while (image.length < offset) image.push(0);
@@ -114,6 +169,11 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   for (const p of contract.abi.params) {
     const arg = one.params[p.name] as CaseParamArg;
     if (arg.kind === "u64") {
+      const split = splitU64(arg.dec);
+      params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
+      continue;
+    }
+    if (arg.kind === "address") {
       const split = splitU64(arg.dec);
       params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
       continue;
@@ -178,9 +238,14 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
 
   const post: { buffer: string; bytes: number[] }[] = [];
   for (const name of Object.keys(one.post)) {
-    const bytes = bytesOf(one.post[name] as string);
-    if (bytes === null) return { ok: false, code: "case-post-hex", message: `post image for ${name} is not hexadecimal` };
-    post.push({ buffer: name, bytes });
+    const spec = one.post[name] as BufferSpec;
+    if (typeof spec === "string") {
+      const bytes = bytesOf(spec);
+      if (bytes === null) return { ok: false, code: "case-post-hex", message: `post image for ${name} is not hexadecimal` };
+      post.push({ buffer: name, bytes });
+      continue;
+    }
+    post.push({ buffer: name, bytes: new Array<number>(spec.size).fill(0) });
   }
 
   /* The guest right-aligns this image against the top of its input region, so the base moves
@@ -190,6 +255,37 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   let imageAlign = BUFFER_ALIGN;
   for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
   while (image.length % imageAlign !== 0) image.push(0);
+
+  /* A word buffer or a word post image holds pointers into the image, so the run pins where
+   * the input lands. The helper right-aligns the image in its run, which fixes the base once
+   * the length is known: base = pin + page + pages * page - length. */
+  const pinned = needsInputAddress(one);
+  const base = pinned ? inputBaseFor(INPUT_PIN, image.length) : 0;
+  if (pinned) {
+    for (const entry of post) {
+      const spec = one.post[entry.buffer] as BufferSpec;
+      if (typeof spec === "string") continue;
+      for (let i = 0; i < spec.words.length; i++) {
+        const word = spec.words[i] as BufferWord;
+        const value =
+          typeof word === "number" ? word : base + (buffers.find((b) => b.name === word.buffer)?.offset ?? 0) + word.offset;
+        for (let k = 0; k < 8; k++) entry.bytes[i * 8 + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
+      }
+    }
+    for (const buffer of buffers) {
+      const spec = one.buffers[buffer.name] as BufferSpec;
+      if (typeof spec === "string") continue;
+      for (let i = 0; i < spec.words.length; i++) {
+        const word = spec.words[i] as BufferWord;
+        const value =
+          typeof word === "number" ? word : base + (buffers.find((b) => b.name === word.buffer)?.offset ?? 0) + word.offset;
+        const at = buffer.offset + i * 8;
+        for (let k = 0; k < 8; k++) image[at + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
+        buffer.bytes[i * 8 + 0] = image[at + 0] as number;
+        for (let k = 0; k < 8; k++) buffer.bytes[i * 8 + k] = image[at + k] as number;
+      }
+    }
+  }
 
   return {
     ok: true,
@@ -203,6 +299,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
       vecs,
       post,
       postTolerance: one.postTolerance,
+      inputAddr: pinned ? INPUT_PIN : undefined,
       target: contract.target,
     },
   };

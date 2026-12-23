@@ -235,6 +235,11 @@ export type GuestRequest = {
   requireIsa?: CpuLevel;
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
   maxInput?: number;
+  /**
+   * Pin where the input lands, for a case whose own bytes point into the image. The helper
+   * fails the run rather than moving the mapping, so the pointers cannot go stale.
+   */
+  inputAddr?: number;
   /** Initial vector registers, by `xmm0`..`xmm15`, each 32 hex characters. */
   vecs?: Record<string, string>;
   /** True to report the vector registers the stub stored after the call. */
@@ -529,6 +534,10 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.maxInput !== undefined) {
     args.push("--max-input");
     args.push(String(req.maxInput));
+  }
+  if (req.inputAddr !== undefined) {
+    args.push("--input-addr");
+    args.push("0x" + req.inputAddr.toString(16));
   }
   if (req.regs !== undefined) {
     const pairs: string[] = [];

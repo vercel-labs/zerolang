@@ -142,6 +142,8 @@
 /* What the child leaves with when it has no file system boundary at all: no chroot and no
  * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
 #define CHILD_NO_ISOLATION 124
+/* The caller pinned the input address and it was taken. No guest instruction ran. */
+#define CHILD_INPUT_ADDR 125
 /* The child could not map the image as its segments describe. */
 #define CHILD_ELF_LAYOUT 126
 /* The child could not give the guest the read-only fixture directory its caller asked for. */
@@ -626,6 +628,8 @@ typedef struct {
   uint64_t code_len;
   const uint8_t *input;
   uint64_t input_len;
+  /* Non-zero when the caller pinned where the input must land. */
+  uint64_t input_addr;
   const elf_image *elf;
   int argc;
   const char *argv[MAX_ARGV];
@@ -743,6 +747,10 @@ static const char *g_dump_input_path = NULL;
  * region. The default stays a read-only buffer, which is the leaf ABI every verifier
  * receipt was written against. */
 static int g_rw_input = 0;
+/* A caller that needs to know where its input lands before the run names the address, and
+ * the mapping then fails rather than moving: a case that holds pointers into its own image
+ * cannot have them silently point somewhere else. */
+static uint64_t g_input_addr = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -1550,11 +1558,20 @@ static void child_run(const guest_plan *plan) {
   if (round_up_page(plan->input_len, &input_pages_bytes) != 0 ||
       add_u64(input_pages_bytes, 2 * PAGE, &input_total) != 0)
     _exit(122);
-  void *input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (input_run == MAP_FAILED)
-    input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (input_run == MAP_FAILED) _exit(122);
+  void *input_run;
+  if (plan->input_addr != 0) {
+    /* Pinned: the run fails if the address is taken, because the caller's case holds
+     * pointers computed against it. */
+    input_run = mmap((void *)(uintptr_t)plan->input_addr, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED) _exit(CHILD_INPUT_ADDR);
+  } else {
+    input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED)
+      input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (input_run == MAP_FAILED) _exit(122);
+  }
   uint8_t *body = (uint8_t *)input_run + PAGE;
   if (input_pages_bytes > 0) {
     if (mprotect(body, input_pages_bytes, PROT_READ | PROT_WRITE) != 0) _exit(122);
@@ -3140,6 +3157,14 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+    else if (strcmp(a, "--input-addr") == 0) {
+      char *end = NULL;
+      unsigned long long parsed = strtoull(v, &end, 0);
+      if (end == NULL || *end != '\0' || parsed == 0 || (parsed & (PAGE - 1)) != 0) {
+        return fail(2, "input-addr", v);
+      }
+      g_input_addr = (uint64_t)parsed;
+    }
 
     else if (strcmp(a, "--vecs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -3206,6 +3231,7 @@ int main(int argc, char **argv) {
 #endif
   g_dump_input_path = dump_input_path;
   g_rw_input = rw_input;
+  if (elf_path != NULL && g_input_addr != 0) return fail(2, "leaf-only", "--input-addr");
   int flag_isa_level = ISA_LEVEL_V1;
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
@@ -3465,6 +3491,7 @@ int main(int argc, char **argv) {
     plan.code_len = code_len;
     plan.input = input;
     plan.input_len = input_len;
+    plan.input_addr = g_input_addr;
     plan.elf = elf_path != NULL ? &image : NULL;
     plan.argc = 1 + extra_argc;
     plan.argv[0] = "image";
@@ -3528,6 +3555,12 @@ int main(int argc, char **argv) {
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
     cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
     return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
+  }
+  /* The caller pinned where the input must land and that address was taken. The case's
+   * pointers are computed against it, so the run fails rather than moving. */
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_INPUT_ADDR) {
+    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    return fail(2, "input-addr", "the pinned input address is already in use");
   }
   /* The child could not lay the image out as its own headers describe, or could not give
    * the guest the fixture directory. Either way no guest instruction ran. */
