@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 
+import { runArm64ElfEmu } from "../src/arm64/emu/index.ts";
 import {
   createEvaluatorScratchDir,
   defaultEvaluatorCoverageDir,
@@ -581,4 +582,126 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
       else process.env["ZERO_COVERAGE_HOME"] = prevCovHome;
     }
   });
+});
+
+/** Builds a minimal 2-page static AArch64 ET_EXEC ELF whose page 1 calls mprotect(RW), rewrites page 2, calls mprotect(RX), calls page 2, and exits 0. */
+function buildSelfModifyingMprotectArm64Elf(): Uint8Array {
+  const totalSize = 0x3000; // 0x0000: ELF+phdr, 0x1000: page1 (VA 0x400000), 0x2000: page2 (VA 0x401000)
+  const buf = new Uint8Array(totalSize);
+  const dv = new DataView(buf.buffer);
+
+  // ELF64 header (64 bytes)
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; // ELFCLASS64
+  buf[5] = 1; // ELFDATA2LSB
+  buf[6] = 1; // EV_CURRENT
+  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(18, 183, true); // EM_AARCH64
+  dv.setUint32(20, 1, true); // EV_CURRENT
+  dv.setBigUint64(24, 0x400000n, true); // e_entry
+  dv.setBigUint64(32, 64n, true); // e_phoff
+  dv.setUint16(52, 64, true); // e_ehsize
+  dv.setUint16(54, 56, true); // e_phentsize
+  dv.setUint16(56, 1, true); // e_phnum
+
+  // 1 PT_LOAD (56 bytes at offset 64): PF_R | PF_X, file offset 0x1000, VA 0x400000, size 0x2000
+  dv.setUint32(64 + 0, 1, true); // PT_LOAD
+  dv.setUint32(64 + 4, 5, true); // PF_R | PF_X
+  dv.setBigUint64(64 + 8, 0x1000n, true); // p_offset
+  dv.setBigUint64(64 + 16, 0x400000n, true); // p_vaddr
+  dv.setBigUint64(64 + 24, 0x400000n, true); // p_paddr
+  dv.setBigUint64(64 + 32, 0x2000n, true); // p_filesz
+  dv.setBigUint64(64 + 40, 0x2000n, true); // p_memsz
+  dv.setBigUint64(64 + 48, 0x1000n, true); // p_align
+
+  // Page 1 (file offset 0x1000, VA 0x400000): mprotect(0x401000, 4096, RW) -> rewrite [0x401000] = movz x0,#0; ret -> mprotect(RX) -> blr x9 -> exit_group(0)
+  const page1Words = [
+    0xd2a00809, // movz x9, #0x40, lsl #16
+    0xf2820009, // movk x9, #0x1000        -> x9 = 0x401000
+    0xaa0903e0, // mov x0, x9
+    0xd2820001, // movz x1, #0x1000
+    0xd2800062, // movz x2, #3 (PROT_READ|PROT_WRITE)
+    0xd2801c48, // movz x8, #226 (mprotect)
+    0xd4000001, // svc #0
+    0x5280000a, // movz w10, #0x0000
+    0x72ba500a, // movk w10, #0xd280, lsl #16 -> movz x0, #0
+    0xb900012a, // str w10, [x9]
+    0x5280780a, // movz w10, #0x03c0
+    0x72bacbea, // movk w10, #0xd65f, lsl #16 -> ret
+    0xb900052a, // str w10, [x9, #4]
+    0xaa0903e0, // mov x0, x9
+    0xd2820001, // movz x1, #0x1000
+    0xd28000a2, // movz x2, #5 (PROT_READ|PROT_EXEC)
+    0xd2801c48, // movz x8, #226 (mprotect)
+    0xd4000001, // svc #0
+    0xd63f0120, // blr x9 (calls rewritten page 2!)
+    0xd2800bc8, // movz x8, #94 (exit_group)
+    0xd4000001, // svc #0
+  ];
+  for (let i = 0; i < page1Words.length; i++) {
+    dv.setUint32(0x1000 + i * 4, page1Words[i]! >>> 0, true);
+  }
+  // Page 2 (file offset 0x2000, VA 0x401000): originally contains `brk #0` (never executed unless overwritten!)
+  dv.setUint32(0x2000, 0xd4200000, true);
+  dv.setUint32(0x2004, 0xd4200000, true);
+  return buf;
+}
+
+test("security regression: ELF rewriting an executable page via mprotect gets zero coverage credit and fails closed with cov-code-modified", () => {
+  const elf = buildSelfModifyingMprotectArm64Elf();
+  const limits = {
+    timeoutMs: 2000,
+    cpuMs: 1000,
+    rssBytes: 16 * 1024 * 1024,
+    stdoutCap: 4096,
+    stderrCap: 4096,
+  };
+
+  // Sanity: without coverage sink, the self-modifying ELF executes cleanly and exits 0
+  const plain = runArm64ElfEmu({
+    elf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits,
+    maxCode: 0x10000,
+    maxInput: 4096,
+    stackBytes: 65536,
+    requireNamespaces: false,
+  });
+  assert.equal(plain.error, "", plain.detail);
+  assert.equal(plain.run.outcome, "exited");
+  assert.equal(plain.run.exit, 0);
+
+  // With coverage sink: rewritten page 2 (file offsets 0x2000, 0x2004) MUST receive ZERO hits,
+  // onCodeTampered MUST fire, and the emulator MUST fail closed with cov-code-modified!
+  const hitOffsets = new Set<number>();
+  const entryOffsets = new Set<number>();
+  let tamperedCalled = false;
+  const withCov = runArm64ElfEmu({
+    elf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits,
+    maxCode: 0x10000,
+    maxInput: 4096,
+    stackBytes: 65536,
+    requireNamespaces: false,
+    coverage: {
+      onEntry: (off: number) => entryOffsets.add(off),
+      onInsn: (off: number) => hitOffsets.add(off),
+      onBranch: () => {},
+      onCodeTampered: () => {
+        tamperedCalled = true;
+      },
+    },
+  });
+  assert.equal(tamperedCalled, true);
+  assert.equal(withCov.error, "cov-code-modified");
+  assert.equal(hitOffsets.has(0x2000), false);
+  assert.equal(hitOffsets.has(0x2004), false);
+  assert.equal(entryOffsets.has(0x2000), false);
 });
