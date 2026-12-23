@@ -18,7 +18,7 @@ import {
   readSync,
   rmSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
@@ -31,7 +31,7 @@ import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
-import { createEvaluatorScratchDir } from "./safe-io.ts";
+import { createEvaluatorScratchDir, isWithinRoot } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
@@ -249,8 +249,12 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let mergeRootBound: string | null = null;
+  if (projectDir !== null && isWithinRoot(resolve(outputPath), resolve(projectDir))) {
+    mergeRootBound = projectDir;
+  }
   try {
-    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", null);
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", mergeRootBound);
   } catch (err) {
     const msg: string = err instanceof Error ? err.message : String(err);
     return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
@@ -779,13 +783,16 @@ function runExportSubcommand(args: readonly string[]): number {
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 
+  const withinProject = (p: string): string | null =>
+    isWithinRoot(resolve(p), resolve(projectDir)) ? projectDir : null;
+
   if (format === "json") {
     const summaryReport = summarizeCoverage(ctx.displayMap, ctx.merged, {
       scope,
       requirePassingTestsOnly,
     });
     try {
-      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", null);
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", withinProject(outputPath));
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
@@ -799,12 +806,13 @@ function runExportSubcommand(args: readonly string[]): number {
   try {
     lcov = emitLcovTested(ctx.displayMap, ctx.merged, {
       listingDir: effectiveListingDir,
+      listingRootBoundary: withinProject(effectiveListingDir),
       testName,
       scope,
       requirePassingTestsOnly,
       writeListings: true,
     });
-    writeFileSafeNoFollow(outputPath, lcov.text, null);
+    writeFileSafeNoFollow(outputPath, lcov.text, withinProject(outputPath));
   } catch (err) {
     const msg: string = err instanceof Error ? err.message : String(err);
     return refuse("cov-write-failed", "cannot write LCOV export to " + outputPath + " (" + effectiveListingDir + "): " + msg);

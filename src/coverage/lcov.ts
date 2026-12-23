@@ -31,6 +31,7 @@ export { writeFileSafeNoFollow };
 
 export type LcovEmitOptions = {
   listingDir: string;
+  listingRootBoundary?: string | null;
   testName?: string;
   scope?: CoverageScope;
   requirePassingTestsOnly?: boolean;
@@ -137,7 +138,7 @@ export function emitLcovTested(
 
   let listingHandle: SafeDirHandle | null = null;
   if (writeListings && selected.length > 0) {
-    listingHandle = openSafeDirFd(options.listingDir, null);
+    listingHandle = openSafeDirFd(options.listingDir, options.listingRootBoundary ?? null);
   }
 
   const out: string[] = [];
@@ -180,6 +181,10 @@ export function emitLcovTested(
       }
       listingFiles.push(diskPath);
       sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
+    }
+
+    if (/[\x00-\x1f\x7f]/.test(sfPath)) {
+      throw new Error("refusing control characters in LCOV SF path: " + JSON.stringify(sfPath));
     }
 
     const entryRec = entryByRange.get(routine.range_id);
