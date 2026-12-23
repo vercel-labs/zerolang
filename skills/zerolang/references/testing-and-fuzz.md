@@ -175,9 +175,10 @@ no CLI arguments, relative paths resolve against the server's startup directory)
 | `zero_hex_index_slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
 
 - Argument formats and types: `base`, `at`, `offset`, and `length` are strings (decimal or `0x`
-  hex), `fragment_exit` is `string[]`, `lines` is `"<n>"` or `"<start>..<end>"`, `range` is
-  `"<start>..<end>"` (decimal or `0x` hex), and `scope` is a routine/label name, `"lines:<start>..<end>"`,
-  `"L<start>..L<end>"`, or `"<start>..<end>"`.
+  hex), `fragment_exit` is `string[]`, `lines` is `"<n>"` or `"<start>..<end>"`, `range` is a byte
+  offset `"<start>..<end>"` (decimal or `0x` hex) on `zero_hex_index_slice` and a project range id
+  such as `"leaf_main"` on `zero_verify`, `zero_test`, and `zero_offset_propose`, and `scope` is a
+  routine/label name, `"lines:<start>..<end>"`, `"L<start>..L<end>"`, or `"<start>..<end>"`.
 - Result envelope: `structuredContent` holds `exitCode`, plus `report` (parsed JSON when untruncated)
   or `stdout` (raw slice text or truncated output), and optional `stderr`, `signal`, `timedOut`, and
   `truncated`. `isError` is `true` when `exitCode !== 0`: CLI refusals (exit `1`) place refusal JSON
