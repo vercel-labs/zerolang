@@ -76,6 +76,8 @@ export type SchedulerOptions = {
   nsPerStep?: number;
   /** Aggregate instruction fuel across all workers (default `DEFAULT_LIMITS.fuel`). */
   aggregateFuel?: number;
+  /** Wall-clock timeout in milliseconds across the entire scheduled run (default `DEFAULT_LIMITS.timeoutMs`; `< 0` disables). */
+  timeoutMs?: number;
   /** Hard linear memory byte cap (default `DEFAULT_LIMITS.maxMemoryBytes`, max 4 GiB). */
   maxMemoryBytes?: number;
   /** Maximum waiters queued at a single byte address (default `64`). */
@@ -104,7 +106,7 @@ export type WorkerSummary = {
   trapDetail: string | null;
 };
 
-export type SchedulerStatus = "completed" | "deadlock" | "out-of-fuel" | "aborted-on-trap";
+export type SchedulerStatus = "completed" | "deadlock" | "out-of-fuel" | "timeout" | "aborted-on-trap";
 
 export type VirtualClock96 = {
   lo: number;
@@ -292,6 +294,8 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   const nsPerStep = options.nsPerStep !== undefined && options.nsPerStep > 0 ? (options.nsPerStep >>> 0) : DEFAULT_NS_PER_STEP;
   const quantum = options.quantum !== undefined && options.quantum > 0 ? (options.quantum >>> 0) : DEFAULT_QUANTUM;
   const aggregateFuel = options.aggregateFuel !== undefined ? options.aggregateFuel : DEFAULT_LIMITS.fuel;
+  const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : DEFAULT_LIMITS.timeoutMs;
+  const deadlineWallMs = timeoutMs >= 0 ? Date.now() + timeoutMs : -1;
   const maxWaitersPerAddress =
     options.maxWaitersPerAddress !== undefined && options.maxWaitersPerAddress > 0
       ? options.maxWaitersPerAddress
@@ -484,6 +488,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   };
 
   let totalSteps = 0;
+  let aggregateFuelRemaining = aggregateFuel;
   let rrCursor = 0;
   let finalStatus: SchedulerStatus = "completed";
   const scheduleTrace: number[] = [];
@@ -538,15 +543,33 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     const w = workers[chosenTid] as WorkerSlot;
     for (let qStep = 0; qStep < quantum; qStep++) {
       if (w.state !== "runnable") break;
-      if (totalSteps >= aggregateFuel) {
+      if (aggregateFuelRemaining <= 0) {
         finalStatus = "out-of-fuel";
         break;
       }
-      w.inst.fuelRemaining = 10; // Never hit per-instance fuel before aggregateFuel
+      if (deadlineWallMs >= 0 && (timeoutMs === 0 || (totalSteps & 63) === 0) && Date.now() >= deadlineWallMs) {
+        finalStatus = "timeout";
+        break;
+      }
+      const fuelBefore = w.inst.fuelConsumed;
+      w.inst.fuelRemaining = aggregateFuelRemaining;
+      w.inst.deadlineWallMs = deadlineWallMs;
       const res = step(w.inst);
+      const spent = w.inst.fuelConsumed - fuelBefore;
+      aggregateFuelRemaining -= spent > 0 ? spent : 1;
       totalSteps += 1;
       w.steps += 1;
       if (scheduleTrace.length < 4096) scheduleTrace.push(chosenTid);
+
+      if (res.status === "stopped" && res.reason === "out-of-fuel") {
+        aggregateFuelRemaining = 0;
+        finalStatus = "out-of-fuel";
+        break;
+      }
+      if (res.status === "stopped" && res.reason === "timeout") {
+        finalStatus = "timeout";
+        break;
+      }
 
       // Advance checked 96-bit virtual clock and check instruction-boundary timeout expiry AFTER
       // the step (so same-tick `notify` already won the tie and removed the waiter once!).
@@ -593,7 +616,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       }
     }
 
-    if (finalStatus === "out-of-fuel" || finalStatus === "aborted-on-trap") {
+    if (finalStatus === "out-of-fuel" || finalStatus === "timeout" || finalStatus === "aborted-on-trap") {
       break;
     }
   }

@@ -1163,7 +1163,7 @@ function traceWasmCommand(args: readonly string[]): number {
     sourceMap = mapped.map;
   }
 
-  if (threadPlanPath !== null || (workersCount !== null && workersCount > 1) || detectRaces || mainThreadNoWait || abortOnTrap) {
+  if (threadPlanPath !== null || workersCount !== null || detectRaces || mainThreadNoWait || abortOnTrap) {
     let parsedPlan: ThreadPlanEntry[] | undefined = undefined;
     if (threadPlanPath !== null) {
       const planRead = readRegularTextFileBounded(threadPlanPath, MAX_CONTRACT_BYTES);
@@ -1185,6 +1185,7 @@ function traceWasmCommand(args: readonly string[]): number {
       quantum,
       nsPerStep,
       fuel,
+      timeoutMs,
       maxMemoryBytes,
       abortOnTrap,
       mainThreadNoWait,
@@ -1192,7 +1193,15 @@ function traceWasmCommand(args: readonly string[]): number {
       memDump,
     });
     process.stdout.write(JSON.stringify(multiReport, null, 2) + "\n");
-    return multiReport.ok && multiReport.status === "completed" ? EXIT_OK : EXIT_REJECTED;
+    if (!multiReport.ok || multiReport.status !== "completed") {
+      return EXIT_REJECTED;
+    }
+    for (let i = 0; i < multiReport.workers.length; i++) {
+      if (multiReport.workers[i]!.status !== "returned") {
+        return EXIT_REJECTED;
+      }
+    }
+    return EXIT_OK;
   }
 
   const report = traceWasmModule(rawBytes, {

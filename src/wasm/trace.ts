@@ -876,6 +876,7 @@ export type WasmThreadsTraceOptions = {
   quantum?: number;
   nsPerStep?: number;
   fuel?: number;
+  timeoutMs?: number;
   maxMemoryBytes?: number;
   abortOnTrap?: boolean;
   mainThreadNoWait?: boolean;
@@ -974,16 +975,15 @@ export function traceWasmThreadsModule(
   const mod = dec.module;
 
   let defaultExport = options.exportName ?? null;
-  if (defaultExport === null && options.threadPlan === undefined) {
-    for (let i = 0; i < mod.exports.length; i++) {
-      const ex = mod.exports[i] as WasmModule["exports"][number];
-      if (ex.kind === "func") {
-        defaultExport = ex.name;
-        break;
-      }
-    }
+  if ((defaultExport === null || defaultExport === "") && options.threadPlan === undefined) {
+    defaultExport = resolveDefaultExport(mod.exports);
     if (defaultExport === null) {
-      return { ok: false, mode: "cooperative-threads", code: "no-export", message: "module has no exported function" };
+      return {
+        ok: false,
+        mode: "cooperative-threads",
+        code: "no-export",
+        message: "module has no default exported function; pass --invoke <name> or --thread-plan",
+      };
     }
   }
 
@@ -998,6 +998,7 @@ export function traceWasmThreadsModule(
     quantum: options.quantum,
     nsPerStep: options.nsPerStep,
     aggregateFuel: options.fuel,
+    timeoutMs: options.timeoutMs,
     maxMemoryBytes: options.maxMemoryBytes,
     abortOnTrap: options.abortOnTrap,
     mainThreadNoWait: options.mainThreadNoWait,

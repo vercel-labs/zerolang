@@ -105,12 +105,13 @@ export class SparseRaceLinter {
     cVc[childTid] = (cVc[childTid] as number) + 1;
   }
 
-  /** Record a `memory.atomic.notify` release clock to pass to each woken waiter. */
+  /** Record a `memory.atomic.notify` release clock to pass to each woken waiter (publish, then advance notifier epoch). */
   recordNotify(notifierTid: number): Int32Array {
     const vc = this.vcs[notifierTid];
     if (vc === undefined) return new Int32Array(this.numThreads);
+    const published = cloneVc(vc);
     vc[notifierTid] = (vc[notifierTid] as number) + 1;
-    return cloneVc(vc);
+    return published;
   }
 
   /** Join the notifier's clock into a thread woken by `memory.atomic.notify`. */

@@ -751,3 +751,160 @@ test("22 & 23. Worker trap isolation vs --abort-on-trap, and --main-thread-no-wa
     assert.equal(mainNoWaitRes.workers[1]?.values[0]?.a, 2);
   }
 });
+
+test("24. Regressions: >9-byte bulk memory.fill, explicit --workers 1, trapped worker exit code, and default entrypoint resolution", () => {
+  // Bulk memory.fill of 128 bytes must succeed using aggregate fuel (not trap on artificial 10-fuel cap!)
+  const bulkBytes = makeSharedMod({
+    funcs: [
+      {
+        name: "helper",
+        params: [],
+        results: [I32],
+        body: [0x41, 1],
+      },
+      {
+        name: "main",
+        params: [],
+        results: [I32],
+        body: [
+          0x41, 0, 0x41, ...sleb(0x5a), 0x41, ...sleb(128), 0xfc, 0x0b, 0x00, // memory.fill(0, 0x5a, 128)
+          0x41, ...sleb(127), 0x2d, 0x00, 0x00, // i32.load8_u([127]) -> 0x5a (90)
+        ],
+      },
+    ],
+  });
+
+  // Default entrypoint without --invoke picks `main` (via resolveDefaultExport), NOT `helper`!
+  const defRes = traceWasmThreadsModule(bulkBytes, { workers: 2 });
+  assert.equal(defRes.ok, true);
+  if (defRes.ok) {
+    assert.equal(defRes.status, "completed");
+    assert.equal(defRes.workers[0]?.exportName, "main");
+    assert.equal(defRes.workers[0]?.values[0]?.dec, "90");
+    assert.equal(defRes.workers[1]?.values[0]?.dec, "90");
+  }
+
+  // CLI: explicit `--workers 1` routes through cooperative scheduler (handles imported shared memory!)
+  // AND trapped worker exits non-zero (EXIT_REJECTED = 1) even when abortOnTrap=false!
+  const trapBytes = makeSharedMod({
+    funcs: [
+      { name: "boom", params: [], results: [], body: [0x00] },
+      { name: "ok_worker", params: [], results: [I32], body: [0x41, 7] },
+    ],
+  });
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-threads-pr7-reg-"));
+  try {
+    const bulkPath = join(dir, "bulk.wasm");
+    const trapPath = join(dir, "trap.wasm");
+    const trapPlanPath = join(dir, "trap-plan.json");
+    writeFileSync(bulkPath, bulkBytes);
+    writeFileSync(trapPath, trapBytes);
+    writeFileSync(
+      trapPlanPath,
+      JSON.stringify([
+        { export: "boom", args: [] },
+        { export: "ok_worker", args: [] },
+      ]),
+      "utf8",
+    );
+
+    const w1 = runCli(["trace", "--wasm", bulkPath, "--workers", "1", "--json"]);
+    assert.equal(w1.status, 0, w1.stderr || w1.stdout);
+    const w1Json = JSON.parse(w1.stdout) as { ok: boolean; mode: string; workers: { exportName: string; values: { dec: string }[] }[] };
+    assert.equal(w1Json.ok, true);
+    assert.equal(w1Json.mode, "cooperative-threads");
+    assert.equal(w1Json.workers[0]?.exportName, "main");
+    assert.equal(w1Json.workers[0]?.values[0]?.dec, "90");
+
+    const tr = runCli(["trace", "--wasm", trapPath, "--thread-plan", trapPlanPath, "--json"]);
+    assert.equal(tr.status, 1, "trapped worker must cause non-zero CLI exit code");
+    const trJson = JSON.parse(tr.stdout) as { status: string; workers: { status: string }[] };
+    assert.equal(trJson.status, "completed");
+    assert.equal(trJson.workers[0]?.status, "trapped");
+    assert.equal(trJson.workers[1]?.status, "returned");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("25. Security Review regressions: post-notify plain write race detected & --timeout-ms wall-clock deadline enforced", () => {
+  // 1) Post-notify plain write by notifier racing with plain read by woken waiter MUST be reported!
+  const postNotifyRaceBytes = makeSharedMod({
+    funcs: [
+      {
+        name: "waiter",
+        params: [],
+        results: [I32],
+        body: [
+          // wait32([0], 0, -1) -> drop; spin a few nops then plain load [16]
+          0x41, 0, 0x41, 0, 0x42, ...sleb(-1), 0xfe, 0x01, 0x02, 0x00, 0x1a,
+          0x01, 0x01, 0x01, 0x01,
+          0x41, 16, 0x28, 0x02, 0x00,
+        ],
+      },
+      {
+        name: "notifier",
+        params: [],
+        results: [I32],
+        body: [
+          // Let waiter enqueue, then notify([0], 1), then AFTER notify write plain [16]=123 -> RACE!
+          0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+          0x41, 0, 0x41, 1, 0xfe, 0x00, 0x02, 0x00,
+          0x41, 16, 0x41, ...sleb(123), 0x36, 0x02, 0x00,
+        ],
+      },
+    ],
+  });
+  const pnRes = runCooperativeThreads(decodeOrFail(postNotifyRaceBytes), {
+    threadPlan: [
+      { tid: 0, exportName: "waiter", args: [] },
+      { tid: 1, exportName: "notifier", args: [] },
+    ],
+    quantum: 1,
+    detectRaces: true,
+  });
+  assert.equal(pnRes.ok, true);
+  if (pnRes.ok) {
+    assert.equal(pnRes.status, "completed");
+    assert.equal(pnRes.workers[1]?.values[0]?.a, 1); // woke waiter
+    assert.equal(pnRes.raceLint?.status, "conflicts-found", "plain write AFTER notify must race with woken waiter's plain read");
+  }
+
+  // 2) Infinite-loop multi-thread module stops at wall-clock --timeout-ms deadline (both API and CLI)!
+  const spinBytes = makeSharedMod({
+    funcs: [
+      {
+        name: "spin",
+        params: [],
+        results: [],
+        body: [0x03, 0x40, 0x01, 0x0c, 0, 0x0b], // loop { nop; br 0 }
+      },
+    ],
+  });
+  const t0 = Date.now();
+  const toRes = runCooperativeThreads(decodeOrFail(spinBytes), {
+    workers: 2,
+    exportName: "spin",
+    aggregateFuel: 100_000_000,
+    timeoutMs: 30,
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(toRes.ok, true);
+  if (toRes.ok) {
+    assert.equal(toRes.status, "timeout");
+    assert.ok(elapsedMs < 2000, `expected quick wall-clock timeout, took ${String(elapsedMs)}ms`);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-threads-pr7-timeout-"));
+  try {
+    const spinPath = join(dir, "spin.wasm");
+    writeFileSync(spinPath, spinBytes);
+    const cliTo = runCli(["trace", "--wasm", spinPath, "--workers", "2", "--invoke", "spin", "--fuel", "100000000", "--timeout-ms", "30", "--json"]);
+    assert.equal(cliTo.status, 1, "timed-out threaded trace must exit non-zero");
+    const cliJson = JSON.parse(cliTo.stdout) as { ok: boolean; status: string };
+    assert.equal(cliJson.ok, true);
+    assert.equal(cliJson.status, "timeout");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
