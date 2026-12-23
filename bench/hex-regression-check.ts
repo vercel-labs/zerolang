@@ -9,6 +9,12 @@
  * Usage:
  *   node bench/hex-regression-check.ts [--runtime node|strict|both] [--iterations N]
  *     [--warmup N] [--baseline PATH] [--write-baseline PATH] [--max-slowdown FACTOR]
+ *
+ * With `--baseline`, the baseline is the preregistered gate: the run must measure exactly the
+ * workloads and runtimes the baseline records, on the same platform and CPU architecture. The
+ * run refuses (exit 2) an unreadable, malformed, duplicated, or foreign-platform baseline, and
+ * fails (exit 1) when the baseline does not cover a workload of this run or records one this
+ * run would skip, instead of reporting success without comparing it.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -55,6 +61,8 @@ type BenchReport = {
   ok: boolean;
   workloads: WorkloadStats[];
   comparisons: ComparisonRecord[];
+  /** Every workload of this run the supplied baseline does not cover, and vice versa. */
+  baselineErrors: string[];
 };
 
 type CliOptions = {
@@ -157,8 +165,7 @@ function formatSpeedDelta(baselineMs: number, currentMs: number): string {
   return mult.toFixed(2) + "× slower";
 }
 
-function commandFor(runtime: RuntimeName, args: readonly string[]): { file: string; argv: string[] } {
-  if (runtime === "strict") {
+function commandFor(runtime: RuntimeName, args: readonly string[]): { file: string; argv: string[] } {  if (runtime === "strict") {
     return { file: DIST_ZERO, argv: [...args] };
   }
   return { file: process.execPath, argv: ["src/cli.ts", ...args] };
@@ -203,6 +210,88 @@ function measureWorkload(
   };
 }
 
+function workloadKey(workload: string, runtime: RuntimeName): string {
+  return workload + " (" + runtime + ")";
+}
+
+function isFinitePositiveMs(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+type BaselineRead =
+  | { ok: true; report: BenchReport }
+  | { ok: false; message: string };
+
+/**
+ * Reads a baseline report, refusing anything that is not a `zerolang-hex-bench-v1` report
+ * with one well-formed entry per workload and runtime. A baseline that cannot be trusted is
+ * an unusable check, so the caller refuses the run instead of comparing against part of it.
+ */
+function readBaseline(path: string): BaselineRead {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    return { ok: false, message: "cannot read baseline " + path + ": " + String((err as Error).message) };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return { ok: false, message: "baseline " + path + " is not JSON" };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, message: "baseline " + path + " is not a zerolang-hex-bench-v1 report" };
+  }
+  const report = parsed as Record<string, unknown>;
+  if (report["schema"] !== "zerolang-hex-bench-v1") {
+    return {
+      ok: false,
+      message:
+        "baseline " + path + " has schema " + JSON.stringify(report["schema"]) +
+        ", expected zerolang-hex-bench-v1",
+    };
+  }
+  const entries = report["workloads"];
+  if (!Array.isArray(entries)) {
+    return { ok: false, message: "baseline " + path + " has no workloads array" };
+  }
+  if (entries.length === 0) {
+    return { ok: false, message: "baseline " + path + " records no workloads" };
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] as unknown;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, message: "baseline " + path + " has a malformed workload entry" };
+    }
+    const record = entry as Record<string, unknown>;
+    const workload = record["workload"];
+    const runtime = record["runtime"];
+    if (typeof workload !== "string" || workload.length === 0) {
+      return { ok: false, message: "baseline " + path + " has a workload entry without a name" };
+    }
+    if (runtime !== "node" && runtime !== "strict") {
+      return {
+        ok: false,
+        message: "baseline " + path + " has workload " + workload + " with runtime " + JSON.stringify(runtime),
+      };
+    }
+    if (!isFinitePositiveMs(record["medianMs"])) {
+      return {
+        ok: false,
+        message: "baseline " + path + " has workload " + workloadKey(workload, runtime) + " without a positive medianMs",
+      };
+    }
+    const key = workloadKey(workload, runtime);
+    if (seen.has(key)) {
+      return { ok: false, message: "baseline " + path + " records " + key + " twice" };
+    }
+    seen.add(key);
+  }
+  return { ok: true, report: parsed as unknown as BenchReport };
+}
+
 function main(): number {
   const opts = parseArgs(process.argv);
   if (opts === null) {
@@ -230,6 +319,31 @@ function main(): number {
     return 2;
   }
 
+  let base: BenchReport | null = null;
+  if (opts.baselinePath !== null) {
+    const parsedBaseline = readBaseline(opts.baselinePath);
+    if (!parsedBaseline.ok) {
+      process.stderr.write(
+        JSON.stringify({ ok: false, error: "invalid-baseline", message: parsedBaseline.message }) + "\n",
+      );
+      return 2;
+    }
+    base = parsedBaseline.report;
+    // Timings from another platform or CPU compare two machines, not two commits.
+    if (base.platform !== process.platform || base.arch !== process.arch) {
+      process.stderr.write(
+        JSON.stringify({
+          ok: false,
+          error: "baseline-platform-mismatch",
+          message:
+            "baseline " + opts.baselinePath + " was recorded on " + String(base.platform) + "/" +
+            String(base.arch) + ", this run is " + process.platform + "/" + process.arch,
+        }) + "\n",
+      );
+      return 2;
+    }
+  }
+
   const tempRoot = mkdtempSync(join(tmpdir(), "zerolang-hex-bench-"));
   const keyFile = join(tempRoot, "key");
   const projectDir = join(tempRoot, "pie-proj");
@@ -251,6 +365,42 @@ function main(): number {
       { name: "verify-project-pie", args: ["verify", "--project", projectDir, "--full"] },
     ];
 
+    // The baseline is the preregistered gate, so it decides which workloads this run must
+    // measure before any iteration is spent: a baseline that does not cover a workload, or
+    // records one this run would skip, fails the run instead of reporting success.
+    const planned: { workload: string; runtime: RuntimeName }[] = [];
+    for (const rt of runtimes) {
+      for (const spec of specs) {
+        planned.push({ workload: spec.name, runtime: rt });
+      }
+    }
+    const baselineErrors: string[] = [];
+    if (base !== null) {
+      for (const entry of planned) {
+        if (base.workloads.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
+          baselineErrors.push("baseline has no entry for " + workloadKey(entry.workload, entry.runtime));
+        }
+      }
+      for (const entry of base.workloads) {
+        if (planned.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
+          baselineErrors.push(
+            "baseline entry " + workloadKey(entry.workload, entry.runtime) + " was not measured in this run",
+          );
+        }
+      }
+    }
+    if (baselineErrors.length > 0) {
+      process.stderr.write(
+        JSON.stringify({
+          ok: false,
+          error: "baseline-coverage",
+          baselineErrors,
+          message: "baseline " + String(opts.baselinePath) + " does not cover this run",
+        }) + "\n",
+      );
+      return 1;
+    }
+
     const workloads: WorkloadStats[] = [];
     for (const rt of runtimes) {
       for (const spec of specs) {
@@ -260,14 +410,15 @@ function main(): number {
 
     const comparisons: ComparisonRecord[] = [];
     let allOk = true;
-    if (opts.baselinePath !== null) {
-      const baseText = readFileSync(opts.baselinePath, "utf8");
-      const base = JSON.parse(baseText) as BenchReport;
+    if (base !== null) {
       for (const current of workloads) {
         const match = base.workloads.find(
           (w) => w.workload === current.workload && w.runtime === current.runtime,
         );
-        if (match === undefined) continue;
+        if (match === undefined) {
+          // Unreachable after the coverage check above, but never skip a check silently.
+          throw new Error("baseline lost the entry for " + workloadKey(current.workload, current.runtime));
+        }
         const limit = match.medianMs * opts.maxSlowdown;
         const withinTolerance = current.medianMs <= limit;
         if (!withinTolerance) {
@@ -293,6 +444,7 @@ function main(): number {
       ok: allOk,
       workloads,
       comparisons,
+      baselineErrors,
     };
 
     if (opts.writeBaselinePath !== null) {
