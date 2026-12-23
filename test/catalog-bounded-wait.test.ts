@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   WASM32_BROWSER_THREADS_PROFILE,
@@ -93,10 +94,12 @@ test("wasm/bounded_wait32@0.0.0 validates, verifies statically, passes fmt/lint,
 
   const ver = runCli(["catalog", "verify", "--dir", BUNDLE_DIR, "--json"]);
   assert.equal(ver.status, 0, ver.stdout + ver.stderr);
-  const verRep = JSON.parse(ver.stdout) as { ok: boolean; code: string; facts: { loops: number } };
+  const verRep = JSON.parse(ver.stdout) as { ok: boolean; code: string; facts: { loops: number }; cases: { executed: number; failed: number } };
   assert.equal(verRep.ok, true);
   assert.equal(verRep.code, "verified");
   assert.equal(verRep.facts.loops, 1);
+  assert.equal(verRep.cases.executed, 6);
+  assert.equal(verRep.cases.failed, 0);
 
   const fmt = runCli(["fmt", "--target", "wasm32-browser-threads", "--file", HEX_PATH, "--check"]);
   assert.equal(fmt.status, 0, fmt.stdout + fmt.stderr);
@@ -117,6 +120,118 @@ test("wasm/bounded_wait32@0.0.0 validates, verifies statically, passes fmt/lint,
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+function resealTempBundle(dir: string): void {
+  const mPath = join(dir, "manifest.json");
+  const m = JSON.parse(readFileSync(mPath, "utf8")) as {
+    schema: string;
+    kind: "routine";
+    id: string;
+    version: string;
+    files: Record<string, string>;
+    bundle_digest: string;
+    tests_digest: string | null;
+  };
+  const entries: { path: string; sha256: string }[] = [];
+  for (const rel of Object.keys(m.files).sort()) {
+    const h = sha256Buffer(readFileSync(join(dir, rel)));
+    m.files[rel] = h;
+    entries.push({ path: rel, sha256: h });
+  }
+  m.bundle_digest = computeBundleDigest(entries, m.kind);
+  m.tests_digest = computeTestsDigest(entries);
+  writeFileSync(mPath, JSON.stringify(m, null, 2) + "\n", "utf8");
+}
+
+test("resealed wasm bundles fail closed on pure/side-effect bypass, ABI mismatch, memory mismatch, and failing or malformed cases", () => {
+  const runMutated = (label: string, mutate: (dir: string) => void, expectedCode: string): void => {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-bw32-neg-"));
+    const copy = join(tmp, "bounded_wait32@0.0.0");
+    try {
+      cpSync(BUNDLE_DIR, copy, { recursive: true });
+      mutate(copy);
+      resealTempBundle(copy);
+      const val = runCli(["catalog", "validate", "--dir", copy, "--json"]);
+      assert.equal(val.status, 0, `${label}: resealed bundle should pass manifest validate: ${val.stdout}`);
+      const ver = runCli(["catalog", "verify", "--dir", copy, "--json"]);
+      assert.equal(ver.status, 1, `${label}: expected verify refusal, got: ${ver.stdout}`);
+      const rep = JSON.parse(ver.stdout) as { ok: boolean; code: string; message: string };
+      assert.equal(rep.ok, false, label);
+      assert.equal(rep.code, expectedCode, `${label}: expected ${expectedCode}, got ${rep.code}: ${rep.message}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  // 1. Resealed bundle claiming side_effect_class "pure" while containing memory.atomic.wait32
+  runMutated(
+    "pure-bypass-atomic-wait",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { memory: { side_effect_class: string } };
+      c.memory.side_effect_class = "pure";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 2. Resealed bundle claiming side_effect_class "mem_write" while containing memory.atomic.wait32
+  runMutated(
+    "mem-write-forbids-wait",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { memory: { side_effect_class: string } };
+      c.memory.side_effect_class = "mem_write";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 3. Resealed bundle with wrong declared ABI signature (i64 instead of i32 param)
+  runMutated(
+    "abi-param-mismatch",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { abi: { params: { type: string }[] } };
+      c.abi.params[0]!.type = "i64";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 4. Resealed bundle with wrong declared memory.max_pages (2 instead of 1)
+  runMutated(
+    "memory-max-mismatch",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { memory: { max_pages: number } };
+      c.memory.max_pages = 2;
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 5. Resealed bundle with a failing public test case
+  runMutated(
+    "failing-public-case",
+    (dir) => {
+      const tPath = join(dir, "tests/public.json");
+      const t = JSON.parse(readFileSync(tPath, "utf8")) as { cases: { expected: string }[] };
+      t.cases[0]!.expected = "i32:99";
+      writeFileSync(tPath, JSON.stringify(t, null, 2) + "\n", "utf8");
+    },
+    "case-failed",
+  );
+
+  // 6. Resealed bundle with malformed tests/public.json
+  runMutated(
+    "malformed-public-cases",
+    (dir) => {
+      writeFileSync(join(dir, "tests/public.json"), '{"schema":"zerolang-wasm-cases-v1","cases":[]}\n', "utf8");
+    },
+    "suite-invalid",
+  );
 });
 
 test("blocking wait on main thread errors clearly instruct declaring the module worker-only", () => {
