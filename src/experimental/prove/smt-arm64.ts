@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
+import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -3373,20 +3374,42 @@ function runAcyclic(
   return { ok: true, exits };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): SmtVc | null {
+function makeVc(
+  name: string,
+  kind: SmtVcKind,
+  lines: string[],
+  qfPartsLines?: string[][],
+  refuteLines?: string[],
+): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
   let qfSmt2: string | undefined = undefined;
-  if (qfLines !== undefined) {
-    const q = qfLines.join("\n") + "\n";
-    if (q.length <= MAX_VC_CHARS) qfSmt2 = q;
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const rendered: string[] = [];
+    let allFit = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        allFit = false;
+        break;
+      }
+      rendered.push(q);
+    }
+    if (allFit) {
+      if (rendered.length === 1) {
+        qfSmt2 = rendered[0];
+      } else {
+        qfParts = rendered;
+      }
+    }
   }
   let refuteSmt2: string | undefined = undefined;
   if (refuteLines !== undefined) {
     const r = refuteLines.join("\n") + "\n";
     if (r.length <= MAX_VC_CHARS) refuteSmt2 = r;
   }
-  return { name, kind, smt2, qfSmt2, refuteSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, refuteSmt2, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -3885,8 +3908,8 @@ export function emitArm64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfLines, refuteLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, refuteLines);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -4341,6 +4364,17 @@ export function emitArm64ProofVcs(
   // Entry VCs: 0 -> {cutpoints, ret}
   const entryMemRes = emitMemBoundsVcsForExits("entry", [], [], entryRun.exits);
   if (!entryMemRes.ok) return entryMemRes;
+  const unrolledFoldInfos: UnrolledFoldInfo[] = [];
+  for (let i = 0; i < foldInfos.length; i++) {
+    const fi = foldInfos[i] as FoldAxiomInfo;
+    unrolledFoldInfos.push({
+      fnName: fi.fnName,
+      stepIdx: fi.stepIdx,
+      baseAssert: fi.baseAssert,
+      stepBody: fi.stepBody,
+    });
+  }
+
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
     let goal: string | null = null;
@@ -4367,9 +4401,21 @@ export function emitArm64ProofVcs(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
+    const entryHdr = [...baseHeader, ...ex.decls];
+    const qfUnrolled = buildUnrolledFoldChainParts({
+      headerDecls: entryHdr,
+      preAsserts,
+      foldInfos: unrolledFoldInfos,
+      preInv: null,
+      defs: ex.defs,
+      path: ex.path,
+      goal,
+      maxVcChars: MAX_VC_CHARS,
+    });
+    const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
     const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
     if (!pushed.ok) return pushed;
   }
 
@@ -4456,9 +4502,22 @@ export function emitArm64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const loopHdr = [...baseHeader, ...cr.lpDecls, ...ex.decls];
+        const qfUnrolled = buildUnrolledFoldChainParts({
+          headerDecls: loopHdr,
+          preAsserts,
+          foldInfos: unrolledFoldInfos,
+          preInv: cr.preInv,
+          defs: ex.defs,
+          path: ex.path,
+          goal,
+          hintUnroll: inv.unroll ?? null,
+          maxVcChars: MAX_VC_CHARS,
+        });
+        const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal) : null;
+        const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
         const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
         if (!pushed.ok) return pushed;
       }
     }

@@ -30,6 +30,7 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
+import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
   MAX_CUTPOINTS,
   canonicalX64RegBase,
@@ -9895,9 +9896,20 @@ export function emitX64ProofVcs(
     for (let k = 0; k < ex.defs.length; k++) prefixLines.push("(assert " + (ex.defs[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) prefixLines.push("(assert " + (ex.path[k] as string) + ")");
     const lines: string[] = [...prefixLines, "(assert (not " + goal + "))", "(check-sat)"];
-    const qfFold = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
-    const qfFoldFrame = qfFold === null ? buildFoldWithFrameAndPsadbwParts([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
-    let qfParts: string[][] | null = qfFold !== null ? [qfFold] : qfFoldFrame;
+    const entryHdr = [...baseHeader, ...ex.decls];
+    const qfUnrolled = buildUnrolledFoldChainParts({
+      headerDecls: entryHdr,
+      preAsserts,
+      foldInfos,
+      preInv: null,
+      defs: ex.defs,
+      path: ex.path,
+      goal,
+      maxVcChars: MAX_VC_CHARS,
+    });
+    const qfFold = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    const qfFoldFrame = qfUnrolled === null && qfFold === null ? buildFoldWithFrameAndPsadbwParts(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    let qfParts: string[][] | null = qfUnrolled !== null ? qfUnrolled : qfFold !== null ? [qfFold] : qfFoldFrame;
     if (qfParts === null && postClauses !== null && postClauses.length > 1) {
       let hasFrameForall = false;
       let hasFunctionalQuant = false;
@@ -10049,25 +10061,42 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfPopcnt = buildPopcntFoldChainedParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const loopHdr = [...baseHeader, ...cr.lpDecls, ...ex.decls];
+        const qfPopcnt = buildPopcntFoldChainedParts(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
         const qfFoldFrame =
           qfPopcnt === null
-            ? buildFoldWithFrameAndPsadbwParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+            ? buildFoldWithFrameAndPsadbwParts(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+            : null;
+        const qfUnrolled =
+          qfPopcnt === null && qfFoldFrame === null
+            ? buildUnrolledFoldChainParts({
+                headerDecls: loopHdr,
+                preAsserts,
+                foldInfos,
+                preInv: cr.preInv,
+                defs: ex.defs,
+                path: ex.path,
+                goal,
+                hintUnroll: inv.unroll ?? null,
+                maxVcChars: MAX_VC_CHARS,
+              })
             : null;
         const qfFold =
-          qfPopcnt === null && qfFoldFrame === null
-            ? buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+          qfPopcnt === null && qfFoldFrame === null && qfUnrolled === null
+            ? buildFoldQfWeakeningLines(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
             : null;
         const qfParts =
           qfPopcnt !== null
             ? qfPopcnt
             : qfFoldFrame !== null
               ? qfFoldFrame
-              : qfFold !== null
-                ? [qfFold]
-                : foldInfos.length === 0
-                  ? buildScalarQuantQfParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
-                  : null;
+              : qfUnrolled !== null
+                ? qfUnrolled
+                : qfFold !== null
+                  ? [qfFold]
+                  : foldInfos.length === 0
+                    ? buildScalarQuantQfParts(loopHdr, preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
+                    : null;
         const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
         if (!pushed.ok) return pushed;
       }
