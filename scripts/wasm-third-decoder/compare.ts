@@ -59,7 +59,8 @@ function normalizeValTypeToken(tok: string): string {
 export function normalizeWasmToolsOperands(imm: WasmImmediate, rest: string): string | null {
   switch (imm.kind) {
     case "none":
-      return rest === "" ? "" : rest;
+      if (rest === "" || rest === "ordering:SeqCst") return "";
+      return rest;
     case "blocktype": {
       if (rest === "blockty:Empty") return "empty";
       const tyMatch = /^blockty:Type\(([^)]+)\)$/.exec(rest);

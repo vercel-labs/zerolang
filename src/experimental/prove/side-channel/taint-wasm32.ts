@@ -1272,7 +1272,7 @@ function verifySideChannelWasmImpl(
   if (hints !== null && hints.target !== targetName) {
     return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `${targetName} side-channel verifier requires hints.target '${targetName}', got '${hints.target}'`);
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64 });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: false });
   if (!decoded.ok) {
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }

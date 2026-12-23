@@ -86,7 +86,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -1674,9 +1674,23 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+  if (
+    target !== null &&
+    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
+  ) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `WebAssembly threads offset checking is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
   }
   let text: string;
   try {

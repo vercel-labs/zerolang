@@ -4888,6 +4888,16 @@ export function verifyWasmLeaf(
     disagreements: [],
   };
 
+  if (profile.threads === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `WebAssembly threads static leaf verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (bytes.length > profile.maxSlotBytes) {
     return {
       ...base,
@@ -5089,6 +5099,16 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: null,
     disagreements: [],
   };
+
+  if (profile.threads === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `WebAssembly threads static module verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
 
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {

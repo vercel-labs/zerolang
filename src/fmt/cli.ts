@@ -16,7 +16,7 @@ import { formatArm64Source } from "../arm64/hex-tools.ts";
 import { shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { formatWasmSource, MAX_WASM_FMT_OUTPUT_CHARS } from "../wasm/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
@@ -115,9 +115,24 @@ export function runFmt(argv: readonly string[]): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+
+  if (
+    target !== null &&
+    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
+  ) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `WebAssembly threads formatting is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REFUSED;
   }
 
   let text: string;

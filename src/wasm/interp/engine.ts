@@ -509,6 +509,14 @@ export function instantiateModule(
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} is not a memory`, trap: null };
       }
       const memLim = imp.desc.memoryType.limits;
+      if (memLim.shared === true) {
+        return {
+          ok: false,
+          error: "unsupported-feature",
+          detail: "shared memory is not yet supported in the built-in interpreter",
+          trap: null,
+        };
+      }
       const wantIs64 = memLim.memory64 === true;
       const gotIs64 = provided.memory.isMemory64 === true;
       if (wantIs64 !== gotIs64) {
@@ -660,6 +668,14 @@ export function instantiateModule(
   const capPages = Math.floor(effCap / WASM_PAGE_BYTES);
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as WasmModule["memories"][number]).limits;
+    if (lim.shared === true) {
+      return {
+        ok: false,
+        error: "unsupported-feature",
+        detail: "shared memory is not yet supported in the built-in interpreter",
+        trap: null,
+      };
+    }
     const minHi = (lim.minHi ?? 0) >>> 0;
     if (minHi > 0 || lim.min > capPages) {
       return {
