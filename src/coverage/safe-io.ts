@@ -26,6 +26,7 @@ import {
   constants,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   renameSync,
   type Stats,
@@ -382,6 +383,16 @@ export function writeFileInSafeDirFd(
     handle.rootBoundary,
     helperPathOverride,
   );
+}
+
+/**
+ * Creates a private `0700` scratch directory strictly inside the evaluator-owned coverage root
+ * for `projectDir`, so one-step `--fuzz` works even when `guest-exec` is absent.
+ */
+export function createEvaluatorScratchDir(projectDir: string, prefix: string = "fuzz-"): string {
+  const baseDir = defaultEvaluatorCoverageDir(projectDir);
+  validatePrivateEvaluatorDir(baseDir, null);
+  return mkdtempSync(join(baseDir, prefix));
 }
 
 /** Ensures a safe directory exists and returns its normalized path. */

@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
-import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
+import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
@@ -251,6 +251,9 @@ export type GuestRequest = {
    * Only a leaf run may ask for it.
    */
   dumpInput?: boolean;
+
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -652,8 +655,18 @@ export function runGuest(req: GuestRequest): RunReply {
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
       verified: verification !== null,
+      coverage: req.coverage ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+  }
+  if (req.coverage !== undefined && req.coverage !== null) {
+    return {
+      run: emptyRun(),
+      error: "cov-backend-unavailable",
+      detail: "coverage collection is not yet available on native guest-exec for target " + archId,
+      verified: false,
+      verification: null,
+    };
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -832,7 +845,14 @@ export type ElfRequest = {
   requireIsa?: CpuLevel;
   /** True for unverified standalone ELF runs. */
   unverified?: boolean;
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
 };
+
+/** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
+export function isArm64EmuBackend(targetArch: string): boolean {
+  return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
+}
 
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
@@ -1003,8 +1023,18 @@ export function runElf(req: ElfRequest): RunReply {
       requireNamespaces: req.requireNamespaces,
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
+      coverage: req.coverage ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
+  }
+  if (req.coverage !== undefined && req.coverage !== null) {
+    return {
+      run: emptyRun(),
+      error: "cov-backend-unavailable",
+      detail: "whole-ELF coverage collection is not yet available on native guest-exec",
+      verified: false,
+      verification: null,
+    };
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));

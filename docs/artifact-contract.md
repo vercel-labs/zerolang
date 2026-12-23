@@ -1185,13 +1185,26 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
+- `zero test --project <dir> --coverage [--coverage-dir <dir>]` and
+  `zero fuzz --project <dir> --coverage [--coverage-dir <dir>]` collect out-of-band counters
+  inside the same engine that judges the run, committing counters only for passing test cases
+  or completed non-crashing fuzz cases (excluding probes, shrink retries, and limit-stopped
+  runs), sealing direct counters with the external evaluator key, and writing deterministic
+  content-addressed `<run_id_prefix>.covraw.json` files. When the target runs on an engine
+  whose coverage backend is not yet available, the command exits 2 with
+  `cov-backend-unavailable`.
+- `zero coverage report --project <dir> --counters <file-or-dir>... [--scope authored|all] [--format json|summary] [--gate-require-passing-tests]`
+  (and the one-step shorthand `zero coverage --project <dir>`) merges verified counters,
+  checks `tests_digest` against the project's live test suite, and emits `zerolang-coverage-v1`
+  JSON or a summary table.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
   overlapping merges (`cov-merge-conflict`), preserves separate `test_hits` and `fuzz_hits`
   across nested merges, and seals trusted `direct` merges when the evaluator key is available.
-  Failure codes: `cov-empty-target`, `cov-overlapping-spans`, `cov-source-mismatch`,
-  `cov-source-contradiction`, `cov-decoder-mismatch`, `cov-target-unsupported`,
-  `cov-raw-invalid`, `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`,
-  `cov-merge-conflict`, `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
+  Failure codes: `cov-empty-target`, `cov-empty-suite`, `cov-overlapping-spans`,
+  `cov-source-mismatch`, `cov-source-contradiction`, `cov-decoder-mismatch`,
+  `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
+  `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
+  `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
 
