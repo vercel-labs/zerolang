@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
-import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
+import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -4364,6 +4364,17 @@ export function emitArm64ProofVcs(
   // Entry VCs: 0 -> {cutpoints, ret}
   const entryMemRes = emitMemBoundsVcsForExits("entry", [], [], entryRun.exits);
   if (!entryMemRes.ok) return entryMemRes;
+  const unrolledFoldInfos: UnrolledFoldInfo[] = [];
+  for (let i = 0; i < foldInfos.length; i++) {
+    const fi = foldInfos[i] as FoldAxiomInfo;
+    unrolledFoldInfos.push({
+      fnName: fi.fnName,
+      stepIdx: fi.stepIdx,
+      baseAssert: fi.baseAssert,
+      stepBody: fi.stepBody,
+    });
+  }
+
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
     let goal: string | null = null;
@@ -4394,7 +4405,7 @@ export function emitArm64ProofVcs(
     const qfUnrolled = buildUnrolledFoldChainParts({
       headerDecls: entryHdr,
       preAsserts,
-      foldInfos,
+      foldInfos: unrolledFoldInfos,
       preInv: null,
       defs: ex.defs,
       path: ex.path,
@@ -4495,7 +4506,7 @@ export function emitArm64ProofVcs(
         const qfUnrolled = buildUnrolledFoldChainParts({
           headerDecls: loopHdr,
           preAsserts,
-          foldInfos,
+          foldInfos: unrolledFoldInfos,
           preInv: cr.preInv,
           defs: ex.defs,
           path: ex.path,

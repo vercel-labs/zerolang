@@ -512,10 +512,15 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
   }
 
   const scalarPreInvConjuncts: string[] = [];
+  const nonAccScalarPreInvConjuncts: string[] = [];
   for (let i = 0; i < preInvConjuncts.length; i++) {
     const cj = preInvConjuncts[i] as string;
     if (cj.indexOf("(" + info.fnName + " ") >= 0) continue;
     scalarPreInvConjuncts.push(cj);
+    const cjSyms = extractSymbolsInExpr(cj);
+    if (cjSyms.indexOf(acc0) < 0) {
+      nonAccScalarPreInvConjuncts.push(cj);
+    }
   }
 
   // Collect transitive non-spine defs for each step `j`, and check whether any step reads from
@@ -611,7 +616,7 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
     part0Conjuncts.length === 1 ? (part0Conjuncts[0] as string) : "(and " + part0Conjuncts.join(" ") + ")";
   const part0Asserts: string[] = [
     ...preAsserts,
-    ...scalarPreInvConjuncts,
+    ...nonAccScalarPreInvConjuncts,
     ...nonSpineDefs,
     ...path,
   ];
@@ -644,7 +649,7 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
     const stepInst = "(let ((" + info.stepIdx + " " + idxJ + ")) " + info.stepBody + ")";
     const stepAsserts: string[] = [
       ...preAsserts,
-      ...scalarPreInvConjuncts,
+      ...nonAccScalarPreInvConjuncts,
       prevStepEq,
       boundLemmas[j] as string,
       stepInst,
@@ -698,7 +703,7 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
       pureScalarGoals.length === 1 ? (pureScalarGoals[0] as string) : "(and " + pureScalarGoals.join(" ") + ")";
     const remAsserts: string[] = [
       ...preAsserts,
-      ...scalarPreInvConjuncts,
+      ...nonAccScalarPreInvConjuncts,
       ...nonSpineDefs,
       ...path,
     ];
@@ -709,10 +714,11 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
   if (accDependentGoals.length > 0) {
     const accGoal =
       accDependentGoals.length === 1 ? (accDependentGoals[0] as string) : "(and " + accDependentGoals.join(" ") + ")";
+    // Keep `accPart` UF-free (omitting `fold_0` equalities unless `accGoal` references `fold_0`)
+    // and strip dead flag defs so both Z3 5.4.1 and Bitwuzla discharge accumulator bounds quickly.
     const accAsserts: string[] = [
       ...preAsserts,
-      ...(preInv !== null ? [preInv] : []),
-      prevStepEq,
+      ...scalarPreInvConjuncts,
       ...defs,
       ...path,
     ];

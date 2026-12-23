@@ -266,7 +266,7 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
         { op: "ule", a: { op: "reg", name: "rcx" }, b: { op: "param", name: "len" } },
         // Extra accumulator bound invariant (review thread r5032848762): verifies acc-dependent
         // remaining goals retain full accumulator SSA definitions instead of dropping them.
-        { op: "ule", a: { op: "reg", name: "rax" }, b: { op: "mul", a: { op: "reg", name: "rcx" }, b: { op: "lit", sort: "u64", v: 255 } } },
+        { op: "ule", a: { op: "reg", name: "rax" }, b: { op: "shl", a: { op: "reg", name: "rcx" }, b: { op: "lit", sort: "u64", v: 8 } } },
         { op: "eq", a: { op: "reg", name: "rax" }, b: { op: "fold_at", name: "bsum", index: { op: "reg", name: "rcx" } } },
       ],
     };
