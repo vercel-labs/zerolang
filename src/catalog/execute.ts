@@ -486,15 +486,30 @@ function pipeOutCap(plan: CasePlan): number {
   return expected + 1;
 }
 
+/** How much of a mismatch message is worth printing: enough to recognise the bytes, never the
+ *  whole image. A bundle of mismatches must not become a wall of hex in the report. */
+const PIPE_PREFIX_BYTES = 16;
+
+/** A short, bounded description of some pipe bytes: how many there were, and the first few. */
+function describePipeBytes(hex: string): string {
+  const bytes = hex.length / 2;
+  if (bytes === 0) return "nothing";
+  const prefix = hex.slice(0, PIPE_PREFIX_BYTES * 2);
+  const more = bytes > PIPE_PREFIX_BYTES ? ", and " + String(bytes) + " bytes" : "";
+  return String(bytes) + (bytes === 1 ? " byte (" : " bytes (") + prefix + more + ")";
+}
+
 /** What the routine wrote to its pipe, against what the case says it must write. */
 function checkPipeOut(plan: CasePlan, reply: RunReply): string {
   if (plan.pipeOut === undefined) return "";
   if (reply.run.pipeOutTruncated === true) {
-    return "the routine wrote more than the " + String(65536) + " bytes a case can capture";
+    return "the routine wrote past the " + String(plan.pipeOut.length / 2) + " bytes the case expects";
   }
   const got = reply.run.pipeOut ?? "";
   if (got === plan.pipeOut) return "";
-  return "the pipe holds " + (got === "" ? "nothing" : got) + ", the case expects " + plan.pipeOut;
+  /* The message names the sizes and the start of each side, so a case cannot make the report
+   * large however long its expectation is. */
+  return "the pipe holds " + describePipeBytes(got) + ", the case expects " + describePipeBytes(plan.pipeOut);
 }
 
 function comparePlan(plan: CasePlan, reply: RunReply): string {

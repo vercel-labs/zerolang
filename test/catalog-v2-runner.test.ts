@@ -693,7 +693,7 @@ test("a case that expects pipe bytes fails when the routine writes none", () => 
   const report = runPublicCases(contract.id, WRITE_NOTHING, raw.value, "linux-x86_64", contract);
   if (report.host !== "") return; // no guest on this host
   assert.equal(report.failed, 1, JSON.stringify(report.cases));
-  assert.match(report.cases[0]?.detail ?? "", /the pipe holds nothing, the case expects cafebabe/);
+  assert.match(report.cases[0]?.detail ?? "", /the pipe holds nothing, the case expects 4 bytes \(cafebabe\)/);
 });
 
 // mov rbx, 40 ; loop: mov eax, 1 ; syscall ; dec rbx ; jnz loop ; ret -- writes the descriptor and
@@ -728,5 +728,34 @@ test("a routine that writes past the capture cannot satisfy a shorter expectatio
   const report = runPublicCases(contract.id, WRITE_PAST_THE_CAPTURE, raw.value, "linux-x86_64", contract);
   if (report.host !== "") return; // no guest on this host
   assert.equal(report.failed, 1, JSON.stringify(report.cases));
-  assert.match(report.cases[0]?.detail ?? "", /wrote more than the 65536 bytes a case can capture/);
+  assert.match(report.cases[0]?.detail ?? "", /wrote past the 2 bytes the case expects/);
+});
+
+// mov eax, 1 (write) ; syscall ; ret -- writes whatever the case's registers name
+const WRITE_AS_THE_CASE_SAYS = [0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+test("a pipe mismatch names sizes and prefixes, never the whole image", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "short_write_against_a_long_expectation",
+          syscalls: ["write"],
+          pipe_out: "ab".repeat(4096),
+          buffers: { buf: "00000000" },
+          params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+          returns: { bytes_written: 4 },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("sys/write@0.0.0");
+  const report = runPublicCases(contract.id, WRITE_AS_THE_CASE_SAYS, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  const detail = report.cases[0]?.detail ?? "";
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(detail, /the pipe holds 4 bytes \(00000000\), the case expects 4096 bytes \(abab/);
+  assert.ok(detail.length < 200, `the message is ${String(detail.length)} characters`);
 });
