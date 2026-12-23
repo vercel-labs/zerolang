@@ -1,0 +1,31 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/tune_threads",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:62c47a4c18ee043cad53cd5d546c0d94bb08111996d0505edc510e1aea770e04",
+  "code_bytes": 258,
+  "export": "tune_threads_step",
+  "abi": {
+    "params": [
+      { "index": 0, "name": "state_ptr", "type": "i32" },
+      { "index": 1, "name": "elapsed_ns", "type": "i64" }
+    ],
+    "results": [
+      { "index": 0, "name": "next_threads", "type": "i32" }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "stateful_arena"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}
