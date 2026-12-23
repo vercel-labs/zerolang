@@ -161,6 +161,16 @@ export type GuestIsolation = {
   fs: boolean;
 };
 
+export type GuestCoverage = {
+  steps: number;
+  truncated: boolean;
+  saturated: boolean;
+  /** Compact `[offset, hits]` pairs sorted ascending by offset. */
+  insns: [number, number][];
+  /** Compact `[from, to, hits]` transition pairs sorted ascending by `(from, to)`. */
+  edges: [number, number, number][];
+};
+
 export type GuestRun = {
   ok: boolean;
   outcome: GuestOutcome;
@@ -203,6 +213,8 @@ export type GuestRun = {
   /** Number of traced instructions: 0 when the run was not traced. */
   steps: number;
   trace: TraceStep[];
+  /** Present when the helper ran with `--coverage` on a leaf (`--code`). */
+  coverage?: GuestCoverage;
   /** Microseconds of wall clock, measured by the helper. */
   wallUs: number;
 };
@@ -293,6 +305,20 @@ export function parseGuestRun(text: string): GuestRun | null {
   if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
   if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
   if (raw.output === undefined) raw.output = null;
+  if (raw.coverage !== undefined) {
+    const cov = raw.coverage;
+    if (
+      cov === null ||
+      typeof cov !== "object" ||
+      typeof cov.steps !== "number" ||
+      typeof cov.truncated !== "boolean" ||
+      typeof cov.saturated !== "boolean" ||
+      !Array.isArray(cov.insns) ||
+      !Array.isArray(cov.edges)
+    ) {
+      return null;
+    }
+  }
   return raw;
 }
 

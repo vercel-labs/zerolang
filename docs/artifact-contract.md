@@ -1173,6 +1173,13 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
+- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64`) single-steps
+  a leaf under `ptrace` with a deterministic step budget (default `1_000_000`, cap
+  `100_000_000`), recording compact `[offset, hits]` instruction counts and sorted
+  `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
+  `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
+  only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
+  and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
 - `zero test --project <dir> --coverage [--coverage-dir <dir>]` and
   `zero fuzz --project <dir> --coverage [--coverage-dir <dir>]` collect out-of-band counters
   inside the same engine that judges the run, committing counters only for passing test cases

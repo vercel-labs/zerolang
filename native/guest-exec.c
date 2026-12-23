@@ -1544,11 +1544,23 @@ static void drain(int fd, capture *c) {
  * where `rip` falls in the bytes the caller named when it falls there at all, which is the
  * offset the host turns into a source line. */
 #define MAX_HW_HITS 64
+#define COV_MAX_SAFE 9007199254740991ULL
+#define COV_DEFAULT_MAX_STEPS 1000000ULL
+#define COV_CEILING_MAX_STEPS 100000000ULL
+#define COV_EDGE_BUCKETS 8192u
+#define COV_MAX_EDGES 4096u
+
 typedef struct {
   int slot, kind, hit, has_offset;
   uint64_t rip, addr, image_off;
   uint64_t dr6;
 } hw_hit;
+
+typedef struct {
+  uint32_t from, to;
+  uint64_t hits;
+  int used;
+} cov_edge;
 
 typedef struct {
   int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
@@ -1558,8 +1570,58 @@ typedef struct {
   uint64_t steps, wall_us, result;
   fault_rec fault;
   trace_step *trace;
+  uint64_t *cov_insns;
+  uint64_t cov_code_len;
+  cov_edge *cov_edges;
+  uint32_t cov_edge_count;
+  uint64_t cov_steps, cov_max_steps;
+  uint32_t cov_prev_off;
+  int cov_have_prev, cov_truncated, cov_saturated;
   capture out, err;
 } run_state;
+
+static inline void cov_inc(uint64_t *slot, int *saturated) {
+  if (*slot >= COV_MAX_SAFE) {
+    *slot = COV_MAX_SAFE;
+    *saturated = 1;
+  } else {
+    (*slot)++;
+  }
+}
+
+static void cov_record_edge(run_state *st, uint32_t from, uint32_t to) {
+  if (st->cov_edges == NULL) return;
+  uint32_t h = ((from * 2654435761u) ^ (to * 2246822519u)) & (COV_EDGE_BUCKETS - 1u);
+  for (uint32_t probe = 0; probe < COV_EDGE_BUCKETS; probe++) {
+    uint32_t idx = (h + probe) & (COV_EDGE_BUCKETS - 1u);
+    cov_edge *e = &st->cov_edges[idx];
+    if (!e->used) {
+      if (st->cov_edge_count >= COV_MAX_EDGES) {
+        st->cov_truncated = 1;
+        return;
+      }
+      e->from = from;
+      e->to = to;
+      e->hits = 1;
+      e->used = 1;
+      st->cov_edge_count++;
+      return;
+    }
+    if (e->from == from && e->to == to) {
+      cov_inc(&e->hits, &st->cov_saturated);
+      return;
+    }
+  }
+  st->cov_truncated = 1;
+}
+
+static int cov_edge_cmp(const void *a, const void *b) {
+  const cov_edge *ea = (const cov_edge *)a;
+  const cov_edge *eb = (const cov_edge *)b;
+  if (ea->from != eb->from) return ea->from < eb->from ? -1 : 1;
+  if (ea->to != eb->to) return ea->to < eb->to ? -1 : 1;
+  return 0;
+}
 
 /* Kill the guest and reap it. A traced task that is stopped reports its stop again, so
  * resume it until its death is reported. `reaped` records that this path saw the child
@@ -1884,6 +1946,27 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         /* One entry per instruction: the state the machine is in as it executes it. */
         guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
       }
+      if (st->cov_insns != NULL) {
+        if (st->cov_steps >= st->cov_max_steps) {
+          st->cov_truncated = 1;
+          st->outcome = OUT_STEP_LIMIT;
+          kill_and_reap(pid, st);
+          return;
+        }
+        uint64_t rel = rip - base;
+        if (rel < st->cov_code_len) {
+          uint32_t off = (uint32_t)rel;
+          st->cov_steps++;
+          cov_inc(&st->cov_insns[off], &st->cov_saturated);
+          if (st->cov_have_prev) {
+            cov_record_edge(st, st->cov_prev_off, off);
+          }
+          st->cov_prev_off = off;
+          st->cov_have_prev = 1;
+        }
+      }
+    } else if (!inside && st->cov_insns != NULL) {
+      st->cov_have_prev = 0;
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
@@ -2710,9 +2793,10 @@ int main(int argc, char **argv) {
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
+  uint64_t max_cov_steps = COV_DEFAULT_MAX_STEPS;
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
-  int trace = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
+  int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
@@ -2730,6 +2814,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(a, "--trace") == 0) {
       trace = 1;
+      continue;
+    }
+    if (strcmp(a, "--coverage") == 0) {
+      coverage = 1;
       continue;
     }
     if (strcmp(a, "--require-namespaces") == 0) {
@@ -2765,6 +2853,10 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--stdout-cap") == 0) stdout_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--stderr-cap") == 0) stderr_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--max-steps") == 0) max_steps = strtoull(v, NULL, 10);
+    else if (strcmp(a, "--max-coverage-steps") == 0) {
+      if (parse_u64(v, &max_cov_steps) != 0 || max_cov_steps < 1) return fail(2, "usage", v);
+      if (max_cov_steps > COV_CEILING_MAX_STEPS) max_cov_steps = COV_CEILING_MAX_STEPS;
+    }
     else if (strcmp(a, "--break-offset") == 0) {
       if (g_hw.count >= 4) return fail(2, "too-many-debug-slots", a);
       uint64_t off = 0;
@@ -2812,6 +2904,11 @@ int main(int argc, char **argv) {
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
+  if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
+  if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
+#if !defined(__x86_64__)
+  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is currently supported on linux-x86_64 only");
+#endif
   if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
   if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;
   if (stack_bytes < 16 * 1024) stack_bytes = 16 * 1024;
@@ -3046,7 +3143,7 @@ int main(int argc, char **argv) {
     plan.root = namespaces ? root_dir : NULL;
     plan.fixture_dir = fixture_path;
     plan.output_dir = output_staged ? output_stage : NULL;
-    plan.cpu_ms = cpu_ms;
+    plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
     child_run(&plan);
     _exit(125);
@@ -3065,10 +3162,24 @@ int main(int argc, char **argv) {
   st.out_fd = out_pipe[0];
   st.err_fd = err_pipe[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
+  if (coverage) {
+    st.cov_insns = calloc((size_t)code_len, sizeof(uint64_t));
+    st.cov_edges = calloc(COV_EDGE_BUCKETS, sizeof(cov_edge));
+    if (st.cov_insns == NULL || st.cov_edges == NULL) {
+      free(st.cov_insns);
+      free(st.cov_edges);
+      kill_and_reap(pid, &st);
+      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      return fail(2, "setup-failed", "cannot allocate coverage counter tables");
+    }
+    st.cov_code_len = code_len;
+    st.cov_max_steps = max_cov_steps;
+  }
   uint64_t start = now_us();
-  uint64_t deadline = start + timeout_ms * 1000;
+  uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
+  uint64_t deadline = start + eff_timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, code_len, trace, elf_path != NULL, &st);
+  run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   drain(out_pipe[0], &st.out);
@@ -3297,8 +3408,40 @@ int main(int argc, char **argv) {
            (unsigned long long)stdout_cap, (unsigned long long)stderr_cap,
            (unsigned long long)max_code, (unsigned long long)max_input,
            (unsigned long long)(elf_path != NULL ? stack_bytes : STACK_SIZE));
+  if (st.cov_insns != NULL) {
+    out_addf(&b, ",\"coverage\":{\"steps\":%llu,\"truncated\":%s,\"saturated\":%s,\"insns\":[",
+             (unsigned long long)st.cov_steps,
+             st.cov_truncated ? "true" : "false",
+             st.cov_saturated ? "true" : "false");
+    int first_i = 1;
+    for (uint64_t off = 0; off < st.cov_code_len; off++) {
+      if (st.cov_insns[off] == 0) continue;
+      out_addf(&b, "%s[%llu,%llu]", first_i ? "" : ",",
+               (unsigned long long)off, (unsigned long long)st.cov_insns[off]);
+      first_i = 0;
+    }
+    out_addf(&b, "],\"edges\":[");
+    cov_edge *sorted = st.cov_edge_count > 0 ? malloc((size_t)st.cov_edge_count * sizeof(cov_edge)) : NULL;
+    uint32_t n_edges = 0;
+    if (sorted != NULL) {
+      for (uint32_t k = 0; k < COV_EDGE_BUCKETS && n_edges < st.cov_edge_count; k++) {
+        if (st.cov_edges[k].used) {
+          sorted[n_edges++] = st.cov_edges[k];
+        }
+      }
+      qsort(sorted, n_edges, sizeof(cov_edge), cov_edge_cmp);
+      for (uint32_t k = 0; k < n_edges; k++) {
+        out_addf(&b, "%s[%u,%u,%llu]", k == 0 ? "" : ",",
+                 sorted[k].from, sorted[k].to, (unsigned long long)sorted[k].hits);
+      }
+      free(sorted);
+    }
+    out_addf(&b, "]}");
+  }
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
+  free(st.cov_insns);
+  free(st.cov_edges);
   cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
   return 0;
 }
