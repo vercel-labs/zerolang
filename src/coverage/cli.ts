@@ -18,10 +18,9 @@ import {
   readdirSync,
   readSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
@@ -250,8 +249,15 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let rootBound: string | null = null;
+  if (projectDir !== null) {
+    const relToProj = relative(resolve(projectDir), resolve(outputPath));
+    if (relToProj === "" || (!relToProj.startsWith("..") && !relToProj.startsWith(sep))) {
+      rootBound = projectDir;
+    }
+  }
   try {
-    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", null);
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", rootBound);
   } catch (err) {
     const msg: string = err instanceof Error ? err.message : String(err);
     return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
