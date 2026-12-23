@@ -5,11 +5,12 @@
  * Cobertura (`coverage-04.dtd`) XML export (`zero coverage export --format cobertura`).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { sanitizeListingFilename } from "../src/coverage/lcov.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
 
@@ -259,6 +260,7 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
     assert.equal(runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", covDir]).status, 0);
 
     const xmlPath = join(work, "arm64-cobertura.xml");
+    const cobListingDir = join(work, "cob-listings");
     const exp = runCli([
       "coverage",
       "export",
@@ -268,6 +270,8 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
       covDir,
       "--format",
       "cobertura",
+      "--listing-dir",
+      cobListingDir,
       "-o",
       xmlPath,
     ]);
@@ -276,5 +280,169 @@ test("zero coverage export --format cobertura works on native AArch64 projects",
     assert.ok(xml.includes('lines-covered="9" lines-valid="10"'));
     assert.ok(xml.includes('branches-covered="4" branches-valid="6"'));
     assert.ok(xml.includes('condition-coverage="'));
+
+    // Regression (PR #758): Cobertura without --source writes real injective .hex listing files in --listing-dir
+    // and emits the real listing path in <class filename="...">.
+    const expectedListingName = sanitizeListingFilename("leaf_main");
+    const expectedListingPath = join(cobListingDir, expectedListingName);
+    assert.equal(existsSync(expectedListingPath), true);
+    assert.ok(xml.includes(expectedListingName));
+    assert.ok(!xml.includes('filename="listings/leaf_main.hex"'));
+
+    // Security regression: Cobertura export refuses a symlink planted in --listing-dir!
+    const symListingDir = join(work, "sym-cob-listings");
+    mkdirSync(symListingDir, { recursive: true });
+    const outsideVictim = join(work, "victim.txt");
+    writeFileSync(outsideVictim, "UNTOUCHED\n", "utf8");
+    symlinkSync(outsideVictim, join(symListingDir, expectedListingName));
+    const symExp = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--format",
+      "cobertura",
+      "--listing-dir",
+      symListingDir,
+      "-o",
+      join(work, "sym-cob.xml"),
+    ]);
+    assert.equal(symExp.status, 1);
+    assert.equal((JSON.parse(symExp.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outsideVictim, "utf8"), "UNTOUCHED\n");
+  });
+});
+
+test("security regression: wasm export names with newlines/control chars cannot inject LCOV/Cobertura/JSON records, and func_N collisions cannot satisfy 100% routine gate", () => {
+  withTempKey((work) => {
+    // 1. Wasm module exporting func 0 with an adversarial name containing `\nDA:1,999\nFNDA:999,fake`
+    const evilName = "evil\nDA:1,999\nFNDA:999,fake";
+    const evilBytes = Buffer.from(evilName, "utf8");
+    const exportSecLen = 1 + 1 + evilBytes.length + 2;
+    const wasmEvil = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // () -> i32
+      0x03, 0x02, 0x01, 0x00, // 1 func
+      0x07, exportSecLen, 0x01, evilBytes.length, ...evilBytes, 0x00, 0x00,
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b, // i32.const 42; end
+    ]);
+    const evilPath = join(work, "evil-export.wasm");
+    writeFileSync(evilPath, wasmEvil);
+    const evilCases = join(work, "evil-cases.json");
+    writeFileSync(
+      evilCases,
+      JSON.stringify({ cases: [{ name: "c1", invoke: evilName, args: [], expect: ["i32:42"] }] }),
+      "utf8",
+    );
+
+    // JSON report must have zero control chars in range_id
+    const evilJsonRes = runCli(["coverage", "--wasm", evilPath, "--cases", evilCases]);
+    assert.equal(evilJsonRes.status, 0, evilJsonRes.stderr || evilJsonRes.stdout);
+    const evilJson = JSON.parse(evilJsonRes.stdout) as { routines: { range_id: string }[] };
+    assert.equal(/[\x00-\x1f\x7f]/.test(evilJson.routines[0]!.range_id), false);
+
+    // LCOV export must have ZERO injected DA:1,999 or FNDA:999,fake lines!
+    const evilInfo = join(work, "evil.info");
+    const evilLcovRes = runCli([
+      "coverage",
+      "--wasm",
+      evilPath,
+      "--cases",
+      evilCases,
+      "--format",
+      "lcov",
+      "-o",
+      evilInfo,
+    ]);
+    assert.equal(evilLcovRes.status, 0, evilLcovRes.stderr || evilLcovRes.stdout);
+    const lcovLines = readFileSync(evilInfo, "utf8").split("\n");
+    assert.equal(lcovLines.includes("DA:1,999"), false);
+    assert.equal(lcovLines.includes("FNDA:999,fake"), false);
+
+    // Cobertura XML export must have ZERO raw control characters!
+    const evilCob = join(work, "evil-cob.xml");
+    const evilCobRes = runCli([
+      "coverage",
+      "--wasm",
+      evilPath,
+      "--cases",
+      evilCases,
+      "--format",
+      "cobertura",
+      "-o",
+      evilCob,
+    ]);
+    assert.equal(evilCobRes.status, 0, evilCobRes.stderr || evilCobRes.stdout);
+    const cobXml = readFileSync(evilCob, "utf8");
+    assert.equal(cobXml.includes("DA:1,999\n"), false);
+    assert.equal(cobXml.includes("_x0a_"), true);
+
+    // 2. Wasm module with 2 functions where func 0 is exported as "func_1" (colliding with unexported func 1's default name!):
+    // Calling only func 0 MUST report 1/2 routines covered and FAIL --min-routines 100!
+    const fn1Name = Buffer.from("func_1", "utf8");
+    const wasmCollide = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // () -> i32
+      0x03, 0x03, 0x02, 0x00, 0x00, // 2 funcs of type 0
+      0x07, 1 + 1 + fn1Name.length + 2, 0x01, fn1Name.length, ...fn1Name, 0x00, 0x00, // export "func_1" -> func 0
+      0x0a, 0x0b, 0x02,
+      0x04, 0x00, 0x41, 0x01, 0x0b, // func 0: i32.const 1
+      0x04, 0x00, 0x41, 0x02, 0x0b, // func 1 (unexported): i32.const 2
+    ]);
+    const collidePath = join(work, "collide.wasm");
+    writeFileSync(collidePath, wasmCollide);
+    const collideCases = join(work, "collide-cases.json");
+    writeFileSync(
+      collideCases,
+      JSON.stringify({ cases: [{ name: "call0", invoke: "func_1", args: [], expect: ["i32:1"] }] }),
+      "utf8",
+    );
+
+    const collideGate = runCli([
+      "coverage",
+      "--wasm",
+      collidePath,
+      "--cases",
+      collideCases,
+      "--min-routines",
+      "100",
+    ]);
+    assert.equal(collideGate.status, 1, collideGate.stdout);
+    const collideJson = JSON.parse(collideGate.stdout) as {
+      code: string;
+      summary: { routines: { covered: number; total: number } };
+      routines: { range_id: string; entry_hits: number }[];
+    };
+    assert.equal(collideJson.code, "cov-below-min");
+    assert.equal(collideJson.summary.routines.total, 2);
+    assert.equal(collideJson.summary.routines.covered, 1);
+    assert.equal(collideJson.routines.length, 2);
+    assert.notEqual(collideJson.routines[0]!.range_id, collideJson.routines[1]!.range_id);
+
+    // 3. Regression (PR #758): default `zero fuzz --project <wasm-project> --coverage` without
+    // --coverage-dir writes to the evaluator-owned coverage root outside the project tree
+    // (never <project>/.zero-coverage) so helperless hosts succeed cleanly!
+    const wasmProj = join(work, "wasm-fuzz-default-proj");
+    mkdirSync(join(wasmProj, "tests"), { recursive: true });
+    writeFileSync(join(wasmProj, "app"), wasmCollide);
+    writeFileSync(join(wasmProj, "intent.md"), "# wasm fuzz default dir test\n", "utf8");
+    writeFileSync(join(wasmProj, "tests", "public.json"), JSON.stringify({ cases: [] }), "utf8");
+    writeFileSync(
+      join(wasmProj, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [{ range_id: "fn0", file_offset: 0, capacity: 128, used_length: wasmCollide.length, allowed_edges: [] }],
+      }),
+      "utf8",
+    );
+    const fuzzDef = runCli(["fuzz", "--project", wasmProj, "--iterations", "3", "--seed", "1", "--coverage"]);
+    assert.equal(fuzzDef.status, 0, fuzzDef.stderr || fuzzDef.stdout);
+    const fuzzDefJson = JSON.parse(fuzzDef.stdout) as { coverage_file?: string };
+    assert.ok(typeof fuzzDefJson.coverage_file === "string" && fuzzDefJson.coverage_file.length > 0);
+    assert.equal(fuzzDefJson.coverage_file.startsWith(wasmProj + "/"), false);
   });
 });

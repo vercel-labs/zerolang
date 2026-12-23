@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -140,6 +140,7 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
 import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
@@ -2400,7 +2401,7 @@ function testCommand(args: Args): number {
     const scriptCovDirFlag = flagValue(args, "coverage-dir");
     const wantScriptCov = hasFlag(args, "coverage") || scriptCovDirFlag !== null;
     const effectiveScriptCovDir = wantScriptCov
-      ? scriptCovDirFlag ?? join(candidateDir, ".zero-coverage-scripts")
+      ? scriptCovDirFlag ?? join(defaultEvaluatorCoverageDir(candidateDir), "scripts")
       : null;
     const report = runProjectTestScripts(candidateDir, timeoutMs, effectiveScriptCovDir);
     emit(JSON.stringify(report, null, 2));
@@ -2531,8 +2532,19 @@ function testCommand(args: Args): number {
       emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
       return EXIT_REFUSED_HOST;
     }
-    const outDir = coverageDirFlag !== null ? coverageDirFlag : join(project.dir, ".zero-coverage");
-    const covPath = writeCovRawToDir(outDir, covRan.covraw);
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    const rootBound: string | null =
+      coverageDirFlag !== null && isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",

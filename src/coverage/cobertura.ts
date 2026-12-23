@@ -47,12 +47,27 @@ export type CoberturaEmitResult = {
 };
 
 function escapeXmlAttr(s: string): string {
-  return s
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    const ch = s[i] as string;
+    if (code < 0x20 || code === 0x7f) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else if (ch === "&") {
+      out += "&amp;";
+    } else if (ch === "<") {
+      out += "&lt;";
+    } else if (ch === ">") {
+      out += "&gt;";
+    } else if (ch === '"') {
+      out += "&quot;";
+    } else if (ch === "'") {
+      out += "&apos;";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 }
 
 function fmtRate(covered: number, total: number): string {

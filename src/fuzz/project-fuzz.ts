@@ -9,7 +9,7 @@
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { readProjectExceptions } from "../audit/audit.ts";
@@ -43,6 +43,7 @@ import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { makeWasmDebugHooks } from "../coverage/wasm-collect.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
@@ -489,9 +490,13 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
       const outDir =
         options.coverageDir !== undefined && options.coverageDir !== null
           ? options.coverageDir
-          : join(project.dir, ".zero-coverage");
-      const rootBound =
-        options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+          : defaultEvaluatorCoverageDir(project.dir);
+      const rootBound: string | null =
+        options.coverageDir !== undefined &&
+        options.coverageDir !== null &&
+        isWithinRoot(resolve(outDir), resolve(project.dir))
+          ? project.dir
+          : null;
       try {
         coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
       } catch (err) {
@@ -753,9 +758,13 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     });
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
-      : join(project.dir, ".zero-coverage");
-    const rootBound =
-      options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+      : defaultEvaluatorCoverageDir(project.dir);
+    const rootBound: string | null =
+      options.coverageDir !== undefined &&
+      options.coverageDir !== null &&
+      isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
     try {
       coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
     } catch (err) {
