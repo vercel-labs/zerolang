@@ -55,7 +55,7 @@ part of the binary that produces them.
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
 | `word-order` | <Num>1</Num> | An AArch64 source's bytes decode as A64 only when each 4-byte word is reversed, so it reads as 32-bit words without a declaration. The message names the line, the word, the bytes in memory order, and the declaration to add |
-| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
+| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the active profile's allowlist (including SSE2 scalar double-precision forms under `zerolang-leaf-v1`, which report `requiredProfile: "zerolang-simd-v1"`). The 13 encodings refused by name report their name and reason |
 
 ## Structure, bounds, and loops
 
