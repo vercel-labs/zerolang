@@ -236,6 +236,11 @@ export type GuestRequest = {
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
   maxInput?: number;
   /**
+   * Several calls into one process, each naming its own entry registers. Descriptor and futex
+   * state carries between them, which is what a case that closes or shares a descriptor needs.
+   */
+  calls?: readonly Readonly<Record<string, string>>[];
+  /**
    * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
    * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
    * a name outside the set a case may declare.
@@ -545,6 +550,16 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--input-addr");
     args.push("0x" + req.inputAddr.toString(16));
   }
+  if (req.calls !== undefined && req.calls.length > 0) {
+    args.push("--calls");
+    args.push(String(req.calls.length));
+    for (const one of req.calls) {
+      const pairs: string[] = [];
+      for (const name of Object.keys(one)) pairs.push(name + "=" + String(one[name]));
+      args.push("--regs");
+      args.push(pairs.join(","));
+    }
+  }
   if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
     args.push("--allow-syscalls");
     args.push(req.leafSyscalls.join(","));
@@ -685,11 +700,17 @@ export function runGuest(req: GuestRequest): RunReply {
     /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
      * no writable data mapping, so case options are refused instead of being dropped: a
      * reply that looked successful while ignoring them would be a wrong answer. */
-    if (req.regs !== undefined || req.rwInput === true || req.dumpInput === true) {
+    if (
+      req.regs !== undefined ||
+      req.rwInput === true ||
+      req.dumpInput === true ||
+      (req.calls !== undefined && req.calls.length > 0) ||
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+    ) {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no entry-register or case-data mode",
+        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
         verified: false,
         verification: null,
       };
