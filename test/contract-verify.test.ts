@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
 import { parseJson, type JsonObject } from "../src/catalog/json.ts";
-import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { manifestCodeHexRelPath, validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
@@ -524,6 +524,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys-arm64/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys-arm64/write", code: "opcode-not-allowed" },
   { id: "sys-arm64/write_all", code: "opcode-not-allowed" },
+  // `zerolang-func-v2` routines larger than the leaf profile's 128-byte limit, refused before
+  // decoding; their own profile verifies them (`zero catalog verify --dir`).
+  { id: "utf8/validate", code: "capacity-overflow" },
+  { id: "utf8/decode_one", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -562,7 +566,16 @@ test("the contract engine proves every catalog routine the boundary table accept
       throw new Error(bundle.id + " contract rejected");
     }
     const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
-    const bin = readHexFile(join(bundle.dir, arch.codeHexFile));
+    // A v2 bundle keeps its bytes at `src/<arch>/<name>.hex`; the legacy layout at `<arch>/code.hex`.
+    const manifest = JSON.parse(readFileSync(join(bundle.dir, "manifest.json"), "utf8")) as {
+      files?: Record<string, string>;
+    };
+    const sealedPaths = Object.keys(manifest.files ?? {});
+    const codeRelPath = manifestCodeHexRelPath(sealedPaths, arch);
+    if (codeRelPath === null) {
+      throw new Error(bundle.id + " manifest seals no code .hex for " + arch.id);
+    }
+    const bin = readHexFile(join(bundle.dir, codeRelPath));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);

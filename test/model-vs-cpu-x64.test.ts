@@ -1609,7 +1609,7 @@ test("step3 negative: comparator catches injected 1-bit register and flag disagr
   assert.ok(diff !== null && diff.startsWith("OF "), `expected OF mismatch, got ${String(diff)}`);
 });
 
-test("step3 catalog completeness: every exact-tier instruction across all 83 catalog bundles maps to a tested EXACT_X64_FORM_IDS entry", () => {
+test("step3 catalog completeness: every exact-tier instruction across all 89 catalog bundles maps to a tested EXACT_X64_FORM_IDS entry", () => {
   const known = new Set(EXACT_X64_FORM_IDS);
   const walk = (dir: string, out: string[] = []): string[] => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -1639,5 +1639,5 @@ test("step3 catalog completeness: every exact-tier instruction across all 83 cat
       assert.ok(id !== null && known.has(id), `${f} @${String(insn.offset)} (${insn.opClass}/${insn.opName}): unclassified form ${String(id)}`);
     }
   }
-  assert.equal(exactCount, 2150);
+  assert.equal(exactCount, 2392);
 });

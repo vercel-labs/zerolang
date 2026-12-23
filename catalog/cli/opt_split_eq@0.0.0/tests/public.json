@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "arg_hex": "",
+      "expected_rax": -1
+    },
+    {
+      "name": "no_eq",
+      "arg_hex": "2d2d766572626f7365",
+      "expected_rax": -1
+    },
+    {
+      "name": "only_eq",
+      "arg_hex": "3d",
+      "expected_rax": 0
+    },
+    {
+      "name": "eq_first",
+      "arg_hex": "3d76616c",
+      "expected_rax": 0
+    },
+    {
+      "name": "eq_last",
+      "arg_hex": "6b65793d",
+      "expected_rax": 3
+    },
+    {
+      "name": "key_eq_val",
+      "arg_hex": "484f4d453d2f746d70",
+      "expected_rax": 4
+    },
+    {
+      "name": "multiple_eq_returns_first",
+      "arg_hex": "613d623d63",
+      "expected_rax": 1
+    },
+    {
+      "name": "long_flag_eq",
+      "arg_hex": "2d2d6f75743d2f6465762f6e756c6c",
+      "expected_rax": 5
+    }
+  ]
+}

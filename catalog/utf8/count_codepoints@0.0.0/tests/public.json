@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "buf_hex": "",
+      "expected_rax": 0
+    },
+    {
+      "name": "ascii_5",
+      "buf_hex": "68656c6c6f",
+      "expected_rax": 5
+    },
+    {
+      "name": "two_byte_e_acute",
+      "buf_hex": "c3a9",
+      "expected_rax": 1
+    },
+    {
+      "name": "three_byte_euro",
+      "buf_hex": "e282ac",
+      "expected_rax": 1
+    },
+    {
+      "name": "four_byte_emoji",
+      "buf_hex": "f09f9880",
+      "expected_rax": 1
+    },
+    {
+      "name": "mixed_multibyte",
+      "buf_hex": "68656c6c6fc3a9f09f9880",
+      "expected_rax": 7
+    },
+    {
+      "name": "only_continuations",
+      "buf_hex": "8090a0bf",
+      "expected_rax": 0
+    },
+    {
+      "name": "boundary_0x7f_0xc0_0xbf",
+      "buf_hex": "7fc0bf",
+      "expected_rax": 2
+    }
+  ]
+}

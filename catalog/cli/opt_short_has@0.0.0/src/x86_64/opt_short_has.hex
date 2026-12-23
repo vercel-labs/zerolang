@@ -1,0 +1,20 @@
+0000: 31 c0              ; xor eax, eax
+0002: 48 83 fe 02        ; cmp rsi, 2
+0006: 72 28              ; jb done
+0008: 0f b6 0f           ; movzx ecx, byte [rdi]
+000b: 83 f9 2d           ; cmp ecx, 0x2d
+000e: 75 20              ; jne done
+0010: 0f b6 4f 01        ; movzx ecx, byte [rdi+1]
+0014: 83 f9 2d           ; cmp ecx, 0x2d
+0017: 74 17              ; je done
+0019: b8 01 00 00 00     ; mov eax, 1
+001e: 0f b6 0c 07        ; loop: movzx ecx, byte [rdi+rax]
+0022: 38 d1              ; cmp cl, dl
+0024: 74 0b              ; je found
+0026: 48 ff c0           ; inc rax
+0029: 48 39 f0           ; cmp rax, rsi
+002c: 72 f0              ; jb loop
+002e: 31 c0              ; xor eax, eax
+0030: c3                 ; done: ret
+0031: b8 01 00 00 00     ; found: mov eax, 1
+0036: c3                 ; ret

@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
 import { runCli as runProjectCli } from "../src/cli/commands.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "../src/evaluator.ts";
 import { BIN, ROOT } from "./harness.ts";
@@ -270,13 +271,13 @@ function padElfToLoadEnd(buf: Buffer): Buffer {
   return maxEnd > buf.length ? Buffer.concat([buf, Buffer.alloc(maxEnd - buf.length)]) : buf;
 }
 
-test("baseline pins all 95 catalog bundles across validate, catalog verify, and verify-leaf", () => {
+test("baseline pins all 108 catalog bundles across validate, catalog verify, and verify-leaf", () => {
   assert.equal(BASELINE.schema, "zerolang-verifier-baseline-v1");
   const liveBundles: string[] = [];
   findBundleDirs(join(ROOT, "catalog"), "catalog", liveBundles);
   liveBundles.sort();
 
-  assert.equal(liveBundles.length, 102, "expected 102 catalog bundles in tree");
+  assert.equal(liveBundles.length, 108, "expected 108 catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, liveBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -287,8 +288,9 @@ test("baseline pins all 95 catalog bundles across validate, catalog verify, and 
   let catalogOk = 0;
   let catalogRefused = 0;
   for (const entry of BASELINE.bundles) {
-    const archDir = entry.target === "linux-aarch64" ? "aarch64" : "x86_64";
-    const hexPath = join(entry.path, archDir, "code.hex");
+    const resolvedPaths = resolveSealedRoutinePaths(join(ROOT, entry.path));
+    assert.equal(resolvedPaths.ok, true, `${entry.path} failed to resolve sealed routine source path`);
+    const hexPath = join(entry.path, resolvedPaths.codeHexRelPath);
 
     const val = outcomeOf(["catalog", "validate", "--dir", entry.path, "--json"]);
     assert.deepEqual(val, entry.commands.catalog_validate, `${entry.path} catalog validate drifted`);
@@ -317,7 +319,7 @@ test("baseline pins all 95 catalog bundles across validate, catalog verify, and 
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 98);
+  assert.equal(catalogOk, 104);
   assert.equal(catalogRefused, 4);
 });
 

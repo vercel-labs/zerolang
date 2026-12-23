@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { parseJson } from "../src/catalog/json.ts";
-import { validateContract } from "../src/catalog/schema.ts";
+import { manifestCodeHexRelPath, validateContract } from "../src/catalog/schema.ts";
 import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -15,9 +16,18 @@ for (const item of readdirSync(root).sort()) {
   if (!statSync(dir).isDirectory()) continue;
   const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
   const casesRaw = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
-  const codePath = join(dir, "x86_64/code.hex");
-  if (!existsSync(codePath)) {
+  // A v2 bundle keeps its bytes at `src/x86_64/<name>.hex`; the legacy layout at `x86_64/code.hex`.
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { files?: Record<string, string> };
+  const sealedPaths = Object.keys(manifest.files ?? {});
+  const codeRelPath = manifestCodeHexRelPath(sealedPaths, DEFAULT_ARCH);
+  if (codeRelPath === null) {
     console.log(`${item.padEnd(20)} skipped: no x86-64 code in this bundle`);
+    continue;
+  }
+  const codePath = join(dir, codeRelPath);
+  if (!existsSync(codePath)) {
+    console.log(`${item}: missing ${codeRelPath}`);
+    failed += 1;
     continue;
   }
   const codeRaw = parseHexInput(readFileSync(codePath, "utf8"));
