@@ -22,6 +22,7 @@ import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm6
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
+import { removeTempDir } from "./fs-util.ts";
 import {
   guestCompiler,
   guestEnvironment,
@@ -721,7 +722,7 @@ export function runGuest(req: GuestRequest): RunReply {
     const dumped: string = dumpInputPath(stdinPath);
     if (existsSync(dumped)) inputAfter = new Uint8Array(readFileSync(dumped));
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
   if (reply.error !== "") return reply;
   return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null, inputAfter };
 }
@@ -1089,6 +1090,6 @@ export function runElf(req: ElfRequest): RunReply {
   writeFileSync(stdinPath, req.stdin);
   const args: string[] = elfArguments(req, elfPath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
   return reply;
 }

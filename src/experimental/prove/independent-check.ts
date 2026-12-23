@@ -11,7 +11,8 @@
  * `scriptc --strict` share identical behavior.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { removeTempDir } from "../../host/fs-util.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -426,7 +427,7 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
       detail: evaluated.detail,
     };
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeTempDir(tmpDir);
   }
 }
 
@@ -1180,6 +1181,6 @@ export function runLeanBvDecideCheck(
       detail: `proved (${String(parsedAx.axioms.length)} axioms)`,
     };
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeTempDir(tmpDir);
   }
 }

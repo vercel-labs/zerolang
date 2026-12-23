@@ -7,12 +7,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { stripDriveLetterSlash } from "../src/host/guest-exec.ts";
+import { removeTempDir } from "../src/host/fs-util.ts";
 import { resolvesOutside } from "../src/store/store.ts";
 import { ROOT, rootFromModuleUrl } from "./harness.ts";
 
@@ -108,4 +109,11 @@ test("checked-out catalog sources hold no CR from a Windows checkout", () => {
   };
   walk(join(ROOT, "catalog"));
   assert.deepEqual(offenders, [], "catalog files hold LF line endings");
+});
+
+test("removeTempDir removes an existing directory and ignores a missing one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-rm-"));
+  removeTempDir(dir);
+  assert.equal(existsSync(dir), false);
+  removeTempDir(dir);
 });

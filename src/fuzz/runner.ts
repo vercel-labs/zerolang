@@ -19,7 +19,8 @@
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
  * still reaches it, within a fixed case budget.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { removeTempDir } from "../host/fs-util.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -511,7 +512,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     }
   } finally {
     if (tempFixtureDir !== null) {
-      rmSync(tempFixtureDir, { recursive: true, force: true });
+      removeTempDir(tempFixtureDir);
     }
   }
 

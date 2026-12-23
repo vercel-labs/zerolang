@@ -272,3 +272,26 @@ jobs:
         env:
           ZERO_REQUIRE_ARM64_CPU: "1"
         run: node --test test/model-vs-cpu-arm64.test.ts
+
+  windows-smoke:
+    name: Verify (Windows smoke)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Windows path and CLI tests
+        run: node --test test/windows-paths.test.ts test/cli.test.ts

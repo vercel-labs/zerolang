@@ -235,7 +235,9 @@ test("the version and help examples in the CLI reference are the binary's output
 
   assert.equal(version.status, 0);
   assert.equal(help.status, 0);
-  assert.equal(doc.includes(version.stdout.trimEnd()), true, "the page shows the version JSON");
+  const versionObj = JSON.parse(version.stdout) as Record<string, string>;
+  const expectedVersionJson = JSON.stringify({ ...versionObj, platform: "linux-x86_64" });
+  assert.equal(doc.includes(expectedVersionJson), true, "the page shows the version JSON");
   assert.equal(doc.includes(help.stdout.trimEnd()), true, "the page shows the help JSON");
   assert.equal(doc.includes("zero " + packageJson().version + " (linux-x86_64)"), true);
 });

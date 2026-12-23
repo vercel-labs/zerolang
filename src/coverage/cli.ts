@@ -17,8 +17,8 @@ import {
   openSync,
   readdirSync,
   readSync,
-  rmSync,
 } from "node:fs";
+import { removeTempDir } from "../host/fs-util.ts";
 import { dirname, join, resolve } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
@@ -579,7 +579,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
           parsedFiles.push(parsedFuzz.file);
         }
       } finally {
-        rmSync(scratchDir, { recursive: true, force: true });
+        removeTempDir(scratchDir);
       }
     }
   }
