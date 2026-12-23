@@ -207,6 +207,7 @@ type SealedFileStat = {
 type ResolvedBundleCacheEntry = {
   bundle: CatalogBundle;
   sealedStats: readonly SealedFileStat[];
+  absentPaths: readonly string[];
 };
 
 const MAX_RESOLVED_BUNDLE_CACHE = 512;
@@ -248,7 +249,19 @@ function statRegularNoSymlink(filePath: string): SealedFileStat | null {
   }
 }
 
-function captureBundleSealedStats(dir: string): SealedFileStat[] | null {
+function pathAbsentOnDisk(filePath: string): boolean {
+  try {
+    lstatSync(filePath);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function captureBundleCacheSnapshot(
+  dir: string,
+  arch: { codeBinFile: string; rodataBin: string },
+): { sealedStats: SealedFileStat[]; absentPaths: string[] } | null {
   const resolved = resolveSealedRoutinePaths(dir);
   if (resolved.ok === false) {
     return null;
@@ -257,20 +270,40 @@ function captureBundleSealedStats(dir: string): SealedFileStat[] | null {
   if (manifestStat === null) {
     return null;
   }
-  const stats: SealedFileStat[] = [manifestStat];
+  const sealedStats: SealedFileStat[] = [manifestStat];
+  const tracked = new Set<string>(["manifest.json"]);
   for (const rel of resolved.sealedFiles) {
     const entryStat = statRegularNoSymlink(join(resolved.rootReal, rel));
     if (entryStat === null) {
       return null;
     }
-    stats.push(entryStat);
+    sealedStats.push(entryStat);
+    tracked.add(rel);
   }
-  return stats;
+  const absentPaths: string[] = [];
+  const legacyCandidates: readonly string[] = [arch.codeBinFile, arch.rodataBin, "contract.json"];
+  for (let i = 0; i < legacyCandidates.length; i++) {
+    const rel = legacyCandidates[i] as string;
+    if (tracked.has(rel)) {
+      continue;
+    }
+    const full = join(resolved.rootReal, rel);
+    if (pathAbsentOnDisk(full)) {
+      absentPaths.push(full);
+    } else {
+      const legacyStat = statRegularNoSymlink(full);
+      if (legacyStat === null) {
+        return null;
+      }
+      sealedStats.push(legacyStat);
+    }
+  }
+  return { sealedStats, absentPaths };
 }
 
-function sealedStatsUnchanged(stats: readonly SealedFileStat[]): boolean {
-  for (let i = 0; i < stats.length; i++) {
-    const prev = stats[i] as SealedFileStat;
+function snapshotUnchanged(entry: ResolvedBundleCacheEntry): boolean {
+  for (let i = 0; i < entry.sealedStats.length; i++) {
+    const prev = entry.sealedStats[i] as SealedFileStat;
     const cur = statRegularNoSymlink(prev.path);
     if (
       cur === null ||
@@ -282,15 +315,20 @@ function sealedStatsUnchanged(stats: readonly SealedFileStat[]): boolean {
       return false;
     }
   }
+  for (let i = 0; i < entry.absentPaths.length; i++) {
+    if (!pathAbsentOnDisk(entry.absentPaths[i] as string)) {
+      return false;
+    }
+  }
   return true;
 }
 
 /**
  * Resolves and verifies one bundle directory against `record`, memoizing verified hits
- * in-process only while `manifest.json` and every sealed bundle file keep identical
- * non-symlink `lstat` metadata (`ino`, `size`, `mtimeMs`, `ctimeMs`). Any mutation to
- * `contract.json`, `code.hex`, `rodata`, or any other sealed file evicts the entry and
- * re-runs full validation and verification fail-closed.
+ * in-process only while `manifest.json`, every sealed bundle file, and any legacy binary
+ * paths (`code.bin`, `rodata.bin`) keep identical non-symlink `lstat` metadata (`ino`,
+ * `size`, `mtimeMs`, `ctimeMs`) or remain absent. Any mutation or newly introduced legacy
+ * binary evicts the entry and re-runs full validation and verification fail-closed.
  */
 export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogBundle | PlacementProblem {
   const manifestPath = join(dir, "manifest.json");
@@ -306,7 +344,7 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
   if (cached !== undefined) {
     if (
       cached.bundle.bundle_digest === record.bundle_digest &&
-      sealedStatsUnchanged(cached.sealedStats)
+      snapshotUnchanged(cached)
     ) {
       resolvedBundleCacheHits += 1;
       return cached.bundle;
@@ -316,14 +354,16 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
   resolvedBundleCacheMisses += 1;
   const resolved = readBundleDir(dir, false);
   if (resolved.ok === true && resolved.bundle_digest === record.bundle_digest) {
-    const sealedStats = captureBundleSealedStats(dir);
-    if (sealedStats !== null) {
+    const arch = archById(resolved.contract.target) ?? DEFAULT_ARCH;
+    const snap = captureBundleCacheSnapshot(dir, arch);
+    if (snap !== null) {
       if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
         resolvedBundleCache.clear();
       }
       resolvedBundleCache.set(cacheKey, {
         bundle: resolved,
-        sealedStats,
+        sealedStats: snap.sealedStats,
+        absentPaths: snap.absentPaths,
       });
     }
   }

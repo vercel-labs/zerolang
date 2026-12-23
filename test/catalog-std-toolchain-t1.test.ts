@@ -217,6 +217,16 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
     if (!afterContractTamper.ok) {
       assert.equal(afterContractTamper.code, "catalog-digest-mismatch");
     }
+
+    // Restore contract.json, re-cache, then drop an unsealed legacy x86_64/code.bin -> must evict!
+    writeFileSync(join(copyDir, "contract.json"), origContract, "utf8");
+    const restored2 = resolveBundleAtDir(copyDir, record);
+    assert.equal(restored2.ok, true);
+    const missesBeforeLegacy = resolvedBundleCacheStats().misses;
+    writeFileSync(join(copyDir, "x86_64/code.bin"), Buffer.from([0x90, 0xc3]));
+    const afterLegacyBin = resolveBundleAtDir(copyDir, record);
+    assert.equal(resolvedBundleCacheStats().misses, missesBeforeLegacy + 1);
+    assert.equal(afterLegacyBin.ok, false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
