@@ -510,7 +510,19 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
       if (!sameValue(got, want)) return expected.name + " is " + String(got) + ", the case expects " + want;
       continue;
     }
-    return expected.name + " is a vector expectation the runner cannot compare yet";
+    const reg = plan.returnRegs[expected.name];
+    if (reg === undefined || !reg.startsWith("xmm")) return expected.name + " is a vector return the contract does not place in a vector register";
+    const lane = Number.parseInt(reg.slice(3), 10);
+    const reported = reply.run.vectors?.[lane];
+    if (reported === undefined || reported === null) return expected.name + " has no reported vector register";
+    for (let i = 0; i < expected.bytes.length; i++) {
+      const pair = reported.slice(i * 2, i * 2 + 2);
+      if (pair.length !== 2) return expected.name + " reports a short vector";
+      if (Number.parseInt(pair, 16) !== expected.bytes[i]) {
+        return expected.name + " lane byte " + String(i) + " is 0x" + pair + ", the case expects 0x" + expected.bytes[i]!.toString(16).padStart(2, "0");
+      }
+    }
+    continue;
   }
   if (plan.post.length > 0) {
     const after = reply.inputAfter;
@@ -562,12 +574,22 @@ function runV2Cases(
     const plan = planned.plan;
     const regs: Record<string, string> = {};
     for (const p of plan.params) {
-      regs[p.reg] = p.kind === "int" ? u64Hex(p.lo, p.hi) : "input+0x" + p.offset.toString(16);
+      if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+      else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
     }
     let needsTrace = false;
+    let needsVecs = false;
     for (const e of plan.returns) {
       const reg = plan.returnRegs[e.name];
-      if (reg !== undefined && reg !== "rax" && reg !== "x0") needsTrace = true;
+      if (reg === undefined) continue;
+      if (reg.startsWith("xmm")) needsVecs = true;
+      else if (reg !== "rax" && reg !== "x0") needsTrace = true;
+    }
+    const vecValues: Record<string, string> = {};
+    for (const [reg, bytes] of Object.entries(plan.vecs)) {
+      let hex = "";
+      for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
+      vecValues[reg] = hex;
     }
     /* The caller is the catalog verifier: it has already verified these bytes against the
      * bundle's contract, which is the check this run must not repeat with the narrower leaf
@@ -583,7 +605,9 @@ function runV2Cases(
       unverified: true,
       requireNamespaces: true,
       targetArch,
-      regs: plan.params.length === 0 ? undefined : regs,
+      regs: Object.keys(regs).length === 0 ? undefined : regs,
+      vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
+      readVecs: needsVecs,
       rwInput: plan.buffers.some((b) => b.writable),
       dumpInput: plan.post.length > 0,
     });

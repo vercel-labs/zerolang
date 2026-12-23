@@ -639,6 +639,9 @@ typedef struct {
 #if GUEST_SUPPORTS_ENTRY_REGS
   /* Bits mark the entries `--regs` named; unnamed entries keep the leaf defaults. */
   uint32_t entry_regs_given;
+  /* Vector registers a case names; zero means the stub leaves xmm alone. */
+  uint32_t entry_vecs_given;
+  uint8_t entry_vecs[16][16];
   /* Bits mark entries given as `input+N`, resolved against the input base in the child. */
   uint32_t entry_regs_relative;
   uint64_t entry_regs[GUEST_ENTRY_REG_COUNT];
@@ -664,12 +667,86 @@ typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
 static shared_page *g_share;
 
+
+#if GUEST_SUPPORTS_ENTRY_REGS
+/* `--vecs xmm0=0x<32 hex>,xmm1=...` names initial vector registers. A value is exactly the
+ * 16 bytes of one xmm register, low lane first, and a name outside xmm0 to xmm15 is
+ * refused: the stub has no other vector register to load. */
+static int parse_entry_vecs(const char *spec, uint8_t table[16][16], uint32_t *given, const char **code) {
+  if (spec == NULL || *spec == '\0') {
+    *code = "usage";
+    return -1;
+  }
+  const char *p = spec;
+  while (*p != '\0') {
+    const char *comma = strchr(p, ',');
+    size_t len = comma == NULL ? strlen(p) : (size_t)(comma - p);
+    if (len < 5 || strncmp(p, "xmm", 3) != 0) {
+      *code = "vec-unknown";
+      return -1;
+    }
+    uint32_t index = 0;
+    size_t at = 3;
+    while (at < len && p[at] >= '0' && p[at] <= '9') {
+      index = index * 10 + (uint32_t)(p[at] - '0');
+      at++;
+    }
+    if (at == 3 || at >= len || p[at] != '=' || index >= 16) {
+      *code = "vec-unknown";
+      return -1;
+    }
+    const char *hex = p + at + 1;
+    size_t digits = len - at - 1;
+    if (digits >= 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) {
+      hex += 2;
+      digits -= 2;
+    }
+    if (digits != 32) {
+      *code = "vec-value";
+      return -1;
+    }
+    for (size_t i = 0; i < 32; i++) {
+      char c = hex[i];
+      int v;
+      if (c >= '0' && c <= '9') v = c - '0';
+      else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+      else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+      else {
+        *code = "vec-value";
+        return -1;
+      }
+      if (i % 2 == 0) table[index][i / 2] = (uint8_t)(v << 4);
+      else table[index][i / 2] |= (uint8_t)v;
+    }
+    *given |= 1u << index;
+    if (comma == NULL) break;
+    p = comma + 1;
+  }
+  return 0;
+}
+
+/* Read the vector registers the stub stored after the call. The child writes them into its
+ * own copy of g_ret_vecs, which is private after the fork, so the parent reads them the same
+ * way it reads the input region: through the tracer, not through memory of its own. */
+static int read_vecs(int pid, uint8_t out[16][16]) {
+  for (size_t i = 0; i < sizeof(g_ret_vecs); i += 8) {
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)((uintptr_t)&g_ret_vecs + i), NULL);
+    if (word == -1 && errno != 0) return -1;
+    memcpy(((uint8_t *)out) + i, &word, 8);
+  }
+  return 0;
+}
+#endif
+
 /* Where the parent writes the input region back, or NULL when the caller asked for none. */
 static const char *g_dump_input_path = NULL;
 /* A catalog case writes its writable spans, so the caller can ask for a writable input
  * region. The default stays a read-only buffer, which is the leaf ABI every verifier
  * receipt was written against. */
 static int g_rw_input = 0;
+/* Set when the caller asked for the vector registers the stub stored after the call. */
+static int g_read_vecs = 0;
 static shared_page g_share_snap;
 
 enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
@@ -1502,6 +1579,8 @@ static void child_run(const guest_plan *plan) {
     if (plan->entry_regs_relative & (1u << (unsigned)i)) value += (uint64_t)(uintptr_t)buf;
     g_entry_regs[i] = value;
   }
+  g_entry_vecs_given = plan->entry_vecs_given != 0;
+  if (plan->entry_vecs_given != 0) memcpy(g_entry_vecs, plan->entry_vecs, sizeof g_entry_vecs);
 #else
   /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
    * so the leaf ABI values still have to be written here. */
@@ -1597,6 +1676,8 @@ typedef struct {
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
+  int have_vectors;
+  uint8_t vectors[16][16];
   fault_rec fault;
   trace_step *trace;
   capture out, err;
@@ -1898,6 +1979,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          if (g_read_vecs) {
+            if (read_vecs(pid, st->vectors) != 0) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap(pid, st);
+              return;
+            }
+            st->have_vectors = 1;
+          }
           if (g_dump_input_path != NULL && dump_input_region(pid, g_dump_input_path, g_share->input_len) != 0) {
             st->outcome = OUT_SETUP;
             kill_and_reap(pid, st);
@@ -2857,6 +2946,9 @@ int main(int argc, char **argv) {
   uint32_t entry_regs_relative = 0;
   uint64_t entry_reg_values[GUEST_ENTRY_REG_COUNT];
   memset(entry_reg_values, 0, sizeof entry_reg_values);
+  uint32_t entry_vecs_given = 0;
+  uint8_t entry_vec_values[16][16];
+  memset(entry_vec_values, 0, sizeof entry_vec_values);
 #endif
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
@@ -2916,6 +3008,23 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
 
+    else if (strcmp(a, "--vecs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      const char *vec_code = "usage";
+      if (parse_entry_vecs(v, entry_vec_values, &entry_vecs_given, &vec_code) != 0) return fail(2, vec_code, v);
+#else
+      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
+    else if (strcmp(a, "--read-vecs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      /* A flag with no value: continuing here keeps the next argument from being skipped. */
+      g_read_vecs = 1;
+      continue;
+#else
+      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
     else if (strcmp(a, "--regs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       const char *reg_code = "usage";
@@ -2962,6 +3071,7 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
 #if GUEST_SUPPORTS_ENTRY_REGS
   if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
 #endif
   g_dump_input_path = dump_input_path;
   g_rw_input = rw_input;
@@ -3233,6 +3343,8 @@ int main(int argc, char **argv) {
     plan.cpu_ms = cpu_ms;
     plan.rss_bytes = rss_bytes;
 #if GUEST_SUPPORTS_ENTRY_REGS
+    plan.entry_vecs_given = entry_vecs_given;
+    memcpy(plan.entry_vecs, entry_vec_values, sizeof plan.entry_vecs);
     plan.entry_regs_given = entry_regs_mask;
     plan.entry_regs_relative = entry_regs_relative;
     for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) plan.entry_regs[i] = entry_reg_values[i];
@@ -3336,6 +3448,18 @@ int main(int argc, char **argv) {
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
   out_addf(&b, ",\"exit\":%d", st.exit_code);
+  if (st.have_vectors) {
+    out_addf(&b, ",\"vectors\":[");
+    for (int i = 0; i < 16; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "\"");
+      for (int j = 0; j < 16; j++) out_addf(&b, "%02x", st.vectors[i][j]);
+      out_addf(&b, "\"");
+    }
+    out_addf(&b, "]");
+  } else {
+    out_addf(&b, ",\"vectors\":null");
+  }
   out_hex(&b, "stdout", st.out.data, st.out.len);
   out_hex(&b, "stderr", st.err.data, st.err.len);
   out_addf(&b, ",\"stdoutTruncated\":%s,\"stderrTruncated\":%s", st.out.truncated ? "true" : "false",
