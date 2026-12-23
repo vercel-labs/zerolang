@@ -28,6 +28,7 @@ import { verifyLeafWithStates } from "../../src/verify/index.ts";
 import { u64FromLoHi, type U64Word } from "../../src/verify/ir-x64.ts";
 import { gprIndex, AVX2_PROFILE } from "../../src/verify/isa-profile.ts";
 import { classifyExactFormId, EXACT_X64_FORM_IDS, liftAndCheckX64 } from "../../src/verify/lift-x64.ts";
+import { checkVcReduction } from "../../src/experimental/prove/reduction-check.ts";
 import { verifyLeafShadow } from "../../src/verify/shadow-ir.ts";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec, verifySideChannelX64, type RoutineSpec } from "../../src/experimental/prove/index.ts";
@@ -742,11 +743,91 @@ test("AVX2 32-byte search (memchr32) and vpmovmskb + tzcnt + blsr drain kernels 
     if (HAS_Z3) {
       const proved = runZero([...baseArgs, "--solver", "z3", "--timeout-ms", "30000"], 120_000);
       assert.equal(proved.status, 0, `${name} live Z3 proof failed: ${proved.stdout}${proved.stderr}`);
-      const pRec = JSON.parse(proved.stdout) as { ok: boolean; verdict: string };
+      const pRec = JSON.parse(proved.stdout) as { ok: boolean; verdict: string; vcs: Array<{ name: string; reduction_checked: boolean; kind: string }> };
       assert.equal(pRec.ok, true);
       assert.equal(pRec.verdict, "PROVED");
+      assert.equal(
+        pRec.vcs.some((v) => v.kind === "proof" && v.reduction_checked === true),
+        true,
+        `${name} must discharge via checked reductions`,
+      );
     }
   }
+});
+
+test("reduction-check accepts sound (ite C T E) and (ite (exists ...) T E) with forall-conjuncts and fails closed on missing branches", () => {
+  // 1. Quantifier-free condition (ite C (and T0 (forall ...)) E) split into (=> C T0), (forall (=> C ...)), (=> (not C) E).
+  const iteOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const a (_ BitVec 64))",
+    "(declare-const b (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (not (ite (= a #x0000000000000000) (and (= b #x0000000000000001) (forall ((q (_ BitVec 64))) (=> (bvult q #x0000000000000004) (= (select m q) #x00)))) (= b #x0000000000000002))))",
+    "(check-sat)",
+  ].join("\n");
+  const pThen0 = [
+    "(set-logic QF_ABV)",
+    "(declare-const a (_ BitVec 64))",
+    "(declare-const b (_ BitVec 64))",
+    "(assert (not (=> (= a #x0000000000000000) (= b #x0000000000000001))))",
+    "(check-sat)",
+  ].join("\n");
+  const pThen1 = [
+    "(set-logic QF_ABV)",
+    "(declare-const a (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (not (=> (= a #x0000000000000000) (=> (bvult sk_0 #x0000000000000004) (= (select m sk_0) #x00)))))",
+    "(check-sat)",
+  ].join("\n");
+  const pElse = [
+    "(set-logic QF_ABV)",
+    "(declare-const a (_ BitVec 64))",
+    "(declare-const b (_ BitVec 64))",
+    "(assert (not (=> (not (= a #x0000000000000000)) (= b #x0000000000000002))))",
+    "(check-sat)",
+  ].join("\n");
+  assert.equal(checkVcReduction(iteOrig, [pThen0, pThen1, pElse]).ok, true);
+  // Negative: dropping else branch or mutating condition must fail closed.
+  assert.equal(checkVcReduction(iteOrig, [pThen0, pThen1]).ok, false);
+  assert.equal(checkVcReduction(iteOrig, [pThen0, pThen1, pElse.replace("(= a #x0000000000000000)", "(= a #x0000000000000001)")]).ok, false);
+
+  // 2. (ite (exists ...) (and T0 (forall ...)) E) with unconditional T0 + Skolemized forall + negEx else.
+  const iteExOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (not (ite (exists ((q (_ BitVec 64))) (= (select m q) #x2a)) (and (bvult r #x0000000000000020) (forall ((k (_ BitVec 64))) (=> (bvult k r) (not (= (select m k) #x2a))))) (= r #x0000000000000020))))",
+    "(check-sat)",
+  ].join("\n");
+  const exT0 = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(assert (not (bvult r #x0000000000000020)))",
+    "(check-sat)",
+  ].join("\n");
+  const exT1 = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const exElse = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))))",
+    "(assert (not (= r #x0000000000000020)))",
+    "(check-sat)",
+  ].join("\n");
+  assert.equal(checkVcReduction(iteExOrig, [exT0, exT1, exElse]).ok, true);
+  // Negative: missing unconditional T0 conjunct or missing else branch must fail closed.
+  assert.equal(checkVcReduction(iteExOrig, [exT1, exElse]).ok, false);
+  assert.equal(checkVcReduction(iteExOrig, [exT0, exT1]).ok, false);
 });
 
 test("tzcnt/lzcnt transfer tightening and 1-instruction blsr bitmask-drain loop certification agree in shadow mode", () => {
