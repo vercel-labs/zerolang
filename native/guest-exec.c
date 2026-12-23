@@ -639,6 +639,8 @@ typedef struct {
 #if GUEST_SUPPORTS_ENTRY_REGS
   /* Bits mark the entries `--regs` named; unnamed entries keep the leaf defaults. */
   uint32_t entry_regs_given;
+  /* Bits mark entries given as `input+N`, resolved against the input base in the child. */
+  uint32_t entry_regs_relative;
   uint64_t entry_regs[GUEST_ENTRY_REG_COUNT];
 #endif
 } guest_plan;
@@ -1491,11 +1493,15 @@ static void child_run(const guest_plan *plan) {
 
   g_entry_code = (void *)(uintptr_t)g_share->code_base;
 #if GUEST_SUPPORTS_ENTRY_REGS
+  for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_entry_regs[i] = 0;
+  g_entry_regs[0] = (uint64_t)(uintptr_t)buf;
+  g_entry_regs[1] = plan->input_len;
   for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
-    g_entry_regs[i] = plan->entry_regs_given & (1u << (unsigned)i) ? plan->entry_regs[i] : 0;
+    if ((plan->entry_regs_given & (1u << (unsigned)i)) == 0) continue;
+    uint64_t value = plan->entry_regs[i];
+    if (plan->entry_regs_relative & (1u << (unsigned)i)) value += (uint64_t)(uintptr_t)buf;
+    g_entry_regs[i] = value;
   }
-  g_entry_regs[0] = plan->entry_regs_given & 1u ? plan->entry_regs[0] : (uint64_t)(uintptr_t)buf;
-  g_entry_regs[1] = plan->entry_regs_given & 2u ? plan->entry_regs[1] : plan->input_len;
 #else
   /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
    * so the leaf ABI values still have to be written here. */
@@ -2008,7 +2014,7 @@ static int parse_u64(const char *text, uint64_t *value) {
  * stub does not load cannot be claimed. `rsp` is refused because the helper owns the stack
  * and `rip` because the entry point is the image's first byte. Each refusal carries its own
  * code, so a caller can tell a typo from a register that may never be set. */
-static int parse_entry_regs(const char *spec, uint32_t *mask, uint64_t *values, const char **code) {
+static int parse_entry_regs(const char *spec, uint32_t *mask, uint32_t *relative, uint64_t *values, const char **code) {
   const char *p = spec;
   if (*p == 0) {
     *code = "usage";
@@ -2052,13 +2058,20 @@ static int parse_entry_regs(const char *spec, uint32_t *mask, uint64_t *values, 
     }
     memcpy(value_text, eq + 1, value_len);
     value_text[value_len] = 0;
+    int is_relative = 0;
+    const char *number = value_text;
+    if (value_len > 6 && strncmp(value_text, "input+", 6) == 0) {
+      is_relative = 1;
+      number = value_text + 6;
+    }
     uint64_t value = 0;
-    if (parse_u64(value_text, &value) != 0) {
+    if (parse_u64(number, &value) != 0) {
       *code = "usage";
       return -1;
     }
     values[index] = value;
     *mask |= 1u << (unsigned)index;
+    if (is_relative) *relative |= 1u << (unsigned)index;
     p = end == NULL ? eq + 1 + value_len : end + 1;
   }
   return 0;
@@ -2841,6 +2854,7 @@ int main(int argc, char **argv) {
   int rw_input = 0;
 #if GUEST_SUPPORTS_ENTRY_REGS
   uint32_t entry_regs_mask = 0;
+  uint32_t entry_regs_relative = 0;
   uint64_t entry_reg_values[GUEST_ENTRY_REG_COUNT];
   memset(entry_reg_values, 0, sizeof entry_reg_values);
 #endif
@@ -2905,7 +2919,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--regs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       const char *reg_code = "usage";
-      if (parse_entry_regs(v, &entry_regs_mask, entry_reg_values, &reg_code) != 0) return fail(2, reg_code, v);
+      if (parse_entry_regs(v, &entry_regs_mask, &entry_regs_relative, entry_reg_values, &reg_code) != 0) return fail(2, reg_code, v);
 #else
       return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
 #endif
@@ -2980,9 +2994,20 @@ int main(int argc, char **argv) {
   if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0)
     return fail(2, "unknown-syscall", bad_syscall);
   if (elf_path == NULL) {
-    /* A leaf keeps the ceilings it has always had. */
-    max_code = MAX_CODE;
+    /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
+     * image holds every named buffer, so two 4 KiB spans already exceed the leaf's 4 KiB
+     * input. Case mode (`--regs`) may raise the input ceiling up to the whole-program one,
+     * and the reply reports the value it used. */
+#if GUEST_SUPPORTS_ENTRY_REGS
+    int case_mode = 0;
+    for (int i = 1; i < argc; i++) {
+      if (strcmp(argv[i], "--regs") == 0) case_mode = 1;
+    }
+    if (!(case_mode && max_input_given)) max_input = MAX_INPUT;
+#else
     max_input = MAX_INPUT;
+#endif
+    max_code = MAX_CODE;
   } else {
     /* A whole program is larger than a leaf, so an unset ceiling is the whole-program
      * default and not the leaf's 64 KiB. */
@@ -3209,6 +3234,7 @@ int main(int argc, char **argv) {
     plan.rss_bytes = rss_bytes;
 #if GUEST_SUPPORTS_ENTRY_REGS
     plan.entry_regs_given = entry_regs_mask;
+    plan.entry_regs_relative = entry_regs_relative;
     for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) plan.entry_regs[i] = entry_reg_values[i];
 #endif
     child_run(&plan);

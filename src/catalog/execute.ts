@@ -14,6 +14,8 @@
  * failure, never a skip that reads as success.
  */
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { CASES_SCHEMA_V2, parseCases, type CatalogCase, type CaseParamArg } from "./cases.ts";
+import { planCase as planCatalogCase, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 import type { RoutineContract } from "./schema.ts";
 import { DEFAULT_LIMITS, runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -311,7 +313,14 @@ export function runPublicCases(
   bytes: readonly number[],
   raw: JsonValue,
   targetArch: string = DEFAULT_ARCH.id,
+  contract: RoutineContract | null = null,
 ): CaseReport {
+  if (contract !== null) {
+    const root = asObj(raw);
+    if (root !== null && asString(objGet(root, "schema")) === CASES_SCHEMA_V2) {
+      return runV2Cases(contract, bytes, raw, targetArch);
+    }
+  }
   const report = emptyReport();
   const adapter = adapterFor(id);
   const root = asObj(raw);
@@ -388,6 +397,205 @@ export function runPublicCases(
     } else {
       report.failed += 1;
       report.cases.push({ name: planned.name, executed: true, ok: false, detail: disagreement });
+    }
+  }
+  return report;
+}
+
+/* ---- the unified case schema ---------------------------------------- */
+
+function u64Hex(lo: number, hi: number): string {
+  const part = (value: number, width: number): string => {
+    let out = value.toString(16);
+    while (out.length < width) out = "0" + out;
+    return out;
+  };
+  return "0x" + part(hi >>> 0, 8) + part(lo >>> 0, 8);
+}
+
+function addressOf(text: string): number | null {
+  const clean = text.trim();
+  const hex = clean.startsWith("0x") || clean.startsWith("0X") ? clean.slice(2) : clean;
+  if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const value = Number.parseInt(hex, 16);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** The value a run reports for one register, from `result` or the last traced step. */
+function registerValue(reply: RunReply, reg: string): string | null {
+  if (reg === "rax" || reg === "x0") return reply.run.result;
+  const steps = reply.run.trace;
+  if (steps.length === 0) return null;
+  const last = steps[steps.length - 1] as TraceStep;
+  if (reg === "rcx" && last.rcx !== undefined) return last.rcx;
+  if (reg === "rdx" && last.rdx !== undefined) return last.rdx;
+  if (reg === "x1" && last.x1 !== undefined) return last.x1;
+  if (reg === "x2" && last.x2 !== undefined) return last.x2;
+  return null;
+}
+
+/** Two 64-bit values are equal when their canonical hex forms are: no arithmetic, so a
+ * value wider than a double keeps every bit. */
+function sameValue(a: string | null, b: string): boolean {
+  if (a === null) return false;
+  const canonical = (text: string): string | null => {
+    const clean = text.trim();
+    const hex = clean.startsWith("0x") || clean.startsWith("0X") ? clean.slice(2) : clean;
+    if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    return hex.toLowerCase().replace(/^0+/, "") || "0";
+  };
+  const left = canonical(a);
+  const right = canonical(b);
+  return left !== null && right !== null && left === right;
+}
+
+function comparePlan(plan: CasePlan, reply: RunReply): string {
+  if (reply.run.outcome !== "returned") {
+    const signal = reply.run.signalName === null ? "" : " (" + reply.run.signalName + ")";
+    return "the run ended in " + reply.run.outcome + signal + ", not a return";
+  }
+  const inputAddress = addressOf(reply.run.addresses.input);
+  if (inputAddress === null) return "the run did not report its input address";
+  const bufferOffset = (name: string): number | null => {
+    for (const b of plan.buffers) {
+      if (b.name === name) return b.offset;
+    }
+    return null;
+  };
+  for (const expected of plan.returns) {
+    if (expected.kind === "int") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      const want = u64Hex(expected.lo, expected.hi);
+      if (!sameValue(got, want)) {
+        return expected.name + " is " + String(got) + ", the case expects " + want;
+      }
+      continue;
+    }
+    if (expected.kind === "null") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      if (got === null || !sameValue(got, "0x0")) return expected.name + " is " + String(got) + ", the case expects null";
+      continue;
+    }
+    if (expected.kind === "ptr") {
+      const offset = bufferOffset(expected.buffer);
+      if (offset === null) return "the case points a return at a buffer the plan does not hold";
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      const want = "0x" + (inputAddress + offset + expected.offset).toString(16);
+      if (!sameValue(got, want)) return expected.name + " is " + String(got) + ", the case expects " + want;
+      continue;
+    }
+    if (expected.kind === "param") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      let want: string | null = null;
+      for (const p of plan.params) {
+        if (p.name === expected.param && p.kind === "span") want = "0x" + (inputAddress + p.offset).toString(16);
+      }
+      if (want === null) return "the case aliases a return to a parameter that is not a span";
+      const got = registerValue(reply, reg);
+      if (!sameValue(got, want)) return expected.name + " is " + String(got) + ", the case expects " + want;
+      continue;
+    }
+    return expected.name + " is a vector expectation the runner cannot compare yet";
+  }
+  if (plan.post.length > 0) {
+    const after = reply.inputAfter;
+    if (after === undefined || after === null) return "the run returned no post image";
+    for (const post of plan.post) {
+      const offset = bufferOffset(post.buffer);
+      if (offset === null) return "the case posts a buffer the plan does not hold";
+      for (let i = 0; i < post.bytes.length; i++) {
+        const got = after[offset + i];
+        if (got !== post.bytes[i]) {
+          return post.buffer + " at offset " + String(offset + i) + " is " + String(got) + ", the case expects " + String(post.bytes[i]);
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function returnRegisterName(plan: CasePlan, name: string): string | null {
+  return plan.returnRegs[name] ?? null;
+}
+
+function runV2Cases(
+  contract: RoutineContract,
+  bytes: readonly number[],
+  raw: JsonValue,
+  targetArch: string,
+): CaseReport {
+  const report = emptyReport();
+  const parsed = parseCases(raw, contract);
+  if (!parsed.ok) {
+    report.failed += 1;
+    report.cases.push({ name: "tests/public.json", executed: false, ok: false, detail: parsed.code + ": " + parsed.message });
+    return report;
+  }
+  if (parsed.value.cases.length === 0) {
+    report.cases.push({ name: "tests/public.json", executed: false, ok: true, detail: "the bundle lists no cases" });
+    return report;
+  }
+  for (const one of parsed.value.cases as readonly CatalogCase[]) {
+    const planned = planCatalogCase(one, contract);
+    if (!planned.ok) {
+      const unsupported = planned.code === "case-unsupported";
+      if (!unsupported) report.failed += 1;
+      report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: planned.code + ": " + planned.message });
+      continue;
+    }
+    const plan = planned.plan;
+    const regs: Record<string, string> = {};
+    for (const p of plan.params) {
+      regs[p.reg] = p.kind === "int" ? u64Hex(p.lo, p.hi) : "input+0x" + p.offset.toString(16);
+    }
+    let needsTrace = false;
+    for (const e of plan.returns) {
+      const reg = plan.returnRegs[e.name];
+      if (reg !== undefined && reg !== "rax" && reg !== "x0") needsTrace = true;
+    }
+    /* The caller is the catalog verifier: it has already verified these bytes against the
+     * bundle's contract, which is the check this run must not repeat with the narrower leaf
+     * profile. Running unverified here is the same trust boundary a placed range has, and
+     * the reply records it. */
+    const reply = runGuest({
+      code: Uint8Array.from(bytes),
+      stdin: Uint8Array.from(plan.image),
+      limits: DEFAULT_LIMITS,
+      maxInput: 1 << 20,
+      trace: needsTrace,
+      maxSteps: needsTrace ? 65536 : 0,
+      unverified: true,
+      requireNamespaces: true,
+      targetArch,
+      regs,
+      rwInput: plan.buffers.some((b) => b.writable),
+      dumpInput: plan.post.length > 0,
+    });
+    if (reply.error !== "") {
+      if (hostProblem(reply.error)) {
+        report.host = reply.error;
+        report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+        continue;
+      }
+      report.executed += 1;
+      report.failed += 1;
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+      continue;
+    }
+    report.executed += 1;
+    const mismatch = comparePlan(plan, reply);
+    if (mismatch === "") {
+      report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
+    } else {
+      report.failed += 1;
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: mismatch });
     }
   }
   return report;
