@@ -1,0 +1,108 @@
+/**
+ * Canonical target, architecture subdirectory, and constant-time model lists shared
+ * between CLI validators (`prove`, `hex-index`, `lint`, `fmt`, `offset`) and `zero mcp`.
+ *
+ * Lives under `src/arch/` (outside `src/experimental/`) so both stable tools and
+ * experimental modules derive their accepted values from one source of truth without
+ * breaking experimental isolation.
+ */
+import { SUPPORTED_ARCHS, type ArchId } from "./descriptor.ts";
+import { WASM_TARGETS, type WasmTargetId } from "../wasm/types.ts";
+
+/** Umbrella WebAssembly architecture names accepted by `--target` and `--arch`. */
+export type WasmArchId = "wasm32" | "wasm64";
+export const WASM_ARCHS: readonly WasmArchId[] = ["wasm32", "wasm64"];
+
+/** Targets accepted by `zero prove --target` and normalized by `hex-index`. */
+export type ProofTarget = ArchId | WasmArchId;
+export const PROOF_TARGETS: readonly ProofTarget[] = [
+  ...SUPPORTED_ARCHS,
+  ...WASM_ARCHS,
+];
+
+/** Canonical architecture subdirectory names accepted by `zero prove --arch`. */
+export type AnatomyArch = "x86_64" | "aarch64" | WasmArchId;
+export const ANATOMY_ARCHS: readonly AnatomyArch[] = [
+  "x86_64",
+  "aarch64",
+  ...WASM_ARCHS,
+];
+
+/** Constant-time latency models accepted by `zero prove --ct-model`. */
+export type CtModelId =
+  | "x86_64-doitm-v1"
+  | "x86_64-no-mul-v1"
+  | "aarch64-dit-v1"
+  | "wasm32-ct-v1"
+  | "wasm32-ct-strict-v1"
+  | "wasm64-ct-v1"
+  | "wasm64-ct-strict-v1";
+
+export const CT_MODEL_IDS: readonly CtModelId[] = [
+  "x86_64-doitm-v1",
+  "x86_64-no-mul-v1",
+  "aarch64-dit-v1",
+  "wasm32-ct-v1",
+  "wasm32-ct-strict-v1",
+  "wasm64-ct-v1",
+  "wasm64-ct-strict-v1",
+];
+
+/**
+ * Canonical `--target` values accepted by source-level CLI commands (`lint`, `fmt`,
+ * `lint-offsets`, `offset propose`, `hex-index search`, `hex-index slice`):
+ * Linux targets from `SUPPORTED_ARCHS`, umbrella `wasm32`/`wasm64`, and every
+ * concrete target in `WASM_TARGETS`.
+ */
+export type CliTargetValue = ArchId | WasmArchId | WasmTargetId;
+
+function buildCliTargetValues(): readonly CliTargetValue[] {
+  const out: CliTargetValue[] = [];
+  for (let i = 0; i < SUPPORTED_ARCHS.length; i += 1) {
+    out.push(SUPPORTED_ARCHS[i] as ArchId);
+  }
+  for (let i = 0; i < WASM_ARCHS.length; i += 1) {
+    const arch = WASM_ARCHS[i] as WasmArchId;
+    out.push(arch);
+    const prefix = arch + "-";
+    for (let j = 0; j < WASM_TARGETS.length; j += 1) {
+      const target = WASM_TARGETS[j] as WasmTargetId;
+      if (target.startsWith(prefix)) {
+        out.push(target);
+      }
+    }
+  }
+  return out;
+}
+
+export const CLI_TARGET_VALUES: readonly CliTargetValue[] = buildCliTargetValues();
+
+/** Type guard for `PROOF_TARGETS`. */
+export function isProofTarget(value: string): value is ProofTarget {
+  for (let i = 0; i < PROOF_TARGETS.length; i += 1) {
+    if (PROOF_TARGETS[i] === value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Type guard for `CT_MODEL_IDS`. */
+export function isCtModelId(value: string): value is CtModelId {
+  for (let i = 0; i < CT_MODEL_IDS.length; i += 1) {
+    if (CT_MODEL_IDS[i] === value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Type guard for `CLI_TARGET_VALUES`. */
+export function isCliTargetValue(value: string): value is CliTargetValue {
+  for (let i = 0; i < CLI_TARGET_VALUES.length; i += 1) {
+    if (CLI_TARGET_VALUES[i] === value) {
+      return true;
+    }
+  }
+  return false;
+}
