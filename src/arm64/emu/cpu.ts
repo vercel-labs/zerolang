@@ -78,6 +78,7 @@ function addAddrSigned(lo: number, hi: number, delta: number): number {
 export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
   cpu.lastBranchDecision = -1;
   cpu.lastCallTarget = -1;
+  cpu.lastInsnWasRet = false;
   const pc: number = cpu.getPc();
   const word: number = mem.fetchInsn(pc);
   if (word < 0) {
@@ -398,6 +399,7 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
     // Unconditional branch (register): BR / BLR / RET / RETAA / RETAB
     if (((word & 0xfe000000) >>> 0) === 0xd6000000) {
       if (word === 0xd65f0bff || word === 0xd65f0fff) {
+        cpu.lastInsnWasRet = true;
         cpu.setPc(cpu.getRegAddr(30, false));
         return STEP_OK;
       }
@@ -411,6 +413,8 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
         if (opc === 1) {
           cpu.setRegAddr(30, nextPc, false);
           cpu.lastCallTarget = target;
+        } else if (opc === 2) {
+          cpu.lastInsnWasRet = true;
         }
         cpu.setPc(target);
         return STEP_OK;

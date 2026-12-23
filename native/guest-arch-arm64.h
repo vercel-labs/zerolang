@@ -61,6 +61,8 @@ __attribute__((visibility("hidden"), used)) void *g_entry_code;
 __attribute__((visibility("hidden"), used)) void *g_entry_buf;
 __attribute__((visibility("hidden"), used)) void *g_entry_stack;
 __attribute__((visibility("hidden"), used)) uint64_t g_entry_len;
+__attribute__((visibility("hidden"), used)) uint64_t g_entry_x2;
+__attribute__((visibility("hidden"), used)) int64_t g_foreign_ret_stack_off = -1;
 
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
@@ -80,7 +82,8 @@ __asm__(".text\n"
         "  mov  sp, x16\n"
         "  adrp x16, g_entry_code\n"
         "  ldr  x16, [x16, :lo12:g_entry_code]\n"
-        "  mov  x2, #0\n"
+        "  adrp x17, g_entry_x2\n"
+        "  ldr  x2, [x17, :lo12:g_entry_x2]\n"
         "  mov  x3, #0\n"
         "  mov  x4, #0\n"
         "  mov  x5, #0\n"
@@ -111,6 +114,12 @@ __asm__(".text\n"
         "guest_trap_after_setup:\n"
         "  brk  #0\n"
         "  blr  x16\n"
+        "  adrp x16, g_foreign_ret_stack_off\n"
+        "  ldr  x16, [x16, :lo12:g_foreign_ret_stack_off]\n"
+        "  cmp  x16, #0\n"
+        "  b.lt 1f\n"
+        "  ldr  x0, [sp, x16]\n"
+        "1:\n"
         ".globl guest_trap_on_return\n"
         "guest_trap_on_return:\n"
         "  brk  #0\n"

@@ -20,6 +20,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -34,9 +35,20 @@ import {
   MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
+  type ForeignRunLeafContext,
+  type ForeignU64Arg,
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
+import { resolveForeignAbiContext, type ForeignSignatureId } from "../foreign/abi.ts";
+import type { ElfSymbolProvenance } from "../foreign/subject.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
@@ -102,6 +114,47 @@ const USAGE: readonly string[] = [
 
 /** The slots a request names, which one command line flag adds to. */
 type DebugSlots = { breakOffsets: number[]; watchpoints: Watchpoint[] };
+
+/** Parses a lossless unsigned 64-bit integer in decimal or `0x` hex across `[0, 2^64 - 1]` without BigInt. */
+function parseU64Arg(text: string): ForeignU64Arg | null {
+  if (text.length === 0) return null;
+  const isHex = text.startsWith("0x") || text.startsWith("0X");
+  const digits = isHex ? text.slice(2) : text;
+  if (digits.length === 0) return null;
+  let w0 = 0;
+  let w1 = 0;
+  let w2 = 0;
+  let w3 = 0;
+  const base = isHex ? 16 : 10;
+  for (let i = 0; i < digits.length; i++) {
+    const c = digits.charCodeAt(i);
+    let d = -1;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (isHex && c >= 97 && c <= 102) d = c - 87;
+    else if (isHex && c >= 65 && c <= 70) d = c - 55;
+    if (d < 0) return null;
+    let acc = w0 * base + d;
+    w0 = acc & 0xffff;
+    let carry = acc >>> 16;
+    acc = w1 * base + carry;
+    w1 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w2 * base + carry;
+    w2 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w3 * base + carry;
+    w3 = acc & 0xffff;
+    carry = acc >>> 16;
+    if (carry !== 0) return null;
+  }
+  const lo = ((w1 << 16) | w0) >>> 0;
+  const hi = ((w3 << 16) | w2) >>> 0;
+  const hex =
+    hi !== 0
+      ? "0x" + hi.toString(16) + lo.toString(16).padStart(8, "0")
+      : "0x" + lo.toString(16);
+  return { lo, hi, hex };
+}
 
 /** A number a caller wrote: decimal, or hexadecimal with a `0x` prefix, or null. */
 function parseNumber(text: string): number | null {
@@ -184,6 +237,8 @@ export type Options = {
   targetArch: string;
   /** Optional ISA profile ID (`--profile`), or empty when using target default. */
   profileId: string;
+  /** Opt-in foreign-symbol execution context (`--elf --symbol`), or null for `.hex` runs. */
+  foreign: ForeignRunLeafContext | null;
 };
 
 export type OptionsReply = {
@@ -253,6 +308,7 @@ type Output = {
   hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
+  elf_symbol?: ElfSymbolProvenance;
 };
 
 /** One JSON line on stderr, the same shape every other command uses for a refusal. */
@@ -439,7 +495,17 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     watchpoints: [],
     targetArch: "",
     profileId: "",
+    foreign: null,
   };
+  let elfPath: string | null = null;
+  let symbolName: string | null = null;
+  let symbolVa: number | null = null;
+  let abiArg: string | null = null;
+  let signatureArg: string | null = null;
+  let callerStackBytesArg = 0;
+  let callerStackBytesGiven = false;
+  let u64Arg: ForeignU64Arg | undefined = undefined;
+  let codeFlagGiven = false;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
@@ -461,10 +527,39 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: value };
       options.code = bytes;
+      codeFlagGiven = true;
     } else if (flag === "--code-hex") {
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: "--code-hex is not hex" };
       options.code = bytes;
+      codeFlagGiven = true;
+    } else if (flag === "--elf") {
+      elfPath = value;
+    } else if (flag === "--symbol") {
+      symbolName = value;
+    } else if (flag === "--symbol-va") {
+      const parsedVa = parseNumber(value);
+      if (parsedVa === null || !Number.isSafeInteger(parsedVa)) {
+        return { options: null, error: "usage", detail: "invalid --symbol-va " + value };
+      }
+      symbolVa = parsedVa;
+    } else if (flag === "--abi") {
+      abiArg = value;
+    } else if (flag === "--signature") {
+      signatureArg = value;
+    } else if (flag === "--caller-stack-bytes") {
+      const parsedCs = parseNumber(value);
+      if (parsedCs === null || !Number.isSafeInteger(parsedCs)) {
+        return { options: null, error: "invalid-caller-stack-bytes", detail: "invalid --caller-stack-bytes " + value };
+      }
+      callerStackBytesArg = parsedCs;
+      callerStackBytesGiven = true;
+    } else if (flag === "--u64-arg") {
+      const parsedU64 = parseU64Arg(value);
+      if (parsedU64 === null) {
+        return { options: null, error: "usage", detail: "invalid --u64-arg " + value };
+      }
+      u64Arg = parsedU64;
     } else if (flag === "--stdin") {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };
@@ -506,8 +601,94 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     }
     i++;
   }
+  if (elfPath === null && (symbolName !== null || symbolVa !== null)) {
+    return { options: null, error: "usage", detail: "--symbol and --symbol-va require --elf <path>" };
+  }
+  if (elfPath !== null && codeFlagGiven) {
+    return { options: null, error: "usage", detail: "pass either --elf or --code/--code-hex, not both" };
+  }
+  if (elfPath !== null) {
+    if (symbolName === null || symbolName.length === 0) {
+      return { options: null, error: "usage", detail: "--elf requires --symbol <name>" };
+    }
+    const elfRead = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+    if (elfRead.ok === false) {
+      return {
+        options: null,
+        error: elfRead.kind === "too-large" ? "elf-too-large" : "elf-unreadable",
+        detail:
+          elfRead.kind === "too-large"
+            ? `ELF file ${elfPath} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`
+            : elfRead.detail,
+      };
+    }
+    const parsedElf = parseForeignElf(elfRead.bytes);
+    if (parsedElf.ok === false) {
+      return { options: null, error: parsedElf.code, detail: parsedElf.message };
+    }
+    if (options.targetArch !== "" && options.targetArch !== parsedElf.elf.target) {
+      return {
+        options: null,
+        error: "usage",
+        detail: `--target "${options.targetArch}" does not match ELF target "${parsedElf.elf.target}"`,
+      };
+    }
+    options.targetArch = parsedElf.elf.target;
+    const symRes = resolveElfSymbol(elfRead.bytes, parsedElf.elf, symbolName, symbolVa);
+    if (symRes.ok === false) {
+      return { options: null, error: symRes.code, detail: symRes.message };
+    }
+    const arch = archById(parsedElf.elf.target) ?? DEFAULT_ARCH;
+    const profile =
+      options.profileId !== ""
+        ? profileByIdForArch(arch, options.profileId)
+        : defaultProfileForArch(arch);
+    if (profile === null) {
+      return {
+        options: null,
+        error: "unknown-profile",
+        detail: `unknown ISA profile ${options.profileId} for target ${parsedElf.elf.target}`,
+      };
+    }
+    const defaultForeignAbi = parsedElf.elf.target === "linux-aarch64" ? "aapcs64" : "sysv";
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg ?? defaultForeignAbi,
+      target: parsedElf.elf.target,
+      signature: signatureArg ?? "buf-len-to-u64",
+      callerStackBytes: callerStackBytesArg,
+      profile,
+      hasExplicitContract: false,
+    });
+    if (resolvedAbi.ok === false) {
+      return { options: null, error: resolvedAbi.code, detail: resolvedAbi.message };
+    }
+    const sigId: ForeignSignatureId = resolvedAbi.signatureId ?? "buf-len-to-u64";
+    const { subject, provenance } = buildSymbolSubjectAndProvenance(symRes.resolved, {
+      profileId: profile.id,
+      abiId: resolvedAbi.spec.id,
+      signatureId: sigId,
+      callerStackBytes: resolvedAbi.callerStackBytes,
+    });
+    options.code = Uint8Array.from(symRes.resolved.codeBytes);
+    options.foreign = {
+      resolvedSymbol: symRes.resolved,
+      abiId: resolvedAbi.spec.id,
+      signatureId: sigId,
+      callerStackBytes: resolvedAbi.callerStackBytes,
+      u64Arg,
+      abiCtx: resolvedAbi.verifyCtx,
+      subject,
+      provenance,
+    };
+  } else if (abiArg !== null || signatureArg !== null || callerStackBytesGiven || u64Arg !== undefined) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--abi, --signature, --caller-stack-bytes, and --u64-arg require --elf <path> --symbol <name>",
+    };
+  }
   if (options.code === null) {
-    return { options: null, error: "usage", detail: "--code FILE or --code-hex HEX is required" };
+    return { options: null, error: "usage", detail: "--code FILE, --code-hex HEX, or --elf FILE --symbol NAME is required" };
   }
   return { options, error: "", detail: "" };
 }
@@ -519,6 +700,7 @@ function emit(
   verified: boolean,
   source: SourceContext | null,
   hits: HitOutput[],
+  elfSymbol: ElfSymbolProvenance | null = null,
 ): void {
   const triage = triageRun(run);
   const out: Output = {
@@ -557,6 +739,9 @@ function emit(
      * Node run and a shipped-binary run print identical bytes by default. */
     wallUs: timings ? run.wallUs : 0,
   };
+  if (elfSymbol !== null) {
+    out.elf_symbol = elfSymbol;
+  }
   process.stdout.write(JSON.stringify(out) + "\n");
 }
 
@@ -577,17 +762,32 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     watchpoints: options.watchpoints,
     targetArch: options.targetArch === "" ? undefined : options.targetArch,
     profileId: options.profileId === "" ? undefined : options.profileId,
+    foreign: options.foreign ?? undefined,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
-    process.stdout.write(
-      JSON.stringify({
-        ok: false,
-        error: "unverified",
-        code: verdict === null ? "unverified" : verdict.code,
-        message: verdict === null ? reply.detail : verdict.message,
-      }) + "\n",
-    );
+    const code = verdict === null ? "unverified" : verdict.code;
+    const message = verdict === null ? reply.detail : verdict.message;
+    if (options.foreign !== null) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+          elf_symbol: options.foreign.provenance,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+        }) + "\n",
+      );
+    }
     return EXIT_FAIL;
   }
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
@@ -599,7 +799,15 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   }
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
-  emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
+  emit(
+    run,
+    diff,
+    options.timings,
+    reply.verified,
+    source,
+    hitsWithSource(run.hwHits, options.sourcePath),
+    options.foreign === null ? null : options.foreign.provenance,
+  );
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
