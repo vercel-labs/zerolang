@@ -329,9 +329,12 @@ export function scorePairedComparison(
   const reasons: string[] = [];
   const allRuns: EvalRunRecord[] = [...controlRuns, ...treatmentRuns];
 
-  // Fail closed on missing host or stale index digest.
+  let hiddenWrong = 0;
+  // Fail closed on missing host, stale index digest, or hidden wrong answers on ANY run
+  // (including unpaired runs so no failing run can be silently dropped from safety accounting).
   for (let i = 0; i < allRuns.length; i++) {
     const r = allRuns[i] as EvalRunRecord;
+    hiddenWrong += r.hidden_wrong_answers;
     if (r.status === "host_unavailable") {
       reasons.push(`host-unavailable on ${r.run_id} (${r.task_id})`);
     }
@@ -346,14 +349,21 @@ export function scorePairedComparison(
   if (pairs.length === 0) {
     reasons.push("no paired runs found");
   }
+  if (pairs.length !== controlRuns.length || pairs.length !== treatmentRuns.length) {
+    reasons.push(
+      `unpaired-runs: control=${String(controlRuns.length)}, treatment=${String(treatmentRuns.length)}, paired=${String(pairs.length)}`,
+    );
+  }
 
   const targetPairs: PairedRun[] = [];
   const controlPairs: PairedRun[] = [];
   let ctrlGreen = 0;
   let treatGreen = 0;
-  let hiddenWrong = 0;
+  let targetCtrlGreen = 0;
   let targetTreatGreen = 0;
   let targetTreatAdopted = 0;
+  let negCtrlControlGreen = 0;
+  let negCtrlTreatGreen = 0;
   let totalAuthoredExec = 0;
   let totalCatalogExec = 0;
 
@@ -361,10 +371,10 @@ export function scorePairedComparison(
     const p = pairs[i] as PairedRun;
     if (p.control.status === "green") ctrlGreen += 1;
     if (p.treatment.status === "green") treatGreen += 1;
-    hiddenWrong += p.control.hidden_wrong_answers + p.treatment.hidden_wrong_answers;
 
     if (p.control.role === "target") {
       targetPairs.push(p);
+      if (p.control.status === "green") targetCtrlGreen += 1;
       if (p.treatment.status === "green") {
         targetTreatGreen += 1;
         totalAuthoredExec += p.treatment.authored_bytes;
@@ -375,12 +385,16 @@ export function scorePairedComparison(
       }
     } else {
       controlPairs.push(p);
+      if (p.control.status === "green") negCtrlControlGreen += 1;
+      if (p.treatment.status === "green") negCtrlTreatGreen += 1;
     }
   }
 
   const totalPairs = pairs.length;
   const ctrlRate = totalPairs === 0 ? 0 : ctrlGreen / totalPairs;
   const treatRate = totalPairs === 0 ? 0 : treatGreen / totalPairs;
+  const targetCtrlRate = targetPairs.length === 0 ? 0 : targetCtrlGreen / targetPairs.length;
+  const targetTreatRate = targetPairs.length === 0 ? 0 : targetTreatGreen / targetPairs.length;
   const passDeltaPp = (treatRate - ctrlRate) * 100;
   const executedAdoptionRate = targetTreatGreen === 0 ? 0 : targetTreatAdopted / targetTreatGreen;
   const execByteDenom = totalAuthoredExec + totalCatalogExec;
@@ -393,10 +407,21 @@ export function scorePairedComparison(
   const ctrlTokenRatio = estimateClusteredRatio(controlPairs, "tokens", cfg);
   const ctrlWallRatio = estimateClusteredRatio(controlPairs, "wall", cfg);
   const minAllowedRatio = 1.0 / cfg.non_inferiority_margin;
+  // Negative controls must not regress in pass rate, and whenever the control arm clears the
+  // completion floor, treatment must also produce estimable non-inferior token & wall ratios
+  // (failing closed if treatment times out / censors a negative control).
+  const negCtrlCtrlRate = controlPairs.length === 0 ? 0 : negCtrlControlGreen / controlPairs.length;
+  const negCtrlTreatRate = controlPairs.length === 0 ? 0 : negCtrlTreatGreen / controlPairs.length;
+  const negCtrlNeedsRatios = negCtrlCtrlRate >= cfg.control_completion_floor_for_ratio;
   const ctrlNonInfPassed =
     controlPairs.length === 0 ||
-    ((!ctrlTokenRatio.estimable || ctrlTokenRatio.ci95_low >= minAllowedRatio) &&
-      (!ctrlWallRatio.estimable || ctrlWallRatio.ci95_low >= minAllowedRatio));
+    (negCtrlTreatRate >= negCtrlCtrlRate &&
+      (!negCtrlNeedsRatios
+        ? true
+        : ctrlTokenRatio.estimable &&
+          ctrlWallRatio.estimable &&
+          ctrlTokenRatio.ci95_low >= minAllowedRatio &&
+          ctrlWallRatio.ci95_low >= minAllowedRatio));
 
   if (hiddenWrong > cfg.hidden_wrong_answers_allowed) {
     reasons.push(`hidden-wrong-answers: ${String(hiddenWrong)} > ${String(cfg.hidden_wrong_answers_allowed)}`);
@@ -448,6 +473,16 @@ export function scorePairedComparison(
   // Confirmatory gate rules
   if (treatGreen === 0) {
     reasons.push("zero-green-runs in treatment arm");
+  }
+  if (treatRate < ctrlRate) {
+    reasons.push(
+      `pass-rate-regression: treatment=${(treatRate * 100).toFixed(1)}% < control=${(ctrlRate * 100).toFixed(1)}%`,
+    );
+  }
+  if (targetPairs.length > 0 && targetTreatRate < targetCtrlRate) {
+    reasons.push(
+      `target-pass-rate-regression: treatment=${(targetTreatRate * 100).toFixed(1)}% < control=${(targetCtrlRate * 100).toFixed(1)}%`,
+    );
   }
   if (targetPairs.length > 0 && executedAdoptionRate < cfg.executed_adoption_floor) {
     reasons.push(

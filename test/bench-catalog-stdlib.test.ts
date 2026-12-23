@@ -209,3 +209,56 @@ test("scoring handles all 7 synthetic edge cases: all-fail, censored, tie, missi
   assert.match(formatSpeedMultiplier(0.5, "wall"), /2\.00× slower/);
   assert.match(formatSpeedMultiplier(2.0, "tokens"), /2\.00× fewer tokens/);
 });
+
+test("scoring regressions: negative-control timeout, target pass-rate regression, and unpaired hidden wrong answer all fail closed", () => {
+  // Regression 1: negative control succeeds 5/5 in control, times out 5/5 in treatment -> non-inferiority MUST fail!
+  const negCtrlC: EvalRunRecord[] = [];
+  const negCtrlT: EvalRunRecord[] = [];
+  for (let rep = 1; rep <= 5; rep++) {
+    negCtrlC.push(makeRun({ run_id: `nc-c-t-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 120_000, wall_ms: 30_000 }));
+    negCtrlT.push(makeRun({ run_id: `nc-t-t-${rep}`, task_id: "P0-T01", replicate: rep, arm: "candidate_catalog", input_tokens: 40_000, wall_ms: 10_000, linked_catalog_bytes: 100, executed_catalog_bytes: 100 }));
+    negCtrlC.push(makeRun({ run_id: `nc-c-n-${rep}`, task_id: "P0-C01", role: "absent_match_control", replicate: rep, status: "green" }));
+    negCtrlT.push(makeRun({ run_id: `nc-t-n-${rep}`, task_id: "P0-C01", role: "absent_match_control", replicate: rep, arm: "candidate_catalog", status: "cap_hit" }));
+  }
+  const rNegFail = scorePairedComparison(negCtrlC, negCtrlT, BASE_CFG, "gate");
+  assert.equal(rNegFail.ok, false);
+  assert.equal(rNegFail.control_non_inferiority.passed, false);
+  assert.ok(rNegFail.reasons.some((s) => s.includes("negative-control-non-inferiority-failed")));
+
+  // Regression 2: treatment completes only 3/5 target runs vs 5/5 control (even with 3x speedup on the 3 survivors) -> MUST fail!
+  const regC = [1, 2, 3, 4, 5].map((rep) =>
+    makeRun({ run_id: `pr-c-${rep}`, task_id: "P0-T01", replicate: rep, status: "green", input_tokens: 120_000, wall_ms: 30_000 }),
+  );
+  const regT = [1, 2, 3, 4, 5].map((rep) =>
+    makeRun({
+      run_id: `pr-t-${rep}`,
+      task_id: "P0-T01",
+      replicate: rep,
+      arm: "candidate_catalog",
+      status: rep <= 3 ? "green" : "failed",
+      input_tokens: 30_000,
+      wall_ms: 8_000,
+      linked_catalog_bytes: 100,
+      executed_catalog_bytes: rep <= 3 ? 100 : 0,
+    }),
+  );
+  const rPassReg = scorePairedComparison(regC, regT, BASE_CFG, "gate");
+  assert.equal(rPassReg.ok, false);
+  assert.ok(rPassReg.reasons.some((s) => s.includes("target-pass-rate-regression")));
+
+  // Regression 3: unpaired treatment run carrying a hidden wrong answer MUST be counted and fail closed!
+  const unpC = [1, 2, 3].map((rep) =>
+    makeRun({ run_id: `up-c-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 120_000, wall_ms: 30_000 }),
+  );
+  const unpT = [
+    ...[1, 2, 3].map((rep) =>
+      makeRun({ run_id: `up-t-${rep}`, task_id: "P0-T01", replicate: rep, arm: "candidate_catalog", input_tokens: 40_000, wall_ms: 10_000, linked_catalog_bytes: 100, executed_catalog_bytes: 100 }),
+    ),
+    makeRun({ run_id: "up-t-extra", task_id: "P0-T01", replicate: 99, arm: "candidate_catalog", hidden_wrong_answers: 1 }),
+  ];
+  const rUnp = scorePairedComparison(unpC, unpT, BASE_CFG, "gate");
+  assert.equal(rUnp.ok, false);
+  assert.equal(rUnp.hidden_wrong_total, 1);
+  assert.ok(rUnp.reasons.some((s) => s.includes("hidden-wrong-answers")));
+  assert.ok(rUnp.reasons.some((s) => s.includes("unpaired-runs")));
+});
