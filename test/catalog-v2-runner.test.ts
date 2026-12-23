@@ -488,3 +488,34 @@ test("a file that asks for more planned bytes than the cap is refused", () => {
   if (result.ok) return;
   assert.match(result.message, /planned bytes/);
 });
+
+test("a one-process case refuses a post image before its last step", () => {
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_calls_one_image",
+          buffers: { dst: "00".repeat(8) },
+          same_process: true,
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 1, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "01" + "00".repeat(7) },
+            },
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 2, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /posts an image in a run with one image/);
+});

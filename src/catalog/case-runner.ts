@@ -43,6 +43,8 @@ export type CasePlan = {
   inputAddr?: number;
   /** Syscalls the case lets its leaf call, beyond the leaf's own set. */
   syscalls?: readonly string[];
+  /** True when the case's steps are calls of one process rather than separate runs. */
+  sameProcess?: boolean;
   target: string;
 };
 
@@ -305,6 +307,7 @@ function planStep(
       postTolerance: step.postTolerance,
       inputAddr: layout.pinned ? INPUT_PIN : undefined,
       syscalls: one.syscalls,
+      sameProcess: one.sameProcess === true,
       target: contract.target,
     },
   };

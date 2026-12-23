@@ -639,6 +639,109 @@ function runV2Cases(
       continue;
     }
     const many = planned.count > 1;
+    const firstPlan = planned.planAt(0);
+    if (!firstPlan.ok) {
+      const unsupported = firstPlan.code === "case-unsupported";
+      if (unsupported) report.skipped += 1;
+      else report.failed += 1;
+      report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: firstPlan.code + ": " + firstPlan.message });
+      continue;
+    }
+    /* One process, several calls: the helper re-enters the leaf with each call's registers, so
+     * descriptor, pipe and futex state carries between the steps instead of being lost with a
+     * process. The reply reports what every call returned, in order. */
+    if ((firstPlan.plan as CasePlan).sameProcess === true) {
+      const calls: Record<string, string>[] = [];
+      const plans: CasePlan[] = [];
+      let broken = "";
+      for (let index = 0; index < planned.count; index++) {
+        const built = planned.planAt(index);
+        if (!built.ok) {
+          broken = "step " + String(index + 1) + ": " + built.code + ": " + built.message;
+          break;
+        }
+        const plan = built.plan as CasePlan;
+        plans.push(plan);
+        const regs: Record<string, string> = {};
+        for (const p of plan.params) {
+          if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+          else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
+        }
+        calls.push(regs);
+      }
+      if (broken !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: broken });
+        continue;
+      }
+      let needsTrace = false;
+      for (const plan of plans) {
+        for (const e of plan.returns) {
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && !reg.startsWith("xmm") && reg !== "rax" && reg !== "x0") needsTrace = true;
+        }
+      }
+      const last = plans[plans.length - 1] as CasePlan;
+      const reply = runGuest({
+        code: Uint8Array.from(bytes),
+        stdin: Uint8Array.from(last.image),
+        limits: DEFAULT_LIMITS,
+        maxInput: 1 << 20,
+        trace: needsTrace,
+        maxSteps: needsTrace ? 65536 : 0,
+        unverified: true,
+        requireNamespaces: true,
+        targetArch,
+        calls,
+        inputAddr: last.inputAddr,
+        leafSyscalls: last.syscalls,
+        rwInput: true,
+        dumpInput: last.post.length > 0,
+      });
+      if (reply.error !== "") {
+        if (hostProblem(reply.error)) {
+          report.host = reply.error;
+          report.skipped += 1;
+          report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+          continue;
+        }
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+        continue;
+      }
+      const results = reply.run.calls ?? [];
+      if (results.length !== plans.length) {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({
+          name: one.name,
+          executed: true,
+          ok: false,
+          detail: "the run reported " + String(results.length) + " calls, the case names " + String(plans.length),
+        });
+        continue;
+      }
+      let mismatch = "";
+      for (let index = 0; index < plans.length; index++) {
+        const plan = plans[index] as CasePlan;
+        /* Each call's own return is compared against the value the reply reports for it. */
+        const perCall: RunReply = { ...reply, run: { ...reply.run, result: results[index] as string } };
+        const found = comparePlan(plan, perCall);
+        if (found !== "") {
+          mismatch = "step " + String(index + 1) + ": " + found;
+          break;
+        }
+      }
+      report.executed += 1;
+      if (mismatch === "") report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
+      else {
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: mismatch });
+      }
+      continue;
+    }
     /* A case with steps carries its state between calls: each call reads the image the one
      * before it left behind, and every step is checked against its own expectations. */
     let image: Uint8Array | null = null;

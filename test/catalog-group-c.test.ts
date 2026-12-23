@@ -45,7 +45,7 @@ const GROUP_C_ROUTINES: readonly RoutineSpec[] = [
   { id: "sys/write_all", dir: "catalog/sys/write_all@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 52, expectedCases: 5 },
   { id: "sys/open", dir: "catalog/sys/open@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "sys/openat", dir: "catalog/sys/openat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
-  { id: "sys/close", dir: "catalog/sys/close@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
+  { id: "sys/close", dir: "catalog/sys/close@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "sys/exit", dir: "catalog/sys/exit@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 9, expectedCases: 3 },
   { id: "sys/getcwd", dir: "catalog/sys/getcwd@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "sys/getdents64", dir: "catalog/sys/getdents64@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
