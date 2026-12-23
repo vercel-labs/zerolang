@@ -955,8 +955,14 @@ export function isNativeGuestCoverageBackend(
   platform: string = process.platform,
   hostArch: string = process.arch,
   hasHelper: boolean = guestBinaryPath() !== "",
+  wslReady: boolean = platform === "win32" && wslGuestRefusal().error === "",
 ): boolean {
-  if (platform !== "linux" || !hasHelper) return false;
+  /* The helper is a Linux program. On Windows it runs under WSL, where it is the same binary
+   * with the same coverage counters, so a working WSL helper is a supported backend and the
+   * request must reach the launcher rather than be refused here. Both the helper and the WSL
+   * probe have to be there: either one alone is a host that cannot run it. */
+  const linux = platform === "linux" ? hasHelper : platform === "win32" ? hasHelper && wslReady : false;
+  if (!linux) return false;
   if (targetArch === DEFAULT_ARCH.id && hostArch === "x64") return true;
   if (targetArch === AARCH64_ARCH.id && hostArch === "arm64") return true;
   return false;
