@@ -57,6 +57,10 @@ const MAX_RPO_PASSES = 64;
 const MAX_WASM_STACK = 256;
 const MAX_WASM_LOCALS = 256;
 const MAX_WASM_GLOBALS = 256;
+/** Per-function body byte cap matching the leaf verifier (`WASM_MODULE_SLOT_MAX_BYTES = 8192`). */
+const MAX_WASM_CT_BODY_BYTES = 8192;
+/** Aggregate lazily-allocated taint-state slot budget `(locals + globals + stack) * states`. */
+const MAX_WASM_CT_STATE_SLOTS = 262_144;
 
 // Address provenance kinds for tracking linear-memory store targets
 const PROV_UNKNOWN = 0;
@@ -1451,6 +1455,15 @@ function verifySideChannelWasmImpl(
   if (insns.length === 0) {
     return fail("ct-unmodeled-insn", null, "decode", "empty", "empty wasm32 function body");
   }
+  if (body.bodySize > MAX_WASM_CT_BODY_BYTES) {
+    return fail(
+      "ct-analysis-budget",
+      insns[0] as WasmInsn,
+      "entry-binding",
+      "body-size",
+      `${targetName} function body (${String(body.bodySize)} bytes) exceeds side-channel size cap (${String(MAX_WASM_CT_BODY_BYTES)} bytes)`,
+    );
+  }
   if (funcType.results.length > 1) {
     return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "multi-value", "multi-value wasm32 returns are not supported");
   }
@@ -1589,12 +1602,19 @@ function verifySideChannelWasmImpl(
     }
   }
 
-  // Fixpoint over instruction indices 0..insns.length-1
-  const inStates: WasmTaintState[] = [];
-  const hasInState: boolean[] = [];
-  for (let i = 0; i < insns.length; i++) {
-    inStates.push(i === 0 ? entry : allocState(localCount, globalCount));
-    hasInState.push(i === 0);
+  // Fixpoint over instruction indices 0..insns.length-1 with bounded lazy state allocation.
+  const inStates: (WasmTaintState | null)[] = new Array<WasmTaintState | null>(insns.length).fill(null);
+  inStates[0] = entry;
+  const slotsPerState = localCount + globalCount + MAX_WASM_STACK;
+  let allocatedStateSlots = slotsPerState;
+  if (allocatedStateSlots > MAX_WASM_CT_STATE_SLOTS) {
+    return fail(
+      "ct-analysis-budget",
+      insns[0] as WasmInsn,
+      "taint-fixpoint",
+      "state-budget",
+      `${targetName} taint state allocation budget (${String(MAX_WASM_CT_STATE_SLOTS)} slots) exceeded`,
+    );
   }
 
   const maxSteps = Math.min(1_000_000, Math.max(4096, insns.length * MAX_RPO_PASSES));
@@ -1604,22 +1624,33 @@ function verifySideChannelWasmImpl(
   for (let pass = 0; pass < MAX_RPO_PASSES; pass++) {
     let changed = false;
     for (let pc = 0; pc < insns.length; pc++) {
-      if (hasInState[pc] !== true) continue;
+      const st = inStates[pc];
+      if (st === null || st === undefined) continue;
       totalSteps += 1;
       if (totalSteps > maxSteps) {
         return fail("ct-analysis-budget", insns[pc] as WasmInsn, "taint-fixpoint", "steps:" + String(totalSteps), `wasm32 taint fixpoint exceeded step budget (${String(maxSteps)})`);
       }
-      const stepRes = stepWasmInsn(inStates[pc] as WasmTaintState, pc, insns[pc] as WasmInsn, cfg, spec, secrets, fixedPtrBases, model, false, isMemory64);
+      const stepRes = stepWasmInsn(st, pc, insns[pc] as WasmInsn, cfg, spec, secrets, fixedPtrBases, model, false, isMemory64);
       if (!stepRes.ok) return stepRes;
       for (let e = 0; e < stepRes.outs.length; e++) {
         const out = stepRes.outs[e] as OutEdge;
         if (out.pc < 0 || out.pc >= insns.length) continue;
-        if (hasInState[out.pc] !== true) {
+        const existing = inStates[out.pc];
+        if (existing === null || existing === undefined) {
+          allocatedStateSlots += slotsPerState;
+          if (allocatedStateSlots > MAX_WASM_CT_STATE_SLOTS) {
+            return fail(
+              "ct-analysis-budget",
+              insns[out.pc] as WasmInsn,
+              "taint-fixpoint",
+              "state-budget",
+              `${targetName} taint state allocation budget (${String(MAX_WASM_CT_STATE_SLOTS)} slots) exceeded`,
+            );
+          }
           inStates[out.pc] = cloneState(out.state);
-          hasInState[out.pc] = true;
           changed = true;
         } else {
-          const jr = joinStateInto(inStates[out.pc] as WasmTaintState, out.state);
+          const jr = joinStateInto(existing, out.state);
           if (!jr.ok) {
             return fail("ct-unmodeled-insn", insns[out.pc] as WasmInsn, "taint-fixpoint", "stack-mismatch", `inconsistent operand stack height at pc ${String(out.pc)}`);
           }
@@ -1658,9 +1689,10 @@ function verifySideChannelWasmImpl(
 
   // Final deterministic pass: enforce constant-time checks and exit-site erasure.
   for (let pc = 0; pc < insns.length; pc++) {
-    if (hasInState[pc] !== true) continue;
+    const st = inStates[pc];
+    if (st === null || st === undefined) continue;
     const ins = insns[pc] as WasmInsn;
-    const checked = stepWasmInsn(inStates[pc] as WasmTaintState, pc, ins, cfg, spec, secrets, fixedPtrBases, model, true, isMemory64);
+    const checked = stepWasmInsn(st, pc, ins, cfg, spec, secrets, fixedPtrBases, model, true, isMemory64);
     if (!checked.ok) return checked;
 
     if (checked.returned !== null) {

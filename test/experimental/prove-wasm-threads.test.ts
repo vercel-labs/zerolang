@@ -574,4 +574,59 @@ test("CT verifier enforces shared refusal, secret address, secret operand, impli
   const rShared64 = verifySideChannelWasm64Threads(sharedCt64, "f", spec64, null, "wasm64-threads-ct-v1");
   assert.equal(rShared64.ok, false);
   if (!rShared64.ok) assert.equal(rShared64.code, "ct-shared-memory-unsupported");
+
+  // 6. Security DoS regression: oversized function (> 8 KiB body cap, well under 1 MiB module)
+  // must be refused cheaply before allocating taint states (`ct-analysis-budget`).
+  const bigBody: number[] = new Array<number>(9000).fill(0x01); // 9000 x nop
+  bigBody.push(0x20, 1, 0x41, 0, 0x21, 1); // return sec; erase local 1
+  const bigMod32 = makeWasmMod({ params: [I32, I32], results: [I32], locals: [[64, I32]], body: bigBody });
+  const t0 = Date.now();
+  const rBig = verifySideChannelWasm32Threads(bigMod32, "f", spec32, null, "wasm32-threads-ct-v1");
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rBig.ok, false);
+  if (!rBig.ok) assert.equal(rBig.code, "ct-analysis-budget");
+  assert.ok(elapsedMs < 2000, `oversized function refusal took ${String(elapsedMs)}ms (expected cheap refusal)`);
+
+  // Same oversized module via CLI --mode side-channel refuses cheaply with ct-analysis-budget
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-prove-threads-dos-"));
+  try {
+    const bigWasmPath = join(dir, "big.wasm");
+    const bigSpecPath = join(dir, "big.spec.json");
+    writeFileSync(bigWasmPath, Buffer.from(bigMod32));
+    writeFileSync(
+      bigSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "pub", kind: "int", sort: "u32" },
+          { name: "sec", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+        secrets: {
+          params: [{ name: "sec", scope: "value" }],
+          returns: [{ name: "r", classification: "secret" }],
+          outputs: [],
+          erase: { memory: [] },
+        },
+      }),
+      "utf8",
+    );
+    const cliBig = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads",
+      "--wasm", bigWasmPath,
+      "--func", "f",
+      "--spec", bigSpecPath,
+      "--mode", "side-channel",
+      "--solver", "none",
+    ]);
+    assert.equal(cliBig.status, 1);
+    const cliRep = JSON.parse(cliBig.stdout) as { ok: boolean; code: string; violation?: { code: string } };
+    assert.equal(cliRep.ok, false);
+    assert.equal(cliRep.violation?.code ?? cliRep.code, "ct-analysis-budget");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
