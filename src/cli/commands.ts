@@ -138,6 +138,7 @@ import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
+import { coverageCommand } from "../coverage/cli.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.16.0";
@@ -199,6 +200,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "validate-wasm",
   "trace",
   "verify-wasm-leaf",
+  "coverage",
 ];
 
 const EXIT_OK = 0;
@@ -273,6 +275,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
+  "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
+  "                                          merge zerolang-covraw-v1 counter files with lineage checking",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -3442,6 +3446,9 @@ export function runCli(argv: readonly string[]): number {
       json: wantsJson,
       commands: ALL_COMMANDS,
     });
+  }
+  if (command === "coverage") {
+    return coverageCommand(args.slice(1));
   }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");

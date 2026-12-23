@@ -170,6 +170,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--strict",
   "--verbose",
   "--quiet",
+  "--require-sealed",
 ];
 
 function isBooleanFlag(token: string): boolean {

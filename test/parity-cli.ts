@@ -153,6 +153,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
   { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
   { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
+  // Coverage CLI usage and empty-directory merge refusal parity.
+  { args: () => ["coverage"] },
+  { args: () => ["coverage", "merge"] },
+  { args: (dir) => ["coverage", "merge", "--project", dir, "--counters", join(dir, "missing.covraw.json"), "-o", join(dir, "out.covraw.json")] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
