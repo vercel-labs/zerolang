@@ -851,7 +851,10 @@ change, and nothing is assembled, rewritten, or relocated.
   copy, a run of one byte, a truncation, or a newline insertion, and one that lands on its own
   input is replaced by a bit flip. No case is longer than `--max-input`.
 - A case is a crash when its run's `outcome` is `fault`. Every other outcome appears in
-  `outcomes` as `{outcome, cases}` and is not a crash.
+  `outcomes` as `{outcome, cases}` and is not a crash. Fuzzing fails closed when no case or at
+  most half of cases complete target execution cleanly (`exited` or `returned`), refusing `ok`
+  with `fuzz-no-execution` (when 0 cases completed, such as every run dying by `seccomp` or
+  `setup`) or `fuzz-insufficient-runs` (when at most half completed) and a diagnostic `message`.
 - Crashes are deduplicated by the signal, the `faultClass`, and the image offset of the faulting
   instruction. Each keeps the first input that reached it, shrunk by dropping half the remaining
   bytes, then a quarter, and so on down to one, keeping a drop that reaches the same signal,
@@ -871,15 +874,17 @@ change, and nothing is assembled, rewritten, or relocated.
   `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
   image is refused as `source-length-mismatch`, a ruler that moves backwards as
   `ruler-backwards`, and cumulative gaps or total size above 64 MiB as `ruler-gap`.
-- The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
-  `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
-  `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
-  `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`, `inputLength`, `inputTruncated`,
-  `iteration`, and `occurrences`. `input` is the shrunk input as lowercase hex, cut to `--show`
-  bytes, `inputLength` is its whole length, and `iteration` is the case that first reached the
-  fault, counting from 1.
-- Exit status is 0 when no case faulted, 1 when one did or when the source or the image was
-  refused, and 2 when the command or the host could not run.
+- The report carries `ok`, `code` (`fuzzed`, `crash`, `fuzz-no-execution`, or
+  `fuzz-insufficient-runs`), optional `message` (present when failing closed without a crash),
+  `mode`, `file`, `source`, `argv`, `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`,
+  `outcomes`, `limits`, `faults`, and `verified: false`. Each `faults` row carries `signal`,
+  `signalName`, `faultClass`, `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`,
+  `inputLength`, `inputTruncated`, `iteration`, and `occurrences`. `input` is the shrunk input as
+  lowercase hex, cut to `--show` bytes, `inputLength` is its whole length, and `iteration` is the
+  case that first reached the fault, counting from 1.
+- Exit status is 0 when no case faulted and more than half of cases completed target execution
+  cleanly, 1 when a case faulted, when too few cases completed target execution, or when the
+  source or the image was refused, and 2 when the command or the host could not run.
 
 ### The host commands
 

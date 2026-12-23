@@ -79,7 +79,7 @@ change or be removed without a major release.
 | --- | --- | --- |
 | <Num>0</Num> | The command ran: the leaf verified, the bundle is valid, the guest returned or exited cleanly, or the project operation was accepted | `stdout` (JSON) |
 | <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON), except an image the ELF loader refuses, which is one JSON line on `stderr` |
-| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
+| <Num>2</Num> | The command could not run: no command, an unknown command, an unknown, missing, or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
 
 A non-zero status still prints its JSON report. Which stream it goes to and which fields it carries
 depend on the command, and the [failure and refusal page](/docs/reference/failure-codes) has a table
