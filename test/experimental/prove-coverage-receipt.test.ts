@@ -549,7 +549,10 @@ test("security regression: FIFO or workspace-planted z3 on PATH never hangs or g
     assert.equal(hashBinaryFileSha256(outFifo).ok, false);
     assert.equal(loadTrustedSolverConfig(outFifo).ok, false);
 
-    // Real regular executable z3 outside workspace, plus a symlink pointing to it
+    // Real regular executable z3 outside workspace, plus:
+    // - a legitimate symlink pointing to it (like Homebrew /opt/homebrew/bin/z3 -> ../Cellar/z3/.../bin/z3)
+    // - a malicious symlink pointing to a FIFO (must never hang or match!)
+    // - a malicious symlink pointing into the workspace (must be refused!)
     const realZ3 = join(realDir, "z3");
     writeFileSync(realZ3, "#!/bin/sh\necho Z3 version 4.13.0\n", "utf8");
     chmodSync(realZ3, 0o755);
@@ -559,22 +562,41 @@ test("security regression: FIFO or workspace-planted z3 on PATH never hangs or g
     const symZ3 = join(symDir, "z3");
     symlinkSync(realZ3, symZ3);
 
+    const badSymFifoDir = join(work, "sym-fifo-bin");
+    const badSymWsDir = join(work, "sym-ws-bin");
+    mkdirSync(badSymFifoDir, { recursive: true });
+    mkdirSync(badSymWsDir, { recursive: true });
+    symlinkSync(outFifo, join(badSymFifoDir, "z3"));
+
     // Also plant a regular executable z3 inside the workspace dir — must be skipped!
     const wsRealZ3 = join(wsDir, "z3");
     writeFileSync(wsRealZ3, "#!/bin/sh\necho EVIL\n", "utf8");
     chmodSync(wsRealZ3, 0o755);
+    symlinkSync(wsRealZ3, join(badSymWsDir, "z3"));
 
     process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = wsDir;
 
-    // Case A: ONLY workspace FIFO, workspace regular file, outside FIFO, and symlink on PATH -> none accepted!
-    process.env["PATH"] = [wsBin, wsDir, fifoDir, symDir].join(delimiter);
+    // Case A: ONLY workspace FIFO, workspace regular file, outside FIFO, symlink->FIFO, symlink->workspace -> none accepted!
+    process.env["PATH"] = [wsBin, wsDir, fifoDir, badSymFifoDir, badSymWsDir].join(delimiter);
     const noneAtt = attestSolverBinary("z3");
     assert.equal(noneAtt.trusted, false);
     assert.equal(noneAtt.path, null);
     assert.equal(noneAtt.sha256, null);
 
-    // Case B: Workspace + FIFO + symlink precede real non-workspace regular executable -> skips all bad entries, hashes realZ3!
-    process.env["PATH"] = [wsBin, wsDir, fifoDir, symDir, realDir].join(delimiter);
+    // Case B: Legitimate symlink to outside regular executable (matches solver.ts selection!) -> hashes target!
+    const realDir2 = join(work, "real-bin-2");
+    mkdirSync(realDir2, { recursive: true });
+    const otherZ3 = join(realDir2, "z3");
+    writeFileSync(otherZ3, "#!/bin/sh\necho DIFFERENT Z3\n", "utf8");
+    chmodSync(otherZ3, 0o755);
+    process.env["PATH"] = [wsBin, wsDir, fifoDir, badSymFifoDir, badSymWsDir, symDir, realDir2].join(delimiter);
+    const symAtt = attestSolverBinary("z3");
+    assert.equal(symAtt.trusted, false);
+    assert.equal(symAtt.path, symZ3);
+    assert.equal(symAtt.sha256, realHash.sha256);
+
+    // Case C: Workspace + FIFO precede direct non-workspace regular executable -> hashes realZ3!
+    process.env["PATH"] = [wsBin, wsDir, fifoDir, realDir].join(delimiter);
     const okAtt = attestSolverBinary("z3");
     assert.equal(okAtt.trusted, false);
     assert.equal(okAtt.path, realZ3);

@@ -442,10 +442,11 @@ function isWorkspaceControlledDir(
  * Security invariants:
  * - Filters out relative entries and any `PATH` directory inside `process.cwd()` or
  *   `ZEROLANG_MCP_WORKSPACE_DIR` BEFORE touching any candidate path.
- * - Uses `lstatSync` first and accepts ONLY regular files (rejecting FIFOs, devices,
- *   sockets, directories, and symlinks).
- * - Opens once with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verifies `fstatSync(fd).isFile()`
- *   and executable permissions, and hashes that exact descriptor with zero TOCTOU or blocking.
+ * - Uses `lstatSync` first: rejects FIFOs, devices, sockets, and directories immediately;
+ *   for symlinks (e.g. Homebrew `/opt/homebrew/bin/z3`), resolves `realpathSync`, verifies the
+ *   target is a regular file outside workspace-controlled directories, and opens the resolved
+ *   target with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` so attestation matches `solver.ts`
+ *   selection while never blocking on a FIFO or trusting workspace files.
  */
 function findAndHashOnPath(binName: string): { path: string; sha256: string } | null {
   const pathEnv = process.env["PATH"] ?? process.env["Path"] ?? "";
@@ -473,23 +474,35 @@ function findAndHashOnPath(binName: string): { path: string; sha256: string } | 
     }
 
     const candidate = join(dAbs, fileName);
+    let targetToOpen = candidate;
     try {
       const lst = lstatSync(candidate);
-      if (!lst.isFile()) {
+      if (lst.isSymbolicLink()) {
+        const resolved = realpathSync(candidate);
+        if (isWorkspaceControlledDir(resolved, resolved, cwdAbs, cwdReal, exclAbs, exclReal)) {
+          continue;
+        }
+        const targetLst = lstatSync(resolved);
+        if (!targetLst.isFile()) {
+          continue;
+        }
+        targetToOpen = resolved;
+      } else if (lst.isFile()) {
+        const candReal = safeRealpath(candidate);
+        if (isWorkspaceControlledDir(candidate, candReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
+          continue;
+        }
+      } else {
         continue;
       }
     } catch {
       continue;
     }
-    const candReal = safeRealpath(candidate);
-    if (isWorkspaceControlledDir(candidate, candReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
-      continue;
-    }
 
     let fd = -1;
     try {
-      fd = openSync(candidate, READ_NOFOLLOW_FLAGS);
-      const hashed = hashOpenedRegularFileFd(fd, candidate);
+      fd = openSync(targetToOpen, READ_NOFOLLOW_FLAGS);
+      const hashed = hashOpenedRegularFileFd(fd, targetToOpen);
       if (hashed.ok === true && hashed.isExec) {
         return { path: candidate, sha256: hashed.sha256 };
       }

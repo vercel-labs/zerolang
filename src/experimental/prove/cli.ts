@@ -2508,6 +2508,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const calleeArgs = flagValues(flags, "callee");
   const calleeTailArgs = flagValues(flags, "callee-tail");
+  const calleeBaseOffset = resolvedElfSymbol !== null ? resolvedElfSymbol.vaddr : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
   if ((calleeArgs.length > 0 || calleeTailArgs.length > 0) && target === "linux-x86_64") {
     const verifiedCallees: CalleeSummaryHint[] = [];
@@ -2516,7 +2517,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         parsedSpec.spec,
         hints,
         imageBytes,
-        sliceOffset,
+        calleeBaseOffset,
         calleeArgs[i] as string,
         false,
         solverChoice,
@@ -2533,7 +2534,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         parsedSpec.spec,
         hints,
         imageBytes,
-        sliceOffset,
+        calleeBaseOffset,
         calleeTailArgs[i] as string,
         true,
         solverChoice,
