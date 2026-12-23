@@ -1389,6 +1389,16 @@ function verifyStructureCore(
         return violation("unaligned-memory-access", insn, "memory alignment", alignProblem);
       }
     }
+    if (abiCtx !== null && abiCtx.requireXmm15ZeroAtRet === true && isReturnInsn(insn)) {
+      if (state.frame.xmm15Dirty !== false) {
+        return violation(
+          "abi-violation",
+          insn,
+          "go-internal xmm15 zero register",
+          "xmm15 is not proven zero at this return under go-internal ABI",
+        );
+      }
+    }
     if (contract !== null && isReturnInsn(insn)) {
       const returned = checkContractReturns(contract, state, insn, profile);
       if (returned !== null) {

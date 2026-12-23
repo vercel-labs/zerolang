@@ -1185,6 +1185,13 @@ export function copyState(state: FlowState): FlowState {
   };
 }
 
+function mergeXmm15Dirty(a: boolean | undefined, b: boolean | undefined): boolean | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  if (a === true || b === true) return true;
+  if (a === false && b === false) return false;
+  return undefined;
+}
+
 /**
  * Joins the frames two paths deliver. A path's frame disagrees with the other's when
  * the two sit at a different depth, allocated a different extent, pushed a different
@@ -1239,8 +1246,9 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
       a.entryStackResidue === b.entryStackResidue ? a.entryStackResidue : "mod8_any",
   };
   if (callerSlots !== undefined) out.callerSlots = callerSlots;
-  if (a.xmm15Dirty !== undefined || b.xmm15Dirty !== undefined) {
-    out.xmm15Dirty = Boolean(a.xmm15Dirty || b.xmm15Dirty);
+  const mergedXmm15 = mergeXmm15Dirty(a.xmm15Dirty, b.xmm15Dirty);
+  if (mergedXmm15 !== undefined) {
+    out.xmm15Dirty = mergedXmm15;
   }
   return out;
 }
@@ -1626,7 +1634,19 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
       return null;
     }
   }
-  return {
+  let callerSlots: Map<number, CallerSlotRuntimeState> | undefined = undefined;
+  if (oldFrame.callerSlots !== undefined && incomingFrame.callerSlots !== undefined) {
+    callerSlots = new Map<number, CallerSlotRuntimeState>();
+    for (const [off, left] of oldFrame.callerSlots.entries()) {
+      const right = incomingFrame.callerSlots.get(off);
+      if (right !== undefined && left.initialized && right.initialized) {
+        callerSlots.set(off, { initialized: true, value: widenRegVal(left.value, right.value, limit) });
+      } else {
+        callerSlots.set(off, { initialized: false, value: { tag: "top" } });
+      }
+    }
+  }
+  const out: FrameState = {
     rspOffset: oldFrame.rspOffset,
     frameAlloc: oldFrame.frameAlloc,
     pushes: oldFrame.pushes,
@@ -1637,6 +1657,12 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
         ? oldFrame.entryStackResidue
         : "mod8_any",
   };
+  if (callerSlots !== undefined) out.callerSlots = callerSlots;
+  const widenedXmm15 = mergeXmm15Dirty(oldFrame.xmm15Dirty, incomingFrame.xmm15Dirty);
+  if (widenedXmm15 !== undefined) {
+    out.xmm15Dirty = widenedXmm15;
+  }
+  return out;
 }
 
 /** Widens the state a loop header already holds with the one a back edge delivers. */

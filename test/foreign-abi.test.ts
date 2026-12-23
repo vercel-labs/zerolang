@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { verifyLeaf, LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE } from "../src/verify/index.ts";
+import { verifyLeaf, LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { resolveForeignAbiContext } from "../src/foreign/abi.ts";
 import {
@@ -718,4 +718,123 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
   if (!mutVcs.ok) return;
   const mutSolved = solveVcBatchWithEvidence({ vcs: mutVcs.vcs, solver, timeoutMs: 15000, evidenceSink: [] });
   assert.notEqual(mutSolved.verdict, "PROVED");
+});
+
+test("foreign ABI security regressions: caller-slot walk sync, loop widening xmm15 preservation, and ymm15/zmm15 aliases", () => {
+  // 1. Stale pointer affine walk across caller-stack spill + counter mutation must fail closed.
+  //    `cmp rbx, 1; jb ret; mov [rsp+8], rax; mov rbx, 256; mov rdi, [rsp+8]; movzx eax, byte ptr [rdi+0x7f]; ret`
+  //    Without syncing walks inside `frame.callerSlots`, `rdi` keeps stale `off + rbx == L` and
+  //    falsely proves `[rdi + 0x7f]` in-bounds on a 1-byte buffer.
+  const goSliceAbi = resolveForeignAbiContext({
+    abi: "go-internal",
+    target: "linux-x86_64",
+    signature: "bytes-slice-to-u64",
+    callerStackBytes: 16,
+    profile: LEAF_PROFILE,
+    hasExplicitContract: false,
+  });
+  assert.equal(goSliceAbi.ok, true);
+  if (!goSliceAbi.ok) return;
+  const staleWalkBytes = hexBytes(
+    "48 83 fb 01 72 15 48 89 44 24 08 48 c7 c3 00 01 00 00 48 8b 7c 24 08 0f b6 47 7f c3",
+  );
+  const rStale = verifyLeaf(
+    staleWalkBytes,
+    LEAF_PROFILE,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    goSliceAbi.verifyCtx,
+  );
+  assert.equal(rStale.ok, false);
+  assert.equal(rStale.code, "illegal-memory-access");
+
+  // 2. Loop widening must carry `xmm15Dirty` and fail closed when `xmm15` is dirtied inside a loop.
+  //    `xor ecx, ecx; loop: add rcx, 1; cmp rcx, 5; jae exit; movsd xmm15, xmm0; jmp loop; exit: ret`
+  const goSimdAbi = resolveForeignAbiContext({
+    abi: "go-internal",
+    target: "linux-x86_64",
+    signature: "bytes-slice-to-u64",
+    callerStackBytes: 0,
+    profile: SIMD_PROFILE,
+    hasExplicitContract: false,
+  });
+  assert.equal(goSimdAbi.ok, true);
+  if (!goSimdAbi.ok) return;
+  const widenDirtyXmm15 = hexBytes("31 c9 48 83 c1 01 48 83 f9 05 73 07 f2 44 0f 10 f8 eb ef c3");
+  const rWiden = verifyLeaf(
+    widenDirtyXmm15,
+    SIMD_PROFILE,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    goSimdAbi.verifyCtx,
+  );
+  assert.equal(rWiden.ok, false);
+  assert.equal(rWiden.code, "abi-violation");
+
+  // Positive control: loop that never dirties `xmm15` still passes after widening.
+  const widenCleanXmm15 = hexBytes("31 c9 48 83 c1 01 48 83 f9 05 73 02 eb f4 c3");
+  const rWidenOk = verifyLeaf(
+    widenCleanXmm15,
+    SIMD_PROFILE,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    goSimdAbi.verifyCtx,
+  );
+  assert.equal(rWidenOk.ok, true, rWidenOk.message);
+
+  // 3. VEX/EVEX writes to `ymm15` and `zmm15` alias `xmm15` and must fail closed unless zeroed before return.
+  const avx2 = profileById("zerolang-avx2-v1");
+  const avx512 = profileById("zerolang-avx512-v1");
+  assert.ok(avx2 !== null && avx512 !== null);
+
+  const goAvx2 = resolveForeignAbiContext({
+    abi: "go-internal",
+    target: "linux-x86_64",
+    signature: "u64-to-u64",
+    callerStackBytes: 0,
+    profile: avx2,
+    hasExplicitContract: false,
+  });
+  assert.equal(goAvx2.ok, true);
+  if (!goAvx2.ok) return;
+
+  // `vpaddb ymm15, ymm0, ymm1; ret`
+  const dirtyYmm15 = hexBytes("c5 7d fc f9 c3");
+  const rYmm15 = verifyLeaf(dirtyYmm15, avx2, null, null, null, "bytes", null, null, goAvx2.verifyCtx);
+  assert.equal(rYmm15.ok, false);
+  assert.equal(rYmm15.code, "abi-violation");
+
+  // Positive control: `vpaddb ymm15, ymm0, ymm1; vpxor xmm15, xmm15, xmm15; ret` re-zeroes xmm15 cleanly.
+  const cleanYmm15 = hexBytes("c5 7d fc f9 c4 41 01 ef ff c3");
+  const rYmm15Clean = verifyLeaf(cleanYmm15, avx2, null, null, null, "bytes", null, null, goAvx2.verifyCtx);
+  assert.equal(rYmm15Clean.ok, true, rYmm15Clean.message);
+
+  const goAvx512 = resolveForeignAbiContext({
+    abi: "go-internal",
+    target: "linux-x86_64",
+    signature: "u64-to-u64",
+    callerStackBytes: 0,
+    profile: avx512,
+    hasExplicitContract: false,
+  });
+  assert.equal(goAvx512.ok, true);
+  if (!goAvx512.ok) return;
+
+  // `vpaddb zmm15, zmm0, zmm1; ret`
+  const dirtyZmm15 = hexBytes("62 71 7d 48 fc f9 c3");
+  const rZmm15 = verifyLeaf(dirtyZmm15, avx512, null, null, null, "bytes", null, null, goAvx512.verifyCtx);
+  assert.equal(rZmm15.ok, false);
+  assert.equal(rZmm15.code, "abi-violation");
 });

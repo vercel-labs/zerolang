@@ -944,6 +944,16 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
   writeReg(state, insn.dstReg, insn.dstSubReg, result, arch);
 }
 
+function writesXmm15Alias(writesRegs: readonly string[]): boolean {
+  for (let i = 0; i < writesRegs.length; i++) {
+    const r = writesRegs[i] as string;
+    if (r === "xmm15" || r === "ymm15" || r === "zmm15") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isReturnInsn(insn: DecodedInsn): boolean {
   return (
     insn.opClass === "ret" ||
@@ -1942,6 +1952,17 @@ export function syncWalks(
       }
     }
   }
+  if (after.frame.callerSlots !== undefined && after.frame.callerSlots.size > 0) {
+    for (const [off, cs] of after.frame.callerSlots.entries()) {
+      if (!cs.initialized) {
+        continue;
+      }
+      const synced = syncValueWalks(before, after, insn, writtenMask, cs.value, arch);
+      if (synced !== cs.value) {
+        after.frame.callerSlots.set(off, { initialized: true, value: synced });
+      }
+    }
+  }
 }
 
 /** Bitmask of the GPR indices 0..31 named in `regs`. */
@@ -2489,13 +2510,26 @@ export function applyInsn(
     };
   }
 
-  if (next.frame.xmm15Dirty !== undefined && insn.writesRegs.indexOf("xmm15") >= 0) {
-    const selfZero =
-      (insn.opName === "xorps" || insn.opName === "xorpd" || insn.opName === "pxor") &&
-      insn.dstReg === "xmm15" &&
-      insn.srcReg === "xmm15" &&
-      insn.memAccess.length === 0;
-    next.frame.xmm15Dirty = !selfZero;
+  if (next.frame.xmm15Dirty !== undefined && writesXmm15Alias(insn.writesRegs)) {
+    if (insn.opName !== "vzeroupper") {
+      const legacySelfZero =
+        (insn.opName === "xorps" || insn.opName === "xorpd" || insn.opName === "pxor") &&
+        insn.dstReg === "xmm15" &&
+        insn.srcReg === "xmm15" &&
+        insn.memAccess.length === 0;
+      const vexSelfZero =
+        (insn.opName === "vpxor" ||
+          insn.opName === "vpxord" ||
+          insn.opName === "vpxorq" ||
+          insn.opName === "vxorps" ||
+          insn.opName === "vxorpd") &&
+        (insn.dstReg === "xmm15" || insn.dstReg === "ymm15" || insn.dstReg === "zmm15") &&
+        insn.srcReg !== null &&
+        insn.srcReg === insn.srcReg2 &&
+        insn.memAccess.length === 0 &&
+        (insn.evexMask === undefined || insn.evexMask === null);
+      next.frame.xmm15Dirty = !(legacySelfZero || vexSelfZero);
+    }
   }
 
   if (isReturnInsn(insn)) {
