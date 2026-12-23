@@ -212,10 +212,8 @@ export const HISTORIC_FIXES: readonly HistoricFixPatch[] = [
     category: "span-bounds",
     description: "RIP-relative load checks raw `access.disp >= 0` instead of `target >= rodata.base`",
     file: "src/verify/bounds.ts",
-    find: `      const target = insn.offset + insn.length + access.disp;
-      if (target < rodata.base) {`,
-    replace: `      const target = insn.offset + insn.length + access.disp;
-      if (access.disp < 0) {`,
+    find: `if (target < rodata.base) {`,
+    replace: `if (access.disp < 0) {`,
   },
   {
     id: "595-shared-region-label-span-transfer",
