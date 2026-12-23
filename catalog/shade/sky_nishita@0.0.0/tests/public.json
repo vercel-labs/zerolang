@@ -1,6 +1,55 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "noon_zenith", "ray_dir": [0.0, 1.0, 0.0, 0.0], "sun_dir": [0.0, 1.0, 0.0, 0.0] },
-    { "name": "horizon_sunset", "ray_dir": [1.0, 0.05, 0.0, 0.0], "sun_dir": [0.99, 0.14, 0.0, 0.0] }
+    {
+      "name": "noon_zenith",
+      "buffers": {
+        "consts": "68916d3d713d0a3ed578a93e000000003108ac3c3108ac3c3108ac3c000000000000a0410000a0410000a04100000000cdcc4c3dec51383d0ad7233d000000000ad7a33c9a99193e0000003fabaa2a3e4576743d5c8f423fd044d83ecceec93f83f9a23d5c8fc23f3bdf7f3f0000803f00004842000040420000304200000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "ray_dir": {
+          "bytes": "000000000000803f0000000000000000"
+        },
+        "sun_dir": {
+          "bytes": "000000000000803f0000000000000000"
+        }
+      },
+      "returns": {
+        "linear_rgb": {
+          "bytes": "a5e834423b061842025dc74100000000",
+          "tolerance": 0.005
+        }
+      }
+    },
+    {
+      "name": "horizon_sunset",
+      "buffers": {
+        "consts": "68916d3d713d0a3ed578a93e000000003108ac3c3108ac3c3108ac3c000000000000a0410000a0410000a04100000000cdcc4c3dec51383d0ad7233d000000000ad7a33c9a99193e0000003fabaa2a3e4576743d5c8f423fd044d83ecceec93f83f9a23d5c8fc23f3bdf7f3f0000803f00004842000040420000304200000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "ray_dir": {
+          "bytes": "0000803fcdcc4c3d0000000000000000"
+        },
+        "sun_dir": {
+          "bytes": "a4707d3f295c0f3e0000000000000000"
+        }
+      },
+      "returns": {
+        "linear_rgb": {
+          "bytes": "ed31e73da9793b3e6126943e00000000",
+          "tolerance": 0.005
+        }
+      }
+    }
   ]
 }
