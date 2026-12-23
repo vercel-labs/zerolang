@@ -35,6 +35,7 @@ import {
   MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
+  type ElfMode,
   type ForeignRunLeafContext,
   type ForeignU64Arg,
   type GuestLimits,
@@ -899,6 +900,8 @@ export type ElfOptions = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
+  /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
+  elfMode: ElfMode;
 };
 
 export type ElfOptionsReply = {
@@ -932,6 +935,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     sourcePath: null,
     breakOffsets: [],
     watchpoints: [],
+    elfMode: "strict",
   };
   let elfPath: string | null = null;
   let stdinPath: string | null = null;
@@ -955,6 +959,11 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
     if (flag === "--elf") {
       elfPath = value;
+    } else if (flag === "--elf-mode") {
+      if (value !== "strict" && value !== "static-pie") {
+        return { options: null, error: "usage", detail: "unknown --elf-mode " + value + " (expected strict or static-pie)" };
+      }
+      options.elfMode = value;
     } else if (flag === "--project") {
       options.projectDir = value;
     } else if (flag === "--argv") {
@@ -1116,6 +1125,7 @@ function runElfCommand(args: readonly string[]): number {
 
   const reply = runElf({
     elf: options.elf as Uint8Array,
+    elfMode: options.elfMode === "static-pie" ? "static-pie" : undefined,
     argv: options.argv,
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
@@ -1727,6 +1737,11 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+    } else if (flag === "--elf-mode") {
+      if (value !== "strict" && value !== "static-pie") {
+        return fuzzUsage("unknown --elf-mode " + value + " (expected strict or static-pie)");
+      }
+      options.elfMode = value;
     } else if (flag === "--iterations") {
       const count: number | null = readCount(value);
       if (count === null || count < 1) {

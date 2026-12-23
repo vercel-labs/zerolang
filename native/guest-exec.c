@@ -135,7 +135,9 @@
 #define ROOT_QUOTA_INODES ((uint64_t)64)
 #define ROOT_CLEANUP_MAX_DEPTH 64
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
-#define MAX_SEGMENTS 16
+#define MAX_SEGMENTS_STRICT 16
+#define MAX_SEGMENTS 32
+#define MAX_DYNAMIC_ENTRIES 4096
 #define MAX_ARGV 256
 #define WATCH_BYTES 64
 #define NGREGS GUEST_NGREGS
@@ -261,6 +263,7 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"read", SYS_read},
     {"write", SYS_write},
     {"pread64", SYS_pread64},
+    {"pwrite64", SYS_pwrite64},
     {"readv", SYS_readv},
     {"writev", SYS_writev},
 #ifdef SYS_open
@@ -328,7 +331,22 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"rt_sigprocmask", SYS_rt_sigprocmask},
     {"sigaltstack", SYS_sigaltstack},
     {"clock_gettime", SYS_clock_gettime},
+#ifdef SYS_clock_nanosleep
+    {"clock_nanosleep", SYS_clock_nanosleep},
+#endif
     {"nanosleep", SYS_nanosleep},
+#ifdef SYS_sched_getaffinity
+    {"sched_getaffinity", SYS_sched_getaffinity},
+#endif
+#ifdef SYS_poll
+    {"poll", SYS_poll},
+#endif
+#ifdef SYS_ppoll
+    {"ppoll", SYS_ppoll},
+#endif
+#ifdef SYS_clone3
+    {"clone3", SYS_clone3},
+#endif
     {"getpid", SYS_getpid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
@@ -411,16 +429,70 @@ static const char *const ELF_SYSCALLS[] = {
     "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
     "futex",  "rt_sigreturn", "ioctl", "exit", "exit_group",
 };
+/* Single-threaded runtime profile for static-PIE Rust std, scriptc, and static C/C++ binaries.
+ * Extends elf-static with signal setup, timers, affinity/process metadata, polling, and filtered prctl. */
+static const char *const RUNTIME_LIBC_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "pread64", "pwrite64", "openat", "close", "lseek", "fstat",
+    "dup",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3", "fcntl", "newfstatat",
+#ifdef SYS_statx
+    "statx",
+#endif
+    "getdents64", "readlinkat", "faccessat",
+#ifdef SYS_faccessat2
+    "faccessat2",
+#endif
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list",
+#ifdef SYS_rseq
+    "rseq",
+#endif
+    "prlimit64", "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid", "tgkill",
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
+#ifdef SYS_prctl
+    "prctl",
+#endif
+    "exit", "exit_group",
+};
 #define LEAF_SYSCALL_COUNT ((sizeof LEAF_SYSCALLS) / sizeof LEAF_SYSCALLS[0])
 #define ELF_SYSCALL_COUNT ((sizeof ELF_SYSCALLS) / sizeof ELF_SYSCALLS[0])
+#define RUNTIME_LIBC_SYSCALL_COUNT ((sizeof RUNTIME_LIBC_SYSCALLS) / sizeof RUNTIME_LIBC_SYSCALLS[0])
 #define MAX_DECLARED 128
 
 /* Numbers the filter admits, in the order they were declared. */
 static int g_declared[MAX_DECLARED];
 static int g_declared_count;
+/* Non-zero when a runtime syscall profile (`runtime-libc`) is active, enabling non-fatal
+ * runtime signal delivery (`SIGALRM`/`SIGPIPE`) and Landlock-only path-metadata `EACCES`. */
+static int g_is_runtime_profile = 0;
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
-#define MAX_FILTER_INSNS (4 + MAX_DECLARED + 16)
+#define MAX_FILTER_INSNS 512
 static struct sock_filter g_filter[MAX_FILTER_INSNS];
 static unsigned short g_filter_len;
 
@@ -505,19 +577,45 @@ static int is_fs_create_syscall(int nr) {
   }
 }
 
-/* Turn a declared set into one filter: the arch check, then one equality test per number
- * that jumps past the trap, then the trap. When `allow_path_meta` is 0 (Landlock-only, no
- * empty chroot), path-based metadata syscalls are omitted and `O_PATH` is rejected on
- * `openat`/`open` so a guest cannot stat or readlink host paths outside the fixture. When
- * `allow_create` is 0 (host-backed chroot without tmpfs or Landlock), creation syscalls
- * and `O_CREAT`/`__O_TMPFILE` flags on `openat`/`open` are rejected.
- * SECCOMP_RET_TRAP aborts an undeclared syscall and raises SIGSYS so the tracer catches
- * the stop and kills the child with SIGKILL. */
+/* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
+static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
+    PR_GET_NAME,
+    PR_SET_NAME,
+    PR_GET_DUMPABLE,
+    PR_GET_NO_NEW_PRIVS,
+    PR_GET_TIMERSLACK,
+    PR_CAPBSET_READ,
+    PR_GET_SECCOMP,
+};
+#define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
+
+static uint8_t bpf_jmp_off(size_t target, size_t cur) {
+  if (target <= cur || target - cur - 1 > 255) _exit(120);
+  return (uint8_t)(target - cur - 1);
+}
+
+/* Turn a declared set into one filter:
+ *   1. Architecture check (mismatch -> SECCOMP_RET_TRAP).
+ *   2. Plain declared syscalls -> SECCOMP_RET_ALLOW.
+ *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unless explicitly declared).
+ *   4. Landlock-only path-metadata `EACCES` fallback when `g_is_runtime_profile != 0`.
+ *   5. Mandatory argument guards applied to BOTH named profiles AND custom `--allow-syscalls`:
+ *      - `mmap` / `mprotect`: trap whenever `(prot & PROT_EXEC) != 0`
+ *      - `prctl`: check both 32-bit halves of `args[0]` (`hi == 0` and `lo` in explicit allowlist)
+ *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
+ *   6. Default -> SECCOMP_RET_TRAP.
+ */
 static void build_filter(int allow_path_meta, int allow_create) {
   int plain[MAX_DECLARED];
+  int eacces_meta[MAX_DECLARED];
   int m = 0;
+  int me = 0;
   int guard_openat = 0;
   int guard_open = 0;
+  int guard_mmap = 0;
+  int guard_mprotect = 0;
+  int guard_prctl = 0;
+  int clone3_declared = 0;
   uint32_t open_reject_mask = 0;
   if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
   if (!allow_create) {
@@ -528,8 +626,28 @@ static void build_filter(int allow_path_meta, int allow_create) {
   }
   for (int i = 0; i < g_declared_count; i++) {
     int nr = g_declared[i];
-    if (!allow_path_meta && is_path_metadata_syscall(nr)) continue;
+#ifdef SYS_clone3
+    if (nr == SYS_clone3) clone3_declared = 1;
+#endif
+    if (!allow_path_meta && is_path_metadata_syscall(nr)) {
+      if (g_is_runtime_profile) eacces_meta[me++] = nr;
+      continue;
+    }
     if (!allow_create && is_fs_create_syscall(nr)) continue;
+    if (nr == SYS_mmap) {
+      guard_mmap = 1;
+      continue;
+    }
+    if (nr == SYS_mprotect) {
+      guard_mprotect = 1;
+      continue;
+    }
+#ifdef SYS_prctl
+    if (nr == SYS_prctl) {
+      guard_prctl = 1;
+      continue;
+    }
+#endif
     if (open_reject_mask != 0) {
       if (nr == SYS_openat) {
         guard_openat = 1;
@@ -544,23 +662,55 @@ static void build_filter(int allow_path_meta, int allow_create) {
     }
     plain[m++] = nr;
   }
+#ifdef SYS_clone3
+  int emit_clone3_enosys = !clone3_declared;
+#else
+  int emit_clone3_enosys = 0;
+#endif
+  /* Precompute exact instruction counts so every tail return index is known cleanly. */
+  size_t body = 4; /* arch check (3) + load nr (1) */
+  body += (size_t)m;
+  body += (size_t)me;
+  if (emit_clone3_enosys) body += 1;
+  if (guard_openat) body += 3;
+  if (guard_open) body += 3;
+  if (guard_mmap) body += 3;
+  if (guard_mprotect) body += 3;
+  /* prctl guard: JEQ nr (1) + LD hi (1) + JNE 0->trap (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JMP trap (1) */
+  if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
+
+  size_t idx_trap = body;
+  size_t idx_allow = body + 1;
+  size_t idx_enosys = body + 2;
+  size_t idx_eacces = body + 3;
+  if (idx_eacces + 1 > MAX_FILTER_INSNS) _exit(120);
+
   size_t k = 0;
-  size_t idx_trap = 4 + (size_t)m + (guard_openat ? 3u : 0u) + (guard_open ? 3u : 0u);
-  size_t idx_allow = idx_trap + 1;
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
   g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+
   for (int i = 0; i < m; i++) {
-    uint8_t jt = (uint8_t)(idx_allow - k - 1);
+    uint8_t jt = bpf_jmp_off(idx_allow, k);
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)plain[i], jt, 0);
   }
+  for (int i = 0; i < me; i++) {
+    uint8_t jt = bpf_jmp_off(idx_eacces, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)eacces_meta[i], jt, 0);
+  }
+#ifdef SYS_clone3
+  if (emit_clone3_enosys) {
+    uint8_t jt = bpf_jmp_off(idx_enosys, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, jt, 0);
+  }
+#endif
   if (guard_openat) {
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_openat, 0, 2);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
-    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
     g_filter[k++] =
         (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
@@ -569,14 +719,56 @@ static void build_filter(int allow_path_meta, int allow_create) {
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_open, 0, 2);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
-    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
     g_filter[k++] =
         (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
 #endif
+  if (guard_mmap) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mmap, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
+  }
+  if (guard_mprotect) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mprotect, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
+  }
+#ifdef SYS_prctl
+  if (guard_prctl) {
+    uint8_t skip = (uint8_t)(3 + ALLOWED_PRCTL_COUNT + 1);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_prctl, 0, skip);
+    /* Check high 32-bit word of args[0] == 0 (little-endian: offset + 4). */
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_hi_trap = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_hi_trap);
+    /* Load low 32-bit word of args[0] and compare against explicit PR_* allowlist. */
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    for (size_t p = 0; p < ALLOWED_PRCTL_COUNT; p++) {
+      uint8_t jt = bpf_jmp_off(idx_allow, k);
+      g_filter[k++] =
+          (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_PRCTL_OPTIONS[p], jt, 0);
+    }
+    uint8_t ja_trap = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
+  }
+#endif
+  if (k != idx_trap) _exit(120);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
   g_filter_len = (unsigned short)k;
 }
 
@@ -603,6 +795,7 @@ static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_si
 
 static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   g_declared_count = 0;
+  g_is_runtime_profile = 0;
   if (spec == NULL) spec = "elf-static";
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
@@ -613,6 +806,13 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   if (strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
       if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter(1, 1);
+    return 0;
+  }
+  if (strcmp(spec, "runtime-libc") == 0) {
+    g_is_runtime_profile = 1;
+    for (size_t i = 0; i < RUNTIME_LIBC_SYSCALL_COUNT; i++)
+      if (add_declared(RUNTIME_LIBC_SYSCALLS[i], bad, bad_size) != 0) return -1;
     build_filter(1, 1);
     return 0;
   }
@@ -955,8 +1155,13 @@ static int round_up_page(uint64_t n, uint64_t *out) {
 }
 
 /* Read the program headers. Every refusal here is a setup error with a name, because an
- * image the helper cannot map as written is not a weaker run: nothing starts. */
-static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char **error) {
+ * image the helper cannot map as written is not a weaker run: nothing starts.
+ * When `static_pie` is 0 (default strict mode), zero-relocation zerolang ELF rules hold.
+ * When `static_pie` is 1 (`--elf-mode static-pie`), `PT_INTERP` is still refused, `PT_DYNAMIC`
+ * is audited through its `PT_LOAD`-mapped range to confirm zero `DT_NEEDED` entries and a
+ * `DT_NULL` terminator, non-zero `ET_DYN` base addresses are rebased cleanly to `PIE_LOAD_BASE`,
+ * and up to 32 `PT_LOAD` segments are admitted. */
+static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, int static_pie, const char **error) {
   memset(img, 0, sizeof *img);
   if (len < 64) {
     *error = "elf-header-short";
@@ -975,16 +1180,11 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-type";
     return -1;
   }
-  uint64_t pie_base = type == ET_DYN ? PIE_LOAD_BASE : 0;
   if (rd16(p + 18) != GUEST_ELF_MACHINE) {
     *error = "elf-machine";
     return -1;
   }
   uint64_t raw_entry = rd64(p + 24);
-  if (add_u64(raw_entry, pie_base, &img->entry) != 0) {
-    *error = "elf-entry";
-    return -1;
-  }
   img->phoff = rd64(p + 32);
   uint64_t shoff = rd64(p + 40);
   img->phentsize = rd16(p + 54);
@@ -1001,7 +1201,7 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-header-short";
     return -1;
   }
-  if (shnum > 0) {
+  if (!static_pie && shnum > 0) {
     uint64_t sh_bytes = 0, sh_end = 0;
     if (shentsize != 64 || shnum > 256 || mul_u64(shnum, shentsize, &sh_bytes) != 0 ||
         add_u64(shoff, sh_bytes, &sh_end) != 0 || sh_end > len) {
@@ -1020,9 +1220,11 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       }
     }
   }
-  uint64_t total_mapped = 0;
+  /* First pass: reject PT_INTERP unconditionally, record PT_DYNAMIC, and find min raw vaddr. */
   int have_load = 0;
   uint64_t min_raw_vaddr = UINT64_MAX;
+  int have_dynamic = 0;
+  uint64_t dyn_file_off = 0, dyn_raw_vaddr = 0, dyn_file_size = 0;
   for (uint64_t i = 0; i < img->phnum; i++) {
     uint64_t ph_step = 0, ph_at = 0;
     if (mul_u64(i, img->phentsize, &ph_step) != 0 || add_u64(img->phoff, ph_step, &ph_at) != 0) {
@@ -1037,16 +1239,51 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       return -1;
     }
     if (ptype == 2) {
-      *error = "elf-dynamic";
-      return -1;
+      if (!static_pie || have_dynamic) {
+        *error = "elf-dynamic";
+        return -1;
+      }
+      have_dynamic = 1;
+      dyn_file_off = rd64(ph + 8);
+      dyn_raw_vaddr = rd64(ph + 16);
+      dyn_file_size = rd64(ph + 32);
+      continue;
     }
     if (ptype != PT_LOAD) continue;
-    if (img->count == MAX_SEGMENTS) {
-      *error = "elf-segments";
+    uint64_t mem_size = rd64(ph + 40);
+    if (mem_size == 0) continue;
+    uint64_t raw_vaddr = rd64(ph + 16);
+    have_load = 1;
+    if (raw_vaddr < min_raw_vaddr) min_raw_vaddr = raw_vaddr;
+  }
+  if (!have_load) {
+    *error = "elf-segment";
+    return -1;
+  }
+  uint64_t min_page = 0;
+  if (type == ET_DYN) {
+    if (!static_pie && min_raw_vaddr != 0) {
+      *error = "elf-dynamic-base";
       return -1;
     }
-    elf_segment seg;
-    seg.flags = rd32(ph + 4);
+    min_page = (min_raw_vaddr / PAGE) * PAGE;
+    if (raw_entry < min_page || add_u64(PIE_LOAD_BASE, raw_entry - min_page, &img->entry) != 0) {
+      *error = "elf-entry";
+      return -1;
+    }
+  } else {
+    img->entry = raw_entry;
+  }
+  int max_segs = static_pie ? MAX_SEGMENTS : MAX_SEGMENTS_STRICT;
+  uint64_t total_mapped = 0;
+  for (uint64_t i = 0; i < img->phnum; i++) {
+    uint64_t ph_step = 0, ph_at = 0;
+    if (mul_u64(i, img->phentsize, &ph_step) != 0 || add_u64(img->phoff, ph_step, &ph_at) != 0) {
+      *error = "elf-header-short";
+      return -1;
+    }
+    const uint8_t *ph = p + ph_at;
+    if (rd32(ph) != PT_LOAD) continue;
     uint64_t file_off = rd64(ph + 8);
     uint64_t raw_vaddr = rd64(ph + 16);
     uint64_t file_size = rd64(ph + 32);
@@ -1057,12 +1294,20 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       return -1;
     }
     if (mem_size == 0) continue; /* nothing to map, so nothing to check */
-    have_load = 1;
-    if (raw_vaddr < min_raw_vaddr) min_raw_vaddr = raw_vaddr;
-    uint64_t vaddr = 0;
-    if (add_u64(raw_vaddr, pie_base, &vaddr) != 0) {
-      *error = "elf-segment";
+    if (img->count == max_segs) {
+      *error = "elf-segments";
       return -1;
+    }
+    elf_segment seg;
+    seg.flags = rd32(ph + 4);
+    uint64_t vaddr = 0;
+    if (type == ET_DYN) {
+      if (raw_vaddr < min_page || add_u64(PIE_LOAD_BASE, raw_vaddr - min_page, &vaddr) != 0) {
+        *error = "elf-segment";
+        return -1;
+      }
+    } else {
+      vaddr = raw_vaddr;
     }
     /* The only alignment the image has to keep is the one that lets a segment's bytes
      * land where its header puts them: its file offset reaches the page boundary the same
@@ -1091,12 +1336,6 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-segment";
     return -1;
   }
-  if (type == ET_DYN && (!have_load || min_raw_vaddr != 0)) {
-    /* A static PIE ET_DYN image starts at image-relative vaddr 0; a non-zero base is not a
-     * zero-relocation static PIE image. */
-    *error = "elf-dynamic-base";
-    return -1;
-  }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
     uint64_t seg_end = 0;
@@ -1115,6 +1354,73 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
         *error = "elf-segment-overlap";
         return -1;
       }
+    }
+  }
+  if (have_dynamic) {
+    /* Static-PIE PT_DYNAMIC audit: verify PT_DYNAMIC maps through a readable PT_LOAD at the
+     * declared file offset, terminates with DT_NULL within p_filesz, and declares zero
+     * DT_NEEDED / DT_AUXILIARY / DT_FILTER shared-library dependencies. */
+    uint64_t dyn_end = 0;
+    if (dyn_file_size < 16 || (dyn_file_size % 16) != 0 ||
+        add_u64(dyn_file_off, dyn_file_size, &dyn_end) != 0 || dyn_end > len) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    uint64_t dyn_va = 0;
+    if (type == ET_DYN) {
+      if (dyn_raw_vaddr < min_page || add_u64(PIE_LOAD_BASE, dyn_raw_vaddr - min_page, &dyn_va) != 0) {
+        *error = "elf-dynamic";
+        return -1;
+      }
+    } else {
+      dyn_va = dyn_raw_vaddr;
+    }
+    uint64_t dyn_va_end = 0;
+    if (add_u64(dyn_va, dyn_file_size, &dyn_va_end) != 0) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    int dyn_mapped = 0;
+    for (int i = 0; i < img->count; i++) {
+      const elf_segment *seg = &img->segment[i];
+      if ((seg->flags & PF_R) == 0) continue;
+      uint64_t seg_file_va_end = 0;
+      if (add_u64(seg->base, seg->file_size, &seg_file_va_end) != 0) continue;
+      if (dyn_va >= seg->base && dyn_va_end <= seg_file_va_end) {
+        uint64_t mapped_foff = seg->file_off + (dyn_va - seg->base);
+        if (mapped_foff != dyn_file_off) {
+          *error = "elf-dynamic";
+          return -1;
+        }
+        dyn_mapped = 1;
+        break;
+      }
+    }
+    if (!dyn_mapped) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    uint64_t n_entries = dyn_file_size / 16;
+    if (n_entries > MAX_DYNAMIC_ENTRIES) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    int saw_null = 0;
+    for (uint64_t d = 0; d < n_entries; d++) {
+      uint64_t tag = rd64(p + dyn_file_off + d * 16);
+      if (tag == 0) { /* DT_NULL */
+        saw_null = 1;
+        break;
+      }
+      if (tag == 1 || tag == 0x7ffffffdULL || tag == 0x7fffffffULL) {
+        /* DT_NEEDED, DT_AUXILIARY, DT_FILTER */
+        *error = "elf-shared-lib";
+        return -1;
+      }
+    }
+    if (!saw_null) {
+      *error = "elf-dynamic";
+      return -1;
     }
   }
   int phdr_mapped = 0;
@@ -2612,6 +2918,13 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->outcome = OUT_CPU_LIMIT;
       kill_and_reap(pid, st);
       return;
+    } else if (g_is_runtime_profile && (sig == SIGALRM || sig == SIGPIPE)) {
+      /* Under runtime profiles (`runtime-libc`), deliver non-fatal runtime signals to the
+       * guest's own signal disposition while keeping fatal signals (`SIGSEGV`, `SIGBUS`,
+       * `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGSYS`, `SIGXCPU`) as immediate fault verdicts. */
+      if (!single_step) ptrace(PTRACE_CONT, pid, NULL, (void *)(uintptr_t)sig);
+      else ptrace(PTRACE_SINGLESTEP, pid, NULL, (void *)(uintptr_t)sig);
+      continue;
     } else {
       /* A signal the guest did not ask for and cannot handle: report it as a fault. */
       fault_from_stop(pid, sig, &st->fault);
@@ -3853,6 +4166,7 @@ int main(int argc, char **argv) {
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
+  int elf_mode_static_pie = 0, elf_mode_given = 0;
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
@@ -3916,6 +4230,12 @@ int main(int argc, char **argv) {
     }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--elf-mode") == 0) {
+      elf_mode_given = 1;
+      if (strcmp(v, "strict") == 0) elf_mode_static_pie = 0;
+      else if (strcmp(v, "static-pie") == 0) elf_mode_static_pie = 1;
+      else return fail(2, "usage", v);
+    }
     else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
     else if (strcmp(a, "--safe-mkdir") == 0) safe_mkdir_target = v;
     else if (strcmp(a, "--safe-flush-cov") == 0) safe_flush_stage = v;
@@ -4087,6 +4407,7 @@ int main(int argc, char **argv) {
   if (safe_write_target != NULL) {
     return run_safe_write(safe_write_target, safe_write_root);
   }
+  if (elf_path == NULL && elf_mode_given) return fail(2, "usage", "--elf-mode requires --elf");
   if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
   if (elf_path != NULL &&
@@ -4214,7 +4535,7 @@ int main(int argc, char **argv) {
   elf_image image;
   if (elf_path != NULL) {
     const char *error = NULL;
-    if (elf_parse(code, code_len, &image, &error) != 0) return fail(2, error, NULL);
+    if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
     uint64_t needed = stack_bytes;
     for (int i = 0; i < image.count; i++) {
       if (add_u64(needed, image.segment[i].len, &needed) != 0) {
