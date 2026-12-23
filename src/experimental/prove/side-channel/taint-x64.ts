@@ -579,7 +579,7 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
     return true;
   }
   if (
-    op === "pxor" || op === "xorps" || op === "pandn" ||
+    op === "pxor" || op === "xorps" || op === "xorpd" || op === "pandn" ||
     op === "psubb" || op === "psubw" || op === "psubd" || op === "psubq"
   ) {
     return insn.dstReg !== null && insn.srcReg !== null && insn.dstReg === insn.srcReg;

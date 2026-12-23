@@ -73,6 +73,7 @@ differential harness and the profile does not accept:
 - `xchg`
 - `cdq`, `cqo`, and `cwd`
 - `push` and `pop` of any register outside `rbx`, `rbp`, and `r12` through `r15`
+- SSE2 scalar double-precision forms (`F2 0F` `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `minsd`, `maxsd`, `cmpsd`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2si`, `cvtsd2ss`, `F3 0F 5A` `cvtss2sd`, and `66 0F` `movapd`, `movupd`, `movlpd`, `movhpd`, `ucomisd`, `comisd`, `andpd`, `andnpd`, `orpd`, `xorpd`), which decode cleanly, are refused under `zerolang-leaf-v1` with `opcode-not-allowed` (`requiredProfile: "zerolang-simd-v1"`), and are admitted under `zerolang-simd-v1` in the `havoc` lifting tier (`proveExact: false`)
 - `rol` and `ror`, `bsf` and `bsr`, `bt`, `bts`, `btr`, and `btc`, `bswap`, `clc`, `stc`, `cld`, `std`
 - the `rep`, `repe`, and `repne` string forms (`movs`, `stos`, `lods`, `scas`, `cmps`) and `pause`
 - `cpuid`, `xgetbv`, `xadd`, `cmpxchg`, and every instruction under a `lock` prefix
