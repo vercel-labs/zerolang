@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,7 @@ import {
   normalizeDarwinSystemPath,
   openSafeDirFd,
   writeFileInSafeDirFd,
+  writeFileSafeNoFollow,
 } from "../src/coverage/safe-io.ts";
 import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
@@ -516,7 +517,7 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
         assert.equal(readdirSync(outsideDir).length, 0);
       }
 
-      // 5. Concurrent directory creation (EEXIST), macOS aliases, and non-Linux trusted-root fail-closed check
+      // 5. Concurrent directory creation (EEXIST), macOS aliases, and helper-absent fail-closed checks
       const sharedDir = join(work, "parallel-dir", "leaf");
       const h1 = openSafeDirFd(sharedDir, work);
       const h2 = openSafeDirFd(sharedDir, work);
@@ -526,8 +527,40 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
       if (h2.fd >= 0) closeSync(h2.fd);
       assert.equal(normalizeDarwinSystemPath("/tmp/a/b", "darwin"), "/private/tmp/a/b");
       assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
-      assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), true);
-      assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp"]), false);
+      // Bare /tmp is NEVER a trusted root; only private evaluator-owned 0700 roots qualify!
+      assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), false);
+      assert.equal(
+        isTrustedEvaluatorRootPath("/tmp/zerolang-coverage-1000/a.json", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+        true,
+      );
+      assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp/zerolang-coverage-1000"]), false);
+
+      // Fail-before/pass-after: when guest-exec is absent, untrusted project or bare /tmp dirs FAIL CLOSED!
+      assert.throws(
+        () => writeFileSafeNoFollow(join(projDir, "fallback.covraw.json"), "{}\n", projDir, ""),
+        /refusing path-based coverage write/,
+      );
+      assert.throws(
+        () => writeFileSafeNoFollow(join(work, "untrusted-tmp.covraw.json"), "{}\n", null, ""),
+        /refusing path-based coverage write/,
+      );
+      // Strict 0700 evaluator-owned dir outside project succeeds without helper; 0755 dir fails closed!
+      const strictEvalHome = join(work, "strict-eval-0700");
+      process.env["ZERO_COVERAGE_HOME"] = strictEvalHome;
+      const strictOut = join(defaultEvaluatorCoverageDir(projDir), "no-helper-ok.covraw.json");
+      writeFileSafeNoFollow(strictOut, "{\"safe\":true}\n", null, "");
+      assert.equal(readFileSync(strictOut, "utf8"), "{\"safe\":true}\n");
+      if (process.platform !== "win32") {
+        assert.equal(statSync(strictEvalHome).mode & 0o077, 0);
+      }
+      const looseHome = join(work, "loose-eval-0755");
+      mkdirSync(looseHome, { recursive: true });
+      chmodSync(looseHome, 0o755);
+      process.env["ZERO_COVERAGE_HOME"] = looseHome;
+      assert.throws(
+        () => writeFileSafeNoFollow(join(defaultEvaluatorCoverageDir(projDir), "loose.covraw.json"), "{}\n", null, ""),
+        /refusing shared or non-0700/,
+      );
     } finally {
       if (prevCovHome === undefined) delete process.env["ZERO_COVERAGE_HOME"];
       else process.env["ZERO_COVERAGE_HOME"] = prevCovHome;
