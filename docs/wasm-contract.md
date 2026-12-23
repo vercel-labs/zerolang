@@ -186,9 +186,12 @@ This build implements:
   step counts, and `--source` line mapping.
 - Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `pack`, and
   `--experimental=hex-index` `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` /
-  `validate-wasm` / `verify-wasm-leaf`) for both `wasm32-*` and `wasm64-*`, decoding 64-bit
-  Memory64 limits and `memarg` offsets when targeting `wasm64-*` while refusing them under
-  `wasm32-*`.
+  `validate-wasm` / `verify-wasm-leaf`) for `wasm32-*`, `wasm64-*`, and the opt-in WebAssembly
+  Threads targets (`wasm32-threads`, `wasm64-threads`, `wasm{32,64}-{core,browser}-threads`),
+  decoding 64-bit Memory64 limits/`memarg` offsets when targeting `wasm64-*` and `0xfe` atomic
+  instructions (with exact-natural-alignment lint, non-minimal `0xfe` LEB128 advisories, and
+  atomic read/write search classification) when targeting threads while refusing them under
+  legacy targets (scoped `verify-wasm-leaf` stays refused for threads).
 - Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
   lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
