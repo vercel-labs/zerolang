@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -227,6 +227,23 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
     const afterLegacyBin = resolveBundleAtDir(copyDir, record);
     assert.equal(resolvedBundleCacheStats().misses, missesBeforeLegacy + 1);
     assert.equal(afterLegacyBin.ok, false);
+
+    // Retargeting a symlinked bundle directory must resolve realpath and reject an invalid new target.
+    unlinkSync(join(copyDir, "x86_64/code.bin"));
+    const badDir = join(tmp, "find_byte_bad@0.0.0");
+    cpSync(copyDir, badDir, { recursive: true });
+    writeFileSync(join(badDir, "x86_64/code.hex"), origHex + "; bad-target\n", "utf8");
+    const linkDir = join(tmp, "find_byte_link");
+    symlinkSync(copyDir, linkDir);
+    const viaLinkOk = resolveBundleAtDir(linkDir, record);
+    assert.equal(viaLinkOk.ok, true);
+    unlinkSync(linkDir);
+    symlinkSync(badDir, linkDir);
+    const viaLinkRetargeted = resolveBundleAtDir(linkDir, record);
+    assert.equal(viaLinkRetargeted.ok, false);
+    if (!viaLinkRetargeted.ok) {
+      assert.equal(viaLinkRetargeted.code, "catalog-digest-mismatch");
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -7,7 +7,7 @@
  * checks the pin again. A project file is untrusted input, so nothing it says about a
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -339,7 +339,13 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
       message: `the catalog holds no ${record.id}@${record.version}`,
     };
   }
-  const cacheKey = dir + "\0" + record.id + "\0" + record.version + "\0" + record.bundle_digest;
+  let dirReal: string;
+  try {
+    dirReal = realpathSync(dir);
+  } catch {
+    return readBundleDir(dir, false);
+  }
+  const cacheKey = dirReal + "\0" + record.id + "\0" + record.version + "\0" + record.bundle_digest;
   const cached = resolvedBundleCache.get(cacheKey);
   if (cached !== undefined) {
     if (
@@ -355,7 +361,7 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
   const resolved = readBundleDir(dir, false);
   if (resolved.ok === true && resolved.bundle_digest === record.bundle_digest) {
     const arch = archById(resolved.contract.target) ?? DEFAULT_ARCH;
-    const snap = captureBundleCacheSnapshot(dir, arch);
+    const snap = captureBundleCacheSnapshot(dirReal, arch);
     if (snap !== null) {
       if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
         resolvedBundleCache.clear();
