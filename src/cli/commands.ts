@@ -2430,11 +2430,22 @@ const NON_WASM_TEST_FLAGS: readonly string[] = [
   "project", "range", "scripts", "dir", "coverage", "coverage-dir",
 ];
 
+const WASM_THREADS_VALUE_FLAGS: readonly string[] = [
+  "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+  "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "timeout-ms", "max-memory",
+];
+
 function testWasmThreadsCommand(args: Args): number {
   for (let i = 0; i < NON_WASM_TEST_FLAGS.length; i++) {
     const conflict = NON_WASM_TEST_FLAGS[i] as string;
     if (hasFlag(args, conflict)) {
       return usageError("test: --threads cannot be combined with --" + conflict);
+    }
+  }
+  for (let i = 0; i < args.flags.length; i++) {
+    const f = args.flags[i]!;
+    if (WASM_THREADS_VALUE_FLAGS.indexOf(f.name) >= 0 && (f.value === null || f.value === "")) {
+      return usageError("test --threads: --" + f.name + " requires a value");
     }
   }
 

@@ -401,4 +401,13 @@ test("zero test --threads fails closed on unshared memory, traps, OOB dump, and 
   assert.equal(runCli(["test", "--wasm", "/tmp/nonexistent.wasm", "--threads", "0,2"]).status, 2);
   assert.equal(runCli(["test", "--wasm", "/tmp/nonexistent.wasm", "--threads", "1,,2"]).status, 2);
   assert.equal(runCli(["test", "--wasm", "/tmp/nonexistent.wasm", "--threads", "1,2", "--project", "/tmp"]).status, 2);
+
+  // Valueless --arg and --mem-write must be rejected with exit 2, never silently discarded
+  const partHex = Buffer.from(partMod).toString("hex");
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--arg"]).status, 2);
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--arg", "--mem-dump", "0:16"]).status, 2);
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--arg="]).status, 2);
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--mem-write"]).status, 2);
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--mem-write", "--mem-dump", "0:16"]).status, 2);
+  assert.equal(runCli(["test", "--hex", partHex, "--threads", "1,2", "--mem-write="]).status, 2);
 });
