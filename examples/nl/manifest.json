@@ -8,5 +8,6 @@
     "src/x86_64/nl.hex": "sha256:d4ee9b5e03e47d4ec2be8c3a7513da402a6a31418e0acda8e37d87f2e1438a85",
     "tests/nl.test.ts": "sha256:e80dc50b0f30b0eddbd04a23c35886400fd150de2d52ec83c7ca99752821a885"
   },
-  "bundle_digest": "sha256:223e514b0651605c0ea0981b412bb9073928ce701ecaa4df24dca77d214418a9"
+  "bundle_digest": "sha256:e51eb45612f8a674098f222327d37bb4b7e2130e8ec0dc1bde1d4a2826b74d85",
+  "tests_digest": "sha256:4f809fa9e60852ebc0b352fc7882709559dfac38ff6fddbb73a4f717da5715f3"
 }

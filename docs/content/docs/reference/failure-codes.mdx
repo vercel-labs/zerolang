@@ -190,6 +190,7 @@ caller runs with a contract attached.
 | `elf-header-short`, `elf-segments`, `elf-segment`, `elf-empty` | <Num>1</Num> | The image is truncated, its program header table is malformed, or it holds no segment |
 | `elf-segment-unaligned`, `elf-segment-overlap` | <Num>1</Num> | A segment maps at an address its header cannot name exactly, or two segments overlap |
 | `elf-entry` | <Num>1</Num> | The entry point is not inside an executable segment |
+| `elf-phdr-unmapped` | <Num>1</Num> | No readable `PT_LOAD` segment covers the image's program header table |
 | `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
 | `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
