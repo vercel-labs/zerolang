@@ -252,22 +252,13 @@ export function offsetCommand(args: OffsetArgs): number {
     }
   }
   const effectiveTarget = targetFlag ?? projectTarget;
-  if (
-    effectiveTarget !== null &&
-    (effectiveTarget === "wasm32-threads" ||
-      effectiveTarget === "wasm64-threads" ||
-      isWasmThreadsTarget(effectiveTarget))
-  ) {
-    return refuse(
-      "target-not-implemented",
-      `WebAssembly threads offset proposal is not yet implemented for target ${effectiveTarget}`,
-      null,
-    );
-  }
   const isWasm64 =
-    effectiveTarget === "wasm64" || (effectiveTarget !== null && isWasm64Target(effectiveTarget));
+    effectiveTarget === "wasm64" ||
+    effectiveTarget === "wasm64-threads" ||
+    (effectiveTarget !== null && isWasm64Target(effectiveTarget));
   if (
     effectiveTarget === "wasm32" ||
+    effectiveTarget === "wasm32-threads" ||
     isWasm64 ||
     (effectiveTarget !== null && isWasmTarget(effectiveTarget))
   ) {

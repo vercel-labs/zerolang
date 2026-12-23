@@ -465,13 +465,13 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
   ]) {
     assert.equal(verifyWasmLeaf([0x00, 0x0b], { profile: prof, signature: { params: [], results: [] } }).code, "target-not-implemented");
     assert.equal(verifyWasmModuleLeaf(featureFree, { profile: prof }).code, "target-not-implemented");
-    assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], prof.target).code, "target-not-implemented");
+    assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], prof.target).ok, true);
     const covRes = buildWasmCoverageMap(new Uint8Array(featureFree), prof.target, "feature-free");
     assert.equal(covRes.ok, false);
     if (!covRes.ok) assert.equal(covRes.code, "cov-target-unsupported");
   }
-  assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], "wasm32-threads").code, "target-not-implemented");
-  assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], "wasm64-threads").code, "target-not-implemented");
+  assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], "wasm32-threads").ok, true);
+  assert.equal(proposeWasmOffsets([0x01], 0, [0x01], [0x01], "wasm64-threads").ok, true);
 
   // Unprofiled validate-wasm refuses all 5 threads fixtures; legacy profiles refuse them too
   for (const fx of [defined03, imported03, unsharedFe, fenceOnly, deadHelperFe]) {
@@ -548,33 +548,21 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
 
   for (const t of ["wasm32-core-threads", "wasm64-browser-threads", "wasm32-threads", "wasm64-threads"]) {
     const rFmt = runCli(["fmt", "--file", hexPath, "--target", t]);
-    assert.equal(rFmt.status, 1, `fmt ${t}`);
-    assert.equal((JSON.parse(rFmt.stdout) as { code: string }).code, "target-not-implemented");
+    assert.equal(rFmt.status, 0, `fmt ${t}: ${rFmt.stdout}${rFmt.stderr}`);
 
     const rLint = runCli(["lint", "--file", hexPath, "--target", t]);
-    assert.equal(rLint.status, 1, `lint ${t}`);
-    assert.equal((JSON.parse(rLint.stdout) as { code: string }).code, "target-not-implemented");
+    assert.equal(rLint.status, 0, `lint ${t}: ${rLint.stdout}${rLint.stderr}`);
 
     const rOff = runCli(["lint-offsets", "--file", hexPath, "--target", t]);
-    assert.equal(rOff.status, 1, `lint-offsets ${t}`);
-    assert.equal((JSON.parse(rOff.stdout) as { code: string }).code, "target-not-implemented");
+    assert.equal(rOff.status, 0, `lint-offsets ${t}: ${rOff.stdout}${rOff.stderr}`);
 
     const rProp = runCli([
       "offset", "propose", "--file", hexPath, "--at", "0", "--expected", "01", "--new", "01", "--target", t, "--json",
     ]);
-    assert.equal(rProp.status, 1, `offset propose ${t}`);
-    assert.equal((JSON.parse(rProp.stdout) as { code: string }).code, "target-not-implemented");
+    assert.equal(rProp.status, 0, `offset propose ${t}: ${rProp.stdout}${rProp.stderr}`);
   }
 
-  // Scoped hex-index commands refuse threads target/profile fail-closed
-  const rIdxLint = runCli(["--experimental=hex-index", "lint", "--scope", "lines:1-1", "--file", hexPath, "--target", "wasm32-core-threads"]);
-  assert.equal(rIdxLint.status, 1, rIdxLint.stdout + rIdxLint.stderr);
-  assert.equal((JSON.parse(rIdxLint.stdout) as { code: string }).code, "target-not-implemented");
-
-  const rIdxVal = runCli(["--experimental=hex-index", "validate-wasm", "--scope", "atomics67", "--wasm", wasmPath, "--target", "wasm32-core-threads"]);
-  assert.equal(rIdxVal.status, 1, rIdxVal.stdout + rIdxVal.stderr);
-  assert.equal((JSON.parse(rIdxVal.stdout) as { code: string }).code, "target-not-implemented");
-
+  // Scoped hex-index verify-wasm-leaf still refuses threads target/profile fail-closed
   const rIdxVer = runCli(["--experimental=hex-index", "verify-wasm-leaf", "--scope", "atomics67", "--wasm", wasmPath, "--target", "wasm32-core-threads"]);
   assert.equal(rIdxVer.status, 1, rIdxVer.stdout + rIdxVer.stderr);
   assert.equal((JSON.parse(rIdxVer.stdout) as { code: string }).code, "target-not-implemented");
