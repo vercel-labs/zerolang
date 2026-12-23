@@ -666,7 +666,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
   }
 
   if (cls === "sse_cmp") {
-    if (op === "ucomiss" || op === "comiss") return FLAGS_ARITH_ALL;
+    if (op === "ucomiss" || op === "comiss" || op === "ucomisd" || op === "comisd") return FLAGS_ARITH_ALL;
     return FLAGS_NONE;
   }
 

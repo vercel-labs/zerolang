@@ -749,6 +749,36 @@ test("negative: functional prove refuses havoc float routines and side-channel r
   // Positive control: load secret into xmm0 via movsd (fixed_all), self-clear via xorpd xmm0, xmm0, return 0.
   const cleanClear = runSideChannel(hexBytes("f2 0f 10 07 66 0f 57 c0 31 c0 c3"));
   assert.equal(cleanClear.ok, true, `movsd + xorpd self-clear should pass CT + erasure: ${cleanClear.ok ? "" : cleanClear.message}`);
+
+  // Review fix 1: public ucomisd and comisd overwrite all 6 arithmetic flags, clearing stale secret flag taint.
+  // movzx eax, byte [rdi]; add eax, 1 (taints flags); mov eax, 0 (clears eax, flags stay tainted);
+  // ucomisd/comisd xmm1, xmm2 (public -> clears flags); ret
+  const ucomisdClear = runSideChannel(hexBytes("0f b6 07 83 c0 01 b8 00 00 00 00 66 0f 2e ca c3"));
+  assert.equal(ucomisdClear.ok, true, `public ucomisd must clear stale secret flag taint: ${ucomisdClear.ok ? "" : ucomisdClear.message}`);
+
+  const comisdClear = runSideChannel(hexBytes("0f b6 07 83 c0 01 b8 00 00 00 00 66 0f 2f ca c3"));
+  assert.equal(comisdClear.ok, true, `public comisd must clear stale secret flag taint: ${comisdClear.ok ? "" : comisdClear.message}`);
+
+  // Negative control for review fix 1: without public ucomisd/comisd, stale secret flags fail erasure;
+  // and secret ucomisd/comisd fails constant-time as variable latency.
+  const staleFlags = runSideChannel(hexBytes("0f b6 07 83 c0 01 b8 00 00 00 00 c3"));
+  assert.equal(staleFlags.ok, false, "without ucomisd/comisd, stale secret flags must fail erasure");
+  const secretUcomisd = runSideChannel(hexBytes("f2 0f 10 07 66 0f 2e c1 66 0f 57 c0 31 c0 c3"));
+  assert.equal(secretUcomisd.ok, false, "secret ucomisd must fail constant-time check");
+  if (!secretUcomisd.ok) assert.equal(secretUcomisd.code, "ct-secret-var-latency");
+
+  // Review fix 2: overwriting secret xmm0 with public xmm1 via movapd or movupd clears xmm0 taint.
+  // movsd xmm0, [rdi] (taints xmm0); movapd/movupd xmm0, xmm1 (public overwrite); mov eax, 0; ret
+  const movapdClear = runSideChannel(hexBytes("f2 0f 10 07 66 0f 28 c1 b8 00 00 00 00 c3"));
+  assert.equal(movapdClear.ok, true, `movapd with public source must clear secret xmm0 taint: ${movapdClear.ok ? "" : movapdClear.message}`);
+
+  const movupdClear = runSideChannel(hexBytes("f2 0f 10 07 66 0f 10 c1 b8 00 00 00 00 c3"));
+  assert.equal(movupdClear.ok, true, `movupd with public source must clear secret xmm0 taint: ${movupdClear.ok ? "" : movupdClear.message}`);
+
+  // Negative control for review fix 2: partial register-register movsd xmm0, xmm1 preserves upper
+  // 64 bits of secret xmm0 and MUST fail secret-erasure verification.
+  const movsdPartialLeak = runSideChannel(hexBytes("f2 0f 10 07 f2 0f 10 c1 b8 00 00 00 00 c3"));
+  assert.equal(movsdPartialLeak.ok, false, "register-register movsd preserves upper 64 bits and must fail erasure");
 });
 
 test("string homonym preservation: a5 (movsd) and a7 (cmpsd) stay opClass=string and enc=base", () => {
