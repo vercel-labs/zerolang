@@ -7,7 +7,7 @@
  * checks the pin again. A project file is untrusted input, so nothing it says about a
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -196,10 +196,17 @@ export function readBundle(dir: string): CatalogBundle | PlacementProblem {
   return readBundleDir(dir, true);
 }
 
+type SealedFileStat = {
+  path: string;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+};
+
 type ResolvedBundleCacheEntry = {
   bundle: CatalogBundle;
-  manifestMtimeMs: number;
-  manifestSize: number;
+  sealedStats: readonly SealedFileStat[];
 };
 
 const MAX_RESOLVED_BUNDLE_CACHE = 512;
@@ -223,15 +230,69 @@ export function resolvedBundleCacheStats(): { hits: number; misses: number; size
   };
 }
 
+function statRegularNoSymlink(filePath: string): SealedFileStat | null {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return null;
+    }
+    return {
+      path: filePath,
+      ino: st.ino,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function captureBundleSealedStats(dir: string): SealedFileStat[] | null {
+  const resolved = resolveSealedRoutinePaths(dir);
+  if (resolved.ok === false) {
+    return null;
+  }
+  const manifestStat = statRegularNoSymlink(join(resolved.rootReal, "manifest.json"));
+  if (manifestStat === null) {
+    return null;
+  }
+  const stats: SealedFileStat[] = [manifestStat];
+  for (const rel of resolved.sealedFiles) {
+    const entryStat = statRegularNoSymlink(join(resolved.rootReal, rel));
+    if (entryStat === null) {
+      return null;
+    }
+    stats.push(entryStat);
+  }
+  return stats;
+}
+
+function sealedStatsUnchanged(stats: readonly SealedFileStat[]): boolean {
+  for (let i = 0; i < stats.length; i++) {
+    const prev = stats[i] as SealedFileStat;
+    const cur = statRegularNoSymlink(prev.path);
+    if (
+      cur === null ||
+      cur.ino !== prev.ino ||
+      cur.size !== prev.size ||
+      cur.mtimeMs !== prev.mtimeMs ||
+      cur.ctimeMs !== prev.ctimeMs
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
- * The bundle a placement record names, re-digested and statically verified, or a refusal.
- *
- * Verified bundles are memoized in-process keyed by resolved directory, id, version, and
- * `bundle_digest`, guarded by `manifest.json` size and mtime so on-disk mutations or digest
- * mismatches always fail closed without reusing stale verification results.
+ * Resolves and verifies one bundle directory against `record`, memoizing verified hits
+ * in-process only while `manifest.json` and every sealed bundle file keep identical
+ * non-symlink `lstat` metadata (`ino`, `size`, `mtimeMs`, `ctimeMs`). Any mutation to
+ * `contract.json`, `code.hex`, `rodata`, or any other sealed file evicts the entry and
+ * re-runs full validation and verification fail-closed.
  */
-export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementProblem {
-  const dir = join(catalogRoot(), record.id + "@" + record.version);
+export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogBundle | PlacementProblem {
   const manifestPath = join(dir, "manifest.json");
   if (existsSync(manifestPath) === false) {
     return {
@@ -240,43 +301,39 @@ export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementP
       message: `the catalog holds no ${record.id}@${record.version}`,
     };
   }
-  let manifestMtimeMs = -1;
-  let manifestSize = -1;
-  try {
-    const st = statSync(manifestPath);
-    if (st.isFile()) {
-      manifestMtimeMs = st.mtimeMs;
-      manifestSize = st.size;
-    }
-  } catch {
-    manifestMtimeMs = -1;
-  }
   const cacheKey = dir + "\0" + record.id + "\0" + record.version + "\0" + record.bundle_digest;
-  if (manifestMtimeMs >= 0) {
-    const cached = resolvedBundleCache.get(cacheKey);
+  const cached = resolvedBundleCache.get(cacheKey);
+  if (cached !== undefined) {
     if (
-      cached !== undefined &&
-      cached.manifestMtimeMs === manifestMtimeMs &&
-      cached.manifestSize === manifestSize &&
-      cached.bundle.bundle_digest === record.bundle_digest
+      cached.bundle.bundle_digest === record.bundle_digest &&
+      sealedStatsUnchanged(cached.sealedStats)
     ) {
       resolvedBundleCacheHits += 1;
       return cached.bundle;
     }
+    resolvedBundleCache.delete(cacheKey);
   }
   resolvedBundleCacheMisses += 1;
   const resolved = readBundleDir(dir, false);
-  if (resolved.ok === true && manifestMtimeMs >= 0 && resolved.bundle_digest === record.bundle_digest) {
-    if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
-      resolvedBundleCache.clear();
+  if (resolved.ok === true && resolved.bundle_digest === record.bundle_digest) {
+    const sealedStats = captureBundleSealedStats(dir);
+    if (sealedStats !== null) {
+      if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
+        resolvedBundleCache.clear();
+      }
+      resolvedBundleCache.set(cacheKey, {
+        bundle: resolved,
+        sealedStats,
+      });
     }
-    resolvedBundleCache.set(cacheKey, {
-      bundle: resolved,
-      manifestMtimeMs,
-      manifestSize,
-    });
   }
   return resolved;
+}
+
+/** The bundle a placement record names, re-digested and statically verified, or a refusal. */
+export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementProblem {
+  const dir = join(catalogRoot(), record.id + "@" + record.version);
+  return resolveBundleAtDir(dir, record);
 }
 
 /** The record a project range keeps for the bundle placed into it. */

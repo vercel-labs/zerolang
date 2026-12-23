@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   clearResolvedBundleCache,
   resolveBundle,
+  resolveBundleAtDir,
   resolvedBundleCacheStats,
 } from "../src/catalog/place.ts";
 import { MAX_TRACKED } from "../src/verify/domain.ts";
@@ -174,6 +175,50 @@ test("resolveBundle memoizes verified catalog bundles in-process and refuses mis
   assert.equal(missing.ok, false);
   if (!missing.ok) {
     assert.equal(missing.code, "bundle-unknown");
+  }
+});
+
+test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json changes without manifest.json changing", () => {
+  clearResolvedBundleCache();
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-t1-tamper-"));
+  const copyDir = join(tmp, "find_byte@0.0.0");
+  try {
+    cpSync(join(ROOT, "catalog/core/find_byte@0.0.0"), copyDir, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(copyDir, "manifest.json"), "utf8")) as { bundle_digest: string };
+    const record = {
+      id: "core/find_byte",
+      version: "0.0.0",
+      bundle_digest: manifest.bundle_digest,
+    };
+
+    const first = resolveBundleAtDir(copyDir, record);
+    assert.equal(first.ok, true);
+    const second = resolveBundleAtDir(copyDir, record);
+    assert.equal(second.ok, true);
+    assert.equal(resolvedBundleCacheStats().hits, 1);
+
+    // Tamper x86_64/code.hex without touching manifest.json -> must evict and fail closed.
+    const origHex = readFileSync(join(copyDir, "x86_64/code.hex"), "utf8");
+    writeFileSync(join(copyDir, "x86_64/code.hex"), origHex + "; tampered\n", "utf8");
+    const afterCodeTamper = resolveBundleAtDir(copyDir, record);
+    assert.equal(afterCodeTamper.ok, false);
+    if (!afterCodeTamper.ok) {
+      assert.equal(afterCodeTamper.code, "catalog-digest-mismatch");
+    }
+
+    // Restore code.hex, re-cache, then tamper contract.json without touching manifest.json.
+    writeFileSync(join(copyDir, "x86_64/code.hex"), origHex, "utf8");
+    const restored = resolveBundleAtDir(copyDir, record);
+    assert.equal(restored.ok, true);
+    const origContract = readFileSync(join(copyDir, "contract.json"), "utf8");
+    writeFileSync(join(copyDir, "contract.json"), origContract + " ", "utf8");
+    const afterContractTamper = resolveBundleAtDir(copyDir, record);
+    assert.equal(afterContractTamper.ok, false);
+    if (!afterContractTamper.ok) {
+      assert.equal(afterContractTamper.code, "catalog-digest-mismatch");
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });
 
