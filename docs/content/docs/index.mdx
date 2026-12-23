@@ -1,8 +1,8 @@
 ---
 title: Overview
-description: Architecture, program format, static verifier, isolated guest runtime, AArch64 emulator, and current scope of zerolang
+description: Write the intent in plain English, and let agents write x86-64, AArch64, and WebAssembly machine code checked by zerolang before it runs
 type: overview
-summary: Toolchain for agent-written x86-64, AArch64, and WebAssembly machine code with dual-decoder static verification, isolated Linux execution, and built-in AArch64 and WebAssembly runtimes.
+summary: Write the intent in plain English, and let agents write the machine code. No compiler, no build step. Agents write the machine code directly, and zerolang checks it before it runs.
 related:
   - /docs/install
   - /docs/getting-started
@@ -11,195 +11,101 @@ related:
   - /docs/prove
 ---
 
-zerolang (`zero 0.17.0`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
-directly as hex bytes. There is no source language, compiler, assembler, or linker. A fail-closed
-static verifier checks routines and whole ELF64 images before acceptance. On Linux `x86_64`,
-`guest-exec` executes candidate bytes and public test cases in an isolated Linux guest. Linux
-`aarch64` leaves and static ELF64 images run on the built-in AArch64 emulator on every platform (or
-natively in a source-built `guest-exec` on Linux `aarch64`), and WebAssembly modules run on the
-interpreter built into `zero`.
+**Write the intent in plain English, and let agents write the machine code.**
 
-## Premise
+No compiler, no build step. Agents write the machine code directly, and zerolang checks it before it runs.
 
-zerolang treats the executable image (`app`) as the only program artifact. No source file is
-compiled, assembled, or linked:
+In zerolang (`zero 0.17.0`), plain-language documentation (`intent.md`, optional schemas, `tests/public.json`, and optional `spec.json`) is the input, and the running program is the output. People own the design going in and judge the running program coming out. Coding agents author x86-64, AArch64, or WebAssembly machine code directly as hex bytes, other agents audit it against `intent.md`, and `zero` runs dual-decoder static checks, isolated execution, and optional experimental proofs before a binary is accepted.
 
-- **Direct byte authoring.** No tool in this repository assembles, synthesizes, relocates, or
-  rewrites instructions. When a routine changes, the author supplies the replacement bytes.
-- **Explicit specification files.** Behavior, non-goals, resource limits, and ambiguity rulings live
-  in `intent.md`. Literal hex input and output cases live in `tests/public.json`.
-- **Fail-closed verification.** The verifier rejects any encoding, control-flow edge, loop, stack
-  state, or memory access it cannot prove safe under the active profile.
+## A concrete example: closing slow HTTP connections
 
-## System architecture
+A slow client opens an HTTP connection and sends one byte every two seconds. If a server resets its timeout on every incoming byte, that connection stays open indefinitely.
 
-`zero` is a single binary (developed under Node 24 and compiled with `scriptc --strict`) that runs
-the static verifier, sample profiler, catalog validator, isolated host commands, built-in AArch64
-emulator, built-in WebAssembly interpreter, and project revision store. On Linux `x86_64` (and
-Linux `aarch64` when compiled from source), `zero` invokes the compiled C helper `guest-exec`
-(`native/guest-exec.c`) for isolated native execution and instruction tracing.
+In `examples/pingpong/intent.md`, the intent describes what the server does right now in present tense:
 
-<Figure
-  id="fig-system-architecture"
-  caption="Figure 1: Data flow across zerolang. Authors submit hex bytes to zero. The static verifier decodes with two in-process decoders and checks structural bounds. guest-exec or a built-in runtime executes accepted bytes. Accepted revisions are sealed with an external HMAC key."
->
-  <svg
-    viewBox="0 0 860 210"
-    width="860"
-    height="210"
-    xmlns="http://www.w3.org/2000/svg"
-    role="img"
-    aria-label="zerolang pipeline from hex submission through dual-decoder static verification to isolated execution and atomic revision storage"
-  >
-    <defs>
-      <marker id="zl-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ds-gray-900)" />
-      </marker>
-    </defs>
+```markdown
+# HTTP ping-pong server (excerpt from examples/pingpong/intent.md)
 
-    <rect x="10" y="20" width="180" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
-    <text x="24" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">1. Author Input</text>
-    <text x="24" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Instruction-framed hex</text>
-    <text x="24" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">intent.md + public.json</text>
-    <text x="24" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Fixed-slot byte edit</text>
-    <text x="24" y="142" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">; or # comments ignored</text>
-    <text x="24" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">by verifier &amp; store</text>
+Every tracked connection receives a fixed 3,000 ms total-connection deadline
+from accept (`accept_ms + 3000`). The deadline never resets on trickle bytes,
+so a client sending one byte every two seconds closes at 3,000 ms (swept every 250 ms).
 
-    <line x1="190" y1="105" x2="226" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+- Inactive slots store deadline `0` and stay untouched.
+- Active slots close when `now_ms >= deadline_ms` and stay open before that point.
+```
 
-    <rect x="228" y="20" width="212" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
-    <text x="242" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">2. Static Verifier</text>
-    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">x86-64, AArch64, wasm32/64</text>
-    <text x="242" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">CFG, loops &amp; memory proof</text>
-    <text x="242" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">ELF64 &amp; call contract check</text>
-    <text x="242" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">2nd decoder cross-check</text>
-    <text x="242" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-blue-900)">Fails closed (exit 1)</text>
+An agent authored `check_timeout` as 14 bytes of x86-64 machine code (`0x18ae..0x18bb` in `examples/pingpong/src/x86_64/pingpong.hex`). Two in-process decoders check the bytes, `zero verify-elf` checks all 26 inline syscall sites against 15 allowed Linux syscalls, and experimental `zero --experimental=prove` proved `check_timeout` across 3 verification conditions against `specs/check_timeout.spec.json`.
 
-    <line x1="440" y1="105" x2="476" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+## Keeping `intent.md` accurate
 
-    <rect x="478" y="20" width="182" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
-    <text x="492" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">3. Guest &amp; Emulators</text>
-    <text x="492" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">guest-exec (Linux native)</text>
-    <text x="492" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in AArch64 emu</text>
-    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in wasm32/64 interp</text>
-    <text x="492" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">W^X, guards, limits</text>
-    <text x="492" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">Fault class + trace</text>
+`zero` never parses `intent.md`. People stay in charge of `intent.md` and its supporting files, even when an agent drafts them:
 
-    <line x1="660" y1="105" x2="696" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+- **`intent.md` describes what the program is, never a plan.** Plans live in separate documents. Every pull request that changes behavior updates `intent.md` in the same commit so the intent matches the binary at every commit and reviewers read the intent diff first.
+- **Check the gap between intent and binary.** Run `zero --experimental=prove spec-fmt` to read formal contracts in infix notation next to `intent.md`, and ask a second agent which behaviors are **proved**, which are **statically checked**, which are **assumed**, and which are **tested, not proved**.
+- **Record edge-case rulings in `intent.md`.** When an ambiguity comes up, write the ruling into `intent.md` and add a literal case in `tests/public.json`.
 
-    <rect x="698" y="20" width="152" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
-    <text x="712" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">4. Atomic Store</text>
-    <text x="712" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">revisions/digest/</text>
-    <text x="712" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">HMAC receipt.json</text>
-    <text x="712" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">External key file</text>
-    <text x="712" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Atomic rename</text>
-    <text x="712" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">Verified rollback</text>
-  </svg>
-</Figure>
+Example review check on `examples/pingpong`:
 
-## Program layout and leaf ABIs
+- **Engineer:** How do the proofs and checks compare to `intent.md`, and what is tested, not proved?
+- **Agent:** Six pure leaves (`243` B, `40` verification conditions) carry SMT proofs under `--experimental=prove`, including the 14-byte `check_timeout` routine. `zero verify-elf` statically checked all 26 inline `syscall` sites against the 15 allowed Linux syscalls. The event loop (`main_loop`), unsigned `tv_nsec / 1_000_000` division, and `EMFILE` eviction are tested in `tests/pingpong.test.ts`, not proved.
 
-A zerolang project directory holds the working image `app`, its range table `project.json`, its
-specification files, optional `exceptions.json`, and an immutable store of accepted revisions:
+## Project structure on disk
+
+A zerolang project directory holds the intent and test files, the range table (`project.json`), the working binary (`app`), optional byte-pinned exceptions, and immutable accepted revisions:
 
 ```text
 project/
-  app                     working image (named byte ranges, trap slack)
-  project.json            schema, target, ABI, and fixed range specifications
-  intent.md               behavior, non-goals, resource limits, ambiguity rulings
-  tests/public.json       literal input and output cases
+  intent.md               present-tense behavior, non-goals, limits, edge-case rulings
+  tests/public.json       literal stdin_hex, stdout, exit, and resource limit cases
+  openapi.yaml            optional API schema or other supporting specs
+  project.json            schema, target, ISA profile, fixed ranges, allowed_syscalls
+  app                     working binary output (named byte ranges, trap slack)
   exceptions.json         optional reviewed, byte-pinned verifier exceptions
   revisions/
     current               pointer to the active accepted revision digest
-    <sha256>/app          immutable image snapshot
-    <sha256>/receipt.json evaluator-authenticated HMAC receipt
+    <sha256>/app          immutable binary snapshot
+    <sha256>/receipt.json external-key HMAC receipt
 ```
 
-<SpecCard title="Native leaf profiles" badge="v0.17.0" badgeVariant="blue">
-  <Kv label="x86-64 target"><code>linux-x86_64</code>, <code>zerolang-leaf-v1</code>: <code>rdi</code> = input ptr, <code>rsi</code> = len (<code>0..4,096</code>), <code>rax</code> = return, <code>0xCC</code> trap slack</Kv>
-  <Kv label="AArch64 target"><code>linux-aarch64</code>, <code>zerolang-leaf-arm64-v1</code>: <code>x0</code> = input ptr, <code>x1</code> = len (<code>0..4,096</code>), <code>x0</code> = return, <code>00 00 20 d4</code> (<code>brk #0</code>) trap slack, <code>x18</code> forbidden</Kv>
-  <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack</Kv>
-  <Kv label="Dual decoding">Every instruction is decoded by two in-process decoders (<code>builtin-x64</code>, <code>builtin-arm64</code>, <code>builtin-wasm32</code>)</Kv>
-  <Kv label="Extended profiles">x86-64: <code>zerolang-func-v2</code>, <code>zerolang-simd-v1</code>, <code>zerolang-module-v1</code>, <code>zerolang-avx2-v1</code>, <code>zerolang-avx512-v1</code>. AArch64: <code>zerolang-neon-arm64-v1</code>.</Kv>
-</SpecCard>
+No tool in `zero` compiles, assembles, synthesizes, relocates, or rewrites instructions. Machine code bytes are authored directly in instruction-framed `.hex` files.
 
-The 25-byte x86-64 leaf below sums the unsigned bytes of its input across 10 instructions, 1 loop,
-2 branches, and 0 stack bytes. Everything after `;` or `#` is a read-only annotation that the
-verifier discards.
+To inspect bytes directly, run `zero observe` for read-only disassembly, read `#` comments in `.hex` files, run `zero trace-leaf --predict` to find the first divergent instruction or register, or pass `--source` on runs and profiles to map addresses back to file, line, and label.
 
-```text title="leaf_sum, 25 bytes"
-0000: 31 c0          ; xor eax, eax
-0002: 48 85 f6       ; test rsi, rsi
-0005: 74 11          ; jz 0018
-0007: 31 d2          ; xor edx, edx
-0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
-000d: 48 01 c8       ; add rax, rcx
-0010: 48 ff c2       ; inc rdx
-0013: 48 39 f2       ; cmp rdx, rsi
-0016: 72 f1          ; jb 0009
-0018: c3             ; ret
-```
+## Four layers of checking and execution
 
-## Current scope and measured baseline
+1. **Dual in-process decoding.** Every used byte is decoded by two independent decoders compiled into `zero` (`builtin-x64`, `builtin-arm64`, `builtin-wasm32`). Any disagreement fails closed with `decoder-disagreement`.
+2. **Fail-closed static checks (`zero verify`, `verify-elf`, `verify-wasm-leaf`, `audit`).** Checks reducible CFG structure, bounded loop termination, constant jump tables, bounded recursion, 2-to-64-byte alignment, stack and callee-saved invariants, `W^X`, NX stack, CET (x86-64) and BTI/PAC (AArch64), statically checked `allowed_syscalls`, and byte-pinned `exceptions.json` ledgers.
+3. **Isolated execution and fuzzing (`guest-exec`, built-in emulators, `fuzz`).** On Linux `x86_64`, `guest-exec` runs candidates inside Linux namespaces, Landlock, `seccomp-bpf`, `W^X` mappings, `PROT_NONE` guard pages, and `ptrace` with 4 hardware debug slots. Linux AArch64 images run on the built-in AArch64 emulator on every platform, and WebAssembly modules run on the built-in interpreter.
+4. **Opt-in experimental proving and coverage (`--experimental=prove`, `zero coverage`).** `--experimental=prove` runs an SMT solver on pure routines across six targets (functional, WebAssembly Threads `interference-havoc`, and side-channel checks) and writes `zerolang-proof-receipt-v2` reports. `zero coverage` collects out-of-band machine-code coverage with LCOV 2.0 and JSON export.
 
-Every row below matches the `v0.17.0` release.
+## Current scope (`v0.17.0`)
 
-| Subsystem | State | Current scope |
-| --- | --- | --- |
-| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract`, `symbols` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves (including SSE2 scalar double decoding under `zerolang-simd-v1`), constant read-only jump tables on x86-64 and AArch64, whole static ELF64 images (including x86-64 CET, x86-64-v2 through x86-64-v4 CPU gates, and AArch64 BTI/PAC), relocation-free ELF64 function symbols (`symbols`, `--elf --symbol`), placed catalog bundles, and `exceptions.json` ledgers. Applies the project's ISA profile and the `allowed_syscalls` syscall policy to an ELF image. Infers and verifies `zerolang-contract-v1` signatures. |
-| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, statically verifies, executes, fuzzes, and profiles WebAssembly Core, SIMD, Memory64, and Threads/Atomics (`wasm32-*`, `wasm64-*`, `wasm{32,64}-{core,browser}-threads`) modules with dual decoders and the built-in interpreter (64 MiB default, 4 GiB hard `--max-memory` cap), including cooperative multi-thread scheduling and `--detect-races` conflict lint. |
-| `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` | Runs (Linux `x86_64` via `guest-exec`, Windows `x64` via WSL2 `guest-exec`, AArch64 on all hosts via built-in emulator) | Runs verified leaves and static ELF64 images with limits, hardware debug slots, `--predict` trace diffs, crash triage, and deterministic fuzzing (`--elf`, `--project`, `--wasm`). |
-| `profile` | Runs (all platforms) | Maps `perf script` samples to native hex lines, labels, and author comments, or profiles `.wasm` modules directly with `--wasm`. |
-| `new`, `create`, `project-abi`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, `elf64-pie-neon-bti-arm64`), rewrites a raw-range project's `abi`, and keeps HMAC receipts, public cases, and `--scripts` test suites. |
-| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `mcp`, `pack`, `skills`, `host-features` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements across x86-64, AArch64, wasm32, wasm64, and WebAssembly Threads, serves LSP diagnostics and hover for native targets, serves MCP tools over stdio, packs raw `.hex` sources, prints shipped skills, and reports host CPU features and ISA profiles. |
-| Routine catalog (`catalog validate`, `verify`, `place`) | 108 bundles (`@0.0.0`) | 89 x86-64 and 19 AArch64 bundles across 12 domains using `code.hex` as source, with separate `tests_digest` sealing and executable `zerolang-catalog-cases-v2` cases across 73 bundles. 104 verify statically without exception and 4 are pinned in `catalog/exceptions.json`. |
-| Experimental (`coverage`, `--experimental=hex-index`, `--experimental=prove`) | Experimental | [`coverage`](/docs/cli/coverage) collects out-of-band machine-code counters, exports LCOV 2.0 and JSON, annotates hex listings, and enforces threshold gates and pinned exclusions. `hex-index` provides `index`, `search`, `slice`, and `--scope` checks across x86-64, AArch64, wasm32, wasm64, and WebAssembly Threads. [`prove`](/docs/prove) provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT functional, shared-memory trap-safety (`--concurrency-model interference-havoc`), and side-channel `prove` for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf --symbol`), `wasm32`, `wasm64`, and `wasm32-threads` / `wasm64-threads`, with frozen `zerolang-proof-receipt-v2` reports and `--rlimit` stability gating. |
-| Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
+- **Targets:** `linux-x86_64`, `linux-aarch64` (static PIE ELF64), and 9 WebAssembly targets (`wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` with all 67 `0xfe` atomic opcodes).
+- **CLI and agent tools:** stable `zero` CLI commands including `zero mcp` (stdio MCP server) and `zero lsp`, plus experimental `coverage`, `--experimental=hex-index`, and `--experimental=prove`.
+- **Examples in the repository:** `examples/yes` (`352` B, checked) and 22 more standalone Linux CLI tools (checked), `examples/pingpong` (`6,349` B HTTP/1.1 server with 15 allowed syscalls checked and 6 pure leaves proved across 40 verification conditions), `examples/ocean` (`16,384` B static x86-64 ocean simulator, checked), and `examples/ocean-wasm` (`5,970` B `wasm32-browser` SIMD ocean simulator with 14 functions and 23 loops checked).
+- **Prebuilt releases:** 7 platforms (Linux x64 and arm64 glibc and musl, macOS arm64 and x64, Windows x64) with `CHECKSUMS.txt`.
 
-Measured baseline across the 108 shipped catalog bundles:
+## Trusted base and current limits
 
-| Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
-| --- | --- | ---: | ---: | ---: | --- |
-| [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
-| `catalog/cli/` | `linux-x86_64` | <Num>3</Num> | <Num>136</Num> | <Num>29</Num> | `self_verified` |
-| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>236</Num> | `self_verified` |
-| `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
-| `catalog/img/` | `linux-x86_64`, `linux-aarch64` | <Num>8</Num> | <Num>2,470</Num> | <Num>27</Num> | `self_verified` |
-| `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
-| `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
-| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>11</Num> | `self_verified` |
-| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>14</Num> | `self_verified` |
-| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>57</Num> | `audited_syscall_primitive` |
-| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>18</Num> | <Num>652</Num> | <Num>13</Num> | `audited_syscall_primitive` |
-| `catalog/utf8/` | `linux-x86_64` | <Num>3</Num> | <Num>561</Num> | <Num>34</Num> | `self_verified` |
-| Total | 89 x86-64, 19 AArch64 | <Num>108</Num> | <Num>17,489</Num> | <Num>483</Num> | 71 self-verified, 37 audited |
-
-## Limits and unimplemented features
-
-<Callout title="Not implemented in v0.17.0">
-  Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do not take a
-  `wasm32` or `wasm64` target yet and refuse with `target-not-implemented`. `wasm64-wasi`,
-  `wasi-threads`, `table64`, shared tables, multi-memory, and `memory.grow` on `wasm64-*` are
-  refused. Unprofiled `validate-wasm` and non-threads WebAssembly targets refuse shared memories.
-  Prebuilt releases ship `guest-exec-linux-x64` only (AArch64 execution uses the built-in emulator
-  unless `guest-exec` is built from source on Linux `aarch64`). Experimental `zero coverage`
-  currently supports `linux-aarch64` leaves and static ELF64 images plus `linux-x86_64` leaves, and
-  refuses unwired targets with `cov-backend-unavailable`. Experimental [`prove`](/docs/prove)
-  refuses floating-point, gather/scatter (`vpgather*`), compress/expand, and other unmodeled vector
-  instructions (`vpmaddubsw`, `bextr`, `shlx`, SSSE3 `pshufb`) under functional proving, refuses
-  shared-memory constant-time checks (`ct-shared-memory-unsupported`), and its constant-time checks
-  assume the selected CPU timing model.
+<Callout title="Limits in v0.17.0">
+  `zero` never parses `intent.md`, so people review `spec.json` and `tests/public.json` against
+  `intent.md`. Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do
+  not accept `wasm32` or `wasm64` targets yet (`target-not-implemented`). Prebuilt releases ship
+  `guest-exec-linux-x64` only, so AArch64 execution uses the built-in emulator unless `guest-exec`
+  is built from source on Linux `aarch64`. `zero coverage` and `--experimental=prove` are
+  experimental and subject to change. Side-channel checks assume the selected CPU timing model
+  (`cpu_timing_mode_attested: false`). A zerolang binary run directly on a host outside
+  `guest-exec` is not sandboxed.
 </Callout>
 
 ## Documentation map
 
 - [Install](/docs/install): install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
-- [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
+- [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project.
 - [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
-- [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG/loop/memory proofs, and call contracts.
-- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs on `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` behind `--experimental=prove`.
+- [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG, loop, and memory checks, and call contracts.
+- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs behind `--experimental=prove`.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
-- [Catalog](/docs/catalog): routine bundle layout, versioning rules, contracts, and shipped domains.
 - [WebAssembly](/docs/wasm): `wasm32` and `wasm64` (Memory64) targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
-- [Examples](/docs/examples): verified leaves and executable examples with test cases.
+- [Examples](/docs/examples): checked leaves and executable examples with test cases.
