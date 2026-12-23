@@ -158,6 +158,14 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     post.push({ buffer: name, bytes });
   }
 
+  /* The guest right-aligns this image against the top of its input region, so the base moves
+   * with the image length: a length that is not a multiple of the strictest alignment would
+   * hand an aligned routine a misaligned pointer even though every declared offset is aligned.
+   * Padding at the end keeps the base aligned and changes no buffer's bytes. */
+  let imageAlign = BUFFER_ALIGN;
+  for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
+  while (image.length % imageAlign !== 0) image.push(0);
+
   return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, post, target: contract.target } };
 }
 

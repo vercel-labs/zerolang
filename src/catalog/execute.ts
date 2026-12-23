@@ -427,11 +427,19 @@ function registerValue(reply: RunReply, reg: string): string | null {
   const steps = reply.run.trace;
   if (steps.length === 0) return null;
   const last = steps[steps.length - 1] as TraceStep;
-  if (reg === "rcx" && last.rcx !== undefined) return last.rcx;
-  if (reg === "rdx" && last.rdx !== undefined) return last.rdx;
-  if (reg === "x1" && last.x1 !== undefined) return last.x1;
-  if (reg === "x2" && last.x2 !== undefined) return last.x2;
-  return null;
+  const named: Record<string, string | undefined> = {
+    rdi: last.rdi,
+    rsi: last.rsi,
+    rcx: last.rcx,
+    rdx: last.rdx,
+    r8: last.r8,
+    r9: last.r9,
+    r10: last.r10,
+    r11: last.r11,
+    x1: last.x1,
+    x2: last.x2,
+  };
+  return named[reg] ?? null;
 }
 
 /** Two 64-bit values are equal when their canonical hex forms are: no arithmetic, so a
@@ -546,7 +554,8 @@ function runV2Cases(
     const planned = planCatalogCase(one, contract);
     if (!planned.ok) {
       const unsupported = planned.code === "case-unsupported";
-      if (!unsupported) report.failed += 1;
+      if (unsupported) report.skipped += 1;
+      else report.failed += 1;
       report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: planned.code + ": " + planned.message });
       continue;
     }
@@ -574,13 +583,14 @@ function runV2Cases(
       unverified: true,
       requireNamespaces: true,
       targetArch,
-      regs,
+      regs: plan.params.length === 0 ? undefined : regs,
       rwInput: plan.buffers.some((b) => b.writable),
       dumpInput: plan.post.length > 0,
     });
     if (reply.error !== "") {
       if (hostProblem(reply.error)) {
         report.host = reply.error;
+        report.skipped += 1;
         report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
         continue;
       }
