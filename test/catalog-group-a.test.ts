@@ -266,10 +266,93 @@ def load_routine(rel_dir, restype, argtypes):
     fn._page = page
     return fn
 
+
+def _num(v):
+    if isinstance(v, dict) and "u64" in v:
+        s = v["u64"]
+        return int(s, 16) if s.lower().startswith("0x") else int(s)
+    return v
+
+def _hex(v):
+    n = _num(v)
+    return format(n, "016x") if isinstance(n, int) and n >= 0 else None
+
+def unpack(c):
+    if "buffers" not in c:
+        return c
+    out = {"name": c["name"]}
+    bufs = c.get("buffers") or {}
+    params = c.get("params") or {}
+    for b, h in bufs.items():
+        out[b + "_hex"] = h
+    for name, p in params.items():
+        if isinstance(p, dict) and "buffer" in p:
+            out[name + "_hex"] = bufs[p["buffer"]]
+            out[name + "_offset"] = p.get("offset", 0)
+            out[name + "_len"] = p.get("len", 0)
+            out[name + "_init_hex"] = bufs[p["buffer"]]
+        else:
+            value = _num(p)
+            out[name] = value
+            out[name + "_hex"] = _hex(p)
+    for name, r in (c.get("returns") or {}).items():
+        if isinstance(r, dict) and "null" in r:
+            out["expected_" + name] = None
+            out["expected_offset"] = None
+        elif isinstance(r, dict) and "buffer" in r:
+            base = (params.get("buf") or {}).get("offset", 0)
+            out["expected_offset"] = r["offset"] - base
+        elif isinstance(r, dict) and "param" in r:
+            out["return_same_as_dst"] = True
+        else:
+            value = _num(r)
+            out["expected_" + name] = value
+            out["expected_" + name + "_hex"] = _hex(r)
+    for b, h in (c.get("post") or {}).items():
+        out["expected_" + b + "_hex"] = h
+    return out
+
+def _alias(o):
+    for side in ("a", "b"):
+        if side + "_ptr_offset" in o:
+            o[side + "_offset"] = o[side + "_ptr_offset"]
+        if side + "_ptr_len" in o:
+            o.setdefault(side + "_len", o[side + "_ptr_len"])
+    if "buf_hex" in o and "input_hex" not in o:
+        o["input_hex"] = o["buf_hex"]
+    if "buf_hex" in o and "shared_buf_hex" not in o:
+        o["shared_buf_hex"] = o["buf_hex"]
+    if "dst_init_hex" in o:
+        o.setdefault("dst_hex", o["dst_init_hex"])
+    if "expected_buf_hex" in o:
+        o.setdefault("expected_dst_hex", o["expected_buf_hex"])
+    if "expected_dst_hex" in o and "expected_buf_hex" not in o:
+        o["expected_buf_hex"] = o["expected_dst_hex"]
+    for key in ("diff", "len", "index", "equal", "written", "adler", "crc"):
+        if "expected_" + key in o:
+            o.setdefault("expected_rax", o["expected_" + key])
+    if "expected_rax" in o and "expected_rax_hex" not in o:
+        o["expected_rax_hex"] = format(o["expected_rax"], "016x") if o["expected_rax"] >= 0 else None
+    if "expected_hash" in o:
+        o.setdefault("expected_rax_hex", o["expected_hash_hex"])
+    if "expected_val" in o:
+        o.setdefault("expected_rax_hex", o["expected_val_hex"])
+    if "expected_adler" in o:
+        o.setdefault("expected", o["expected_adler"])
+    if "expected_crc" in o:
+        o.setdefault("expected", o["expected_crc"])
+    if "seed_hex" not in o and isinstance(o.get("seed"), int):
+        o["seed_hex"] = format(o["seed"], "016x")
+    if "arr_hex" in o and "input_u64_hex" not in o:
+        raw = bytes.fromhex(o["arr_hex"])
+        words = [raw[i:i+8][::-1].hex() for i in range(0, len(raw), 8)]
+        o["input_u64_hex"] = words
+    return o
+
 def load_public(rel_dir):
     path = os.path.join(root, "catalog", rel_dir, "tests", "public.json")
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)["cases"]
+        return [_alias(unpack(c)) for c in json.load(f)["cases"]]
 
 def guarded_buf(data: bytes):
     arr = (ctypes.c_uint8 * (len(data) + 2 * GUARD))()

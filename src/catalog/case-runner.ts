@@ -18,6 +18,7 @@ export type PlannedParam = PlannedRegister | PlannedSpan;
 export type PlannedBuffer = { name: string; offset: number; bytes: number[]; writable: boolean };
 
 export type PlannedExpectation =
+  | { name: string; kind: "null" }
   | { name: string; kind: "int"; dec: string; lo: number; hi: number }
   | { name: string; kind: "ptr"; buffer: string; offset: number }
   | { name: string; kind: "param"; param: string }
@@ -29,6 +30,8 @@ export type CasePlan = {
   buffers: PlannedBuffer[];
   params: PlannedParam[];
   returns: PlannedExpectation[];
+  /** The contract register each named return is read from. */
+  returnRegs: Record<string, string>;
   post: { buffer: string; bytes: number[] }[];
   target: string;
 };
@@ -38,6 +41,7 @@ export type PlanResult = { ok: true; plan: CasePlan } | { ok: false; code: strin
 const BUFFER_ALIGN = 16;
 
 function bytesOf(hex: string): number[] | null {
+  if (hex.trim().length === 0) return [];
   const parsed = parseHexInput(hex);
   return parsed.ok ? parsed.bytes : null;
 }
@@ -117,20 +121,29 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   }
 
   const returns: PlannedExpectation[] = [];
+  const returnRegs: Record<string, string> = {};
   for (const r of contract.abi.returns) {
     const expected: CaseReturnExpectation | undefined = one.returns[r.name];
     if (expected === undefined) continue;
     if (expected.kind === "u64") {
       const split = splitU64(expected.dec);
       returns.push({ name: r.name, kind: "int", dec: expected.dec, lo: split.lo, hi: split.hi });
+      returnRegs[r.name] = r.reg;
       continue;
     }
     if (expected.kind === "span") {
       returns.push({ name: r.name, kind: "ptr", buffer: expected.buffer, offset: expected.offset });
+      returnRegs[r.name] = r.reg;
       continue;
     }
     if (expected.kind === "param") {
       returns.push({ name: r.name, kind: "param", param: expected.param });
+      returnRegs[r.name] = r.reg;
+      continue;
+    }
+    if (expected.kind === "null") {
+      returns.push({ name: r.name, kind: "null" });
+      returnRegs[r.name] = r.reg;
       continue;
     }
     const bytes = bytesOf(expected.hex);
@@ -145,7 +158,15 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     post.push({ buffer: name, bytes });
   }
 
-  return { ok: true, plan: { name: one.name, image, buffers, params, returns, post, target: contract.target } };
+  /* The guest right-aligns this image against the top of its input region, so the base moves
+   * with the image length: a length that is not a multiple of the strictest alignment would
+   * hand an aligned routine a misaligned pointer even though every declared offset is aligned.
+   * Padding at the end keeps the base aligned and changes no buffer's bytes. */
+  let imageAlign = BUFFER_ALIGN;
+  for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
+  while (image.length % imageAlign !== 0) image.push(0);
+
+  return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, post, target: contract.target } };
 }
 
 /** Reads the 64-bit value a register holds, low and high words. */

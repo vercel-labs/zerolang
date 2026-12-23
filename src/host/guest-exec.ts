@@ -233,6 +233,8 @@ export type GuestRequest = {
   profileId?: string;
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
+  maxInput?: number;
   /**
    * Entry registers for a catalog case, in helper syntax: `rdi=0x2a,rsi=...`. The default
    * run sets rdi to the input buffer and rsi to its length, so naming registers is how a
@@ -499,6 +501,10 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--trace");
     args.push("--max-steps");
     args.push(String(req.maxSteps));
+  }
+  if (req.maxInput !== undefined) {
+    args.push("--max-input");
+    args.push(String(req.maxInput));
   }
   if (req.regs !== undefined) {
     const pairs: string[] = [];

@@ -20,7 +20,7 @@ export type CaseF32 = { kind: "f32"; hex: string };
 export type CaseVec4F = { kind: "vec4f"; hex: string };
 export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
 
-export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | CaseF32 | CaseVec4F;
+export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | { kind: "null" } | CaseF32 | CaseVec4F;
 
 export type CatalogCase = {
   name: string;
@@ -94,6 +94,33 @@ function mulAddDec(dec: string, mul: number, add: number): string {
 }
 
 /** A non-negative integer no larger than u64 max, as a canonical decimal string. */
+function subDec(a: string, b: string): string {
+  let borrow = 0;
+  let out = "";
+  let i = a.length - 1;
+  let j = b.length - 1;
+  while (i >= 0) {
+    let d = Number(a.charAt(i)) - borrow - (j >= 0 ? Number(b.charAt(j)) : 0);
+    if (d < 0) {
+      d += 10;
+      borrow = 1;
+    } else {
+      borrow = 0;
+    }
+    out = String(d) + out;
+    i -= 1;
+    j -= 1;
+  }
+  return stripZeros(out);
+}
+
+/** A signed 64-bit value as the unsigned 64-bit pattern its register holds. */
+function u64FromSigned(value: number): string | null {
+  const abs = Math.abs(value);
+  if (!Number.isSafeInteger(abs)) return null;
+  return subDec("18446744073709551616", String(abs));
+}
+
 function scalarDec(raw: JsonValue): string | null {
   if (raw.kind !== "obj") {
     const num = asSafeInt(raw);
@@ -174,6 +201,11 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
 
 function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Record<string, string>): CaseReturnExpectation | null {
   if (ret.kind === "int") {
+    if (raw.kind === "num" && raw.value < 0) {
+      if (!ret.signed) return null;
+      const dec = u64FromSigned(raw.value);
+      return dec === null ? null : { kind: "u64", dec };
+    }
     const dec = scalarDec(raw);
     return dec === null ? null : { kind: "u64", dec };
   }
@@ -181,6 +213,10 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
   if (obj === null) return null;
   const keys = sortedKeys(obj);
   if (ret.kind === "ptr") {
+    if (keys.length === 1 && keys[0] === "null") {
+      const isNull = objGet(obj, "null");
+      return ret.nullable && isNull !== null && isNull.kind === "bool" && isNull.value === true ? { kind: "null" } : null;
+    }
     if (keys.length !== 2 || keys[0] !== "buffer" || keys[1] !== "offset") return null;
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));

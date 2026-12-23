@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { ROOT } from "./harness.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { CASES_SCHEMA_V2, parseCases } from "../src/catalog/cases.ts";
+import { planCase } from "../src/catalog/case-runner.ts";
+import { runPublicCases } from "../src/catalog/execute.ts";
+
+function realContract(id: string): RoutineContract {
+  const parsed = parseJson(readFileSync(join(ROOT, "catalog", id, "contract.json"), "utf8"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
+  if (!parsed.ok) throw new Error("contract JSON did not parse");
+  const contract = validateContract(parsed.value);
+  assert.equal(contract.ok, true, contract.ok ? "" : JSON.stringify(contract.errors));
+  if (!contract.ok) throw new Error("contract did not validate");
+  return contract.value;
+}
+
+/** A contract for a routine with no parameters, shaped like a parsed one. */
+function noParamContract(returnReg: string): RoutineContract {
+  const base = realContract("arena/alloc@0.0.0");
+  return {
+    ...base,
+    id: "test/no_params",
+    abi: {
+      ...base.abi,
+      params: [],
+      returns: [{ reg: returnReg, name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    },
+  };
+}
+
+function casesFile(cases: unknown[]): unknown {
+  return { schema: CASES_SCHEMA_V2, cases };
+}
+
+// mov eax, 42 ; ret
+const RETURN_42 = [0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3];
+// mov rdi, 42 ; ret
+const RETURN_42_IN_RDI = [0x48, 0xc7, 0xc7, 0x2a, 0x00, 0x00, 0x00, 0xc3];
+
+test("a case with no parameters sends no register list and still runs", () => {
+  const raw = parseJson(JSON.stringify(casesFile([{ name: "constant", params: {}, returns: { out: 42 } }])));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("test/no_params", RETURN_42, raw.value, "linux-x86_64", noParamContract("rax"));
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.executed, 1, JSON.stringify(report.cases));
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+  assert.equal(report.skipped, 0);
+});
+
+test("a return in rdi is read from the trace, not ignored", () => {
+  const raw = parseJson(JSON.stringify(casesFile([{ name: "in_rdi", params: {}, returns: { out: 42 } }])));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("test/no_params", RETURN_42_IN_RDI, raw.value, "linux-x86_64", noParamContract("rdi"));
+  if (report.host !== "") return;
+  assert.equal(report.executed, 1, JSON.stringify(report.cases));
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+test("the case image is padded so an aligned pointer stays aligned", () => {
+  const contract = realContract("core/strlen@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        { name: "odd", buffers: { buf: "414243" }, params: { buf: { buffer: "buf", offset: 0, len: 3 }, max_len: 3 }, returns: { len: 1 } },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const cases = parseCases(raw.value, contract);
+  assert.equal(cases.ok, true, cases.ok ? "" : cases.message);
+  if (!cases.ok) return;
+  const planned = planCase(cases.value.cases[0] as Parameters<typeof planCase>[0], contract);
+  assert.equal(planned.ok, true, planned.ok ? "" : planned.message);
+  if (!planned.ok) return;
+  assert.equal(planned.plan.image.length % 16, 0, "the right-aligned base would be misaligned");
+});
+
+test("an unsupported case is reported as skipped, never as a silent zero", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "vector",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "00000000" } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", RETURN_42, raw.value, "linux-x86_64", contract);
+  assert.equal(report.executed, 0);
+  assert.equal(report.failed, 0);
+  assert.equal(report.skipped, 1, "an unexecutable case must be counted as skipped");
+  assert.match(report.cases[0]?.detail ?? "", /case-unsupported/);
+});
