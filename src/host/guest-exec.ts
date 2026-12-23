@@ -19,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
@@ -768,7 +769,7 @@ export function runGuest(req: GuestRequest): RunReply {
     const dumped: string = dumpInputPath(stdinPath);
     if (existsSync(dumped)) inputAfter = new Uint8Array(readFileSync(dumped));
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeDirRecursiveWithRetry(dir);
   if (reply.error !== "") return reply;
   return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null, inputAfter };
 }
@@ -1149,6 +1150,6 @@ export function runElf(req: ElfRequest): RunReply {
   writeFileSync(stdinPath, req.stdin);
   const args: string[] = elfArguments(req, elfPath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
-  rmSync(dir, { recursive: true, force: true });
+  removeDirRecursiveWithRetry(dir);
   return reply;
 }

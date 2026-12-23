@@ -19,11 +19,12 @@
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
  * still reaches it, within a fixed case budget.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
@@ -511,7 +512,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     }
   } finally {
     if (tempFixtureDir !== null) {
-      rmSync(tempFixtureDir, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(tempFixtureDir);
     }
   }
 

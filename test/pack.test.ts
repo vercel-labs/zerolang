@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { writePackFile } from "../src/cli/commands.ts";
 import { runCli } from "./harness.ts";
 
 function fresh(): string {
@@ -146,4 +147,46 @@ test("zero pack refuses oversized and non-regular --file inputs without reading 
       assert.match(fifoRes.stderr, /cannot read|not a regular file/);
     }
   }
+});
+
+test("writePackFile refuses live and dangling symlink outputs when O_NOFOLLOW is 0", () => {
+  const dir = fresh();
+  const payload = Buffer.from([0x31, 0xc0, 0xc3]);
+
+  // Regular new file and overwrite succeed when O_NOFOLLOW is 0.
+  const regularOut = join(dir, "regular.bin");
+  assert.deepEqual(writePackFile(regularOut, payload, false, 0), { ok: true });
+  assert.deepEqual(readFileSync(regularOut), payload);
+  const updated = Buffer.from([0x90, 0xc3]);
+  assert.deepEqual(writePackFile(regularOut, updated, false, 0), { ok: true });
+  assert.deepEqual(readFileSync(regularOut), updated);
+
+  // Live symlink output is refused before openSync and target is untouched.
+  const realTarget = join(dir, "target.bin");
+  writeFileSync(realTarget, "keep");
+  const liveSym = join(dir, "live-sym.bin");
+  symlinkSync(realTarget, liveSym);
+  const liveRes = writePackFile(liveSym, payload, false, 0);
+  assert.equal(liveRes.ok, false);
+  if (liveRes.ok === false) {
+    assert.equal(liveRes.code, "symlink-refused");
+  }
+  assert.equal(readFileSync(realTarget, "utf8"), "keep");
+
+  // Dangling symlink output is refused before openSync and missing target is not created.
+  const missingTarget = join(dir, "missing-target.bin");
+  const danglingSym = join(dir, "dangling-sym.bin");
+  symlinkSync(missingTarget, danglingSym);
+  const danglingRes = writePackFile(danglingSym, payload, true, 0);
+  assert.equal(danglingRes.ok, false);
+  if (danglingRes.ok === false) {
+    assert.equal(danglingRes.code, "symlink-refused");
+  }
+  let created = true;
+  try {
+    statSync(missingTarget);
+  } catch {
+    created = false;
+  }
+  assert.equal(created, false);
 });
