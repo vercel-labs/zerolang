@@ -6,10 +6,9 @@
  * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
  * limit-stopped runs are discarded and never pollute coverage counts.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
+import { closeSync } from "node:fs";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
 import { isArm64EmuBackend, isLeafCoverageBackendAvailable, runGuest, type RunReply } from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
@@ -295,12 +294,25 @@ export class CoverageAccumulator {
  * Writes a `CovRawFile` to `dir` using a deterministic content-derived filename
  * (`<run_id_hex16>.covraw.json`, avoiding PID-namespace collisions).
  */
-export function writeCovRawToDir(dir: string, file: CovRawFile): string {
-  mkdirSync(dir, { recursive: true });
+export function writeCovRawToDir(
+  dir: string,
+  file: CovRawFile,
+  rootBoundary: string | null = null,
+): string {
   const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
-  const outPath = join(dir, hex + ".covraw.json");
-  writeFileSync(outPath, serializeCovRawFile(file) + "\n", "utf8");
-  return outPath;
+  const fileName = hex + ".covraw.json";
+  const handle = openSafeDirFd(dir, rootBoundary);
+  try {
+    return writeFileInSafeDirFd(handle, fileName, serializeCovRawFile(file) + "\n");
+  } finally {
+    if (handle.fd >= 0) {
+      try {
+        closeSync(handle.fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
 }
 
 function expectedLeafResult(testCase: TestCase): number | null {

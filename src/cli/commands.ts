@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -140,6 +140,7 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
 import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
@@ -276,8 +277,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
-  "  zero coverage (report|merge) --project <dir> --counters <file-or-dir>...",
-  "                                          report or merge zerolang-covraw-v1 machine-code counters",
+  "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
+  "                                          report, annotate, export (lcov/json), or merge machine-code counters",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -2526,8 +2527,19 @@ function testCommand(args: Args): number {
       emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
       return EXIT_REFUSED_HOST;
     }
-    const outDir = coverageDirFlag !== null ? coverageDirFlag : join(project.dir, ".zero-coverage");
-    const covPath = writeCovRawToDir(outDir, covRan.covraw);
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    const rootBound: string | null =
+      coverageDirFlag !== null && isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",

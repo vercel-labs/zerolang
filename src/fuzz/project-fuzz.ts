@@ -9,7 +9,7 @@
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { readProjectExceptions } from "../audit/audit.ts";
@@ -39,6 +39,7 @@ import {
 } from "../host/guest-exec.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
@@ -626,8 +627,19 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     });
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
-      : join(project.dir, ".zero-coverage");
-    coverageFile = writeCovRawToDir(outDir, covRaw);
+      : defaultEvaluatorCoverageDir(project.dir);
+    const rootBound: string | null =
+      options.coverageDir !== undefined &&
+      options.coverageDir !== null &&
+      isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
+    try {
+      coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };
+    }
     coverageRunId = covRaw.run_id;
   }
 

@@ -165,6 +165,10 @@ const STEPS: Step[] = [
   // Linux x86_64 leaf coverage parity via guest-exec --coverage.
   { args: (dir) => ["test", "--project", dir, "--coverage", "--coverage-dir", join(dir, "x64-cov-out")] },
   { args: (dir) => ["coverage", "report", "--project", dir, "--counters", join(dir, "x64-cov-out"), "--format", "json"] },
+  // Annotated hex view and LCOV export parity.
+  { args: (dir) => ["coverage", "show", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out")] },
+  { args: (dir) => ["coverage", "show", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--only-uncovered"] },
+  { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "lcov", "--listing-dir", join(dir, "arm64-listings"), "-o", join(dir, "arm64-tested.info")] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
