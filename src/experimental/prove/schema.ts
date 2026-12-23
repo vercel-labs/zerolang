@@ -5,6 +5,7 @@
  * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
  * oversized inputs fail closed and compile statically under `scriptc --strict`.
  */
+import { CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
 import {
   MAX_JSON_CHARS,
   asArr,
@@ -1745,15 +1746,7 @@ const VALID_QUERY_ROLES = new Set<string>([
   "callee_entailment",
 ]);
 
-const VALID_CT_MODELS = new Set<string>([
-  "x86_64-doitm-v1",
-  "x86_64-no-mul-v1",
-  "aarch64-dit-v1",
-  "wasm32-ct-v1",
-  "wasm32-ct-strict-v1",
-  "wasm64-ct-v1",
-  "wasm64-ct-strict-v1",
-]);
+const VALID_CT_MODELS = new Set<string>(CT_MODEL_IDS);
 
 /**
  * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
@@ -1799,7 +1792,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (okVal === null || verdict === null || code === null || code.length === 0 || profile === null || profile.length === 0) {
     return { ok: false, code: "receipt-invalid", message: "missing required boolean/string report fields" };
   }
-  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32" && target !== "wasm64") {
+  if (target === null || !isProofTarget(target)) {
     return { ok: false, code: "receipt-invalid", message: `invalid target '${String(target)}'` };
   }
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
