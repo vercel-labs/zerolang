@@ -11,5 +11,6 @@
     "x86_64/proof-card.md": "sha256:f1d6d14fce10a568a33c849c4634fcfdf1bd01dc20b250f66569ff96eb146a26",
     "x86_64/rodata.hex": "sha256:b6595fedf47dcbca5cb69bb5f08d619b6130eb36fe3776ef3413c39a16a72249"
   },
-  "bundle_digest": "sha256:4aa17a07ac6ec5cf6ea4b9a8d4cd56b190df08b336c6043fb71d69427949bebb"
+  "bundle_digest": "sha256:91124783c6e134d1847d3fbfde34098e5dd0f30315fe9c26e23f7898a1e76ea2",
+  "tests_digest": "sha256:5f0a531497dd8bf8052fb2946c6d18ce062c7f270900489800eb2429500789e9"
 }

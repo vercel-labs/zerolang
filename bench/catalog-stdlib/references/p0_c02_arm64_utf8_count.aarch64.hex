@@ -1,0 +1,11 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 01 01 00 b4 ; cbz x1, done
+0008: 03 14 40 38 ; loop: ldrb w3, [x0], #1
+000c: 63 04 1a 12 ; and w3, w3, #0xc0
+0010: 7f 00 02 71 ; cmp w3, #0x80
+0014: 40 00 00 54 ; b.eq skip
+0018: 42 04 00 91 ; add x2, x2, #1
+001c: 21 04 00 f1 ; skip: subs x1, x1, #1
+0020: 41 ff ff 54 ; b.ne loop
+0024: e0 03 02 aa ; done: mov x0, x2
+0028: c0 03 5f d6 ; ret

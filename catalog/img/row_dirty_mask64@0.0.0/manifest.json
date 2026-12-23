@@ -10,5 +10,6 @@
     "intent.md": "sha256:c9cb0f1b0c2263f4e3493df613eec9f6b51efb713823dd848d901408b25883f7",
     "tests/public.json": "sha256:3c58b12889b8f700ca1483152422e8b2802a2b8f26a109f0bc33b6b6679f9570"
   },
-  "bundle_digest": "sha256:81dd3cf11fea44e5ffb482b20ae61f4d336c4da7071f6e72648d2c4e6653ddbc"
+  "bundle_digest": "sha256:b986a1de6e4cdcb95ce7ffec3f9d786f1c5290bf0c7baa3bc0fe2b4f827810df",
+  "tests_digest": "sha256:f6b637a9a40aa09b6c5a84efca5f4568e9c30e6d1fc3c86ea43a15ccd762d191"
 }

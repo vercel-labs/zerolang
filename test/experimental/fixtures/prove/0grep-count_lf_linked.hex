@@ -1,0 +1,29 @@
+; Linked 0grep count_lf routines at their exact relative offsets from 0grep.hex
+;   0x00000: count_lf_scalar (30 B)
+;   0x00120: count_lf_sse2 (113 B, calls -0x120 -> 0x00000)
+;   0x11b70: count_lf_avx2 (186 B, tail-calls -0x11a50 -> 0x00120)
+
+00000: 31 c0 48 85 f6 74 16 31 d2 0f b6 0c 17 83 f9 0a
+00010: 75 03 48 ff c0 48 ff c2 48 39 f2 72 ec c3
+
+00120: 66 0f 6e e0 66 0f 70 e4 00 66 0f ef ed 90 90 90
+00130: 66 0f ef f6 48 83 fe 10 72 26 90 90 90 90 90 90
+00140: f3 0f 6f 3f 66 0f 74 fc 66 0f f6 fd 66 0f d4 f7
+00150: 48 83 c7 10 48 83 ee 10 48 83 fe 10 73 e2 90 90
+00160: 66 48 0f 7e f0 66 0f 73 de 08 66 48 0f 7e f1 90
+00170: 48 01 c8 31 d2 b9 ff 00 00 00 48 f7 f1 90 90 90
+00180: 49 01 47 10 e8 77 fe ff ff 49 01 47 10 4c 89 ef
+00190: c3
+
+11b70: b8 0a 0a 0a 0a 49 83 bf f0 01 00 00 20 0f 82 9d
+11b80: e5 fe ff 48 81 fe 80 00 00 00 0f 82 90 e5 fe ff
+11b90: c5 f9 6e e0 c4 e2 7d 78 e4 c5 cd ef f6 c5 c5 ef
+11ba0: ff c5 d5 ef ed b9 3f 00 00 00 c4 61 5d 74 07 c4
+11bb0: 61 5d 74 4f 20 c4 61 5d 74 57 40 c4 61 5d 74 5f
+11bc0: 60 c4 41 3d fc c1 c4 41 2d fc d3 c4 41 3d fc c2
+11bd0: c4 c1 55 f8 e8 48 81 c7 80 00 00 00 48 81 ee 80
+11be0: 00 00 00 48 81 fe 80 00 00 00 72 04 ff c9 75 ba
+11bf0: c5 d5 f6 ef c5 cd d4 f5 48 81 fe 80 00 00 00 73
+11c00: a0 c4 e3 7d 39 f5 01 c5 c9 d4 f5 c5 d1 73 de 08
+11c10: c5 c9 d4 f5 c4 e1 f9 7e f0 49 01 47 10 c5 f8 77
+11c20: b8 0a 0a 0a 0a e9 f6 e4 fe ff

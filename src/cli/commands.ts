@@ -33,9 +33,11 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
+  digestBuffer,
   digestBytes,
   digestText,
   sealReceipt,
@@ -85,7 +87,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -127,9 +129,10 @@ import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
-import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
@@ -144,10 +147,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.15.0";
+export const VERSION = "0.16.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.15.0";
+export const VERIFIER_VERSION = "0.16.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -184,6 +187,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "fmt",
   "lint",
   "lsp",
+  "mcp",
   "catalog",
   "new",
   "create",
@@ -252,6 +256,7 @@ export const USAGE = [
   "  zero lint --file <path> [--base <hex>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
   "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
+  "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
@@ -632,7 +637,31 @@ type RangeRefusal = {
   offset: number | null;
   bytesHex: string | null;
   violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
 };
+
+type RangeRefusalPayload = {
+  ok: false;
+  code: string;
+  message: string;
+  offset: number | null;
+  violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
+};
+
+function formatRangeRefusal(refusal: RangeRefusal): string {
+  const payload: RangeRefusalPayload = {
+    ok: false,
+    code: refusal.code,
+    message: refusal.message,
+    offset: refusal.offset,
+    violatedInvariant: refusal.violatedInvariant,
+  };
+  if (refusal.callDiagnostic !== undefined) {
+    payload.callDiagnostic = refusal.callDiagnostic;
+  }
+  return JSON.stringify(payload, null, 2);
+}
 
 /**
  * Trap padding: after `usedLength`, every byte up to `capacity` must match the target's
@@ -844,14 +873,18 @@ export function verifyRangesScoped(
       targets: placed.targets,
     });
     if (result.ok === false) {
+      const refusal: RangeRefusal = {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
+      if (result.callDiagnostic !== undefined) {
+        refusal.callDiagnostic = result.callDiagnostic;
+      }
       return {
-        refusal: {
-          code: result.code,
-          message: result.message,
-          offset: result.offset,
-          bytesHex: result.bytesHex,
-          violatedInvariant: result.violatedInvariant,
-        },
+        refusal,
         verifiedRanges,
       };
     }
@@ -879,6 +912,7 @@ function runCases(
   leaf: readonly number[],
   tests: string,
   targetArch: string = DEFAULT_ARCH.id,
+  profileId?: string,
 ): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
   const parsed = parseSuite(tests);
   const results: CaseResult[] = [];
@@ -902,6 +936,7 @@ function runCases(
        * namespaces: the run is refused, the same way the command line refuses it. */
       requireNamespaces: true,
       targetArch,
+      profileId,
     });
     if (reply.error !== "") {
       /* A host that cannot build the helper, match the target architecture, give the guest
@@ -1009,7 +1044,7 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
-    const ran = runCases(usedBytes(app, range), project.tests, project.file.target);
+    const ran = runCases(usedBytes(app, range), project.tests, project.file.target, projectProfile(project).id);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
     }
@@ -1351,7 +1386,7 @@ function createCommand(args: Args): number {
     return refuse("suite-invalid", suite.message);
   }
   if (suite.kind === "cases") {
-    const ran = runCases(leaf, tests, shaped.target);
+    const ran = runCases(leaf, tests, shaped.target, profile.id);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
     }
@@ -1644,9 +1679,23 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
+  }
+  if (
+    target !== null &&
+    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
+  ) {
+    emit(JSON.stringify({
+      ok: false,
+      code: "target-not-implemented",
+      message: `WebAssembly threads offset checking is not yet implemented for target ${target}`,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
   }
   let text: string;
   try {
@@ -1818,13 +1867,7 @@ function editCommand(args: Args): number {
     project.file.target,
   );
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2049,13 +2092,7 @@ function writeCommand(args: Args): number {
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
   const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2554,7 +2591,7 @@ function testCommand(args: Args): number {
     }, null, 2));
     return EXIT_OK;
   }
-  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target);
+  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target, profile.id);
   const cases: { name: string; ok: boolean; detail: string }[] = [];
   for (const result of ran.results) {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });
@@ -2797,6 +2834,8 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  const unknownFlag = unknownFlagMessage("catalog place", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
@@ -2866,13 +2905,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
   if (refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(refusal));
     return EXIT_REJECTED;
   }
 
@@ -3259,7 +3292,7 @@ function writePackFile(outPath: string, buffer: Buffer, executable: boolean): Pa
 /**
  * `zero pack`: writes exact raw bytes from an authored `.hex` file to `--out`.
  *
- * Strips comments and fills skipped ruler offsets with `0x00` bytes via `parseHexWithGaps`.
+ * Strips comments and fills skipped ruler offsets with `0x00` bytes via `packHexWithGaps`.
  * Never assembles, relocates, or synthesizes any instruction byte.
  */
 function packCommand(args: Args): number {
@@ -3279,35 +3312,18 @@ function packCommand(args: Args): number {
       file + " is " + String(input.size) + " bytes, past the " + String(PACK_FILE_MAX_BYTES) + "-byte pack input bound",
     );
   }
-  const text = input.text;
-  const rawParsed = parseHexInput(text);
-  if (rawParsed.ok === false) {
+  const packed = packHexWithGaps(input.text);
+  if (packed.ok === false) {
     emit(JSON.stringify({
       ok: false,
-      code: rawParsed.error.code,
-      message: rawParsed.error.message,
-      line: rawParsed.error.line,
+      code: packed.error.code,
+      message: packed.error.message,
+      line: packed.error.line,
       file,
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const parsed = parseHexWithGaps(text, file);
-  if (parsed.ok === false) {
-    emit(JSON.stringify({
-      ok: false,
-      code: parsed.error.code,
-      message: parsed.error.message,
-      line: parsed.error.line,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
-  const bytes = parsed.map.bytes;
-  const buffer = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    buffer[i] = bytes[i] as number;
-  }
-  const written = writePackFile(outPath, buffer, executable);
+  const written = writePackFile(outPath, packed.buffer, executable);
   if (written.ok === false) {
     return refuse(written.code, written.message);
   }
@@ -3316,9 +3332,9 @@ function packCommand(args: Args): number {
     code: "packed",
     file,
     out: outPath,
-    bytes: bytes.length,
-    gaps: bytes.length - rawParsed.bytes.length,
-    sha256: digestBytes(bytes),
+    bytes: packed.buffer.length,
+    gaps: packed.gaps,
+    sha256: digestBuffer(packed.buffer),
     executable,
   }, null, 2));
   return EXIT_OK;
@@ -3446,6 +3462,9 @@ export function runCli(argv: readonly string[]): number {
     process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
+
+  const unknownFlag = unknownFlagMessage(command, args.slice(1));
+  if (unknownFlag !== null) return usageError(unknownFlag);
 
   if (command === "create" || command === "init") return createCommand(parsed);
   // `new` is the starting command: it takes the first template unless one is named, so a

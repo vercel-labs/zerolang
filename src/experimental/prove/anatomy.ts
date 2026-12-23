@@ -16,10 +16,11 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
+import { type AnatomyArch } from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
-export type AnatomyArch = "x86_64" | "aarch64" | "wasm32" | "wasm64";
+export type { AnatomyArch };
 
 export type AnatomyDiscoveryInput = {
   dir: string | null;

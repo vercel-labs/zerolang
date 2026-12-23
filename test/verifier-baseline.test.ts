@@ -276,7 +276,7 @@ test("baseline pins all 95 catalog bundles across validate, catalog verify, and 
   findBundleDirs(join(ROOT, "catalog"), "catalog", liveBundles);
   liveBundles.sort();
 
-  assert.equal(liveBundles.length, 95, "expected 95 catalog bundles in tree");
+  assert.equal(liveBundles.length, 102, "expected 102 catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, liveBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -317,7 +317,7 @@ test("baseline pins all 95 catalog bundles across validate, catalog verify, and 
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 91);
+  assert.equal(catalogOk, 98);
   assert.equal(catalogRefused, 4);
 });
 

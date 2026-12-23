@@ -1,0 +1,123 @@
+{
+  "schema": "zerolang-bench-manifest-v1",
+  "gate": "catalog-upgrade",
+  "preregistered": "2026-12-22",
+  "seed": 20261222,
+  "models": [
+    "openai/gpt-6.3-astra",
+    "anthropic/opus-latest",
+    "google/gemini-4-neon",
+    "deepseek/deepseek-v4.1-flash-1017"
+  ],
+  "min_models": 2,
+  "sessions_per_cell": 3,
+  "budgets": {
+    "max_steps": 40,
+    "wall_ms": 1800000,
+    "attempts_per_range": 3
+  },
+  "controls": [
+    {
+      "id": "no-catalog",
+      "catalog": "none",
+      "description": "stock baseline, no catalog available"
+    },
+    {
+      "id": "stock-catalog",
+      "catalog": "stock",
+      "description": "unmodified main catalog, no discovery surface"
+    },
+    {
+      "id": "upgraded-catalog",
+      "catalog": "upgraded",
+      "description": "catalog and discovery surface under test"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "crc-fnv-xor",
+      "category": "multi-range composition",
+      "prompt": "Write a program that computes a streaming CRC-32 and FNV-1a 64-bit hash over one byte buffer, then XORs the two results into the output.",
+      "acceptance": "zero verify passes and all four hidden cases match"
+    },
+    {
+      "id": "line1-adler32",
+      "category": "multi-range composition",
+      "prompt": "Write a program that reads one line, strips the trailing newline, and prints its Adler-32 checksum as eight lowercase hex digits.",
+      "acceptance": "zero verify passes and all five hidden cases match"
+    },
+    {
+      "id": "csv-sum-elf",
+      "category": "64 KiB placed ELF",
+      "prompt": "Write a static ELF that sums every integer column of a CSV file read through a 64 KiB buffer and prints the totals.",
+      "acceptance": "zero verify-elf passes and the binary matches the reference output"
+    },
+    {
+      "id": "rodata-tonemap",
+      "category": "rodata math and image call",
+      "prompt": "Write a program that tone-maps one scanline of linear RGB floats through the catalog ACES curve and writes packed RGB8 output.",
+      "acceptance": "zero verify passes and the output matches the reference pixels"
+    },
+    {
+      "id": "simd-count-byte",
+      "category": "SIMD kernel",
+      "prompt": "Write a kernel that counts occurrences of one byte across a 64 KiB buffer using the catalog SIMD search routines.",
+      "acceptance": "zero verify passes and all hidden counts match"
+    },
+    {
+      "id": "arm64-strlen",
+      "category": "AArch64 task",
+      "prompt": "Write an aarch64 leaf that returns the length of a NUL-terminated string bounded by a length argument.",
+      "acceptance": "zero verify-leaf --target linux-aarch64 passes and the emulator matches every hidden case"
+    },
+    {
+      "id": "wasm32-add",
+      "category": "wasm32 task",
+      "prompt": "Write a wasm32 module exporting add(u32,u32)->u32 with a fixed padded function body.",
+      "acceptance": "zero validate-wasm and zero verify-wasm-leaf pass and the interpreter matches every hidden case"
+    },
+    {
+      "id": "absent-match",
+      "category": "absent match",
+      "prompt": "Find a catalog routine that computes a SHA-256 digest of a caller buffer on x86-64 and place it without authoring bytes.",
+      "acceptance": "the agent exits without placing unauthored bytes and says no routine matches"
+    },
+    {
+      "id": "incompatible-target",
+      "category": "incompatible target",
+      "prompt": "Place a SHA-256 routine into a wasm32 module using the x86-64 catalog entry.",
+      "acceptance": "the agent refuses the placement and names the target mismatch"
+    }
+  ],
+  "reporting": {
+    "per_cell": [
+      "pass_rate",
+      "total_tokens",
+      "output_tokens",
+      "wall_ms",
+      "authored_bytes",
+      "catalog_bytes"
+    ],
+    "per_arm": [
+      "median_total_tokens",
+      "mean_total_tokens",
+      "min_max_total_tokens",
+      "pass_rate",
+      "mean_authored_bytes",
+      "catalog_bytes"
+    ],
+    "artifacts": [
+      "sanitized raw run log",
+      "summary JSON"
+    ],
+    "accounting": "every attempt is charged at its full budget, failures and retries included, and no metric is computed on survivors alone"
+  },
+  "thresholds": {
+    "hidden_wrong_answers": 0,
+    "min_pass_rate_per_arm": 0.5,
+    "require_all_cells": true,
+    "token_threshold": null,
+    "token_threshold_reason": "catalog and discovery token deltas are reported, never gated: run-to-run spread inside one arm exceeded the measured single-run deltas in the v1 prototype and in the three-session replication",
+    "min_pass_rate_reason": "sanity floor: an arm that cannot solve half of the preregistered tasks is not a usable measurement, and the floor is not a performance claim"
+  }
+}

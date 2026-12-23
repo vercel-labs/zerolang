@@ -239,3 +239,27 @@ test("the version and help examples in the CLI reference are the binary's output
   assert.equal(doc.includes(help.stdout.trimEnd()), true, "the page shows the help JSON");
   assert.equal(doc.includes("zero " + packageJson().version + " (linux-x86_64)"), true);
 });
+
+test("a flag the command does not read is a usage error, and nothing runs", () => {
+  const selfChecked = ["run-leaf", "trace-leaf", "run-elf", "fuzz", "trace", "coverage"];
+  const commands: string[][] = [["catalog", "validate"], ["catalog", "verify"], ["catalog", "place"], ["init"], ["read"]];
+  for (const command of ALL_COMMANDS) {
+    if (command !== "catalog" && command !== "mcp" && command.startsWith("--") === false) commands.push([command]);
+  }
+  for (const command of commands) {
+    const result = runCli([...command, "--bogus", "x"]);
+    assert.equal(result.status, 2, command.join(" "));
+    assert.equal(result.stdout, "", command.join(" "));
+    assert.equal(result.stderr.includes("--bogus"), true, command.join(" ") + ": " + result.stderr);
+    if (selfChecked.indexOf(command[0] as string) < 0) {
+      assert.equal((JSON.parse(result.stderr) as { message: string }).message, command.join(" ") + " has no flag --bogus");
+    }
+  }
+
+  const dir = join(mkdtempSync(join(tmpdir(), "zero-flags-")), "app");
+  assert.equal(runCli(["new", dir]).status, 0);
+  const before = runCli(["revisions", "--project", dir]).stdout;
+  const dropped = runCli(["write", "--project", dir, "--range", "leaf_main", "--leaf-hex", "31 c0 c3", "--test-file=cases.json"]);
+  assert.equal(dropped.status, 2);
+  assert.equal(runCli(["revisions", "--project", dir]).stdout, before, "no revision was published");
+});

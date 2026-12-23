@@ -4,10 +4,23 @@
  * one-step `zero coverage --project`.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
+
+import { runArm64ElfEmu } from "../src/arm64/emu/index.ts";
+import {
+  createEvaluatorScratchDir,
+  defaultEvaluatorCoverageDir,
+  isTrustedEvaluatorRootPath,
+  normalizeDarwinSystemPath,
+  openSafeDirFd,
+  writeFileInSafeDirFd,
+  writeFileSafeNoFollow,
+} from "../src/coverage/safe-io.ts";
+import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
@@ -396,4 +409,300 @@ test("regression: empty suite refused in one-step coverage, fresh --require-seal
     assert.equal(wasmFuzz.status, 2);
     assert.equal((JSON.parse(wasmFuzz.stderr) as { error: string }).error, "cov-backend-unavailable");
   });
+});
+
+test("security regression: test/fuzz/merge coverage writers refuse preplanted default filename symlinks, ancestor symlinks, and leaf symlinks", () => {
+  withTempKey((work) => {
+    const projDir = join(work, "arm64-sec");
+    const testsPath = join(work, "sec-tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "one_nl", stdin_hex: "610a", stdout: "1\n", exit: 0 }] }),
+      "utf8",
+    );
+    const created = runCli([
+      "new",
+      projDir,
+      "--template",
+      "elf64-pie-arm64",
+      "--leaf",
+      ARM64_COUNT_NL_HEX,
+      "--tests-file",
+      testsPath,
+    ]);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+
+    // Run once into a clean dir to learn the deterministic default filename (<run_id_hex16>.covraw.json)
+    const probeDir = join(work, "probe-cov");
+    const first = runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", probeDir]);
+    assert.equal(first.status, 0, first.stderr || first.stdout);
+    const defaultName = readdirSync(probeDir).find((f) => f.endsWith(".covraw.json"));
+    assert.ok(defaultName !== undefined);
+
+    // 1. Default zero test --coverage and zero fuzz --coverage write to an evaluator-owned dir
+    // STRICTLY OUTSIDE project.dir (so a symlink planted at <project>/.zero-coverage is NEVER used!).
+    const prevCovHome = process.env["ZERO_COVERAGE_HOME"];
+    const evalCovHome = join(work, "eval-cov-home");
+    process.env["ZERO_COVERAGE_HOME"] = evalCovHome;
+    try {
+      const victim1 = join(work, "victim-default.txt");
+      writeFileSync(victim1, "UNTOUCHED-DEFAULT\n", "utf8");
+      const outsideDir = join(work, "outside-dir");
+      mkdirSync(outsideDir, { recursive: true });
+      const plantedProjDir = join(projDir, ".zero-coverage");
+      symlinkSync(outsideDir, plantedProjDir);
+
+      const defaultTest = runCli(["test", "--project", projDir, "--coverage"]);
+      assert.equal(defaultTest.status, 0, defaultTest.stderr || defaultTest.stdout);
+      const dtJson = JSON.parse(defaultTest.stdout) as { coverage_file: string };
+      assert.equal(relative(projDir, dtJson.coverage_file).startsWith(".."), true);
+      assert.equal(dtJson.coverage_file.startsWith(defaultEvaluatorCoverageDir(projDir)), true);
+      assert.equal(readdirSync(outsideDir).length, 0);
+
+      const defaultFuzz = runCli(["fuzz", "--project", projDir, "--iterations", "2", "--seed", "1", "--coverage"]);
+      assert.equal(defaultFuzz.status, 0, defaultFuzz.stderr || defaultFuzz.stdout);
+      const dfJson = JSON.parse(defaultFuzz.stdout) as { coverage_file: string };
+      assert.equal(relative(projDir, dfJson.coverage_file).startsWith(".."), true);
+      assert.equal(readdirSync(outsideDir).length, 0);
+
+      // 2. Explicit --coverage-dir with a preplanted symlink at the predictable counter filename MUST fail closed!
+      const plantedExplicit = join(work, "planted-explicit");
+      mkdirSync(plantedExplicit, { recursive: true });
+      symlinkSync(victim1, join(plantedExplicit, defaultName));
+      const preplantedTest = runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", plantedExplicit]);
+      assert.equal(preplantedTest.status, 1);
+      assert.equal((JSON.parse(preplantedTest.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readFileSync(victim1, "utf8"), "UNTOUCHED-DEFAULT\n");
+
+      // Nested directory beneath a symlinked ancestor on --coverage-dir
+      const symParent = join(work, "sym-parent");
+      symlinkSync(outsideDir, symParent);
+      const nestedAncTest = runCli([
+        "test",
+        "--project",
+        projDir,
+        "--coverage",
+        "--coverage-dir",
+        join(symParent, "nested", "cov"),
+      ]);
+      assert.equal(nestedAncTest.status, 1);
+      assert.equal((JSON.parse(nestedAncTest.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readdirSync(outsideDir).length, 0);
+
+      // 3. Leaf symlink on zero coverage merge -o <symlink>
+      const victim2 = join(work, "victim-merge.txt");
+      writeFileSync(victim2, "UNTOUCHED-MERGE\n", "utf8");
+      const mergeLink = join(work, "merge-out.json");
+      symlinkSync(victim2, mergeLink);
+      const symMerge = runCli(["coverage", "merge", "--project", projDir, "--counters", probeDir, "-o", mergeLink]);
+      assert.equal(symMerge.status, 1);
+      assert.equal((JSON.parse(symMerge.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readFileSync(victim2, "utf8"), "UNTOUCHED-MERGE\n");
+
+      // 4. Native guest-exec --safe-write (real C openat/mkdirat/fstatat/renameat) direct test
+      const helper = guestBinaryPath();
+      if (process.platform === "linux" && helper.length > 0) {
+        const swOk = join(work, "sw-root", "deep", "file.covraw.json");
+        const okRes = spawnSync(helper, ["--safe-write", swOk, "--safe-write-root", work], {
+          input: "{\"safe\":true}\n",
+          encoding: "utf8",
+        });
+        assert.equal(okRes.status, 0, okRes.stderr || okRes.stdout);
+        assert.equal(readFileSync(swOk, "utf8"), "{\"safe\":true}\n");
+
+        // Swapped ancestor symlink refused via openat(O_DIRECTORY|O_NOFOLLOW)
+        const swBad = join(symParent, "deep", "nope.covraw.json");
+        const badRes = spawnSync(helper, ["--safe-write", swBad, "--safe-write-root", work], {
+          input: "NOPE\n",
+          encoding: "utf8",
+        });
+        assert.equal(badRes.status, 1);
+        assert.equal(readdirSync(outsideDir).length, 0);
+      }
+
+      // 5. Concurrent directory creation (EEXIST), macOS aliases, and helper-absent fail-closed checks
+      const sharedDir = join(work, "parallel-dir", "leaf");
+      const h1 = openSafeDirFd(sharedDir, work);
+      const h2 = openSafeDirFd(sharedDir, work);
+      writeFileInSafeDirFd(h1, "a.json", "{}\n");
+      writeFileInSafeDirFd(h2, "b.json", "{}\n");
+      if (h1.fd >= 0) closeSync(h1.fd);
+      if (h2.fd >= 0) closeSync(h2.fd);
+      assert.equal(normalizeDarwinSystemPath("/tmp/a/b", "darwin"), "/private/tmp/a/b");
+      assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+      // Bare /tmp is NEVER a trusted root; only private evaluator-owned 0700 roots qualify!
+      assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), false);
+      assert.equal(
+        isTrustedEvaluatorRootPath("/tmp/zerolang-coverage-1000/a.json", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+        true,
+      );
+      assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp/zerolang-coverage-1000"]), false);
+
+      // Fail-before/pass-after: when guest-exec is absent, untrusted project or bare /tmp dirs FAIL CLOSED!
+      assert.throws(
+        () => writeFileSafeNoFollow(join(projDir, "fallback.covraw.json"), "{}\n", projDir, ""),
+        /refusing path-based coverage write/,
+      );
+      assert.throws(
+        () => writeFileSafeNoFollow(join(work, "untrusted-tmp.covraw.json"), "{}\n", null, ""),
+        /refusing path-based coverage write/,
+      );
+      // Strict 0700 evaluator-owned dir outside project succeeds without helper; 0755 dir fails closed!
+      const strictEvalHome = join(work, "strict-eval-0700");
+      process.env["ZERO_COVERAGE_HOME"] = strictEvalHome;
+      const strictOut = join(defaultEvaluatorCoverageDir(projDir), "no-helper-ok.covraw.json");
+      writeFileSafeNoFollow(strictOut, "{\"safe\":true}\n", null, "");
+      assert.equal(readFileSync(strictOut, "utf8"), "{\"safe\":true}\n");
+      if (process.platform !== "win32") {
+        assert.equal(statSync(strictEvalHome).mode & 0o077, 0);
+      }
+
+      // Regression (PR #748 discussion_r5026164168): createEvaluatorScratchDir lies inside the private 0700
+      // evaluator root so one-step coverage --fuzz succeeds even when guest-exec is absent!
+      const scratch = createEvaluatorScratchDir(projDir, "fuzz-");
+      try {
+        assert.equal(isTrustedEvaluatorRootPath(scratch), true);
+        const scratchFile = join(scratch, "fuzz.covraw.json");
+        writeFileSafeNoFollow(scratchFile, "{\"fuzz\":true}\n", null, "");
+        assert.equal(readFileSync(scratchFile, "utf8"), "{\"fuzz\":true}\n");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+      const oneStepFuzz = runCli(["coverage", "--project", projDir, "--fuzz", "--iterations", "2", "--seed", "1"]);
+      assert.equal(oneStepFuzz.status, 0, oneStepFuzz.stderr || oneStepFuzz.stdout);
+      const looseHome = join(work, "loose-eval-0755");
+      mkdirSync(looseHome, { recursive: true });
+      chmodSync(looseHome, 0o755);
+      process.env["ZERO_COVERAGE_HOME"] = looseHome;
+      assert.throws(
+        () => writeFileSafeNoFollow(join(defaultEvaluatorCoverageDir(projDir), "loose.covraw.json"), "{}\n", null, ""),
+        /refusing shared or non-0700/,
+      );
+    } finally {
+      if (prevCovHome === undefined) delete process.env["ZERO_COVERAGE_HOME"];
+      else process.env["ZERO_COVERAGE_HOME"] = prevCovHome;
+    }
+  });
+});
+
+/** Builds a minimal 2-page static AArch64 ET_EXEC ELF whose page 1 calls mprotect(RW), rewrites page 2, calls mprotect(RX), calls page 2, and exits 0. */
+function buildSelfModifyingMprotectArm64Elf(): Uint8Array {
+  const totalSize = 0x3000; // 0x0000: ELF+phdr, 0x1000: page1 (VA 0x400000), 0x2000: page2 (VA 0x401000)
+  const buf = new Uint8Array(totalSize);
+  const dv = new DataView(buf.buffer);
+
+  // ELF64 header (64 bytes)
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; // ELFCLASS64
+  buf[5] = 1; // ELFDATA2LSB
+  buf[6] = 1; // EV_CURRENT
+  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(18, 183, true); // EM_AARCH64
+  dv.setUint32(20, 1, true); // EV_CURRENT
+  dv.setBigUint64(24, 0x400000n, true); // e_entry
+  dv.setBigUint64(32, 64n, true); // e_phoff
+  dv.setUint16(52, 64, true); // e_ehsize
+  dv.setUint16(54, 56, true); // e_phentsize
+  dv.setUint16(56, 1, true); // e_phnum
+
+  // 1 PT_LOAD (56 bytes at offset 64): PF_R | PF_X, file offset 0x1000, VA 0x400000, size 0x2000
+  dv.setUint32(64 + 0, 1, true); // PT_LOAD
+  dv.setUint32(64 + 4, 5, true); // PF_R | PF_X
+  dv.setBigUint64(64 + 8, 0x1000n, true); // p_offset
+  dv.setBigUint64(64 + 16, 0x400000n, true); // p_vaddr
+  dv.setBigUint64(64 + 24, 0x400000n, true); // p_paddr
+  dv.setBigUint64(64 + 32, 0x2000n, true); // p_filesz
+  dv.setBigUint64(64 + 40, 0x2000n, true); // p_memsz
+  dv.setBigUint64(64 + 48, 0x1000n, true); // p_align
+
+  // Page 1 (file offset 0x1000, VA 0x400000): mprotect(0x401000, 4096, RW) -> rewrite [0x401000] = movz x0,#0; ret -> mprotect(RX) -> blr x9 -> exit_group(0)
+  const page1Words = [
+    0xd2a00809, // movz x9, #0x40, lsl #16
+    0xf2820009, // movk x9, #0x1000        -> x9 = 0x401000
+    0xaa0903e0, // mov x0, x9
+    0xd2820001, // movz x1, #0x1000
+    0xd2800062, // movz x2, #3 (PROT_READ|PROT_WRITE)
+    0xd2801c48, // movz x8, #226 (mprotect)
+    0xd4000001, // svc #0
+    0x5280000a, // movz w10, #0x0000
+    0x72ba500a, // movk w10, #0xd280, lsl #16 -> movz x0, #0
+    0xb900012a, // str w10, [x9]
+    0x5280780a, // movz w10, #0x03c0
+    0x72bacbea, // movk w10, #0xd65f, lsl #16 -> ret
+    0xb900052a, // str w10, [x9, #4]
+    0xaa0903e0, // mov x0, x9
+    0xd2820001, // movz x1, #0x1000
+    0xd28000a2, // movz x2, #5 (PROT_READ|PROT_EXEC)
+    0xd2801c48, // movz x8, #226 (mprotect)
+    0xd4000001, // svc #0
+    0xd63f0120, // blr x9 (calls rewritten page 2!)
+    0xd2800bc8, // movz x8, #94 (exit_group)
+    0xd4000001, // svc #0
+  ];
+  for (let i = 0; i < page1Words.length; i++) {
+    dv.setUint32(0x1000 + i * 4, page1Words[i]! >>> 0, true);
+  }
+  // Page 2 (file offset 0x2000, VA 0x401000): originally contains `brk #0` (never executed unless overwritten!)
+  dv.setUint32(0x2000, 0xd4200000, true);
+  dv.setUint32(0x2004, 0xd4200000, true);
+  return buf;
+}
+
+test("security regression: ELF rewriting an executable page via mprotect gets zero coverage credit and fails closed with cov-code-modified", () => {
+  const elf = buildSelfModifyingMprotectArm64Elf();
+  const limits = {
+    timeoutMs: 2000,
+    cpuMs: 1000,
+    rssBytes: 16 * 1024 * 1024,
+    stdoutCap: 4096,
+    stderrCap: 4096,
+  };
+
+  // Sanity: without coverage sink, the self-modifying ELF executes cleanly and exits 0
+  const plain = runArm64ElfEmu({
+    elf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits,
+    maxCode: 0x10000,
+    maxInput: 4096,
+    stackBytes: 65536,
+    requireNamespaces: false,
+  });
+  assert.equal(plain.error, "", plain.detail);
+  assert.equal(plain.run.outcome, "exited");
+  assert.equal(plain.run.exit, 0);
+
+  // With coverage sink: rewritten page 2 (file offsets 0x2000, 0x2004) MUST receive ZERO hits,
+  // onCodeTampered MUST fire, and the emulator MUST fail closed with cov-code-modified!
+  const hitOffsets = new Set<number>();
+  const entryOffsets = new Set<number>();
+  let tamperedCalled = false;
+  const withCov = runArm64ElfEmu({
+    elf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits,
+    maxCode: 0x10000,
+    maxInput: 4096,
+    stackBytes: 65536,
+    requireNamespaces: false,
+    coverage: {
+      onEntry: (off: number) => entryOffsets.add(off),
+      onInsn: (off: number) => hitOffsets.add(off),
+      onBranch: () => {},
+      onCodeTampered: () => {
+        tamperedCalled = true;
+      },
+    },
+  });
+  assert.equal(tamperedCalled, true);
+  assert.equal(withCov.error, "cov-code-modified");
+  assert.equal(hitOffsets.has(0x2000), false);
+  assert.equal(hitOffsets.has(0x2004), false);
+  assert.equal(entryOffsets.has(0x2000), false);
 });

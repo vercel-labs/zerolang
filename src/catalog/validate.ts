@@ -43,16 +43,10 @@ export function sha256Buffer(data: Buffer): string {
   return "sha256:" + createHash("sha256").update(data).digest("hex");
 }
 
-/**
- * Canonical bundle digest:
- *   - `zerolang-manifest-v1`: SHA-256 of `<path> <sha256>\n` lines sorted by relative path.
- *   - `zerolang-manifest-v2`: prepends `kind <value>\n` before the sorted `<path> <sha256>\n` lines
- *     so mutating `kind` always changes `bundle_digest`.
- */
-export function computeBundleDigest(
-  files: readonly ManifestFileEntry[],
-  kind?: CatalogItemKind,
-): string {
+/** Test fixtures are sealed separately: they never change a bundle's artifact digest. */
+export const TESTS_PREFIX = "tests/";
+
+function canonicalLines(files: readonly ManifestFileEntry[], kind: CatalogItemKind | undefined): string {
   const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lines: string[] = [];
   if (kind !== undefined) {
@@ -61,7 +55,30 @@ export function computeBundleDigest(
   for (const entry of sorted) {
     lines.push(entry.path + " " + entry.sha256 + "\n");
   }
-  return sha256Buffer(Buffer.from(lines.join(""), "utf8"));
+  return lines.join("");
+}
+
+/**
+ * Canonical artifact digest over every sealed file. `tests/` entries are excluded: the seal
+ * binds code, rodata, contract, and intent, while test fixtures carry their own recorded
+ * digest (`tests_digest`) so migrating a case file never rewrites the artifact digest.
+ *   - `zerolang-manifest-v1`: SHA-256 of `<path> <sha256>\n` lines sorted by relative path.
+ *   - `zerolang-manifest-v2`: prepends `kind <value>\n` before the sorted lines so mutating
+ *     `kind` always changes `bundle_digest`.
+ */
+export function computeBundleDigest(
+  files: readonly ManifestFileEntry[],
+  kind?: CatalogItemKind,
+): string {
+  const sealed = files.filter((entry) => !entry.path.startsWith(TESTS_PREFIX));
+  return sha256Buffer(Buffer.from(canonicalLines(sealed, kind), "utf8"));
+}
+
+/** Canonical digest of the bundle's test fixtures, the value `tests_digest` records. */
+export function computeTestsDigest(files: readonly ManifestFileEntry[]): string | null {
+  const tests = files.filter((entry) => entry.path.startsWith(TESTS_PREFIX));
+  if (tests.length === 0) return null;
+  return sha256Buffer(Buffer.from(canonicalLines(tests, undefined), "utf8"));
 }
 
 
@@ -519,6 +536,19 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       path: "manifest.bundle_digest",
       message: `bundle_digest mismatch: expected ${manifest.bundle_digest}, computed ${expectedBundleDigest}`,
     });
+  }
+  const expectedTestsDigest = computeTestsDigest(manifest.files);
+  if (expectedTestsDigest !== null) {
+    if (manifest.tests_digest === null) {
+      issues.push({ path: "manifest.tests_digest", message: "bundle lists test fixtures but records no tests_digest" });
+    } else if (manifest.tests_digest !== expectedTestsDigest) {
+      issues.push({
+        path: "manifest.tests_digest",
+        message: `tests_digest mismatch: expected ${manifest.tests_digest}, computed ${expectedTestsDigest}`,
+      });
+    }
+  } else if (manifest.tests_digest !== null) {
+    issues.push({ path: "manifest.tests_digest", message: "tests_digest is recorded but the bundle lists no test fixtures" });
   }
 
   if (issues.length > 0) {

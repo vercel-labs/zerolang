@@ -60,6 +60,18 @@
  * Each `--argv VALUE` adds one argument, in order, and argv[0] is always `image`, so the
  * count a caller passes is one less than the argc the guest sees.
  *
+ * Catalog cases: [--regs NAME=VALUE,...] [--rw-input] [--dump-input FILE]
+ *        `--regs` sets the leaf's entry registers (rdi, rsi, rdx, rcx, r8, r9, rax, r10,
+ *        r11) from a comma-separated list, so a routine whose contract is not the
+ *        one-buffer leaf ABI can be entered. A register the list omits keeps the default:
+ *        rdi is the input buffer, rsi its length, and the rest are zero. `rsp` and `rip`
+ *        are refused because the helper owns the stack and the entry point, an unknown name
+ *        is refused, and so is a repeated one. `--rw-input` maps the input region writable,
+ *        which a routine with a write parameter needs; without it the input stays read-only.
+ *        `--dump-input` writes the input region back after the run, read through the tracer
+ *        at the return trap, so a case can compare its post images. All three are refused
+ *        for whole-program runs, and `--regs` is refused on an AArch64 build.
+ *
  * The reply carries a region table for every mapping the guest can touch, and, when the
  * guest faults, a 64-byte window from `rsp` read through PTRACE_PEEKDATA. The helper does
  * not decide what a fault means: it reports where the access landed, and the host names it.
@@ -624,6 +636,11 @@ typedef struct {
   const char *fixture_dir;
   const char *output_dir;
   uint64_t cpu_ms, rss_bytes;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  /* Bits mark the entries `--regs` named; unnamed entries keep the leaf defaults. */
+  uint32_t entry_regs_given;
+  uint64_t entry_regs[GUEST_ENTRY_REG_COUNT];
+#endif
 } guest_plan;
 #define MAX_REGIONS 64
 typedef struct {
@@ -633,7 +650,7 @@ typedef struct {
 /* Addresses only: the guest can read this page, and it is read-only before the guest
  * runs, so nothing here can change a verdict. */
 typedef struct {
-  volatile uint64_t code_base, code_len, input_base, stack_top, stack_base, stack_len, entry, top;
+  volatile uint64_t code_base, code_len, input_base, input_len, stack_top, stack_base, stack_len, entry, top;
   volatile int64_t root, fs, fixture, output;
   volatile int region_count;
   volatile region_rec region[MAX_REGIONS];
@@ -644,6 +661,13 @@ enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, 
 typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
 static shared_page *g_share;
+
+/* Where the parent writes the input region back, or NULL when the caller asked for none. */
+static const char *g_dump_input_path = NULL;
+/* A catalog case writes its writable spans, so the caller can ask for a writable input
+ * region. The default stays a read-only buffer, which is the leaf ABI every verifier
+ * receipt was written against. */
+static int g_rw_input = 0;
 static shared_page g_share_snap;
 
 enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
@@ -1424,11 +1448,12 @@ static void child_run(const guest_plan *plan) {
   if (input_pages_bytes > 0) {
     if (mprotect(body, input_pages_bytes, PROT_READ | PROT_WRITE) != 0) _exit(122);
     memcpy(body + input_pages_bytes - plan->input_len, plan->input, plan->input_len);
-    if (mprotect(body, input_pages_bytes, PROT_READ) != 0) _exit(122);
+    if (mprotect(body, input_pages_bytes, g_rw_input ? (PROT_READ | PROT_WRITE) : PROT_READ) != 0) _exit(122);
     add_region(REG_INPUT, PERM_R, (uint64_t)(uintptr_t)body, input_pages_bytes, 0);
   }
   uint8_t *buf = body + input_pages_bytes - plan->input_len;
   g_share->input_base = (uint64_t)(uintptr_t)buf;
+  g_share->input_len = plan->input_len;
   add_region(REG_INPUT_GUARD, PERM_NONE, (uint64_t)(uintptr_t)body + input_pages_bytes, PAGE, 0);
 
   uint64_t stack_total = 0;
@@ -1465,8 +1490,18 @@ static void child_run(const guest_plan *plan) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
 
   g_entry_code = (void *)(uintptr_t)g_share->code_base;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+    g_entry_regs[i] = plan->entry_regs_given & (1u << (unsigned)i) ? plan->entry_regs[i] : 0;
+  }
+  g_entry_regs[0] = plan->entry_regs_given & 1u ? plan->entry_regs[0] : (uint64_t)(uintptr_t)buf;
+  g_entry_regs[1] = plan->entry_regs_given & 2u ? plan->entry_regs[1] : plan->input_len;
+#else
+  /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
+   * so the leaf ABI values still have to be written here. */
   g_entry_buf = buf;
   g_entry_len = plan->input_len;
+#endif
   g_entry_stack = stack_top;
 
   long landlock_abi = 0;
@@ -1714,6 +1749,8 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
  * bytes land, so a leaf's execute slot keeps its offset here until the first stop. */
 static hw_config g_hw;
 
+
+
 /* The offset in the bytes the caller named that an address falls at, or 0 when it falls
  * outside every region that came from a file. The child recorded the regions, so the parent
  * reads the answer instead of recomputing where the image put its segments. */
@@ -1764,6 +1801,33 @@ static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t 
   if (!image_offset_of(rip, &off) || off >= file_len) return 0;
   if (rip < off) return 0;
   return guest_trap_at(code, file_len, rip - off, prev_rip, rip);
+}
+
+/* Write the guest's input region back while the guest is stopped at its return trap. The
+ * bytes are read out of the child's address space by the tracer, so the guest never sees a
+ * file and cannot influence the copy. A failed read or write is a setup error, never a
+ * short image the caller might mistake for the guest's work. */
+static int dump_input_region(int pid, const char *path, uint64_t len) {
+  if (g_share == NULL) return -1;
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return -1;
+  uint64_t off = 0;
+  while (off < len) {
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)(g_share->input_base + off), NULL);
+    if (word == -1 && errno != 0) {
+      close(fd);
+      return -1;
+    }
+    uint64_t take = len - off < 8 ? len - off : 8;
+    if (write(fd, &word, (size_t)take) != (ssize_t)take) {
+      close(fd);
+      return -1;
+    }
+    off += take;
+  }
+  if (close(fd) != 0) return -1;
+  return 0;
 }
 
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
@@ -1890,6 +1954,11 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          if (g_dump_input_path != NULL && dump_input_region(pid, g_dump_input_path, g_share->input_len) != 0) {
+            st->outcome = OUT_SETUP;
+            kill_and_reap(pid, st);
+            return;
+          }
           if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
           ptrace(PTRACE_CONT, pid, NULL, NULL);
           continue;
@@ -2016,6 +2085,68 @@ static int parse_u64(const char *text, uint64_t *value) {
   *value = (uint64_t)got;
   return 0;
 }
+
+#if GUEST_SUPPORTS_ENTRY_REGS
+/* The entry-register table holds one slot per name in GUEST_ENTRY_REG_NAMES, so a name the
+ * stub does not load cannot be claimed. `rsp` is refused because the helper owns the stack
+ * and `rip` because the entry point is the image's first byte. Each refusal carries its own
+ * code, so a caller can tell a typo from a register that may never be set. */
+static int parse_entry_regs(const char *spec, uint32_t *mask, uint64_t *values, const char **code) {
+  const char *p = spec;
+  if (*p == 0) {
+    *code = "usage";
+    return -1;
+  }
+  while (*p != 0) {
+    const char *eq = strchr(p, '=');
+    if (eq == NULL || eq == p) {
+      *code = "usage";
+      return -1;
+    }
+    size_t name_len = (size_t)(eq - p);
+    char name[8];
+    if (name_len >= sizeof name) {
+      *code = "reg-unknown";
+      return -1;
+    }
+    for (size_t i = 0; i < name_len; i++) {
+      char ch = p[i];
+      name[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+    }
+    name[name_len] = 0;
+    int index = -1;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+      if (strcmp(name, GUEST_ENTRY_REG_NAMES[i]) == 0) index = i;
+    }
+    if (index < 0) {
+      *code = (strcmp(name, "rsp") == 0 || strcmp(name, "rip") == 0) ? "reg-not-overridable" : "reg-unknown";
+      return -1;
+    }
+    if ((*mask & (1u << (unsigned)index)) != 0) {
+      *code = "reg-duplicate";
+      return -1;
+    }
+    const char *end = strchr(eq + 1, ',');
+    size_t value_len = end == NULL ? strlen(eq + 1) : (size_t)(end - (eq + 1));
+    char value_text[32];
+    if (value_len == 0 || value_len >= sizeof value_text) {
+      *code = "usage";
+      return -1;
+    }
+    memcpy(value_text, eq + 1, value_len);
+    value_text[value_len] = 0;
+    uint64_t value = 0;
+    if (parse_u64(value_text, &value) != 0) {
+      *code = "usage";
+      return -1;
+    }
+    values[index] = value;
+    *mask |= 1u << (unsigned)index;
+    p = end == NULL ? eq + 1 + value_len : end + 1;
+  }
+  return 0;
+}
+#endif
 
 /* `addr:len:rw`: the address, how many bytes the processor watches, and the access that
  * trips it. The hardware has a write watchpoint and a read-or-write watchpoint and no
@@ -2574,6 +2705,10 @@ static int safe_write_all(int fd, const uint8_t *buf, size_t len) {
   return 0;
 }
 
+/* Open an absolute directory path one component at a time with O_DIRECTORY|O_NOFOLLOW
+ * relative to `start_fd` (which must be an open directory fd). When `create_missing` is
+ * non-zero, creates missing directories with mkdirat(0700) and immediately opens them
+ * with O_DIRECTORY|O_NOFOLLOW so no mutable path string is ever reused across calls. */
 static int walk_dir_nofollow(int start_fd, const char *rel_path, int create_missing, int *out_fd) {
   int cur = dup(start_fd);
   if (cur < 0) return -1;
@@ -2623,6 +2758,10 @@ static int walk_dir_nofollow(int start_fd, const char *rel_path, int create_miss
   return 0;
 }
 
+/* Descriptor-anchored atomic file writer: walks every parent component via
+ * openat(O_DIRECTORY|O_NOFOLLOW), optionally pins a --safe-write-root boundary fd,
+ * rejects symlink/directory leaves via fstatat(AT_SYMLINK_NOFOLLOW), stages stdin into
+ * openat(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW), and commits via renameat(). */
 static int run_safe_write(const char *target_path, const char *root_path) {
   if (target_path == NULL || target_path[0] != '/') {
     return fail(2, "cov-write-failed", "--safe-write requires an absolute target path");
@@ -2706,6 +2845,7 @@ static int run_safe_write(const char *target_path, const char *root_path) {
     return fail(1, "cov-write-failed", "cannot stat target file");
   }
 
+  /* Create exclusive O_NOFOLLOW temp file relative to dir_fd. */
   char tmp_name[128];
   int tmp_fd = -1;
   uint64_t seed = (uint64_t)getpid() ^ now_us();
@@ -2724,6 +2864,7 @@ static int run_safe_write(const char *target_path, const char *root_path) {
     return fail(1, "cov-write-failed", "cannot allocate unique temp file");
   }
 
+  /* Stream stdin into tmp_fd with a 64 MiB cap. */
   const size_t max_bytes = 64u * 1024u * 1024u;
   size_t total = 0;
   uint8_t io_buf[65536];
@@ -2779,6 +2920,13 @@ int main(int argc, char **argv) {
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
   const char *safe_write_target = NULL, *safe_write_root = NULL;
+  const char *dump_input_path = NULL;
+  int rw_input = 0;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  uint32_t entry_regs_mask = 0;
+  uint64_t entry_reg_values[GUEST_ENTRY_REG_COUNT];
+  memset(entry_reg_values, 0, sizeof entry_reg_values);
+#endif
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
@@ -2810,6 +2958,10 @@ int main(int argc, char **argv) {
       coverage = 1;
       continue;
     }
+    if (strcmp(a, "--rw-input") == 0) {
+      rw_input = 1;
+      continue;
+    }
     if (strcmp(a, "--require-namespaces") == 0) {
       require_namespaces = 1;
       continue;
@@ -2836,6 +2988,16 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--code") == 0) code_path = v;
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
+    else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+
+    else if (strcmp(a, "--regs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      const char *reg_code = "usage";
+      if (parse_entry_regs(v, &entry_regs_mask, entry_reg_values, &reg_code) != 0) return fail(2, reg_code, v);
+#else
+      return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
     else if (strcmp(a, "--root") == 0) root_path = v;
     else if (strcmp(a, "--timeout-ms") == 0) timeout_ms = strtoull(v, NULL, 10);
     else if (strcmp(a, "--cpu-ms") == 0) cpu_ms = strtoull(v, NULL, 10);
@@ -2877,6 +3039,13 @@ int main(int argc, char **argv) {
   if (safe_write_target != NULL) {
     return run_safe_write(safe_write_target, safe_write_root);
   }
+  if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
+  if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
+#if GUEST_SUPPORTS_ENTRY_REGS
+  if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+#endif
+  g_dump_input_path = dump_input_path;
+  g_rw_input = rw_input;
   int flag_isa_level = ISA_LEVEL_V1;
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
@@ -3135,6 +3304,10 @@ int main(int argc, char **argv) {
     plan.output_dir = output_staged ? output_stage : NULL;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
+#if GUEST_SUPPORTS_ENTRY_REGS
+    plan.entry_regs_given = entry_regs_mask;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) plan.entry_regs[i] = entry_reg_values[i];
+#endif
     child_run(&plan);
     _exit(125);
   }

@@ -1,0 +1,130 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  DEFAULT_LIMITS,
+  dumpInputPath,
+  guestArguments,
+  runGuest,
+  type GuestRequest,
+} from "../src/host/guest-exec.ts";
+
+function leaf(code: readonly number[], extra: Partial<GuestRequest> = {}): GuestRequest {
+  return {
+    code: Uint8Array.from(code),
+    stdin: Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0]),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-x86_64",
+    ...extra,
+  };
+}
+
+function runOrSkip(req: GuestRequest): ReturnType<typeof runGuest> | null {
+  const reply = runGuest(req);
+  if (reply.error === "guest-exec-missing" || reply.error === "windows-not-wsl2" || reply.error === "wsl-not-wsl2") return null;
+  return reply;
+}
+
+// mov rax, rdi ; ret
+const RETURN_RDI = [0x48, 0x89, 0xf8, 0xc3];
+// mov rax, rsi ; ret
+const RETURN_RSI = [0x48, 0x89, 0xf0, 0xc3];
+// mov qword [rdi], 0x2a ; ret
+const STORE_42 = [0x48, 0xc7, 0x07, 0x2a, 0x00, 0x00, 0x00, 0xc3];
+
+test("guest arguments carry entry registers, a writable input, and a dump path", () => {
+  const args = guestArguments(leaf(RETURN_RDI, { regs: { rdi: "0x2a", rsi: "7" }, rwInput: true, dumpInput: true }), "/tmp/code.bin", "/tmp/x/stdin.bin");
+  const regsAt = args.indexOf("--regs");
+  assert.ok(regsAt >= 0);
+  assert.equal(args[regsAt + 1], "rdi=0x2a,rsi=7");
+  assert.ok(args.includes("--rw-input"));
+  const dumpAt = args.indexOf("--dump-input");
+  assert.ok(dumpAt >= 0);
+  assert.equal(args[dumpAt + 1], "/tmp/x/input-after.bin");
+  assert.equal(dumpInputPath("/tmp/x/stdin.bin"), "/tmp/x/input-after.bin");
+
+  const plain = guestArguments(leaf(RETURN_RDI), "/tmp/code.bin", "/tmp/x/stdin.bin");
+  assert.equal(plain.includes("--regs"), false, "a run that names no registers asks for none");
+  assert.equal(plain.includes("--rw-input"), false, "the input stays read-only unless asked");
+  assert.equal(plain.includes("--dump-input"), false);
+});
+
+test("entry registers enter a routine the one-buffer leaf ABI cannot address", () => {
+  const plain = runOrSkip(leaf(RETURN_RDI));
+  if (plain === null) return;
+  assert.equal(plain.error, "", plain.error);
+  assert.equal(plain.run.outcome, "returned");
+  assert.ok(Number.parseInt(String(plain.run.result), 16) > 0, "the default leaf enters with rdi at the input buffer");
+
+  const overridden = runOrSkip(leaf(RETURN_RDI, { regs: { rdi: "0x2a" } }));
+  if (overridden === null) return;
+  assert.equal(overridden.error, "", overridden.error);
+  assert.equal(Number.parseInt(String(overridden.run.result), 16), 42);
+
+  const rsi = runOrSkip(leaf(RETURN_RSI, { regs: { rsi: "7" } }));
+  if (rsi === null) return;
+  assert.equal(rsi.error, "", rsi.error);
+  assert.equal(Number.parseInt(String(rsi.run.result), 16), 7);
+});
+
+test("entry registers refuse the stack, the instruction pointer, and unknown names", () => {
+  const cases: { regs: Record<string, string>; code: string }[] = [
+    { regs: { rsp: "0x1" }, code: "reg-not-overridable" },
+    { regs: { rip: "0x1" }, code: "reg-not-overridable" },
+    { regs: { rbx: "0x1" }, code: "reg-unknown" },
+  ];
+  for (const one of cases) {
+    const reply = runOrSkip(leaf(RETURN_RDI, { regs: one.regs }));
+    if (reply === null) return;
+    assert.equal(reply.error, one.code, JSON.stringify(one.regs));
+  }
+});
+
+test("a writable input accepts a store and the dump returns the post image", () => {
+  const reply = runOrSkip(leaf(STORE_42, { rwInput: true, dumpInput: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "", reply.error);
+  assert.equal(reply.run.outcome, "returned");
+  assert.ok(reply.inputAfter !== undefined && reply.inputAfter !== null);
+  assert.deepEqual(Array.from(reply.inputAfter ?? []), [0x2a, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test("a run that faults keeps its structured verdict even when a dump was requested", () => {
+  const reply = runOrSkip(leaf(STORE_42, { dumpInput: true }));
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "fault", "the fault is still reported");
+  assert.equal(reply.inputAfter ?? null, null, "a run that never returned has no post image");
+});
+
+test("dump paths keep the separator of the host run directory", () => {
+  assert.equal(dumpInputPath("/tmp/x/stdin.bin"), "/tmp/x/input-after.bin");
+  assert.equal(dumpInputPath("C:\\Users\\agent\\run\\stdin.bin"), "C:\\Users\\agent\\run\\input-after.bin");
+  assert.equal(dumpInputPath("stdin.bin"), "input-after.bin");
+});
+
+test("the built-in AArch64 emulator refuses case options instead of ignoring them", () => {
+  // ret
+  const armRet = [0xc0, 0x03, 0x5f, 0xd6];
+  const withRegs = runGuest({
+    ...leaf(armRet),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "1" },
+  });
+  assert.equal(withRegs.error, "case-mode-unsupported");
+  const withDump = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, dumpInput: true });
+  assert.equal(withDump.error, "case-mode-unsupported");
+  const withRw = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, rwInput: true });
+  assert.equal(withRw.error, "case-mode-unsupported");
+});
+
+test("the default input stays read-only, so a store faults without the flag", () => {
+  const reply = runOrSkip(leaf(STORE_42));
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "fault", "the helper must not quietly writable-map the leaf input");
+  assert.notEqual(reply.run.signal, null);
+});
