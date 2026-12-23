@@ -1,10 +1,97 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "default_seed",
-      "state_hex": "853c49e6748fea9b",
-      "inc_hex": "da3e39cb94b95bdb",
-      "steps": 50
+      "name": "step_1",
+      "buffers": {
+        "state": "9bea8f74e6493c85db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 355248013,
+        "unit_f32": {
+          "bytes": "3065a93d",
+          "tolerance": 0.0
+        }
+      },
+      "post": {
+        "state": "1a7e9f07ca1530c8db5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_10",
+      "buffers": {
+        "state": "22b041cfa2f6f249db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3877580365,
+        "unit_f32": {
+          "bytes": "2e1f673f",
+          "tolerance": 0.0
+        }
+      },
+      "post": {
+        "state": "d52f7035bbd8c6b9db5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_25",
+      "buffers": {
+        "state": "134fa698aa90407fdb5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3736064035,
+        "unit_f32": {
+          "bytes": "d0af5e3f",
+          "tolerance": 0.0
+        }
+      },
+      "post": {
+        "state": "32af3e951f8495fedb5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_50",
+      "buffers": {
+        "state": "4a91fbd19acade65db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3670785447,
+        "unit_f32": {
+          "bytes": "bccb5a3f",
+          "tolerance": 0.0
+        }
+      },
+      "post": {
+        "state": "dd9b17d3bd9d7a43db5bb994cb393eda"
+      }
     }
   ]
 }

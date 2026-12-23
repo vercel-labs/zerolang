@@ -1,6 +1,6 @@
 ---
-title: Coverage
-description: Machine-code instruction, branch, routine, and hex-line coverage with LCOV 2.0 export and annotated hex view
+title: Coverage (experimental)
+description: Experimental machine-code instruction, branch, routine, and hex-line coverage with LCOV 2.0 export and annotated hex view
 summary: Collect out-of-band machine-code counters during zero test and zero fuzz, merge counter files, inspect uncovered hex lines, and export LCOV 2.0 tracefiles.
 related:
   - /docs/cli/project-commands
@@ -8,6 +8,12 @@ related:
   - /docs/cli/host-execution
   - /docs/reference/failure-codes
 ---
+
+<Callout type="warn" title="Experimental command">
+  `zero coverage` and the `--coverage` flags on `zero test` and `zero fuzz` are experimental.
+  Command flags, counter schemas, report fields, and backend support may change or be removed
+  without a major release.
+</Callout>
 
 `zero coverage` measures which verified machine-code bytes, instructions, branch outcomes, routines,
 and hex lines were executed during `zero test` and `zero fuzz`. All counters are collected

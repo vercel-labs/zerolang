@@ -62,14 +62,30 @@ Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--hex "<hex>"` | one of `--hex` or `--file` | Machine-code bytes as hex |
-| `--file <path>` | one of `--hex` or `--file` | Framed hex source file |
-| `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` |
+| `--hex "<hex>"` | one of `--hex`, `--file`, or `--elf` | Machine-code bytes as hex |
+| `--file <path>` | one of `--hex`, `--file`, or `--elf` | Framed hex source file |
+| `--elf <path>` | one of `--hex`, `--file`, or `--elf` | ELF64 binary to extract a symbol from (requires `--symbol`) |
+| `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | no | Disambiguate a duplicate symbol name inside `--elf` |
+| `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` (auto-detected from `--elf`) |
 | `--profile <id>` | no | Verifier profile id |
 | `--id <domain/name>` | no | Contract identifier (defaults to `inferred/routine`) |
 | `--overrides <path>` | no | JSON file overriding inferred parameter or return bounds |
 | `--calls <path>` | no | Call-target table for routines containing direct calls |
 | `--caller-va <int\|0xhex>` | no | Caller virtual address for resolving direct calls |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+## `zero symbols`
+
+Lists function symbols (`STT_FUNC` and `STT_GNU_IFUNC`) inside an ELF64 binary (`linux-x86_64` or
+`linux-aarch64`) without spawning `readelf`, `objdump`, or `nm`. Audits `PT_LOAD` page mapping and
+dynamic relocations (`PT_DYNAMIC` and allocated relocation sections) and reports non-overlapping
+executable byte union counts alongside each symbol's virtual address, file offset, and byte size.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | yes | ELF64 binary to inspect |
+| `--match <substring>` | no | Filter returned symbols to names containing `<substring>` |
 | `--json` | no | Accepted. The command always prints JSON. |
 
 ## `zero verify-leaf`
@@ -88,9 +104,12 @@ with the reason.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` or `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
-| `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--hex "<hex>"` | one of `--hex`, `--file`, or `--elf` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
+| `--file <path>` | one of `--hex`, `--file`, or `--elf` | A hex file. The report then also carries a `source` object for the refused offset. |
+| `--elf <path>` | one of `--hex`, `--file`, or `--elf` | An ELF64 binary to extract one relocation-free function symbol from (requires `--symbol`). Adds an `elf_symbol` provenance object with `verification_subject_digest` |
+| `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | no | Virtual address to disambiguate a duplicate symbol name inside `--elf` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` (auto-detected from `--elf`) |
 | `--profile <id>` | no | Verifier profile id for the selected target |
 | `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |
 | `--calls <path>` | no | A call-target table. Without it, a direct call is refused because its target cannot be resolved. |
@@ -432,20 +451,17 @@ the contract's memory and register obligations.
 
 ### Which cases run
 
-The guest leaf ABI hands a routine one read-only buffer in `rdi`, its length in `rsi`, and zero in
-`rax`, `rcx`, `rdx`, and `r8` to `r11`. A case runs when the bundle declares exactly that shape and
-the case's fields map onto it, so the mapping is per bundle and explicit:
+Bundles whose `tests/public.json` uses `"schema": "zerolang-catalog-cases-v2"` run directly from
+their `contract.json` layout in the isolated guest. The v2 runner packs every named buffer into one
+input image, sets entry integer and `xmm` vector registers, maps writable buffers and dumps post
+images for comparison, carries modified images across multi-step cases, maps fixed self-referential
+input addresses when declared, and permits bounded per-case syscalls for syscall bundles.
 
-- `core/strlen` runs every case: the buffer is `buf_hex`, the offset is `buf_offset`, and the length
-  register takes `max_len`.
-- `core/parse_i64_dec`, `core/parse_u64_dec`, and `core/parse_u64_hex` run every case: the buffer is
-  `input_hex`, the length register takes the buffer's length, and `rax`, `rcx`, and `rdx` are compared
-  from the run's last traced step.
-
-Every other bundle reports its cases under `skipped` with the reason: a writable buffer, a second
-pointer, a nonzero value in another register, or a file descriptor the guest does not have. A skipped
-case is never counted as a pass. A case that disagrees with its expectation is a refusal:
-`ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
+Legacy v1 `tests/public.json` bundles run only when an explicit leaf-ABI adapter maps their fields
+onto one read-only buffer in `rdi` and its length in `rsi` (`core/strlen`, `core/parse_i64_dec`,
+`core/parse_u64_dec`, and `core/parse_u64_hex`), and report other v1 cases under `skipped` with the
+reason. A skipped case is never counted as a pass. A case that disagrees with its expectation is a
+refusal: `ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
 
 A host that cannot run the helper at all runs no case and says so in `cases.host`. The static
 verdict stands on its own.

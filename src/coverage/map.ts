@@ -25,7 +25,7 @@ import { discoverJumpTables } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
 import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
-import { isWasm64Target, isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 import {
   COVERAGE_MAP_SCHEMA,
@@ -735,8 +735,15 @@ export function buildWasmCoverageMap(
     return { ok: false, code: "cov-target-unsupported", message: "unsupported WebAssembly target " + target, offset: null };
   }
   const targetInfo = wasmTargetById(target);
-  if (targetInfo === null) {
-    return { ok: false, code: "cov-target-unsupported", message: "unknown WebAssembly target " + target, offset: null };
+  if (targetInfo === null || isWasmThreadsTarget(target)) {
+    return {
+      ok: false,
+      code: "cov-target-unsupported",
+      message: isWasmThreadsTarget(target)
+        ? `WebAssembly threads coverage mapping is not supported for target ${target}`
+        : "unknown WebAssembly target " + target,
+      offset: null,
+    };
   }
   const wasmAbi = validateWasmTargetAndAbi(target, targetInfo.defaultAbi);
   if (wasmAbi.ok === false) {

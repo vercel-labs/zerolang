@@ -176,7 +176,10 @@ function firstOpcodeInfoFromHex(bytesHex: string): {
       hasAddr32 = true;
       continue;
     }
-    if (b === 0x66 || b === 0xf2 || b === 0xf3 || b === 0x2e || b === 0x3e || b === 0x26 || b === 0x64 || b === 0x65) {
+    if (
+      b === 0x66 || b === 0xf2 || b === 0xf3 || b === 0x2e || b === 0x3e || b === 0x26 || b === 0x64 || b === 0x65 ||
+      (b >= 0x40 && b <= 0x4f)
+    ) {
       continue;
     }
     firstByte = b;
@@ -186,16 +189,18 @@ function firstOpcodeInfoFromHex(bytesHex: string): {
 }
 
 const SSE_MNEMONICS: ReadonlySet<string> = new Set([
-  "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps",
+  "movaps", "movups", "movapd", "movupd", "movss", "movsd",
+  "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
   "movmskps", "movdqa", "movdqu", "movd", "movq",
-  "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
-  "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-  "minps", "minss", "maxps", "maxss",
+  "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+  "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+  "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
   "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
   "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
   "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
-  "andps", "andnps", "orps", "xorps", "pand", "pandn", "por", "pxor",
-  "comiss", "ucomiss", "cmpps", "cmpss",
+  "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
+  "pand", "pandn", "por", "pxor",
+  "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
   "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
   "shufps", "unpcklps", "unpckhps",
   "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
@@ -203,6 +208,7 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
   "pmovmskb",
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+  "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
   "packsswb", "packssdw", "packuswb",
 ]);
 
@@ -287,7 +293,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
     enc = "evex";
   } else if (info.firstByte === 0xc4 || info.firstByte === 0xc5) {
     enc = "vex";
-  } else if (SSE_MNEMONICS.has(op)) {
+  } else if (SSE_MNEMONICS.has(op) && ((op !== "movsd" && op !== "cmpsd") || info.firstByte === 0x0f)) {
     enc = "sse";
   }
 
@@ -469,14 +475,16 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     "packsswb", "packssdw", "packuswb",
   ], ["reg", "mem"], simdIntExact);
   addForms(m, "sse", [
-    "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps", "movmskps",
-    "andps", "andnps", "orps", "xorps",
-    "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
-    "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-    "minps", "minss", "maxps", "maxss",
-    "comiss", "ucomiss", "cmpps", "cmpss",
+    "movaps", "movups", "movapd", "movupd", "movss", "movsd",
+    "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps", "movmskps",
+    "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
+    "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+    "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+    "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+    "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
     "shufps", "unpcklps", "unpckhps",
     "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+    "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
   ], ["reg", "mem"], simdFpHavoc);
 
   // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 until zerolang-sse4-v1 ships,

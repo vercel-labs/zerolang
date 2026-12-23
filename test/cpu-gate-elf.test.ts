@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { ROOT, runCli } from "./harness.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
+import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
@@ -109,7 +110,10 @@ test("instruction-boundary x86-64 ISA scanner agrees with decode-x64.ts on all 9
     for (const b of baseline.bundles) {
       if (b.target !== "linux-x86_64") continue;
       x64Bundles += 1;
-      const hex = parseHexInput(readFileSync(join(ROOT, b.path, "x86_64", "code.hex"), "utf8"));
+      const resolvedPaths = resolveSealedRoutinePaths(join(ROOT, b.path));
+      assert.equal(resolvedPaths.ok, true, b.path);
+      if (!resolvedPaths.ok) continue;
+      const hex = parseHexInput(resolvedPaths.codeHexData.toString("utf8"));
       assert.equal(hex.ok, true, b.path);
       if (!hex.ok) continue;
       const dec = decodeLeaf(hex.bytes);

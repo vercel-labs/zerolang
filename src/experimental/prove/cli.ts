@@ -122,6 +122,17 @@ import {
   type ProofSubject,
 } from "./attestation.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfExecutableRange,
+  resolveElfSymbol,
+  type ParsedForeignElf,
+  type ResolvedElfSymbol,
+} from "../../foreign/elf-symbols.ts";
+import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -416,6 +427,11 @@ function buildCalleeScalarBoundObligations(
   return { ok: true, obligations };
 }
 
+type ElfCalleeContext = {
+  bytes: Uint8Array;
+  elf: ParsedForeignElf;
+};
+
 /**
  * Recursively prove a callee routine from `--callee` / `--callee-tail` and derive a sound
  * call-site summary strictly from the proved callee's own spec and decoded bytes.
@@ -431,6 +447,7 @@ function proveVerifiedCallee(
   timeoutMs: number,
   depth: number,
   evidenceSink: SolvedQueryRecord[],
+  elfCtx: ElfCalleeContext | null = null,
 ): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -478,22 +495,42 @@ function proveVerifiedCallee(
   const cBytes = cParsedHex.map.bytes;
 
   const absCalleeOff = callerStart + target;
-  if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
-    return {
-      ok: false,
-      result: jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
+  if (elfCtx !== null) {
+    // ELF call targets are virtual addresses: translate [calleeVa, calleeVa + len) through
+    // the PT_LOAD mapping and verify it lies inside a relocation-free executable segment.
+    const mapped = resolveElfExecutableRange(elfCtx.bytes, elfCtx.elf, absCalleeOff, cBytes.length);
+    if (mapped.ok === false) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: mapped.code === "elf-reloc-in-slice" ? "elf-reloc-in-slice" : "prove-callee-bytes-mismatch",
+            message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(cBytes.length)} B): ${mapped.message}`,
+          }),
+        ),
+      };
+    }
+    for (let b = 0; b < cBytes.length; b++) {
+      if (mapped.bytes[b] !== cBytes[b]) {
+        return {
           ok: false,
-          verdict: "ERROR",
-          code: "prove-callee-bytes-mismatch",
-          message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
-        }),
-      ),
-    };
-  }
-  for (let b = 0; b < cBytes.length; b++) {
-    if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-bytes-mismatch",
+              message: `callee bytes at target ${String(target)} (va 0x${absCalleeOff.toString(16)}) disagree with mapped executable ELF bytes at offset +0x${b.toString(16)}`,
+            }),
+          ),
+        };
+      }
+    }
+  } else {
+    if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
       return {
         ok: false,
         result: jsonOut(
@@ -502,16 +539,32 @@ function proveVerifiedCallee(
             ok: false,
             verdict: "ERROR",
             code: "prove-callee-bytes-mismatch",
-            message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+            message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
           }),
         ),
       };
+    }
+    for (let b = 0; b < cBytes.length; b++) {
+      if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-bytes-mismatch",
+              message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+            }),
+          ),
+        };
+      }
     }
   }
 
   const nestedCallees: CalleeSummaryHint[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink);
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink, elfCtx);
     if (!sub.ok) return sub;
     nestedCallees.push(sub.summary);
   }
@@ -1421,6 +1474,7 @@ type PreparedProve =
       solverBinarySha256: string | null;
       solverTrusted: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
+      elfSymbol: ElfSymbolProvenance | null;
     };
 
 function donePrep(result: ExperimentalResult): PreparedProve {
@@ -1480,7 +1534,59 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheMaxBytes = cacheMaxMb * 1024 * 1024;
   const cacheEnabled = !noCacheFlag;
 
-  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  const elfPath = flagValue(flags, "elf");
+  const symbolName = flagValue(flags, "symbol");
+  const symbolVaRaw = flagValue(flags, "symbol-va");
+  const explicitTargetFlag = flagValue(flags, "target");
+
+  if (elfPath === null && (symbolName !== null || symbolVaRaw !== null)) {
+    return donePrep(usageError("--symbol and --symbol-va require --elf <path>"));
+  }
+  let resolvedElfSymbol: ResolvedElfSymbol | null = null;
+  let elfCalleeCtx: ElfCalleeContext | null = null;
+  if (elfPath !== null && elfPath.length > 0) {
+    if (flagValue(flags, "hex") !== null || flagValue(flags, "dir") !== null || flagValue(flags, "wasm") !== null) {
+      return donePrep(usageError("--elf cannot be combined with --hex, --dir, or --wasm"));
+    }
+    if (symbolName === null || symbolName.length === 0) {
+      return donePrep(usageError("--elf requires --symbol <name>"));
+    }
+    const vaRes = parseNonNegIntFlag(symbolVaRaw, "symbol-va");
+    if (!vaRes.ok) return donePrep(vaRes.result);
+    const elfRead = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+    if (elfRead.ok === false) {
+      if (elfRead.kind === "too-large") {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "elf-too-large",
+              message: `${elfPath} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+            }),
+          ),
+        );
+      }
+      return donePrep(usageError(elfRead.detail));
+    }
+    const parsedElf = parseForeignElf(elfRead.bytes);
+    if (parsedElf.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedElf.code, message: parsedElf.message })));
+    }
+    if (explicitTargetFlag !== null && explicitTargetFlag !== parsedElf.elf.target) {
+      return donePrep(
+        usageError(`--target "${explicitTargetFlag}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`),
+      );
+    }
+    const symRes = resolveElfSymbol(elfRead.bytes, parsedElf.elf, symbolName, vaRes.value);
+    if (symRes.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
+    }
+    resolvedElfSymbol = symRes.resolved;
+    elfCalleeCtx = { bytes: elfRead.bytes, elf: parsedElf.elf };
+  }
+
+  const targetRaw = explicitTargetFlag ?? (resolvedElfSymbol !== null ? resolvedElfSymbol.target : "linux-x86_64");
   if (!isProofTarget(targetRaw)) {
     return donePrep(
       usageError(
@@ -1514,7 +1620,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
+  if (resolvedElfSymbol !== null) {
+    const rawSpec = flagValue(flags, "spec");
+    if (rawSpec === null || rawSpec.length === 0) {
+      return donePrep(usageError("missing required --spec <path>"));
+    }
+    specPath = rawSpec;
+    contractPath = flagValue(flags, "contract");
+    hintsPath = flagValue(flags, "hints");
+  } else if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -1638,7 +1752,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let imageBytes: readonly number[] = [];
   let sliceOffset = 0;
   let linkedImageSha256: string | null = null;
-  if (isWasmTarget) {
+  if (resolvedElfSymbol !== null) {
+    routineBytes = resolvedElfSymbol.codeBytes;
+    imageBytes = [];
+    sliceOffset = resolvedElfSymbol.vaddr;
+    linkedImageSha256 = resolvedElfSymbol.elfSha256;
+  } else if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
@@ -2000,7 +2119,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   } else {
     if (!smtOnlyGate) {
-      const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
+      const elfJumpTableCtx =
+        resolvedElfSymbol !== null
+          ? {
+              codeVa: resolvedElfSymbol.vaddr,
+              roRegions: resolvedElfSymbol.roRegions,
+              isPie: resolvedElfSymbol.elfType === "ET_DYN",
+            }
+          : null;
+      const leafCheck = verifyLeafWithStates(
+        routineBytes,
+        profile,
+        null,
+        parsedContract,
+        null,
+        undefined,
+        null,
+        elfJumpTableCtx,
+      );
       if (!leafCheck.ok) {
         return donePrep(
           jsonOut(
@@ -2387,6 +2523,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         timeoutMs,
         0,
         calleeEvidence,
+        elfCalleeCtx,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2403,6 +2540,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         timeoutMs,
         0,
         calleeEvidence,
+        elfCalleeCtx,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2514,6 +2652,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
     fragmentExits,
   });
   const pathCoverage = routineOnlyPathCoverage();
+  const elfSymbolProvenance: ElfSymbolProvenance | null =
+    resolvedElfSymbol !== null
+      ? buildSymbolSubjectAndProvenance(resolvedElfSymbol, {
+          profileId: effectiveProfileId,
+          abiId: profile.abi,
+          contractSha256,
+          specSha256,
+        }).provenance
+      : null;
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
@@ -2569,6 +2716,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           path_coverage: pathCoverage,
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
+          ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
         }),
       ),
     );
@@ -2690,6 +2838,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
             seal: null,
             ...(threadsReceipt !== null ? threadsReceipt : {}),
+            ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
           }),
         ),
       );
@@ -2740,6 +2889,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     solverBinarySha256: solverAttest.sha256,
     solverTrusted: solverAttest.trusted,
     buildSideChannelReceipt,
+    elfSymbol: elfSymbolProvenance,
   };
 }
 
@@ -2903,6 +3053,7 @@ function formatProveBatch(
       path_coverage: prep.pathCoverage,
       seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
+      ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
     }),
   );
 }

@@ -105,9 +105,7 @@
 #include <sys/syscall.h>
 #include <sys/user.h>
 #include <sys/wait.h>
-#if defined(__aarch64__)
 #include <sys/auxv.h>
-#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -133,6 +131,9 @@
 #define OUTPUT_QUOTA_INODES ((uint64_t)256)
 #define OUTPUT_COPY_MAX_DEPTH 16
 #define OUTPUT_EXPORT_DEADLINE_US ((uint64_t)10 * 1000000u)
+#define ROOT_QUOTA_BYTES ((uint64_t)1024 * 1024)
+#define ROOT_QUOTA_INODES ((uint64_t)64)
+#define ROOT_CLEANUP_MAX_DEPTH 64
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
 #define MAX_SEGMENTS 16
 #define MAX_ARGV 256
@@ -144,6 +145,8 @@
 /* What the child leaves with when it has no file system boundary at all: no chroot and no
  * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
 #define CHILD_NO_ISOLATION 124
+/* The caller pinned the input address and it was taken. No guest instruction ran. */
+#define CHILD_INPUT_ADDR 125
 /* The child could not map the image as its segments describe. */
 #define CHILD_ELF_LAYOUT 126
 /* The child could not give the guest the read-only fixture directory its caller asked for. */
@@ -343,6 +346,51 @@ static const syscall_name SYSCALL_NAMES[] = {
 
 /* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
 static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_sigreturn"};
+
+/* The syscalls a catalog case may add to a leaf's set. Every one of them acts on memory or on
+ * a descriptor the case itself opened, so a leaf that declares them still reaches no path the
+ * fixture directory does not serve. Anything else, exec or fork above all, is refused by name:
+ * a case cannot widen its own reach, only name what this list already holds. */
+static const char *const LEAF_CASE_SYSCALLS[] = {
+    "read",     "write",   "exit_group", "rt_sigreturn", "mmap",   "munmap", "mprotect",
+    "close",    "fstat",   "newfstatat", "getdents64",   "getcwd", "lseek",  "open",
+    "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3",
+};
+
+/* True when a name may be added to a leaf's set for a catalog case. */
+static int leaf_case_syscall_allowed(const char *name) {
+  for (size_t i = 0; i < sizeof LEAF_CASE_SYSCALLS / sizeof LEAF_CASE_SYSCALLS[0]; i++)
+    if (strcmp(LEAF_CASE_SYSCALLS[i], name) == 0) return 1;
+  return 0;
+}
+
+/* Refuses the first name in a list that a leaf case may not declare. */
+static int check_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  int seen = 0;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    seen = 1;
+    if (!leaf_case_syscall_allowed(token)) {
+      snprintf(bad, bad_size, "%s is not a syscall a leaf case may declare", token);
+      return -1;
+    }
+  }
+  if (!seen) {
+    snprintf(bad, bad_size, "the declared list is empty");
+    return -1;
+  }
+  return 0;
+}
 /* The whole-program default: what a static C program needs to start, read a directory,
  * write, and exit. The startup part was measured on a statically linked glibc program,
  * which reaches readlinkat, brk, arch_prctl, set_tid_address, set_robust_list, rseq,
@@ -428,21 +476,61 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
   return 0;
 }
 
+/* Syscalls that create filesystem entries directly. Omitted when chroot runs on a
+ * host-backed directory without tmpfs or Landlock so a guest cannot exhaust host inodes. */
+static int is_fs_create_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_creat
+    case SYS_creat:
+#endif
+#ifdef SYS_mkdir
+    case SYS_mkdir:
+#endif
+    case SYS_mkdirat:
+#ifdef SYS_mknod
+    case SYS_mknod:
+#endif
+    case SYS_mknodat:
+#ifdef SYS_symlink
+    case SYS_symlink:
+#endif
+    case SYS_symlinkat:
+#ifdef SYS_link
+    case SYS_link:
+#endif
+    case SYS_linkat:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
 /* Turn a declared set into one filter: the arch check, then one equality test per number
  * that jumps past the trap, then the trap. When `allow_path_meta` is 0 (Landlock-only, no
  * empty chroot), path-based metadata syscalls are omitted and `O_PATH` is rejected on
- * `openat`/`open` so a guest cannot stat or readlink host paths outside the fixture.
+ * `openat`/`open` so a guest cannot stat or readlink host paths outside the fixture. When
+ * `allow_create` is 0 (host-backed chroot without tmpfs or Landlock), creation syscalls
+ * and `O_CREAT`/`__O_TMPFILE` flags on `openat`/`open` are rejected.
  * SECCOMP_RET_TRAP aborts an undeclared syscall and raises SIGSYS so the tracer catches
  * the stop and kills the child with SIGKILL. */
-static void build_filter(int allow_path_meta) {
+static void build_filter(int allow_path_meta, int allow_create) {
   int plain[MAX_DECLARED];
   int m = 0;
   int guard_openat = 0;
   int guard_open = 0;
+  uint32_t open_reject_mask = 0;
+  if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
+  if (!allow_create) {
+    open_reject_mask |= (uint32_t)O_CREAT;
+#ifdef __O_TMPFILE
+    open_reject_mask |= (uint32_t)__O_TMPFILE;
+#endif
+  }
   for (int i = 0; i < g_declared_count; i++) {
     int nr = g_declared[i];
-    if (!allow_path_meta) {
-      if (is_path_metadata_syscall(nr)) continue;
+    if (!allow_path_meta && is_path_metadata_syscall(nr)) continue;
+    if (!allow_create && is_fs_create_syscall(nr)) continue;
+    if (open_reject_mask != 0) {
       if (nr == SYS_openat) {
         guard_openat = 1;
         continue;
@@ -473,7 +561,8 @@ static void build_filter(int allow_path_meta) {
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
     uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
     uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
 #ifdef SYS_open
   if (guard_open) {
@@ -482,7 +571,8 @@ static void build_filter(int allow_path_meta) {
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
     uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
     uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
 #endif
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
@@ -491,19 +581,39 @@ static void build_filter(int allow_path_meta) {
 }
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
+/* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
+ * needs exit_group, and the base set is what every leaf run has always had. */
+static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  g_declared_count = 0;
+  for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
+    if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    if (add_declared(token, bad, bad_size) != 0) return -1;
+  }
+  build_filter(1, 1);
+  return 0;
+}
+
 static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   g_declared_count = 0;
   if (spec == NULL) spec = "elf-static";
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
       if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1);
+    build_filter(1, 1);
     return 0;
   }
   if (strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
       if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1);
+    build_filter(1, 1);
     return 0;
   }
   char copy[1024];
@@ -520,7 +630,7 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
     snprintf(bad, bad_size, "the declared list is empty");
     return -1;
   }
-  build_filter(1);
+  build_filter(1, 1);
   return 0;
 }
 
@@ -616,7 +726,7 @@ typedef struct {
 } elf_segment;
 
 typedef struct {
-  uint64_t entry, phoff, phentsize, phnum;
+  uint64_t entry, phoff, phentsize, phnum, phdr_va;
   int count;
   elf_segment segment[MAX_SEGMENTS];
 } elf_image;
@@ -628,11 +738,14 @@ typedef struct {
   uint64_t code_len;
   const uint8_t *input;
   uint64_t input_len;
+  /* Non-zero when the caller pinned where the input must land. */
+  uint64_t input_addr;
   const elf_image *elf;
   int argc;
   const char *argv[MAX_ARGV];
   uint64_t stack_bytes;
   const char *root;
+  int root_tmpfs;
   const char *fixture_dir;
   const char *output_dir;
   uint64_t cpu_ms, rss_bytes;
@@ -745,6 +858,21 @@ static const char *g_dump_input_path = NULL;
  * region. The default stays a read-only buffer, which is the leaf ABI every verifier
  * receipt was written against. */
 static int g_rw_input = 0;
+/* A caller that needs to know where its input lands before the run names the address, and
+ * the mapping then fails rather than moving: a case that holds pointers into its own image
+ * cannot have them silently point somewhere else. */
+static uint64_t g_input_addr = 0;
+/* A re-entrant run makes several calls into the same process, so descriptor and futex state
+ * carries between them. Each call names its own entry registers; a call with none reuses the
+ * previous set, which is what a case that only changes one value wants. */
+#define MAX_CALLS 64
+static int g_calls = 1;
+#if GUEST_SUPPORTS_ENTRY_REGS
+static uint64_t g_call_regs[MAX_CALLS][GUEST_ENTRY_REG_COUNT];
+static uint32_t g_call_mask[MAX_CALLS];
+static uint32_t g_call_relative[MAX_CALLS];
+static int g_call_rows = 0;
+#endif
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -944,6 +1072,30 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       }
     }
   }
+  int phdr_mapped = 0;
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    if ((seg->flags & PF_R) == 0) continue;
+    uint64_t raw_file_off = 0, seg_file_end = 0;
+    if (add_u64(seg->file_off, seg->page_off, &raw_file_off) != 0 ||
+        add_u64(seg->file_off, seg->file_size, &seg_file_end) != 0) {
+      *error = "elf-segment";
+      return -1;
+    }
+    if (img->phoff >= raw_file_off && ph_end <= seg_file_end) {
+      uint64_t delta = img->phoff - seg->file_off;
+      if (add_u64(seg->base, delta, &img->phdr_va) != 0) {
+        *error = "elf-phdr-unmapped";
+        return -1;
+      }
+      phdr_mapped = 1;
+      break;
+    }
+  }
+  if (!phdr_mapped) {
+    *error = "elf-phdr-unmapped";
+    return -1;
+  }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
     uint64_t seg_end = 0;
@@ -1089,10 +1241,11 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     close(fd);
   }
 
-  /* argc, argv, the null that ends it, the null that ends an empty environment, and 13
-   * auxiliary pairs plus AT_NULL. The count is fixed, so the vector's address is known
-   * before any of it is written. */
-  const uint64_t aux_pairs = 14;
+  /* argc, argv, the null that ends it, the null that ends an empty environment, and 17
+   * auxiliary pairs plus AT_NULL. AT_SYSINFO_EHDR is intentionally omitted so runtimes
+   * fall back to real supervised syscalls rather than an unmapped vDSO page. The count
+   * is fixed, so the vector's address is known before any of it is written. */
+  const uint64_t aux_pairs = 18;
   const uint64_t words = 1 + (uint64_t)plan->argc + 1 + 1 + 2 * aux_pairs;
   top &= ~(uint64_t)15;
   uint64_t vec_bytes = 0, min_bytes = 0;
@@ -1105,17 +1258,20 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     sp -= 8; /* the ABI enters with a 16-byte aligned stack */
   }
   if (sp - base < 64) return -1;
-  uint64_t phdr = 0;
-  if (add_u64(img->segment[0].base, img->phoff, &phdr) != 0) return -1;
+  long clktck = sysconf(_SC_CLK_TCK);
+  uint64_t hz = clktck > 0 ? (uint64_t)clktck : (uint64_t)100;
+  uint64_t hwcap = (uint64_t)getauxval(AT_HWCAP);
+  uint64_t hwcap2 = (uint64_t)getauxval(AT_HWCAP2);
+  uint64_t execfn = plan->argc > 0 ? argp[0] : 0;
   uint64_t *w = (uint64_t *)(uintptr_t)sp;
   uint64_t k = 0;
   w[k++] = (uint64_t)plan->argc;
   for (int i = 0; i < plan->argc; i++) w[k++] = argp[i];
   w[k++] = 0;
   w[k++] = 0; /* envp is empty: the guest is given no environment */
-  w[k++] = 4; w[k++] = PAGE;                              /* AT_PHENT */
+  w[k++] = 4; w[k++] = img->phentsize;                    /* AT_PHENT */
   w[k++] = 5; w[k++] = img->phnum;                        /* AT_PHNUM */
-  w[k++] = 3; w[k++] = phdr;                              /* AT_PHDR */
+  w[k++] = 3; w[k++] = img->phdr_va;                      /* AT_PHDR */
   w[k++] = 6; w[k++] = PAGE;                              /* AT_PAGESZ */
   w[k++] = 9; w[k++] = img->entry;                        /* AT_ENTRY */
   w[k++] = 7; w[k++] = 0;                                 /* AT_BASE: no loader */
@@ -1124,9 +1280,13 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
   w[k++] = 12; w[k++] = (uint64_t)geteuid();              /* AT_EUID */
   w[k++] = 13; w[k++] = (uint64_t)getgid();               /* AT_GID */
   w[k++] = 14; w[k++] = (uint64_t)getegid();              /* AT_EGID */
+  w[k++] = 16; w[k++] = hwcap;                            /* AT_HWCAP */
+  w[k++] = 17; w[k++] = hz;                               /* AT_CLKTCK */
   w[k++] = 23; w[k++] = 0;                                /* AT_SECURE */
-  w[k++] = 25; w[k++] = random_bytes;                      /* AT_RANDOM */
-  w[k++] = 0; w[k++] = 0;                                  /* AT_NULL */
+  w[k++] = 25; w[k++] = random_bytes;                     /* AT_RANDOM */
+  w[k++] = 26; w[k++] = hwcap2;                           /* AT_HWCAP2 */
+  w[k++] = 31; w[k++] = execfn;                           /* AT_EXECFN */
+  w[k++] = 0; w[k++] = 0;                                 /* AT_NULL */
   if (k != words) return -1; /* the count above and the vector written here disagree */
   *sp_out = sp;
   return 0;
@@ -1442,7 +1602,48 @@ static int copy_output_stage(const char *stage_dir, const char *dest_dir, char *
   return rc;
 }
 
-static void cleanup_root_dir(const char *root_dir, int made_root, int output_staged, const char *output_stage) {
+static void remove_dir_contents_fd(int dir_fd, dev_t root_dev, int depth) {
+  if (depth > ROOT_CLEANUP_MAX_DEPTH) {
+    close(dir_fd);
+    return;
+  }
+  DIR *d = fdopendir(dir_fd);
+  if (d == NULL) {
+    close(dir_fd);
+    return;
+  }
+  int fd = dirfd(d);
+  int removed;
+  do {
+    removed = 0;
+    rewinddir(d);
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+      struct stat est;
+      if (fstatat(fd, ent->d_name, &est, AT_SYMLINK_NOFOLLOW) != 0) continue;
+      if (S_ISDIR(est.st_mode)) {
+        if (est.st_dev != root_dev) {
+          if (unlinkat(fd, ent->d_name, AT_REMOVEDIR) == 0) removed = 1;
+          continue;
+        }
+        int sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (sub_fd < 0 && errno == EACCES) {
+          (void)fchmodat(fd, ent->d_name, 0700, 0);
+          sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        }
+        if (sub_fd >= 0) remove_dir_contents_fd(sub_fd, root_dev, depth + 1);
+        if (unlinkat(fd, ent->d_name, AT_REMOVEDIR) == 0) removed = 1;
+      } else {
+        if (unlinkat(fd, ent->d_name, 0) == 0) removed = 1;
+      }
+    }
+  } while (removed);
+  closedir(d);
+}
+
+static void cleanup_root_dir(const char *root_dir, int made_root, int root_tmpfs,
+                             int output_staged, const char *output_stage) {
   if (output_staged && output_stage != NULL && output_stage[0] != 0) {
     umount2(output_stage, MNT_DETACH);
     rmdir(output_stage);
@@ -1454,7 +1655,18 @@ static void cleanup_root_dir(const char *root_dir, int made_root, int output_sta
       rmdir(fix_dir);
     }
   }
-  if (made_root && root_dir != NULL) rmdir(root_dir);
+  if (root_tmpfs && root_dir != NULL) {
+    umount2(root_dir, MNT_DETACH);
+  }
+  if (made_root && root_dir != NULL) {
+    int rfd = open(root_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (rfd >= 0) {
+      struct stat rst;
+      if (fstat(rfd, &rst) == 0) remove_dir_contents_fd(rfd, rst.st_dev, 0);
+      else close(rfd);
+    }
+    rmdir(root_dir);
+  }
 }
 
 /* ---- the child ------------------------------------------------------- */
@@ -1520,11 +1732,20 @@ static void child_run(const guest_plan *plan) {
   if (round_up_page(plan->input_len, &input_pages_bytes) != 0 ||
       add_u64(input_pages_bytes, 2 * PAGE, &input_total) != 0)
     _exit(122);
-  void *input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (input_run == MAP_FAILED)
-    input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (input_run == MAP_FAILED) _exit(122);
+  void *input_run;
+  if (plan->input_addr != 0) {
+    /* Pinned: the run fails if the address is taken, because the caller's case holds
+     * pointers computed against it. */
+    input_run = mmap((void *)(uintptr_t)plan->input_addr, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED) _exit(CHILD_INPUT_ADDR);
+  } else {
+    input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED)
+      input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (input_run == MAP_FAILED) _exit(122);
+  }
   uint8_t *body = (uint8_t *)input_run + PAGE;
   if (input_pages_bytes > 0) {
     if (mprotect(body, input_pages_bytes, PROT_READ | PROT_WRITE) != 0) _exit(122);
@@ -1614,8 +1835,11 @@ static void child_run(const guest_plan *plan) {
    * system in reach, which is a setup error and not a weaker run: the guest never starts. */
   if (!root_ok && !fs_ok) _exit(CHILD_NO_ISOLATION);
   /* When Landlock is the only filesystem boundary, tighten seccomp to block path-based
-   * metadata syscalls and O_PATH opens that Landlock does not restrict. */
-  if (!root_ok) build_filter(0);
+   * metadata syscalls and O_PATH opens that Landlock does not restrict. When chroot runs on
+   * a host-backed root without tmpfs or Landlock, also block filesystem entry creation. */
+  int allow_path_meta = root_ok ? 1 : 0;
+  int allow_create = (root_ok && !fs_ok && !plan->root_tmpfs) ? 0 : 1;
+  if (!allow_path_meta || !allow_create) build_filter(allow_path_meta, allow_create);
 
   /* The shared page carries addresses and the isolation result. Unmap it from the child
    * before stopping for the tracer so the guest has no mapping to remap or modify. */
@@ -1691,6 +1915,9 @@ typedef struct {
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
+  /* Each call a re-entrant run made, in order, and how many there were. */
+  int calls_done;
+  uint64_t call_results[MAX_CALLS];
   int have_vectors;
   uint8_t vectors[16][16];
   fault_rec fault;
@@ -2058,8 +2285,63 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
         }
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
+          int expected_calls = g_calls > 1 ? g_calls : 1;
+          if (expected_calls > MAX_CALLS) expected_calls = MAX_CALLS;
+          if (st->calls_done >= expected_calls || st->calls_done >= MAX_CALLS) {
+            fault_from_stop(pid, SIGTRAP, &st->fault);
+            st->have_fault = 1;
+            st->offset_known = 1;
+            st->outcome = OUT_FAULT;
+            kill_and_reap(pid, st);
+            return;
+          }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          st->call_results[st->calls_done] = st->result;
+          st->calls_done += 1;
+          /* A run that makes several calls re-enters the leaf here, in the same process and
+           * with the same page table, so descriptor and futex state carries between calls. The
+           * registers are the next call's, the stack starts over, and control resumes at the
+           * call instruction the stub's trap precedes. */
+#if GUEST_SUPPORTS_ENTRY_REGS
+          if (!program && g_calls > 1 && st->calls_done < g_calls) {
+            int row = st->calls_done < g_call_rows ? st->calls_done : g_call_rows - 1;
+            if (row < 0) row = 0;
+            int placed = 1;
+            /* Every call starts from the same default entry state a first call gets, with the
+             * input in rdi and its length in rsi, rather than from whatever the previous call
+             * left in the registers: a case states what a call receives, and nothing else. */
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              uint64_t value = i == 0 ? g_share_snap.input_base : i == 1 ? g_share_snap.input_len : 0;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              if ((g_call_mask[row] & (1u << (unsigned)i)) == 0) continue;
+              uint64_t value = g_call_regs[row][i];
+              if ((g_call_relative[row] & (1u << (unsigned)i)) != 0) value += g_share_snap.input_base;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
+            if (!placed) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap(pid, st);
+              return;
+            }
+            guest_set_sp(&regs, g_share_snap.stack_top);
+            guest_set_pc(&regs, guest_stub_after_trap(guest_trap_after_setup));
+            if (guest_set_regs(pid, &regs) != 0) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap(pid, st);
+              return;
+            }
+            prev_rip = guest_reg_pc(&regs);
+            /* The next call resumes in the mode the first one ran in: a traced or covered run
+             * single-steps every call, and the instruction budget counts across all of them,
+             * rather than the later calls running free of both. */
+            if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
+            else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
+            continue;
+          }
+#endif
 #if GUEST_SUPPORTS_ENTRY_REGS
           if (g_read_vecs) {
             if (read_vecs(pid, st->vectors) != 0) {
@@ -3419,6 +3701,20 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+    else if (strcmp(a, "--calls") == 0) {
+      char *end = NULL;
+      unsigned long parsed = strtoul(v, &end, 10);
+      if (end == NULL || *end != '\0' || parsed == 0 || parsed > MAX_CALLS) return fail(2, "calls", v);
+      g_calls = (int)parsed;
+    }
+    else if (strcmp(a, "--input-addr") == 0) {
+      char *end = NULL;
+      unsigned long long parsed = strtoull(v, &end, 0);
+      if (end == NULL || *end != '\0' || parsed == 0 || (parsed & (PAGE - 1)) != 0) {
+        return fail(2, "input-addr", v);
+      }
+      g_input_addr = (uint64_t)parsed;
+    }
 
     else if (strcmp(a, "--vecs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -3431,7 +3727,28 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--regs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       const char *reg_code = "usage";
-      if (parse_entry_regs(v, &entry_regs_mask, &entry_regs_relative, entry_reg_values, &reg_code) != 0) return fail(2, reg_code, v);
+      /* One row per --regs: the calls of a re-entrant run each name their own registers, and
+       * the same register named again in a later call is a different call, not a duplicate. */
+      uint32_t row_mask = 0, row_relative = 0;
+      uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
+      if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+#if GUEST_SUPPORTS_ENTRY_REGS
+      if (g_call_rows < MAX_CALLS) {
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];
+        g_call_mask[g_call_rows] = row_mask;
+        g_call_relative[g_call_rows] = row_relative;
+        g_call_rows += 1;
+      }
+      /* The first row is the first call's registers, which is also what a single-call run uses.
+       * Later rows belong to later calls and must not overwrite it. */
+      if (g_call_rows == 1) {
+        entry_regs_mask |= row_mask;
+        entry_regs_relative |= row_relative;
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+          if ((row_mask & (1u << (unsigned)i)) != 0) entry_reg_values[i] = row_values[i];
+        }
+      }
+#endif
 #else
       return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
 #endif
@@ -3486,12 +3803,21 @@ int main(int argc, char **argv) {
   }
   if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
+  /* A target without the entry-register helpers cannot re-enter a leaf, so it refuses the flag
+   * outright. This check must sit outside the positive guard, or it would be compiled away on
+   * exactly the architecture it exists for. */
+#if !GUEST_SUPPORTS_ENTRY_REGS
+  if (g_calls > 1) return fail(2, "calls-unsupported", GUEST_ARCH_NAME);
+#endif
 #if GUEST_SUPPORTS_ENTRY_REGS
   if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
+  if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
   if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
 #endif
   g_dump_input_path = dump_input_path;
   g_rw_input = rw_input;
+  if (elf_path != NULL && g_input_addr != 0) return fail(2, "leaf-only", "--input-addr");
   int flag_isa_level = ISA_LEVEL_V1;
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
@@ -3519,8 +3845,16 @@ int main(int argc, char **argv) {
   if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
   if (round_up_page(stack_bytes, &stack_bytes) != 0) return fail(2, "usage", "--stack-bytes");
   char bad_syscall[128] = {0};
-  if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0)
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (check_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "leaf-syscall", bad_syscall);
+  }
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (declare_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "unknown-syscall", bad_syscall);
+  } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
+  }
   if (elf_path == NULL) {
     /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
      * image holds every named buffer, so two 4 KiB spans already exceed the leaf's 4 KiB
@@ -3664,15 +3998,43 @@ int main(int argc, char **argv) {
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
   int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
 
-  /* An empty root for this run, created after the namespaces so it belongs to them. A
-   * caller may name one instead, which is how a host that cannot chroot is exercised. */
-  char root[] = "/tmp/zerolang-root-XXXXXX";
+  /* An empty root for this run, created after the namespaces so it belongs to them. Back it
+   * with a private size- and inode-limited tmpfs when the namespace allows mounting so a
+   * guest cannot consume host inodes even on hosts without Landlock. A caller may name a root
+   * instead, which is how a host that cannot chroot is exercised. */
+  char root[2048];
   int made_root = 0;
+  int root_tmpfs = 0;
   const char *root_dir = root_path;
-  if (root_dir == NULL && namespaces && mkdtemp(root) != NULL) {
-    chmod(root, 0755);
-    root_dir = root;
-    made_root = 1;
+  if (root_dir == NULL && namespaces) {
+    const char *tmp = getenv("TMPDIR");
+    int made = 0;
+    if (tmp != NULL && tmp[0] == '/') {
+      size_t len = strlen(tmp);
+      while (len > 1 && tmp[len - 1] == '/') len--;
+      if (len > 1 && len < sizeof root - 32) {
+        int n = snprintf(root, sizeof root, "%.*s/zerolang-root-XXXXXX", (int)len, tmp);
+        if (n > 0 && (size_t)n < sizeof root && mkdtemp(root) != NULL) made = 1;
+      }
+    }
+    if (!made) {
+      snprintf(root, sizeof root, "/tmp/zerolang-root-XXXXXX");
+      if (mkdtemp(root) != NULL) made = 1;
+    }
+    if (made) {
+      chmod(root, 0755);
+      root_dir = root;
+      made_root = 1;
+      if (id_map_ok) {
+        char root_opts[128];
+        snprintf(root_opts, sizeof root_opts, "size=%llu,nr_inodes=%llu,mode=0755",
+                 (unsigned long long)ROOT_QUOTA_BYTES,
+                 (unsigned long long)ROOT_QUOTA_INODES);
+        if (mount("tmpfs", root_dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, root_opts) == 0) {
+          root_tmpfs = 1;
+        }
+      }
+    }
   }
 
   /* A writable --output-dir is backed by a per-run quota-enforced tmpfs (aggregate byte
@@ -3683,12 +4045,12 @@ int main(int argc, char **argv) {
   int output_staged = 0;
   if (output_path != NULL) {
     if (!namespaces || !id_map_ok || root_dir == NULL) {
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "writable --output-dir requires an aggregate quota-enforced mount");
     }
     int n = snprintf(output_stage, sizeof output_stage, "%s/output", root_dir);
     if (n <= 0 || (size_t)n >= sizeof output_stage || mkdir(output_stage, 0755) != 0) {
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "cannot prepare quota-enforced mount point for --output-dir");
     }
     char opts[128];
@@ -3697,7 +4059,7 @@ int main(int argc, char **argv) {
              (unsigned long long)(OUTPUT_QUOTA_INODES + 1));
     if (mount("tmpfs", output_stage, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, opts) != 0) {
       rmdir(output_stage);
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "cannot mount quota-enforced tmpfs for --output-dir");
     }
     output_staged = 1;
@@ -3708,20 +4070,20 @@ int main(int argc, char **argv) {
    * lives. A write that nobody can read means the helper is gone. */
   int live[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(live) != 0) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "pipes");
   }
   for (int i = 0; i < 2; i++) {
     int fd = i == 0 ? out_pipe[0] : err_pipe[0];
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
-      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "setup", "nonblock");
     }
   }
 
   pid_t pid = fork();
   if (pid < 0) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
@@ -3750,12 +4112,14 @@ int main(int argc, char **argv) {
     plan.code_len = code_len;
     plan.input = input;
     plan.input_len = input_len;
+    plan.input_addr = g_input_addr;
     plan.elf = elf_path != NULL ? &image : NULL;
     plan.argc = 1 + extra_argc;
     plan.argv[0] = "image";
     for (int i = 0; i < extra_argc; i++) plan.argv[i + 1] = extra_argv[i];
     plan.stack_bytes = stack_bytes;
     plan.root = namespaces ? root_dir : NULL;
+    plan.root_tmpfs = root_tmpfs;
     plan.fixture_dir = fixture_path;
     plan.output_dir = output_staged ? output_stage : NULL;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
@@ -3791,7 +4155,7 @@ int main(int argc, char **argv) {
       free(st.cov_insns);
       free(st.cov_edges);
       kill_and_reap(pid, &st);
-      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "setup-failed", "cannot allocate coverage counter tables");
     }
     st.cov_code_len = code_len;
@@ -3811,33 +4175,39 @@ int main(int argc, char **argv) {
    * boundary. The run did not happen, and the reply says why, the same way a host without
    * namespaces is reported. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
+  }
+  /* The caller pinned where the input must land and that address was taken. The case's
+   * pointers are computed against it, so the run fails rather than moving. */
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_INPUT_ADDR) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "input-addr", "the pinned input address is already in use");
   }
   /* The child could not lay the image out as its own headers describe, or could not give
    * the guest the fixture directory. Either way no guest instruction ran. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_ELF_LAYOUT) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "elf-layout", "a segment address is already taken, or the stack is too small");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_FIXTURE) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_OUTPUT) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "output-unavailable", "the run cannot mount the output directory read-write");
   }
   /* The kernel refused the debug registers, so no guest instruction ran and the slots the
    * caller asked for were never there: the run is refused instead of going on without them. */
   if (g_hw.count > 0 && st.hw_armed < g_hw.count) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};
     if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
-      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "output-unavailable",
                   export_err[0] != 0 ? export_err : "failed to export staged output directory");
     }
@@ -3879,6 +4249,19 @@ int main(int argc, char **argv) {
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (g_calls > 1) {
+    /* One entry per call, in order, so a case can check what each call of a re-entrant run
+     * returned rather than only the last one. */
+    int ncalls = st.calls_done;
+    if (ncalls < 0) ncalls = 0;
+    if (ncalls > MAX_CALLS) ncalls = MAX_CALLS;
+    out_addf(&b, ",\"calls\":[");
+    for (int i = 0; i < ncalls; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
+    }
+    out_addf(&b, "]");
+  }
   out_addf(&b, ",\"exit\":%d", st.exit_code);
   if (st.have_vectors) {
     out_addf(&b, ",\"vectors\":[");
@@ -4076,6 +4459,6 @@ int main(int argc, char **argv) {
   fwrite(b.p, 1, b.n, stdout);
   free(st.cov_insns);
   free(st.cov_edges);
-  cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+  cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
   return 0;
 }

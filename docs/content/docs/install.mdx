@@ -7,7 +7,7 @@ related:
   - /docs/cli
 ---
 
-Install a prebuilt `zero` release binary (`0.16.0`) to run directly, or build from source to modify
+Install a prebuilt `zero` release binary (`0.17.0`) to run directly, or build from source to modify
 the repository and run the test, parity, and cross-check suites.
 
 ## Install a release binary
@@ -23,7 +23,7 @@ static `guest-exec` helper and installs it next to `zero`.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
-| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.16.0`). |
+| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.17.0`). |
 | `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin`. |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
 | `ZEROLANG_REPO` | `vercel-labs/zerolang` | Overrides the GitHub repository slug. |
@@ -36,8 +36,8 @@ Every release publishes seven `zero` binaries, the static Linux `x86_64` guest h
 
 | Platform | Binary asset | Guest helper asset | Supported execution |
 | --- | --- | --- | --- |
-| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 32 commands: native x86-64 via `guest-exec`, AArch64 via built-in emulator, WebAssembly via built-in interpreter |
-| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 32 commands (`guest-exec` is statically linked) |
+| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 35 commands: native x86-64 via `guest-exec`, AArch64 via built-in emulator, WebAssembly via built-in interpreter |
+| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 35 commands (`guest-exec` is statically linked) |
 | Linux `arm64` (glibc) | `zero-linux-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator, or native `guest-exec` when built from source) |
 | Linux `arm64` (musl) | `zero-linux-musl-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator, or native `guest-exec` when built from source) |
 | macOS `arm64` | `zero-darwin-arm64` | none | All static, catalog, hex, WebAssembly, and AArch64 commands (via built-in emulator). No native x86-64 Linux guest execution |
@@ -95,10 +95,10 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.16.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.17.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.16.0 (linux-x86_64)` and exits `0`, where the
+Without `--json`, `zero --version` prints `zero 0.17.0 (linux-x86_64)` and exits `0`, where the
 value in parentheses is the host platform the binary runs on. Place `dist/zero` (and
 `dist/guest-exec` on Linux) on `PATH`:
 

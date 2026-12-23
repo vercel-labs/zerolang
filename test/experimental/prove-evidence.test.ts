@@ -26,6 +26,7 @@ import {
   sha256Smt,
   solveVcBatchWithEvidence,
   solveVcWithEvidence,
+  solveVcWithEvidenceAsync,
   type SolvedQueryRecord,
   type VcSolveInput,
 } from "../../src/experimental/prove/index.ts";
@@ -528,4 +529,283 @@ test("Gate 0 live Z3: exact millisecond timeout (-t:<ms>) and CLI solved_queries
   assert.equal(ej.verdict, "EMITTED");
   assert.equal(ej.solved_query_set_sha256, null);
   assert.equal(ej.solved_queries.length, 0);
+});
+
+test("Gate 0 reduction checker: universal intro inside (ite (exists ...)) enforces eigenvariable freshness and exact assumption discharge", async () => {
+  // Invalid (SAT) original VC: `else` holds unconditionally under `∀q. m[q] != 0x2a`,
+  // while `then` claims `∀k < r. m[k] != 0x2a` without any hypothesis guaranteeing it.
+  const invalidIteOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (=> (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))) (= r #x0000000000000020)))",
+    "(assert (not (ite (exists ((q (_ BitVec 64))) (= (select m q) #x2a)) (forall ((k (_ BitVec 64))) (=> (bvult k r) (not (= (select m k) #x2a)))) (= r #x0000000000000020))))",
+    "(check-sat)",
+  ].join("\n");
+
+  const validElsePart = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (=> (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))) (= r #x0000000000000020)))",
+    "(assert (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))))",
+    "(assert (not (= r #x0000000000000020)))",
+    "(check-sat)",
+  ].join("\n");
+
+  // Negative 1: `then`-branch adds a pending assumption constraining the Skolem `sk_0`.
+  const constrainedThenPending = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (not (bvult sk_0 r)))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg1 = checkVcReduction(invalidIteOrig, [constrainedThenPending, validElsePart]);
+  assert.equal(rNeg1.ok, false, "constrained Skolem via pending assumption in then-branch must be rejected");
+  if (!rNeg1.ok) assert.equal(rNeg1.code, "reduction-unchecked-assertion");
+
+  // Negative 2: `then`-branch constrains `sk_0` via a conservative fresh definition `(= sk_0 r)`.
+  const constrainedThenDef = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (= sk_0 r))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg2 = checkVcReduction(invalidIteOrig, [constrainedThenDef, validElsePart]);
+  assert.equal(rNeg2.ok, false, "Skolem constrained by fresh definition must be rejected");
+
+  // Negative 3: `then`-branch attempts to smuggle a Skolem constraint via conditional goal chaining (b').
+  const smuggleHelper = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (= sk_0 r))",
+    "(assert (not (not (bvult sk_0 r))))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg3 = checkVcReduction(invalidIteOrig, [smuggleHelper, constrainedThenPending, validElsePart]);
+  assert.equal(rNeg3.ok, false, "part-local defined Skolem must not chain into a later part as unconstrained");
+
+  // Negative 4: `else`-branch universal intro with a constrained Skolem must be rejected.
+  const invalidElseForallOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (not (ite (exists ((q (_ BitVec 64))) (= (select m q) #x2a)) (= r r) (forall ((k (_ BitVec 64))) (= k #x0000000000000000)))))",
+    "(check-sat)",
+  ].join("\n");
+  const trivialThen = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (not (= r r)))",
+    "(check-sat)",
+  ].join("\n");
+  const constrainedElseForall = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))))",
+    "(assert (bvult sk_0 #x0000000000000001))",
+    "(assert (not (= sk_0 #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg4 = checkVcReduction(invalidElseForallOrig, [trivialThen, constrainedElseForall]);
+  assert.equal(rNeg4.ok, false, "constrained Skolem in else-branch universal intro must be rejected");
+
+  // Negative 5: extra undischarged assumption on a non-Skolem symbol in a branch must be rejected.
+  const extraNonSkolemOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (not (ite (exists ((q (_ BitVec 64))) (= (select m q) #x2a)) (= r r) (= r #x0000000000000020))))",
+    "(check-sat)",
+  ].join("\n");
+  const constrainedElsePlain = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))))",
+    "(assert (= r #x0000000000000020))",
+    "(assert (not (= r #x0000000000000020)))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg5 = checkVcReduction(extraNonSkolemOrig, [trivialThen, constrainedElsePlain]);
+  assert.equal(rNeg5.ok, false, "extra pending assumption in else-branch must not be silently discharged");
+
+  // Negative 6: piggybacking an unproved/constrained branch case alongside a valid (ite (exists ...)) proof must fail closed.
+  const validIteOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(assert (forall ((k (_ BitVec 64))) (=> (bvult k r) (not (= (select m k) #x2a)))))",
+    "(assert (=> (forall ((q (_ BitVec 64))) (not (= (select m q) #x2a))) (= r #x0000000000000020)))",
+    "(assert (not (ite (exists ((q (_ BitVec 64))) (= (select m q) #x2a)) (forall ((k (_ BitVec 64))) (=> (bvult k r) (not (= (select m k) #x2a)))) (= r #x0000000000000020))))",
+    "(check-sat)",
+  ].join("\n");
+  const validThenPart = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a))))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg6 = checkVcReduction(validIteOrig, [validThenPart, constrainedThenPending, validElsePart]);
+  assert.equal(rNeg6.ok, false, "extra constrained branch part must not be marked discharged when another part proves the branch");
+
+  // Negative 7: Excluded Middle must not merge a Skolem record with a witness record sharing the same name.
+  const witnessEmOrig = [
+    "(set-logic AUFBV)",
+    "(declare-const p Bool)",
+    "(assert (= p (forall ((v (_ BitVec 64))) (not (= v #x0000000000000000)))))",
+    "(assert (not p))",
+    "(assert (not (forall ((k (_ BitVec 64))) (= k #x0000000000000000))))",
+    "(check-sat)",
+  ].join("\n");
+  const emSkolemPart = [
+    "(set-logic QF_BV)",
+    "(declare-const p Bool)",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (bvult sk_0 #x0000000000000001))",
+    "(assert (not (= sk_0 #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const emWitnessPart = [
+    "(set-logic QF_BV)",
+    "(declare-const p Bool)",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (not (not (= sk_0 #x0000000000000000))))",
+    "(assert (not (bvult sk_0 #x0000000000000001)))",
+    "(assert (not (= sk_0 #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg7 = checkVcReduction(witnessEmOrig, [emSkolemPart, emWitnessPart]);
+  assert.equal(rNeg7.ok, false, "Excluded Middle must not merge a Skolem goal with an existential-witness goal");
+
+  // Negative 8: capture-avoiding universal intro rejects Skolem colliding with an inner binder.
+  const captureForallOrig = [
+    "(set-logic AUFBV)",
+    "(assert (not (forall ((k (_ BitVec 64))) (forall ((sk_0 (_ BitVec 64))) (= k sk_0)))))",
+    "(check-sat)",
+  ].join("\n");
+  const captureForallPart = [
+    "(set-logic AUFBV)",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (not (forall ((sk_0 (_ BitVec 64))) (= sk_0 sk_0))))",
+    "(check-sat)",
+  ].join("\n");
+  const rNeg8 = checkVcReduction(captureForallOrig, [captureForallPart]);
+  assert.equal(rNeg8.ok, false, "universal intro must reject Skolem name captured by inner quantifier binder");
+
+  // Positive 1: genuine universal proof inside (ite (exists ...)) passes reduction check.
+  const rPos1 = checkVcReduction(validIteOrig, [validThenPart, validElsePart]);
+  assert.equal(rPos1.ok, true, rPos1.ok ? "" : `${rPos1.code}: ${rPos1.message}`);
+
+  // Positive 2: genuine universal proof inside (ite (exists ...)) using a closed Excluded Middle split on `sk_0`.
+  const validThenSplitA = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (bvult sk_0 r))",
+    "(assert (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a))))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const validThenSplitB = [
+    "(set-logic QF_ABV)",
+    "(declare-const r (_ BitVec 64))",
+    "(declare-const m (Array (_ BitVec 64) (_ BitVec 8)))",
+    "(declare-const ew_0 (_ BitVec 64))",
+    "(declare-const sk_0 (_ BitVec 64))",
+    "(assert (= (select m ew_0) #x2a))",
+    "(assert (not (bvult sk_0 r)))",
+    "(assert (not (=> (bvult sk_0 r) (not (= (select m sk_0) #x2a)))))",
+    "(check-sat)",
+  ].join("\n");
+  const rPos2 = checkVcReduction(validIteOrig, [validThenSplitA, validThenSplitB, validElsePart]);
+  assert.equal(rPos2.ok, true, rPos2.ok ? "" : `${rPos2.code}: ${rPos2.message}`);
+
+  // Live Z3 check via exported solver APIs (`solveVcWithEvidence` and `solveVcWithEvidenceAsync`):
+  // invalid reduction must be rejected and fall back to original VC (reporting `sat`, never false `unsat`),
+  // while the genuine universal proof must succeed with `unsat` and `reductionChecked: true`.
+  const z3 = resolveSolver("z3");
+  if (!z3.ok && process.env.ZERO_REQUIRE_Z3 !== "1") return;
+  assert.equal(z3.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+
+  const invalidVc: VcSolveInput = {
+    name: "vc_invalid_skolem_constraint",
+    kind: "proof",
+    smt2: invalidIteOrig,
+    qfParts: [constrainedThenPending, validElsePart],
+    sha256: sha256Smt(invalidIteOrig),
+  };
+  const syncInvalid = solveVcWithEvidence({
+    solver: "z3",
+    vc: invalidVc,
+    timeoutMs: 10_000,
+    collectCounterexample: false,
+  });
+  assert.equal(syncInvalid.reductionStatus, "rejected");
+  assert.equal(syncInvalid.reductionChecked, false);
+  assert.equal(syncInvalid.status, "sat", `invalid VC must not return unsat; got ${syncInvalid.status} (${syncInvalid.detail})`);
+
+  const asyncInvalid = await solveVcWithEvidenceAsync({
+    solver: "z3",
+    vc: invalidVc,
+    timeoutMs: 10_000,
+    collectCounterexample: false,
+  });
+  assert.equal(asyncInvalid.reductionStatus, "rejected");
+  assert.equal(asyncInvalid.reductionChecked, false);
+  assert.equal(asyncInvalid.status, "sat", `async invalid VC must not return unsat; got ${asyncInvalid.status} (${asyncInvalid.detail})`);
+
+  const validVc: VcSolveInput = {
+    name: "vc_valid_ite_exists_universal",
+    kind: "proof",
+    smt2: validIteOrig,
+    qfParts: [validThenPart, validElsePart],
+    sha256: sha256Smt(validIteOrig),
+  };
+  const syncValid = solveVcWithEvidence({
+    solver: "z3",
+    vc: validVc,
+    timeoutMs: 10_000,
+    collectCounterexample: false,
+  });
+  assert.equal(syncValid.reductionStatus, "checked");
+  assert.equal(syncValid.reductionChecked, true);
+  assert.equal(syncValid.status, "unsat", `valid VC must prove unsat; got ${syncValid.status} (${syncValid.detail})`);
+
+  const asyncValid = await solveVcWithEvidenceAsync({
+    solver: "z3",
+    vc: validVc,
+    timeoutMs: 10_000,
+    collectCounterexample: false,
+  });
+  assert.equal(asyncValid.reductionStatus, "checked");
+  assert.equal(asyncValid.reductionChecked, true);
+  assert.equal(asyncValid.status, "unsat", `async valid VC must prove unsat; got ${asyncValid.status} (${asyncValid.detail})`);
 });

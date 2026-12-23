@@ -15,7 +15,7 @@
  */
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { CASES_SCHEMA_V2, parseCases, type CatalogCase, type CaseParamArg } from "./cases.ts";
-import { planCase as planCatalogCase, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
+import { planCaseSteps as planCatalogSteps, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 import type { RoutineContract } from "./schema.ts";
 import { DEFAULT_LIMITS, runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -571,6 +571,32 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
     for (const post of plan.post) {
       const offset = bufferOffset(post.buffer);
       if (offset === null) return "the case posts a buffer the plan does not hold";
+      if (plan.postTolerance !== undefined) {
+        /* One linear pass over the two images as typed arrays. Reading lanes through hex
+         * strings rebuilt the whole image per lane, which is quadratic work in the verifier
+         * process, outside anything the guest's limits bound. */
+        const length = post.bytes.length;
+        if (length % 4 !== 0) return post.buffer + " post image is not a whole number of 32-bit lanes";
+        const gotBytes = Uint8Array.from(after.slice(offset, offset + length));
+        if (gotBytes.length !== length) return post.buffer + " was not reported in full by the run";
+        const wantBytes = Uint8Array.from(post.bytes);
+        const gotLanes = new DataView(gotBytes.buffer, gotBytes.byteOffset, length);
+        const wantLanes = new DataView(wantBytes.buffer, wantBytes.byteOffset, length);
+        for (let at = 0; at < length; at += 4) {
+          const got = gotLanes.getFloat32(at, true);
+          const want = wantLanes.getFloat32(at, true);
+          if (Number.isFinite(want) && !Number.isFinite(got)) {
+            return post.buffer + " lane " + String(at / 4) + " is " + String(got) + ", the case expects " + String(want);
+          }
+          if (!withinTolerance(got, want, plan.postTolerance)) {
+            return (
+              post.buffer + " lane " + String(at / 4) + " is " + String(got) +
+              ", the case expects " + String(want) + " within " + String(plan.postTolerance)
+            );
+          }
+        }
+        continue;
+      }
       for (let i = 0; i < post.bytes.length; i++) {
         const got = after[offset + i];
         if (got !== post.bytes[i]) {
@@ -604,7 +630,7 @@ function runV2Cases(
     return report;
   }
   for (const one of parsed.value.cases as readonly CatalogCase[]) {
-    const planned = planCatalogCase(one, contract);
+    const planned = planCatalogSteps(one, contract);
     if (!planned.ok) {
       const unsupported = planned.code === "case-unsupported";
       if (unsupported) report.skipped += 1;
@@ -612,65 +638,98 @@ function runV2Cases(
       report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: planned.code + ": " + planned.message });
       continue;
     }
-    const plan = planned.plan;
-    const regs: Record<string, string> = {};
-    for (const p of plan.params) {
-      if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
-      else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
-    }
-    let needsTrace = false;
-    let needsVecs = false;
-    for (const e of plan.returns) {
-      const reg = plan.returnRegs[e.name];
-      if (reg === undefined) continue;
-      if (reg.startsWith("xmm")) needsVecs = true;
-      else if (reg !== "rax" && reg !== "x0") needsTrace = true;
-    }
-    const vecValues: Record<string, string> = {};
-    for (const [reg, bytes] of Object.entries(plan.vecs)) {
-      let hex = "";
-      for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
-      vecValues[reg] = hex;
-    }
-    /* The caller is the catalog verifier: it has already verified these bytes against the
-     * bundle's contract, which is the check this run must not repeat with the narrower leaf
-     * profile. Running unverified here is the same trust boundary a placed range has, and
-     * the reply records it. */
-    const reply = runGuest({
-      code: Uint8Array.from(bytes),
-      stdin: Uint8Array.from(plan.image),
-      limits: DEFAULT_LIMITS,
-      maxInput: 1 << 20,
-      trace: needsTrace,
-      maxSteps: needsTrace ? 65536 : 0,
-      unverified: true,
-      requireNamespaces: true,
-      targetArch,
-      regs: Object.keys(regs).length === 0 ? undefined : regs,
-      vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
-      readVecs: needsVecs,
-      rwInput: plan.buffers.some((b) => b.writable),
-      dumpInput: plan.post.length > 0,
-    });
-    if (reply.error !== "") {
-      if (hostProblem(reply.error)) {
-        report.host = reply.error;
-        report.skipped += 1;
-        report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
-        continue;
+    const many = planned.count > 1;
+    /* A case with steps carries its state between calls: each call reads the image the one
+     * before it left behind, and every step is checked against its own expectations. */
+    let image: Uint8Array | null = null;
+    let failure = "";
+    let ran = 0;
+    for (let stepIndex = 0; stepIndex < planned.count; stepIndex++) {
+      const built = planned.planAt(stepIndex);
+      if (!built.ok) {
+        failure = many ? "step " + String(stepIndex + 1) + ": " + built.code + ": " + built.message : built.code + ": " + built.message;
+        break;
       }
+      const plan = built.plan as CasePlan;
+      const prefix = many ? "step " + String(stepIndex + 1) + ": " : "";
+      const regs: Record<string, string> = {};
+      for (const p of plan.params) {
+        if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+        else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
+      }
+      let needsTrace = false;
+      let needsVecs = false;
+      for (const e of plan.returns) {
+        const reg = plan.returnRegs[e.name];
+        if (reg === undefined) continue;
+        if (reg.startsWith("xmm")) needsVecs = true;
+        else if (reg !== "rax" && reg !== "x0") needsTrace = true;
+      }
+      const vecValues: Record<string, string> = {};
+      for (const [reg, bytes] of Object.entries(plan.vecs)) {
+        let hex = "";
+        for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
+        vecValues[reg] = hex;
+      }
+      /* The caller is the catalog verifier: it has already verified these bytes against the
+       * bundle's contract, which is the check this run must not repeat with the narrower leaf
+       * profile. Running unverified here is the same trust boundary a placed range has, and
+       * the reply records it. */
+      const reply = runGuest({
+        code: Uint8Array.from(bytes),
+        stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
+        limits: DEFAULT_LIMITS,
+        maxInput: 1 << 20,
+        trace: needsTrace,
+        maxSteps: needsTrace ? 65536 : 0,
+        unverified: true,
+        requireNamespaces: true,
+        targetArch,
+        regs: Object.keys(regs).length === 0 ? undefined : regs,
+        vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
+        readVecs: needsVecs,
+        rwInput: plan.buffers.some((b) => b.writable) || many,
+        inputAddr: plan.inputAddr,
+        leafSyscalls: plan.syscalls,
+        dumpInput: plan.post.length > 0 || many,
+      });
+      if (reply.error !== "") {
+        if (hostProblem(reply.error)) {
+          report.host = reply.error;
+          report.skipped += 1;
+          report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+          failure = "";
+          ran = -1;
+          break;
+        }
+        failure = prefix + reply.error + ": " + reply.detail;
+        break;
+      }
+      ran += 1;
+      const mismatch = comparePlan(plan, reply);
+      if (mismatch !== "") {
+        failure = prefix + mismatch;
+        break;
+      }
+      image = reply.inputAfter ?? null;
+      if (many && stepIndex + 1 < planned.count && image === null) {
+        failure = prefix + "the run did not report the image it left behind";
+        break;
+      }
+    }
+    if (ran === -1) continue;
+    if (ran === 0 && failure !== "") {
       report.executed += 1;
       report.failed += 1;
-      report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: failure });
       continue;
     }
     report.executed += 1;
-    const mismatch = comparePlan(plan, reply);
-    if (mismatch === "") {
+    if (failure === "") {
       report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
     } else {
       report.failed += 1;
-      report.cases.push({ name: one.name, executed: true, ok: false, detail: mismatch });
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: failure });
     }
   }
   return report;

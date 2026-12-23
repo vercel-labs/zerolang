@@ -1187,7 +1187,7 @@ notation.
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
 
-## 15. Machine-code coverage maps and raw counters (`zerolang-covmap-v1`, `zerolang-covraw-v1`)
+## 15. Machine-code coverage maps and raw counters (experimental, `zerolang-covmap-v1`, `zerolang-covraw-v1`)
 
 Coverage denominators come strictly from verified executable spans (`verifyElf`, `verifyLeaf`,
 or `verifyWasmModuleLeaf` across all defined functions in a WebAssembly module). Author
@@ -1216,7 +1216,10 @@ refused as `cov-empty-target`.
   Linux `aarch64`) single-step verified leaf or whole-ELF executable segments under `ptrace`
   with a deterministic step budget (default `1_000_000`, cap `100_000_000`), recording compact
   `[offset, hits]` instruction counts and sorted `[from, to, hits]` transitions saturated at
-  `2^53 - 1` (`9007199254740991`), and emit `coverage` in the helper JSON reply.
+  `2^53 - 1` (`9007199254740991`), and emit
+  `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
+  only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
+  and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
 - When `ZERO_COVERAGE_DIR` is set during verified `zero run-elf --project <dir>` (including
   `zero test --scripts --coverage`), unsealed `provenance: "script"` counter files are written
   into that directory without exposing the evaluator key. Script counters are refused by
@@ -1224,9 +1227,6 @@ refused as `cov-empty-target`.
   and require explicit `--allow-script-counters` for non-gate inspection.
 - `zero mcp` registers read-only `zero_coverage_report` and `zero_coverage_show` only (no
   file-writing coverage subcommands or `--coverage` on `zero_test`).
-  `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
-  only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
-  and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
 - `zero test --project <dir> --coverage [--coverage-dir <dir>]` and
   `zero fuzz --project <dir> --coverage [--coverage-dir <dir>]` collect out-of-band counters
   inside the same engine that judges the run, committing counters only for passing test cases

@@ -19,7 +19,10 @@ export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: numb
 export type CaseUnchecked = { kind: "unchecked" };
 export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
 export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
-export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
+/** A pointer parameter given as a literal address, for a case that passes null or a bad base. */
+export type CaseAddress = { kind: "address"; dec: string };
+
+export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F | CaseAddress;
 
 export type CaseReturnExpectation =
   | CaseScalar
@@ -30,14 +33,44 @@ export type CaseReturnExpectation =
   | CaseF32
   | CaseVec4F;
 
-export type CatalogCase = {
-  name: string;
-  buffers: Record<string, string>;
+/**
+ * A buffer's bytes, given either as a hex string or as 8-byte words. A word may name a
+ * pointer into the image, which is how a header that holds its own base and end is written:
+ * the run then pins the input address, so the pointer cannot go stale.
+ */
+export type BufferWord = number | { buffer: string; offset: number };
+export type BufferSpec = string | { size: number; words: readonly BufferWord[] };
+
+/** One call: the parameters it takes, what it must return, and the image it must leave. */
+export type CatalogStep = {
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
-  post: Record<string, string>;
+  post: Record<string, BufferSpec>;
+  /** When set, every post image is compared as 32-bit float lanes within this tolerance. */
+  postTolerance?: number;
+};
+
+export type CatalogCase = {
+  name: string;
+  buffers: Record<string, BufferSpec>;
+  params: Record<string, CaseParamArg>;
+  returns: Record<string, CaseReturnExpectation>;
+  post: Record<string, BufferSpec>;
+  /** When set, every post image is compared as 32-bit float lanes within this tolerance. */
+  postTolerance?: number;
   /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
   coverage: boolean;
+  /**
+   * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
+   * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
+   * what the routine needs and not a way to widen the isolation.
+   */
+  syscalls?: readonly string[];
+  /**
+   * Several calls in a row, each made against the image the one before it left behind.
+   * Present only when the case names steps; a single-call case keeps the fields above.
+   */
+  steps?: CatalogStep[];
 };
 
 export type ParsedCases = { cases: readonly CatalogCase[] };
@@ -47,7 +80,23 @@ export type CasesResult = { ok: true; value: ParsedCases } | { ok: false; code: 
 export const CASES_SCHEMA_V2 = "zerolang-catalog-cases-v2";
 const MAX_CASES = 4096;
 const MAX_BUFFER_BYTES = 65_536;
+/* Steps per case, and the planned images a whole file may ask for: buffers times steps. Both
+ * bound the work a case file can ask the verifier to hold, whatever the input cap says. */
+const MAX_STEPS = 64;
+const MAX_PLANNED_BYTES = 8 << 20;
+const MAX_DECODE_BYTES = 1 << 20;
+const MAX_DECODE_CHARS = 4 << 20;
 const U64_MAX_DEC = "18446744073709551615";
+
+type DecodeBudget = {
+  chars: number;
+  bytes: number;
+  exhausted: boolean;
+};
+
+type HexDecodeResult =
+  | { ok: true; bytes: number[] }
+  | { ok: false; code: "hex" | "large" | "budget" };
 
 function refuse(code: string, message: string): CasesResult {
   return { ok: false, code, message };
@@ -57,23 +106,52 @@ function sortedKeys(obj: JsonObject): string[] {
   return [...obj.keys].sort();
 }
 
-function hexBytes(text: string): number[] | null {
-  const clean = text.trim();
-  if (clean.length === 0) return [];
-  let out = "";
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean.charAt(i);
-    if (ch === " " || ch === "\n" || ch === "\t" || ch === "\r" || ch === "_") continue;
-    out += ch;
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
+function decodeHex(
+  text: string,
+  budget: DecodeBudget,
+  maxBytes: number,
+  cache: Map<string, number[]>,
+): HexDecodeResult {
+  const cached = cache.get(text);
+  if (cached !== undefined) {
+    if (cached.length > maxBytes) return { ok: false, code: "large" };
+    return { ok: true, bytes: cached };
   }
-  if ((out.length & 1) !== 0) return null;
+  if (budget.chars + text.length > MAX_DECODE_CHARS) {
+    budget.exhausted = true;
+    return { ok: false, code: "budget" };
+  }
+  budget.chars += text.length;
   const bytes: number[] = [];
-  for (let i = 0; i < out.length; i += 2) {
-    const pair = out.slice(i, i + 2);
-    if (!/^[0-9a-fA-F]{2}$/.test(pair)) return null;
-    bytes.push(Number.parseInt(pair, 16));
+  let hi = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 32 || ch === 10 || ch === 9 || ch === 13 || ch === 95) continue;
+    const nib = hexNibble(ch);
+    if (nib < 0) return { ok: false, code: "hex" };
+    if (hi < 0) {
+      hi = nib;
+    } else {
+      if (bytes.length >= maxBytes) return { ok: false, code: "large" };
+      if (budget.bytes + 1 > MAX_DECODE_BYTES) {
+        budget.exhausted = true;
+        return { ok: false, code: "budget" };
+      }
+      budget.bytes += 1;
+      bytes.push((hi << 4) | nib);
+      hi = -1;
+    }
   }
-  return bytes;
+  if (hi >= 0) return { ok: false, code: "hex" };
+  cache.set(text, bytes);
+  return { ok: true, bytes };
 }
 
 function stripZeros(dec: string): string {
@@ -171,7 +249,53 @@ function returnByName(contract: RoutineContract, name: string): ContractReturn |
   return null;
 }
 
-function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<string, string>): CaseParamArg | null {
+/**
+ * Reads the 8-byte word form: a size plus the words themselves, each a number or a pointer
+ * into the image written as `<buffer>+<offset>`.
+ */
+function parseWords(raw: JsonValue): BufferSpec | null {
+  const obj = asObj(raw);
+  if (obj === null) return null;
+  if (sortedKeys(obj).length !== 2) return null;
+  const size = asSafeInt(objGet(obj, "size"));
+  const list = asArr(objGet(obj, "words"));
+  if (size === null || list === null) return null;
+  if (size <= 0 || size % 8 !== 0 || size > MAX_BUFFER_BYTES) return null;
+  if (list.length * 8 !== size) return null;
+  const words: BufferWord[] = [];
+  for (const entry of list) {
+    if (typeof entry === "object" && entry !== null && "kind" in entry && entry.kind === "num") {
+      /* A word is a 64-bit value, so a fraction or a value outside the safe integer range is
+       * refused here rather than reaching the planner, where it would throw mid-run. */
+      const value = (entry as { value: number }).value;
+      if (!Number.isSafeInteger(value) || value < 0) return null;
+      words.push(value);
+      continue;
+    }
+    const text = asString(entry);
+    if (text === null) return null;
+    const plus = text.lastIndexOf("+");
+    if (plus <= 0) return null;
+    const offsetText = text.slice(plus + 1);
+    const offset = /^0x[0-9a-fA-F]+$/.test(offsetText)
+      ? Number.parseInt(offsetText.slice(2), 16)
+      : /^[0-9]+$/.test(offsetText)
+        ? Number.parseInt(offsetText, 10)
+        : Number.NaN;
+    if (!Number.isSafeInteger(offset)) return null;
+    if (offset === null || offset < 0) return null;
+    words.push({ buffer: text.slice(0, plus), offset });
+  }
+  return { size, words };
+}
+
+function parseParamArg(
+  raw: JsonValue,
+  param: ContractParam,
+  bufferSizes: ReadonlyMap<string, number>,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
+): CaseParamArg | null {
   if (param.kind === "int") {
     const dec = scalarDec(raw);
     return dec === null ? null : { kind: "u64", dec };
@@ -180,6 +304,13 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
   if (obj === null) return null;
   const keys = sortedKeys(obj);
   if (param.kind === "ptr" || param.kind === "struct_ptr") {
+    /* A literal address is how a case passes a pointer the image cannot supply: null, or a
+     * base outside the image that the routine must refuse. */
+    if (keys.length === 1 && keys[0] === "addr") {
+      const text = asString(objGet(obj, "addr"));
+      if (text === null || !/^0x[0-9a-fA-F]+$/.test(text)) return null;
+      return { kind: "address", dec: BigInt(text).toString(10) };
+    }
     if (keys.length < 2 || keys.length > 3) return null;
     for (const key of keys) {
       if (key !== "buffer" && key !== "offset" && key !== "len") return null;
@@ -187,16 +318,13 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));
     if (buffer === null || offset === null || offset < 0) return null;
-    const image = buffers[buffer];
-    if (image === undefined) return null;
-    const bytes = hexBytes(image);
-    if (bytes === null) return null;
+    const size = bufferSizes.get(buffer);
+    if (size === undefined || size < 0) return null;
     const span = param.span_bytes;
     const declared = span.op === "const" ? span.value : -1;
     const lenRaw = objGet(obj, "len");
-    const len = lenRaw === null ? (declared >= 0 ? declared : bytes.length - offset) : asSafeInt(lenRaw);
-    if (len === null || len < 0) return null;
-    if (offset + len > bytes.length) return null;
+    const len = lenRaw === null ? (declared >= 0 ? declared : size - offset) : asSafeInt(lenRaw);
+    if (len === null || len < 0 || offset + len > size) return null;
     if (param.align > 1 && offset % param.align !== 0) return null;
     return { kind: "span", buffer, offset, len };
   }
@@ -204,12 +332,18 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
   if (keys.length !== 1 || keys[0] !== "bytes") return null;
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
-  const bytes = hexBytes(hex);
-  if (bytes === null || bytes.length !== bytesKind) return null;
+  const decoded = decodeHex(hex, budget, bytesKind, hexCache);
+  if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
   return param.kind === "f32" ? { kind: "f32", hex: hex.trim() } : { kind: "vec4f", hex: hex.trim() };
 }
 
-function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Record<string, string>): CaseReturnExpectation | null {
+function parseReturnExpectation(
+  raw: JsonValue,
+  ret: ContractReturn,
+  bufferSizes: ReadonlyMap<string, number>,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
+): CaseReturnExpectation | null {
   if (ret.kind === "int") {
     if (raw.kind === "num" && raw.value < 0) {
       if (!ret.signed) return null;
@@ -231,10 +365,8 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));
     if (buffer === null || offset === null || offset < 0) return null;
-    const image = buffers[buffer];
-    if (image === undefined) return null;
-    const bytes = hexBytes(image);
-    if (bytes === null || offset > bytes.length) return null;
+    const size = bufferSizes.get(buffer);
+    if (size === undefined || size < 0 || offset > size) return null;
     return { kind: "span", buffer, offset, len: 0 };
   }
   if (ret.kind === "ptr_alias") {
@@ -258,8 +390,8 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
   }
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
-  const bytes = hexBytes(hex);
-  if (bytes === null || bytes.length !== bytesKind) return null;
+  const decoded = decodeHex(hex, budget, bytesKind, hexCache);
+  if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
   const toleranceRaw = objGet(obj, "tolerance");
   let tolerance: number | undefined = undefined;
   if (toleranceRaw !== null) {
@@ -272,6 +404,120 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
 }
 
 /** Parses one bundle's `tests/public.json` against its contract, refusing anything ambiguous. */
+/** One call's parameters, expectations and post image, checked against the contract. */
+function parseStep(
+  item: JsonObject,
+  at: string,
+  contract: RoutineContract,
+  bufferSizes: ReadonlyMap<string, number>,
+  writableSpan: boolean,
+  coverage: boolean,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
+): { ok: true; step: CatalogStep } | { ok: false; code: string; message: string } {
+  const bad = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
+  const paramsRaw = asObj(objGet(item, "params"));
+  if (paramsRaw === null) return bad("case-params", at + " needs a params object");
+  const params: Record<string, CaseParamArg> = {};
+  for (const p of contract.abi.params) {
+    const valueRaw = objGet(paramsRaw, p.name);
+    if (valueRaw === null) return bad("case-missing-param", at + " is missing parameter " + p.name);
+    const parsed = parseParamArg(valueRaw, p, bufferSizes, budget, hexCache);
+    if (budget.exhausted) return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
+    if (parsed === null) return bad("case-param-value", at + " has an invalid value for parameter " + p.name);
+    params[p.name] = parsed;
+  }
+  for (const key of paramsRaw.keys) {
+    if (paramByName(contract, key) === null) return bad("case-unknown-param", at + " names unknown parameter " + key);
+  }
+
+  const returns: Record<string, CaseReturnExpectation> = {};
+  const returnsRaw = objGet(item, "returns");
+  if (returnsRaw !== null) {
+    const rObj = asObj(returnsRaw);
+    if (rObj === null) return bad("case-returns", at + " returns must be an object");
+    for (const r of contract.abi.returns) {
+      const valueRaw = objGet(rObj, r.name);
+      if (valueRaw === null) {
+        if (coverage === true) continue;
+        return bad("case-missing-return", at + " is missing return " + r.name);
+      }
+      const parsed = parseReturnExpectation(valueRaw, r, bufferSizes, budget, hexCache);
+      if (budget.exhausted) return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
+      if (parsed === null) return bad("case-return-value", at + " has an invalid expectation for return " + r.name);
+      returns[r.name] = parsed;
+    }
+    for (const key of rObj.keys) {
+      if (returnByName(contract, key) === null) return bad("case-unknown-return", at + " names unknown return " + key);
+    }
+  }
+
+  const post: Record<string, BufferSpec> = {};
+  const postRaw = objGet(item, "post");
+  if (postRaw !== null) {
+    const pObj = asObj(postRaw);
+    if (pObj === null) return bad("case-post", at + " post must be an object");
+    for (const key of pObj.keys) {
+      const value = objGet(pObj, key) as JsonValue;
+      const declaredSize = bufferSizes.get(key);
+      if (declaredSize === undefined) return bad("case-post-buffer", at + " post names undeclared buffer " + key);
+      const image = asString(value);
+      let spec: BufferSpec | null = image;
+      let specBytes = -1;
+      if (image !== null) {
+        const decoded = decodeHex(image, budget, MAX_BUFFER_BYTES, hexCache);
+        if (!decoded.ok) {
+          if (decoded.code === "budget") return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
+          if (decoded.code === "large") return bad("case-post-length", at + " post image for " + key + " must keep the buffer length");
+          return bad("case-post-hex", at + " post image for " + key + " is not hexadecimal");
+        }
+        specBytes = decoded.bytes.length;
+      } else {
+        const words = parseWords(value);
+        if (words === null) return bad("case-post-image", at + " post image for " + key + " is neither hex nor 8-byte words");
+        spec = words;
+        specBytes = typeof words === "string" ? -1 : words.size;
+      }
+      if (spec === null) return bad("case-post-image", at + " post image for " + key + " is missing");
+      if (declaredSize !== specBytes) {
+        return bad("case-post-length", at + " post image for " + key + " must keep the buffer length");
+      }
+      if (!writableSpan) return bad("case-post-readonly", at + " has a post image but no parameter is writable");
+      post[key] = spec;
+    }
+  }
+
+  const toleranceRaw = objGet(item, "post_tolerance");
+  let postTolerance: number | undefined = undefined;
+  if (toleranceRaw !== null) {
+    const number =
+      typeof toleranceRaw === "object" && toleranceRaw.kind === "num" ? (toleranceRaw as { value: number }).value : null;
+    if (number === null || !(number >= 0) || !Number.isFinite(number)) {
+      return bad("case-post-tolerance", at + " post_tolerance must be a non-negative number");
+    }
+    postTolerance = number;
+  }
+  if (postTolerance !== undefined) {
+    /* A tolerant image is read as 32-bit lanes, so a partial lane would leave trailing bytes
+     * that no comparison covers. Sizes are already bounded by MAX_BUFFER_BYTES, since a post
+     * image must keep its buffer's length. */
+    for (const key of Object.keys(post)) {
+      const size = bufferSizes.get(key) ?? -1;
+      if (size < 0 || size % 4 !== 0) {
+        return bad("case-post-tolerance-width", at + " post image for " + key + " is not a whole number of 32-bit lanes");
+      }
+    }
+  }
+  return { ok: true, step: { params, returns, post, postTolerance } };
+}
+
+/** The bytes a case's buffers occupy before any step is planned. */
+function bufferBytes(bufferSizes: ReadonlyMap<string, number>): number {
+  let total = 0;
+  for (const size of bufferSizes.values()) total += Math.max(0, size);
+  return total;
+}
+
 export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResult {
   const root = asObj(raw);
   if (root === null) return refuse("cases-not-object", "cases file must be a JSON object");
@@ -293,12 +539,25 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
 
   const seen = new Set<string>();
   const out: CatalogCase[] = [];
+  const hexCache = new Map<string, number[]>();
+  const decodeBudget: DecodeBudget = { chars: 0, bytes: 0, exhausted: false };
+  let plannedBytes = 0;
   for (let i = 0; i < list.length; i++) {
     const at = "cases[" + String(i) + "]";
     const item = asObj(list[i] as JsonValue);
     if (item === null) return refuse("case-object", at + " must be an object");
     for (const key of item.keys) {
-      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post" && key !== "coverage") {
+      if (
+        key !== "name" &&
+        key !== "buffers" &&
+        key !== "params" &&
+        key !== "returns" &&
+        key !== "post" &&
+        key !== "coverage" &&
+        key !== "post_tolerance" &&
+        key !== "steps" &&
+        key !== "syscalls"
+      ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
     }
@@ -307,78 +566,101 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     if (seen.has(name)) return refuse("case-duplicate-name", at + " repeats name " + name);
     seen.add(name);
 
-    const buffers: Record<string, string> = {};
+    const buffers: Record<string, BufferSpec> = {};
+    const bufferSizes = new Map<string, number>();
     const buffersRaw = objGet(item, "buffers");
     if (buffersRaw !== null) {
       const b = asObj(buffersRaw);
       if (b === null) return refuse("case-buffers", at + " buffers must be an object");
       for (const key of b.keys) {
-        const image = asString(objGet(b, key));
-        if (image === null) return refuse("case-buffer-image", at + " buffer " + key + " must be a hex string");
-        const bytes = hexBytes(image);
-        if (bytes === null) return refuse("case-buffer-hex", at + " buffer " + key + " is not hexadecimal");
-        if (bytes.length > MAX_BUFFER_BYTES) return refuse("case-buffer-large", at + " buffer " + key + " exceeds " + String(MAX_BUFFER_BYTES));
-        buffers[key] = image;
-      }
-    }
-
-    const paramsRaw = asObj(objGet(item, "params"));
-    if (paramsRaw === null) return refuse("case-params", at + " needs a params object");
-    const params: Record<string, CaseParamArg> = {};
-    for (const p of contract.abi.params) {
-      const valueRaw = objGet(paramsRaw, p.name);
-      if (valueRaw === null) return refuse("case-missing-param", at + " is missing parameter " + p.name);
-      const parsed = parseParamArg(valueRaw, p, buffers);
-      if (parsed === null) return refuse("case-param-value", at + " has an invalid value for parameter " + p.name);
-      params[p.name] = parsed;
-    }
-    for (const key of paramsRaw.keys) {
-      if (paramByName(contract, key) === null) return refuse("case-unknown-param", at + " names unknown parameter " + key);
-    }
-
-    const returns: Record<string, CaseReturnExpectation> = {};
-    const returnsRaw = objGet(item, "returns");
-    if (returnsRaw !== null) {
-      const rObj = asObj(returnsRaw);
-      if (rObj === null) return refuse("case-returns", at + " returns must be an object");
-      const coverage = asBool(objGet(item, "coverage"));
-      for (const r of contract.abi.returns) {
-        const valueRaw = objGet(rObj, r.name);
-        if (valueRaw === null) {
-          if (coverage === true) continue;
-          return refuse("case-missing-return", at + " is missing return " + r.name);
+        const value = objGet(b, key) as JsonValue;
+        const image = asString(value);
+        if (image !== null) {
+          const decoded = decodeHex(image, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+          if (!decoded.ok) {
+            if (decoded.code === "budget") return refuse("cases-decode-budget", "the cases exceed the hex decode work budget");
+            if (decoded.code === "large") return refuse("case-buffer-large", at + " buffer " + key + " exceeds " + String(MAX_BUFFER_BYTES));
+            return refuse("case-buffer-hex", at + " buffer " + key + " is not hexadecimal");
+          }
+          buffers[key] = image;
+          bufferSizes.set(key, decoded.bytes.length);
+          continue;
         }
-        const parsed = parseReturnExpectation(valueRaw, r, buffers);
-        if (parsed === null) return refuse("case-return-value", at + " has an invalid expectation for return " + r.name);
-        returns[r.name] = parsed;
+        const words = parseWords(value);
+        if (words === null) return refuse("case-buffer-words", at + " buffer " + key + " is neither hex nor 8-byte words");
+        buffers[key] = words;
+        bufferSizes.set(key, typeof words === "string" ? 0 : words.size);
       }
-      for (const key of rObj.keys) {
-        if (returnByName(contract, key) === null) return refuse("case-unknown-return", at + " names unknown return " + key);
-      }
-    }
-
-    const post: Record<string, string> = {};
-    const postRaw = objGet(item, "post");
-    if (postRaw !== null) {
-      const pObj = asObj(postRaw);
-      if (pObj === null) return refuse("case-post", at + " post must be an object");
-      for (const key of pObj.keys) {
-        const image = asString(objGet(pObj, key));
-        if (image === null) return refuse("case-post-image", at + " post image for " + key + " must be a hex string");
-        const bytes = hexBytes(image);
-        if (bytes === null) return refuse("case-post-hex", at + " post image for " + key + " is not hexadecimal");
-        const declared = buffers[key];
-        if (declared === undefined) return refuse("case-post-buffer", at + " post names undeclared buffer " + key);
-        const before = hexBytes(declared);
-        if (before === null || before.length !== bytes.length) {
-          return refuse("case-post-length", at + " post image for " + key + " must keep the buffer length");
+      /* A pointer word names a buffer, so the check waits until every buffer is known. */
+      for (const key of Object.keys(buffers)) {
+        const spec = buffers[key] as BufferSpec;
+        if (typeof spec === "string") continue;
+        for (const word of spec.words) {
+          if (typeof word === "number") continue;
+          const size = bufferSizes.get(word.buffer);
+          if (size === undefined) return refuse("case-buffer-pointer", at + " points buffer " + key + " at undeclared buffer " + word.buffer);
+          if (size < 0 || word.offset > size) {
+            return refuse("case-buffer-pointer", at + " points buffer " + key + " past the end of " + word.buffer);
+          }
         }
-        if (!writableSpan) return refuse("case-post-readonly", at + " has a post image but no parameter is writable");
-        post[key] = image;
       }
     }
 
-    out.push({ name, buffers, params, returns, post, coverage: asBool(objGet(item, "coverage")) === true });
+    const coverage = asBool(objGet(item, "coverage")) === true;
+    const syscallsRaw = objGet(item, "syscalls");
+    let syscalls: string[] | undefined = undefined;
+    if (syscallsRaw !== null) {
+      const list = asArr(syscallsRaw);
+      if (list === null || list.length === 0) return refuse("case-syscalls", at + " syscalls must be a non-empty list");
+      const names: string[] = [];
+      for (const entry of list) {
+        const name = asString(entry);
+        if (name === null || name.trim().length === 0) return refuse("case-syscalls", at + " syscalls must be names");
+        names.push(name);
+      }
+      syscalls = names;
+    }
+    const caseBufBytes = bufferBytes(bufferSizes);
+    const stepsRaw = objGet(item, "steps");
+    if (stepsRaw !== null) {
+      if (objGet(item, "params") !== null || objGet(item, "returns") !== null || objGet(item, "post") !== null) {
+        return refuse("case-steps-mixed", at + " names steps and also top-level params, returns or post");
+      }
+      const stepList = asArr(stepsRaw);
+      if (stepList === null) return refuse("case-steps", at + " steps must be an array");
+      if (stepList.length === 0) return refuse("case-steps-empty", at + " names no steps");
+      if (stepList.length > MAX_STEPS) {
+        return refuse("case-steps-too-many", at + " names " + String(stepList.length) + " steps, more than the " + String(MAX_STEPS) + " a case may have");
+      }
+      /* A file may ask for a bounded amount of planned work: every step plans the case's
+       * buffers again, so buffers times steps is what the verifier would hold. */
+      plannedBytes += caseBufBytes * stepList.length;
+      if (plannedBytes > MAX_PLANNED_BYTES) {
+        return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
+      }
+      const steps: CatalogStep[] = [];
+      for (let j = 0; j < stepList.length; j++) {
+        const stepObj = asObj(stepList[j] as JsonValue);
+        if (stepObj === null) return refuse("case-step-object", at + " step " + String(j) + " must be an object");
+        for (const key of stepObj.keys) {
+          if (key !== "params" && key !== "returns" && key !== "post" && key !== "post_tolerance") {
+            return refuse("case-step-unknown-key", at + " step " + String(j) + " has unknown key " + key);
+          }
+        }
+        const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
+        if (!parsedStep.ok) return refuse(parsedStep.code, parsedStep.message);
+        steps.push(parsedStep.step);
+      }
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls });
+      continue;
+    }
+    plannedBytes += caseBufBytes;
+    if (plannedBytes > MAX_PLANNED_BYTES) {
+      return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
+    }
+    const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
+    if (!single.ok) return refuse(single.code, single.message);
+    out.push({ name, buffers, ...single.step, coverage, syscalls });
   }
   return { ok: true, value: { cases: out } };
 }

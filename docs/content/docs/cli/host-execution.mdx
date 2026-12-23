@@ -161,8 +161,13 @@ leaf itself returned.
 Runs one whole static ELF64 program (`EM_X86_64` or `EM_AARCH64`). On Linux `x86_64`, `guest-exec`
 maps every `PT_LOAD` segment of an `ET_EXEC` image at the address its own program header names and
 refuses images needing relocation (`elf-dynamic-base` for `ET_DYN`, `elf-interpreter` for
-`PT_INTERP`, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned`, `elf-segment-overlap`, or
-`elf-entry`). On AArch64, `EM_AARCH64` images run natively in a source-built `guest-exec` on Linux
+`PT_INTERP`, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned`, `elf-segment-overlap`,
+`elf-phdr-unmapped`, or `elf-entry`). The initial stack carries standard Linux auxiliary vector
+entries (`AT_PHENT`, `AT_PHNUM`, `AT_PHDR` resolved from the covering `PT_LOAD` segment,
+`AT_PAGESZ`, `AT_ENTRY`, `AT_BASE`, `AT_FLAGS`, `AT_UID`/`AT_EUID`/`AT_GID`/`AT_EGID`, `AT_HWCAP`,
+`AT_HWCAP2`, `AT_CLKTCK`, `AT_SECURE`, `AT_RANDOM`, and `AT_EXECFN` pointing to `argv[0]`).
+`AT_SYSINFO_EHDR` is intentionally omitted so guest code falls back to real supervised syscalls
+rather than an unmapped vDSO page. On AArch64, `EM_AARCH64` images run natively in a source-built `guest-exec` on Linux
 `aarch64`, or on the built-in AArch64 emulator on any other platform (or when `guest-exec` is
 absent), supporting both `ET_EXEC` and static PIE `ET_DYN` images. An unreadable file is refused as
 `elf-unreadable` with status 2.

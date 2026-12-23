@@ -28,10 +28,10 @@ const CLI = join(REPO_ROOT, "src", "cli.ts");
 function runZero(args: string[]): { status: number | null; stdout: string; stderr: string } {
   const zeroBin = process.env.ZERO_BIN;
   if (zeroBin) {
-    const r = spawnSync(zeroBin, args, { encoding: "utf8", cwd: REPO_ROOT });
+    const r = spawnSync(zeroBin, args, { encoding: "utf8", cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024 });
     return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   }
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: REPO_ROOT });
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024 });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 

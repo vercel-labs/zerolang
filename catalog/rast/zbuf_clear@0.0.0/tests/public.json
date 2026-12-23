@@ -1,14 +1,55 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "seven_pixels_one",
-      "count": 7,
-      "clear_depth": 1.0
+      "buffers": {
+        "zbuf": "00000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "zbuf": {
+          "buffer": "zbuf",
+          "offset": 0,
+          "len": 28
+        },
+        "count_pixels": 7,
+        "clear_depth": {
+          "bytes": "0000803f"
+        }
+      },
+      "returns": {
+        "zbuf_out": {
+          "param": "zbuf"
+        }
+      },
+      "post": {
+        "zbuf": "0000803f0000803f0000803f0000803f0000803f0000803f0000803f"
+      }
     },
     {
       "name": "zero_pixels",
-      "count": 0,
-      "clear_depth": 1.0
+      "buffers": {
+        "zbuf": ""
+      },
+      "params": {
+        "zbuf": {
+          "buffer": "zbuf",
+          "offset": 0,
+          "len": 0
+        },
+        "count_pixels": 0,
+        "clear_depth": {
+          "bytes": "0000803f"
+        }
+      },
+      "returns": {
+        "zbuf_out": {
+          "param": "zbuf"
+        }
+      },
+      "post": {
+        "zbuf": ""
+      }
     }
   ]
 }

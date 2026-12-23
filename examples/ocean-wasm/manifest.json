@@ -9,5 +9,6 @@
     "src/wasm32/ocean.hex": "sha256:e7d49f437521dda2496d85bea7ae2a024d3443f77a722c9e64861ce83a754289",
     "tests/ocean-wasm.test.ts": "sha256:c7ed1958fce5769373bddb7b3061b9cacc5b1797f44e9268953f56922c3ffacd"
   },
-  "bundle_digest": "sha256:bbc4697cd557f78d635f0cb8ca7990c84a988f2ce07b8d5353cc8065b2b0cccd"
+  "bundle_digest": "sha256:8cd55f1050d87300809e10fd215acd40a9a4cb14c2e0f9f9dddd9f91ce1027c2",
+  "tests_digest": "sha256:88a8243cbb4b7ec2e7287579a69b7fcfa24fb54dae3692ed2b380301b818fe2f"
 }

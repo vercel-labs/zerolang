@@ -707,6 +707,7 @@ function decodeSseTwoByte(
     if (op2 === 0x53) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "rcpss", 4, false, true, true, false, "none");
     if (op2 === 0x58) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "addss", 4, false, true, true, false, "none");
     if (op2 === 0x59) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "mulss", 4, false, true, true, false, "none");
+    if (op2 === 0x5a) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtss2sd", 4, false, true, true, false, "none");
     if (op2 === 0x5b) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvttps2dq", 16, false, false, true, false, "none");
     if (op2 === 0x5c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "subss", 4, false, true, true, false, "none");
     if (op2 === 0x5d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "minss", 4, false, true, true, false, "none");
@@ -726,8 +727,34 @@ function decodeSseTwoByte(
     );
   }
 
-  // 66 0F: SSE2 integer XMM operations, movd/movq, cvtps2dq
+  // 66 0F: SSE2 double-precision moves/compares/bitwise, integer XMM operations, movd/movq, cvtps2dq
   if (pfx.op16) {
+    if (op2 === 0x10) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movupd", 16, false, false, true, false, "none");
+    if (op2 === 0x11) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movupd", 16, true, false, true, false, "none");
+    if (op2 === 0x12 || op2 === 0x16) {
+      if (!need(cur, 1)) return failure("undecodable", cur.pos, cur.bytes, "truncated ModRM byte");
+      const name = op2 === 0x12 ? "movlpd" : "movhpd";
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return failure("undecodable", offset, cur.bytes, `${name} load requires a memory source operand`);
+      }
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", name, 8, false, true, true, false, "none");
+    }
+    if (op2 === 0x13 || op2 === 0x17) {
+      if (!need(cur, 1)) return failure("undecodable", cur.pos, cur.bytes, "truncated ModRM byte");
+      const name = op2 === 0x13 ? "movlpd" : "movhpd";
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return failure("undecodable", offset, cur.bytes, `${name} store requires a memory destination`);
+      }
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", name, 8, true, false, true, false, "none");
+    }
+    if (op2 === 0x28) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movapd", 16, false, false, true, false, "none");
+    if (op2 === 0x29) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movapd", 16, true, false, true, false, "none");
+    if (op2 === 0x2e) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "ucomisd", 8, false, true, false, false, "clobber");
+    if (op2 === 0x2f) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "comisd", 8, false, true, false, false, "clobber");
+    if (op2 === 0x54) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "andpd", 16, false, true, true, false, "none");
+    if (op2 === 0x55) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "andnpd", 16, false, true, true, false, "none");
+    if (op2 === 0x56) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "orpd", 16, false, true, true, false, "none");
+    if (op2 === 0x57) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "xorpd", 16, false, true, true, false, "none");
     if (op2 === 0x5b) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtps2dq", 16, false, false, true, false, "none");
     if (op2 === 0x60) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklbw", 16, false, true, true, false, "none");
     if (op2 === 0x61) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklwd", 16, false, true, true, false, "none");
@@ -2579,9 +2606,35 @@ function decodeTwoByte(
   cur.pos += 1;
 
   if (pfx.f2) {
+    if (op2 === 0x10) {
+      // movsd xmm, xmm preserves the upper 64 bits of dst, while movsd xmm, m64 zeros them.
+      const isReg = need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3;
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movsd", 8, false, isReg, true, false, "none");
+    }
+    if (op2 === 0x11) {
+      // movsd xmm, xmm preserves the upper 64 bits of dst (ModRM r/m), while movsd m64, xmm stores 8 bytes.
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movsd", 8, true, true, true, false, "none");
+    }
+    if (op2 === 0x2a) {
+      const gw: RegisterWidth = pfx.rexW ? 64 : 32;
+      return decodeSseXmmGpr(cur, offset, pfx, "sse_cvt", "cvtsi2sd", gw, false, widthBytes(gw), true, false);
+    }
+    if (op2 === 0x2c || op2 === 0x2d) {
+      const gw: RegisterWidth = pfx.rexW ? 64 : 32;
+      return decodeSseXmmGpr(cur, offset, pfx, "sse_cvt", op2 === 0x2c ? "cvttsd2si" : "cvtsd2si", gw, true, 8, false, false);
+    }
+    if (op2 === 0x51) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "sqrtsd", 8, false, true, true, false, "none");
+    if (op2 === 0x58) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "addsd", 8, false, true, true, false, "none");
+    if (op2 === 0x59) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "mulsd", 8, false, true, true, false, "none");
+    if (op2 === 0x5a) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtsd2ss", 8, false, true, true, false, "none");
+    if (op2 === 0x5c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "subsd", 8, false, true, true, false, "none");
+    if (op2 === 0x5d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "minsd", 8, false, true, true, false, "none");
+    if (op2 === 0x5e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "divsd", 8, false, true, true, false, "none");
+    if (op2 === 0x5f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "maxsd", 8, false, true, true, false, "none");
     if (op2 === 0x70) {
       return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshuflw", 16, false, false, true, true, "none");
     }
+    if (op2 === 0xc2) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "cmpsd", 8, false, true, true, true, "none");
     return failure(
       "undecodable",
       offset,
@@ -3901,7 +3954,14 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
   if (op === 0x0f) {
     const op2 = bytes[opcodeAt + 1] as number;
     const has66 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0x66);
+    const hasF2 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf2);
     const hasF3 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf3);
+    if (hasF2) {
+      if (op2 === 0x2a || op2 === 0x2c || op2 === 0x2d) {
+        return shape(true, true, false, true, false, false, false, false);
+      }
+      return shape(true, true, false, false, false, false, false, false);
+    }
     if (hasF3) {
       if (op2 === 0x2a || op2 === 0x2c || op2 === 0x2d || op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
         return shape(true, true, false, true, false, false, false, false);
@@ -3913,6 +3973,9 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
         return shape(true, true, false, true, false, false, false, true);
       }
       if (
+        op2 === 0x10 || op2 === 0x11 || op2 === 0x12 || op2 === 0x13 || op2 === 0x16 || op2 === 0x17 ||
+        op2 === 0x28 || op2 === 0x29 || op2 === 0x2e || op2 === 0x2f ||
+        op2 === 0x54 || op2 === 0x55 || op2 === 0x56 || op2 === 0x57 ||
         op2 === 0x5b || op2 === 0x67 || op2 === 0x6b || op2 === 0x6c || op2 === 0x6f || op2 === 0x70 ||
         op2 === 0x71 || op2 === 0x73 || op2 === 0x74 || op2 === 0x7f || op2 === 0xd4 ||
         op2 === 0xd6 || op2 === 0xd7 || op2 === 0xdb || op2 === 0xeb || op2 === 0xef ||
@@ -4272,9 +4335,14 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_mov", opName: "movdqu", countForm: "any" },
   { opClass: "sse_mov", opName: "movaps", countForm: "any" },
   { opClass: "sse_mov", opName: "movups", countForm: "any" },
+  { opClass: "sse_mov", opName: "movapd", countForm: "any" },
+  { opClass: "sse_mov", opName: "movupd", countForm: "any" },
   { opClass: "sse_mov", opName: "movss", countForm: "any" },
+  { opClass: "sse_mov", opName: "movsd", countForm: "any" },
   { opClass: "sse_mov", opName: "movlps", countForm: "any" },
   { opClass: "sse_mov", opName: "movhps", countForm: "any" },
+  { opClass: "sse_mov", opName: "movlpd", countForm: "any" },
+  { opClass: "sse_mov", opName: "movhpd", countForm: "any" },
   { opClass: "sse_mov", opName: "movhlps", countForm: "any" },
   { opClass: "sse_mov", opName: "movlhps", countForm: "any" },
   { opClass: "sse_mov", opName: "movmskps", countForm: "any" },
@@ -4286,6 +4354,10 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_bitwise", opName: "andnps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "orps", countForm: "any" },
   { opClass: "sse_bitwise", opName: "xorps", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "andpd", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "andnpd", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "orpd", countForm: "any" },
+  { opClass: "sse_bitwise", opName: "xorpd", countForm: "any" },
   { opClass: "sse_arith", opName: "paddb", countForm: "any" },
   { opClass: "sse_arith", opName: "paddw", countForm: "any" },
   { opClass: "sse_arith", opName: "paddd", countForm: "any" },
@@ -4327,9 +4399,21 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "rsqrtps", countForm: "any" },
   { opClass: "sse_arith", opName: "minps", countForm: "any" },
   { opClass: "sse_arith", opName: "maxps", countForm: "any" },
+  { opClass: "sse_arith", opName: "addsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "subsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "mulsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "divsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "sqrtsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "minsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "maxsd", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtsi2sd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtsd2si", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvttsd2si", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtsd2ss", countForm: "any" },
+  { opClass: "sse_cvt", opName: "cvtss2sd", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtps2dq", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvttps2dq", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtdq2ps", countForm: "any" },
@@ -4343,6 +4427,9 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_cmp", opName: "comiss", countForm: "any" },
   { opClass: "sse_cmp", opName: "cmpss", countForm: "any" },
   { opClass: "sse_cmp", opName: "cmpps", countForm: "any" },
+  { opClass: "sse_cmp", opName: "ucomisd", countForm: "any" },
+  { opClass: "sse_cmp", opName: "comisd", countForm: "any" },
+  { opClass: "sse_cmp", opName: "cmpsd", countForm: "any" },
   { opClass: "sse_shift", opName: "psllw", countForm: "imm" },
   { opClass: "sse_shift", opName: "psllw", countForm: "reg" },
   { opClass: "sse_shift", opName: "psllw", countForm: "mem" },

@@ -309,6 +309,38 @@ export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
   return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
 }
 
+/**
+ * The architecture directory of a bundle's per-architecture files: the parent of the
+ * descriptor's `<dir>/code.hex`, which is also the directory a `zerolang-manifest-v2`
+ * bundle uses under `src/` and `proof/`.
+ */
+export function anatomyArchDir(arch: ArchDescriptor = DEFAULT_ARCH): string {
+  const slash = arch.codeHexFile.indexOf("/");
+  return slash > 0 ? arch.codeHexFile.slice(0, slash) : arch.codeHexFile;
+}
+
+/**
+ * The path a manifest seals a routine's code under: the legacy `<arch>/code.hex`, or, for a
+ * `zerolang-manifest-v2` bundle that keeps its bytes in the anatomy layout, the single
+ * `src/<arch>/<name>.hex` it lists. Returns `null` when the manifest seals neither.
+ */
+export function manifestCodeHexRelPath(
+  sealedPaths: readonly string[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): string | null {
+  if (sealedPaths.indexOf(arch.codeHexFile) >= 0) return arch.codeHexFile;
+  const srcPrefix = "src/" + anatomyArchDir(arch) + "/";
+  let found: string | null = null;
+  for (let i = 0; i < sealedPaths.length; i++) {
+    const path = sealedPaths[i] as string;
+    if (!path.startsWith(srcPrefix) || !path.endsWith(".hex")) continue;
+    if (path.endsWith(".rodata.hex")) continue;
+    if (found !== null) return null;
+    found = path;
+  }
+  return found;
+}
+
 export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);
 
 const OPTIONAL_BUNDLE_FILES: readonly string[] = optionalBundleFilesFor(X86_64_ARCH);
