@@ -260,6 +260,10 @@ export type GuestRequest = {
 
   /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
   coverage?: Arm64CoverageSink | null;
+  /** When true, request compact leaf coverage counters from native `guest-exec --coverage`. */
+  collectCoverage?: boolean;
+  /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
+  maxCoverageSteps?: number;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -506,6 +510,13 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  if (req.collectCoverage === true) {
+    args.push("--coverage");
+    if (req.maxCoverageSteps !== undefined && req.maxCoverageSteps > 0) {
+      args.push("--max-coverage-steps");
+      args.push(String(Math.trunc(req.maxCoverageSteps)));
+    }
+  }
   if (req.vecs !== undefined) {
     const named: string[] = [];
     for (const [reg, value] of Object.entries(req.vecs)) named.push(reg + "=" + value);
@@ -678,14 +689,17 @@ export function runGuest(req: GuestRequest): RunReply {
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
   }
-  if (req.coverage !== undefined && req.coverage !== null) {
-    return {
-      run: emptyRun(),
-      error: "cov-backend-unavailable",
-      detail: "coverage collection is not yet available on native guest-exec for target " + archId,
-      verified: false,
-      verification: null,
-    };
+  const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
+  if (wantCov) {
+    if (archId !== DEFAULT_ARCH.id || !platformSupportsGuest() || binary === "" || process.arch !== "x64") {
+      return {
+        run: emptyRun(),
+        error: "cov-backend-unavailable",
+        detail: "native leaf coverage collection is currently supported on linux-x86_64 hosts with guest-exec only (target " + archId + ")",
+        verified: false,
+        verification: null,
+      };
+    }
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -694,10 +708,14 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
 
-  const launchReq: GuestRequest =
-    computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
+  const launchReq: GuestRequest = {
+    ...req,
+    requireIsa: computedRequireIsa !== undefined ? computedRequireIsa : req.requireIsa,
+    collectCoverage: wantCov ? true : req.collectCoverage,
+  };
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
+  const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
+  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
   let inputAfter: Uint8Array | null = null;
   if (req.dumpInput === true && reply.error === "") {
     const dumped: string = dumpInputPath(stdinPath);
@@ -873,6 +891,14 @@ export function isArm64EmuBackend(targetArch: string): boolean {
   return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
 }
 
+/** Returns true when leaf coverage collection is available for `targetArch` on this host. */
+export function isLeafCoverageBackendAvailable(targetArch: string): boolean {
+  if (isArm64EmuBackend(targetArch)) return true;
+  if (targetArch === DEFAULT_ARCH.id && platformSupportsGuest() && process.arch === "x64" && guestBinaryPath() !== "") {
+    return true;
+  }
+  return false;
+}
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
 export const ELF_DEFAULT_MAX_INPUT: number = 1024 * 1024;

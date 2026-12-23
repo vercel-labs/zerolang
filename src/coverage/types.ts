@@ -235,6 +235,52 @@ export type CoverageSummary = {
   lines: CoverageBucket;
 };
 
+export type GateFailure = {
+  metric: string;
+  code:
+    | "cov-below-min"
+    | "cov-empty-metric"
+    | "cov-exclusion-budget-exceeded"
+    | "cov-incomplete"
+    | "cov-truncated";
+  actual_covered: number;
+  actual_total: number;
+  actual_pct: number | null;
+  required_pct: number;
+  message: string;
+};
+
+export type GateVerdict = {
+  active: boolean;
+  passed: boolean;
+  code:
+    | "ok"
+    | "cov-below-min"
+    | "cov-empty-metric"
+    | "cov-exclusion-budget-exceeded"
+    | "cov-incomplete"
+    | "cov-truncated";
+  thresholds: {
+    bytes_pct: number | null;
+    insns_pct: number | null;
+    branches_pct: number | null;
+    routines_pct: number | null;
+    lines_pct: number | null;
+    max_excluded_pct: number;
+  };
+  failures: GateFailure[];
+};
+
+export type ExcludedSummary = {
+  entries: number;
+  bytes: number;
+  instructions: number;
+  branches: number;
+  lines: number;
+  routines: number;
+  pct_of_gross_bytes: number | null;
+};
+
 export type CoverageSummaryReport = {
   schema: string;
   ok: boolean;
@@ -248,6 +294,10 @@ export type CoverageSummaryReport = {
   complete: boolean;
   truncated: boolean;
   saturated: boolean;
+  exclusions_digest: string | null;
+  excluded: ExcludedSummary;
+  gross: CoverageSummary;
   summary: CoverageSummary;
   routines: RoutineSummary[];
+  gate?: GateVerdict;
 };

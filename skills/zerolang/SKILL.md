@@ -23,7 +23,9 @@ zero lint [--target <id>] --file leaf.hex
 zero write --project demo --range leaf_main \
   --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json
 zero verify --project demo
-zero test --project demo
+zero test --project demo [--coverage --coverage-dir cov]
+zero coverage show --project demo --counters cov [--only-uncovered]
+zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
 zero run-leaf [--target <id>] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
 zero run-elf --elf demo/app --project demo --stdin-hex "616263"
 zero fuzz --project demo --iterations 200 --seed 1

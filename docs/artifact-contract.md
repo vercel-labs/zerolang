@@ -1205,6 +1205,13 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
+- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64`) single-steps
+  a leaf under `ptrace` with a deterministic step budget (default `1_000_000`, cap
+  `100_000_000`), recording compact `[offset, hits]` instruction counts and sorted
+  `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
+  `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
+  only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
+  and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
 - `zero test --project <dir> --coverage [--coverage-dir <dir>]` and
   `zero fuzz --project <dir> --coverage [--coverage-dir <dir>]` collect out-of-band counters
   inside the same engine that judges the run, committing counters only for passing test cases
@@ -1213,10 +1220,23 @@ refused as `cov-empty-target`.
   content-addressed `<run_id_prefix>.covraw.json` files. When the target runs on an engine
   whose coverage backend is not yet available, the command exits 2 with
   `cov-backend-unavailable`.
-- `zero coverage report --project <dir> --counters <file-or-dir>... [--scope authored|all] [--format json|summary] [--gate-require-passing-tests]`
+- `zero coverage report --project <dir> --counters <file-or-dir>... [--scope authored|all] [--format json|summary] [--gate-require-passing-tests] [--min <pct>] [--min-bytes <pct>] [--min-insns <pct>] [--min-branches <pct>] [--min-routines <pct>] [--min-lines <pct>] [--max-excluded <pct>] [--exclusions <path>] [--exclusions-policy <path>]`
   (and the one-step shorthand `zero coverage --project <dir>`) merges verified counters,
-  checks `tests_digest` against the project's live test suite, and emits `zerolang-coverage-v1`
-  JSON or a summary table.
+  checks `tests_digest` against the project's live test suite, evaluates CI gates using exact
+  integer basis-point math (`covered * 10000 >= thresholdBp * total`, failing closed on
+  `cov-below-min`, `cov-empty-metric`, or `cov-exclusion-budget-exceeded` while still emitting
+  the report), and validates optional byte- and CFG-pinned `coverage-exclusions.json`
+  (`zerolang-coverage-exclusions-v1`, max 64 bytes per span, `max_exclusions <= 256`, failing
+  closed on `cov-exclusion-drift`, `cov-exclusion-executed`, or `cov-exclusion-policy-mismatch`).
+- `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
+  renders an annotated hex listing marking uncovered executable lines with `#####`,
+  non-executable lines with `-`, and inline branch taken/fallthrough counts.
+- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|json -o <path> [--listing-dir <dir>]`
+  writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
+  in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
+  IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
+  `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
+  function that is hit always has at least one hit line) or `zerolang-coverage-v1` JSON.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
