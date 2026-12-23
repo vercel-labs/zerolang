@@ -74,10 +74,11 @@ evaluated with exact integer basis-point arithmetic:
 
 ## Current backend support
 
-- `linux-aarch64` leaves and static ELF64 images collect counters on the built-in AArch64 emulator
-  (during `zero test --coverage`, `zero fuzz --coverage`, and one-step `zero coverage --project`).
-- `linux-x86_64` leaves collect counters on Linux via `guest-exec --code --coverage` with a
-  deterministic `--max-coverage-steps` budget.
+- `linux-aarch64` leaves collect counters via native `guest-exec --code --coverage` on Linux
+  `aarch64` hosts when `guest-exec` is built, and automatically via the built-in AArch64 emulator
+  on every other host (as well as for static AArch64 ELF64 images and `zero fuzz --coverage`).
+- `linux-x86_64` leaves collect counters on Linux `x86_64` via `guest-exec --code --coverage` with
+  a deterministic `--max-coverage-steps` budget.
 - Requests on a target or host whose coverage backend is not yet wired exit `2` with
   `cov-backend-unavailable`.
 - `--unverified` is refused on `zero coverage`.

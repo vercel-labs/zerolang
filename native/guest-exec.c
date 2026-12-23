@@ -3420,8 +3420,8 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
   if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
   if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
-#if !defined(__x86_64__)
-  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is currently supported on linux-x86_64 only");
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");
 #endif
   if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
   if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;
@@ -3704,7 +3704,7 @@ int main(int argc, char **argv) {
   st.err_fd = err_pipe[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
   if (coverage) {
-    st.cov_insns = calloc((size_t)code_len, sizeof(uint64_t));
+    st.cov_insns = calloc(code_len > 0 ? (size_t)code_len : 1u, sizeof(uint64_t));
     st.cov_edges = calloc(COV_EDGE_BUCKETS, sizeof(cov_edge));
     if (st.cov_insns == NULL || st.cov_edges == NULL) {
       free(st.cov_insns);
