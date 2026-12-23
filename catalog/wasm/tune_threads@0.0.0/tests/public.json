@@ -3,39 +3,63 @@
   "cases": [
     {
       "name": "picks_fastest_across_1_2_3_4_and_keeps_it",
-      "candidates": [1, 2, 3, 4],
-      "timings_ns": [5000, 3200, 2100, 2800],
-      "expected_returns": [2, 3, 4, 3],
-      "expected_best": 3,
-      "expected_best_ns": 2100,
-      "steady_state_return": 3
+      "mem_writes": [
+        { "offset": 64, "hex": "04000000000000000000000000000000ffffffffffffffff01000000020000000300000004000000" }
+      ],
+      "steps": [
+        { "args": ["i32:64", "i64:5000"], "expected": "i32:2" },
+        { "args": ["i32:64", "i64:3200"], "expected": "i32:3" },
+        { "args": ["i32:64", "i64:2100"], "expected": "i32:4" },
+        { "args": ["i32:64", "i64:2800"], "expected": "i32:3" },
+        { "args": ["i32:64", "i64:1"], "expected": "i32:3" }
+      ],
+      "mem_checks": [
+        { "offset": 68, "hex": "0400000003000000010000003408000000000000" }
+      ]
     },
     {
       "name": "tie_keeps_earlier_smaller_thread_count",
-      "candidates": [1, 2, 4, 8],
-      "timings_ns": [4000, 1500, 1500, 2000],
-      "expected_returns": [2, 4, 8, 2],
-      "expected_best": 2,
-      "expected_best_ns": 1500,
-      "steady_state_return": 2
+      "mem_writes": [
+        { "offset": 64, "hex": "04000000000000000000000000000000ffffffffffffffff01000000020000000400000008000000" }
+      ],
+      "steps": [
+        { "args": ["i32:64", "i64:4000"], "expected": "i32:2" },
+        { "args": ["i32:64", "i64:1500"], "expected": "i32:4" },
+        { "args": ["i32:64", "i64:1500"], "expected": "i32:8" },
+        { "args": ["i32:64", "i64:2000"], "expected": "i32:2" },
+        { "args": ["i32:64", "i64:1"], "expected": "i32:2" }
+      ],
+      "mem_checks": [
+        { "offset": 68, "hex": "040000000200000001000000dc05000000000000" }
+      ]
     },
     {
       "name": "single_candidate_finishes_on_first_step",
-      "candidates": [1],
-      "timings_ns": [900],
-      "expected_returns": [1],
-      "expected_best": 1,
-      "expected_best_ns": 900,
-      "steady_state_return": 1
+      "mem_writes": [
+        { "offset": 64, "hex": "01000000000000000000000000000000ffffffffffffffff01000000" }
+      ],
+      "steps": [
+        { "args": ["i32:64", "i64:900"], "expected": "i32:1" },
+        { "args": ["i32:64", "i64:1"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 68, "hex": "0100000001000000010000008403000000000000" }
+      ]
     },
     {
       "name": "first_candidate_fastest_when_threads_add_overhead",
-      "candidates": [1, 2, 4],
-      "timings_ns": [800, 1200, 2400],
-      "expected_returns": [2, 4, 1],
-      "expected_best": 1,
-      "expected_best_ns": 800,
-      "steady_state_return": 1
+      "mem_writes": [
+        { "offset": 64, "hex": "03000000000000000000000000000000ffffffffffffffff010000000200000004000000" }
+      ],
+      "steps": [
+        { "args": ["i32:64", "i64:800"], "expected": "i32:2" },
+        { "args": ["i32:64", "i64:1200"], "expected": "i32:4" },
+        { "args": ["i32:64", "i64:2400"], "expected": "i32:1" },
+        { "args": ["i32:64", "i64:1"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 68, "hex": "0300000001000000010000002003000000000000" }
+      ]
     }
   ]
 }

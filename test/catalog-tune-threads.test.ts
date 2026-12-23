@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   callExport,
@@ -43,14 +44,29 @@ function readU32Le(mem: Uint8Array, off: number): number {
   );
 }
 
-function readU64Le(mem: Uint8Array, off: number): { lo: number; hi: number } {
-  return {
-    lo: readU32Le(mem, off),
-    hi: readU32Le(mem, off + 4),
+function resealTempBundle(dir: string): void {
+  const mPath = join(dir, "manifest.json");
+  const m = JSON.parse(readFileSync(mPath, "utf8")) as {
+    schema: string;
+    kind: "routine";
+    id: string;
+    version: string;
+    files: Record<string, string>;
+    bundle_digest: string;
+    tests_digest: string | null;
   };
+  const entries: { path: string; sha256: string }[] = [];
+  for (const rel of Object.keys(m.files).sort()) {
+    const h = sha256Buffer(readFileSync(join(dir, rel)));
+    m.files[rel] = h;
+    entries.push({ path: rel, sha256: h });
+  }
+  m.bundle_digest = computeBundleDigest(entries, m.kind);
+  m.tests_digest = computeTestsDigest(entries);
+  writeFileSync(mPath, JSON.stringify(m, null, 2) + "\n", "utf8");
 }
 
-test("wasm/tune_threads@0.0.0 validates, verifies statically, passes fmt/lint, and fails closed on tamper", () => {
+test("wasm/tune_threads@0.0.0 validates, verifies statically, executes public cases, passes fmt/lint, and fails closed on tamper", () => {
   const val = runCli(["catalog", "validate", "--dir", BUNDLE_DIR, "--json"]);
   assert.equal(val.status, 0, val.stdout + val.stderr);
   const valRep = JSON.parse(val.stdout) as { ok: boolean; code: string; kind: string; codeBytes: number };
@@ -61,10 +77,17 @@ test("wasm/tune_threads@0.0.0 validates, verifies statically, passes fmt/lint, a
 
   const ver = runCli(["catalog", "verify", "--dir", BUNDLE_DIR, "--json"]);
   assert.equal(ver.status, 0, ver.stdout + ver.stderr);
-  const verRep = JSON.parse(ver.stdout) as { ok: boolean; code: string; facts: { loops: number } };
+  const verRep = JSON.parse(ver.stdout) as {
+    ok: boolean;
+    code: string;
+    facts: { loops: number };
+    cases: { executed: number; failed: number };
+  };
   assert.equal(verRep.ok, true);
   assert.equal(verRep.code, "verified");
   assert.equal(verRep.facts.loops, 0);
+  assert.equal(verRep.cases.executed, 4);
+  assert.equal(verRep.cases.failed, 0);
 
   const fmt = runCli(["fmt", "--target", "wasm32-browser", "--file", HEX_PATH, "--check"]);
   assert.equal(fmt.status, 0, fmt.stdout + fmt.stderr);
@@ -87,66 +110,101 @@ test("wasm/tune_threads@0.0.0 validates, verifies statically, passes fmt/lint, a
   }
 });
 
-test("wasm/tune_threads@0.0.0 tries thread counts at runtime, keeps the fastest, and guards invalid inputs", () => {
+test("resealed wasm bundles fail closed on pure-bypass writes, ABI mismatch, memory mismatch, and failing or malformed cases", () => {
+  const runMutated = (label: string, mutate: (dir: string) => void, expectedCode: string): void => {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-tt-neg-"));
+    const copy = join(tmp, "tune_threads@0.0.0");
+    try {
+      cpSync(BUNDLE_DIR, copy, { recursive: true });
+      mutate(copy);
+      resealTempBundle(copy);
+      const val = runCli(["catalog", "validate", "--dir", copy, "--json"]);
+      assert.equal(val.status, 0, `${label}: resealed bundle should pass manifest validate: ${val.stdout}`);
+      const ver = runCli(["catalog", "verify", "--dir", copy, "--json"]);
+      assert.equal(ver.status, 1, `${label}: expected verify refusal, got: ${ver.stdout}`);
+      const rep = JSON.parse(ver.stdout) as { ok: boolean; code: string; message: string };
+      assert.equal(rep.ok, false, label);
+      assert.equal(rep.code, expectedCode, `${label}: expected ${expectedCode}, got ${rep.code}: ${rep.message}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  // 1. Security Review regression: resealed pure bundle that writes memory must be refused
+  runMutated(
+    "pure-bypass-mem-write",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { memory: { side_effect_class: string } };
+      c.memory.side_effect_class = "pure";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "side-effect-disallowed",
+  );
+
+  // 2. Resealed bundle with wrong declared ABI signature (i32 instead of i64 param)
+  runMutated(
+    "abi-param-mismatch",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { abi: { params: { type: string }[] } };
+      c.abi.params[1]!.type = "i32";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 3. Resealed bundle with wrong declared ABI result type
+  runMutated(
+    "abi-result-mismatch",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { abi: { results: { type: string }[] } };
+      c.abi.results[0]!.type = "i64";
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 4. Resealed bundle with wrong declared memory.max_pages
+  runMutated(
+    "memory-max-mismatch",
+    (dir) => {
+      const cPath = join(dir, "contract.json");
+      const c = JSON.parse(readFileSync(cPath, "utf8")) as { memory: { max_pages: number } };
+      c.memory.max_pages = 2;
+      writeFileSync(cPath, JSON.stringify(c, null, 2) + "\n", "utf8");
+    },
+    "contract-violation",
+  );
+
+  // 5. Resealed bundle with a failing public case
+  runMutated(
+    "failing-public-case",
+    (dir) => {
+      const tPath = join(dir, "tests/public.json");
+      const t = JSON.parse(readFileSync(tPath, "utf8")) as { cases: { steps: { expected: string }[] }[] };
+      t.cases[0]!.steps[0]!.expected = "i32:99";
+      writeFileSync(tPath, JSON.stringify(t, null, 2) + "\n", "utf8");
+    },
+    "case-failed",
+  );
+
+  // 6. Resealed bundle with malformed tests/public.json
+  runMutated(
+    "malformed-public-cases",
+    (dir) => {
+      writeFileSync(join(dir, "tests/public.json"), '{"schema":"zerolang-wasm-cases-v1","cases":[]}\n', "utf8");
+    },
+    "suite-invalid",
+  );
+});
+
+test("wasm/tune_threads@0.0.0 handles 64-bit unsigned timings and invalid header/pointer guards", () => {
   const dec = decodeWasmModule(loadTuneThreadsBytes());
   assert.equal(dec.ok, true);
   if (!dec.ok) return;
 
-  const pub = JSON.parse(readFileSync(join(BUNDLE_DIR, "tests/public.json"), "utf8")) as {
-    cases: {
-      name: string;
-      candidates: number[];
-      timings_ns: number[];
-      expected_returns: number[];
-      expected_best: number;
-      expected_best_ns: number;
-      steady_state_return: number;
-    }[];
-  };
-
-  for (const tc of pub.cases) {
-    const instRes = instantiateModule(dec.module);
-    assert.equal(instRes.ok, true, tc.name);
-    if (!instRes.ok) continue;
-    const inst = instRes.instance;
-    const mem = inst.memories[0]!.bytes;
-
-    const base = 64; // 8-byte aligned state_ptr
-    writeU32Le(mem, base + 0, tc.candidates.length);
-    writeU32Le(mem, base + 4, 0); // index = 0
-    writeU32Le(mem, base + 8, 0); // best_threads = 0
-    writeU32Le(mem, base + 12, 0); // done = 0
-    writeU32Le(mem, base + 16, 0xffffffff);
-    writeU32Le(mem, base + 20, 0xffffffff);
-    for (let i = 0; i < tc.candidates.length; i++) {
-      writeU32Le(mem, base + 24 + i * 4, tc.candidates[i] as number);
-    }
-
-    for (let i = 0; i < tc.timings_ns.length; i++) {
-      const ns = tc.timings_ns[i] as number;
-      const callRes = callExport(inst, "tune_threads_step", [i32Val(base), i64Val(ns >>> 0, Math.floor(ns / 0x100000000) >>> 0)]);
-      assert.equal(callRes.status, "returned", `${tc.name} step ${i}`);
-      if (callRes.status === "returned") {
-        assert.equal(callRes.values[0]?.a, tc.expected_returns[i], `${tc.name} step ${i} return`);
-      }
-      const expectedDone = i + 1 >= tc.candidates.length ? 1 : 0;
-      assert.equal(readU32Le(mem, base + 12), expectedDone, `${tc.name} step ${i} done`);
-    }
-
-    assert.equal(readU32Le(mem, base + 8), tc.expected_best, `${tc.name} best_threads`);
-    assert.equal(readU64Le(mem, base + 16).lo, tc.expected_best_ns >>> 0, `${tc.name} best_ns`);
-
-    // Steady-state call after done == 1 keeps best_threads even if a smaller timing is passed
-    const steady = callExport(inst, "tune_threads_step", [i32Val(base), i64Val(1, 0)]);
-    assert.equal(steady.status, "returned");
-    if (steady.status === "returned") {
-      assert.equal(steady.values[0]?.a, tc.steady_state_return, `${tc.name} steady state`);
-    }
-    assert.equal(readU32Le(mem, base + 8), tc.expected_best);
-    assert.equal(readU64Le(mem, base + 16).lo, tc.expected_best_ns >>> 0);
-  }
-
-  // 64-bit unsigned timing comparison (> 2^32 ns) and invalid header/pointer guards
   const instRes = instantiateModule(dec.module);
   assert.equal(instRes.ok, true);
   if (!instRes.ok) return;
@@ -184,6 +242,8 @@ test("wasm/tune_threads@0.0.0 tries thread counts at runtime, keeps the fastest,
   const s1 = callExport(inst, "tune_threads_step", [i32Val(128), i64Val(0xffffffff, 0)]);
   assert.equal(s1.status, "returned");
   if (s1.status === "returned") assert.equal(s1.values[0]?.a, 4);
+  assert.equal(readU32Le(mem, 136), 4);
+  assert.equal(readU32Le(mem, 140), 1);
 });
 
 test("wasm/tune_threads@0.0.0 discharges full functional Z3 proof", { skip: !HAS_Z3 }, () => {

@@ -76,6 +76,9 @@ import {
   sha256Buffer,
   validateBundleDir,
 } from "./validate.ts";
+import { checkWasmModuleMatchesContract, intersectWasmProfileWithContract } from "./wasm-contract.ts";
+import { runWasmPublicCases } from "./wasm-cases.ts";
+import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
@@ -6834,17 +6837,52 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
     if (profile === null) {
       return fail("contract-violation", `unknown wasm isa_profile: ${wc.isa_profile}`, wc.id, wc.version);
     }
-    const modVal = validateWasmModuleBytes(bytes, { profile });
+    const effProfileRes = intersectWasmProfileWithContract(profile, wc);
+    if (effProfileRes.ok === false) {
+      return fail("contract-violation", effProfileRes.message, wc.id, wc.version);
+    }
+    const effectiveProfile = effProfileRes.profile;
+    const modVal = validateWasmModuleBytes(bytes, { profile: effectiveProfile });
     if (modVal.ok === false) {
       return fail(modVal.code, modVal.message, wc.id, wc.version);
     }
+    const decodedMod = decodeWasmModule(bytes, {
+      simd: effectiveProfile.simd,
+      memory64: effectiveProfile.memory.addressType === "i64",
+      threads: effectiveProfile.threads === true,
+      skipBytesHex: true,
+    });
+    if (decodedMod.ok === false) {
+      return fail(decodedMod.code, decodedMod.message, wc.id, wc.version);
+    }
     const leafVer = verifyWasmModuleLeaf(bytes, {
-      profile,
-      funcSelector: wc.export,
+      profile: effectiveProfile,
       workerOnly: wc.worker_only,
     });
     if (leafVer.ok === false) {
       return fail(leafVer.code, leafVer.message, wc.id, wc.version);
+    }
+    const contractMatch = checkWasmModuleMatchesContract(decodedMod.module, wc, leafVer.facts);
+    if (contractMatch.ok === false) {
+      return fail("contract-violation", contractMatch.message, wc.id, wc.version);
+    }
+    let wasmCases: CaseReport | undefined = undefined;
+    if (runCases) {
+      const caseRun = runWasmPublicCases(dirPath, wasmResolved.rootReal, wasmResolved.sealedFiles, wc, bytes);
+      if (caseRun.ok === false) {
+        return {
+          ok: false,
+          code: caseRun.code,
+          message: caseRun.message,
+          id: wc.id,
+          version: wc.version,
+          offset: null,
+          bytesHex: null,
+          facts: null,
+          cases: caseRun.report,
+        };
+      }
+      wasmCases = caseRun.report;
     }
     const facts = leafVer.facts;
     return {
@@ -6864,6 +6902,7 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
         verificationMode: wc.verification_mode,
         oracleName: leafVer.oracle.name ?? "builtin-wasm32",
       },
+      cases: wasmCases,
     };
   }
   if (!wasmResolved.notWasm) {

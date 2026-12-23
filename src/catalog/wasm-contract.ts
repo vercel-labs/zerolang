@@ -11,7 +11,15 @@ import {
   validateWasmTargetAndAbi,
   wasmProfileById,
 } from "../wasm/targets.ts";
-import type { WasmProfileId, WasmTargetId } from "../wasm/types.ts";
+import type { WasmDecodedModule } from "../wasm/decode.ts";
+import type { WasmLeafFacts } from "../wasm/verify-leaf.ts";
+import type {
+  WasmFuncType,
+  WasmMemoryType,
+  WasmProfile,
+  WasmProfileId,
+  WasmTargetId,
+} from "../wasm/types.ts";
 import {
   asArr,
   asBool,
@@ -297,6 +305,26 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       errors.push({ path: "memory.side_effect_class", message: "unknown side_effect_class" });
     } else {
       sideEffect = se as WasmSideEffectClass;
+      if (profileObj !== null) {
+        if (sideEffect === "atomic_wait") {
+          if (profileObj.threads !== true) {
+            errors.push({
+              path: "memory.side_effect_class",
+              message: `side_effect_class "atomic_wait" requires a WebAssembly Threads profile`,
+            });
+          } else if (!shared) {
+            errors.push({
+              path: "memory.side_effect_class",
+              message: `side_effect_class "atomic_wait" requires shared linear memory`,
+            });
+          }
+        } else if (profileObj.allowedSideEffects.indexOf(sideEffect) < 0) {
+          errors.push({
+            path: "memory.side_effect_class",
+            message: `profile ${profileObj.id} does not allow side_effect_class "${sideEffect}"`,
+          });
+        }
+      }
     }
   }
 
@@ -355,4 +383,233 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       },
     },
   };
+}
+
+/**
+ * Derive the effective verification profile as the intersection of the target profile's
+ * permissions and the contract's own declared `memory.side_effect_class`.
+ */
+export function intersectWasmProfileWithContract(
+  profile: WasmProfile,
+  contract: WasmRoutineContract,
+): { ok: true; profile: WasmProfile } | { ok: false; message: string } {
+  const se = contract.memory.side_effect_class;
+  if (se === "pure") {
+    if (profile.allowedSideEffects.indexOf("pure") < 0) {
+      return { ok: false, message: `profile ${profile.id} does not allow side_effect_class "pure"` };
+    }
+    return { ok: true, profile: { ...profile, allowedSideEffects: ["pure"] } };
+  }
+  if (se === "mem_write" || se === "stateful_arena") {
+    if (profile.allowedSideEffects.indexOf(se) < 0) {
+      return { ok: false, message: `profile ${profile.id} does not allow side_effect_class "${se}"` };
+    }
+    const allowed: string[] = [];
+    if (profile.allowedSideEffects.indexOf("pure") >= 0) allowed.push("pure");
+    allowed.push(se);
+    return { ok: true, profile: { ...profile, allowedSideEffects: allowed } };
+  }
+  // atomic_wait
+  if (profile.threads !== true) {
+    return { ok: false, message: `side_effect_class "atomic_wait" requires a WebAssembly Threads profile` };
+  }
+  if (!contract.memory.shared) {
+    return { ok: false, message: `side_effect_class "atomic_wait" requires shared linear memory` };
+  }
+  return { ok: true, profile };
+}
+
+function resolveExportFuncType(mod: WasmDecodedModule, exportName: string): WasmFuncType | null {
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind !== "func" || exp.name !== exportName) continue;
+    let importedFuncs = 0;
+    for (let j = 0; j < mod.imports.length; j++) {
+      const imp = mod.imports[j]!;
+      if (imp.desc.kind !== "func") continue;
+      if (importedFuncs === exp.index) {
+        return mod.types[imp.desc.typeIndex] ?? null;
+      }
+      importedFuncs += 1;
+    }
+    const localIdx = exp.index - importedFuncs;
+    if (localIdx < 0 || localIdx >= mod.functions.length) return null;
+    const typeIdx = mod.functions[localIdx];
+    if (typeIdx === undefined) return null;
+    return mod.types[typeIdx] ?? null;
+  }
+  return null;
+}
+
+function resolveMemory0(mod: WasmDecodedModule): WasmMemoryType | null {
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    if (imp.desc.kind === "memory") return imp.desc.memoryType;
+  }
+  return mod.memories.length > 0 ? (mod.memories[0] ?? null) : null;
+}
+
+function isPureForbiddenOp(opcode: number, subOpcode: number | null): string | null {
+  if (opcode >= 0x36 && opcode <= 0x3e) return "memory store";
+  if (opcode === 0x40) return "memory.grow";
+  if (opcode === 0x24) return "global.set";
+  if (opcode === 0x26) return "table.set";
+  if (opcode === 0xfc) {
+    if (subOpcode === 0x08) return "memory.init";
+    if (subOpcode === 0x0a) return "memory.copy";
+    if (subOpcode === 0x0b) return "memory.fill";
+    if (subOpcode === 0x0c) return "table.init";
+    if (subOpcode === 0x0e) return "table.copy";
+    if (subOpcode === 0x0f) return "table.grow";
+    if (subOpcode === 0x11) return "table.fill";
+  }
+  if (opcode === 0xfd) {
+    if (subOpcode === 0x0b || (subOpcode !== null && subOpcode >= 0x58 && subOpcode <= 0x5b)) {
+      return "SIMD memory store";
+    }
+  }
+  if (opcode === 0xfe) {
+    if (subOpcode === 0x00) return "memory.atomic.notify";
+    if (subOpcode === 0x01) return "memory.atomic.wait32";
+    if (subOpcode === 0x02) return "memory.atomic.wait64";
+    if (subOpcode !== null && subOpcode >= 0x17 && subOpcode <= 0x4e) {
+      return "atomic memory store/RMW";
+    }
+  }
+  return null;
+}
+
+/**
+ * Verify that a decoded WebAssembly module conforms to every claim in its sealed
+ * `zerolang-wasm-contract-v1` contract: exported function ABI signature, memory 0 limits
+ * and sharedness, side-effect class across all functions, and termination kind.
+ */
+export function checkWasmModuleMatchesContract(
+  mod: WasmDecodedModule,
+  contract: WasmRoutineContract,
+  facts: WasmLeafFacts | null,
+): { ok: true } | { ok: false; message: string } {
+  // 1. Exported function existence and exact ABI signature match
+  const funcType = resolveExportFuncType(mod, contract.export);
+  if (funcType === null) {
+    return { ok: false, message: `contract export "${contract.export}" is not an exported function in the module` };
+  }
+  if (funcType.params.length !== contract.abi.params.length) {
+    return {
+      ok: false,
+      message: `export "${contract.export}" takes ${String(funcType.params.length)} param(s), contract declares ${String(contract.abi.params.length)}`,
+    };
+  }
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const want = contract.abi.params[i]!.type;
+    const got = funcType.params[i];
+    if (got !== want) {
+      return {
+        ok: false,
+        message: `export "${contract.export}" param ${String(i)} (${contract.abi.params[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+      };
+    }
+  }
+  if (funcType.results.length !== contract.abi.results.length) {
+    return {
+      ok: false,
+      message: `export "${contract.export}" returns ${String(funcType.results.length)} result(s), contract declares ${String(contract.abi.results.length)}`,
+    };
+  }
+  for (let i = 0; i < contract.abi.results.length; i++) {
+    const want = contract.abi.results[i]!.type;
+    const got = funcType.results[i];
+    if (got !== want) {
+      return {
+        ok: false,
+        message: `export "${contract.export}" result ${String(i)} (${contract.abi.results[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+      };
+    }
+  }
+
+  // 2. Memory 0 limits and sharedness match
+  const mem0 = resolveMemory0(mod);
+  if (contract.memory.min_pages === 0 && contract.memory.max_pages === 0) {
+    if (mem0 !== null) {
+      const actualShared = mem0.limits.shared === true;
+      if (actualShared !== contract.memory.shared || mem0.limits.min !== 0 || mem0.limits.max !== 0) {
+        return {
+          ok: false,
+          message: `module memory 0 (shared=${String(actualShared)}, min=${String(mem0.limits.min)}, max=${String(mem0.limits.max)}) disagrees with contract`,
+        };
+      }
+    }
+  } else {
+    if (mem0 === null) {
+      return { ok: false, message: "contract declares linear memory 0, but module defines or imports no memory" };
+    }
+    const actualShared = mem0.limits.shared === true;
+    if (actualShared !== contract.memory.shared) {
+      return {
+        ok: false,
+        message: `module memory 0 shared=${String(actualShared)} disagrees with contract memory.shared=${String(contract.memory.shared)}`,
+      };
+    }
+    if (mem0.limits.min !== contract.memory.min_pages) {
+      return {
+        ok: false,
+        message: `module memory 0 min_pages=${String(mem0.limits.min)} disagrees with contract memory.min_pages=${String(contract.memory.min_pages)}`,
+      };
+    }
+    if (mem0.limits.max !== contract.memory.max_pages) {
+      return {
+        ok: false,
+        message: `module memory 0 max_pages=${String(mem0.limits.max)} disagrees with contract memory.max_pages=${String(contract.memory.max_pages)}`,
+      };
+    }
+  }
+
+  // 3. Enforce contract memory.side_effect_class across every instruction and data segment
+  const se = contract.memory.side_effect_class;
+  if (se === "pure") {
+    for (let i = 0; i < mod.data.length; i++) {
+      if (mod.data[i]!.mode === "active") {
+        return { ok: false, message: `side_effect_class "pure" forbids active data segments` };
+      }
+    }
+    if (facts !== null && facts.writesMemory) {
+      return { ok: false, message: `side_effect_class "pure" forbids writing linear memory` };
+    }
+    for (let c = 0; c < mod.codes.length; c++) {
+      const insns = mod.codes[c]!.insns;
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i]!;
+        const bad = isPureForbiddenOp(insn.opcode, insn.subOpcode);
+        if (bad !== null) {
+          return {
+            ok: false,
+            message: `side_effect_class "pure" forbids ${bad} (${insn.mnemonic}) in function ${String(mod.codes[c]!.funcIndex)}`,
+          };
+        }
+      }
+    }
+  } else if (se === "mem_write" || se === "stateful_arena") {
+    for (let c = 0; c < mod.codes.length; c++) {
+      const insns = mod.codes[c]!.insns;
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i]!;
+        if (insn.opcode === 0xfe && (insn.subOpcode === 0x00 || insn.subOpcode === 0x01 || insn.subOpcode === 0x02)) {
+          return {
+            ok: false,
+            message: `side_effect_class "${se}" forbids ${insn.mnemonic} (declare "atomic_wait")`,
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Termination kind consistency
+  if (contract.termination.kind === "straight_line" && facts !== null && facts.loops > 0) {
+    return {
+      ok: false,
+      message: `contract declares termination.kind "straight_line", but module contains ${String(facts.loops)} loop(s)`,
+    };
+  }
+
+  return { ok: true };
 }
