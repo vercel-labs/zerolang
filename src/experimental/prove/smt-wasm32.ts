@@ -532,7 +532,7 @@ function havocMem(s: WasmSymState, prefix: string, isMemory64: boolean): string 
   return sym;
 }
 
-function isNonNegativeWaitTimeout(expr: string): boolean {
+function isNonNegativeWaitTimeout(expr: string, extraAsserts: readonly string[] = [], depth: number = 0): boolean {
   // Concrete 64-bit hex literal with MSB bit 63 === 0 (`#x0...` .. `#x7...`)
   if (expr.length === 18 && expr.startsWith("#x")) {
     const first = expr.charCodeAt(2);
@@ -545,6 +545,18 @@ function isNonNegativeWaitTimeout(expr: string): boolean {
     expr.startsWith("((_ zero_extend 56) ")
   ) {
     return true;
+  }
+  // Follow SSA hash-cons definitions `(= <sym> <rhs>)` recorded in `s.extraAsserts`!
+  if (depth < 4 && expr.length > 0 && expr.indexOf("(") < 0 && !expr.startsWith("#")) {
+    const prefix = "(= " + expr + " ";
+    for (let i = extraAsserts.length - 1; i >= 0; i--) {
+      const a = extraAsserts[i] as string;
+      if (a.startsWith(prefix) && a.endsWith(")")) {
+        const rhs = a.slice(prefix.length, a.length - 1);
+        if (isNonNegativeWaitTimeout(rhs, extraAsserts, depth + 1)) return true;
+        return false;
+      }
+    }
   }
   return false;
 }
@@ -645,6 +657,7 @@ function stepWasmInsn(
   allowThreads: boolean = false,
   interferenceHavoc: boolean = false,
   blockingContext: WasmThreadsBlockingContext = "main",
+  mem0IsShared: boolean = false,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -932,7 +945,7 @@ function stepWasmInsn(
       const base = s.stack.pop();
       if (!cnt || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       emitAtomicAddrAndChecks(base.expr, 4);
-      if (interferenceHavoc) {
+      if (interferenceHavoc && mem0IsShared) {
         const sym = prefix + "_wnotify_" + String(s.nextFillId);
         s.nextFillId += 1;
         const decl = "(declare-const " + sym + " (_ BitVec 32))";
@@ -955,7 +968,7 @@ function stepWasmInsn(
       const exp = s.stack.pop();
       const base = s.stack.pop();
       if (!timeout || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-      if (interferenceHavoc) {
+      if (interferenceHavoc && mem0IsShared) {
         if (blockingContext !== "worker") {
           return {
             ok: false,
@@ -964,7 +977,7 @@ function stepWasmInsn(
           };
         }
         emitAtomicAddrAndChecks(base.expr, nb);
-        if (!isNonNegativeWaitTimeout(timeout.expr)) {
+        if (!isNonNegativeWaitTimeout(timeout.expr, s.extraAsserts)) {
           return {
             ok: false,
             code: "prove-unbounded-atomic-wait",
@@ -983,6 +996,7 @@ function stepWasmInsn(
         s.stack.push({ type: "i32", expr: sym });
         return { ok: true, next: [s] };
       }
+      // On unshared memory, memory.atomic.wait32 / wait64 ALWAYS traps at runtime!
       emitAtomicAddrAndChecks(base.expr, nb);
       s.loc = { kind: "trapped" };
       return { ok: true, next: [s] };
@@ -2210,6 +2224,7 @@ function runWasmAcyclic(
   allowThreads: boolean = false,
   interferenceHavoc: boolean = false,
   blockingContext: WasmThreadsBlockingContext = "main",
+  mem0IsShared: boolean = false,
 ): { ok: true; exits: WasmSymState[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -2259,6 +2274,7 @@ function runWasmAcyclic(
       allowThreads,
       interferenceHavoc,
       blockingContext,
+      mem0IsShared,
     );
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
@@ -2983,6 +2999,7 @@ function emitWasmProofVcsImpl(
     allowThreads,
     interferenceHavoc,
     blockingContext,
+    mem0IsShared,
   );
   if (!entryRun.ok) return entryRun;
 
@@ -3247,6 +3264,7 @@ function emitWasmProofVcsImpl(
         allowThreads,
         interferenceHavoc,
         blockingContext,
+        mem0IsShared,
       );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();

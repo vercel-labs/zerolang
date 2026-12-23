@@ -339,6 +339,31 @@ test("solver-free interference-havoc gates: recursive memory-clause rejection, w
   assert.equal(symRes.ok, false);
   if (!symRes.ok) assert.equal(symRes.code, "prove-unbounded-atomic-wait");
 
+  // 3b) Unsigned extension `i64.extend_i32_u(local.get 0)` (even after SSA hash-consing!) IS accepted as proven non-negative!
+  const zextWaitMod = makeWasmMod({
+    shared: true,
+    params: [I32],
+    results: [I32],
+    body: [
+      0x41, 0,
+      0x41, 0,
+      0x20, 0, 0xad, // i64.extend_i32_u(t32) -> SSA-symbolized ((_ zero_extend 32) w0_local0)
+      0xfe, 0x01, 0x02, 0x00,
+    ],
+  });
+  const zextWaitSpec = parseSpecOrFail({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "t32", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "2" } }],
+  });
+  const zextRes = emitWasm32ThreadsProofVcs(zextWaitMod, "f", zextWaitSpec, null, false, {
+    concurrencyModel: "interference-havoc",
+    blockingContext: "worker",
+  });
+  assert.equal(zextRes.ok, true, zextRes.ok ? "" : `expected zext timeout accepted, got ${zextRes.code}: ${zextRes.message}`);
+
   // 4) v2 receipt schema validation: `interference-havoc` accepts `shared_memory: true` and `false`,
   //    while `single-thread-atomics` still rejects `shared_memory: true`!
   const mkReceipt = (cm: string, shared: boolean) => ({
@@ -599,6 +624,77 @@ test(
       ]);
       assert.equal(rCt.status, 1);
       assert.equal((JSON.parse(rCt.stdout) as { code: string }).code, "ct-shared-memory-unsupported");
+
+      // 6) Security Review regression: UNSHARED wait32 (wasm32-threads) & wait64 (wasm64-threads) under
+      //    `--concurrency-model interference-havoc --blocking-context worker` MUST NOT be PROVED (always traps at runtime -> REFUTED)!
+      const unsharedWait32Bytes = makeWasmMod({
+        shared: false,
+        params: [],
+        results: [I32],
+        body: [0x41, 0, 0x41, 0, 0x42, ...sleb(100), 0xfe, 0x01, 0x02, 0x00],
+      });
+      const unsharedWait64Bytes = makeWasmMod({
+        memory64: true,
+        shared: false,
+        params: [],
+        results: [I32],
+        body: [0x42, 0, 0x42, 0, 0x42, ...sleb(100), 0xfe, 0x02, 0x03, 0x00],
+      });
+      const unsharedWaitSpec = {
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "2" } }],
+      };
+      const uw32Path = join(dir, "unshared-wait32.wasm");
+      const uw64Path = join(dir, "unshared-wait64.wasm");
+      const uwSpecPath = join(dir, "unshared-wait.spec.json");
+      writeFileSync(uw32Path, Buffer.from(unsharedWait32Bytes));
+      writeFileSync(uw64Path, Buffer.from(unsharedWait64Bytes));
+      writeFileSync(uwSpecPath, JSON.stringify(unsharedWaitSpec), "utf8");
+
+      const rUw32 = runCli([
+        "--experimental=prove", "prove", "--target", "wasm32-threads",
+        "--concurrency-model", "interference-havoc", "--blocking-context", "worker",
+        "--wasm", uw32Path, "--func", "f", "--spec", uwSpecPath, "--no-cache",
+      ]);
+      assert.equal(rUw32.status, 1, "unshared wasm32 wait32 under interference-havoc must NOT be PROVED");
+      assert.equal((JSON.parse(rUw32.stdout) as { verdict: string }).verdict, "REFUTED");
+
+      const rUw64 = runCli([
+        "--experimental=prove", "prove", "--target", "wasm64-threads",
+        "--concurrency-model", "interference-havoc", "--blocking-context", "worker",
+        "--wasm", uw64Path, "--func", "f", "--spec", uwSpecPath, "--no-cache",
+      ]);
+      assert.equal(rUw64.status, 1, "unshared wasm64 wait64 under interference-havoc must NOT be PROVED");
+      assert.equal((JSON.parse(rUw64.stdout) as { verdict: string }).verdict, "REFUTED");
+
+      // 7) Agent Review regression: shared wait32 with timeout from `i64.extend_i32_u(t32)` is PROVED with live Z3!
+      const zextWaitBytes = makeWasmMod({
+        shared: true,
+        params: [I32],
+        results: [I32],
+        body: [0x41, 0, 0x41, 0, 0x20, 0, 0xad, 0xfe, 0x01, 0x02, 0x00],
+      });
+      const zextSpec = {
+        schema: "zerolang-spec-v1",
+        params: [{ name: "t32", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "2" } }],
+      };
+      const zwPath = join(dir, "zext-wait.wasm");
+      const zwSpecPath = join(dir, "zext-wait.spec.json");
+      writeFileSync(zwPath, Buffer.from(zextWaitBytes));
+      writeFileSync(zwSpecPath, JSON.stringify(zextSpec), "utf8");
+      const rZw = runCli([
+        "--experimental=prove", "prove", "--target", "wasm32-threads",
+        "--concurrency-model", "interference-havoc", "--blocking-context", "worker",
+        "--wasm", zwPath, "--func", "f", "--spec", zwSpecPath, "--no-cache",
+      ]);
+      assert.equal(rZw.status, 0, rZw.stdout + rZw.stderr);
+      assert.equal((JSON.parse(rZw.stdout) as { verdict: string }).verdict, "PROVED");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
