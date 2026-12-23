@@ -345,6 +345,7 @@ function checkAccessAlignment(
   profile: LeafProfile,
   rodata: { base: number; end: number; bytes: number; align: number } | null,
   arch: ArchDescriptor,
+  jumpTableCtx: JumpTableContext | null,
 ): string | null {
   for (const access of insn.memAccess) {
     const req = access.requiredAlign ?? 1;
@@ -352,18 +353,29 @@ function checkAccessAlignment(
       continue;
     }
     if (access.ripRelative) {
-      if (rodata === null) {
-        return `aligned ${String(req)}-byte RIP-relative access requires a pinned constant segment`;
+      if (rodata !== null) {
+        const target = insn.offset + insn.length + access.disp;
+        const eff = gcdAlign(clampAlign(rodata.align), target - rodata.base);
+        if (eff < req) {
+          return (
+            `RIP-relative access at offset ${String(target - rodata.base)} into rodata (align ${String(rodata.align)}) ` +
+            `proves ${String(eff)}-byte alignment, below required ${String(req)} bytes`
+          );
+        }
+        continue;
       }
-      const target = insn.offset + insn.length + access.disp;
-      const eff = gcdAlign(clampAlign(rodata.align), target - rodata.base);
-      if (eff < req) {
-        return (
-          `RIP-relative access at offset ${String(target - rodata.base)} into rodata (align ${String(rodata.align)}) ` +
-          `proves ${String(eff)}-byte alignment, below required ${String(req)} bytes`
-        );
+      if (jumpTableCtx !== null) {
+        const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+        const eff = gcdAlign(MAX_ALIGN, targetVa);
+        if (eff < req) {
+          return (
+            `RIP-relative access at virtual address 0x${targetVa.toString(16)} ` +
+            `proves ${String(eff)}-byte alignment, below required ${String(req)} bytes`
+          );
+        }
+        continue;
       }
-      continue;
+      return `aligned ${String(req)}-byte RIP-relative access requires a pinned constant segment`;
     }
     if (access.base === null) {
       return `aligned ${String(req)}-byte absolute access has no proven alignment`;
@@ -438,31 +450,47 @@ function checkAccess(
   profile: LeafProfile,
   rodata: { base: number; end: number; bytes: number; align: number } | null,
   arch: ArchDescriptor,
+  jumpTableCtx: JumpTableContext | null,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
       // A RIP-relative operand addresses `(insn.offset + insn.length) + disp` and may only
-      // read inside the routine's pinned constant segment `[rodata.base, rodata.end)`.
-      if (rodata === null) {
-        return "RIP-relative addressing needs a pinned read-only constant segment, and this routine declares none";
-      }
+      // read inside the routine's pinned constant segment or verified read-only regions.
       if (access.kind !== "read") {
         return "the pinned constant segment is read-only";
       }
-      const target = insn.offset + insn.length + access.disp;
-      if (target < rodata.base) {
-        return "this RIP-relative read addresses bytes before the pinned constant segment";
+      if (rodata !== null) {
+        const target = insn.offset + insn.length + access.disp;
+        if (target < rodata.base) {
+          return "this RIP-relative read addresses bytes before the pinned constant segment";
+        }
+        if (target + access.width > rodata.end) {
+          return (
+            "this RIP-relative read reaches " +
+            String(target + access.width - rodata.base) +
+            " bytes into a " +
+            String(rodata.bytes) +
+            "-byte constant segment"
+          );
+        }
+        continue;
       }
-      if (target + access.width > rodata.end) {
-        return (
-          "this RIP-relative read reaches " +
-          String(target + access.width - rodata.base) +
-          " bytes into a " +
-          String(rodata.bytes) +
-          "-byte constant segment"
-        );
+      if (jumpTableCtx !== null) {
+        const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+        let covered = false;
+        for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+          const reg = jumpTableCtx.roRegions[r]!;
+          if (targetVa >= reg.va && targetVa + access.width <= reg.va + reg.bytes.length) {
+            covered = true;
+            break;
+          }
+        }
+        if (!covered) {
+          return `this RIP-relative read at 0x${targetVa.toString(16)} lies outside every verified read-only segment`;
+        }
+        continue;
       }
-      continue;
+      return "RIP-relative addressing needs a pinned read-only constant segment, and this routine declares none";
     }
     if (access.base === null) {
       return "absolute addressing is not part of the leaf contract";
@@ -1092,7 +1120,7 @@ function verifyStructureCore(
       if (missingMeta !== null) {
         return violation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
       }
-      const problem = checkAccess(insn, state, profile, rodata, arch);
+      const problem = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx);
       if (problem !== null) {
         /* An approved exception waives the violation it covers, at the instruction it was
          * reviewed at. Every other instruction is still checked in this same pass, so a
@@ -1116,7 +1144,7 @@ function verifyStructureCore(
         }
       }
       // Architectural alignment is non-waivable: checked even when bounds were waived.
-      const alignProblem = checkAccessAlignment(insn, state, profile, rodata, arch);
+      const alignProblem = checkAccessAlignment(insn, state, profile, rodata, arch, jumpTableCtx);
       if (alignProblem !== null) {
         return violation("unaligned-memory-access", insn, "memory alignment", alignProblem);
       }

@@ -207,6 +207,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "trace",
   "verify-wasm-leaf",
   "coverage",
+  "symbols",
 ];
 
 const EXIT_OK = 0;

@@ -26,7 +26,7 @@ export type RoDataRegion = {
   /** Base virtual address of this read-only constant region. */
   va: number;
   /** Immutable bytes starting at `va`. */
-  bytes: readonly number[];
+  bytes: readonly number[] | Uint8Array;
 };
 
 export type JumpTableContext = {
@@ -137,15 +137,15 @@ function readRoBytes(
   return null;
 }
 
-function readU8(bytes: readonly number[], at: number): number {
+function readU8(bytes: readonly number[] | Uint8Array, at: number): number {
   return bytes[at] as number;
 }
 
-function readU16LE(bytes: readonly number[], at: number): number {
+function readU16LE(bytes: readonly number[] | Uint8Array, at: number): number {
   return (bytes[at] as number) | ((bytes[at + 1] as number) << 8);
 }
 
-function readU32LE(bytes: readonly number[], at: number): number {
+function readU32LE(bytes: readonly number[] | Uint8Array, at: number): number {
   return (
     ((bytes[at] as number) |
       ((bytes[at + 1] as number) << 8) |
@@ -155,7 +155,7 @@ function readU32LE(bytes: readonly number[], at: number): number {
   );
 }
 
-function readI32LE(bytes: readonly number[], at: number): number {
+function readI32LE(bytes: readonly number[] | Uint8Array, at: number): number {
   return (
     (bytes[at] as number) |
     ((bytes[at + 1] as number) << 8) |
@@ -164,7 +164,7 @@ function readI32LE(bytes: readonly number[], at: number): number {
   );
 }
 
-function readU64LE(bytes: readonly number[], at: number): number | null {
+function readU64LE(bytes: readonly number[] | Uint8Array, at: number): number | null {
   const lo = readU32LE(bytes, at);
   const hi = readU32LE(bytes, at + 4);
   if (hi > 0x001fffff) return null;

@@ -58,6 +58,7 @@ on the built-in interpreter.
 | `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32`, `wasm64`, or WebAssembly Threads `.wasm` module on the built-in interpreter |
 | `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
 | `zero coverage` | | [Coverage](/docs/cli/coverage) | Reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters |
+| `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -111,7 +112,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.16.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
+{"name":"zero","version":"0.16.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.16.0 (linux-x86_64)`, where the value
