@@ -4,10 +4,13 @@
  * aggregation, and the `zero coverage merge` CLI command.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
 import {
   buildCovRawFile,
@@ -634,4 +637,101 @@ test("mergeCovRawFiles refuses counter files with identical constituent lineage 
   assert.equal(disjointMerged.inputs_deduped, 0);
   assert.equal(disjointMerged.merged.constituent_run_ids.length, 4);
   assert.equal(disjointMerged.merged.insns[0]!.test_hits, 4);
+});
+
+test("security regression: zero coverage merge refuses leaf and ancestor symlinks via descriptor-anchored openat/renameat", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-cov-merge-sec-"));
+  const keyFile = join(work, "eval.key");
+  const prevKey = process.env[KEY_PATH_ENV];
+  process.env[KEY_PATH_ENV] = keyFile;
+  try {
+    const projDir = join(work, "proj");
+    assert.equal(runCli(["new", projDir, "--leaf", "31 c0 c3"]).status, 0);
+    const loaded = loadProject(projDir);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) throw new Error("unreachable");
+    const built = buildProjectCoverageMap(loaded.project);
+    assert.equal(built.ok, true);
+    if (!built.ok) throw new Error("unreachable");
+    const map = built.map;
+
+    const r = map.routines[0]!;
+    const kRes = openEvaluatorKey();
+    assert.equal(kRes.ok, true);
+    if (!kRes.ok) throw new Error("unreachable");
+
+    const rawFile = buildCovRawFile({
+      provenance: "direct",
+      subject: {
+        target: map.target,
+        image_sha256: map.image_sha256,
+        slice_offset: r.file_offset,
+        slice_length: r.used_length,
+        wasm_func_index: null,
+        map_digest: map.map_digest,
+        selector_mode: map.selector_mode,
+        exclusions_digest: null,
+      },
+      manifest: makeManifest({ tests_digest: testsDigest(loaded.project), expected_cases: 1, completed_cases: 1 }),
+      entries: [{ range_id: r.range_id, test_entries: 1, fuzz_entries: 0 }],
+      insns: [{ image_offset: r.insns[0]!.image_offset, test_hits: 1, fuzz_hits: 0 }],
+      branches: [],
+      evaluatorKey: kRes.key,
+    });
+    const inDir = join(work, "in-counters");
+    mkdirSync(inDir, { recursive: true });
+    const inFile = join(inDir, "run.covraw.json");
+    writeFileSync(inFile, serializeCovRawFile(rawFile) + "\n", "utf8");
+
+    // 1. Leaf symlink inside project pointing to outside fake auth key MUST fail closed (would overwrite before fix!)
+    const fakeAuthKey = join(work, "outside-auth.key");
+    writeFileSync(fakeAuthKey, "SECRET_EVALUATOR_KEY\n", "utf8");
+    const leafLink = join(projDir, "merged.covraw.json");
+    symlinkSync(fakeAuthKey, leafLink);
+
+    const leafRes = runCli(["coverage", "merge", "--project", projDir, "--counters", inFile, "-o", leafLink]);
+    assert.equal(leafRes.status, 1);
+    assert.equal((JSON.parse(leafRes.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(fakeAuthKey, "utf8"), "SECRET_EVALUATOR_KEY\n");
+
+    // 2. Ancestor directory symlink inside project pointing outside MUST fail closed!
+    const outsideDir = join(work, "outside-dir");
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, join(projDir, "escaped-dir"));
+    const ancRes = runCli([
+      "coverage",
+      "merge",
+      "--project",
+      projDir,
+      "--counters",
+      inFile,
+      "-o",
+      join(projDir, "escaped-dir", "out.covraw.json"),
+    ]);
+    assert.equal(ancRes.status, 1);
+    assert.equal((JSON.parse(ancRes.stdout) as { code: string }).code, "cov-write-failed");
+
+    // 3. Direct native guest-exec --safe-write check on Linux: verifies real openat/renameat + --safe-write-root
+    const helper = guestBinaryPath();
+    if (process.platform === "linux" && helper.length > 0) {
+      const okTarget = join(work, "native-sw", "nested", "ok.txt");
+      const okRun = spawnSync(helper, ["--safe-write", okTarget, "--safe-write-root", work], {
+        input: "HELLO_OPENAT\n",
+        encoding: "utf8",
+      });
+      assert.equal(okRun.status, 0, okRun.stderr || okRun.stdout);
+      assert.equal(readFileSync(okTarget, "utf8"), "HELLO_OPENAT\n");
+
+      // Root escape refused
+      const escRun = spawnSync(helper, ["--safe-write", join(work, "escape.txt"), "--safe-write-root", projDir], {
+        input: "NOPE\n",
+        encoding: "utf8",
+      });
+      assert.equal(escRun.status, 1);
+    }
+  } finally {
+    if (prevKey === undefined) delete process.env[KEY_PATH_ENV];
+    else process.env[KEY_PATH_ENV] = prevKey;
+    rmSync(work, { recursive: true, force: true });
+  }
 });

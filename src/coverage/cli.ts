@@ -13,9 +13,8 @@ import {
   openSync,
   readdirSync,
   readSync,
-  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
@@ -23,6 +22,7 @@ import { readEvaluatorKey } from "../receipt/key.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
+import { writeFileSafeNoFollow } from "./safe-io.ts";
 import type { CoverageMap, CovRawFile } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -215,8 +215,15 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let rootBound: string | null = null;
+  if (projectDir !== null) {
+    const relToProj = relative(resolve(projectDir), resolve(outputPath));
+    if (relToProj === "" || (!relToProj.startsWith("..") && !relToProj.startsWith(sep))) {
+      rootBound = projectDir;
+    }
+  }
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", rootBound);
   } catch (err) {
     return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
   }
