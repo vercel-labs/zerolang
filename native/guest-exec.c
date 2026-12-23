@@ -821,10 +821,12 @@ static uint64_t g_input_addr = 0;
  * previous set, which is what a case that only changes one value wants. */
 #define MAX_CALLS 64
 static int g_calls = 1;
+#if GUEST_SUPPORTS_ENTRY_REGS
 static uint64_t g_call_regs[MAX_CALLS][GUEST_ENTRY_REG_COUNT];
 static uint32_t g_call_mask[MAX_CALLS];
 static uint32_t g_call_relative[MAX_CALLS];
 static int g_call_rows = 0;
+#endif
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -2176,6 +2178,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
            * with the same page table, so descriptor and futex state carries between calls. The
            * registers are the next call's, the stack starts over, and control resumes at the
            * call instruction the stub's trap precedes. */
+#if GUEST_SUPPORTS_ENTRY_REGS
           if (!program && g_calls > 1 && st->calls_done < g_calls) {
             int row = st->calls_done < g_call_rows ? st->calls_done : g_call_rows - 1;
             if (row < 0) row = 0;
@@ -2202,6 +2205,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             ptrace(PTRACE_CONT, pid, NULL, NULL);
             continue;
           }
+#endif
 #if GUEST_SUPPORTS_ENTRY_REGS
           if (g_read_vecs) {
             if (read_vecs(pid, st->vectors) != 0) {
@@ -3297,17 +3301,23 @@ int main(int argc, char **argv) {
       uint32_t row_mask = 0, row_relative = 0;
       uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
       if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+#if GUEST_SUPPORTS_ENTRY_REGS
       if (g_call_rows < MAX_CALLS) {
         for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];
         g_call_mask[g_call_rows] = row_mask;
         g_call_relative[g_call_rows] = row_relative;
         g_call_rows += 1;
       }
-      entry_regs_mask |= row_mask;
-      entry_regs_relative |= row_relative;
-      for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
-        if ((row_mask & (1u << (unsigned)i)) != 0) entry_reg_values[i] = row_values[i];
+      /* The first row is the first call's registers, which is also what a single-call run uses.
+       * Later rows belong to later calls and must not overwrite it. */
+      if (g_call_rows == 1) {
+        entry_regs_mask |= row_mask;
+        entry_regs_relative |= row_relative;
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+          if ((row_mask & (1u << (unsigned)i)) != 0) entry_reg_values[i] = row_values[i];
+        }
       }
+#endif
 #else
       return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
 #endif
@@ -3358,6 +3368,9 @@ int main(int argc, char **argv) {
 #if GUEST_SUPPORTS_ENTRY_REGS
   if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
   if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
+#if !GUEST_SUPPORTS_ENTRY_REGS
+  if (g_calls > 1) return fail(2, "calls-unsupported", GUEST_ARCH_NAME);
+#endif
   if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
   if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
 #endif

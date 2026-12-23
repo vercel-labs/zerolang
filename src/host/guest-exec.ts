@@ -700,11 +700,17 @@ export function runGuest(req: GuestRequest): RunReply {
     /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
      * no writable data mapping, so case options are refused instead of being dropped: a
      * reply that looked successful while ignoring them would be a wrong answer. */
-    if (req.regs !== undefined || req.rwInput === true || req.dumpInput === true) {
+    if (
+      req.regs !== undefined ||
+      req.rwInput === true ||
+      req.dumpInput === true ||
+      (req.calls !== undefined && req.calls.length > 0) ||
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+    ) {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no entry-register or case-data mode",
+        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
         verified: false,
         verification: null,
       };

@@ -201,3 +201,23 @@ test("a re-entrant run keeps descriptor state between its calls", () => {
   assert.deepEqual(twice.run.calls, ["0x0", "0xfffffffffffffff7"], "the second close sees the descriptor gone");
 });
 
+
+test("the first call runs with the first row's registers, not the last", () => {
+  /* Row 0 closes the pipe, row 1 names a descriptor that was never open. A run that let the
+   * last row overwrite the first would report the error for both calls. */
+  const reply = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "9999" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.deepEqual(reply.run.calls, ["0x0", "0xfffffffffffffff7"]);
+});
+
+test("the AArch64 emulator refuses a multi-call run instead of running one call", () => {
+  const reply = runOrSkip(
+    leaf(CLOSE_STDOUT, { targetArch: "linux-aarch64", calls: [{ x0: "1" }, { x0: "1" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "case-mode-unsupported");
+  assert.match(reply.detail, /multi-call/);
+});
