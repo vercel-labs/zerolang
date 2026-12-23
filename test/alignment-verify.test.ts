@@ -9,7 +9,7 @@ import { ROOT } from "./harness.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { computeBundleDigest } from "../src/catalog/validate.ts";
+import { computeBundleDigest, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
@@ -432,6 +432,7 @@ test("catalog verify refuses constant-offset misaligned aligned-vector accesses 
         version: contract.version,
         files: manifestFiles,
         bundle_digest: computeBundleDigest(entries),
+    tests_digest: computeTestsDigest(entries),
       };
       writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
       const rep = verifyCatalogBundle(dir, false);

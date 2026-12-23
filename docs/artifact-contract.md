@@ -967,7 +967,7 @@ catalog/<group>/<name>@<version>/
   intent.md
   tests/public.json
   contract.json          # the verifier's view: digests, ABI, memory and termination summary
-  manifest.json          # a SHA-256 digest for every other file, and the bundle digest
+  manifest.json          # a SHA-256 digest for every other file, the bundle digest, and the tests digest
   x86_64/
     code.hex             # instruction-framed hex source of x86-64 machine-code bytes
     rodata.hex           # optional instruction-framed hex source of read-only constant bytes
@@ -978,16 +978,24 @@ catalog/<group>/<name>@<version>/
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
 - Three places carry the version, and they hold the same string: the directory name, `version` in
   `contract.json`, and `version` in `manifest.json`.
-- `manifest.json` lists a SHA-256 digest for each file in the bundle and seals the list in
-  `bundle_digest`. Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"`
-  and hash the `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
+- `manifest.json` lists a SHA-256 digest for each file in the bundle. The artifact seal,
+  `bundle_digest`, covers every file except the test fixtures under `tests/`: it binds the
+  code, the rodata, `contract.json`, and `intent.md`, which is what a caller's receipt pins.
+  Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"` and hash
+  the sealed `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
   `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
-  the sorted `<path> <sha256>\n` lines in `bundle_digest`, and accepts the unified anatomy layout:
+  the sorted sealed lines in `bundle_digest`, and accepts the unified anatomy layout:
   `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
   `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
   and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
   `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch;
   author test scripts never grade evaluator receipts). A new version is a new bundle with new digests.
+- Test fixtures carry their own digest, `tests_digest`: the SHA-256 of the sorted
+  `tests/… <sha256>\n` lines. A bundle that lists a test fixture must record `tests_digest`, and a
+  bundle with no test fixture must not. Migrating or adding a case file changes `tests_digest`
+  only. Changing code, rodata, `contract.json`, `intent.md`, or a convention or proof card changes
+  `bundle_digest`, because those files are sealed. The two digests are checked separately, so a
+  bundle whose artifact bytes changed can never keep an old seal by touching tests alone.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.

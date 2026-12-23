@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { AARCH64_ARCH, X86_64_ARCH } from "../src/arch/descriptor.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { type CallContext } from "../src/verify/calls.ts";
 import { buildCfg } from "../src/verify/cfg.ts";
@@ -121,6 +121,7 @@ function writeCatalogBundle(
     version: "0.0.0",
     files: fileMap,
     bundle_digest: bundleDigest,
+    tests_digest: computeTestsDigest(fileEntries),
   };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
 }
