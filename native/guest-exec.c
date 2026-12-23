@@ -2170,9 +2170,19 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
         }
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
+          int expected_calls = g_calls > 1 ? g_calls : 1;
+          if (expected_calls > MAX_CALLS) expected_calls = MAX_CALLS;
+          if (st->calls_done >= expected_calls || st->calls_done >= MAX_CALLS) {
+            fault_from_stop(pid, SIGTRAP, &st->fault);
+            st->have_fault = 1;
+            st->offset_known = 1;
+            st->outcome = OUT_FAULT;
+            kill_and_reap(pid, st);
+            return;
+          }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
-          if (st->calls_done < MAX_CALLS) st->call_results[st->calls_done] = st->result;
+          st->call_results[st->calls_done] = st->result;
           st->calls_done += 1;
           /* A run that makes several calls re-enters the leaf here, in the same process and
            * with the same page table, so descriptor and futex state carries between calls. The
@@ -3797,8 +3807,11 @@ int main(int argc, char **argv) {
   if (g_calls > 1) {
     /* One entry per call, in order, so a case can check what each call of a re-entrant run
      * returned rather than only the last one. */
+    int ncalls = st.calls_done;
+    if (ncalls < 0) ncalls = 0;
+    if (ncalls > MAX_CALLS) ncalls = MAX_CALLS;
     out_addf(&b, ",\"calls\":[");
-    for (int i = 0; i < st.calls_done; i++) {
+    for (int i = 0; i < ncalls; i++) {
       if (i != 0) out_addf(&b, ",");
       out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
     }
