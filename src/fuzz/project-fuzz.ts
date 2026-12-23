@@ -8,7 +8,7 @@
  * (`wasm32`), and measures how many reviewed exceptions in `exceptions.json` were hit
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
@@ -141,6 +141,15 @@ function readFuzzConfig(
   const path = join(projectDir, "tests", "fuzz.json");
   if (!existsSync(path)) {
     return { ok: true, config: defaultConfig() };
+  }
+  if (O_NOFOLLOW_FLAG === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, code: "fuzz-config-invalid", detail: "cannot open tests/fuzz.json: symbolic link refused" };
+      }
+    } catch {
+      return { ok: true, config: defaultConfig() };
+    }
   }
   let text: string;
   let fd = -1;

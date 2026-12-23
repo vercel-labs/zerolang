@@ -9,7 +9,7 @@
  * Inline `@unsafe(...)` / `@unsafe-begin(...)` / `@unsafe-end(...)` comments are strictly
  * read-only claims: they emit zero bytes and never alter decoding or instruction framing.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -225,6 +225,15 @@ export function readProjectExceptions(
   const path = join(projectDir, "exceptions.json");
   if (!existsSync(path)) {
     return { kind: "absent" };
+  }
+  if (O_NOFOLLOW_FLAG === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { kind: "error", code: "exception-invalid", message: "cannot open exceptions.json (must be a regular file, not a symlink)" };
+      }
+    } catch {
+      return { kind: "absent" };
+    }
   }
   let fd = -1;
   try {

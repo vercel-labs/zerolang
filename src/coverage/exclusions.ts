@@ -11,7 +11,7 @@
  * - Execution disproves exclusion (`cov-exclusion-executed`)
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import {
   MAX_JSON_CHARS,
@@ -108,6 +108,23 @@ function isSha256Ref(s: string): boolean {
 }
 
 function readBoundedNoFollow(path: string, label: string): { ok: true; text: string } | { ok: false; code: string; message: string } {
+  if (O_NOFOLLOW_FLAG === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          code: "cov-exclusions-invalid",
+          message: "cannot read " + label + " " + path + ": symbolic link refused",
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: "cov-exclusions-invalid",
+        message: "cannot read " + label + " " + path + ": " + (err as Error).message,
+      };
+    }
+  }
   let fd = -1;
   try {
     fd = openSync(path, REGULAR_READ_FLAGS);

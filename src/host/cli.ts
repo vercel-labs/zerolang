@@ -17,7 +17,7 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
@@ -335,6 +335,15 @@ function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRe
  * non-regular file, and reads at most `maxBytes + 1` bytes.
  */
 function readRegularFileBounded(path: string, maxBytes: number): BoundedSeedRead {
+  if (O_NOFOLLOW_FLAG === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, kind: "non-regular" };
+      }
+    } catch {
+      return { ok: false, kind: "unreadable" };
+    }
+  }
   let fd = -1;
   try {
     fd = openSync(path, SEED_OPEN_FLAGS);
