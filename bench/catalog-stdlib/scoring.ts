@@ -362,8 +362,6 @@ export function scorePairedComparison(
   let targetCtrlGreen = 0;
   let targetTreatGreen = 0;
   let targetTreatAdopted = 0;
-  let negCtrlControlGreen = 0;
-  let negCtrlTreatGreen = 0;
   let totalAuthoredExec = 0;
   let totalCatalogExec = 0;
 
@@ -385,8 +383,6 @@ export function scorePairedComparison(
       }
     } else {
       controlPairs.push(p);
-      if (p.control.status === "green") negCtrlControlGreen += 1;
-      if (p.treatment.status === "green") negCtrlTreatGreen += 1;
     }
   }
 
@@ -407,16 +403,48 @@ export function scorePairedComparison(
   const ctrlTokenRatio = estimateClusteredRatio(controlPairs, "tokens", cfg);
   const ctrlWallRatio = estimateClusteredRatio(controlPairs, "wall", cfg);
   const minAllowedRatio = 1.0 / cfg.non_inferiority_margin;
-  // Negative controls must not regress in pass rate, and whenever the control arm clears the
-  // completion floor, treatment must also produce estimable non-inferior token & wall ratios
-  // (failing closed if treatment times out / censors a negative control).
-  const negCtrlCtrlRate = controlPairs.length === 0 ? 0 : negCtrlControlGreen / controlPairs.length;
-  const negCtrlTreatRate = controlPairs.length === 0 ? 0 : negCtrlTreatGreen / controlPairs.length;
-  const negCtrlNeedsRatios = negCtrlCtrlRate >= cfg.control_completion_floor_for_ratio;
+  // Check EVERY negative-control task individually so a censored regression on one negative
+  // control cannot be masked by gains on another negative control.
+  const controlByTask = new Map<string, PairedRun[]>();
+  for (let i = 0; i < controlPairs.length; i++) {
+    const p = controlPairs[i] as PairedRun;
+    const list = controlByTask.get(p.task_id);
+    if (list === undefined) {
+      controlByTask.set(p.task_id, [p]);
+    } else {
+      list.push(p);
+    }
+  }
+  let allNegCtrlTasksOk = true;
+  let anyNegCtrlNeedsRatios = false;
+  for (const [, list] of controlByTask) {
+    let tCtrlGreen = 0;
+    let tTreatGreen = 0;
+    let tBothGreen = 0;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j] as PairedRun;
+      if (p.control.status === "green") tCtrlGreen += 1;
+      if (p.treatment.status === "green") tTreatGreen += 1;
+      if (p.control.status === "green" && p.treatment.status === "green") tBothGreen += 1;
+    }
+    const tCtrlRate = tCtrlGreen / list.length;
+    const tTreatRate = tTreatGreen / list.length;
+    if (tTreatRate < tCtrlRate) {
+      allNegCtrlTasksOk = false;
+      break;
+    }
+    if (tCtrlRate >= cfg.control_completion_floor_for_ratio) {
+      anyNegCtrlNeedsRatios = true;
+      if (tTreatRate < cfg.control_completion_floor_for_ratio || tBothGreen === 0) {
+        allNegCtrlTasksOk = false;
+        break;
+      }
+    }
+  }
   const ctrlNonInfPassed =
     controlPairs.length === 0 ||
-    (negCtrlTreatRate >= negCtrlCtrlRate &&
-      (!negCtrlNeedsRatios
+    (allNegCtrlTasksOk &&
+      (!anyNegCtrlNeedsRatios
         ? true
         : ctrlTokenRatio.estimable &&
           ctrlWallRatio.estimable &&

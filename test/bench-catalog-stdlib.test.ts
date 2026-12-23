@@ -225,6 +225,22 @@ test("scoring regressions: negative-control timeout, target pass-rate regression
   assert.equal(rNegFail.control_non_inferiority.passed, false);
   assert.ok(rNegFail.reasons.some((s) => s.includes("negative-control-non-inferiority-failed")));
 
+  // Regression 1b: P0-C01 drops 5/5 -> 1/5 (censored) while P0-C02 rises 1/5 -> 5/5 (pooled rate ties 6/10) -> MUST STILL fail!
+  const twoCtrlC: EvalRunRecord[] = [];
+  const twoCtrlT: EvalRunRecord[] = [];
+  for (let rep = 1; rep <= 5; rep++) {
+    twoCtrlC.push(makeRun({ run_id: `tc-c-t-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 120_000, wall_ms: 30_000 }));
+    twoCtrlT.push(makeRun({ run_id: `tc-t-t-${rep}`, task_id: "P0-T01", replicate: rep, arm: "candidate_catalog", input_tokens: 40_000, wall_ms: 10_000, linked_catalog_bytes: 100, executed_catalog_bytes: 100 }));
+    twoCtrlC.push(makeRun({ run_id: `tc-c-c1-${rep}`, task_id: "P0-C01", role: "absent_match_control", replicate: rep, status: "green" }));
+    twoCtrlT.push(makeRun({ run_id: `tc-t-c1-${rep}`, task_id: "P0-C01", role: "absent_match_control", replicate: rep, arm: "candidate_catalog", status: rep === 1 ? "green" : "cap_hit" }));
+    twoCtrlC.push(makeRun({ run_id: `tc-c-c2-${rep}`, task_id: "P0-C02", role: "incompatible_target_control", replicate: rep, status: rep === 1 ? "green" : "cap_hit" }));
+    twoCtrlT.push(makeRun({ run_id: `tc-t-c2-${rep}`, task_id: "P0-C02", role: "incompatible_target_control", replicate: rep, arm: "candidate_catalog", status: "green" }));
+  }
+  const rTwoCtrlFail = scorePairedComparison(twoCtrlC, twoCtrlT, BASE_CFG, "gate");
+  assert.equal(rTwoCtrlFail.ok, false);
+  assert.equal(rTwoCtrlFail.control_non_inferiority.passed, false);
+  assert.ok(rTwoCtrlFail.reasons.some((s) => s.includes("negative-control-non-inferiority-failed")));
+
   // Regression 2: treatment completes only 3/5 target runs vs 5/5 control (even with 3x speedup on the 3 survivors) -> MUST fail!
   const regC = [1, 2, 3, 4, 5].map((rep) =>
     makeRun({ run_id: `pr-c-${rep}`, task_id: "P0-T01", replicate: rep, status: "green", input_tokens: 120_000, wall_ms: 30_000 }),
