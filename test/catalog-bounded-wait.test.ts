@@ -6,6 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { checkWasmModuleMatchesContract, validateWasmContract } from "../src/catalog/wasm-contract.ts";
+import { MAX_WASM_PUBLIC_CASES, runWasmPublicCases } from "../src/catalog/wasm-cases.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { decodeWasmModule as decodePrimaryWasm } from "../src/wasm/decode.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   WASM32_BROWSER_THREADS_PROFILE,
@@ -232,6 +236,105 @@ test("resealed wasm bundles fail closed on pure/side-effect bypass, ABI mismatch
     },
     "suite-invalid",
   );
+
+  // 7. DoS regression: suite exceeding MAX_WASM_PUBLIC_CASES is refused before running any case
+  runMutated(
+    "excessive-public-case-count",
+    (dir) => {
+      const cases = [];
+      for (let i = 0; i < MAX_WASM_PUBLIC_CASES + 1; i++) {
+        cases.push({
+          name: `c${String(i)}`,
+          mem_writes: [{ offset: 0, hex: "01000000" }],
+          args: ["i32:0", "i32:0", "i32:100", "i32:1"],
+          expected: "i32:1",
+        });
+      }
+      writeFileSync(
+        join(dir, "tests/public.json"),
+        JSON.stringify({ schema: "zerolang-wasm-cases-v1", cases }, null, 2) + "\n",
+        "utf8",
+      );
+    },
+    "suite-invalid",
+  );
+
+  // 8. DoS regression: aggregate suite fuel exhaustion stops immediately on the first exhausted case
+  const contractJson = parseJson(readFileSync(join(BUNDLE_DIR, "contract.json"), "utf8"));
+  assert.equal(contractJson.ok, true);
+  if (contractJson.ok) {
+    const wcRes = validateWasmContract(contractJson.value);
+    assert.equal(wcRes.ok, true);
+    if (wcRes.ok) {
+      const bytes = Array.from(loadBoundedWaitBytes());
+      const tight = runWasmPublicCases(
+        BUNDLE_DIR,
+        BUNDLE_DIR,
+        new Set<string>(["tests/public.json"]),
+        wcRes.value,
+        bytes,
+        { maxSuiteFuel: 1 },
+      );
+      assert.equal(tight.ok, false);
+      assert.equal(tight.code, "case-failed");
+      assert.equal(tight.report.executed, 1, "suite must stop immediately on first budget exhaustion, not run all 6 cases");
+    }
+  }
+
+  // 9. Control-bypass regression: re-exported WASI import (random_get) claiming pure is rejected
+  const reexportWasiBytes = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type 0: (i32, i32) -> i32
+    0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+    // Import: wasi_snapshot_preview1.random_get -> func 0 (type 0)
+    0x02, 0x25, 0x01,
+    0x16, ...Array.from(Buffer.from("wasi_snapshot_preview1", "utf8")),
+    0x0a, ...Array.from(Buffer.from("random_get", "utf8")),
+    0x00, 0x00,
+    // Memory 0: min 1, max 1
+    0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+    // Export: "random_get" -> func 0 (imported!)
+    0x07, 0x0e, 0x01,
+    0x0a, ...Array.from(Buffer.from("random_get", "utf8")),
+    0x00, 0x00,
+  ];
+  const decWasi = decodePrimaryWasm(reexportWasiBytes, { simd: true });
+  assert.equal(decWasi.ok, true);
+  if (decWasi.ok) {
+    const fakeContractRaw = parseJson(
+      JSON.stringify({
+        schema: "zerolang-wasm-contract-v1",
+        id: "wasm/reexport_test",
+        version: "0.0.0",
+        target: "wasm32-wasi",
+        isa_profile: "zerolang-wasm32-wasi-v1",
+        verification_mode: "self_verified",
+        worker_only: false,
+        code_sha256: sha256Buffer(Buffer.from(reexportWasiBytes)),
+        code_bytes: reexportWasiBytes.length,
+        export: "random_get",
+        abi: {
+          params: [
+            { index: 0, name: "buf", type: "i32" },
+            { index: 1, name: "len", type: "i32" },
+          ],
+          results: [{ index: 0, name: "errno", type: "i32" }],
+        },
+        memory: { shared: false, min_pages: 1, max_pages: 1, side_effect_class: "pure" },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+    assert.equal(fakeContractRaw.ok, true);
+    if (fakeContractRaw.ok) {
+      const fakeWc = validateWasmContract(fakeContractRaw.value);
+      assert.equal(fakeWc.ok, true);
+      if (fakeWc.ok) {
+        const match = checkWasmModuleMatchesContract(decWasi.module, fakeWc.value, null);
+        assert.equal(match.ok, false, "re-exported imported function must be refused");
+        if (!match.ok) assert.ok(match.message.includes("imported function"));
+      }
+    }
+  }
 });
 
 test("blocking wait on main thread errors clearly instruct declaring the module worker-only", () => {
