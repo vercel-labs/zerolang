@@ -1,0 +1,21 @@
+{
+  "schema": "zerolang-catalog-discovery-queries-v1",
+  "purpose": "Frozen offline discovery query suite for evaluating hit@5, recall@5, abstention, and invalid-hit rate.",
+  "queries": [
+    { "id": "Q01", "query": "utf8 validate", "target": "linux-x86_64", "profile": "zerolang-func-v2", "kind": "direct", "expected_families": ["utf8/validate"], "abstain": false },
+    { "id": "Q02", "query": "std::str::from_utf8", "target": "linux-x86_64", "profile": "zerolang-func-v2", "kind": "rosetta_alias", "expected_families": ["utf8/validate"], "caveat": "returns 0/-1 validity status over bounded span, no Rust &str borrow", "abstain": false },
+    { "id": "Q03", "query": "unicode/utf8 RuneCount", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "rosetta_alias", "expected_families": ["utf8/count_codepoints"], "caveat": "counts non-continuation lead bytes on validated UTF-8 span", "abstain": false },
+    { "id": "Q04", "query": "decode single utf8 codepoint scalar value", "target": "linux-x86_64", "profile": "zerolang-func-v2", "kind": "natural_language", "expected_families": ["utf8/decode_one"], "abstain": false },
+    { "id": "Q05", "query": "classify cli option short long double dash", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "natural_language", "expected_families": ["cli/opt_classify"], "abstain": false },
+    { "id": "Q06", "query": "split key=value option equals sign", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "natural_language", "expected_families": ["cli/opt_split_eq", "core/find_byte"], "abstain": false },
+    { "id": "Q07", "query": "check short option cluster contains flag", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "natural_language", "expected_families": ["cli/opt_short_has"], "abstain": false },
+    { "id": "Q08", "query": "find byte in buffer", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "direct", "expected_families": ["core/find_byte", "core/memchr"], "abstain": false },
+    { "id": "Q09", "query": "strchr", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "rosetta_alias", "expected_families": ["core/find_byte", "core/memchr"], "caveat": "bounded (ptr, len) search, not NUL-terminated C string", "abstain": false },
+    { "id": "Q10", "query": "parse decimal unsigned 64 bit integer", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "natural_language", "expected_families": ["core/parse_u64_dec"], "abstain": false },
+    { "id": "Q11", "query": "alternating signed byte sum", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "absent_match", "expected_families": [], "abstain": true },
+    { "id": "Q12", "query": "tls x509 certificate chain verify", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "absent_match", "expected_families": [], "abstain": true },
+    { "id": "Q13", "query": "utf8 validate", "target": "linux-aarch64", "profile": "zerolang-leaf-arm64-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true },
+    { "id": "Q14", "query": "memchr sse2", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "incompatible_profile", "expected_families": ["core/memchr", "core/find_byte"], "forbidden_families": ["core/memchr_sse2"], "abstain": false },
+    { "id": "Q15", "query": "utf8 decode one", "target": "wasm32-core", "profile": "zerolang-wasm32-leaf-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true }
+  ]
+}

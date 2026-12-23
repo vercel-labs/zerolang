@@ -1,0 +1,81 @@
+0000: 31 c0                 ; xor eax, eax
+0002: 48 85 f6              ; test rsi, rsi
+0005: 0f 84 b5 00 00 00     ; jz done_ok
+000b: 31 d2                 ; xor edx, edx
+000d: 0f b6 0c 17           ; loop: movzx ecx, byte [rdi+rdx]
+0011: 3c 08                 ; cmp al, 8
+0013: 0f 84 97 00 00 00     ; je next
+0019: 85 c0                 ; test eax, eax
+001b: 75 51                 ; jnz cont
+001d: 80 f9 7f              ; cmp cl, 0x7f
+0020: 0f 86 8a 00 00 00     ; jbe next
+0026: 80 f9 c2              ; cmp cl, 0xc2
+0029: 72 3f                 ; jb set_s8
+002b: 80 f9 df              ; cmp cl, 0xdf
+002e: 76 22                 ; jbe set_s1
+0030: 80 f9 e0              ; cmp cl, 0xe0
+0033: 74 25                 ; je set_s3
+0035: 80 f9 ed              ; cmp cl, 0xed
+0038: 74 24                 ; je set_s4
+003a: 80 f9 ef              ; cmp cl, 0xef
+003d: 76 17                 ; jbe set_s2
+003f: 80 f9 f0              ; cmp cl, 0xf0
+0042: 74 1e                 ; je set_s5
+0044: 80 f9 f3              ; cmp cl, 0xf3
+0047: 76 1d                 ; jbe set_s6
+0049: 80 f9 f4              ; cmp cl, 0xf4
+004c: 75 1c                 ; jne set_s8
+004e: b0 07                 ; mov al, 7
+0050: eb 5e                 ; jmp next
+0052: b0 01                 ; set_s1: mov al, 1
+0054: eb 5a                 ; jmp next
+0056: b0 02                 ; set_s2: mov al, 2
+0058: eb 56                 ; jmp next
+005a: b0 03                 ; set_s3: mov al, 3
+005c: eb 52                 ; jmp next
+005e: b0 04                 ; set_s4: mov al, 4
+0060: eb 4e                 ; jmp next
+0062: b0 05                 ; set_s5: mov al, 5
+0064: eb 4a                 ; jmp next
+0066: b0 06                 ; set_s6: mov al, 6
+0068: eb 46                 ; jmp next
+006a: b0 08                 ; set_s8: mov al, 8
+006c: eb 42                 ; jmp next
+006e: 80 f9 80              ; cont: cmp cl, 0x80
+0071: 72 f7                 ; jb set_s8
+0073: 80 f9 bf              ; cmp cl, 0xbf
+0076: 77 f2                 ; ja set_s8
+0078: 3c 01                 ; cmp al, 1
+007a: 75 04                 ; jne c2
+007c: 31 c0                 ; xor eax, eax
+007e: eb 30                 ; jmp next
+0080: 3c 02                 ; c2: cmp al, 2
+0082: 74 ce                 ; je set_s1
+0084: 3c 03                 ; cmp al, 3
+0086: 75 07                 ; jne c4
+0088: 80 f9 a0              ; cmp cl, 0xa0
+008b: 72 dd                 ; jb set_s8
+008d: eb c3                 ; jmp set_s1
+008f: 3c 04                 ; c4: cmp al, 4
+0091: 75 07                 ; jne c5
+0093: 80 f9 9f              ; cmp cl, 0x9f
+0096: 77 d2                 ; ja set_s8
+0098: eb b8                 ; jmp set_s1
+009a: 3c 05                 ; c5: cmp al, 5
+009c: 75 07                 ; jne c6
+009e: 80 f9 90              ; cmp cl, 0x90
+00a1: 72 c7                 ; jb set_s8
+00a3: eb b1                 ; jmp set_s2
+00a5: 3c 06                 ; c6: cmp al, 6
+00a7: 74 ad                 ; je set_s2
+00a9: 80 f9 8f              ; cmp cl, 0x8f
+00ac: 77 bc                 ; ja set_s8
+00ae: eb a6                 ; jmp set_s2
+00b0: 48 ff c2              ; next: inc rdx
+00b3: 48 39 f2              ; cmp rdx, rsi
+00b6: 0f 82 51 ff ff ff     ; jb loop
+00bc: 85 c0                 ; test eax, eax
+00be: 75 01                 ; jnz fail
+00c0: c3                    ; done_ok: ret
+00c1: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+00c8: c3                    ; ret
