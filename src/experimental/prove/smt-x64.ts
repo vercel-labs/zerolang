@@ -6031,6 +6031,7 @@ function buildSingleScalarQuantQfParts(
     preInvQf = kept.length === 0 ? "true" : kept.length === 1 ? (kept[0] as string) : "(and " + kept.join(" ") + ")";
   }
   const pathQf: string[] = [];
+  const pathNegExForalls: Array<{ raw: string; varName: string; body: string }> = [];
   for (let i = 0; i < path.length; i++) {
     const p = path[i] as string;
     if (p.indexOf("(exists ") >= 0) return null;
@@ -6041,7 +6042,11 @@ function buildSingleScalarQuantQfParts(
     if (!p.startsWith("(forall ((")) return null;
     const parsed = parseQuantBv64At(p, 0);
     if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== p.length - 1) return null;
-    hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    if (parsed.body.startsWith("(not ")) {
+      pathNegExForalls.push({ raw: p, varName: parsed.varName, body: parsed.body });
+    } else {
+      hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    }
   }
   for (let i = 0; i < defs.length; i++) {
     const d = defs[i] as string;
@@ -6746,7 +6751,10 @@ function buildSingleScalarQuantQfParts(
   for (let sgIdx = 0; sgIdx < subGoals.length; sgIdx++) {
     const sg = subGoals[sgIdx] as string;
     const usesSk = sg.indexOf(sk) >= 0;
-    const sgHasSelect = sg.indexOf("(select ") >= 0;
+    const sgHasSelect =
+      sg.indexOf("(select ") >= 0 ||
+      pathNegExForalls.some((nef) => nef.raw.indexOf("(select ") >= 0) ||
+      pathQf.some((p) => /\bew_\d+\b/.test(p) && p.indexOf("(select ") >= 0);
     const sgHasVec = sg.indexOf("zmm") >= 0 || sg.indexOf("ymm") >= 0 || sg.indexOf("xmm") >= 0 || sg.indexOf("_k") >= 0;
     const sgOnlySyms = !sgHasSelect ? sliceDefsFor([sg]).usedSyms : null;
     // For pure scalar subgoals (`!sgHasSelect && !sgHasVec`), drop vector-register equalities from
@@ -7031,9 +7039,10 @@ function buildSingleScalarQuantQfParts(
     for (let et = 0; et < emitTargets.length; et++) {
       const target = emitTargets[et] as { goal: string; laneAddr: string | null; omitStore?: boolean; laneIdx?: number };
       const targetGoal = target.goal;
-      const omitSimdLoad = isSplit && target.laneAddr === null && simdLoadSym !== null;
+      const omitSimdLoad =
+        isSplit && target.laneAddr === null && simdLoadSym !== null && (usesSk || pathQf.length > 0);
       const omitStoreDef = target.omitStore === true && storeMemSym !== null;
-      const lines: string[] = ["(set-logic QF_ABV)", ...headerDecls];
+      const lines: string[] = [pathNegExForalls.length > 0 ? "(set-logic AUFBV)" : "(set-logic QF_ABV)", ...headerDecls];
       if (usesSk) lines.push("(declare-const " + sk + " (_ BitVec 64))");
       const hasStackFrameInInv = effectivePreInvQf !== null && effectivePreInvQf.indexOf("_rsp") >= 0;
       const targetNeedsRsp =
@@ -7117,6 +7126,20 @@ function buildSingleScalarQuantQfParts(
         lines.push("(assert " + ad + ")");
       }
       for (let i = 0; i < effectivePathQf.length; i++) lines.push("(assert " + (effectivePathQf[i] as string) + ")");
+      for (let i = 0; i < pathNegExForalls.length; i++) {
+        const nef = pathNegExForalls[i] as { raw: string; varName: string; body: string };
+        lines.push("(assert " + nef.raw + ")");
+        const goalTemps = targetGoal.match(/\bt_\d+\b/g);
+        if (goalTemps !== null) {
+          const seen = new Set<string>();
+          for (let g = 0; g < goalTemps.length && seen.size < 4; g++) {
+            const gt = goalTemps[g] as string;
+            if (seen.has(gt)) continue;
+            seen.add(gt);
+            lines.push("(assert " + substSmtSymbol(nef.body, nef.varName, gt) + ")");
+          }
+        }
+      }
       for (let i = 0; i < chainedConds.length; i++) lines.push("(assert " + (chainedConds[i] as string) + ")");
       for (let i = 0; i < partExtraChained.length; i++) lines.push("(assert " + (partExtraChained[i] as string) + ")");
       for (let i = 0; i < hypForalls.length; i++) {
@@ -8120,6 +8143,56 @@ function buildScalarQuantQfParts(
               }
             }
             return null;
+          }
+        }
+      }
+    }
+    if (cj.startsWith("(ite ") && cj.endsWith(")") && (cj.indexOf("(forall ((") >= 0 || cj.indexOf("(exists ((") >= 0)) {
+      const cStart = 5;
+      const cEnd = cj.charCodeAt(cStart) === 0x28 ? findMatchingParenSmt(cj, cStart) : cj.indexOf(" ", cStart) - 1;
+      if (cEnd > cStart && cEnd + 2 < cj.length) {
+        const condExpr = cj.slice(cStart, cEnd + 1).trim();
+        if (condExpr.indexOf("(forall ") < 0 && condExpr.indexOf("(exists ") < 0) {
+          const rest = cj.slice(cEnd + 1, cj.length - 1).trim();
+          const tEnd = rest.startsWith("(") ? findMatchingParenSmt(rest, 0) : rest.indexOf(" ") - 1;
+          if (tEnd > 0 && tEnd + 1 < rest.length) {
+            const thenExpr = rest.slice(0, tEnd + 1).trim();
+            const elseExpr = rest.slice(tEnd + 1).trim();
+            const eEnd = elseExpr.startsWith("(") ? findMatchingParenSmt(elseExpr, 0) : elseExpr.length - 1;
+            if (elseExpr.length > 0 && eEnd === elseExpr.length - 1) {
+              const wrapImp = (antecedent: string, branchCj: string): string => {
+                if (branchCj.startsWith("(forall ((")) {
+                  const pFa = parseQuantBv64At(branchCj, 0);
+                  if (pFa !== null && pFa.kind === "forall" && pFa.endIdx === branchCj.length - 1 && !new RegExp("\\b" + pFa.varName + "\\b").test(antecedent)) {
+                    return "(forall ((" + pFa.varName + " (_ BitVec 64))) (=> " + antecedent + " " + pFa.body + "))";
+                  }
+                }
+                return "(=> " + antecedent + " " + branchCj + ")";
+              };
+              const thenCjs = splitTopAnds(thenExpr);
+              const elseCjs = splitTopAnds(elseExpr);
+              const branchParts: string[][] = [];
+              let iteOk = true;
+              for (let t = 0; t < thenCjs.length; t++) {
+                const subGoal = wrapImp(condExpr, thenCjs[t] as string);
+                const partsT = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, path, subGoal, ptrBases, emittedLemmas);
+                if (partsT === null) { iteOk = false; break; }
+                for (let k = 0; k < partsT.length; k++) branchParts.push(partsT[k] as string[]);
+              }
+              if (iteOk) {
+                const notCond = "(not " + condExpr + ")";
+                for (let e = 0; e < elseCjs.length; e++) {
+                  const subGoal = wrapImp(notCond, elseCjs[e] as string);
+                  const partsE = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, path, subGoal, ptrBases, emittedLemmas);
+                  if (partsE === null) { iteOk = false; break; }
+                  for (let k = 0; k < partsE.length; k++) branchParts.push(partsE[k] as string[]);
+                }
+              }
+              if (iteOk) {
+                for (let k = 0; k < branchParts.length; k++) allParts.push(branchParts[k] as string[]);
+                continue;
+              }
+            }
           }
         }
       }
@@ -9730,11 +9803,16 @@ export function emitX64ProofVcs(
     const qfFoldFrame = qfFold === null ? buildFoldWithFrameAndPsadbwParts([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
     let qfParts: string[][] | null = qfFold !== null ? [qfFold] : qfFoldFrame;
     if (qfParts === null && postClauses !== null && postClauses.length > 1) {
-      let hasQuant = false;
+      let hasFrameForall = false;
+      let hasFunctionalQuant = false;
       for (let c = 0; c < postClauses.length; c++) {
-        if ((postClauses[c] as string).indexOf("(forall ") >= 0) { hasQuant = true; break; }
+        const pc = postClauses[c] as string;
+        if (pc.indexOf("(forall ((fa_") >= 0) hasFrameForall = true;
+        if ((pc.indexOf("(forall ") >= 0 && pc.indexOf("(forall ((fa_") < 0) || pc.indexOf("(exists ") >= 0) {
+          hasFunctionalQuant = true;
+        }
       }
-      if (hasQuant) {
+      if (hasFrameForall && !hasFunctionalQuant) {
         // Order fast non-return-address QF functional clauses first so counterexamples refute fast,
         // followed by stack/return-address clauses and quantified frame clauses.
         const fastParts: string[][] = [];
@@ -9757,7 +9835,7 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) preservePrefix.push("(assert " + (ex.path[k] as string) + ")");
         for (let c = 0; c < postClauses.length; c++) {
           const clause = postClauses[c] as string;
-          if (clause.indexOf("(forall ") >= 0 || clause.indexOf("s0_rsp") >= 0) {
+          if (clause.indexOf("(forall ((fa_") >= 0 || clause.indexOf("s0_rsp") >= 0) {
             slowParts.push([...preservePrefix, "(assert (not " + clause + "))", "(check-sat)"]);
           } else {
             fastParts.push([...prefixLines, "(assert (not " + clause + "))", "(check-sat)"]);
