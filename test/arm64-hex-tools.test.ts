@@ -1,5 +1,5 @@
 /**
- * Tests for AArch64 (`linux-aarch64`) hex source tools:
+ * Tests for Linux and Darwin AArch64 hex source tools:
  *   - `zero fmt --target linux-aarch64`
  *   - `zero lint-offsets --target linux-aarch64`
  *   - `zero lint --target linux-aarch64`
@@ -67,6 +67,42 @@ const WITH_DATA_ARM64 = [
   "0010: c0 03 5f d6 ; ret",
   "",
 ].join("\n");
+
+test("Darwin hex tools preserve bytes and check Arm64 branches and comments", () => {
+  const dir = makeScratch("zero-darwin-hex-");
+  const path = writeTemp(dir, "leaf.hex", MESSY_ARM64);
+  const flags = ["--target", "darwin-aarch64", "--file", path];
+  const check = runCli(["fmt", ...flags, "--check"]);
+  assert.equal(check.status, 1, check.stderr);
+  assert.match(check.stdout, /--target darwin-aarch64/);
+  assert.equal(readFileSync(path, "utf8"), MESSY_ARM64);
+  assert.equal(runCli(["fmt", ...flags]).status, 0);
+  assert.equal(runCli(["fmt", ...flags, "--check"]).status, 0);
+  const canonical = readFileSync(path, "utf8");
+  const verified = runCli(["verify-leaf", ...flags]);
+  assert.equal(verified.status, 0, verified.stdout);
+  const reference = runCli(["verify-leaf", "--target", "darwin-aarch64", "--file", FIXTURE]);
+  assert.deepEqual(parseJsonOut(verified.stdout).leaf, parseJsonOut(reference.stdout).leaf);
+  for (const command of ["lint", "lint-offsets"]) {
+    const clean = runCli([command, ...flags]);
+    assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+    assert.equal(parseJsonOut(clean.stdout).targets_checked, 3);
+  }
+  const proposal = runCli(["offset", "propose", ...flags, "--at", "0x0c",
+    "--expected", "7f 28 00 71", "--new", "1f 20 03 d5 7f 28 00 71", "--json"]);
+  assert.equal(proposal.status, 0, proposal.stdout + proposal.stderr);
+  assert.equal((parseJsonOut(proposal.stdout).relocated as unknown[]).length, 2);
+  assert.equal(readFileSync(path, "utf8"), canonical);
+  writeFileSync(path, canonical.replace("cbz x1, done", "cbz x1, loop"));
+  for (const command of ["lint", "lint-offsets"]) {
+    const bad = runCli([command, ...flags]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stdout, /branch-target-mismatch/);
+  }
+  writeFileSync(path, "00 01 02\n");
+  assert.equal(runCli(["fmt", ...flags]).status, 1);
+  assert.equal(readFileSync(path, "utf8"), "00 01 02\n");
+});
 
 /* ---- 1. `zero fmt --target linux-aarch64` ---- */
 

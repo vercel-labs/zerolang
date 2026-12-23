@@ -29,6 +29,8 @@ import {
   DEFAULT_ARCH,
   DEFAULT_ARCH_ID,
   archById,
+  isArm64Target,
+  isLeafTarget,
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
@@ -87,7 +89,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { isWasmTarget, wasmHexTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -208,6 +210,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "coverage",
   "symbols",
+  "verify-macho",
 ];
 
 const EXIT_OK = 0;
@@ -252,6 +255,7 @@ export const USAGE = [
   "                                          verify one leaf. darwin-aarch64 supports standalone scalar leaves only",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
+  "  zero verify-macho --macho <path> [--json]  check macOS Arm64 Mach-O layout only",
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
   "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
@@ -1678,16 +1682,8 @@ function lintOffsetsCommand(args: Args): number {
     base = parsed;
   }
   const target = flagValue(args, "target");
-  if (
-    target !== null &&
-    target !== "linux-x86_64" &&
-    target !== "linux-aarch64" &&
-    target !== "wasm32" &&
-    target !== "wasm64" &&
-    target !== "wasm32-threads" &&
-    target !== "wasm64-threads" &&
-    !isWasmTarget(target)
-  ) {
+  const wasm = wasmHexTarget(target);
+  if (target !== null && !isLeafTarget(target) && wasm === null) {
     return usageError(`unknown target "${target}"`);
   }
   let text: string;
@@ -1707,13 +1703,9 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const isThreads =
-    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
-  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
-  const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
-    : target === "linux-aarch64"
+  const report = wasm !== null
+    ? checkWasmOffsets(parsed.map, base, true, wasm.arch === "wasm64", wasm.threads === true)
+    : isArm64Target(target)
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;

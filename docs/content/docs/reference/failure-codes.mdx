@@ -140,6 +140,12 @@ caller runs with a contract attached.
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
 | `catalog-range` | <Num>0</Num> | `observe --flow` names a range that holds a catalog placement, so no leaf state exists for it. The range was read and the report is `ok`, and the refusal sits in its `flow` field |
 
+## `verify-macho`
+
+`macho-layout` exits 1 when the image exceeds 64 MiB or fails a layout check.
+`offset` gives the offending file byte when known. A missing or unreadable
+regular file exits 2.
+
 ## `verify-elf`
 
 | Code | Exit | Condition |

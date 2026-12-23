@@ -1,6 +1,6 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for verify, audit, verify-leaf, infer-contract, verify-elf, catalog validate, catalog verify, catalog place, lint-offsets, fmt, lint, and offset propose
+description: Flags, JSON report fields, and examples for verify, audit, verify-leaf, infer-contract, verify-elf, verify-macho, catalog validate, catalog verify, catalog place, lint-offsets, fmt, lint, and offset propose
 summary: Whole-project verification, exception auditing, contract inference, leaf and ELF64 verification, catalog bundle validation and placement, ruler and lint checks, and read-only displacement proposals across x86-64 and AArch64.
 related:
   - /docs/cli
@@ -111,8 +111,8 @@ This scalar leaf returns the input length from `x1` in `x0`. The report identifi
 without a contract, call table, or address options. The profile leaves `x18` and
 `x29` untouched to preserve the [Apple register conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms).
 The command checks the bytes without running them. Use [`run-leaf` or `trace-leaf`](/docs/cli/host-execution)
-to execute the verified leaf in the emulator. Mach-O images, projects, and native
-execution are unavailable for this target.
+to execute the verified leaf in the emulator. For a packaged executable, use
+[`verify-macho`](#zero-verify-macho) to check its layout.
 
 ### `verify-leaf` flags
 
@@ -284,6 +284,23 @@ site, and applies the callee's summary instead of re-analyzing its body. A failu
 `call-cycle`, `capability-denied`, `contract-precondition-failed`, `aliasing-unproven`, or
 `edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
 1 with `contract-violation` rather than falling back to an empty table.
+
+## `zero verify-macho`
+
+Check a thin macOS Arm64 executable without launching it. From the repository root,
+pack the unsigned example and inspect its layout.
+
+```sh
+zero pack --file test/fixtures/arm64/macho-return.hex --out return.macho
+zero verify-macho --macho return.macho
+```
+
+The example has an 8-byte `__text` section starting at file offset 768. The report
+shows `entry_offset: 768`, `code_signature: null`, and `scope: "layout-only"`.
+The check covers the header, load commands, segment protections, section ranges,
+entry point and link-edit ranges. It does not validate instructions or signatures.
+The supported layout requires a dynamic PIE with the system loader and libSystem.
+Universal binaries and other dependencies are unsupported. The size limit is 64 MiB.
 
 ## `zero verify-elf`
 
@@ -572,7 +589,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -653,8 +670,8 @@ over exactly, including a `; name:` label and a `; data:` or `; code:` marker. A
 left as written, ruler included. The output uses `\n` line endings, and `#` comments are rewritten
 with `;`.
 
-A source that declares `# word-order: le32` keeps its words: with `--target linux-aarch64` each
-4-byte word is written back as 8 hex digits, in the order the source wrote it. Other targets write
+On `linux-aarch64` and `darwin-aarch64`, a source that declares `# word-order: le32` keeps
+each 4-byte word as 8 hex digits, in the order the source wrote it. Other targets write
 byte pairs, which the declaration reads as single bytes, so the byte array is unchanged either way.
 
 Three gates decide whether a source is written. Every code span must decode under `decodeLeaf` and
@@ -666,7 +683,7 @@ leave the output alone.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to format |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -762,7 +779,7 @@ a comment.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex, as `lint-offsets` takes it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -863,7 +880,7 @@ reads the range and reports.
 | --- | --- | --- |
 | `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
 | `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
-| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--target <id>` | no | For `--file`, use `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
 | `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
 | `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |

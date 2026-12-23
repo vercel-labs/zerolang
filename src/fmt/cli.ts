@@ -12,11 +12,12 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { isArm64Target, isLeafTarget } from "../arch/descriptor.ts";
 import { formatArm64Source } from "../arm64/hex-tools.ts";
 import { shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { formatWasmSource, MAX_WASM_FMT_OUTPUT_CHARS } from "../wasm/hex-tools.ts";
-import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { wasmHexTarget } from "../wasm/targets.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
@@ -109,16 +110,8 @@ export function runFmt(argv: readonly string[]): number {
   }
   const check = has(flags, "check");
   const target = flagValue(flags, "target");
-  if (
-    target !== null &&
-    target !== "linux-x86_64" &&
-    target !== "linux-aarch64" &&
-    target !== "wasm32" &&
-    target !== "wasm64" &&
-    target !== "wasm32-threads" &&
-    target !== "wasm64-threads" &&
-    !isWasmTarget(target)
-  ) {
+  const wasm = wasmHexTarget(target);
+  if (target !== null && !isLeafTarget(target) && wasm === null) {
     return usageError(`unknown target "${target}"`);
   }
 
@@ -141,13 +134,9 @@ export function runFmt(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const isThreads =
-    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
-  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
-  const formatted = isWasm
-    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads)
-    : target === "linux-aarch64"
+  const formatted = wasm !== null
+    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, wasm.arch === "wasm64", wasm.threads === true)
+    : isArm64Target(target)
       ? formatArm64Source(parsed.map, text)
       : formatSource(parsed.map, text);
   if (formatted.ok === false) {

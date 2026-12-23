@@ -98,8 +98,11 @@ zero trace-leaf --target darwin-aarch64 --code-hex e00301aac0035fd6 --stdin-hex 
 ```
 
 The `zerolang-leaf-darwin-arm64-v1` profile requires verification and runs in the
-built-in AArch64 emulator on every host. Mach-O projects and native execution
-are unavailable for this target.
+built-in AArch64 emulator on every host. Use `--target darwin-aarch64` with `fmt`,
+`lint`, `lint-offsets`, and `offset propose --file` for Arm64 hex sources.
+`zero verify-macho --macho <path>` checks the layout of a thin macOS Arm64 executable.
+It leaves instructions and signatures unchecked. Mach-O projects and native execution
+remain unavailable.
 
 For WebAssembly (`wasm32-*` and `wasm64-*`), author a `.wasm` module as hex, pack it, check it with
 `zero validate-wasm` and `zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in

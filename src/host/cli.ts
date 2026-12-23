@@ -19,7 +19,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
-import { AARCH64_ARCH, isLeafTarget } from "../arch/descriptor.ts";
+import { isArm64Target, isLeafTarget } from "../arch/descriptor.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -283,7 +283,7 @@ function clampWhole(value: number, min: number, max: number): number {
  * Opens a file non-blocking, verifies it is a regular file, checks `fstat` size before
  * allocating, and reads at most `maxBytes + 1` bytes.
  */
-function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRead {
+export function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRead {
   let fd = -1;
   try {
     fd = openSync(path, BOUNDED_OPEN_FLAGS);
@@ -298,32 +298,17 @@ function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRe
     if (stat.size > maxBytes) {
       return { ok: false, kind: "too-large", size: stat.size };
     }
-    const limit: number = maxBytes + 1;
-    const chunkCap: number = limit < 65536 ? limit : 65536;
-    const chunk = Buffer.alloc(chunkCap);
-    const chunks: Uint8Array[] = [];
+    // One extra byte detects a file growing between fstat and read without a second copy.
+    const buf = Buffer.alloc(stat.size + 1);
     let total = 0;
-    while (total < limit) {
-      const remaining: number = limit - total;
-      const want: number = remaining < chunkCap ? remaining : chunkCap;
-      const n: number = readSync(fd, chunk, 0, want, null);
-      if (n <= 0) break;
-      const copy = new Uint8Array(n);
-      for (let i = 0; i < n; i++) copy[i] = chunk[i] as number;
-      chunks.push(copy);
+    while (total < buf.length) {
+      const n = readSync(fd, buf, total, buf.length - total, null);
+      if (n === 0) break;
       total += n;
     }
-    if (total > maxBytes) {
-      return { ok: false, kind: "too-large", size: total };
-    }
-    const out = new Uint8Array(total);
-    let at = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      const part = chunks[i] as Uint8Array;
-      out.set(part, at);
-      at += part.length;
-    }
-    return { ok: true, bytes: out };
+    if (total > maxBytes) return { ok: false, kind: "too-large", size: total };
+    if (total !== stat.size) return { ok: false, kind: "unreadable" };
+    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
   } catch {
     return { ok: false, kind: "unreadable" };
   } finally {
@@ -574,8 +559,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
   if (options.predict !== null) {
-    const arm64 = options.targetArch === AARCH64_ARCH.id || options.targetArch === "darwin-aarch64";
-    const traceRegs = arm64 ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
+    const traceRegs = isArm64Target(options.targetArch) ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
     diff = diffTrace(options.predict, run.trace, traceRegs);
   }
   const source: SourceContext | null =

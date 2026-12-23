@@ -425,8 +425,12 @@ export const DEFAULT_ARCH_ID: ArchId = "linux-x86_64";
 export const DEFAULT_ARCH: ArchDescriptor = X86_64_ARCH;
 export const SUPPORTED_ARCHS: readonly ArchId[] = ["linux-x86_64", "linux-aarch64"];
 
+export function isArm64Target(target: string | null): target is "linux-aarch64" | "darwin-aarch64" {
+  return target === "linux-aarch64" || target === "darwin-aarch64";
+}
+
 export function isLeafTarget(target: string): target is LeafTarget {
-  return target === "darwin-aarch64" || isSupportedArch(target);
+  return target === "linux-x86_64" || isArm64Target(target);
 }
 
 /** Share A64 instruction semantics without enabling Linux image or guest handling on Darwin. */

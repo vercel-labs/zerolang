@@ -1,5 +1,5 @@
 /**
- * Formatting, offset checking, and linting for Linux AArch64 (`linux-aarch64`) hex sources.
+ * Formatting, offset checking, and linting for Linux and Darwin AArch64 hex sources.
  *
  * Every tool here is read-only lab equipment (or canonical text formatting that proves byte
  * identity before writing): nothing assembles, synthesizes, relocates, or repairs instruction

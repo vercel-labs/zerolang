@@ -28,6 +28,7 @@ on the built-in interpreter.
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
+| `zero verify-macho` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks a macOS Arm64 Mach-O executable's layout |
 | `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
@@ -113,7 +114,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
+{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","verify-macho"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.17.0 (linux-x86_64)`, where the value
@@ -210,6 +211,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--leaf-file` | `write` |
 | `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
+| `--macho` | `verify-macho` |
 | `--main-thread-no-wait` | `trace` |
 | `--match` | `symbols` |
 | `--max-bss-bytes` | `verify`, `verify-elf` |

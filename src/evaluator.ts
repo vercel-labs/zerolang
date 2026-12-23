@@ -16,7 +16,7 @@ import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
-import { hostCommand } from "./host/cli.ts";
+import { hostCommand, readRegularBytesBounded } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
@@ -36,6 +36,7 @@ import {
   type ElfVerifyResult,
 } from "./verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import { MAX_MACHO_BYTES, verifyMachOLayout } from "./verify/macho.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -115,6 +116,7 @@ const USAGE: string = [
   `  ${NAME} run-elf    --elf <path> [--project <dir>] [--json]  run a verified static ELF64 program in the guest`,
   `                                          verified against its project first, and --unverified skips that`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
+  `  ${NAME} verify-macho --macho <path> [--json]  check macOS Arm64 Mach-O layout only`,
   `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
   `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
@@ -139,7 +141,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"],
+    commands: ["--version", "--help", "verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog", "verify-macho"],
   });
 }
 
@@ -830,60 +832,6 @@ function inferContractCommand(args: readonly string[]): number {
   return inferred.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
-/**
- * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
- * ranges, and prints the verifier's own report. It runs nothing.
- */
-
-const ELF_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
-
-type ElfFileRead =
-  | { ok: true; bytes: number[] }
-  | { ok: false; kind: "unreadable"; detail: string }
-  | { ok: false; kind: "too-large"; size: number };
-
-/**
- * Opens an ELF path non-blocking, refuses non-regular files, checks `fstat` size before
- * allocating, and reads at most `MAX_IMAGE_BYTES + 1` bytes.
- */
-function readElfFileBounded(path: string): ElfFileRead {
-  let fd = -1;
-  try {
-    fd = openSync(path, ELF_OPEN_FLAGS);
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (stat.isFile() === false) {
-      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
-    }
-    if (stat.size > MAX_IMAGE_BYTES) {
-      return { ok: false, kind: "too-large", size: stat.size };
-    }
-    const limit = MAX_IMAGE_BYTES + 1;
-    const chunk = Buffer.alloc(65536);
-    const out: number[] = [];
-    while (out.length < limit) {
-      const remaining = limit - out.length;
-      const want = remaining < chunk.length ? remaining : chunk.length;
-      const n = readSync(fd, chunk, 0, want, null);
-      if (n <= 0) break;
-      for (let i = 0; i < n; i++) {
-        out.push(chunk[i] as number);
-      }
-    }
-    if (out.length > MAX_IMAGE_BYTES) {
-      return { ok: false, kind: "too-large", size: out.length };
-    }
-    return { ok: true, bytes: out };
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  } finally {
-    closeSync(fd);
-  }
-}
-
 function parseNonNegInt(raw: string): number | null {
   const hex = raw.startsWith("0x") || raw.startsWith("0X");
   const digits = hex ? raw.slice(2) : raw;
@@ -894,6 +842,25 @@ function parseNonNegInt(raw: string): number | null {
   const value = parseInt(digits, hex ? 16 : 10);
   if (!Number.isSafeInteger(value) || value < 0) return null;
   return value;
+}
+
+function verifyMachOCommand(args: readonly string[]): number {
+  const input = args.filter((arg) => arg !== "--json");
+  const path = flagValue(input, "--macho");
+  if (path === null || path === "" || path.startsWith("--") || input.length !== (input[0] === "--macho" ? 2 : 1)) {
+    return usageError("verify-macho needs exactly one --macho <path>");
+  }
+  const read = readRegularBytesBounded(path, MAX_MACHO_BYTES);
+  if (!read.ok) {
+    if (read.kind !== "too-large") return usageError("cannot read regular file " + path);
+    process.stdout.write(JSON.stringify({
+      ok: false, code: "macho-layout", message: "Mach-O image size outside bounds", offset: null,
+    }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  const result = verifyMachOLayout(read.bytes);
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 function verifyElfCommand(args: readonly string[]): number {
@@ -955,10 +922,10 @@ function verifyElfCommand(args: readonly string[]): number {
     }
   }
 
-  const read = readElfFileBounded(elfArg);
+  const read = readRegularBytesBounded(elfArg, MAX_IMAGE_BYTES);
   if (read.ok === false) {
-    if (read.kind === "unreadable") {
-      return usageError(read.detail);
+    if (read.kind !== "too-large") {
+      return usageError("cannot read " + elfArg + (read.kind === "non-regular" ? ": not a regular file" : ""));
     }
     const refused: ElfVerifyResult = {
       ok: false,
@@ -996,7 +963,7 @@ function verifyElfCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const verdict: ElfProjectVerdict = verifyElfAgainstProject(read.bytes, projectArg, {
+  const verdict: ElfProjectVerdict = verifyElfAgainstProject(Array.from(read.bytes), projectArg, {
     layout,
     maxBssBytes,
     cet,
@@ -2025,6 +1992,7 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "symbols",
   "verify-wasm-leaf",
   "verify-elf",
+  "verify-macho",
   "validate-wasm",
   "run-leaf",
   "trace-leaf",
@@ -2084,6 +2052,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "verify-elf") {
     return verifyElfCommand(args.slice(1));
+  }
+
+  if (command === "verify-macho") {
+    return verifyMachOCommand(args.slice(1));
   }
 
   if (command === "validate-wasm") {

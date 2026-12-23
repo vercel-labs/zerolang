@@ -45,7 +45,7 @@
  */
 import { readFileSync } from "node:fs";
 
-import { DEFAULT_ARCH, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archNormalizeReg, isArm64Target, isLeafTarget, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
   decodeForArch,
   highByteTrapForArch,
@@ -64,7 +64,7 @@ import {
 import { lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
-import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { wasmHexTarget } from "../wasm/targets.ts";
 
 /** One finding. Problems exit 1; advisories are printed and exit 0. */
 export type LintFinding = {
@@ -543,16 +543,8 @@ export function runLint(argv: readonly string[]): number {
     }
   }
   const target = flagValue(flags, "target");
-  if (
-    target !== null &&
-    target !== "linux-x86_64" &&
-    target !== "linux-aarch64" &&
-    target !== "wasm32" &&
-    target !== "wasm64" &&
-    target !== "wasm32-threads" &&
-    target !== "wasm64-threads" &&
-    !isWasmTarget(target)
-  ) {
+  const wasm = wasmHexTarget(target);
+  if (target !== null && !isLeafTarget(target) && wasm === null) {
     return usageError(`unknown target "${target}"`);
   }
 
@@ -575,13 +567,9 @@ export function runLint(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const isThreads =
-    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
-  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
-  const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
-    : target === "linux-aarch64"
+  const outcome = wasm !== null
+    ? lintWasmSource(parsed.map, base, true, wasm.arch === "wasm64", wasm.threads === true)
+    : isArm64Target(target)
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
   if (outcome.ok === false) {

@@ -15,13 +15,13 @@
  */
 import { readFileSync } from "node:fs";
 
-import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archForLeaf, isLeafTarget, type ArchDescriptor } from "../arch/descriptor.ts";
 import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
-import { isWasm32Target, isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { isWasm32Target, isWasm64Target, isWasmThreadsTarget, wasmHexTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -229,15 +229,9 @@ export function offsetCommand(args: OffsetArgs): number {
   }
 
   const targetFlag = flagValue(args, "target");
-  if (
-    targetFlag !== null &&
-    archById(targetFlag) === null &&
-    targetFlag !== "wasm32" &&
-    targetFlag !== "wasm64" &&
-    targetFlag !== "wasm32-threads" &&
-    targetFlag !== "wasm64-threads" &&
-    !isWasmTarget(targetFlag)
-  ) {
+  const effectiveTarget = targetFlag ?? projectTarget;
+  const wasm = wasmHexTarget(effectiveTarget);
+  if (targetFlag !== null && !isLeafTarget(targetFlag) && wasm === null) {
     return usageError(`unknown target "${targetFlag}"`);
   }
   if (targetFlag !== null && projectTarget !== null) {
@@ -251,17 +245,7 @@ export function offsetCommand(args: OffsetArgs): number {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
-  const effectiveTarget = targetFlag ?? projectTarget;
-  const isWasm64 =
-    effectiveTarget === "wasm64" ||
-    effectiveTarget === "wasm64-threads" ||
-    (effectiveTarget !== null && isWasm64Target(effectiveTarget));
-  if (
-    effectiveTarget === "wasm32" ||
-    effectiveTarget === "wasm32-threads" ||
-    isWasm64 ||
-    (effectiveTarget !== null && isWasmTarget(effectiveTarget))
-  ) {
+  if (wasm !== null && effectiveTarget !== null) {
     const wasmProp = proposeWasmOffsets(
       window.bytes,
       at - window.window_offset,
@@ -279,16 +263,13 @@ export function offsetCommand(args: OffsetArgs): number {
         wasmProp.diff +
           "\n" +
           plural(wasmProp.shifted_instructions.length, "shifted instruction", "shifted instructions") +
-          `, 0 byte-displacement relocations (${isWasm64 ? "wasm64" : "wasm32"} structured branches)`,
+          `, 0 byte-displacement relocations (${wasm.arch} structured branches)`,
       );
     }
     return EXIT_OK;
   }
-  if (targetFlag !== null) {
-    const flaggedArch = archById(targetFlag);
-    if (flaggedArch !== null) {
-      arch = flaggedArch;
-    }
+  if (targetFlag !== null && isLeafTarget(targetFlag)) {
+    arch = archForLeaf(targetFlag);
   }
 
   const result = proposeOffsets({

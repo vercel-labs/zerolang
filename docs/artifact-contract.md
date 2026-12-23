@@ -165,7 +165,7 @@ the verifier to recognize new frame records.
 Verification reports include `"scope": "leaf-only"` and
 `"project_and_prove_supported": false`. A verified leaf exits 0. A rejected leaf
 exits 1. An incompatible profile, ELF input, call table, contract, address option,
-or read-only data option exits 2. This target has no project or Mach-O image support.
+or read-only data option exits 2. This target has no project support.
 
 `run-leaf` and `trace-leaf` verify the same profile before interpreting the bytes
 in the built-in Arm64 emulator. `--unverified` exits 2. The emulator exposes no
@@ -173,6 +173,33 @@ system calls and starts no native guest. The report sets `isolation.emulated` to
 true, the five Linux isolation flags to false, and `syscalls.declared` to `[]`.
 In `zero host-features --json`, `scope` is `leaf-only`, `runtime` is `arm64-emulator`,
 and both `can_verify` and `can_run` are true on every host.
+
+`fmt`, `lint`, `lint-offsets`, and file-based `offset propose` accept
+`--target darwin-aarch64` and use the AArch64 instruction and branch rules.
+Only the leaf verifier enforces the Darwin leaf profile.
+
+### macOS Arm64 Mach-O layout
+
+`zero verify-macho --macho <path>` reads a regular file up to 64 MiB. It accepts
+thin little-endian Arm64 PIE executables with subtype ALL, a macOS 11 or later
+build version, `/usr/lib/dyld`, and a single dependency on `/usr/lib/libSystem.B.dylib`.
+The header and load commands must fit in the first 16 KiB page.
+
+Mappings start with a 4 GiB inaccessible `__PAGEZERO`, followed by read-execute
+`__TEXT`, optional read-write `__DATA_CONST` and `__DATA`, then read-only
+`__LINKEDIT`. The verifier checks segment order and contiguity, section bounds
+and alignment, zero-fill padding, and nonoverlapping link-edit table ranges.
+`LC_MAIN` must select a 4-byte-aligned instruction inside `__TEXT,__text`.
+Unsupported commands, relocatable sections and embedded data in code are refused.
+
+Exit 0 reports `ok: true`, `code: "macho-layout-verified"`, `scope: "layout-only"`,
+`target: "darwin-aarch64"`, `bytes`, the full image `sha256`, `entry_offset`, and
+`segments`. Each segment has `name`, `file_offset`, `file_size`, `vm_address`,
+`vm_size`, and `permissions`. The `text` and optional `code_signature` ranges have
+file-relative byte `offset` and `size`. An absent signature yields `null`.
+This verdict establishes neither instruction safety nor signature validity.
+The command never launches the image. Exit 1 reports `ok: false`, `code: "macho-layout"`,
+`message`, and a byte `offset` or `null`. Invalid arguments and unreadable inputs exit 2.
 
 ## 3. `intent.md`
 

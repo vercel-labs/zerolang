@@ -703,6 +703,14 @@ export function isWasmThreadsProfile(profile: WasmProfile): boolean {
   return profile.threads === true;
 }
 
+/** Hex tools also accept short names without an execution environment. */
+export function wasmHexTarget(target: string | null): WasmTargetDescriptor | null {
+  if (target === null || !target.startsWith("wasm")) return null;
+  if (target === "wasm32" || target === "wasm64") return wasmTargetById(target + "-core");
+  if (target === "wasm32-threads" || target === "wasm64-threads") return wasmTargetById(target.replace("-threads", "-core-threads"));
+  return wasmTargetById(target);
+}
+
 export function wasmTargetById(target: string): WasmTargetDescriptor | null {
   for (let i = 0; i < WASM_TARGET_DESCRIPTORS.length; i++) {
     const desc = WASM_TARGET_DESCRIPTORS[i] as WasmTargetDescriptor;
