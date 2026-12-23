@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/bounded_wait32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6147b92f763140aa9e53159c0bfd6c4d82fa50b8f082026512a8f20314113654",
+    "intent.md": "sha256:b4ace020f2fa91e3c429b2c1fe6963db52491f882a3a4a16ced2956f9f02e947",
+    "proof/wasm32/proof.json": "sha256:30b78fbe81e4d837015c8391eb7e9d8c50b542854b916afd89d2139f95703293",
+    "spec.json": "sha256:c94afbec64b5ccb01200fd1d4c776d15e7d54ae0a11aa69e722ce7c35555e03e",
+    "src/wasm32/bounded_wait32.hex": "sha256:31879c63a7faef4e23a5dbaddd347c9fe219907de79c4e1e12485f4922621374",
+    "tests/public.json": "sha256:9d084e85f587cff40016c6dafb62f67acf8847eee5d90adf865954111fef2d62",
+    "wasm32/convention.md": "sha256:9432a6cda6942067426a2e59e24d71e74b5acb857bac9cb24004d5f69591fb41",
+    "wasm32/proof-card.md": "sha256:caf1f50a0a543abb27675eec9744c9681c13b00d43bff5353bd4ae814aa9dfa7"
+  },
+  "bundle_digest": "sha256:550d6c8ad83334181488ba504369039f3067114a817a26c5841a7fa7d229fb45",
+  "tests_digest": "sha256:1460aba8858d00a21a232bd3deef5fb24e9cfd66f91a85a65a9a1403a247cb12"
+}

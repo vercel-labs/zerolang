@@ -35,6 +35,13 @@
   multi-memory, `memory.grow` on `wasm64-*`, and `zero coverage` on threads targets are refused.
   `infer-contract`, `run-leaf`, `trace-leaf`, and `lsp` are native-only (`linux-x86_64` and
   `linux-aarch64`).
+- Bounded waits on WebAssembly Threads: never pass a negative (infinite) timeout to
+  `memory.atomic.wait32` or `memory.atomic.wait64`. Clamp the timeout to a finite non-negative
+  value (`<= 1000000000` ns), re-check the shared-memory condition with `i32.atomic.load` or
+  `i64.atomic.load` in a bounded retry loop after every wait (handling spurious wakes and
+  timeouts), and declare browser-threads modules worker-only with `--worker-only` (and
+  `--blocking-context worker` under `prove --concurrency-model interference-havoc`). See
+  `catalog/wasm/bounded_wait32@0.0.0`.
 
 ## Linux x86-64 example (25 B byte-sum leaf)
 
