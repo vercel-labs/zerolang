@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { computeBundleDigest, sha256Buffer, validateBundleDir, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT } from "./harness.ts";
@@ -119,6 +119,7 @@ function writeBundle(codeHex: string, contract: Json): string {
     version: contract["version"],
     files: manifestFiles,
     bundle_digest: computeBundleDigest(entries),
+    tests_digest: computeTestsDigest(entries),
   };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
   return dir;

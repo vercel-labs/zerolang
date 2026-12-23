@@ -166,7 +166,6 @@ export function mergeCovRawFiles(
   });
 
   const absorbedIds = new Set<string>();
-  const absorbedRunIds = new Set<string>();
   const absorbedByLineage = new Map<string, string>();
   const entryMap = new Map<string, CovRawEntryCount>();
   const insnMap = new Map<number, CovRawInsnCount>();
@@ -194,12 +193,12 @@ export function mergeCovRawFiles(
     sortedLineage.sort();
     const lineageKey = sortedLineage.join(",");
 
-    if (absorbedRunIds.has(f.run_id)) {
-      deduped += 1;
-      continue;
-    }
     const existingForLineage = absorbedByLineage.get(lineageKey);
     if (existingForLineage !== undefined) {
+      if (existingForLineage === f.run_id) {
+        deduped += 1;
+        continue;
+      }
       return {
         ok: false,
         code: "cov-merge-conflict",
@@ -218,7 +217,6 @@ export function mergeCovRawFiles(
       };
     }
 
-    absorbedRunIds.add(f.run_id);
     absorbedByLineage.set(lineageKey, f.run_id);
     for (let k = 0; k < f.constituent_run_ids.length; k++) {
       absorbedIds.add(f.constituent_run_ids[k] as string);

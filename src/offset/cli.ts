@@ -21,7 +21,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
-import { isWasm32Target, isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm32Target, isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -234,6 +234,8 @@ export function offsetCommand(args: OffsetArgs): number {
     archById(targetFlag) === null &&
     targetFlag !== "wasm32" &&
     targetFlag !== "wasm64" &&
+    targetFlag !== "wasm32-threads" &&
+    targetFlag !== "wasm64-threads" &&
     !isWasmTarget(targetFlag)
   ) {
     return usageError(`unknown target "${targetFlag}"`);
@@ -242,16 +244,21 @@ export function offsetCommand(args: OffsetArgs): number {
     const matchesProject =
       targetFlag === projectTarget ||
       (targetFlag === "wasm32" && isWasm32Target(projectTarget)) ||
-      (targetFlag === "wasm64" && isWasm64Target(projectTarget));
+      (targetFlag === "wasm64" && isWasm64Target(projectTarget)) ||
+      (targetFlag === "wasm32-threads" && isWasm32Target(projectTarget) && isWasmThreadsTarget(projectTarget)) ||
+      (targetFlag === "wasm64-threads" && isWasm64Target(projectTarget) && isWasmThreadsTarget(projectTarget));
     if (!matchesProject) {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
   const effectiveTarget = targetFlag ?? projectTarget;
   const isWasm64 =
-    effectiveTarget === "wasm64" || (effectiveTarget !== null && isWasm64Target(effectiveTarget));
+    effectiveTarget === "wasm64" ||
+    effectiveTarget === "wasm64-threads" ||
+    (effectiveTarget !== null && isWasm64Target(effectiveTarget));
   if (
     effectiveTarget === "wasm32" ||
+    effectiveTarget === "wasm32-threads" ||
     isWasm64 ||
     (effectiveTarget !== null && isWasmTarget(effectiveTarget))
   ) {

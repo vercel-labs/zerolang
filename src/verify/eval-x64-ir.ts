@@ -2086,6 +2086,48 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
         next.regs[rcxIdx] = curRcx;
         break;
       }
+      case "divU64": {
+        const d = evalExpr(next, tmps, stmt.divisor);
+        if (d === null) {
+          return { ok: false, code: "ir-eval-fault", message: `unmodeled divU64 divisor at offset ${String(lifted.offset)}` };
+        }
+        if (d.lo === 0 && d.hi === 0) {
+          return { ok: false, code: "ir-eval-fault", message: `division by zero in divU64 at offset ${String(lifted.offset)}` };
+        }
+        const raxIdx = gprIndex("rax");
+        const rdxIdx = gprIndex("rdx");
+        const hiW = next.regs[rdxIdx] as U64Word;
+        const loW = next.regs[raxIdx] as U64Word;
+        // Check quotient overflow (`rdx >= divisor` => `#DE`).
+        const rdxGeD = hiW.hi > d.hi || (hiW.hi === d.hi && hiW.lo >= d.lo);
+        if (rdxGeD) {
+          return { ok: false, code: "ir-eval-fault", message: `quotient overflow in divU64 at offset ${String(lifted.offset)}` };
+        }
+        // Binary long division of 128-bit `hiW:loW` by 64-bit `d` (zero BigInt).
+        let remLo = hiW.lo >>> 0;
+        let remHi = hiW.hi >>> 0;
+        let qLo = 0;
+        let qHi = 0;
+        const dLo = d.lo >>> 0;
+        const dHi = d.hi >>> 0;
+        for (let bit = 63; bit >= 0; bit--) {
+          const carry = (remHi >>> 31) & 1;
+          const inBit = bit >= 32 ? ((loW.hi >>> (bit - 32)) & 1) : ((loW.lo >>> bit) & 1);
+          remHi = (((remHi << 1) | (remLo >>> 31)) >>> 0);
+          remLo = (((remLo << 1) | inBit) >>> 0);
+          const ge = carry !== 0 || remHi > dHi || (remHi === dHi && remLo >= dLo);
+          if (ge) {
+            const borrow = remLo < dLo ? 1 : 0;
+            remLo = (remLo - dLo) >>> 0;
+            remHi = (remHi - dHi - borrow) >>> 0;
+            if (bit >= 32) qHi = (qHi | (1 << (bit - 32))) >>> 0;
+            else qLo = (qLo | (1 << bit)) >>> 0;
+          }
+        }
+        next.regs[raxIdx] = u64FromLoHi(qLo, qHi);
+        next.regs[rdxIdx] = u64FromLoHi(remLo, remHi);
+        break;
+      }
       case "nop":
         break;
       case "touch":

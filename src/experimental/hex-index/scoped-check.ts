@@ -56,6 +56,8 @@ import {
   isWasm64Profile,
   isWasm64Target,
   isWasmTarget,
+  isWasmThreadsProfile,
+  isWasmThreadsTarget,
   validateWasmTargetAndAbi,
   WASM32_LEAF_PROFILE,
   wasmProfileById,
@@ -213,6 +215,8 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
@@ -237,12 +241,18 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     );
   }
 
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const scopeTarget = isWasm64
-    ? "wasm64"
+    ? isThreads
+      ? "wasm64-threads"
+      : "wasm64"
     : isWasm
-      ? "wasm32"
+      ? isThreads
+        ? "wasm32-threads"
+        : "wasm32"
       : target === "linux-aarch64"
         ? "linux-aarch64"
         : "linux-x86_64";
@@ -255,7 +265,7 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
   }
 
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
@@ -296,6 +306,8 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
@@ -320,12 +332,18 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     );
   }
 
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const scopeTarget = isWasm64
-    ? "wasm64"
+    ? isThreads
+      ? "wasm64-threads"
+      : "wasm64"
     : isWasm
-      ? "wasm32"
+      ? isThreads
+        ? "wasm32-threads"
+        : "wasm32"
       : target === "linux-aarch64"
         ? "linux-aarch64"
         : "linux-x86_64";
@@ -338,7 +356,7 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
   }
 
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -869,6 +887,18 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
   }
+  if (isWasmThreadsProfile(profile)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads scoped leaf verification is not yet implemented for profile ${profile.id}`,
+        profile: profile.id,
+        target: profile.target,
+      }),
+    );
+  }
   const isWasm64 = isWasm64Profile(profile);
 
   const subRegionsRes = loadWasmSubRegionsFlags(args, isWasm64);
@@ -988,6 +1018,7 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
   }
 
   const isWasm64 = profile !== null && isWasm64Profile(profile);
+  const isThreads = profile !== null && isWasmThreadsProfile(profile);
   const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
   let hexText: string | null = null;
   let rawBytes: number[];
@@ -1031,10 +1062,17 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
     rawBytes = parsed.bytes;
   }
 
+  const scopeTarget = isWasm64
+    ? isThreads
+      ? "wasm64-threads"
+      : "wasm64"
+    : isThreads
+      ? "wasm32-threads"
+      : "wasm32";
   const resolvedScope =
     hexText !== null
-      ? resolveScopeForHexSource(scopeSpec, hexText, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null)
-      : resolveScopeForWasmBinary(scopeSpec, rawBytes, isWasm64);
+      ? resolveScopeForHexSource(scopeSpec, hexText, fileArg ?? "<hex>", scopeTarget, null)
+      : resolveScopeForWasmBinary(scopeSpec, rawBytes, isWasm64, isThreads);
   if (resolvedScope.ok === false) {
     if (resolvedScope.code === "scope-unsupported") return usageResult(resolvedScope.message);
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));

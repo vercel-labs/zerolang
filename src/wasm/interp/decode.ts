@@ -157,6 +157,9 @@ function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
 }
 
 function checkTableLimits(limits: WasmLimits): LowerFail | null {
+  if (limits.shared === true) {
+    return { ok: false, error: "shared table limits are not supported", offset: 0 };
+  }
   if (limits.memory64 === true || (limits.minHi ?? 0) > 0 || (limits.maxHi ?? 0) > 0) {
     return { ok: false, error: "table64 limits are not supported", offset: 0 };
   }
@@ -170,6 +173,9 @@ function checkTableLimits(limits: WasmLimits): LowerFail | null {
 }
 
 function checkMemoryLimits(limits: WasmLimits): LowerFail | null {
+  if (limits.shared === true && limits.max === null) {
+    return { ok: false, error: "shared memory must declare an explicit maximum", offset: 0 };
+  }
   if (limits.memory64 === true) {
     const minLo = limits.min >>> 0;
     const minHi = (limits.minHi ?? 0) >>> 0;
@@ -492,6 +498,18 @@ function lowerFuncBody(
       } else if (imm.kind === "lane") {
         insn.immA = imm.lane;
       }
+    } else if (op === 0xfe) {
+      if (sub === 0x03) {
+        insn.immA = 0;
+        insn.immB = 0;
+        insn.immC = 0;
+      } else if (imm.kind === "memarg") {
+        insn.immA = imm.offset;
+        insn.immB = imm.align;
+        insn.immC = imm.offsetHi;
+      } else {
+        return { ok: false, error: `missing memarg immediate for 0xfe sub-opcode ${String(sub)}`, offset: src.offset };
+      }
     }
 
     insns.push(insn);
@@ -732,11 +750,12 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   };
 }
 
-/** Decode a WebAssembly binary module (Core + Fixed-Width SIMD + Memory64) via the unified decoder. */
+/** Decode a WebAssembly binary module (Core + Fixed-Width SIMD + Memory64 + Threads) via the unified decoder. */
 export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
   const decoded = decodePrimaryWasmModule(bytes, {
     simd: true,
     memory64: true,
+    threads: true,
     skipBytesHex: true,
     enforceResourceLimits: true,
   });

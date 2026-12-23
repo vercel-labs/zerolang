@@ -14,17 +14,21 @@ External engines and validators (Wasmtime, V8, and `wasm-tools`) are CI referenc
 
 ## 2. Targets and profiles
 
-Three `wasm32` targets (four profiles) and two `wasm64` targets (three profiles) are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
+Five `wasm32` targets (six profiles) and four `wasm64` targets (five profiles) are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
 
-| Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Imports | Memory ceiling | Fixture |
-| --- | --- | --- | --- | --- | --- | --- |
-| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 256 | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
-| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
+| Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Threads (`0xfe`) | Imports | Memory ceiling | Fixture |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`); all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`); all WASI refused | 65,536 pages (4 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
 
 ### `wasm32-core`
 
@@ -129,7 +133,7 @@ offset C-1      : closing 0x0b (end) opcode
 
 ## 5. Memory, safety, and resource bounds
 
-- Single linear memory (`memory` index `0`). `wasm32-*` targets use 32-bit linear memory (`limits.flags = 0x01`) and refuse `memory64` (`wasm-invalid-limits`). `wasm64-*` targets require 64-bit Memory64 linear memory (`limits.flags = 0x05`) and refuse 32-bit memories (`memory-address-type-mismatch`). Unprofiled `zero validate-wasm` refuses `memory64` (`wasm-invalid-limits`); Memory64 requires an explicit `--target wasm64-*` or `wasm64` profile. Shared memories, multi-memory, `table64`, and threads/atomics are refused.
+- Single linear memory (`memory` index `0`). Legacy `wasm32-*` targets use unshared 32-bit linear memory (`limits.flags = 0x01`) and refuse `memory64` and shared memory (`wasm-invalid-limits`). Legacy `wasm64-*` targets require unshared 64-bit Memory64 linear memory (`limits.flags = 0x05`) and refuse 32-bit memories (`memory-address-type-mismatch`). Opt-in threads targets (`wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads`) admit bounded shared linear memory (`limits.flags = 0x03` on 32-bit, `0x07` on 64-bit) and all 67 `0xfe` atomic opcodes with exact natural alignment (`align === log2(width)`, refused with `wasm-atomic-alignment-mismatch`). Unprofiled `zero validate-wasm` refuses `memory64`, shared memory (`0x03`/`0x07`), and `0xfe` opcodes. Unbounded shared limits (`0x02`/`0x06`), multi-memory, shared tables, and `table64` are always refused (`wasm-invalid-limits`).
 - Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01` on `wasm32-*`, `0x05` on `wasm64-*`) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`.
 - Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
 - `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build. See section 6.
@@ -139,21 +143,38 @@ offset C-1      : closing 0x0b (end) opcode
 This build implements:
 
 - Target and profile definitions for `wasm32-core`, `wasm32-wasi`, `wasm32-browser`,
-  `wasm64-core`, and `wasm64-browser`, plus the padded 5-byte `u32` LEB128 encoding, fixed-size
-  function slots and `0x00` slack, the 18-function WASI preview1 allowlist, and the import and
-  memory policy validators.
-- The WebAssembly Core, SIMD, and Memory64 decoder and module validator, run through a second
-  independent decoder with a disagreement refused. `zero validate-wasm` reports the module facts
-  and the first refusal, including `--require-padded` and a target or profile (Memory64 requires
-  an explicit `--target wasm64-*` or `wasm64` profile).
-- The static verifier for `wasm32-*` and `wasm64-*` functions (`zero verify-wasm-leaf`), checking
-  the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
-  reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
-  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
-  preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
-  `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
-- The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
-  wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
+  `wasm64-core`, `wasm64-browser`, and the four opt-in WebAssembly Threads targets
+  (`wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads`),
+  plus the padded 5-byte `u32` LEB128 encoding, fixed-size function slots and `0x00` slack, the
+  18-function WASI preview1 allowlist, and the import and memory policy validators.
+- The WebAssembly Core, SIMD, Memory64, and Threads/Atomics (`0x03`/`0x07` shared memory and all
+  67 `0xfe` opcodes with exact natural alignment) decoder and module validator, run through a
+  second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
+  facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
+  `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
+  or profile). `zero coverage` currently refuses threads targets fail-closed
+  (`cov-target-unsupported`); raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
+  module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
+  raw bodies carry no memory/sharedness/import context.
+- The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
+  (`zero verify-wasm-leaf --wasm`), checking the profile's instruction allowlist, bounded `i32`
+  and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
+  sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI memory effects
+  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, 2-pass sound `alignMod` atomic
+  alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
+  refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
+  refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
+  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed; threads
+  results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
+  templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
+  `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,
+  `wasm32-browser-threads`, `wasm64-core-threads`, and `wasm64-browser-threads`.
+- The TypeScript interpreter, which steps `wasm32`, `wasm64` (Memory64), and WebAssembly Threads
+  (`0x03`/`0x07` shared linear memory and all 67 `0xfe` atomic opcodes in single-thread mode,
+  with exact alignment -> bounds -> sharedness trap checking, bidirectional import sharedness
+  checks, deterministic wall-clock-independent virtual `wait` budgets, and a seeded shared-memory
+  interference injector) with fuel, wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory`
+  ceiling), and call-depth limits.
   `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
   and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset to
   a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
@@ -164,13 +185,31 @@ This build implements:
   step counts, and `--source` line mapping.
 - Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `pack`, and
   `--experimental=hex-index` `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` /
-  `validate-wasm` / `verify-wasm-leaf`) for both `wasm32-*` and `wasm64-*`, decoding 64-bit
-  Memory64 limits and `memarg` offsets when targeting `wasm64-*` while refusing them under
-  `wasm32-*`.
-- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64`),
+  `validate-wasm` / `verify-wasm-leaf`) for `wasm32-*`, `wasm64-*`, and the opt-in WebAssembly
+  Threads targets (`wasm32-threads`, `wasm64-threads`, `wasm{32,64}-{core,browser}-threads`),
+  decoding 64-bit Memory64 limits/`memarg` offsets when targeting `wasm64-*` and `0xfe` atomic
+  instructions (with exact-natural-alignment lint, non-minimal `0xfe` LEB128 advisories, and
+  atomic read/write search classification) when targeting threads while refusing them under
+  legacy targets (scoped `verify-wasm-leaf` stays refused for threads).
+- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64|wasm32-threads|wasm64-threads`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
-  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
-  provenance, and `host_jit_erasure_unverified: true` receipts (`lowering: "wasm64-v1"`).
+  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` / `wasm32-threads-ct-v1` /
+  `wasm64-threads-ct-v1` constant-time models, 64-bit `(lo, hi)` taint provenance, and
+  `host_jit_erasure_unverified: true` receipts (`lowering: "wasm32-v1"`, `"wasm64-v1"`,
+  `"wasm32-threads-v1"`, `"wasm64-threads-v1"`). By default (`--concurrency-model
+  single-thread-atomics`), `wasm32-threads` and `wasm64-threads` proving covers **unshared
+  linear-memory modules only** and refuses shared-memory modules
+  (`prove-shared-memory-unsupported`). Passing `--concurrency-model interference-havoc` enables
+  shared-memory full-observation trap-safety proving (`proof_scope:
+  "post-instantiation-invocation"`, replacing linear memory with a fresh unconstrained array before
+  every dynamic read, recursively rejecting memory reads across `requires`/`ensures`/`lets`/`folds`/
+  invariants/ranking/`mem_unchanged_all`/`frame_outside`/`secrets.erase.memory` via
+  `prove-shared-mem-clause-unsupported`, refusing `wait32`/`wait64` without `--blocking-context
+  worker` via `prove-wait-requires-worker-context`, refusing negative/unproven wait timeouts via
+  `prove-unbounded-atomic-wait`, and downgrading havoc `SAT` to `UNKNOWN` /
+  `prove-havoc-inconclusive` unless interference-injector replay reproduces a concrete trap).
+  Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
+  (`ct-shared-memory-unsupported`).
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,

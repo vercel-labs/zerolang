@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { caseInput, createRng, mutate, nextUint, shrinkInput, type Rng } from "../src/fuzz/inputs.ts";
+import { evaluateFuzzVerdict } from "../src/fuzz/runner.ts";
 import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage, OPEN_ARGV1_OR_UD2 } from "./elf-fixture.ts";
+import { arm64Elf, CODE_OFFSET as ARM64_CODE_OFFSET } from "./emu/arm64-fixture.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 /**
@@ -114,6 +116,7 @@ type Fault = {
 type Report = {
   ok: boolean;
   code: string;
+  message?: string;
   mode: string;
   iterations: number;
   cases: number;
@@ -556,4 +559,400 @@ test("fuzz refuses an ELF exceeding --max-code with elf-too-large and exit 1", (
   const body = JSON.parse(cli.stderr.trimEnd()) as { ok: boolean; error: string };
   assert.equal(body.ok, false);
   assert.equal(body.error, "elf-too-large");
+});
+
+test("fuzz --elf works on linux-aarch64 images with crash discovery, shrinking, triage, and source mapping", () => {
+  // Hand-authored A64 program: reads up to 64 bytes from stdin into [sp..sp+64), checks byte 0 == 0x42 ('B'),
+  // and if so dereferences null at offset +0x2c (`ldr x2, [x2]` with x2 = 0).
+  const ARM64_CRASH_ON_B =
+    "ff0301d1" + // 00: sub sp, sp, #64
+    "000080d2" + // 04: movz x0, #0
+    "e1030091" + // 08: add x1, sp, #0
+    "020880d2" + // 0c: movz x2, #64
+    "e80780d2" + // 10: movz x8, #63 (read)
+    "010000d4" + // 14: svc #0
+    "c00000b4" + // 18: cbz x0, +24 (to 0x30)
+    "e1034039" + // 1c: ldrb w1, [sp]
+    "3f080171" + // 20: cmp w1, #0x42
+    "61000054" + // 24: b.ne +12 (to 0x30)
+    "020080d2" + // 28: movz x2, #0
+    "420040f9" + // 2c: ldr x2, [x2] ; null-near-deref
+    "000080d2" + // 30: movz x0, #0
+    "c80b80d2" + // 34: movz x8, #94 (exit_group)
+    "010000d4";  // 38: svc #0
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-elf-"));
+  const image = arm64Elf({ codeHex: ARM64_CRASH_ON_B });
+  const elf = join(dir, "arm64-crash.elf");
+  const src = join(dir, "arm64-crash.hex");
+  writeFileSync(elf, image);
+  const faultImageOffset = ARM64_CODE_OFFSET + 0x2c;
+  const sourceText = hexSource(image, [{ offset: faultImageOffset, text: "ldr x2, [x2]" }]);
+  writeFileSync(src, sourceText);
+
+  const seedFile = join(dir, "seed.bin");
+  writeFileSync(seedFile, Buffer.from([0x42, 0x61, 0x62, 0x63, 0x64]));
+
+  // Positive crash test with seed containing 0x42: finds fault, shrinks to 1 byte `42`, maps source line.
+  const res = runCli([
+    "fuzz",
+    "--elf", elf,
+    "--source", src,
+    "--allow-syscalls", "read,exit_group",
+    "--stdin-seed", seedFile,
+    "--iterations", "10",
+    "--seed", "1",
+    "--json",
+  ]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as Report;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "crash");
+  assert.equal(report.crashes, 1);
+  const fault = report.faults[0] as Fault;
+  assert.equal(fault.signalName, "SIGSEGV");
+  assert.equal(fault.faultClass, "null-near-deref");
+  assert.equal(fault.offset, faultImageOffset);
+  assert.equal(fault.input, "42");
+  assert.equal(fault.inputLength, 1);
+  assert.equal(fault.source?.line, lineOf(sourceText, faultImageOffset));
+  assert.equal(fault.source?.authorComment, "ldr x2, [x2]");
+
+  // Clean run when no input triggers 0x42.
+  const clean = runCli([
+    "fuzz",
+    "--elf", elf,
+    "--allow-syscalls", "read,exit_group",
+    "--iterations", "5",
+    "--seed", "99",
+    "--max-input", "0",
+    "--json",
+  ]);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  const cleanReport = JSON.parse(clean.stdout) as Report;
+  assert.equal(cleanReport.ok, true);
+  assert.equal(cleanReport.code, "fuzzed");
+  assert.equal(cleanReport.crashes, 0);
+});
+
+test("fuzz --project runs linux-aarch64 projects with derived syscalls and clean exit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-proj-"));
+  const projDir = join(dir, "proj");
+  const created = runCli([
+    "create",
+    projDir,
+    "--target", "linux-aarch64",
+    "--template", "elf64-pie-arm64",
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const res = runCli([
+    "fuzz",
+    "--project", projDir,
+    "--iterations", "12",
+    "--seed", "7",
+    "--max-input", "64",
+    "--json",
+  ]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as {
+    ok: boolean;
+    code: string;
+    target: string;
+    mode: string;
+    derived_syscalls: string[];
+    fuzz: { ok: boolean; cases: number; crashes: number };
+  };
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "fuzzed");
+  assert.equal(report.target, "linux-aarch64");
+  assert.equal(report.mode, "elf");
+  assert.deepEqual(report.derived_syscalls, ["read", "write", "exit_group", "rt_sigreturn"]);
+  assert.equal(report.fuzz.ok, true);
+  assert.equal(report.fuzz.cases, 12);
+  assert.equal(report.fuzz.crashes, 0);
+});
+
+test("evaluateFuzzVerdict fails closed on seccomp kills, zero completions, and insufficient completions", () => {
+  const allSeccomp = evaluateFuzzVerdict([{ outcome: "seccomp", cases: 3 }], 0);
+  assert.equal(allSeccomp.ok, false);
+  assert.equal(allSeccomp.code, "fuzz-no-execution");
+  assert.match(allSeccomp.message ?? "", /all 3 of 3 cases were killed by seccomp/);
+  assert.match(allSeccomp.message ?? "", /seccomp=3/);
+  assert.match(allSeccomp.message ?? "", /--allow-syscalls/);
+
+  const allSetup = evaluateFuzzVerdict([{ outcome: "setup", cases: 4 }], 0);
+  assert.equal(allSetup.ok, false);
+  assert.equal(allSetup.code, "fuzz-no-execution");
+  assert.match(allSetup.message ?? "", /sandbox setup failure/);
+  assert.match(allSetup.message ?? "", /setup=4/);
+
+  const mixedSandbox = evaluateFuzzVerdict(
+    [{ outcome: "seccomp", cases: 2 }, { outcome: "setup", cases: 1 }],
+    0,
+  );
+  assert.equal(mixedSandbox.ok, false);
+  assert.equal(mixedSandbox.code, "fuzz-no-execution");
+  assert.match(mixedSandbox.message ?? "", /seccomp=2, setup=1/);
+
+  const allTimeout = evaluateFuzzVerdict([{ outcome: "timeout", cases: 5 }], 0);
+  assert.equal(allTimeout.ok, false);
+  assert.equal(allTimeout.code, "fuzz-no-execution");
+  assert.match(allTimeout.message ?? "", /0 of 5 cases completed target execution/);
+
+  const empty = evaluateFuzzVerdict([], 0);
+  assert.equal(empty.ok, false);
+  assert.equal(empty.code, "fuzz-no-execution");
+
+  const tie = evaluateFuzzVerdict(
+    [{ outcome: "exited", cases: 2 }, { outcome: "seccomp", cases: 2 }],
+    0,
+  );
+  assert.equal(tie.ok, false);
+  assert.equal(tie.code, "fuzz-insufficient-runs");
+  assert.match(tie.message ?? "", /only 2 of 4 cases completed/);
+  assert.match(tie.message ?? "", /--allow-syscalls/);
+
+  const minority = evaluateFuzzVerdict(
+    [{ outcome: "exited", cases: 1 }, { outcome: "timeout", cases: 3 }],
+    0,
+  );
+  assert.equal(minority.ok, false);
+  assert.equal(minority.code, "fuzz-insufficient-runs");
+  assert.match(minority.message ?? "", /only 1 of 4 cases completed/);
+
+  const majority = evaluateFuzzVerdict(
+    [{ outcome: "exited", cases: 3 }, { outcome: "seccomp", cases: 1 }],
+    0,
+  );
+  assert.equal(majority.ok, true);
+  assert.equal(majority.code, "fuzzed");
+  assert.equal(majority.message, null);
+
+  const singleReturned = evaluateFuzzVerdict([{ outcome: "returned", cases: 1 }], 0);
+  assert.equal(singleReturned.ok, true);
+  assert.equal(singleReturned.code, "fuzzed");
+  assert.equal(singleReturned.message, null);
+
+  const crashWins = evaluateFuzzVerdict(
+    [{ outcome: "fault", cases: 1 }, { outcome: "seccomp", cases: 9 }],
+    1,
+  );
+  assert.equal(crashWins.ok, false);
+  assert.equal(crashWins.code, "crash");
+  assert.equal(crashWins.message, null);
+});
+
+test("fuzz --elf fails closed when every run of an x86-64 static binary dies by seccomp (ppoll)", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  // Hand-authored x86-64 ET_EXEC calling disallowed syscall ppoll (__NR_ppoll = 271 = 0x10f).
+  const X64_PPOLL_CODE =
+    "31ff" +       // xor edi, edi
+    "31f6" +       // xor esi, esi
+    "31d2" +       // xor edx, edx
+    "4531d2" +     // xor r10d, r10d
+    "4531c0" +     // xor r8d, r8d
+    "b80f010000" + // mov eax, 271 (ppoll)
+    "0f05" +       // syscall
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-ppoll-"));
+  const elf = join(dir, "ppoll.elf");
+  writeFileSync(elf, elfImage({ codeHex: X64_PPOLL_CODE }));
+
+  const res = runCli(["fuzz", "--elf", elf, "--iterations", "3", "--seed", "1"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(res.stderr, "");
+  const report = JSON.parse(res.stdout.trimEnd()) as Report;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "fuzz-no-execution");
+  assert.equal(report.crashes, 0);
+  assert.deepEqual(report.faults, []);
+  assert.deepEqual(report.outcomes, [{ outcome: "seccomp", cases: 3 }]);
+  assert.match(report.message ?? "", /seccomp/);
+  assert.match(report.message ?? "", /seccomp=3/);
+  assert.match(report.message ?? "", /--allow-syscalls/);
+});
+
+test("fuzz --elf fails closed on a disallowed syscall under default policy and passes when allowed", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  // Hand-authored x86-64 ET_EXEC calling getpid (__NR_getpid = 39 = 0x27), absent from elf-static.
+  const X64_GETPID_CODE =
+    "b827000000" + // mov eax, 39 (getpid)
+    "0f05" +       // syscall
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-getpid-"));
+  const elf = join(dir, "getpid.elf");
+  writeFileSync(elf, elfImage({ codeHex: X64_GETPID_CODE }));
+
+  const blocked = runCli(["fuzz", "--elf", elf, "--iterations", "3", "--seed", "1"]);
+  assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+  const blockedReport = JSON.parse(blocked.stdout.trimEnd()) as Report;
+  assert.equal(blockedReport.ok, false);
+  assert.equal(blockedReport.code, "fuzz-no-execution");
+  assert.deepEqual(blockedReport.outcomes, [{ outcome: "seccomp", cases: 3 }]);
+
+  const allowed = runCli([
+    "fuzz",
+    "--elf", elf,
+    "--allow-syscalls", "getpid,exit_group",
+    "--iterations", "3",
+    "--seed", "1",
+  ]);
+  assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+  const allowedReport = JSON.parse(allowed.stdout.trimEnd()) as Report;
+  assert.equal(allowedReport.ok, true);
+  assert.equal(allowedReport.code, "fuzzed");
+  assert.equal(allowedReport.message, undefined);
+  assert.deepEqual(allowedReport.outcomes, [{ outcome: "exited", cases: 3 }]);
+});
+
+test("fuzz --elf refuses ok when most cases die by seccomp and accepts when enough cases complete", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  // Exits cleanly on empty stdin (case 0) and calls disallowed ppoll on every non-empty input.
+  const X64_PARTIAL_PPOLL_CODE =
+    "31c031ffbe00204000ba400000000f05" + // read(0, 0x402000, 64)
+    "85c0" +                             // test eax, eax
+    "740d" +                             // jz +13 (to exit_group)
+    "31ff31f631d2b80f0100000f05" +       // ppoll(0, 0, 0) -> seccomp
+    "b8e700000031ff0f05";                // exit_group(0)
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-partial-ppoll-"));
+  const partialElf = join(dir, "partial-ppoll.elf");
+  writeFileSync(
+    partialElf,
+    elfImage({ codeHex: X64_PARTIAL_PPOLL_CODE, dataHex: "00".repeat(64), dataWrite: true }),
+  );
+
+  const partial = runCli(["fuzz", "--elf", partialElf, "--iterations", "6", "--seed", "1"]);
+  assert.equal(partial.status, 1, partial.stdout + partial.stderr);
+  const partialReport = JSON.parse(partial.stdout.trimEnd()) as Report;
+  assert.equal(partialReport.ok, false);
+  assert.equal(partialReport.code, "fuzz-insufficient-runs");
+  assert.equal(partialReport.crashes, 0);
+  const exitedPartial = partialReport.outcomes.find((o) => o.outcome === "exited")?.cases ?? 0;
+  const seccompPartial = partialReport.outcomes.find((o) => o.outcome === "seccomp")?.cases ?? 0;
+  assert.ok(exitedPartial >= 1, "empty-input case 0 exits cleanly");
+  assert.ok(seccompPartial >= exitedPartial, "at least half of runs died by seccomp");
+  assert.match(partialReport.message ?? "", /more than half/);
+  assert.match(partialReport.message ?? "", /seccomp=/);
+
+  // Positive control: calls ppoll only when byte 0 is 0xff, while most runs exit cleanly.
+  const X64_RARE_PPOLL_CODE =
+    "31c031ffbe00204000ba400000000f05" + // read(0, 0x402000, 64)
+    "85c0" +                             // test eax, eax
+    "7417" +                             // jz +23 (to exit_group)
+    "803c2500204000ff" +                 // cmp byte [0x402000], 0xff
+    "750d" +                             // jne +13 (to exit_group)
+    "31ff31f631d2b80f0100000f05" +       // ppoll(0, 0, 0) -> seccomp
+    "b8e700000031ff0f05";                // exit_group(0)
+
+  const rareElf = join(dir, "rare-ppoll.elf");
+  writeFileSync(
+    rareElf,
+    elfImage({ codeHex: X64_RARE_PPOLL_CODE, dataHex: "00".repeat(64), dataWrite: true }),
+  );
+
+  const rare = runCli([
+    "fuzz",
+    "--elf", rareElf,
+    "--iterations", "24",
+    "--seed", "7",
+  ]);
+  assert.equal(rare.status, 0, rare.stdout + rare.stderr);
+  const rareReport = JSON.parse(rare.stdout.trimEnd()) as Report;
+  assert.equal(rareReport.ok, true);
+  assert.equal(rareReport.code, "fuzzed");
+  const exitedRare = rareReport.outcomes.find((o) => o.outcome === "exited")?.cases ?? 0;
+  const seccompRare = rareReport.outcomes.find((o) => o.outcome === "seccomp")?.cases ?? 0;
+  assert.ok(seccompRare >= 1, "at least one input triggers seccomp");
+  assert.ok(exitedRare * 2 > 24, "more than half of runs completed cleanly");
+});
+
+test("fuzz --elf fails closed when every run ends in trap (no clean target completion)", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-trap-"));
+  const elf = join(dir, "trap.elf");
+  writeFileSync(elf, elfImage({ codeHex: "cc" }));
+
+  const res = runCli(["fuzz", "--elf", elf, "--iterations", "3", "--seed", "1"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout.trimEnd()) as Report;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "fuzz-no-execution");
+  assert.equal(report.crashes, 0);
+  assert.deepEqual(report.outcomes, [{ outcome: "trap", cases: 3 }]);
+  assert.match(report.message ?? "", /0 of 3 cases completed target execution/);
+});
+
+test("fuzz --elf fails closed on linux-aarch64 when every run dies by seccomp (ppoll)", () => {
+  // Hand-authored A64 static ELF calling disallowed syscall ppoll (__NR_ppoll = 73).
+  const ARM64_PPOLL_CODE =
+    "000080d2" + // movz x0, #0
+    "010080d2" + // movz x1, #0
+    "020080d2" + // movz x2, #0
+    "030080d2" + // movz x3, #0
+    "040080d2" + // movz x4, #0
+    "280980d2" + // movz x8, #73 (ppoll)
+    "010000d4" + // svc #0
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-ppoll-"));
+  const elf = join(dir, "arm64-ppoll.elf");
+  writeFileSync(elf, arm64Elf({ codeHex: ARM64_PPOLL_CODE }));
+
+  const res = runCli(["fuzz", "--elf", elf, "--iterations", "3", "--seed", "1", "--json"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(res.stderr, "");
+  const report = JSON.parse(res.stdout.trimEnd()) as Report;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "fuzz-no-execution");
+  assert.equal(report.crashes, 0);
+  assert.deepEqual(report.outcomes, [{ outcome: "seccomp", cases: 3 }]);
+  assert.match(report.message ?? "", /seccomp/);
+  assert.match(report.message ?? "", /seccomp=3/);
+});
+
+test("fuzz --project fails closed when --allow-syscalls blocks every project run via seccomp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-arm64-proj-seccomp-"));
+  const projDir = join(dir, "proj");
+  const created = runCli([
+    "create",
+    projDir,
+    "--target", "linux-aarch64",
+    "--template", "elf64-pie-arm64",
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const res = runCli([
+    "fuzz",
+    "--project", projDir,
+    "--allow-syscalls", "exit_group",
+    "--iterations", "3",
+    "--seed", "1",
+    "--json",
+  ]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout.trimEnd()) as {
+    ok: boolean;
+    code: string;
+    message?: string;
+    fuzz: Report;
+  };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "fuzz-no-execution");
+  assert.match(report.message ?? "", /seccomp/);
+  assert.equal(report.fuzz.ok, false);
+  assert.equal(report.fuzz.code, "fuzz-no-execution");
+  assert.deepEqual(report.fuzz.outcomes, [{ outcome: "seccomp", cases: 3 }]);
 });

@@ -107,11 +107,15 @@ export type TrapKind =
   | "indirect-call-type-mismatch"
   | "call-stack-exhausted"
   | "uninitialized-element"
+  | "unaligned-atomic-access"
+  | "atomic-wait-on-unshared-memory"
+  | "atomic-wait-on-main-thread"
   | "host-trap";
 
 export type StopReason =
   | "out-of-fuel"
   | "timeout"
+  | "blocked-wait"
   | "breakpoint"
   | "watchpoint";
 
@@ -220,12 +224,16 @@ export type RuntimeLimits = {
   maxValueStack: number;
   /** Maximum elements allowed in a single table. */
   maxTableElements: number;
+  /** Deterministic virtual wait budget (in nanoseconds) for finite single-thread atomic waits. */
+  maxVirtualWaitNs?: number;
 };
 
 export const WASM_MAX_PAGES: number = 65536;
 
 /** Hard upper bound on interpreter linear memory allocation (4 GiB = 65,536 pages). */
 export const WASM_HARD_MAX_MEMORY_BYTES: number = 4 * 1024 * 1024 * 1024;
+
+export const DEFAULT_MAX_VIRTUAL_WAIT_NS: number = 1_000_000_000;
 
 export const DEFAULT_LIMITS: RuntimeLimits = {
   fuel: 10_000_000,
@@ -234,6 +242,7 @@ export const DEFAULT_LIMITS: RuntimeLimits = {
   maxCallDepth: 1024,
   maxValueStack: 65536,
   maxTableElements: 65536,
+  maxVirtualWaitNs: DEFAULT_MAX_VIRTUAL_WAIT_NS,
 };
 
 /** Derive interpreter runtime limits from a wave-0 `WasmProfile` specification. */
@@ -273,6 +282,23 @@ export type HostMemory = {
   maxPagesHi?: number | null;
   /** True for 64-bit Memory64 linear memory (defaults to false). */
   isMemory64?: boolean;
+  /** True for shared linear memory (`0x03` / `0x07`, defaults to false). */
+  isShared?: boolean;
+};
+
+/**
+ * Deterministic seeded shared-memory interference injector for complementary sampled
+ * testing of concurrent byte mutations, shared memory growth, and legal wait/notify outcomes.
+ */
+export type InterferenceOptions = {
+  /** Non-zero 32-bit PRNG seed (0 is mapped to 0x9e3779b9). */
+  seed: number;
+  /** Mutate shared memory bytes between steps (defaults to true). */
+  mutateBytes?: boolean;
+  /** Inject legal `wait` (`0|2`) and `notify` (`0..count`) return outcomes (defaults to true). */
+  injectWaitNotify?: boolean;
+  /** Optionally start shared memory larger than `min` and grow up to `max` (defaults to true). */
+  growMemory?: boolean;
 };
 
 export type HostGlobal = {
@@ -297,10 +323,29 @@ export type ImportEntry = {
   table: HostTable | null;
 };
 
+export type RaceAccessKind =
+  | "plain-read"
+  | "plain-write"
+  | "atomic-read"
+  | "atomic-write"
+  | "atomic-rmw"
+  | "atomic-cas-ok"
+  | "atomic-cas-fail"
+  | "atomic-fence";
+
+export type SchedulerWaitBridge = {
+  mainThreadNoWait: boolean;
+  notifyWaiters: (ea: number, count: number) => number;
+  enqueueWait: (ea: number, width: 4 | 8, timeoutLo: number, timeoutHi: number) => string | null;
+};
+
 export type InstantiateOptions = {
   limits: Partial<RuntimeLimits> | null;
   imports: ImportEntry[] | null;
   hooks: DebugHooks | null;
+  interference?: InterferenceOptions | null;
+  /** When true, do not synchronously execute `mod.startFunc` inside `instantiateModule` (used by `WasmScheduler`). */
+  deferStart?: boolean;
 };
 
 export type StepResult =

@@ -89,9 +89,13 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
     "wasm32-browser",
     "wasm64-core",
     "wasm64-browser",
+    "wasm32-core-threads",
+    "wasm32-browser-threads",
+    "wasm64-core-threads",
+    "wasm64-browser-threads",
   ]);
-  assert.equal(WASM_PROFILES.length, 7);
-  assert.equal(WASM_ARCH_ENTRIES.length, 5);
+  assert.equal(WASM_PROFILES.length, 11);
+  assert.equal(WASM_ARCH_ENTRIES.length, 9);
 
   assert.equal(WASM32_CORE_TARGET.defaultAbi, "zerolang-wasm32-leaf-v1");
   assert.equal(WASM32_CORE_TARGET.runtime, "ts-interpreter");
@@ -502,6 +506,10 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
     "wasm32-browser",
     "wasm64-core",
     "wasm64-browser",
+    "wasm32-core-threads",
+    "wasm32-browser-threads",
+    "wasm64-core-threads",
+    "wasm64-browser-threads",
   ]);
   assert.equal(isKnownTarget(DEFAULT_TARGET), true);
   assert.equal(isKnownTarget("wasm32-core"), true);

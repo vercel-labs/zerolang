@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/seccomp_install",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:e4b2a4b4f1c3900a1e40f77f6b951c8ed24e365296c0b6e52d80297f47515ded",
+    "aarch64/convention.md": "sha256:21a76be0e4918f7722d5b3ee3d587ba6ce772bfd146fd2e8746f3f6478533d2f",
+    "aarch64/proof-card.md": "sha256:3a31a0116a3f0f62098563ba821db163f73946825b08b1081b9b4a1a901cb5f2",
+    "contract.json": "sha256:f5ed74b63382c5a8143def6ca62f287f42a04193fad3acf7bcaee4bac779a2e1",
+    "intent.md": "sha256:1e07274ac3d2e7965713c69a688e0391f5cbb0dcbae51f11f24c11fcbb2cfcf9",
+    "tests/public.json": "sha256:c41b9cea4116b4b920816f5df9ef44c80d79873f8801769d3072885ee6754e73"
+  },
+  "bundle_digest": "sha256:2a6a7656f814640f42afdf71116723d9bf890562e76126664d61905f92119e80",
+  "tests_digest": "sha256:2da4d5c1bc836419c7c72620955638737fbee23db8a899a57340077ca485ccc0"
+}

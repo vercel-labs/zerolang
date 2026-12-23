@@ -9,6 +9,7 @@ import { resolveSolver } from "../src/experimental/prove/index.ts";
 import { i32Val, i64Val } from "../src/wasm/interp/types.ts";
 import {
   WASM32_LEAF_PROFILE,
+  WASM32_THREADS_PROFILE,
   WASM64_LEAF_PROFILE,
   traceWasmModule,
   validateWasmModuleBytes,
@@ -218,10 +219,14 @@ function framedLines(lines: readonly string[]): { offset: number; bytes: number[
   return frames;
 }
 
+const REQUIRE_Z3 = process.env.ZERO_REQUIRE_Z3 === "1";
+const Z3_SOLVER = resolveSolver("z3");
+
 test(
   "the documented proof example proves add and refutes the i32.or edit",
-  { skip: resolveSolver("z3").ok ? false : "z3 is not on PATH" },
+  { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
+    assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
     const addLines = fencedBlock("add.hex");
     const specLines = fencedBlock("add.spec.json");
     const orLines = fencedBlock("or.hex, last line");
@@ -311,8 +316,9 @@ test(
 
 test(
   "the documented Memory64 example validates, verifies, traces, proves under wasm64, and fails closed unprofiled",
-  { skip: resolveSolver("z3").ok ? false : "z3 is not on PATH" },
+  { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
+    assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
     const add64Lines = fencedBlock("add64.hex");
     const spec64Lines = fencedBlock("add64.spec.json");
     assert.notEqual(add64Lines, null, "the page has no add64.hex block");
@@ -369,3 +375,68 @@ test(
     }
   },
 );
+
+test("the documented WebAssembly Threads example validates, verifies, traces, formats, lints, and fails closed unprofiled", () => {
+  const thrLines = fencedBlock("atomic_inc.hex");
+  assert.notEqual(thrLines, null, "the page has no atomic_inc.hex block");
+
+  const thrFrames = framedLines(thrLines as string[]);
+  const thrBytes = thrFrames.flatMap((frame) => frame.bytes);
+  assert.equal(thrBytes.length, 51, "the documented atomic_inc.hex is not 51 bytes");
+
+  const pageText = readFileSync(WASM_PAGE, "utf8");
+  const thrHash = "sha256:" + createHash("sha256").update(Buffer.from(thrBytes)).digest("hex");
+  assert.ok(pageText.includes(thrHash), "the page does not print the exact sha256 of atomic_inc.wasm: " + thrHash);
+
+  // Unprofiled validate-wasm refuses shared memory (0x03) fail-closed.
+  const unprofiled = validateWasmModuleBytes(thrBytes);
+  assert.equal(unprofiled.ok, false);
+  assert.equal(unprofiled.code, "wasm-invalid-limits");
+
+  const validated = validateWasmModuleBytes(thrBytes, { profile: WASM32_THREADS_PROFILE });
+  assert.equal(validated.ok, true, "atomic_inc.wasm did not validate: " + validated.code);
+  assert.equal(validated.facts?.usesSharedMemory, true);
+  assert.equal(validated.facts?.usesAtomics, true);
+
+  const verified = verifyWasmModuleLeaf(thrBytes, { profile: WASM32_THREADS_PROFILE });
+  assert.equal(verified.ok, true, "atomic_inc.wasm did not verify: " + verified.code);
+  assert.equal(verified.assumptions?.entryAbiGranted, false);
+  assert.equal(verified.race_freedom, "not-checked");
+
+  const traced = traceWasmModule(new Uint8Array(thrBytes), { exportName: "inc", args: [] });
+  assert.equal(traced.ok, true);
+  assert.equal((traced.values[0] as { dec: string }).dec, "0");
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-docs-wasm-threads-"));
+  try {
+    const hexPath = join(dir, "atomic_inc.hex");
+    const wasmPath = join(dir, "atomic_inc.wasm");
+    const specPath = join(dir, "inc.spec.json");
+    writeFileSync(hexPath, (thrLines as string[]).join("\n") + "\n", "utf8");
+    writeFileSync(wasmPath, Buffer.from(thrBytes));
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "0" } }],
+      }),
+      "utf8",
+    );
+
+    assert.equal(runCli(["fmt", "--target", "wasm32-core-threads", "--file", hexPath, "--check"]).status, 0);
+    assert.equal(runCli(["lint", "--target", "wasm32-core-threads", "--file", hexPath]).status, 0);
+
+    // Phase 1 prove refuses shared-memory modules fail-closed (`prove-shared-memory-unsupported`).
+    const sharedProve = runCli([
+      "--experimental=prove", "prove", "--target", "wasm32-threads",
+      "--wasm", wasmPath, "--func", "inc", "--spec", specPath, "--solver", "none",
+    ]);
+    assert.equal(sharedProve.status, 1);
+    assert.equal((JSON.parse(sharedProve.stdout) as { code: string }).code, "prove-shared-memory-unsupported");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

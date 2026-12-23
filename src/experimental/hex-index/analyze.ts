@@ -787,13 +787,23 @@ function updateSyscallConst(
 function isWasmMemRead(insn: WasmInsn): boolean {
   const mn = insn.mnemonic;
   if (mn.indexOf(".load") >= 0) return true;
-  if (mn === "memory.size" || mn === "memory.copy") return true;
+  if (mn.indexOf(".atomic.rmw") >= 0) return true;
+  if (
+    mn === "memory.size" ||
+    mn === "memory.copy" ||
+    mn === "memory.atomic.notify" ||
+    mn === "memory.atomic.wait32" ||
+    mn === "memory.atomic.wait64"
+  ) {
+    return true;
+  }
   return false;
 }
 
 function isWasmMemWrite(insn: WasmInsn): boolean {
   const mn = insn.mnemonic;
   if (mn.indexOf(".store") >= 0) return true;
+  if (mn.indexOf(".atomic.rmw") >= 0) return true;
   if (
     mn === "memory.grow" ||
     mn === "memory.fill" ||
@@ -822,12 +832,14 @@ function extractWasmCommentName(sourceLines: readonly string[], startLine: numbe
   return null;
 }
 
+type HexIndexWasmTarget = "wasm32" | "wasm64" | "wasm32-threads" | "wasm64-threads";
+
 function analyzeWasmModuleHex(
   map: ByteSourceMap,
   lineIndex: ByteLineIndex,
   base: number | null,
   mod: WasmDecodedModule,
-  target: "wasm32" | "wasm64",
+  target: HexIndexWasmTarget,
 ): AnalyzeResult {
   const origin = resolveOrigin(map, base);
 
@@ -1148,14 +1160,15 @@ function analyzeWasmModuleHex(
 function analyzeWasmHex(
   map: ByteSourceMap,
   base: number | null,
-  target: "wasm32" | "wasm64",
+  target: HexIndexWasmTarget,
 ): AnalyzeResult {
   const origin = resolveOrigin(map, base);
   const lineIndex = buildByteLineIndex(map);
-  const memory64 = target === "wasm64";
+  const memory64 = target === "wasm64" || target === "wasm64-threads";
+  const threads = target === "wasm32-threads" || target === "wasm64-threads";
 
   if (hasWasmHeader(map.bytes)) {
-    const decoded = decodeWasmModule(map.bytes, { simd: true, memory64 });
+    const decoded = decodeWasmModule(map.bytes, { simd: true, memory64, threads });
     if (decoded.ok === false) {
       return {
         ok: false,
@@ -1165,7 +1178,7 @@ function analyzeWasmHex(
         offset: origin + decoded.offset,
       };
     }
-    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true, memory64 });
+    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true, memory64, threads });
     if (checked.ok === false) {
       const firstOff =
         checked.disagreements.length > 0
@@ -1194,7 +1207,7 @@ function analyzeWasmHex(
     const spanBytes = map.bytes.slice(span.startByte, span.endByte);
     codeBytes += spanBytes.length;
 
-    const decoded = decodeWasmInstructions(spanBytes, { simd: true, memory64, requireEnd: false });
+    const decoded = decodeWasmInstructions(spanBytes, { simd: true, memory64, threads, requireEnd: false });
     if (decoded.ok === false) {
       const failAbs = span.startByte + decoded.offset;
       return {
@@ -1208,6 +1221,7 @@ function analyzeWasmHex(
     const checked = crossCheckWasmInstructions(spanBytes, decoded.insns, {
       simd: true,
       memory64,
+      threads,
       requireEnd: false,
     });
     if (checked.ok === false) {
@@ -1440,7 +1454,12 @@ export function analyzeHexText(
       offset: null,
     };
   }
-  if (target === "wasm32" || target === "wasm64") {
+  if (
+    target === "wasm32" ||
+    target === "wasm64" ||
+    target === "wasm32-threads" ||
+    target === "wasm64-threads"
+  ) {
     return analyzeWasmHex(parsed.map, base, target);
   }
   const arch = archById(target);

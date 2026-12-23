@@ -224,7 +224,8 @@ type PatternKind =
   | "neon_shimm"
   | "neon_scalar_addp"
   | "neon_ldst_multi"
-  | "neon_ld1r";
+  | "neon_ld1r"
+  | "br";
 
 type PatternEntry = {
   mask: number;
@@ -256,6 +257,7 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0xffffffff, match: 0xd65f0fff, kind: "retab" },
   { mask: 0xfffff01f, match: 0xd503301f, kind: "barrier" },
   { mask: 0xfff00000, match: 0xd5300000, kind: "mrs" },
+  { mask: 0xfffffc1f, match: 0xd61f0000, kind: "br" },
   { mask: 0xfffffc1f, match: 0xd65f0000, kind: "ret" },
   { mask: 0xffe0001f, match: 0xd4000001, kind: "svc" },
 
@@ -410,6 +412,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const op2 = (word >>> 5) & 7;
     return okInsn(bytes, offset, "mrs", gpr(rd, true, false) + ", " + formatSysreg(op0, op1, crn, crm, op2));
   }
+  if (kind === "br") return okInsn(bytes, offset, "br", gpr(rn, true, false));
   if (kind === "ret") return okInsn(bytes, offset, "ret", rn === 30 ? "" : gpr(rn, true, false));
   if (kind === "svc") return okInsn(bytes, offset, "svc", "#" + hexSigned((word >>> 5) & 0xffff));
 

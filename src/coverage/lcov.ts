@@ -7,24 +7,15 @@
  * resolves every `SF:` path safely, sanitizes `TN:` to `[A-Za-z0-9_]`, emits LCOV 2.0
  * `FN:<start>,<end>,<name>`, uses gapless 0-based per-line block IDs in `BRDA:`,
  * distinguishes `-` (unevaluated branch) from `0` (evaluated untaken arm) per `geninfo(1)`,
- * and guarantees a `DA:` record for every `BRDA:` line.
+ * counts a line with the highest count of its counted instructions for `DA:`, and guarantees
+ * a `DA:` record for every `BRDA:` line and a hit line for every hit function.
  */
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  type Stats,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { closeSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import type { ValidatedExclusions } from "./exclusions.ts";
+import { openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow, type SafeDirHandle } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -38,12 +29,11 @@ import {
   type MappedRoutine,
 } from "./types.ts";
 
-const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const EXCLUSIVE_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
+export { writeFileSafeNoFollow };
 
 export type LcovEmitOptions = {
   listingDir: string;
+  listingRootBoundary?: string | null;
   testName?: string;
   scope?: CoverageScope;
   requirePassingTestsOnly?: boolean;
@@ -75,6 +65,20 @@ export function sanitizeLcovTestName(name: string): string {
  * SHA-256 hash of the raw `range_id`, preventing collisions across distinct range IDs
  * (such as `foo` vs `foo.hex`, `core/foo` vs `core_foo`, or case variants).
  */
+/** Sanitizes an LCOV `FN`/`FNDA` routine name against control characters and commas. */
+export function sanitizeLcovFnName(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2c) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else {
+      out += raw[i] as string;
+    }
+  }
+  return out.length > 0 ? out : "unnamed";
+}
+
 export function sanitizeListingFilename(rangeId: string): string {
   const cleaned = rangeId.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
   const base = cleaned.length > 0 ? cleaned.slice(0, 64) : "routine";
@@ -84,89 +88,6 @@ export function sanitizeListingFilename(rangeId: string): string {
 
 function normalizePosixPath(p: string): string {
   return p.split("\\").join("/");
-}
-
-function lstatOrNull(path: string): Stats | null {
-  try {
-    return lstatSync(path);
-  } catch {
-    return null;
-  }
-}
-
-/** Ensures `dir` is a real non-symlink directory (creating it if absent). */
-function ensureSafeListingDir(dir: string): string {
-  const resolvedDir = resolve(dir);
-  const existing = lstatOrNull(resolvedDir);
-  if (existing !== null) {
-    if (existing.isSymbolicLink() || !existing.isDirectory()) {
-      throw new Error("listing directory must be a real directory, not a symlink or file: " + dir);
-    }
-  } else {
-    mkdirSync(resolvedDir, { recursive: true });
-    const created = lstatSync(resolvedDir);
-    if (created.isSymbolicLink() || !created.isDirectory()) {
-      throw new Error("listing directory must be a real directory: " + dir);
-    }
-  }
-  return resolvedDir;
-}
-
-/**
- * Writes `content` to `destPath` strictly inside `resolvedDir`, refusing any pre-existing
- * symlink (including broken symlinks) or non-regular file at `destPath` and creating the
- * staged file with `O_EXCL | O_NOFOLLOW`.
- */
-export function writeFileSafeNoFollow(destPath: string, content: string, resolvedDir: string | null): void {
-  const resolvedDest = resolve(destPath);
-  if (resolvedDir !== null) {
-    const prefix = resolvedDir.endsWith(sep) ? resolvedDir : resolvedDir + sep;
-    if (!resolvedDest.startsWith(prefix)) {
-      throw new Error("refusing to write outside listing directory: " + destPath);
-    }
-  }
-  const before = lstatOrNull(resolvedDest);
-  if (before !== null && (before.isSymbolicLink() || !before.isFile())) {
-    throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-  }
-
-  const nonce = createHash("sha256")
-    .update(resolvedDest + ":" + String(process.pid) + ":" + String(Date.now()) + ":" + String(content.length))
-    .digest("hex")
-    .slice(0, 12);
-  const tmpPath = resolvedDest + ".tmp-" + nonce;
-  const buf = Buffer.from(content, "utf8");
-  let fd = -1;
-  try {
-    fd = openSync(tmpPath, EXCLUSIVE_WRITE_FLAGS, 0o600);
-    let written = 0;
-    while (written < buf.length) {
-      const n = writeSync(fd, buf, written, buf.length - written);
-      if (n <= 0) break;
-      written += n;
-    }
-    closeSync(fd);
-    fd = -1;
-    const after = lstatOrNull(resolvedDest);
-    if (after !== null && (after.isSymbolicLink() || !after.isFile())) {
-      throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-    }
-    renameSync(tmpPath, resolvedDest);
-  } catch (err) {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore close failure
-      }
-    }
-    try {
-      if (lstatOrNull(tmpPath) !== null) unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
 }
 
 /**
@@ -213,27 +134,39 @@ export function emitLcovTested(
   const selected: MappedRoutine[] = [];
   for (let i = 0; i < map.routines.length; i++) {
     const r = map.routines[i] as MappedRoutine;
-    if (scope === "all" || r.scope === "authored") {
-      selected.push(r);
+    if (scope !== "all" && r.scope !== "authored") continue;
+    // Match summary.ts: omit routines whose every executable instruction is excluded.
+    if (r.insns.length > 0 && excludedSet.size > 0) {
+      let allExcluded = true;
+      for (let j = 0; j < r.insns.length; j++) {
+        if (!excludedSet.has(r.insns[j]!.image_offset)) {
+          allExcluded = false;
+          break;
+        }
+      }
+      if (allExcluded) continue;
     }
+    selected.push(r);
   }
   selected.sort((a, b) =>
     a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
   );
 
-  let resolvedListingDir: string | null = null;
+  let listingHandle: SafeDirHandle | null = null;
   if (writeListings && selected.length > 0) {
-    resolvedListingDir = ensureSafeListingDir(options.listingDir);
+    listingHandle = openSafeDirFd(options.listingDir, options.listingRootBoundary ?? null);
   }
 
   const out: string[] = [];
   const listingFiles: string[] = [];
   const usedListingKeys = new Set<string>();
+  const nextBlockBySfLine = new Map<string, number>();
   let totalLf = 0;
   let totalLh = 0;
   let totalBrf = 0;
   let totalBrh = 0;
 
+  try {
   for (let ri = 0; ri < selected.length; ri++) {
     const routine = selected[ri] as MappedRoutine;
     let sfPath: string;
@@ -253,26 +186,33 @@ export function emitLcovTested(
       }
       usedListingKeys.add(dedupeKey);
 
-      const diskPath = join(options.listingDir, fileName);
-      if (writeListings) {
+      let diskPath: string;
+      if (writeListings && listingHandle !== null) {
         const listingLines: string[] = [];
         for (let i = 0; i < routine.lines.length; i++) {
           listingLines.push((routine.lines[i] as MappedLine).text);
         }
-        writeFileSafeNoFollow(diskPath, listingLines.join("\n") + "\n", resolvedListingDir);
+        diskPath = writeFileInSafeDirFd(listingHandle, fileName, listingLines.join("\n") + "\n");
+      } else {
+        diskPath = join(options.listingDir, fileName);
       }
       listingFiles.push(diskPath);
       sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
+    }
+
+    if (/[\x00-\x1f\x7f]/.test(sfPath)) {
+      throw new Error("refusing control characters in LCOV SF path: " + JSON.stringify(sfPath));
     }
 
     const entryRec = entryByRange.get(routine.range_id);
     const entryHits =
       entryRec === undefined ? 0 : effectiveHits(entryRec.test_entries, entryRec.fuzz_entries);
 
+    const safeFnName = sanitizeLcovFnName(routine.range_id);
     out.push("TN:" + testName);
     out.push("SF:" + sfPath);
-    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + routine.range_id);
-    out.push("FNDA:" + String(entryHits) + "," + routine.range_id);
+    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + safeFnName);
+    out.push("FNDA:" + String(entryHits) + "," + safeFnName);
     out.push("FNF:1");
     out.push("FNH:" + (entryHits > 0 ? "1" : "0"));
 
@@ -293,6 +233,9 @@ export function emitLcovTested(
     for (let i = 0; i < sortedBranches.length; i++) {
       const br = sortedBranches[i] as MappedBranch;
       if (excludedSet.has(br.image_offset)) continue;
+      const blockKey = sfPath + "\0" + String(br.line);
+      const blockId = nextBlockBySfLine.get(blockKey) ?? 0;
+      nextBlockBySfLine.set(blockKey, blockId + 1);
       const insnRec = insnHitsByOffset.get(br.image_offset);
       const insnHits = insnRec === undefined ? 0 : effectiveHits(insnRec.test_hits, insnRec.fuzz_hits);
       for (let k = 0; k < br.arms.length; k++) {
@@ -306,7 +249,7 @@ export function emitLcovTested(
           "BRDA:" +
             String(br.line) +
             "," +
-            String(br.line_block_id) +
+            String(blockId) +
             "," +
             String(arm) +
             "," +
@@ -319,34 +262,68 @@ export function emitLcovTested(
     totalBrf += brf;
     totalBrh += brh;
 
-    let lf = 0;
-    let lh = 0;
+    const daLines: number[] = [];
+    const daHits: number[] = [];
     for (let i = 0; i < routine.lines.length; i++) {
       const line = routine.lines[i] as MappedLine;
       if (!line.executable || line.insn_offsets.length === 0) continue;
+      // A line's count is how often the line executed, so it is the highest count of any
+      // counted instruction on it: when a branch inside the line skips its tail, the
+      // instructions before the branch still put the line in the hit set. The lowest count
+      // would instead report `DA:<line>,0` for such a line, and a tracefile whose hit
+      // function has no hit line is refused by `lcov` as inconsistent.
       let lineHits = -1;
-      let nonExcl = 0;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
         if (excludedSet.has(off)) continue;
-        nonExcl += 1;
         const rec = insnHitsByOffset.get(off);
         const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
-        if (lineHits < 0 || h < lineHits) {
+        if (h > lineHits) {
           lineHits = h;
         }
       }
-      if (nonExcl === 0) continue;
+      if (lineHits < 0) continue;
+      daLines.push(line.line);
+      daHits.push(lineHits);
+    }
+    // A positive entry count proves the routine ran, and the entry instruction sits on its
+    // first counted line, so that line carries at least the entry count even when every
+    // other counter on it is missing. Without this, a tracefile could still hold a hit
+    // function with no hit line, which `lcov` refuses as inconsistent.
+    if (entryHits > 0 && daHits.length > 0) {
+      let anyHit = false;
+      for (let i = 0; i < daHits.length; i++) {
+        if ((daHits[i] as number) > 0) {
+          anyHit = true;
+          break;
+        }
+      }
+      if (!anyHit) {
+        daHits[0] = entryHits;
+      }
+    }
+    let lf = 0;
+    let lh = 0;
+    for (let i = 0; i < daHits.length; i++) {
       lf += 1;
-      const finalHits = lineHits < 0 ? 0 : lineHits;
+      const finalHits = daHits[i] as number;
       if (finalHits > 0) lh += 1;
-      out.push("DA:" + String(line.line) + "," + String(finalHits));
+      out.push("DA:" + String(daLines[i] as number) + "," + String(finalHits));
     }
     out.push("LF:" + String(lf));
     out.push("LH:" + String(lh));
     out.push("end_of_record");
     totalLf += lf;
     totalLh += lh;
+  }
+  } finally {
+    if (listingHandle !== null && listingHandle.fd >= 0) {
+      try {
+        closeSync(listingHandle.fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 
   return {

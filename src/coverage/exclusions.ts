@@ -504,13 +504,15 @@ export function loadAndValidateExclusions(
 }
 
 /**
- * Verifies that zero excluded instructions were dynamically executed during the run.
- * Any hit disproves a dead-code exclusion (`cov-exclusion-executed`).
+ * Verifies that zero excluded instructions were dynamically executed by ANY evidence source
+ * (passing tests or fuzzing), even when a gate only credits passing tests (`--gate-require-passing-tests`).
+ * Any hit disproves a dead-code exclusion (`cov-exclusion-executed`); fuzz-only hits are reported
+ * as a live-but-untested exclusion.
  */
 export function checkExcludedNotExecuted(
   exclusions: ValidatedExclusions,
   counters: CovRawFile | null,
-  requirePassingTestsOnly: boolean,
+  _requirePassingTestsOnly: boolean,
 ): { ok: true } | { ok: false; code: string; message: string } {
   if (counters === null || exclusions.excludedInsnOffsets.size === 0) {
     return { ok: true };
@@ -518,10 +520,20 @@ export function checkExcludedNotExecuted(
   for (let i = 0; i < counters.insns.length; i++) {
     const rec = counters.insns[i] as CovRawInsnCount;
     if (!exclusions.excludedInsnOffsets.has(rec.image_offset)) continue;
-    const hits = requirePassingTestsOnly
-      ? rec.test_hits
-      : saturatingAdd(rec.test_hits, rec.fuzz_hits).value;
-    if (hits > 0) {
+    const totalHits = saturatingAdd(rec.test_hits, rec.fuzz_hits).value;
+    if (totalHits > 0) {
+      if (rec.test_hits === 0 && rec.fuzz_hits > 0) {
+        return {
+          ok: false,
+          code: "cov-exclusion-executed",
+          message:
+            "live-but-untested exclusion: excluded instruction at image offset " +
+            String(rec.image_offset) +
+            " was executed by fuzzing (" +
+            String(rec.fuzz_hits) +
+            " hit(s)) and cannot be excluded",
+        };
+      }
       return {
         ok: false,
         code: "cov-exclusion-executed",
@@ -529,8 +541,37 @@ export function checkExcludedNotExecuted(
           "excluded instruction at image offset " +
           String(rec.image_offset) +
           " executed " +
-          String(hits) +
-          " time(s); remove or update the stale exclusion",
+          String(totalHits) +
+          " time(s), remove or update the stale exclusion",
+      };
+    }
+  }
+  for (let i = 0; i < counters.branches.length; i++) {
+    const br = counters.branches[i]!;
+    if (!exclusions.excludedInsnOffsets.has(br.image_offset)) continue;
+    const totalBranchHits = saturatingAdd(br.test_hits, br.fuzz_hits).value;
+    if (totalBranchHits > 0) {
+      if (br.test_hits === 0 && br.fuzz_hits > 0) {
+        return {
+          ok: false,
+          code: "cov-exclusion-executed",
+          message:
+            "live-but-untested exclusion: excluded branch at image offset " +
+            String(br.image_offset) +
+            " was executed by fuzzing (" +
+            String(br.fuzz_hits) +
+            " hit(s)) and cannot be excluded",
+        };
+      }
+      return {
+        ok: false,
+        code: "cov-exclusion-executed",
+        message:
+          "excluded branch at image offset " +
+          String(br.image_offset) +
+          " executed " +
+          String(totalBranchHits) +
+          " time(s), remove or update the stale exclusion",
       };
     }
   }

@@ -14,15 +14,12 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
@@ -43,9 +40,10 @@ import {
   type GateThresholds,
 } from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
-import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
+import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
+import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
@@ -263,10 +261,15 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let mergeRootBound: string | null = null;
+  if (projectDir !== null && isWithinRoot(resolve(outputPath), resolve(projectDir))) {
+    mergeRootBound = projectDir;
+  }
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", mergeRootBound);
   } catch (err) {
-    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+    const msg: string = err instanceof Error ? err.message : String(err);
+    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
   }
 
   emit(
@@ -550,7 +553,12 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     parsedFiles.push(ranTests.covraw);
 
     if (wantFuzz) {
-      const scratchDir = mkdtempSync(join(tmpdir(), "zerolang-cov-fuzz-"));
+      let scratchDir: string;
+      try {
+        scratchDir = createEvaluatorScratchDir(project.dir, "fuzz-");
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot create evaluator fuzz scratch dir: " + (err as Error).message);
+      }
       try {
         const fuzzRes = runProjectFuzz({
           projectDir: project.dir,
@@ -576,19 +584,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
-  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
-  const key = readEvaluatorKey();
-  const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map: baseMap,
-    evaluatorKey: key,
-    requireSealed,
-    expectedTestsDigest,
-  });
-  if (mergedRes.ok === false) {
-    return refuse(mergedRes.code, mergedRes.message);
-  }
-
-  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json).
+  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json)
+  // BEFORE merging counters so policy-derived budget gates also imply full HMAC seal verification.
   let validatedExclusions: ValidatedExclusions | null = null;
   const defaultExclPath = join(project.dir, "coverage-exclusions.json");
   const effectiveExclPath =
@@ -604,6 +601,49 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       return refuse(exclRes.code, exclRes.message);
     }
     validatedExclusions = exclRes.exclusions;
+    if (validatedExclusions.policyMaxExcludedBp !== null) {
+      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
+        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
+      }
+      explicitMaxExcluded = true;
+    }
+  }
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+  const effectiveRequireSealed =
+    requireSealed || gateActive || requirePassingTestsOnly || exclusionsPolicyPath !== null;
+
+  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  // Any active gate flag (--min*, --max-excluded, --exclusions-policy, --gate-require-passing-tests)
+  // implies full HMAC-verified sealed direct counters.
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map: baseMap,
+    evaluatorKey: key,
+    requireSealed: effectiveRequireSealed,
+    expectedTestsDigest,
+  });
+  if (mergedRes.ok === false) {
+    return refuse(mergedRes.code, mergedRes.message);
+  }
+
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return refuse(
+      "cov-exclusion-drift",
+      "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    );
+  }
+  if (validatedExclusions !== null) {
     if (
       mergedRes.merged.subject.exclusions_digest !== null &&
       mergedRes.merged.subject.exclusions_digest !== validatedExclusions.digest
@@ -617,12 +657,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     if (execCheck.ok === false) {
       return refuse(execCheck.code, execCheck.message);
     }
-    if (validatedExclusions.policyMaxExcludedBp !== null) {
-      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
-        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
-      }
-      explicitMaxExcluded = true;
-    }
   }
 
   const summaryReport = summarizeCoverage(displayMap, mergedRes.merged, {
@@ -631,15 +665,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     exclusions: validatedExclusions,
   });
 
-  const thresholds: GateThresholds = {
-    minBytesBp,
-    minInsnsBp,
-    minBranchesBp,
-    minRoutinesBp,
-    minLinesBp,
-    maxExcludedBp,
-  };
-  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
   if (gateActive) {
     const verdict = evaluateCoverageGate(summaryReport, thresholds, explicitMaxExcluded);
     summaryReport.gate = verdict;
@@ -674,6 +699,7 @@ function loadProjectCountersContext(input: {
   sourcePath: string | null;
   exclusionsPath: string | null;
   exclusionsPolicyPath: string | null;
+  scope?: CoverageScope;
   requirePassingTestsOnly: boolean;
   requireSealed: boolean;
 }): LoadedReportContext {
@@ -724,17 +750,6 @@ function loadProjectCountersContext(input: {
     parsedFiles.push(parsed.file);
   }
 
-  const key = readEvaluatorKey();
-  const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map: baseMap,
-    evaluatorKey: key,
-    requireSealed: input.requireSealed,
-    expectedTestsDigest: testsDigest(project),
-  });
-  if (mergedRes.ok === false) {
-    return { ok: false, status: EXIT_REJECTED, code: mergedRes.code, message: mergedRes.message };
-  }
-
   let exclusions: ValidatedExclusions | null = null;
   const defaultExclPath = join(project.dir, "coverage-exclusions.json");
   const effectiveExclPath =
@@ -755,9 +770,78 @@ function loadProjectCountersContext(input: {
       return { ok: false, status: EXIT_REJECTED, code: exclRes.code, message: exclRes.message };
     }
     exclusions = exclRes.exclusions;
+  }
+
+  const effectiveRequireSealed =
+    input.requireSealed || input.exclusionsPolicyPath !== null || input.requirePassingTestsOnly;
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map: baseMap,
+    evaluatorKey: key,
+    requireSealed: effectiveRequireSealed,
+    expectedTestsDigest: testsDigest(project),
+  });
+  if (mergedRes.ok === false) {
+    return { ok: false, status: EXIT_REJECTED, code: mergedRes.code, message: mergedRes.message };
+  }
+
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return {
+      ok: false,
+      status: EXIT_REJECTED,
+      code: "cov-exclusion-drift",
+      message:
+        "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    };
+  }
+  if (exclusions !== null) {
+    if (
+      mergedRes.merged.subject.exclusions_digest !== null &&
+      mergedRes.merged.subject.exclusions_digest !== exclusions.digest
+    ) {
+      return {
+        ok: false,
+        status: EXIT_REJECTED,
+        code: "cov-exclusion-drift",
+        message: "exclusions digest disagrees with sealed counter subject exclusions_digest",
+      };
+    }
     const execCheck = checkExcludedNotExecuted(exclusions, mergedRes.merged, input.requirePassingTestsOnly);
     if (execCheck.ok === false) {
       return { ok: false, status: EXIT_REJECTED, code: execCheck.code, message: execCheck.message };
+    }
+    if (exclusions.policyMaxExcludedBp !== null) {
+      const policySummary = summarizeCoverage(baseMap, mergedRes.merged, {
+        scope: input.scope ?? "authored",
+        requirePassingTestsOnly: input.requirePassingTestsOnly,
+        exclusions,
+      });
+      const verdict = evaluateCoverageGate(
+        policySummary,
+        {
+          minBytesBp: null,
+          minInsnsBp: null,
+          minBranchesBp: null,
+          minRoutinesBp: null,
+          minLinesBp: null,
+          maxExcludedBp: exclusions.policyMaxExcludedBp,
+        },
+        true,
+      );
+      if (!verdict.passed) {
+        const msgs: string[] = [];
+        for (let fi = 0; fi < verdict.failures.length; fi++) {
+          msgs.push((verdict.failures[fi] as { message: string }).message);
+        }
+        return {
+          ok: false,
+          status: EXIT_REJECTED,
+          code: verdict.code,
+          message: msgs.join(", "),
+        };
+      }
     }
   }
 
@@ -857,6 +941,7 @@ function runShowSubcommand(args: readonly string[]): number {
     sourcePath,
     exclusionsPath,
     exclusionsPolicyPath,
+    scope,
     requirePassingTestsOnly,
     requireSealed,
   });
@@ -990,10 +1075,14 @@ function runExportSubcommand(args: readonly string[]): number {
     sourcePath,
     exclusionsPath,
     exclusionsPolicyPath,
+    scope,
     requirePassingTestsOnly,
     requireSealed,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
+
+  const withinProject = (p: string): string | null =>
+    isWithinRoot(resolve(p), resolve(projectDir)) ? projectDir : null;
 
   if (format === "json") {
     const summaryReport = summarizeCoverage(ctx.displayMap, ctx.merged, {
@@ -1002,9 +1091,10 @@ function runExportSubcommand(args: readonly string[]): number {
       exclusions: ctx.exclusions,
     });
     try {
-      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", withinProject(outputPath));
     } catch (err) {
-      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
     return EXIT_OK;
@@ -1015,13 +1105,14 @@ function runExportSubcommand(args: readonly string[]): number {
   try {
     lcov = emitLcovTested(ctx.displayMap, ctx.merged, {
       listingDir: effectiveListingDir,
+      listingRootBoundary: withinProject(effectiveListingDir),
       testName,
       scope,
       requirePassingTestsOnly,
       writeListings: true,
       exclusions: ctx.exclusions,
     });
-    writeFileSafeNoFollow(outputPath, lcov.text, null);
+    writeFileSafeNoFollow(outputPath, lcov.text, withinProject(outputPath));
   } catch (err) {
     const msg: string = err instanceof Error ? err.message : String(err);
     return refuse("cov-write-failed", "cannot write LCOV export to " + outputPath + " (" + effectiveListingDir + "): " + msg);

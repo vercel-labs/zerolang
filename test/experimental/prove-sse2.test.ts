@@ -489,6 +489,97 @@ test("sound opt-in auto_frame does NOT frame registers written in predecessor lo
   assert.equal(joinVc.smt2.includes("(= sl_f_xmm0 s0_xmm0)"), false, "auto_frame must NOT frame xmm0 written on incoming paths");
 });
 
+test("auto_frame infers a prologue constant only when every entry path writes it and no cutpoint on its cycle disagrees", () => {
+  // 0000: 48 85 f6        test rsi, rsi        (3 -> 0x03)
+  // 0003: 74 11           je 0x16              (2 -> 0x05) short path reaches loop B without writing r8
+  // 0005: 4c 8d 42 f0     lea r8, [rdx-0x10]   (4 -> 0x09)
+  // 0009: 48 83 e9 01     sub rcx, 1           (4 -> 0x0d) cutpoint A
+  // 000d: 75 fa           jne 0x09             (2 -> 0x0f)
+  // 000f: eb 05           jmp 0x16             (2 -> 0x11)
+  // 0011: 90 90 90 90 90  nop x5               (5 -> 0x16)
+  // 0016: 48 85 f6        test rsi, rsi        (3 -> 0x19) cutpoint B
+  // 0019: 74 0a           je 0x25              (2 -> 0x1b)
+  // 001b: 48 83 ee 01     sub rsi, 1           (4 -> 0x1f)
+  // 001f: eb f5           jmp 0x16             (2 -> 0x21)
+  // 0021: 90 90 90 90     nop x4               (4 -> 0x25)
+  // 0025: 48 89 f8        mov rax, rdi         (3 -> 0x28)
+  // 0028: c3              ret                  (1 -> 0x29)
+  const bytes = hexBytes(
+    "48 85 f6 74 11 4c 8d 42 f0 48 83 e9 01 75 fa eb 05 90 90 90 90 90 48 85 f6 74 0a 48 83 ee 01 eb f5 90 90 90 90 48 89 f8 c3",
+  );
+  const specRaw = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "n", kind: "int", sort: "u64" },
+      { name: "x", kind: "int", sort: "u64" },
+      { name: "cnt", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [{ op: "uge", a: { op: "param", name: "cnt" }, b: { op: "lit", sort: "u64", v: 1 } }],
+    ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "n" } }],
+  });
+  const specRes = parseAndValidateSpec(specRaw, null);
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+  const hintsRaw = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    auto_frame: true,
+    reg_bindings: { n: "rdi", x: "rsi", cnt: "rcx" },
+    ret_bindings: { out: "rax" },
+    invariants: [
+      {
+        label: "loopA",
+        offset: "0x09",
+        expr: {
+          op: "and",
+          args: [
+            { op: "ule", a: { op: "reg", name: "rcx", sort: "u64" }, b: { op: "param", name: "cnt" } },
+            { op: "uge", a: { op: "reg", name: "rcx", sort: "u64" }, b: { op: "lit", sort: "u64", v: 1 } },
+          ],
+        },
+        ranking: { op: "reg", name: "rcx", sort: "u64" },
+      },
+      {
+        label: "loopB",
+        offset: "0x16",
+        expr: { op: "ule", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "param", name: "x" } },
+        ranking: { op: "reg", name: "rsi", sort: "u64" },
+      },
+    ],
+  });
+  const hintsRes = parseProofHints(hintsRaw, specRes.spec);
+  assert.equal(hintsRes.ok, true, hintsRes.ok ? "" : hintsRes.message);
+  if (!hintsRes.ok) return;
+  const vcs = emitX64ProofVcs(bytes, specRes.spec, hintsRes.hints);
+  assert.equal(vcs.ok, true, vcs.ok ? "" : vcs.message);
+  if (!vcs.ok) return;
+  // Every entry path to loop A writes r8, so its prologue constant is still inferred there.
+  const loopAVcs = vcs.vcs.filter((v) => v.name.startsWith("vc_loop_9_"));
+  assert.ok(loopAVcs.length > 0);
+  assert.ok(
+    loopAVcs.some((v) => v.smt2.includes("sl_9_r8 (bv")),
+    "auto_frame must still infer r8's prologue constant at loop A where every entry path writes it",
+  );
+  // Loop B's short entry path never writes r8, so no constant may be required at B. Before the
+  // multi-predecessor fix this VC demanded r8 == its entry value and Z3 found a counterexample.
+  for (const v of vcs.vcs) {
+    if (!v.name.startsWith("vc_loop_16_")) continue;
+    assert.equal(v.smt2.includes("(= sl_16_r8 s0_r8)"), false, `${v.name} must not frame r8 from the short entry path`);
+    assert.equal(v.smt2.includes("sl_16_r8 (bv"), false, `${v.name} must not infer an r8 constant the short entry path never writes`);
+  }
+  if (HAS_Z3) {
+    for (const v of vcs.vcs) {
+      const ans = runSmt2("z3", v.smt2, 10_000);
+      if (v.name === "vc_non_vacuity") {
+        assert.equal(ans.status, "sat", `${v.name} must be SAT`);
+      } else {
+        assert.equal(ans.status, "unsat", `${v.name} must be valid, got ${ans.status} (${ans.detail})`);
+      }
+    }
+  }
+});
+
 test("side-channel taint-x64 rejects secret psllw xmm, xmm and psllw xmm, [mem] shift counts while allowing immediate psllw", () => {
   function runCt(bytesHex: string, secretShift: boolean, model: "x86_64-doitm-v1" | "x86_64-no-mul-v1") {
     const bytes = hexBytes(bytesHex);

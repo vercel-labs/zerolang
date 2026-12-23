@@ -139,7 +139,15 @@ function runStrictInterp(strictBin: string, wasmPath: string, c: CorpusCase): En
 }
 
 function runWasmtime(wasmtimeBin: string, wasmPath: string, c: CorpusCase): EngineOutcome {
-  const args: string[] = ["run", "--invoke", c.exportName, "--", wasmPath];
+  const args: string[] = [
+    "run",
+    "-W",
+    "threads=y,shared-memory=y,memory64=y",
+    "--invoke",
+    c.exportName,
+    "--",
+    wasmPath,
+  ];
   for (const a of c.args) {
     // Wasmtime CLI parses i64 arguments as signed 64-bit integers (rejecting >= 2^63).
     args.push(a.type === "i64" ? BigInt.asIntN(64, a.value).toString(10) : String(a.value | 0));
@@ -161,7 +169,7 @@ function runWasmtime(wasmtimeBin: string, wasmPath: string, c: CorpusCase): Engi
   return { trapped: false, values };
 }
 
-type TrapClass =
+export type TrapClass =
   | "oob-memory"
   | "oob-table"
   | "unreachable"
@@ -169,6 +177,8 @@ type TrapClass =
   | "int-overflow"
   | "call-indirect"
   | "stack-overflow"
+  | "unaligned-atomic"
+  | "wait-on-unshared"
   | "non-trap-error";
 
 /** Classifies a trapped engine outcome so CLI/decode/compile errors never mask a runtime trap. */
@@ -185,6 +195,20 @@ export function classifyTrap(detail: string): TrapClass {
     d.includes("usage")
   ) {
     return "non-trap-error";
+  }
+  if (
+    d.includes("unaligned-atomic-access") ||
+    d.includes("unaligned atomic") ||
+    d.includes("unaligned accesses")
+  ) {
+    return "unaligned-atomic";
+  }
+  if (
+    d.includes("atomic-wait-on-unshared-memory") ||
+    d.includes("atomic wait on non-shared memory") ||
+    d.includes("atomics.wait cannot be called in this context")
+  ) {
+    return "wait-on-unshared";
   }
   if (
     d.includes("out-of-bounds-memory-access") ||
@@ -260,6 +284,19 @@ function compareCase(
     const vc = classifyTrap(v8O.detail);
     if (nc === "non-trap-error" || sc === "non-trap-error" || wc === "non-trap-error" || vc === "non-trap-error") {
       return `non-trap failure masked as trap (node=${nc}, strict=${sc}, wasmtime=${wc}, v8=${vc})`;
+    }
+    if (c.expectTrapSet !== undefined) {
+      if (nc !== sc) {
+        return `node vs strict trap class mismatch (node=${nc}, strict=${sc})`;
+      }
+      if (
+        !c.expectTrapSet.includes(nc) ||
+        !c.expectTrapSet.includes(wc) ||
+        !c.expectTrapSet.includes(vc)
+      ) {
+        return `trap class outside allowed set [${c.expectTrapSet.join(",")}] (node=${nc}, strict=${sc}, wasmtime=${wc}, v8=${vc})`;
+      }
+      return null;
     }
     if (nc !== sc || nc !== wc || nc !== vc) {
       return `trap class mismatch (node=${nc}, strict=${sc}, wasmtime=${wc}, v8=${vc})`;

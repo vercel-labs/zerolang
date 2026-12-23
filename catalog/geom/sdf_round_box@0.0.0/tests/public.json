@@ -1,25 +1,65 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "origin_inside",
-      "p": [0.0, 0.0, 0.0, 0.0],
-      "half_extents": [1.0, 2.0, 3.0, 0.0],
-      "radius": 0.25,
-      "expected": -1.25
+      "params": {
+        "p": {
+          "bytes": "00000000000000000000000000000000"
+        },
+        "half_extents": {
+          "bytes": "0000803f000000400000404000000000"
+        },
+        "radius": {
+          "bytes": "0000803e"
+        }
+      },
+      "returns": {
+        "signed_dist": {
+          "bytes": "0000a0bf",
+          "tolerance": 1e-06
+        }
+      }
     },
     {
       "name": "corner_outside",
-      "p": [4.0, 6.0, 3.0, 0.0],
-      "half_extents": [1.0, 2.0, 3.0, 0.0],
-      "radius": 0.5,
-      "expected": 4.5
+      "params": {
+        "p": {
+          "bytes": "000080400000c0400000404000000000"
+        },
+        "half_extents": {
+          "bytes": "0000803f000000400000404000000000"
+        },
+        "radius": {
+          "bytes": "0000003f"
+        }
+      },
+      "returns": {
+        "signed_dist": {
+          "bytes": "00009040",
+          "tolerance": 1e-06
+        }
+      }
     },
     {
       "name": "on_rounded_surface",
-      "p": [1.25, 0.0, 0.0, 0.0],
-      "half_extents": [1.0, 1.0, 1.0, 0.0],
-      "radius": 0.25,
-      "expected": 0.0
+      "params": {
+        "p": {
+          "bytes": "0000a03f000000000000000000000000"
+        },
+        "half_extents": {
+          "bytes": "0000803f0000803f0000803f00000000"
+        },
+        "radius": {
+          "bytes": "0000803e"
+        }
+      },
+      "returns": {
+        "signed_dist": {
+          "bytes": "00000000",
+          "tolerance": 1e-06
+        }
+      }
     }
   ]
 }
