@@ -80,8 +80,10 @@ evaluated with exact integer basis-point arithmetic:
 - `linux-x86_64` leaves and static ELF64 images collect counters on Linux `x86_64` via
   `guest-exec --code --coverage` and `guest-exec --elf --coverage` (supporting `zero test --coverage`,
   `zero fuzz --project --coverage`, and verified `zero run-elf --project` under `ZERO_COVERAGE_DIR`).
-- `zero test --scripts --coverage` passes `ZERO_COVERAGE_DIR` into sandboxed script suites to
-  collect unsealed `provenance: "script"` counters (inspected with `--allow-script-counters`,
+- `zero test --scripts --coverage` (on Linux with `guest-exec` built) stages unsealed
+  `provenance: "script"` counters in an isolated directory and flushes them strictly via
+  descriptor-anchored `openat`/`unlinkat` (`--safe-flush-cov`), failing closed with
+  `cov-backend-unavailable` when the helper is absent (inspected with `--allow-script-counters`,
   never accepted by `--require-sealed`).
 - `wasm32-*` and `wasm64-*` modules collect counters on every host through the built-in
   WebAssembly stepping interpreter (`zero coverage --wasm <file> --cases <json>` and

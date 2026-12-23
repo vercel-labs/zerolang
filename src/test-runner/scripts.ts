@@ -28,6 +28,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   flushStagedCoverageDir,
+  hasSafeFlushHelper,
   isWithinRoot,
   normalizeDarwinSystemPath,
   pinSafeDirIdentity,
@@ -161,7 +162,7 @@ function detectPytest(
 
 const MAX_SUITE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-const PG_SUPERVISOR_SCRIPT =
+export const PG_SUPERVISOR_SCRIPT =
   "const { spawn } = require('node:child_process');" +
   "const limitMs = Number(process.argv[1]);" +
   "const maxBytes = Number(process.argv[2]);" +
@@ -191,8 +192,10 @@ const PG_SUPERVISOR_SCRIPT =
   "child.stderr.on('data', onChunk(process.stderr));" +
   "const t = setTimeout(() => { timedOut = true; killGroup('SIGTERM'); setTimeout(() => { killGroup('SIGKILL'); setTimeout(() => { killGroup('SIGKILL'); process.exit(124); }, 500).unref(); }, 250).unref(); }, limitMs);" +
   "t.unref();" +
-  "child.on('error', (err) => { clearTimeout(t); killGroup('SIGKILL'); process.stderr.write(String(err.message || err) + '\\n'); process.exit(127); });" +
-  "child.on('exit', (code, sig) => { clearTimeout(t); if (timedOut || capped) { killGroup('SIGKILL'); process.exit(capped ? 125 : 124); } process.exit(code !== null ? code : (sig ? 128 : 1)); });";
+  "const groupAlive = () => { if (!child.pid) return false; try { process.kill(-child.pid, 0); return true; } catch (e) { return e && e.code !== 'ESRCH'; } };" +
+  "const drainGroup = (cb) => { killGroup('SIGKILL'); const deadline = Date.now() + 1000; const step = () => { if (!groupAlive()) { cb(true); return; } killGroup('SIGKILL'); if (Date.now() >= deadline) { cb(false); return; } setTimeout(step, 10); }; step(); };" +
+  "child.on('error', (err) => { clearTimeout(t); drainGroup(() => { process.stderr.write(String(err.message || err) + '\\n'); process.exit(127); }); });" +
+  "child.on('exit', (code, sig) => { clearTimeout(t); drainGroup((clean) => { if (!clean) { process.stderr.write('\\nsuite process group still active after SIGKILL\\n'); process.exit(126); } if (timedOut || capped) { process.exit(capped ? 125 : 124); } process.exit(code !== null ? code : (sig ? 128 : 1)); }); });";
 
 function spawnSuiteWithHardTimeout(
   nodeExec: string,
@@ -784,6 +787,20 @@ export function runProjectTestScripts(
   };
 
   if (coverageDir !== null && coverageDir.trim().length > 0) {
+    if (!hasSafeFlushHelper()) {
+      removeDirRecursiveWithRetry(isolatedHome);
+      return {
+        ok: false,
+        code: "cov-backend-unavailable",
+        message: "script coverage requires Linux guest-exec for descriptor-anchored openat/unlinkat flushing",
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
+    }
     try {
       const normCov = normalizeDarwinSystemPath(resolve(coverageDir.trim()));
       // Refuse if normCov contains, equals, or sits inside any evaluator-key path
@@ -964,6 +981,10 @@ export function runProjectTestScripts(
         stdout: truncateCapture(res.stdout ?? ""),
         stderr: truncateCapture((res.stderr ?? "") + stderrExtra),
       });
+      if (exitCode === 126 && safeCovDir !== null) {
+        covError = "suite left live child processes; refusing coverage flush";
+        break;
+      }
       try {
         flushStagedCoverage();
       } catch (err) {

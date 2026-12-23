@@ -22,7 +22,7 @@ import {
   verifySafeDirIdentity,
   writeFileSafeNoFollow,
 } from "../src/coverage/safe-io.ts";
-import { runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { PG_SUPERVISOR_SCRIPT, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 
 import { DEFAULT_LIMITS, ELF_DEFAULT_MAX_CODE, ELF_DEFAULT_MAX_INPUT, ELF_DEFAULT_STACK, isElfCoverageBackendAvailable, runElf } from "../src/host/guest-exec.ts";
 import { findTool, toolArgv } from "../src/mcp/tools.ts";
@@ -522,44 +522,108 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       closeSync(pinDest.fd);
     }
 
-    // 7d. Helper-absent (macOS) staging dir preparation, pin, write, verify, and flush!
+    // 7d. Helper-absent (macOS) flush MUST fail closed (zero path-based reads/copies/deletes!)
     const macHome = mkdtempSync(join(tmpdir(), "zerolang-test-home-mac-"));
     const macStage = join(macHome, "zero-cov-stage");
     mkdirSync(macStage, { mode: 0o700 });
     const macDest = defaultEvaluatorCoverageDir(join(work, "mac-proj"));
-    const prevTrusted = process.env["ZERO_COVERAGE_TRUSTED_DIR"];
-    process.env["ZERO_COVERAGE_TRUSTED_DIR"] = macStage;
     const macPinStage = pinSafeDirIdentity(macStage, null, {
       helperPathOverride: "",
       extraTrustedRoot: macHome,
     });
     const macPinDest = pinSafeDirIdentity(macDest, null, { helperPathOverride: "" });
     try {
-      const writtenMac = writeFileSafeNoFollow(join(macStage, "ok.covraw.json"), "{\"mac\":1}\n", null, "");
-      assert.equal(readFileSync(writtenMac, "utf8"), "{\"mac\":1}\n");
-      flushStagedCoverageDir({
-        stageDir: macPinStage.path,
-        stageRoot: null,
-        stageExtraTrustedRoot: macHome,
-        stageDev: macPinStage.dev,
-        stageIno: macPinStage.ino,
-        destDir: macPinDest.path,
-        destRoot: null,
-        destDev: macPinDest.dev,
-        destIno: macPinDest.ino,
-        helperPathOverride: "",
-      });
-      assert.equal(readFileSync(join(macDest, "ok.covraw.json"), "utf8"), "{\"mac\":1}\n");
+      const macStagedFile = join(macStage, "ok.covraw.json");
+      writeFileSync(macStagedFile, "{\"mac\":1}\n", "utf8");
+      // Without descriptor-anchored guest-exec (--safe-flush-cov), flushStagedCoverageDir MUST refuse
+      // and leave both staging and destination completely untouched!
+      assert.throws(() =>
+        flushStagedCoverageDir({
+          stageDir: macPinStage.path,
+          stageRoot: null,
+          stageExtraTrustedRoot: macHome,
+          stageDev: macPinStage.dev,
+          stageIno: macPinStage.ino,
+          destDir: macPinDest.path,
+          destRoot: null,
+          destDev: macPinDest.dev,
+          destIno: macPinDest.ino,
+          helperPathOverride: "",
+        }),
+      );
+      assert.equal(readFileSync(macStagedFile, "utf8"), "{\"mac\":1}\n");
+      assert.equal(readdirSync(macDest).includes("ok.covraw.json"), false);
       // Project-root boundary STILL fails closed on helperless hosts!
       assert.throws(() => pinSafeDirIdentity(macStage, macHome, { helperPathOverride: "" }));
     } finally {
       closeSync(macPinStage.fd);
       closeSync(macPinDest.fd);
-      if (prevTrusted === undefined) delete process.env["ZERO_COVERAGE_TRUSTED_DIR"];
-      else process.env["ZERO_COVERAGE_TRUSTED_DIR"] = prevTrusted;
       rmSync(macHome, { recursive: true, force: true });
       rmSync(macDest, { recursive: true, force: true });
     }
+
+    // 7e. Swapped-ancestor directory regression: if an ancestor above zero-cov-stage is swapped for
+    // a symlink to a host directory containing zero-cov-stage/hidden.covraw.json, guest-exec
+    // --safe-flush-cov refuses via walk_dir_nofollow(O_DIRECTORY|O_NOFOLLOW) and leaves host untouched!
+    const ancHostRoot = join(work, "anc-host-root");
+    const ancHostStage = join(ancHostRoot, "zero-cov-stage");
+    mkdirSync(ancHostStage, { recursive: true, mode: 0o700 });
+    writeFileSync(join(ancHostStage, "hidden.covraw.json"), "{\"anc_secret\":true}\n", "utf8");
+    const ancParent = join(work, "anc-parent");
+    const ancStage = join(ancParent, "zero-cov-stage");
+    mkdirSync(ancStage, { recursive: true, mode: 0o700 });
+    const ancDest = join(work, "anc-dest");
+    mkdirSync(ancDest, { recursive: true, mode: 0o700 });
+    const ancPinStage = pinSafeDirIdentity(ancStage, null, { extraTrustedRoot: ancParent });
+    const ancPinDest = pinSafeDirIdentity(ancDest, work);
+    try {
+      renameSync(ancParent, join(work, "anc-parent-moved"));
+      symlinkSync(ancHostRoot, ancParent);
+      assert.throws(() =>
+        flushStagedCoverageDir({
+          stageDir: ancStage,
+          stageRoot: null,
+          stageExtraTrustedRoot: ancParent,
+          stageDev: ancPinStage.dev,
+          stageIno: ancPinStage.ino,
+          destDir: ancDest,
+          destRoot: work,
+          destDev: ancPinDest.dev,
+          destIno: ancPinDest.ino,
+        }),
+      );
+      assert.equal(readFileSync(join(ancHostStage, "hidden.covraw.json"), "utf8"), "{\"anc_secret\":true}\n");
+      assert.equal(readdirSync(ancDest).includes("hidden.covraw.json"), false);
+    } finally {
+      closeSync(ancPinStage.fd);
+      closeSync(ancPinDest.fd);
+    }
+
+    // 7f. Surviving-grandchild kill/reap regression: a script suite that spawns a background child
+    // sleeping for 30s and exits 0 MUST have its entire process group SIGKILLed & reaped before return!
+    const pidFile = join(work, "bg-child.pid");
+    const spawnBgCode =
+      "const { spawn } = require('node:child_process');" +
+      "const { writeFileSync } = require('node:fs');" +
+      "const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });" +
+      "writeFileSync(" + JSON.stringify(pidFile) + ", String(c.pid), 'utf8');" +
+      "c.unref();";
+    const supRes = spawnSync(
+      process.execPath,
+      ["-e", PG_SUPERVISOR_SCRIPT, "--", "15000", "65536", process.execPath, "-e", spawnBgCode],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    assert.equal(supRes.status, 0, supRes.stderr || supRes.stdout);
+    const bgPid = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(Number.isInteger(bgPid) && bgPid > 0);
+    let bgAlive = false;
+    try {
+      process.kill(bgPid, 0);
+      bgAlive = true;
+    } catch {
+      bgAlive = false;
+    }
+    assert.equal(bgAlive, false, "background grandchild process must be SIGKILLed and reaped before flush");
   });
 });
 

@@ -1221,10 +1221,13 @@ refused as `cov-empty-target`.
   only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
   and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
 - When `ZERO_COVERAGE_DIR` is set during verified `zero run-elf --project <dir>` (including
-  `zero test --scripts --coverage`), unsealed `provenance: "script"` counter files are written
-  into that directory without exposing the evaluator key. Script counters are refused by
-  default (`cov-script-untrusted`), never pass `--require-sealed` (`cov-untrusted-evidence`),
-  and require explicit `--allow-script-counters` for non-gate inspection.
+  `zero test --scripts --coverage` on Linux with `guest-exec`, which flushes staged counters
+  strictly via descriptor-anchored `openat`/`unlinkat` and fails closed with
+  `cov-backend-unavailable` when the helper is absent), unsealed `provenance: "script"` counter
+  files are written into that directory without exposing the evaluator key. Script counters are
+  refused by default (`cov-script-untrusted`), never pass `--require-sealed`
+  (`cov-untrusted-evidence`), and require explicit `--allow-script-counters` for non-gate
+  inspection.
 - `zero mcp` registers read-only `zero_coverage_report` and `zero_coverage_show` only (no
   file-writing coverage subcommands or `--coverage` on `zero_test`).
 - `zero test --project <dir> --coverage [--coverage-dir <dir>]` and

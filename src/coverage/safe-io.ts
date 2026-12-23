@@ -29,8 +29,6 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readdirSync,
-  readSync,
   renameSync,
   type Stats,
   unlinkSync,
@@ -43,12 +41,18 @@ import { guestBinaryPath } from "../host/guest-exec.ts";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
-const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const DIR_PIN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
-const FILE_READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
 const HELPER_TIMEOUT_MS = 10_000;
 const TEMP_CREATE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
+
+/**
+ * Returns true when the descriptor-anchored `openat`/`unlinkat` helper (`guest-exec`)
+ * is available on this host for safe staged script-coverage flushing.
+ */
+export function hasSafeFlushHelper(): boolean {
+  return process.platform === "linux" && guestBinaryPath().length > 0;
+}
 
 export type SafeDirHandle = {
   /** -1 when writes go through `guest-exec --safe-write` or strict evaluator-owned root. */
@@ -626,52 +630,12 @@ export function flushStagedCoverageDir(opts: {
     return;
   }
 
-  // Non-Linux / helper-absent fallback: re-verify pinned (dev, ino), ownership, and private 0700 mode
-  // on both stageDir and destDir before touching any entry.
-  const stageVerifyOpts: SafeDirOptions = {
-    helperPathOverride: helper,
-    extraTrustedRoot: opts.stageExtraTrustedRoot ?? null,
-  };
-  const destVerifyOpts: SafeDirOptions = { helperPathOverride: helper };
-  verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
-  verifySafeDirIdentity(normDest, normDestRoot, opts.destDev, opts.destIno, destVerifyOpts);
-  const names = readdirSync(normStage).slice().sort();
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i] as string;
-    if (!name.endsWith(".covraw.json")) continue;
-    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
-    const srcPath = join(normStage, name);
-    const preSt: Stats = lstatSync(srcPath);
-    if (!preSt.isFile()) {
-      throw new Error("refusing symlink, FIFO, or non-regular staged coverage entry: " + name);
-    }
-    const fd: number = openSync(srcPath, FILE_READ_NOFOLLOW_FLAGS);
-    let text = "";
-    try {
-      const st: Stats = fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1 || st.size > 16 * 1024 * 1024) {
-        throw new Error("refusing non-regular, hardlinked, or oversized staged coverage file: " + name);
-      }
-      const chunks: Buffer[] = [];
-      const buf = Buffer.alloc(65536);
-      let total = 0;
-      for (;;) {
-        const nr: number = readSync(fd, buf, 0, buf.length, null);
-        if (nr <= 0) break;
-        total += nr;
-        if (total > 16 * 1024 * 1024) {
-          throw new Error("staged coverage file exceeds 16 MiB limit: " + name);
-        }
-        chunks.push(Buffer.from(buf.subarray(0, nr)));
-      }
-      text = Buffer.concat(chunks).toString("utf8");
-    } finally {
-      closeSync(fd);
-    }
-    writeFileSafeNoFollow(join(normDest, name), text, normDestRoot, helper);
-    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
-    unlinkSync(srcPath);
-  }
+  // Fail closed when no descriptor-anchored openat/unlinkat helper is available:
+  // never perform path-based reads, copies, or deletes in a suite-writable staging directory.
+  throw new Error(
+    "refusing path-based staged coverage flush without descriptor-anchored openat/unlinkat helper (guest-exec): " +
+      normStage,
+  );
 }
 
 /** Ensures a safe directory exists via `guest-exec --safe-mkdir` on Linux or strict 0700 root validation. */
