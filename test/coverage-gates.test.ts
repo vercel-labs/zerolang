@@ -828,5 +828,129 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     assert.equal(mixedJson.summary.lines.tested_only, 1);
     assert.equal(mixedJson.gross.lines.total, 1);
     assert.equal(mixedJson.gross.lines.tested_only, 0);
+
+    // 16. Live-but-untested exclusion regression (PR #754): if fuzzing executed an excluded
+    // instruction while passing tests did NOT, `--gate-require-passing-tests` MUST still refuse
+    // the exclusion with `cov-exclusion-executed` ("live-but-untested exclusion") across report,
+    // export, and show — never letting a candidate shrink the denominator for --min gates!
+    const liveProj = join(work, "arm64-live-fuzz-excl");
+    const liveTests = join(work, "live-tests.json");
+    // Test suite ONLY passes empty input ("") -> cbz branch taken, skips the loop body (insns 2..7)!
+    writeFileSync(
+      liveTests,
+      JSON.stringify({ cases: [{ name: "empty", stdin_hex: "", stdout: "0\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(
+      runCli([
+        "new",
+        liveProj,
+        "--template",
+        "elf64-pie-arm64",
+        "--leaf",
+        ARM64_COUNT_NL_HEX,
+        "--tests-file",
+        liveTests,
+      ]).status,
+      0,
+    );
+    const liveLoaded = loadProject(liveProj);
+    assert.equal(liveLoaded.ok, true);
+    if (!liveLoaded.ok) return;
+    const liveMapRes = buildProjectCoverageMap(liveLoaded.project);
+    assert.equal(liveMapRes.ok, true);
+    if (!liveMapRes.ok) return;
+    const liveRoutine = liveMapRes.map.routines[0]!;
+    // Exclude loop instruction at offset 0x08 (not hit by empty test, WILL be hit by fuzzing non-empty inputs!)
+    const loopDig = computeExclusionDigests(liveRoutine, 0x08, 4);
+    assert.ok(loopDig !== null);
+    if (loopDig === null) return;
+    const liveExclEntry = {
+      range_id: liveRoutine.range_id,
+      offset: 0x08,
+      length: 4,
+      bytes_sha256: loopDig.bytes_sha256,
+      block_context_sha256: loopDig.block_context_sha256,
+      reason: "claims loop body is dead even though fuzzing reaches it",
+      reviewer: "auditor@example",
+    };
+    writeFileSync(
+      join(liveProj, "coverage-exclusions.json"),
+      JSON.stringify({ schema: COVERAGE_EXCLUSIONS_SCHEMA, max_exclusions: 4, entries: [liveExclEntry] }, null, 2),
+      "utf8",
+    );
+    const liveTestCov = join(work, "live-test-cov");
+    const liveFuzzCov = join(work, "live-fuzz-cov");
+    assert.equal(
+      runCli(["test", "--project", liveProj, "--coverage", "--coverage-dir", liveTestCov]).status,
+      0,
+    );
+    const liveFuzzRun = runCli([
+      "fuzz",
+      "--project",
+      liveProj,
+      "--iterations",
+      "20",
+      "--seed",
+      "1",
+      "--coverage",
+      "--coverage-dir",
+      liveFuzzCov,
+    ]);
+    assert.equal(liveFuzzRun.status, 0, liveFuzzRun.stderr || liveFuzzRun.stdout);
+    // Report with --gate-require-passing-tests + generous --max-excluded MUST STILL FAIL with cov-exclusion-executed!
+    const liveRep = runCli([
+      "coverage",
+      "report",
+      "--project",
+      liveProj,
+      "--counters",
+      liveTestCov,
+      "--counters",
+      liveFuzzCov,
+      "--gate-require-passing-tests",
+      "--max-excluded",
+      "50",
+      "--min",
+      "10",
+    ]);
+    assert.equal(liveRep.status, 1);
+    const liveRepJson = JSON.parse(liveRep.stdout) as { code: string; message: string };
+    assert.equal(liveRepJson.code, "cov-exclusion-executed");
+    assert.ok(liveRepJson.message.includes("live-but-untested"), liveRepJson.message);
+
+    // Export and show with --gate-require-passing-tests MUST also refuse the fuzz-executed exclusion!
+    const liveExp = runCli([
+      "coverage",
+      "export",
+      "--project",
+      liveProj,
+      "--counters",
+      liveTestCov,
+      "--counters",
+      liveFuzzCov,
+      "--gate-require-passing-tests",
+      "--format",
+      "json",
+      "-o",
+      join(work, "live-should-not-write.json"),
+    ]);
+    assert.equal(liveExp.status, 1);
+    assert.equal((JSON.parse(liveExp.stdout) as { code: string }).code, "cov-exclusion-executed");
+    assert.equal(existsSync(join(work, "live-should-not-write.json")), false);
+
+    const liveShow = runCli([
+      "coverage",
+      "show",
+      "--project",
+      liveProj,
+      "--counters",
+      liveTestCov,
+      "--counters",
+      liveFuzzCov,
+      "--gate-require-passing-tests",
+    ]);
+    assert.equal(liveShow.status, 1);
+    assert.equal((JSON.parse(liveShow.stdout) as { code: string }).code, "cov-exclusion-executed");
   });
 });
