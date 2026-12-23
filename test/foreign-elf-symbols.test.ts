@@ -69,6 +69,7 @@ type SyntheticElfOpts = {
   omitAllSections?: boolean;
   overlappingLoads?: boolean;
   wxLoad?: boolean;
+  omitRoSegments?: boolean;
 };
 
 function w16(b: Uint8Array, off: number, v: number): void {
@@ -194,12 +195,22 @@ function buildSyntheticElf(opts: SyntheticElfOpts): Uint8Array {
   const out = new Uint8Array(totalSize);
 
   // Program headers
-  const phdrs: { type: number; flags: number; off: number; va: number; filesz: number; memsz: number }[] = [
-    { type: 1, flags: 4, off: 0, va: 0, filesz: 0x200, memsz: 0x200 },
-    { type: 1, flags: opts.wxLoad ? 7 : 5, off: 0x1000, va: codeVa, filesz: code.length, memsz: code.length },
-    { type: 1, flags: 4, off: 0x2000, va: opts.overlappingLoads ? codeVa : rodataVa, filesz: rodata.length, memsz: rodata.length },
-    { type: 1, flags: 6, off: 0x3000, va: rwVa, filesz: 0x600, memsz: 0x600 },
-  ];
+  const phdrs: { type: number; flags: number; off: number; va: number; filesz: number; memsz: number }[] = [];
+  if (!opts.omitRoSegments) {
+    phdrs.push({ type: 1, flags: 4, off: 0, va: 0, filesz: 0x200, memsz: 0x200 });
+  }
+  phdrs.push({ type: 1, flags: opts.wxLoad ? 7 : 5, off: 0x1000, va: codeVa, filesz: code.length, memsz: code.length });
+  if (!opts.omitRoSegments) {
+    phdrs.push({
+      type: 1,
+      flags: 4,
+      off: 0x2000,
+      va: opts.overlappingLoads ? codeVa : rodataVa,
+      filesz: rodata.length,
+      memsz: rodata.length,
+    });
+  }
+  phdrs.push({ type: 1, flags: 6, off: 0x3000, va: rwVa, filesz: 0x600, memsz: 0x600 });
   if (hasDyn) {
     phdrs.push({ type: 2, flags: 6, off: dynOff, va: rwVa, filesz: dynSize, memsz: dynSize });
   }
@@ -1030,4 +1041,143 @@ test("security: aliased read-only PT_LOAD file ranges fail closed with elf-rodat
     assert.equal(ra.ok, false);
     if (!ra.ok) assert.equal(ra.code, "elf-rodata-limit");
   }
+});
+
+test("security: verify-leaf --elf with a rodata-bearing contract validates RIP-relative reads against PT_LOAD read-only segments only", () => {
+  /* Code at VA 0x1000 (7 bytes): `mov eax, dword ptr [rip + 2]; ret`.
+   * Next RIP = 0x1006, target VA = 0x1008 — matches the synthetic appended rodata offset
+   * alignUp(7, 8) = 8, NOT any read-only PT_LOAD segment (which sits at 0x2000). */
+  const syntheticReadX64 = [0x8b, 0x05, 0x02, 0x00, 0x00, 0x00, 0xc3];
+  /* Code at VA 0x1000 (8 bytes): `lea rax, [rip + 1]; ret`.
+   * Next RIP = 0x1007, target VA = 0x1008 (synthetic appended rodata, outside PT_LOAD R). */
+  const syntheticLeaX64 = [0x48, 0x8d, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3];
+  /* Code at VA 0x1000 (8 bytes): `lea rax, [rip + 0xff9]; ret`.
+   * Next RIP = 0x1007, target VA = 0x2000 (real PT_LOAD R segment). */
+  const realLeaX64 = [0x48, 0x8d, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0xc3];
+
+  const rodataContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_elf",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 7,
+    rodata: {
+      sha256: "sha256:" + "1".repeat(64),
+      bytes: 16,
+      align: 8,
+    },
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "rax", name: "val", kind: "int", signed: false, width: 64, min: 0, max: "profile.max_u64" }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: {
+      side_effect_class: "pure",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: {
+      kind: "straight_line",
+      max_iterations: null,
+    },
+  };
+
+  withTempDir((dir) => {
+    const contractPath = join(dir, "contract.json");
+    writeFileSync(contractPath, JSON.stringify(rodataContract));
+
+    // 1. ELF with real PT_LOAD R at 0x2000, but function reads synthetic appended offset 0x1008 -> MUST REJECT.
+    const badElfPath = join(dir, "bad-read.elf");
+    writeFileSync(
+      badElfPath,
+      buildSyntheticElf({
+        codeBytes: syntheticReadX64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "bad_read", vaddr: 0x1000, size: syntheticReadX64.length }],
+      }),
+    );
+    const badRes = runCli(["verify-leaf", "--elf", badElfPath, "--symbol", "bad_read", "--contract", contractPath]);
+    assert.equal(badRes.status, 1, `synthetic appended rodata read must be rejected; got: ${badRes.stdout}`);
+    const badJson = JSON.parse(badRes.stdout) as { ok: boolean; code: string };
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.code, "illegal-memory-access");
+
+    // 2. Same contract, but function reads the ELF's real PT_LOAD R segment at 0x2000 -> MUST ACCEPT.
+    const goodElfPath = join(dir, "good-read.elf");
+    writeFileSync(
+      goodElfPath,
+      buildSyntheticElf({
+        codeBytes: RIP_RODATA_READ_X64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "good_read", vaddr: 0x1000, size: RIP_RODATA_READ_X64.length }],
+      }),
+    );
+    const goodRes = runCli(["verify-leaf", "--elf", goodElfPath, "--symbol", "good_read", "--contract", contractPath]);
+    assert.equal(goodRes.status, 0, `real PT_LOAD rodata read must be accepted; got: ${goodRes.stdout}`);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean };
+    assert.equal(goodJson.ok, true);
+
+    // 3. ELF with ZERO read-only PT_LOAD segments + rodata-bearing contract -> synthetic read MUST REJECT.
+    const noRoElfPath = join(dir, "no-ro.elf");
+    writeFileSync(
+      noRoElfPath,
+      buildSyntheticElf({
+        codeBytes: syntheticReadX64,
+        omitRoSegments: true,
+        symbols: [{ name: "bad_read", vaddr: 0x1000, size: syntheticReadX64.length }],
+      }),
+    );
+    const noRoRes = runCli(["verify-leaf", "--elf", noRoElfPath, "--symbol", "bad_read", "--contract", contractPath]);
+    assert.equal(noRoRes.status, 1, `synthetic rodata read in ELF with no RO segment must be rejected; got: ${noRoRes.stdout}`);
+    const noRoJson = JSON.parse(noRoRes.stdout) as { ok: boolean; code: string; elf_symbol: { ro_region_count: number } };
+    assert.equal(noRoJson.ok, false);
+    assert.equal(noRoJson.code, "illegal-memory-access");
+    assert.equal(noRoJson.elf_symbol.ro_region_count, 0);
+
+    // 4. RIP-relative lea targeting synthetic offset vs real PT_LOAD R segment.
+    const badLeaPath = join(dir, "bad-lea.elf");
+    writeFileSync(
+      badLeaPath,
+      buildSyntheticElf({
+        codeBytes: syntheticLeaX64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "bad_lea", vaddr: 0x1000, size: syntheticLeaX64.length }],
+      }),
+    );
+    const badLeaRes = runCli(["verify-leaf", "--elf", badLeaPath, "--symbol", "bad_lea", "--contract", contractPath]);
+    assert.equal(badLeaRes.status, 1, `synthetic rodata lea must be rejected; got: ${badLeaRes.stdout}`);
+
+    const goodLeaPath = join(dir, "good-lea.elf");
+    writeFileSync(
+      goodLeaPath,
+      buildSyntheticElf({
+        codeBytes: realLeaX64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "good_lea", vaddr: 0x1000, size: realLeaX64.length }],
+      }),
+    );
+    const goodLeaRes = runCli(["verify-leaf", "--elf", goodLeaPath, "--symbol", "good_lea", "--contract", contractPath]);
+    assert.equal(goodLeaRes.status, 0, `real PT_LOAD rodata lea must be accepted; got: ${goodLeaRes.stdout}`);
+
+    // 5. Passing synthetic --rodata-hex/--rodata-va together with --elf must be refused.
+    const overrideRes = runCli([
+      "verify-leaf",
+      "--elf",
+      badElfPath,
+      "--symbol",
+      "bad_read",
+      "--rodata-hex",
+      "00 00 00 00",
+      "--rodata-va",
+      "0x1008",
+    ]);
+    assert.equal(overrideRes.status, 2, "--rodata-hex must not override ELF PT_LOAD segments");
+  });
 });

@@ -30,6 +30,21 @@
       "returns": {
         "status": -22
       }
+    },
+    {
+      "name": "munmap_valid_region",
+      "syscalls": [
+        "munmap"
+      ],
+      "params": {
+        "addr": {
+          "addr": "0x100000"
+        },
+        "length": 8192
+      },
+      "returns": {
+        "status": 0
+      }
     }
   ]
 }

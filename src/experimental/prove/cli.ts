@@ -2107,7 +2107,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   } else {
     if (!smtOnlyGate) {
-      const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
+      const elfJumpTableCtx =
+        resolvedElfSymbol !== null
+          ? {
+              codeVa: resolvedElfSymbol.vaddr,
+              roRegions: resolvedElfSymbol.roRegions,
+              isPie: resolvedElfSymbol.elfType === "ET_DYN",
+            }
+          : null;
+      const leafCheck = verifyLeafWithStates(
+        routineBytes,
+        profile,
+        null,
+        parsedContract,
+        null,
+        undefined,
+        null,
+        elfJumpTableCtx,
+      );
       if (!leafCheck.ok) {
         return donePrep(
           jsonOut(

@@ -377,3 +377,60 @@ test("sandbox root caps file creation and cleans up completely after openat+clos
     rmSync(codeDir, { recursive: true, force: true });
   }
 });
+
+/* On call 2 (rdi == 2), locates guest_trap_on_return (`cc b8 e7 00`) starting from [rsp],
+ * calls mprotect(RWX), and rewrites the bytes after `int3` to loop back to `int3` 70 times
+ * before calling exit_group(0). */
+const REWRITE_RETURN_STUB = [
+  0x48, 0x83, 0xff, 0x02,                         // cmp rdi, 2
+  0x74, 0x06,                                     // je +6
+  0xb8, 0x11, 0x00, 0x00, 0x00,                   // mov eax, 0x11
+  0xc3,                                           // ret
+  0x4c, 0x8b, 0x04, 0x24,                         // mov r8, [rsp]
+  0xb9, 0x00, 0x01, 0x00, 0x00,                   // mov ecx, 256
+  0x41, 0x81, 0x38, 0xcc, 0xb8, 0xe7, 0x00,       // cmp dword [r8], 0x00e7b8cc
+  0x74, 0x08,                                     // je +8
+  0x49, 0xff, 0xc0,                               // inc r8
+  0xff, 0xc9,                                     // dec ecx
+  0x75, 0xf0,                                     // jnz -16
+  0xc3,                                           // ret
+  0x4c, 0x89, 0xc7,                               // mov rdi, r8
+  0x48, 0x81, 0xe7, 0x00, 0xf0, 0xff, 0xff,       // and rdi, ~0xfff
+  0xbe, 0x00, 0x20, 0x00, 0x00,                   // mov esi, 0x2000
+  0xba, 0x07, 0x00, 0x00, 0x00,                   // mov edx, 7
+  0xb8, 0x0a, 0x00, 0x00, 0x00,                   // mov eax, 10 (mprotect)
+  0x0f, 0x05,                                     // syscall
+  0x48, 0xb8, 0xff, 0xc9, 0x75, 0xfb, 0xb8, 0xe7, 0x00, 0x00, // mov rax, 0x0000e7b8fb75c9ff
+  0x49, 0x89, 0x40, 0x01,                         // mov [r8 + 1], rax
+  0x41, 0xc7, 0x40, 0x08, 0x00, 0x00, 0x0f, 0x05, // mov dword [r8 + 8], 0x050f0000
+  0xb9, 0x46, 0x00, 0x00, 0x00,                   // mov ecx, 70
+  0x31, 0xff,                                     // xor edi, edi
+  0xb8, 0x22, 0x00, 0x00, 0x00,                   // mov eax, 0x22
+  0xc3,                                           // ret
+];
+
+test("extra return traps from a rewritten return stub fault and never overflow call results", () => {
+  const reply = runOrSkip(
+    leaf(REWRITE_RETURN_STUB, {
+      leafSyscalls: ["mprotect"],
+      calls: [{ rdi: "1" }, { rdi: "2" }],
+    }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.ok, false, "extra return traps must not report a clean return");
+  assert.equal(reply.run.outcome, "fault", "extra return traps must be treated as a guest fault");
+  assert.ok((reply.run.calls?.length ?? 0) <= 2, "call results must not exceed the requested call count");
+  assert.ok((reply.run.calls?.length ?? 0) <= 64, "call results must never exceed MAX_CALLS");
+
+  const single = runOrSkip(
+    leaf(REWRITE_RETURN_STUB, {
+      leafSyscalls: ["mprotect"],
+      regs: { rdi: "2" },
+    }),
+  );
+  if (single === null) return;
+  assert.equal(single.error, "");
+  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fault");
+  assert.equal(single.run.outcome, "fault");
+});

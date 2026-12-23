@@ -1183,7 +1183,7 @@ notation.
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
 
-## 15. Machine-code coverage maps and raw counters (`zerolang-covmap-v1`, `zerolang-covraw-v1`)
+## 15. Machine-code coverage maps and raw counters (experimental, `zerolang-covmap-v1`, `zerolang-covraw-v1`)
 
 Coverage denominators come strictly from verified executable spans (`verifyElf`, `verifyLeaf`,
 or `verifyWasmModuleLeaf` across all defined functions in a WebAssembly module). Author

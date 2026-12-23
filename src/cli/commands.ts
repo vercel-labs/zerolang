@@ -147,10 +147,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.16.0";
+export const VERSION = "0.17.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.16.0";
+export const VERIFIER_VERSION = "0.17.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -284,7 +284,9 @@ export const USAGE = [
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
-  "                                          report, annotate, export (lcov/json), or merge machine-code counters",
+  "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
+  "  zero symbols --elf <path> [--match <substring>] [--json]",
+  "                                          list function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",

@@ -11,12 +11,12 @@ and exit codes are unchanged.
 ## Commands
 
 ```sh
-zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64]
-zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64]
-zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64] [--max-iters <n>]
-zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--callee <spec>] [--callee-tail <spec>] [--fragment-exit <off>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
-zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--fragment-exit <off>] [--mode full|functional|side-channel] [--ct-model aarch64-dit-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
-zero --experimental=prove prove      --target wasm32|wasm64 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1|wasm64-ct-v1|wasm64-ct-strict-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads]
+zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads]
+zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads] [--max-iters <n>]
+zero --experimental=prove prove      (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--callee <spec>] [--callee-tail <spec>] [--fragment-exit <off>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero --experimental=prove prove      --target linux-aarch64 (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--fragment-exit <off>] [--mode full|functional|side-channel] [--ct-model aarch64-dit-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero --experimental=prove prove      --target wasm32|wasm64|wasm32-threads|wasm64-threads (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--concurrency-model single-thread-atomics|interference-havoc] [--blocking-context main|worker] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1|wasm64-ct-v1|wasm64-ct-strict-v1|wasm32-threads-ct-v1|wasm64-threads-ct-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
 ```
 
 - `prove` (`linux-x86_64`, `linux-aarch64`, `wasm32`, or `wasm64`): for `linux-x86_64`, verifies the routine
@@ -61,19 +61,26 @@ zero --experimental=prove prove      --target wasm32|wasm64 (--wasm <path> | --h
   is clamped when `hi < stride`, and the instances carry their own range guards, so the rewritten
   goal still implies the original. On `linux-x86_64`, unsigned 64-bit `div r64` (`divU64`) and
   `repne scasb` are lifted at exact tier, and `--callee` / `--callee-tail` recursively prove callees
-  and check summary entailment, private stack bounds, and return-slot separation for all pointer
-  parameters (retaining callee and entailment query records in receipts and cache keys). For
-  `linux-aarch64`, `prove` verifies with `verifyLeaf` under `--profile` (default
-  `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as `zerolang-neon-arm64-v1`) or
-  runs `--smt-only` with SMT memory read/write bounds, return integrity (`x30`/`sp`), 16-byte `sp`
-  alignment, loop hints, strided unrolling, `auto_frame`, `ret_exprs`, `entry_reg`, and
-  `--fragment-exit`, decodes with `decodeArm64Leaf`, and models exact AArch64 32-bit `w`
-  zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and ARMv8.0-A integer NEON lanes
-  (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
+  and check summary entailment against `rsp` after `call` pushes its return address, private stack
+  bounds, and return-slot separation for all pointer parameters (retaining callee and entailment
+  query records in receipts and cache keys). The reduction checker (`reduction-check.ts`) enforces
+  Skolem freshness and exact branch discharge across case splits. Both `linux-x86_64` and
+  `linux-aarch64` accept `--elf <path> --symbol <name> [--symbol-va <va>]` to prove relocation-free
+  ELF64 function symbols directly. For `linux-aarch64`, `prove` verifies with `verifyLeaf` under
+  `--profile` (default `zerolang-leaf-arm64-v1` or the contract's AArch64 profile such as
+  `zerolang-neon-arm64-v1`) or runs `--smt-only` with SMT memory read/write bounds, return integrity
+  (`x30`/`sp`), 16-byte `sp` alignment, loop hints, strided unrolling, `auto_frame`, `ret_exprs`,
+  `entry_reg`, and `--fragment-exit`, decodes with `decodeArm64Leaf`, and models exact AArch64
+  32-bit `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and ARMv8.0-A integer
+  NEON lanes (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
   `tbl`/`tbx`, `cnt`, `rev*`, compares, reductions, shuffles, bitwise, arithmetic, and shifts). For
-  `wasm32` and `wasm64`, `prove` decodes modules with `decodeWasmModule` (Core + Bulk + SIMD128,
-  with Memory64 64-bit linear memory, 66-bit load/store end checks, and 65-bit `memory.fill` bounds
-  on `wasm64`) and emits exact unsigned linear-memory trap-freedom VCs. Every target lowers
+  `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads`, `prove` decodes modules with
+  `decodeWasmModule` (Core + Bulk + SIMD128, all 67 `0xfe` atomics on threads targets, Memory64
+  64-bit linear memory, 66-bit load/store end checks, and 65-bit `memory.fill` bounds on `wasm64`,
+  modeling `memory.size` over `[min, max]` for externally visible memories) and emits exact unsigned
+  linear-memory trap-freedom VCs. Threads proving defaults to `--concurrency-model
+  single-thread-atomics` (unshared linear memory only) and supports opt-in `--concurrency-model
+  interference-havoc` for shared-memory trap-safety proofs. Every target lowers
   instructions to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or missing
   loop invariants or ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via
   `z3` or `bitwuzla` (supporting deterministic `--rlimit` step budgets and the stability regression

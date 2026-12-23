@@ -57,17 +57,20 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `wasm-invalid-limits` | Unprofiled `validate-wasm` (or a legacy target) saw Memory64 `0x05` or shared `0x03`/`0x07` limits, or unsupported `table64`/shared table limits | Pass `--target wasm64-*` for Memory64 or `--target wasm{32,64}-{core,browser}-threads` for shared memory (`max` required) |
 | `wasm-atomic-alignment-mismatch` / `unaligned-atomic-access` | `0xfe` atomic instruction has non-natural `memarg.align` or statically unproven runtime alignment | Set `align = log2(width)` and prove address alignment via constant/stride/mask/guard or `--assume-leaf-abi --ptr-align <w>` |
 | `browser-main-thread-wait-disallowed` / `unshared-atomic-wait` / `unbounded-atomic-wait` | `memory.atomic.wait32`/`wait64` on browser target without `--worker-only`, on unshared memory, or with negative/unproven timeout | Pass `--worker-only` (if worker-only), use shared memory, and pass a bounded non-negative timeout `<= 1_000_000_000` ns |
-| `prove-shared-memory-unsupported` / `ct-shared-memory-unsupported` | Shared linear memory module passed to Phase 1 `--experimental=prove` or `--mode side-channel` | Phase 1 `prove` and CT checks cover unshared (`single-thread-atomics`) modules only; verify shared modules with `verify-wasm-leaf --wasm` |
+| `prove-shared-memory-unsupported` / `ct-shared-memory-unsupported` | Shared linear memory module passed to default `single-thread-atomics` proving or `--mode side-channel` | For shared-memory trap-safety proofs, pass `--concurrency-model interference-havoc` (no memory-reading spec clauses, `--blocking-context worker` for `wait32`/`wait64`). Constant-time proofs cover unshared modules only |
+| `elf-symbol-not-found` / `elf-symbol-ambiguous` / `elf-symbol-ifunc` | `--elf --symbol` name missing, duplicated without `--symbol-va`, or an `STT_GNU_IFUNC` resolver | List exact names and VAs with `zero symbols --elf <path>` and pass `--symbol-va <va>` for duplicates |
+| `elf-wx-violation` | An ELF64 `PT_LOAD` segment is both writable and executable | Use separate read-execute and read-write `PT_LOAD` segments |
 | `memory-address-type-mismatch` | A `memory32` module (`flags=0x01`) was checked under `--target wasm64-*` | Use `flags=0x05` Memory64 limits and `i64` addresses, or switch to `--target wasm32-*` |
 | `memory-cap` | Module initial memory exceeds interpreter `--max-memory` (64 MiB default, 4 GiB hard ceiling) | Reduce initial pages or pass `--max-memory <bytes>` up to `4294967296` |
 
 ## Common mistakes
 
-- Host commands (`run-leaf`, `trace-leaf`, `run-elf`, `fuzz`) reject `--flag=value`. Use space-separated `--flag value`.
+- Every command refuses flags it does not read and exits `2` before running anything. Check `zero --help` when a flag is rejected.
+- Host commands (`run-leaf`, `trace-leaf`, `run-elf`, `fuzz`) and `trace` reject `--flag=value`. Use space-separated `--flag value`.
 - `run-leaf --code-hex` expects memory-order hex pairs with no spaces, never `le32` word order.
 - `parseHexInput` accepts `#` comments, but `zero fmt` rewrites `#` to `;`. Use `; word-order: le32` for `fmt --check`.
 - `run-elf` returns `stdout` and `stderr` as lowercase hex (`"3239340a"` = `"294\n"`), while `tests/public.json` uses UTF-8 strings.
 - `run-elf` verifies the image against the project `--project <dir>` names, and the project is never read from beside the image. A run without `--project` is refused as `no-project` with status 2. `--unverified` runs a hand-written image with no project, and `--project` with `--unverified` is a usage error.
 - `verify-wasm-leaf --file` / `--hex` takes one function body, not a module. Pass whole modules with `--wasm <path>`.
-- x86-64 `guest-exec` runs `ET_EXEC` only and refuses static PIE `ET_DYN` with `elf-dynamic-base` (use `zero test` / `zero run-leaf`). The AArch64 emulator runs both `ET_EXEC` and `ET_DYN`.
+- x86-64 `guest-exec` runs `ET_EXEC` and zero-based static PIE `ET_DYN` images, and refuses non-zero-based `ET_DYN` with `elf-dynamic-base`. The AArch64 emulator runs both `ET_EXEC` and `ET_DYN`.
 - Forgetting `--target` on `fmt`, `lint`, `lint-offsets`, `offset propose`, or `lsp` decodes as `linux-x86_64` (`lsp` accepts `linux-x86_64` and `linux-aarch64` only).

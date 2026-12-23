@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ROOT } from "./harness.ts";
-import { parseJson } from "../src/catalog/json.ts";
+import { parseJson, type JsonValue } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { parseCases, CASES_SCHEMA_V2 } from "../src/catalog/cases.ts";
 
@@ -136,4 +136,77 @@ test("catalog cases v2 refuses the v1 schema so a migration cannot silently pass
   const parsed = parseCases(root.value, CONTRACT);
   assert.equal(parsed.ok, false);
   if (!parsed.ok) assert.equal(parsed.code, "cases-schema");
+});
+
+test("pointer-word validation caches decoded hex buffers instead of reparsing per reference", () => {
+  const bigHex = "aa".repeat(65_536);
+  const words = Array.from({ length: 8192 }, () => "big+0");
+  const manyRefsCase = {
+    name: "many_pointer_refs",
+    buffers: {
+      arena: bytesHex(48, 0),
+      big: bigHex,
+      ptrs: { size: words.length * 8, words },
+    },
+    params: {
+      arena: { buffer: "arena", offset: 0 },
+      size: { u64: "0x10" },
+      align: 8,
+    },
+    returns: { ptr: { buffer: "arena", offset: 8 } },
+  };
+  const root = parseJson(JSON.stringify(casesFile([manyRefsCase])));
+  assert.equal(root.ok, true);
+  if (!root.ok) return;
+  const t0 = performance.now();
+  const parsed = parseCases(root.value, CONTRACT);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(parsed.ok, true, parsed.ok ? "" : `${parsed.code}: ${parsed.message}`);
+  assert.ok(elapsedMs < 500, `pointer-word validation took ${elapsedMs.toFixed(1)}ms; expected <500ms`);
+});
+
+function toJsonValue(value: unknown): JsonValue {
+  if (value === null) return { kind: "null" };
+  if (typeof value === "boolean") return { kind: "bool", value };
+  if (typeof value === "number") return { kind: "num", value };
+  if (typeof value === "string") return { kind: "str", value };
+  if (Array.isArray(value)) return { kind: "arr", items: value.map(toJsonValue) };
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  return { kind: "obj", keys, values: keys.map((k) => toJsonValue(obj[k])) };
+}
+
+test("catalog cases v2 caps total hex decode work across the file before guest limits apply", () => {
+  const buffers: Record<string, string> = { arena: bytesHex(48, 0) };
+  for (let i = 0; i < 20; i++) {
+    const byteHex = i.toString(16).padStart(2, "0");
+    buffers["b" + String(i)] = byteHex.repeat(65_536);
+  }
+  const hugeCase = {
+    name: "too_much_decode_work",
+    buffers,
+    params: {
+      arena: { buffer: "arena", offset: 0 },
+      size: { u64: "0x10" },
+      align: 8,
+    },
+    returns: { ptr: { buffer: "arena", offset: 8 } },
+  };
+  const parsed = parseCases(toJsonValue(casesFile([hugeCase])), CONTRACT);
+  assert.equal(parsed.ok, false, "buffers exceeding the decode work budget must be refused");
+  if (!parsed.ok) assert.equal(parsed.code, "cases-decode-budget");
+
+  const paddedCase = {
+    name: "whitespace_flood",
+    buffers: { arena: " ".repeat(4_500_000) + "00" },
+    params: {
+      arena: { buffer: "arena", offset: 0 },
+      size: { u64: "0x10" },
+      align: 8,
+    },
+    returns: { ptr: { buffer: "arena", offset: 8 } },
+  };
+  const padded = parseCases(toJsonValue(casesFile([paddedCase])), CONTRACT);
+  assert.equal(padded.ok, false, "whitespace-padded buffer past char budget must be refused");
+  if (!padded.ok) assert.equal(padded.code, "cases-decode-budget");
 });
