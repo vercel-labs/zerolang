@@ -1,0 +1,11 @@
+0000: 48 85 f6              ; test rsi, rsi
+0003: 74 13                 ; jz not_found
+0005: 31 c0                 ; xor eax, eax
+0007: 0f b6 0c 07           ; loop: movzx ecx, byte [rdi+rax]
+000b: 83 f9 3d              ; cmp ecx, 0x3d
+000e: 74 0f                 ; je found
+0010: 48 ff c0              ; inc rax
+0013: 48 39 f0              ; cmp rax, rsi
+0016: 72 ef                 ; jb loop
+0018: 48 c7 c0 ff ff ff ff  ; not_found: mov rax, -1
+001f: c3                    ; found: ret

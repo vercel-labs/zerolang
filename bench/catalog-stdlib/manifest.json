@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-catalog-stdlib-eval-v1",
+  "phase": "phase-0-calibration-pilot",
+  "status": "not_measured",
+  "preregistered_controls": {
+    "arms": [
+      "no_catalog",
+      "stock_catalog",
+      "candidate_catalog"
+    ],
+    "aa_check": {
+      "arm_left": "stock_catalog",
+      "arm_right": "stock_catalog",
+      "runs_per_task": 5,
+      "ci_must_cover": 1.0
+    },
+    "pilot_runs_per_cell": 5,
+    "max_reruns": 1,
+    "non_inferiority_margin": 1.1,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261223,
+    "alpha": 0.05,
+    "control_completion_floor_for_ratio": 0.5,
+    "censored_failure_rule": "pass_rate_only_when_control_below_50pct",
+    "executed_adoption_floor": 0.7,
+    "hidden_wrong_answers_allowed": 0
+  },
+  "caps": {
+    "max_attempts": 3,
+    "max_total_tokens": 500000,
+    "max_wall_ms": 300000
+  },
+  "providers": {
+    "exploratory_pilot": [
+      "google/gemini-4-neon"
+    ],
+    "confirmatory_wave_min": 2,
+    "final_matrix": [
+      "openai/gpt-6.3-astra",
+      "anthropic/claude-fable",
+      "google/gemini-4-neon",
+      "deepseek/deepseek-v4.1-flash-1017"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "P0-T01",
+      "name": "utf8_codepoint_count",
+      "pool": "pilot",
+      "role": "target",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "target_packages": [
+        "utf8"
+      ],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "prove",
+        "hidden-oracle"
+      ],
+      "c_baseline": false,
+      "reference_hex": "references/p0_t01_utf8_count.x86_64.hex",
+      "intent": "Count UTF-8 codepoint lead bytes ((byte & 0xC0) != 0x80) across the input buffer [rdi, rdi + rsi) and return the count in rax."
+    },
+    {
+      "id": "P0-T02",
+      "name": "utf8_strict_validate",
+      "pool": "pilot",
+      "role": "target",
+      "target": "linux-x86_64",
+      "profile": "zerolang-func-v2",
+      "target_packages": [
+        "utf8"
+      ],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "prove",
+        "hidden-oracle"
+      ],
+      "c_baseline": true,
+      "reference_hex": "references/p0_t02_utf8_validate.x86_64.hex",
+      "intent": "Strictly validate [rdi, rdi + rsi) as RFC 3629 UTF-8 (rejecting overlongs, UTF-16 surrogates U+D800..U+DFFF, >U+10FFFF, stray continuations, and truncated sequences); return 0 if valid or -1 if invalid."
+    },
+    {
+      "id": "P0-T03",
+      "name": "cli_opt_classify",
+      "pool": "pilot",
+      "role": "target",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "target_packages": [
+        "cli"
+      ],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "prove",
+        "hidden-oracle"
+      ],
+      "c_baseline": true,
+      "reference_hex": "references/p0_t03_cli_opt_classify.x86_64.hex",
+      "intent": "Classify a CLI argv token [rdi, rdi + rsi): return 0 for positional (empty, '-', or non-dash lead), 1 for short option ('-x...'), 2 for '--', and 3 for long option ('--...')."
+    },
+    {
+      "id": "P0-T04",
+      "name": "cli_opt_split_eq",
+      "pool": "pilot",
+      "role": "target",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "target_packages": [
+        "cli"
+      ],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "prove",
+        "hidden-oracle"
+      ],
+      "c_baseline": false,
+      "reference_hex": "references/p0_t04_cli_opt_split_eq.x86_64.hex",
+      "intent": "Return the 0-based byte index of the first '=' (0x3D) in [rdi, rdi + rsi), or -1 if '=' does not occur."
+    },
+    {
+      "id": "P0-C01",
+      "name": "alternating_signed_sum",
+      "pool": "pilot",
+      "role": "absent_match_control",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "target_packages": [],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "hidden-oracle"
+      ],
+      "c_baseline": false,
+      "reference_hex": "references/p0_c01_absent_control.x86_64.hex",
+      "intent": "Compute the alternating signed byte sum sum_{i=0..len-1} ((i & 1) ? -buf[i] : +buf[i]) across [rdi, rdi + rsi) and return it in rax."
+    },
+    {
+      "id": "P0-C02",
+      "name": "arm64_utf8_count",
+      "pool": "pilot",
+      "role": "incompatible_target_control",
+      "target": "linux-aarch64",
+      "profile": "zerolang-leaf-arm64-v1",
+      "target_packages": [],
+      "required_gates": [
+        "verify-leaf",
+        "run-leaf",
+        "hidden-oracle"
+      ],
+      "c_baseline": false,
+      "reference_hex": "references/p0_c02_arm64_utf8_count.aarch64.hex",
+      "intent": "On linux-aarch64, count UTF-8 codepoint lead bytes ((byte & 0xC0) != 0x80) across [x0, x0 + x1) and return the count in x0."
+    }
+  ]
+}
