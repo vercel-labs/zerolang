@@ -667,6 +667,24 @@ test("security: PT_DYNAMIC p_offset vs PT_LOAD-mapped p_vaddr mismatch and unmap
   const resUnmapped = parseForeignElf(unmapped);
   assert.equal(resUnmapped.ok, false);
   if (!resUnmapped.ok) assert.equal(resUnmapped.code, "elf-reloc-conflict");
+
+  // Truncate PT_DYNAMIC p_filesz/p_memsz to 16 bytes (one benign DT_DEBUG entry, BEFORE
+  // DT_NULL) while real DT_RELA/DT_RELASZ/DT_RELAENT/DT_NULL entries sit right past p_filesz
+  // in the same PT_LOAD segment so a real loader would still apply them.
+  const truncated = new Uint8Array(decoyDyn);
+  // Shift the existing 4 dynamic entries (DT_RELA, DT_RELASZ, DT_RELAENT, DT_NULL) down by 16 B
+  // and place a benign DT_DEBUG (tag 21, val 0) in slot 0 at 0x3000.
+  for (let off = 63; off >= 0; off--) {
+    truncated[0x3010 + off] = truncated[0x3000 + off]!;
+  }
+  w64(truncated, 0x3000, 21); // DT_DEBUG
+  w64(truncated, 0x3008, 0);
+  // Truncate PT_DYNAMIC p_filesz (pos + 32) and p_memsz (pos + 40) to 16 bytes (before DT_NULL).
+  w64(truncated, dynPhPos + 32, 16);
+  w64(truncated, dynPhPos + 40, 16);
+  const resTruncated = parseForeignElf(truncated);
+  assert.equal(resTruncated.ok, false);
+  if (!resTruncated.ok) assert.equal(resTruncated.code, "elf-reloc-conflict");
 });
 
 test("security: prove --elf --callee translates targets via PT_LOAD virtual mapping and refuses decoy raw file bytes", () => {

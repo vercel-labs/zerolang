@@ -532,6 +532,7 @@ function parseDynamicRelocTables(
   let relrSz: number | null = null;
   let relrEnt: number | null = null;
 
+  let sawDtNull = false;
   for (let i = 0; i < entryCount; i++) {
     const pos = dynFileOff + i * 16;
     const tagLo = readU32(bytes, pos);
@@ -540,7 +541,10 @@ function parseDynamicRelocTables(
       // Unknown 64-bit vendor dynamic tag: safe unless it encodes an unsupported relocation tag.
       continue;
     }
-    if (tagLo === DT_NULL) break;
+    if (tagLo === DT_NULL) {
+      sawDtNull = true;
+      break;
+    }
     if (
       tagLo === DT_ANDROID_REL ||
       tagLo === DT_ANDROID_RELSZ ||
@@ -555,41 +559,60 @@ function parseDynamicRelocTables(
     const val = readU64Safe(bytes, pos + 8);
     if (tagLo === DT_RELA) {
       if (val === null) return fail("elf-malformed", "DT_RELA exceeds safe integer range");
+      if (relaVa !== null) return fail("elf-reloc-conflict", "duplicate DT_RELA entry in PT_DYNAMIC");
       relaVa = val;
     } else if (tagLo === DT_RELASZ) {
       if (val === null) return fail("elf-malformed", "DT_RELASZ exceeds safe integer range");
+      if (relaSz !== null) return fail("elf-reloc-conflict", "duplicate DT_RELASZ entry in PT_DYNAMIC");
       relaSz = val;
     } else if (tagLo === DT_RELAENT) {
       if (val === null) return fail("elf-malformed", "DT_RELAENT exceeds safe integer range");
+      if (relaEnt !== null) return fail("elf-reloc-conflict", "duplicate DT_RELAENT entry in PT_DYNAMIC");
       relaEnt = val;
     } else if (tagLo === DT_REL) {
       if (val === null) return fail("elf-malformed", "DT_REL exceeds safe integer range");
+      if (relVa !== null) return fail("elf-reloc-conflict", "duplicate DT_REL entry in PT_DYNAMIC");
       relVa = val;
     } else if (tagLo === DT_RELSZ) {
       if (val === null) return fail("elf-malformed", "DT_RELSZ exceeds safe integer range");
+      if (relSz !== null) return fail("elf-reloc-conflict", "duplicate DT_RELSZ entry in PT_DYNAMIC");
       relSz = val;
     } else if (tagLo === DT_RELENT) {
       if (val === null) return fail("elf-malformed", "DT_RELENT exceeds safe integer range");
+      if (relEnt !== null) return fail("elf-reloc-conflict", "duplicate DT_RELENT entry in PT_DYNAMIC");
       relEnt = val;
     } else if (tagLo === DT_JMPREL) {
       if (val === null) return fail("elf-malformed", "DT_JMPREL exceeds safe integer range");
+      if (jmpRelVa !== null) return fail("elf-reloc-conflict", "duplicate DT_JMPREL entry in PT_DYNAMIC");
       jmpRelVa = val;
     } else if (tagLo === DT_PLTRELSZ) {
       if (val === null) return fail("elf-malformed", "DT_PLTRELSZ exceeds safe integer range");
+      if (pltRelSz !== null) return fail("elf-reloc-conflict", "duplicate DT_PLTRELSZ entry in PT_DYNAMIC");
       pltRelSz = val;
     } else if (tagLo === DT_PLTREL) {
       if (val === null) return fail("elf-malformed", "DT_PLTREL exceeds safe integer range");
+      if (pltRelKind !== null) return fail("elf-reloc-conflict", "duplicate DT_PLTREL entry in PT_DYNAMIC");
       pltRelKind = val;
     } else if (tagLo === DT_RELR) {
       if (val === null) return fail("elf-malformed", "DT_RELR exceeds safe integer range");
+      if (relrVa !== null) return fail("elf-reloc-conflict", "duplicate DT_RELR entry in PT_DYNAMIC");
       relrVa = val;
     } else if (tagLo === DT_RELRSZ) {
       if (val === null) return fail("elf-malformed", "DT_RELRSZ exceeds safe integer range");
+      if (relrSz !== null) return fail("elf-reloc-conflict", "duplicate DT_RELRSZ entry in PT_DYNAMIC");
       relrSz = val;
     } else if (tagLo === DT_RELRENT) {
       if (val === null) return fail("elf-malformed", "DT_RELRENT exceeds safe integer range");
+      if (relrEnt !== null) return fail("elf-reloc-conflict", "duplicate DT_RELRENT entry in PT_DYNAMIC");
       relrEnt = val;
     }
+  }
+
+  if (!sawDtNull) {
+    return fail(
+      "elf-reloc-conflict",
+      "PT_DYNAMIC lacks a DT_NULL terminator within its declared p_filesz",
+    );
   }
 
   const tables: DynamicRelocTable[] = [];
