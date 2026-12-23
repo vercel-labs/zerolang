@@ -1,0 +1,54 @@
+/**
+ * The flags each command reads, without the leading `--`. A command that is not listed
+ * refuses unknown flags in its own argument loop (`run-leaf`, `trace-leaf`, `run-elf`,
+ * `fuzz`, `trace`, and `coverage`), or takes no arguments (`mcp`). Every listed command
+ * also accepts `--json`.
+ */
+const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "memory-subregions", "memory-subregions-file"]],
+  ["audit", ["project", "source", "range", "fuzz-report"]],
+  ["verify-leaf", ["hex", "file", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va"]],
+  ["infer-contract", ["hex", "file", "target", "profile", "id", "overrides", "calls", "caller-va"]],
+  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file"]],
+  ["verify-elf", ["elf", "project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps"]],
+  ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd"]],
+  ["catalog validate", ["dir", "contract"]],
+  ["catalog verify", ["dir", "contract", "hex"]],
+  ["catalog place", ["project", "bundle", "range"]],
+  ["create", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file"]],
+  ["init", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file"]],
+  ["new", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file"]],
+  ["observe", ["project", "range", "flow"]],
+  ["read", ["project", "range", "flow"]],
+  ["edit", ["project", "range", "offset", "expected", "new"]],
+  ["write", ["project", "range", "leaf-hex", "leaf", "leaf-file", "intent-file", "tests-file"]],
+  ["test", ["project", "range", "scripts", "dir", "timeout-ms"]],
+  ["revisions", ["project"]],
+  ["receipt", ["project"]],
+  ["rollback", ["project", "to"]],
+  ["lint-offsets", ["file", "base", "target"]],
+  ["fmt", ["file", "check", "target"]],
+  ["lint", ["file", "base", "target"]],
+  ["lsp", ["target"]],
+  ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg"]],
+  ["pack", ["file", "out", "executable"]],
+  ["skills", ["all"]],
+  ["host-features", []],
+  ["project-abi", ["project", "abi"]],
+  ["offset", ["project", "range", "file", "at", "expected", "new", "target"]],
+]);
+
+/** The usage message for the first flag in `args` that `command` does not read, or `null`. */
+export function unknownFlagMessage(command: string, args: readonly string[]): string | null {
+  const known = COMMAND_FLAGS.get(command);
+  if (known === undefined) return null;
+  for (const arg of args) {
+    if (arg.startsWith("--") === false) continue;
+    const eq = arg.indexOf("=");
+    const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+    if (name !== "json" && known.indexOf(name) < 0) {
+      return command + " has no flag --" + name;
+    }
+  }
+  return null;
+}
