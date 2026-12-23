@@ -380,17 +380,32 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
   }
   if (acc0 === null || idx0 === null) return null;
 
-  // Forward reachability from `acc0` inside `ssaList` to isolate the accumulator spine.
+  // Forward reachability from `acc0` inside `ssaList`:
+  // - `allReachesFromAcc0` tracks EVERY SSA symbol transitively derived from `acc0` (including
+  //   derived registers or flags that do not feed back into `accK`), so non-fold goal conjuncts
+  //   over accumulator-derived values never drop the accumulator's SSA definitions.
+  // - `reachesFromAcc0` intersects with `canReachAccK` to isolate the accumulator spine itself.
+  const allReachesFromAcc0 = new Set<string>([acc0]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < ssaList.length; i++) {
+      const d = ssaList[i] as SsaDef;
+      if (allReachesFromAcc0.has(d.sym)) continue;
+      for (let r = 0; r < d.refs.length; r++) {
+        if (allReachesFromAcc0.has(d.refs[r] as string)) {
+          allReachesFromAcc0.add(d.sym);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
   const reachesFromAcc0 = new Set<string>([acc0]);
   for (let i = 0; i < ssaList.length; i++) {
     const d = ssaList[i] as SsaDef;
     if (!canReachAccK.has(d.sym)) continue;
-    for (let r = 0; r < d.refs.length; r++) {
-      if (reachesFromAcc0.has(d.refs[r] as string)) {
-        reachesFromAcc0.add(d.sym);
-        break;
-      }
-    }
+    if (allReachesFromAcc0.has(d.sym)) reachesFromAcc0.add(d.sym);
   }
   if (!reachesFromAcc0.has(accK)) return null;
 
@@ -501,13 +516,13 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
     idxTerms.push("(bvadd " + idx0 + " " + bv64Hex(j) + ")");
   }
 
-  // Partition `defs` into non-spine scalar/address/memory defs (used for Part 0 and non-fold goals)
-  // vs. per-step defs (only step `j`'s spine slice + its transitive non-spine load/address deps).
+  // Partition `defs` into non-accumulator scalar/address/memory defs (used for Part 0 and pure
+  // scalar goals) vs. per-step defs (only step `j`'s spine slice + its transitive non-spine deps).
   const nonSpineDefs: string[] = [];
   for (let i = 0; i < defs.length; i++) {
     const full = defs[i] as string;
     const eq = splitTopEq(full);
-    if (eq !== null && spineSet.has(eq.lhs) && eq.lhs !== acc0) continue;
+    if (eq !== null && allReachesFromAcc0.has(eq.lhs) && eq.lhs !== acc0) continue;
     nonSpineDefs.push(full);
   }
 
@@ -670,29 +685,24 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
   parts.push(finalFoldPart);
 
   // Remaining non-fold goal conjuncts: separate pure scalar/address conjuncts (bounds, pointer
-  // relations, ranking decrease — proved without any accumulator spine defs) from any conjunct
-  // that references an accumulator spine symbol (e.g. an extra accumulator bound invariant,
-  // proved with verbatim `defs`, `preInv`, and Part K's fold equality so no SSA def is dropped).
+  // relations, ranking decrease — proved without any accumulator or accumulator-derived defs)
+  // from any conjunct referencing the accumulator or any SSA value derived from it (proved with
+  // full verbatim `defs` and `scalarPreInvConjuncts` so no SSA definition is ever dropped).
   const pureScalarGoals: string[] = [];
   const accDependentGoals: string[] = [];
   for (let i = 0; i < goalConjuncts.length; i++) {
     if (i === foldGoalIdx) continue;
     const cj = goalConjuncts[i] as string;
     const syms = extractSymbolsInExpr(cj);
-    let touchesSpine = false;
+    let touchesAcc = false;
     for (let s = 0; s < syms.length; s++) {
       const sym = syms[s] as string;
-      if (spineSet.has(sym) && sym !== acc0) {
-        touchesSpine = true;
-        break;
-      }
-      // Also check whether `sym` is defined in `defs` using a spine symbol (e.g. a derived bound expr).
-      if (reachesFromAcc0.has(sym) && sym !== acc0) {
-        touchesSpine = true;
+      if (spineSet.has(sym) || allReachesFromAcc0.has(sym)) {
+        touchesAcc = true;
         break;
       }
     }
-    if (touchesSpine) {
+    if (touchesAcc) {
       accDependentGoals.push(cj);
     } else {
       pureScalarGoals.push(cj);

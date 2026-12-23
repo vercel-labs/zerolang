@@ -207,18 +207,19 @@ test("8x unrolled x86-64 FNV-1a splits compositionally, passes checkVcReduction,
 });
 
 test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and proves via CLI", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {
-  // Hand-authored 4x unrolled byte-sum (`rdi = buf`, `rsi = len`, `rcx = idx`, `r8 = len - 4`, `rax = acc`):
-  //   0x00: xor eax, eax; xor ecx, ecx; cmp rsi, 4; jb 0x38; lea r8, [rsi - 4]
-  //   0x0e: cmp rcx, r8; ja 0x38; <4x movzx+add>; add rcx, 4; jmp 0x0e
-  //   0x38: cmp rcx, rsi; jae 0x4a; movzx+add; add rcx, 1; jmp 0x38; ret
+  // Hand-authored 4x unrolled byte-sum (`rdi = buf`, `rsi = len`, `rcx = idx`, `r8 = len - 4`,
+  // `rax = acc`, `r9 = rax + 1` derived from accumulator without feeding back into `accK`):
+  //   0x00: xor eax, eax; xor ecx, ecx; cmp rsi, 4; jb 0x40; lea r8, [rsi - 4]; lea r9, [rax + 1]
+  //   0x12: cmp rcx, r8; ja 0x40; <4x movzx+add>; lea r9, [rax + 1]; add rcx, 4; jmp 0x12
+  //   0x40: cmp rcx, rsi; jae 0x52; movzx+add; add rcx, 1; jmp 0x40; ret
   const bytes = hexBytes(
-    "31 c0 31 c9 48 83 fe 04 72 2e 4c 8d 46 fc " +
-    "4c 39 c1 77 25 " +
+    "31 c0 31 c9 48 83 fe 04 72 36 4c 8d 46 fc 4c 8d 48 01 " +
+    "4c 39 c1 77 29 " +
     "0f b6 14 0f 48 01 d0 " +
     "0f b6 54 0f 01 48 01 d0 " +
     "0f b6 54 0f 02 48 01 d0 " +
     "0f b6 54 0f 03 48 01 d0 " +
-    "48 83 c1 04 eb d6 " +
+    "4c 8d 48 01 48 83 c1 04 eb d2 " +
     "48 39 f1 73 0d " +
     "0f b6 14 0f 48 01 d0 " +
     "48 83 c1 01 eb ee c3",
@@ -264,9 +265,11 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
         { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } },
         { op: "eq", a: { op: "reg", name: "r8" }, b: { op: "sub", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } } },
         { op: "ule", a: { op: "reg", name: "rcx" }, b: { op: "param", name: "len" } },
-        // Extra accumulator bound invariant (review thread r5032848762): verifies acc-dependent
-        // remaining goals retain full accumulator SSA definitions instead of dropping them.
+        // Extra accumulator and derived-register bound invariants (review thread r5032848762):
+        // `r9 = rax + 1` is derived from the accumulator without feeding back into `accK`, so
+        // `r9 <= (rcx << 8) + 1` verifies all accumulator-derived SSA defs are retained.
         { op: "ule", a: { op: "reg", name: "rax" }, b: { op: "shl", a: { op: "reg", name: "rcx" }, b: { op: "lit", sort: "u64", v: 8 } } },
+        { op: "ule", a: { op: "reg", name: "r9" }, b: { op: "add", a: { op: "shl", a: { op: "reg", name: "rcx" }, b: { op: "lit", sort: "u64", v: 8 } }, b: { op: "lit", sort: "u64", v: 1 } } },
         { op: "eq", a: { op: "reg", name: "rax" }, b: { op: "fold_at", name: "bsum", index: { op: "reg", name: "rcx" } } },
       ],
     };
@@ -288,8 +291,8 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
         reg_bindings: { buf: "rdi", len: "rsi" },
         ret_bindings: { s: "rax" },
         invariants: [
-          { offset: 0x0e, expr: mainInvExpr, ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rcx" } } },
-          { offset: 0x38, expr: tailInvExpr, ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rcx" } } },
+          { offset: 0x12, expr: mainInvExpr, ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rcx" } } },
+          { offset: 0x40, expr: tailInvExpr, ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rcx" } } },
         ],
       }),
       "utf8",
@@ -311,7 +314,7 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
     const json = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; reduction_checked: boolean }[] };
     assert.equal(json.ok, true);
     assert.equal(json.verdict, "PROVED");
-    const loopVc = json.vcs.find((v) => v.name.startsWith("vc_loop_e_") && v.name.endsWith("_inv_e"));
+    const loopVc = json.vcs.find((v) => v.name.startsWith("vc_loop_12_") && v.name.endsWith("_inv_12"));
     assert.equal(loopVc?.reduction_checked, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
