@@ -98,6 +98,28 @@
         "bytes_read": 0
       },
       "post": {}
+    },
+    {
+      "name": "read_bad_fd_ebadf",
+      "syscalls": [
+        "read"
+      ],
+      "buffers": {
+        "buf": "0000000000000000"
+      },
+      "params": {
+        "fd": 9999,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 8
+      },
+      "returns": {
+        "bytes_read": -9
+      },
+      "post": {}
     }
   ]
 }
