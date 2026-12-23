@@ -6,6 +6,7 @@
  * Uses `src/catalog/json.ts` (strict duplicate-key rejection, zero `JSON.parse`).
  */
 
+import { isProofTarget, type ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints } from "./schema.ts";
@@ -14,7 +15,7 @@ import type { RoutineSpec, SpecExpr, SpecSort, U65 } from "./types.ts";
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
 
-export type ProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64";
+export type { ProofTarget };
 
 export type RegBinding = {
   param: string;
@@ -598,7 +599,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     return { ok: false, code: "hints-schema-mismatch", message: `proof hints schema must be '${HINTS_SCHEMA}'` };
   }
   const targetRaw = asString(objGet(root, "target"));
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+  if (targetRaw === null || !isProofTarget(targetRaw)) {
     return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'" };
   }
   const target: ProofTarget = targetRaw;

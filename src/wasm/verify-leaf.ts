@@ -2638,6 +2638,8 @@ type WasmMemoryBound = {
   minBytes: number;
   maxPages: number;
   hasExplicitMax: boolean;
+  /** True when the memory may start larger than `minPages` or be grown externally (imported, exported, or standalone leaf context). */
+  canGrowExternally?: boolean;
 };
 
 function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
@@ -4071,9 +4073,17 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-        if (allowMemoryGrow) {
+        if (allowMemoryGrow || mem0.canGrowExternally === true) {
           const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
-          push(memAddrType, makeIntW(memAddrWidth, minPages, maxPages), insn);
+          push(
+            memAddrType,
+            maxPages === minPages
+              ? isMemory64
+                ? makeConst64(minPages)
+                : makeConst(minPages)
+              : makeIntW(memAddrWidth, minPages, maxPages),
+            insn,
+          );
         } else {
           push(memAddrType, isMemory64 ? makeConst64(minPages) : makeConst(minPages), insn);
         }
@@ -4966,8 +4976,21 @@ export function verifyWasmLeaf(
       oracle: oracleInfo,
     };
   }
+  if (
+    options.memoryMaxPages !== undefined &&
+    (!Number.isInteger(options.memoryMaxPages) || options.memoryMaxPages < pages)
+  ) {
+    return {
+      ...base,
+      code: "memory-limit-invalid",
+      message: `memory max pages (${String(options.memoryMaxPages)}) must be an integer >= memoryPages (${String(pages)})`,
+      offset: 0,
+      violatedInvariant: "memory-bounds",
+      oracle: oracleInfo,
+    };
+  }
   const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
-  const maxPages = options.memoryMaxPages ?? (profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages);
+  const maxPages = options.memoryMaxPages ?? profile.memory.maxPages;
   const leafTables = options.tables ?? [];
   const leafDeclared = new Set<number>();
   let leafTotalFuncs = 0;
@@ -4992,7 +5015,7 @@ export function verifyWasmLeaf(
     locRes.locals,
     sig,
     profile,
-    [{ minBytes: memoryBytes, maxPages, hasExplicitMax }],
+    [{ minBytes: memoryBytes, maxPages, hasExplicitMax, canGrowExternally: true }],
     options.callContext ?? null,
     [],
     [],
@@ -5174,6 +5197,7 @@ export function verifyWasmModuleLeaf(
         maxPages:
           imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
         hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+        canGrowExternally: true,
       });
     } else if (imp.desc.kind === "global") {
       importedGlobals.push(imp.desc.globalType);
@@ -5197,6 +5221,7 @@ export function verifyWasmModuleLeaf(
       minBytes: lim.min * WASM_PAGE_BYTES,
       maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
       hasExplicitMax: lim.max !== null,
+      canGrowExternally: false,
     });
   }
 
@@ -5342,14 +5367,17 @@ export function verifyWasmModuleLeaf(
         };
       }
       exportedTables.add(exp.index);
-    } else if (exp.kind === "memory" && exp.index >= memories.length) {
-      return {
-        ...base,
-        code: "wasm-unknown-memory",
-        message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
-        violatedInvariant: "type-safety",
-        oracle: oracleInfo,
-      };
+    } else if (exp.kind === "memory") {
+      if (exp.index >= memories.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-memory",
+          message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      memories[exp.index]!.canGrowExternally = true;
     } else if (exp.kind === "global" && exp.index >= allGlobals.length) {
       return {
         ...base,

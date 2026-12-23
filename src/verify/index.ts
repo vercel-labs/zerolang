@@ -18,6 +18,7 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
+import type { CallDiagnostic } from "./cfg.ts";
 import type { FlowState } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
@@ -71,6 +72,8 @@ export type VerifyResult = {
   requiredProfile?: string | null;
   /** Structured decode failure reason (such as `"unimplemented-opcode"`). */
   reason?: string;
+  /** Structured call-site misuse diagnostic when a direct call or tail call fails contract checks. */
+  callDiagnostic?: CallDiagnostic;
 };
 
 function summarize(insns: readonly DecodedInsn[]): InstructionSummary[] {
@@ -270,17 +273,18 @@ export function verifyLeafWithStates(
   );
   if (structure.ok === false) {
     const bad = structure as Violation;
-    return {
-      ok: false,
-      result: {
-        ...base,
-        code: bad.code,
-        message: bad.message,
-        offset: bad.offset,
-        bytesHex: bad.bytesHex,
-        violatedInvariant: bad.violatedInvariant,
-      },
+    const out: VerifyResult = {
+      ...base,
+      code: bad.code,
+      message: bad.message,
+      offset: bad.offset,
+      bytesHex: bad.bytesHex,
+      violatedInvariant: bad.violatedInvariant,
     };
+    if (bad.callDiagnostic !== undefined) {
+      out.callDiagnostic = bad.callDiagnostic;
+    }
+    return { ok: false, result: out };
   }
 
   const cross = crossCheckForArch(arch, bytes, decoded.insns);

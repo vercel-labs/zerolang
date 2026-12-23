@@ -78,6 +78,7 @@ test("wc supports -l, -w and -c alone and combined like GNU wc", () => {
 
 test("wc honours -- and rejects unknown options like GNU wc", () => {
   compare(["--", join(work, "f1")]);
+  compare(["--", "-l"]);
   compare(["-q"]);
   compare(["-lx"]);
   assert.equal(runBin(example.binPath, ["-q"]).status, 1);

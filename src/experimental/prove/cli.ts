@@ -13,6 +13,12 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
+import {
+  CT_MODEL_IDS,
+  isCtModelId,
+  isProofTarget,
+  type ProofTarget,
+} from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
@@ -42,7 +48,7 @@ import {
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type ProofTarget } from "./hints.ts";
+import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
@@ -922,7 +928,7 @@ function parseOptionalTargetFlag(
 ): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
   const raw = flagValue(flags, "target");
   if (raw === null) return { ok: true, target: null };
-  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32" || raw === "wasm64") {
+  if (isProofTarget(raw)) {
     return { ok: true, target: raw };
   }
   return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'") };
@@ -1272,7 +1278,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheEnabled = !noCacheFlag;
 
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+  if (!isProofTarget(targetRaw)) {
     return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'"));
   }
   const target: ProofTarget = targetRaw;
@@ -1559,16 +1565,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ? "aarch64-dit-v1"
           : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
-  if (
-    ctModelRaw !== "x86_64-doitm-v1" &&
-    ctModelRaw !== "x86_64-no-mul-v1" &&
-    ctModelRaw !== "aarch64-dit-v1" &&
-    ctModelRaw !== "wasm32-ct-v1" &&
-    ctModelRaw !== "wasm32-ct-strict-v1" &&
-    ctModelRaw !== "wasm64-ct-v1" &&
-    ctModelRaw !== "wasm64-ct-strict-v1"
-  ) {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1, wasm64-ct-v1, wasm64-ct-strict-v1"));
+  if (!isCtModelId(ctModelRaw)) {
+    return donePrep(usageError("--ct-model must be one of " + CT_MODEL_IDS.join(", ")));
   }
   const ctModel: CtModelId = ctModelRaw;
   const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
@@ -1610,7 +1608,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+    if (!isProofTarget(targetRaw)) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
