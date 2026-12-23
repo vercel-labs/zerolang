@@ -1872,9 +1872,14 @@ static void child_run(const guest_plan *plan) {
 typedef struct { uint8_t *data; uint64_t len, cap, limit; int truncated; } capture;
 
 /* Read what is there now. Bytes past the cap are counted and dropped, so a guest that
- * writes a lot cannot make the parent allocate more than `limit`. */
+ * writes a lot cannot make the parent allocate more than `limit`. Every read is preceded by a
+ * poll with no wait: a read only happens when a byte is known to be there, so the loop that
+ * enforces the guest's deadline can never block on a descriptor, whatever flag anyone has set. */
 static void drain(int fd, capture *c) {
   for (;;) {
+    struct pollfd ready = {fd, POLLIN, 0};
+    int r = poll(&ready, 1, 0);
+    if (r <= 0 || (ready.revents & POLLIN) == 0) return;
     uint8_t chunk[8192];
     ssize_t n = read(fd, chunk, sizeof chunk);
     if (n <= 0) return;
@@ -3797,11 +3802,19 @@ int main(int argc, char **argv) {
       char pair[3] = {g_pipe_in_hex[i * 2], g_pipe_in_hex[i * 2 + 1], 0};
       bytes[i] = (uint8_t)strtoul(pair, NULL, 16);
     }
+    if (fcntl(case_in[1], F_SETFL, O_NONBLOCK) != 0) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "pipe for the case input cannot be made non-blocking");
+    }
     size_t written = 0;
     while (written < count) {
       ssize_t step = write(case_in[1], bytes + written, count - written);
       if (step <= 0) break;
       written += (size_t)step;
+    }
+    if (written != count) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "pipe-in", "the pipe would not take the bytes the case supplied");
     }
     pipe_in_read = case_in[0];
     /* The write end closes at once: the pipe holds exactly the bytes the case supplied and then
@@ -3863,12 +3876,24 @@ int main(int argc, char **argv) {
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
     /* A case's pipes keep the descriptors the routine's contract names, three to read and four
-     * to write. Only the ones the case asked for are placed. */
+     * to write. Only the ends the case asked for survive, and nothing else above two does: a
+     * descriptor the supervisor owns must never reach the guest, because a guest that clears the
+     * non-blocking flag on the supervisor's capture pipe would stall the loop that enforces its
+     * deadline. */
     if (pipe_in_read >= 0 && pipe_in_read != 3 && dup2(pipe_in_read, 3) < 0) _exit(126);
-    if (case_in[1] >= 0 && case_in[1] != 3) close(case_in[1]);
     if (pipe_out_write >= 0 && pipe_out_write != 4 && dup2(pipe_out_write, 4) < 0) _exit(126);
-    if (case_out[0] >= 0 && case_out[0] != 4) close(case_out[0]);
-    syscall(SYS_close_range, 5u, ~0u, 0);
+    if (case_in[1] >= 0 && case_in[1] != 3 && case_in[1] != 4) close(case_in[1]);
+    if (case_out[0] >= 0 && case_out[0] != 3 && case_out[0] != 4) close(case_out[0]);
+    if (pipe_in_read >= 0 && pipe_out_write >= 0) {
+      syscall(SYS_close_range, 5u, ~0u, 0);
+    } else if (pipe_in_read >= 0) {
+      syscall(SYS_close_range, 4u, ~0u, 0);
+    } else if (pipe_out_write >= 0) {
+      close(3);
+      syscall(SYS_close_range, 5u, ~0u, 0);
+    } else {
+      syscall(SYS_close_range, 3u, ~0u, 0);
+    }
     guest_plan plan;
     memset(&plan, 0, sizeof plan);
     plan.code = code;

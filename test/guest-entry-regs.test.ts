@@ -458,3 +458,55 @@ test("a case's input pipe holds its bytes and then reports end of file", () => {
   if (reply === null) return;
   assert.equal(reply.run.result, "0x4", "the routine reads what the case put in the pipe");
 });
+
+// mov rdx, rsi ; mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; syscall ; ret -- writes the leaf's own
+// input buffer to fd 4, the descriptor a case only has when it asks for an output pipe
+const PROBE_FD4 = [
+  0x48, 0x89, 0xf2, 0x48, 0x89, 0xfe, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00,
+  0x0f, 0x05, 0xc3,
+];
+
+test("a guest has no descriptor but the ones its case was given", () => {
+  const bare = runOrSkip(leaf(PROBE_FD4, { leafSyscalls: ["write"] }));
+  if (bare === null) return;
+  assert.equal(bare.run.result, "0xfffffffffffffff7", "fd 4 is closed when no output pipe was asked for");
+  const piped = runOrSkip(leaf(PROBE_FD4, { leafSyscalls: ["write"], pipeOut: true }));
+  if (piped === null) return;
+  assert.equal(piped.run.result, "0x8", "fd 4 is the case's own pipe when it asks for one");
+});
+
+// fcntl(4, F_SETFL, 0) ; spin forever -- the descriptor a guest must never reach
+const CLEAR_NOBLOCK_THEN_SPIN = [
+  0xb8, 0x48, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00, 0xbe, 0x04, 0x00, 0x00, 0x00, 0x31, 0xd2,
+  0x0f, 0x05, 0xeb, 0xfe,
+];
+
+test("a guest that stalls still meets its deadline, whatever it does to fd 4", () => {
+  const started = Date.now();
+  const reply = runOrSkip(leaf(CLEAR_NOBLOCK_THEN_SPIN, { leafSyscalls: ["fcntl"], limits: { ...DEFAULT_LIMITS, timeoutMs: 1200 } }));
+  if (reply === null) return;
+  const elapsed = Date.now() - started;
+  assert.equal(reply.error, "");
+  assert.notEqual(reply.run.outcome, "returned", "the run did not return on its own");
+  assert.ok(elapsed < 5000, `the run took ${String(elapsed)} ms`);
+});
+
+// fcntl(1, F_SETFL, 0) ; loop: write(1, input, its length) ; jmp loop -- a guest that clears the
+// non-blocking flag on its own output and then floods it
+const CLEAR_NOBLOCK_AND_FLOOD = [
+  0x49, 0x89, 0xf8, 0x49, 0x89, 0xf1, 0xb8, 0x48, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,
+  0xbe, 0x04, 0x00, 0x00, 0x00, 0x31, 0xd2, 0x0f, 0x05,
+  0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xc6, 0x4c, 0x89, 0xca,
+  0x0f, 0x05, 0xeb, 0xec,
+];
+
+test("a guest that floods its own output keeps its cap and its deadline", () => {
+  const started = Date.now();
+  const reply = runOrSkip(leaf(CLEAR_NOBLOCK_AND_FLOOD, { leafSyscalls: ["write", "fcntl"], limits: { ...DEFAULT_LIMITS, timeoutMs: 1200 } }));
+  if (reply === null) return;
+  const elapsed = Date.now() - started;
+  assert.equal(reply.error, "");
+  assert.notEqual(reply.run.outcome, "returned", "the run did not return on its own");
+  assert.equal(reply.run.stdout.length, 65536 * 2, "the capture stopped at the limit");
+  assert.ok(elapsed < 5000, `the run took ${String(elapsed)} ms`);
+});
