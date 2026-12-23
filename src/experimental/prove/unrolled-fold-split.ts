@@ -664,16 +664,38 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
   if (finalFoldPart === null) return null;
   parts.push(finalFoldPart);
 
-  // Remaining non-fold goal conjuncts (bounds, pointer relations, ranking measure decrease) proved
-  // purely from scalar/address defs without any accumulator `bvmul` or fold axioms.
-  const remainingGoals: string[] = [];
+  // Remaining non-fold goal conjuncts: separate pure scalar/address conjuncts (bounds, pointer
+  // relations, ranking decrease — proved without any accumulator spine defs) from any conjunct
+  // that references an accumulator spine symbol (e.g. an extra accumulator bound invariant,
+  // proved with verbatim `defs`, `preInv`, and Part K's fold equality so no SSA def is dropped).
+  const pureScalarGoals: string[] = [];
+  const accDependentGoals: string[] = [];
   for (let i = 0; i < goalConjuncts.length; i++) {
     if (i === foldGoalIdx) continue;
-    remainingGoals.push(goalConjuncts[i] as string);
+    const cj = goalConjuncts[i] as string;
+    const syms = extractSymbolsInExpr(cj);
+    let touchesSpine = false;
+    for (let s = 0; s < syms.length; s++) {
+      const sym = syms[s] as string;
+      if (spineSet.has(sym) && sym !== acc0) {
+        touchesSpine = true;
+        break;
+      }
+      // Also check whether `sym` is defined in `defs` using a spine symbol (e.g. a derived bound expr).
+      if (reachesFromAcc0.has(sym) && sym !== acc0) {
+        touchesSpine = true;
+        break;
+      }
+    }
+    if (touchesSpine) {
+      accDependentGoals.push(cj);
+    } else {
+      pureScalarGoals.push(cj);
+    }
   }
-  if (remainingGoals.length > 0) {
+  if (pureScalarGoals.length > 0) {
     const remGoal =
-      remainingGoals.length === 1 ? (remainingGoals[0] as string) : "(and " + remainingGoals.join(" ") + ")";
+      pureScalarGoals.length === 1 ? (pureScalarGoals[0] as string) : "(and " + pureScalarGoals.join(" ") + ")";
     const remAsserts: string[] = [
       ...preAsserts,
       ...scalarPreInvConjuncts,
@@ -683,6 +705,20 @@ export function buildUnrolledFoldChainParts(opts: UnrolledFoldSplitOptions): str
     const remPart = buildPartQuery(headerDecls, remAsserts, remGoal, maxVcChars);
     if (remPart === null) return null;
     parts.push(remPart);
+  }
+  if (accDependentGoals.length > 0) {
+    const accGoal =
+      accDependentGoals.length === 1 ? (accDependentGoals[0] as string) : "(and " + accDependentGoals.join(" ") + ")";
+    const accAsserts: string[] = [
+      ...preAsserts,
+      ...(preInv !== null ? [preInv] : []),
+      prevStepEq,
+      ...defs,
+      ...path,
+    ];
+    const accPart = buildPartQuery(headerDecls, accAsserts, accGoal, maxVcChars);
+    if (accPart === null) return null;
+    parts.push(accPart);
   }
 
   return parts;

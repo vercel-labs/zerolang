@@ -247,7 +247,9 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
             step: { op: "add", a: { op: "acc" }, b: { op: "zext", target: "u64", x: { op: "elem" } } },
           },
         ],
-        requires: [],
+        requires: [
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 65536 } },
+        ],
         ensures: [
           { op: "eq", a: { op: "result", name: "s" }, b: { op: "fold_at", name: "bsum", index: { op: "param", name: "len" } } },
         ],
@@ -262,6 +264,9 @@ test("4x unrolled x86-64 byte-sum (index-counter induction variable) splits and 
         { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } },
         { op: "eq", a: { op: "reg", name: "r8" }, b: { op: "sub", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } } },
         { op: "ule", a: { op: "reg", name: "rcx" }, b: { op: "param", name: "len" } },
+        // Extra accumulator bound invariant (review thread r5032848762): verifies acc-dependent
+        // remaining goals retain full accumulator SSA definitions instead of dropping them.
+        { op: "ule", a: { op: "reg", name: "rax" }, b: { op: "mul", a: { op: "reg", name: "rcx" }, b: { op: "lit", sort: "u64", v: 255 } } },
         { op: "eq", a: { op: "reg", name: "rax" }, b: { op: "fold_at", name: "bsum", index: { op: "reg", name: "rcx" } } },
       ],
     };
