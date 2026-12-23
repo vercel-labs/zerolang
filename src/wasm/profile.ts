@@ -453,7 +453,7 @@ function resolveInsnMnemonic(
     if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
       const slice: number[] = [];
       for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, requireEnd: false });
+      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
       if (dec.ok && dec.insns.length > 0) {
         mnem = dec.insns[0]!.mnemonic;
       }

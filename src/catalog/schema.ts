@@ -263,6 +263,8 @@ export type BundleManifest = {
   version: string;
   files: ManifestFileEntry[];
   bundle_digest: string;
+  /** Digest of the bundle's test fixtures, which the artifact seal does not cover. */
+  tests_digest: string | null;
 };
 
 export type SchemaIssue = {
@@ -1382,7 +1384,9 @@ export function validateManifest(
   }
   checkAllowedKeys(
     root,
-    isV2 ? ["schema", "kind", "id", "version", "files", "bundle_digest"] : ["schema", "id", "version", "files", "bundle_digest"],
+    isV2
+      ? ["schema", "kind", "id", "version", "files", "bundle_digest", "tests_digest"]
+      : ["schema", "id", "version", "files", "bundle_digest", "tests_digest"],
     "",
     errors,
   );
@@ -1414,6 +1418,11 @@ export function validateManifest(
   const bundleDigest = asString(objGet(root, "bundle_digest"));
   if (bundleDigest === null || !SHA256_RE.test(bundleDigest)) {
     errors.push({ path: "bundle_digest", message: "bundle_digest must be sha256:<64 lowercase hex>" });
+  }
+  const testsDigestRaw = objGet(root, "tests_digest");
+  const testsDigest = testsDigestRaw === null ? null : asString(testsDigestRaw);
+  if (testsDigestRaw !== null && (testsDigest === null || !SHA256_RE.test(testsDigest))) {
+    errors.push({ path: "tests_digest", message: "tests_digest must be sha256:<64 lowercase hex>" });
   }
 
   const requiredFiles = requiredBundleFilesFor(arch);
@@ -1482,6 +1491,7 @@ export function validateManifest(
       version: version as string,
       files: entries,
       bundle_digest: bundleDigest as string,
+      tests_digest: testsDigest,
     },
   };
 }

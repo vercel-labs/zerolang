@@ -8,7 +8,6 @@
  */
 import { closeSync, existsSync } from "node:fs";
 import { join } from "node:path";
-
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { isArm64EmuBackend, isLeafCoverageBackendAvailable, runGuest, type RunReply } from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
@@ -371,12 +370,13 @@ export class CoverageAccumulator {
 export function writeCovRawToDir(
   dir: string,
   file: CovRawFile,
-  rootDir: string | null = null,
+  rootBoundary: string | null = null,
 ): string {
-  const handle = openSafeDirFd(dir, rootDir);
+  const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
+  const fileName = hex + ".covraw.json";
+  const handle = openSafeDirFd(dir, rootBoundary);
   try {
-    const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
-    return writeFileInSafeDirFd(handle, hex + ".covraw.json", serializeCovRawFile(file) + "\n");
+    return writeFileInSafeDirFd(handle, fileName, serializeCovRawFile(file) + "\n");
   } finally {
     if (handle.fd >= 0) {
       try {

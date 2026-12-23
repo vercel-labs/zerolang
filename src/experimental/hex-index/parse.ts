@@ -4,7 +4,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-import { isWasm32Target, isWasm64Target } from "../../wasm/targets.ts";
+import { isWasm32Target, isWasm64Target, isWasmThreadsTarget } from "../../wasm/targets.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import type { HexIndexArchId } from "./types.ts";
 
@@ -101,6 +101,12 @@ export function resolveHexIndexTarget(targetArg: string | null): HexIndexArchId 
   }
   if (targetArg === "linux-aarch64" || targetArg === "arm64" || targetArg === "aarch64") {
     return "linux-aarch64";
+  }
+  if (targetArg === "wasm32-threads" || (isWasmThreadsTarget(targetArg) && isWasm32Target(targetArg))) {
+    return "wasm32-threads";
+  }
+  if (targetArg === "wasm64-threads" || (isWasmThreadsTarget(targetArg) && isWasm64Target(targetArg))) {
+    return "wasm64-threads";
   }
   if (targetArg === "wasm32" || isWasm32Target(targetArg)) {
     return "wasm32";

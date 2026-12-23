@@ -758,6 +758,18 @@ Statically accepted bytes are still treated as hostile.
   stderr sizes, and wall clock.
 - The guest runs the public cases, the evaluator's hidden differential cases, and all
   prior unaffected regression cases.
+- A catalog case enters its routine through the helper's case mode. `--regs` sets the
+  leaf's entry registers, listing `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, `rax`, `r10`, and
+  `r11`; a register the list omits keeps the default (the input buffer in `rdi`, its length
+  in `rsi`, zero in the rest). `rsp` and `rip` are refused, as is any name the stub does not
+  load. `--rw-input` maps the input region writable so a routine with a write parameter can
+  store into it, and the default stays read-only. `--dump-input FILE` writes the input
+  region back after the run, read by the tracer at the return trap, so a case compares its
+  post images. All three are refused for whole-program runs, and `--regs` is refused on an
+  AArch64 helper. The built-in AArch64 emulator has no case mode, so a request that names
+  any of the three is refused with `case-mode-unsupported` instead of being dropped. A run
+  that faults, traps, or times out returns its structured verdict with no post image:
+  `inputAfter` is absent because the guest never reached its return trap.
 - A failure returns structured JSON: `range_id`, `offset`, `instruction_bytes`,
   `violated_invariant`, the minimized failing input, expected versus actual output,
   and, when a predicted trace was supplied, the first divergent instruction offset with
@@ -851,7 +863,10 @@ change, and nothing is assembled, rewritten, or relocated.
   copy, a run of one byte, a truncation, or a newline insertion, and one that lands on its own
   input is replaced by a bit flip. No case is longer than `--max-input`.
 - A case is a crash when its run's `outcome` is `fault`. Every other outcome appears in
-  `outcomes` as `{outcome, cases}` and is not a crash.
+  `outcomes` as `{outcome, cases}` and is not a crash. Fuzzing fails closed when no case or at
+  most half of cases complete target execution cleanly (`exited` or `returned`), refusing `ok`
+  with `fuzz-no-execution` (when 0 cases completed, such as every run dying by `seccomp` or
+  `setup`) or `fuzz-insufficient-runs` (when at most half completed) and a diagnostic `message`.
 - Crashes are deduplicated by the signal, the `faultClass`, and the image offset of the faulting
   instruction. Each keeps the first input that reached it, shrunk by dropping half the remaining
   bytes, then a quarter, and so on down to one, keeping a drop that reaches the same signal,
@@ -871,15 +886,17 @@ change, and nothing is assembled, rewritten, or relocated.
   `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
   image is refused as `source-length-mismatch`, a ruler that moves backwards as
   `ruler-backwards`, and cumulative gaps or total size above 64 MiB as `ruler-gap`.
-- The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
-  `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
-  `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
-  `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`, `inputLength`, `inputTruncated`,
-  `iteration`, and `occurrences`. `input` is the shrunk input as lowercase hex, cut to `--show`
-  bytes, `inputLength` is its whole length, and `iteration` is the case that first reached the
-  fault, counting from 1.
-- Exit status is 0 when no case faulted, 1 when one did or when the source or the image was
-  refused, and 2 when the command or the host could not run.
+- The report carries `ok`, `code` (`fuzzed`, `crash`, `fuzz-no-execution`, or
+  `fuzz-insufficient-runs`), optional `message` (present when failing closed without a crash),
+  `mode`, `file`, `source`, `argv`, `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`,
+  `outcomes`, `limits`, `faults`, and `verified: false`. Each `faults` row carries `signal`,
+  `signalName`, `faultClass`, `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`,
+  `inputLength`, `inputTruncated`, `iteration`, and `occurrences`. `input` is the shrunk input as
+  lowercase hex, cut to `--show` bytes, `inputLength` is its whole length, and `iteration` is the
+  case that first reached the fault, counting from 1.
+- Exit status is 0 when no case faulted and more than half of cases completed target execution
+  cleanly, 1 when a case faulted, when too few cases completed target execution, or when the
+  source or the image was refused, and 2 when the command or the host could not run.
 
 ### The host commands
 
@@ -962,7 +979,7 @@ catalog/<group>/<name>@<version>/
   intent.md
   tests/public.json
   contract.json          # the verifier's view: digests, ABI, memory and termination summary
-  manifest.json          # a SHA-256 digest for every other file, and the bundle digest
+  manifest.json          # a SHA-256 digest for every other file, the bundle digest, and the tests digest
   x86_64/
     code.hex             # instruction-framed hex source of x86-64 machine-code bytes
     rodata.hex           # optional instruction-framed hex source of read-only constant bytes
@@ -973,16 +990,24 @@ catalog/<group>/<name>@<version>/
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
 - Three places carry the version, and they hold the same string: the directory name, `version` in
   `contract.json`, and `version` in `manifest.json`.
-- `manifest.json` lists a SHA-256 digest for each file in the bundle and seals the list in
-  `bundle_digest`. Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"`
-  and hash the `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
+- `manifest.json` lists a SHA-256 digest for each file in the bundle. The artifact seal,
+  `bundle_digest`, covers every file except the test fixtures under `tests/`: it binds the
+  code, the rodata, `contract.json`, and `intent.md`, which is what a caller's receipt pins.
+  Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"` and hash
+  the sealed `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
   `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
-  the sorted `<path> <sha256>\n` lines in `bundle_digest`, and accepts the unified anatomy layout:
+  the sorted sealed lines in `bundle_digest`, and accepts the unified anatomy layout:
   `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
   `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
   and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
   `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch;
   author test scripts never grade evaluator receipts). A new version is a new bundle with new digests.
+- Test fixtures carry their own digest, `tests_digest`: the SHA-256 of the sorted
+  `tests/… <sha256>\n` lines. A bundle that lists a test fixture must record `tests_digest`, and a
+  bundle with no test fixture must not. Migrating or adding a case file changes `tests_digest`
+  only. Changing code, rodata, `contract.json`, `intent.md`, or a convention or proof card changes
+  `bundle_digest`, because those files are sealed. The two digests are checked separately, so a
+  bundle whose artifact bytes changed can never keep an old seal by touching tests alone.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
@@ -1125,6 +1150,20 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
+Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
+`"wasm64-threads-v1"`) additionally require eight closed-key fields — `concurrency_model`
+(`"single-thread-atomics"` or `"interference-havoc"`), `shared_memory` (`false` under
+`"single-thread-atomics"`; boolean under `"interference-havoc"`), `atomics_count` (integer >= 0),
+`proof_scope` (`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
+`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
+`host_memory_model_unverified` (`true`) — all bound into the proof cache key and forbidden on
+legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Default `single-thread-atomics`
+proving and all `--mode side-channel` constant-time checks refuse shared-memory modules; opt-in
+`--concurrency-model interference-havoc` proves shared-memory trap-safety only.
+`--mode side-channel` (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`) certificates apply strictly
+to unshared linear-memory modules and unconditionally refuse shared-memory modules
+(`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`).
+
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is
 reported and fails the range, and a range whose every violation is covered reports
@@ -1207,7 +1246,8 @@ refused as `cov-empty-target`.
   writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
   in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
   IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
-  `BRDA` line) or `zerolang-coverage-v1` JSON.
+  `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
+  function that is hit always has at least one hit line) or `zerolang-coverage-v1` JSON.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially

@@ -2541,7 +2541,7 @@ test("empty pointer inputs stay in the proof domain: a routine that misbehaves o
   }
 });
 
-test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only refuses syscall and havoc-tier SIMD", () => {
+test("security regressions: aarch64 --smt-only emits an arm64-v1 receipt and x86-64 --smt-only refuses syscall and havoc-tier SIMD", () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "zl-opt3-sec-"));
   try {
     const simpleSpec = {
@@ -2562,7 +2562,12 @@ test("security regressions: aarch64 refuses --smt-only and x86-64 --smt-only ref
       "--hex", armHex, "--spec", simpleSpecPath,
       "--smt-only", "--solver", "none",
     ]);
-    assert.equal(armRes.status, 2, `linux-aarch64 --smt-only must fail with usage error: ${armRes.stdout}${armRes.stderr}`);
+    assert.equal(armRes.status, 0, `linux-aarch64 --smt-only emits an SMT-only receipt: ${armRes.stdout}${armRes.stderr}`);
+    const armReceipt = JSON.parse(armRes.stdout) as { ok: boolean; verdict: string; profile: string; lowering: string };
+    assert.equal(armReceipt.ok, true);
+    assert.equal(armReceipt.verdict, "EMITTED");
+    assert.equal(armReceipt.profile, "smt-only");
+    assert.equal(armReceipt.lowering, "arm64-v1");
 
     const sysHex = join(tmpDir, "sys.hex");
     writeFileSync(sysHex, "0f 05 c3\n", "utf8");

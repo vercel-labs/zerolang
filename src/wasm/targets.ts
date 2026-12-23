@@ -253,6 +253,150 @@ export const WASM64_BROWSER_PROFILE: WasmProfile = {
   fixtureReadOnly: false,
 };
 
+export const WASM32_THREADS_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-threads-v1",
+  target: "wasm32-core-threads",
+  abi: "zerolang-wasm32-threads-v1",
+  maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  threads: true,
+  memory: {
+    addressType: "i32",
+    maxPages: 16,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    allowShared: true,
+    requireShared: false,
+    maxWaitTimeoutNs: 1_000_000_000,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+    allowSharedMemoryImport: true,
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM32_BROWSER_THREADS_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-browser-threads-v1",
+  target: "wasm32-browser-threads",
+  abi: "zerolang-wasm32-browser-threads-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  threads: true,
+  memory: {
+    addressType: "i32",
+    maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    allowShared: true,
+    requireShared: true,
+    maxWaitTimeoutNs: 1_000_000_000,
+  },
+  imports: {
+    kind: "browser-none",
+    allowWasi: false,
+    allowedModules: [],
+    allowSharedMemoryImport: true,
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_THREADS_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-threads-v1",
+  target: "wasm64-core-threads",
+  abi: "zerolang-wasm64-threads-v1",
+  maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  threads: true,
+  memory: {
+    addressType: "i64",
+    maxPages: 16,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    allowShared: true,
+    requireShared: false,
+    maxWaitTimeoutNs: 1_000_000_000,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+    allowSharedMemoryImport: true,
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM64_BROWSER_THREADS_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-browser-threads-v1",
+  target: "wasm64-browser-threads",
+  abi: "zerolang-wasm64-browser-threads-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  threads: true,
+  memory: {
+    addressType: "i64",
+    maxPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+    allowShared: true,
+    requireShared: true,
+    maxWaitTimeoutNs: 1_000_000_000,
+  },
+  imports: {
+    kind: "browser-none",
+    allowWasi: false,
+    allowedModules: [],
+    allowSharedMemoryImport: true,
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
 export const WASM_PROFILES: readonly WasmProfile[] = [
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
@@ -261,6 +405,10 @@ export const WASM_PROFILES: readonly WasmProfile[] = [
   WASM64_LEAF_PROFILE,
   WASM64_SIMD_PROFILE,
   WASM64_BROWSER_PROFILE,
+  WASM32_THREADS_PROFILE,
+  WASM32_BROWSER_THREADS_PROFILE,
+  WASM64_THREADS_PROFILE,
+  WASM64_BROWSER_THREADS_PROFILE,
 ];
 
 export const WASM32_CORE_TARGET: WasmTargetDescriptor = {
@@ -338,12 +486,80 @@ export const WASM64_BROWSER_TARGET: WasmTargetDescriptor = {
   runtime: "ts-interpreter",
 };
 
+export const WASM32_CORE_THREADS_TARGET: WasmTargetDescriptor = {
+  id: "wasm32-core-threads",
+  arch: "wasm32",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm32-threads-v1",
+  profiles: ["zerolang-wasm32-threads-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: 16,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  threads: true,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM32_BROWSER_THREADS_TARGET: WasmTargetDescriptor = {
+  id: "wasm32-browser-threads",
+  arch: "wasm32",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm32-browser-threads-v1",
+  profiles: ["zerolang-wasm32-browser-threads-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  threads: true,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_CORE_THREADS_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-core-threads",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-threads-v1",
+  profiles: ["zerolang-wasm64-threads-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: 16,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  threads: true,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_BROWSER_THREADS_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-browser-threads",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-browser-threads-v1",
+  profiles: ["zerolang-wasm64-browser-threads-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  threads: true,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
 export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
   WASM32_CORE_TARGET,
   WASM32_WASI_TARGET,
   WASM32_BROWSER_TARGET,
   WASM64_CORE_TARGET,
   WASM64_BROWSER_TARGET,
+  WASM32_CORE_THREADS_TARGET,
+  WASM32_BROWSER_THREADS_TARGET,
+  WASM64_CORE_THREADS_TARGET,
+  WASM64_BROWSER_THREADS_TARGET,
 ];
 
 /**
@@ -413,6 +629,46 @@ export const WASM_ARCH_ENTRIES: readonly WasmArchEntry[] = [
     profiles: [WASM64_BROWSER_PROFILE],
     runtime: "ts-interpreter",
   },
+  {
+    target: "wasm32-core-threads",
+    arch: "wasm32",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm32-threads-v1",
+    maxLeafBytes: WASM_CORE_SIMD_MAX_BYTES,
+    profiles: [WASM32_THREADS_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm32-browser-threads",
+    arch: "wasm32",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm32-browser-threads-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM32_BROWSER_THREADS_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-core-threads",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-threads-v1",
+    maxLeafBytes: WASM_CORE_SIMD_MAX_BYTES,
+    profiles: [WASM64_THREADS_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-browser-threads",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-browser-threads-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM64_BROWSER_THREADS_PROFILE],
+    runtime: "ts-interpreter",
+  },
 ];
 
 export function isWasmTarget(target: string): target is WasmTargetId {
@@ -425,15 +681,26 @@ export function isWasmTarget(target: string): target is WasmTargetId {
 }
 
 export function isWasm64Target(target: string): boolean {
-  return target === "wasm64-core" || target === "wasm64-browser";
+  const desc = wasmTargetById(target);
+  return desc !== null && desc.arch === "wasm64";
 }
 
 export function isWasm32Target(target: string): boolean {
-  return target === "wasm32-core" || target === "wasm32-wasi" || target === "wasm32-browser";
+  const desc = wasmTargetById(target);
+  return desc !== null && desc.arch === "wasm32";
+}
+
+export function isWasmThreadsTarget(target: string): boolean {
+  const desc = wasmTargetById(target);
+  return desc !== null && desc.threads === true;
 }
 
 export function isWasm64Profile(profile: WasmProfile): boolean {
   return profile.memory.addressType === "i64";
+}
+
+export function isWasmThreadsProfile(profile: WasmProfile): boolean {
+  return profile.threads === true;
 }
 
 export function wasmTargetById(target: string): WasmTargetDescriptor | null {
@@ -524,6 +791,21 @@ export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfil
       message: `profile ${profile.id} requires 64-bit linear memory (memory64 flags 0x05)`,
     };
   }
+  const isShared = limits.shared === true;
+  if (isShared && profile.memory.allowShared !== true) {
+    return {
+      ok: false,
+      code: "shared-memory-disallowed",
+      message: `profile ${profile.id} does not allow shared linear memory`,
+    };
+  }
+  if (!isShared && profile.memory.requireShared === true) {
+    return {
+      ok: false,
+      code: "shared-memory-required",
+      message: `profile ${profile.id} requires shared linear memory`,
+    };
+  }
   const minHi = limits.minHi ?? 0;
   if (
     Number.isInteger(limits.min) === false ||
@@ -604,6 +886,21 @@ export function validateWasmImportForProfile(
       code: "wasi-import-disallowed",
       message: `target ${profile.target} forbids WASI import ${imp.module}.${imp.name}`,
     };
+  }
+  if (
+    profile.imports.allowSharedMemoryImport === true &&
+    imp.desc.kind === "memory" &&
+    imp.module === "env" &&
+    imp.name === "memory"
+  ) {
+    if (imp.desc.memoryType.limits.shared !== true) {
+      return {
+        ok: false,
+        code: "shared-memory-required",
+        message: `profile ${profile.id} allows env.memory import only when declared shared`,
+      };
+    }
+    return validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
   }
   if (profile.imports.kind === "none" || profile.imports.kind === "browser-none") {
     return {

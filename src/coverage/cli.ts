@@ -272,7 +272,8 @@ function runMergeSubcommand(args: readonly string[]): number {
   try {
     writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", mergeRootBound);
   } catch (err) {
-    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+    const msg: string = err instanceof Error ? err.message : String(err);
+    return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
   }
 
   emit(
@@ -1122,7 +1123,8 @@ function runExportSubcommand(args: readonly string[]): number {
     try {
       writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", withinProject(outputPath));
     } catch (err) {
-      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
     return EXIT_OK;

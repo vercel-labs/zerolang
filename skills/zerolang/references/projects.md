@@ -25,6 +25,8 @@ project/
 | `elf64-pie-cet` | `linux-x86_64` | `0x1100` (4352), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps (`zerolang-leaf-v1`) |
 | `elf64-pie-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | 160 B pinned AArch64 PIE envelope at `0x1000` (`zerolang-leaf-arm64-v1`) |
 | `elf64-pie-neon-arm64` | `linux-aarch64` | `0x1100` (4352), 3840 B | Same AArch64 envelope, `zerolang-neon-arm64-v1` profile |
+| `elf64-pie-bti-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | BTI+PAC `PT_GNU_PROPERTY` note + 64 KiB guard gaps (`zerolang-leaf-arm64-v1`) |
+| `elf64-pie-neon-bti-arm64` | `linux-aarch64` | `0x1100` (4352), 3840 B | BTI+PAC `PT_GNU_PROPERTY` note + 64 KiB guard gaps (`zerolang-neon-arm64-v1`) |
 
 ## Commands
 

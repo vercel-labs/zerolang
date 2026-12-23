@@ -18,6 +18,12 @@
  * This module imports nothing from `src/experimental/`. Experimental tools pass
  * `--experimental=<name>` to the spawned child process instead.
  */
+import {
+  ANATOMY_ARCHS,
+  CLI_TARGET_VALUES,
+  CT_MODEL_IDS,
+  PROOF_TARGETS,
+} from "../arch/targets.ts";
 import type { JsonObject, JsonValue } from "./protocol.ts";
 
 export const TOOL_PREFIX = "zero_";
@@ -55,36 +61,13 @@ export type McpToolSpec = {
 
 const LAYOUT_VALUES: readonly string[] = ["envelope", "standalone"];
 const HARDENING_POLICY_VALUES: readonly string[] = ["optional", "required"];
-const PROVE_TARGET_VALUES: readonly string[] = ["linux-x86_64", "linux-aarch64", "wasm32"];
-const PROVE_ARCH_VALUES: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const PROVE_TARGET_VALUES: readonly string[] = PROOF_TARGETS;
+const PROVE_ARCH_VALUES: readonly string[] = ANATOMY_ARCHS;
 const PROVE_MODE_VALUES: readonly string[] = ["full", "functional", "side-channel"];
-const PROVE_CT_MODEL_VALUES: readonly string[] = [
-  "x86_64-doitm-v1",
-  "x86_64-no-mul-v1",
-  "aarch64-dit-v1",
-  "wasm32-ct-v1",
-  "wasm32-ct-strict-v1",
-];
+const PROVE_CT_MODEL_VALUES: readonly string[] = CT_MODEL_IDS;
 const PROVE_SOLVER_VALUES: readonly string[] = ["auto", "none", "z3", "bitwuzla", "portfolio"];
-const FULL_TARGET_VALUES: readonly string[] = [
-  "linux-x86_64",
-  "linux-aarch64",
-  "wasm32",
-  "wasm32-core",
-  "wasm32-wasi",
-  "wasm32-browser",
-  "wasm64",
-  "wasm64-core",
-  "wasm64-browser",
-];
-const HEX_INDEX_TARGET_VALUES: readonly string[] = [
-  "linux-x86_64",
-  "linux-aarch64",
-  "wasm32",
-  "wasm32-core",
-  "wasm32-wasi",
-  "wasm32-browser",
-];
+const FULL_TARGET_VALUES: readonly string[] = CLI_TARGET_VALUES;
+const HEX_INDEX_TARGET_VALUES: readonly string[] = CLI_TARGET_VALUES;
 
 /** The seven tools `zero mcp` exposes, in declaration order. */
 export const MCP_TOOLS: readonly McpToolSpec[] = [
@@ -184,7 +167,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
     argv: ["prove"],
     experimental: "prove",
     description:
-      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, or wasm32 machine code (backed by --experimental=prove).",
+      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, wasm32, or wasm64 machine code (backed by --experimental=prove).",
     options: [
       {
         flag: "target",
@@ -203,13 +186,13 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "wasm",
         prop: "wasm",
         kind: "string",
-        description: "Path to a binary .wasm module for target wasm32",
+        description: "Path to a binary .wasm module for target wasm32 or wasm64",
       },
       {
         flag: "func",
         prop: "func",
         kind: "string",
-        description: "Exported function name or index (required for target wasm32)",
+        description: "Exported function name or index (required for target wasm32 or wasm64)",
       },
       {
         flag: "offset",
@@ -528,7 +511,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "reg",
         prop: "reg",
         kind: "string",
-        description: "Match instructions reading or writing a canonical register (or local.<n> / global.<n> on wasm32)",
+        description: "Match instructions reading or writing a canonical register (or local.<n> / global.<n> on wasm32 or wasm64)",
       },
       {
         flag: "syscall",

@@ -73,7 +73,8 @@ export type WasmInsnCategory =
   | "numeric"
   | "reference"
   | "bulk"
-  | "simd";
+  | "simd"
+  | "atomic";
 
 export type WasmInsn = {
   offset: number;
@@ -99,6 +100,8 @@ export type WasmInsnDecodeOptions = {
   simd?: boolean;
   /** Decode `memarg.offset` as unsigned 64-bit LEB128 (memory64). Defaults to false. */
   memory64?: boolean;
+  /** Decode WebAssembly threads & atomics (`0xfe` prefix opcodes). Defaults to false. */
+  threads?: boolean;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -196,8 +199,10 @@ const MAX_FAIL_HEX_BYTES: number = 64;
 
 export type WasmModuleDecodeOptions = {
   simd?: boolean;
-  /** Allow WebAssembly Memory64 (`0x04`/`0x05` memory limits and 64-bit `memarg` offsets). Defaults to false. */
+  /** Allow WebAssembly Memory64 (`0x04`/`0x05`/`0x07` memory limits and 64-bit `memarg` offsets). Defaults to false. */
   memory64?: boolean;
+  /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory limits and `0xfe` opcodes). Defaults to false. */
+  threads?: boolean;
   /** Skip formatting per-instruction hex strings (`bytesHex: ""`) when callers do not display hex. */
   skipBytesHex?: boolean;
   /** Enforce module byte, local count, instruction count, and block nesting caps (default true). */
@@ -229,6 +234,7 @@ type Cursor = {
   end: number;
   skipBytesHex: boolean;
   memory64: boolean;
+  threads: boolean;
   budget: DecodeBudget;
 };
 
@@ -523,7 +529,7 @@ function readTableLimits(cur: Cursor): ReadVal<WasmLimits> {
   return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false } };
 }
 
-function readMemoryLimits(cur: Cursor, allowMemory64: boolean): ReadVal<WasmLimits> {
+function readMemoryLimits(cur: Cursor, allowMemory64: boolean, allowThreads: boolean): ReadVal<WasmLimits> {
   const start = cur.pos;
   const flags = readU8(cur);
   if (flags.ok === false) return flags;
@@ -532,17 +538,24 @@ function readMemoryLimits(cur: Cursor, allowMemory64: boolean): ReadVal<WasmLimi
     const min = readU32(cur);
     if (min.ok === false) return min;
     if (fl === 0x00) {
-      return { ok: true, value: { min: min.value, max: null, minHi: 0, maxHi: null, memory64: false } };
+      return { ok: true, value: { min: min.value, max: null, minHi: 0, maxHi: null, memory64: false, shared: false } };
     }
     const max = readU32(cur);
     if (max.ok === false) return max;
-    return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false } };
+    return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false, shared: false } };
+  }
+  if (allowThreads && fl === 0x03) {
+    const min = readU32(cur);
+    if (min.ok === false) return min;
+    const max = readU32(cur);
+    if (max.ok === false) return max;
+    return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false, shared: true } };
   }
   if (allowMemory64 && (fl === 0x04 || fl === 0x05)) {
     const min = readU64(cur);
     if (min.ok === false) return min;
     if (fl === 0x04) {
-      return { ok: true, value: { min: min.value.lo, max: null, minHi: min.value.hi, maxHi: null, memory64: true } };
+      return { ok: true, value: { min: min.value.lo, max: null, minHi: min.value.hi, maxHi: null, memory64: true, shared: false } };
     }
     const max = readU64(cur);
     if (max.ok === false) return max;
@@ -554,6 +567,24 @@ function readMemoryLimits(cur: Cursor, allowMemory64: boolean): ReadVal<WasmLimi
         minHi: min.value.hi,
         maxHi: max.value.hi,
         memory64: true,
+        shared: false,
+      },
+    };
+  }
+  if (allowMemory64 && allowThreads && fl === 0x07) {
+    const min = readU64(cur);
+    if (min.ok === false) return min;
+    const max = readU64(cur);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: {
+        min: min.value.lo,
+        max: max.value.lo,
+        minHi: min.value.hi,
+        maxHi: max.value.hi,
+        memory64: true,
+        shared: true,
       },
     };
   }
@@ -1279,6 +1310,61 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
   return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfd SIMD sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
 }
 
+const ATOMIC_MEMARG_MNEMONICS: readonly (string | null)[] = [
+  "memory.atomic.notify", // 0x00
+  "memory.atomic.wait32", // 0x01
+  "memory.atomic.wait64", // 0x02
+  null, // 0x03 atomic.fence (handled separately)
+  null, null, null, null, null, null, null, null, null, null, null, null, // 0x04..0x0f
+  "i32.atomic.load", "i64.atomic.load", "i32.atomic.load8_u", "i32.atomic.load16_u",
+  "i64.atomic.load8_u", "i64.atomic.load16_u", "i64.atomic.load32_u", // 0x10..0x16
+  "i32.atomic.store", "i64.atomic.store", "i32.atomic.store8", "i32.atomic.store16",
+  "i64.atomic.store8", "i64.atomic.store16", "i64.atomic.store32", // 0x17..0x1d
+  "i32.atomic.rmw.add", "i64.atomic.rmw.add", "i32.atomic.rmw8.add_u", "i32.atomic.rmw16.add_u",
+  "i64.atomic.rmw8.add_u", "i64.atomic.rmw16.add_u", "i64.atomic.rmw32.add_u", // 0x1e..0x24
+  "i32.atomic.rmw.sub", "i64.atomic.rmw.sub", "i32.atomic.rmw8.sub_u", "i32.atomic.rmw16.sub_u",
+  "i64.atomic.rmw8.sub_u", "i64.atomic.rmw16.sub_u", "i64.atomic.rmw32.sub_u", // 0x25..0x2b
+  "i32.atomic.rmw.and", "i64.atomic.rmw.and", "i32.atomic.rmw8.and_u", "i32.atomic.rmw16.and_u",
+  "i64.atomic.rmw8.and_u", "i64.atomic.rmw16.and_u", "i64.atomic.rmw32.and_u", // 0x2c..0x32
+  "i32.atomic.rmw.or", "i64.atomic.rmw.or", "i32.atomic.rmw8.or_u", "i32.atomic.rmw16.or_u",
+  "i64.atomic.rmw8.or_u", "i64.atomic.rmw16.or_u", "i64.atomic.rmw32.or_u", // 0x33..0x39
+  "i32.atomic.rmw.xor", "i64.atomic.rmw.xor", "i32.atomic.rmw8.xor_u", "i32.atomic.rmw16.xor_u",
+  "i64.atomic.rmw8.xor_u", "i64.atomic.rmw16.xor_u", "i64.atomic.rmw32.xor_u", // 0x3a..0x40
+  "i32.atomic.rmw.xchg", "i64.atomic.rmw.xchg", "i32.atomic.rmw8.xchg_u", "i32.atomic.rmw16.xchg_u",
+  "i64.atomic.rmw8.xchg_u", "i64.atomic.rmw16.xchg_u", "i64.atomic.rmw32.xchg_u", // 0x41..0x47
+  "i32.atomic.rmw.cmpxchg", "i64.atomic.rmw.cmpxchg", "i32.atomic.rmw8.cmpxchg_u", "i32.atomic.rmw16.cmpxchg_u",
+  "i64.atomic.rmw8.cmpxchg_u", "i64.atomic.rmw16.cmpxchg_u", "i64.atomic.rmw32.cmpxchg_u", // 0x48..0x4e
+];
+
+function decodeFePrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
+  if (!cur.threads) {
+    return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown opcode 0xfe at offset ${String(start)}`);
+  }
+  const sub = readU32(cur);
+  if (sub.ok === false) return sub;
+  const op = sub.value;
+  if (op === 0x03) {
+    const z = readZeroByte(cur, "atomic.fence");
+    if (z.ok === false) return z;
+    return { ok: true, value: makeInsn(cur, start, 0xfe, op, "atomic.fence", "atomic", false, { kind: "none" }) };
+  }
+  const name = op < ATOMIC_MEMARG_MNEMONICS.length ? (ATOMIC_MEMARG_MNEMONICS[op] ?? null) : null;
+  if (name !== null) {
+    const ma = readMemArg(cur);
+    if (ma.ok === false) return ma;
+    return {
+      ok: true,
+      value: makeInsn(cur, start, 0xfe, op, name, "atomic", false, {
+        kind: "memarg",
+        align: ma.value.align,
+        offset: ma.value.offset,
+        offsetHi: ma.value.offsetHi,
+      }),
+    };
+  }
+  return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfe atomic sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+}
+
 function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
   const start = cur.pos;
   const opRes = readU8(cur);
@@ -1441,6 +1527,9 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
   if (op === 0xfd) {
     return decodeFdPrefix(cur, start, allowSimd);
   }
+  if (op === 0xfe) {
+    return decodeFePrefix(cur, start);
+  }
 
   return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown opcode 0x${op.toString(16).padStart(2, "0")} at offset ${String(start)}`);
 }
@@ -1502,6 +1591,7 @@ export function decodeWasmInstructions(
 ): WasmInsnDecodeResult {
   const allowSimd = options.simd ?? true;
   const memory64 = options.memory64 ?? false;
+  const threads = options.threads ?? false;
   const startOffset = options.startOffset ?? 0;
   const endOffset = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
@@ -1533,6 +1623,7 @@ export function decodeWasmInstructions(
     end: endOffset,
     skipBytesHex: false,
     memory64,
+    threads,
     budget: {
       enforce: enforceResourceLimits,
       remainingLocals: MAX_MODULE_LOCALS,
@@ -1675,7 +1766,7 @@ function decodeImportSection(
       if (limits.ok === false) return limits;
       desc = { kind: "table", tableType: { elemType: elemType.value, limits: limits.value } };
     } else if (kind.value === 0x02) {
-      const limits = readMemoryLimits(cur, allowMemory64);
+      const limits = readMemoryLimits(cur, allowMemory64, cur.threads);
       if (limits.ok === false) return limits;
       desc = { kind: "memory", memoryType: { limits: limits.value } };
     } else if (kind.value === 0x03) {
@@ -1740,7 +1831,7 @@ function decodeMemorySection(
     return fail(cur.bytes, "wasm-decode-limit", countPos, `memory section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
   }
   for (let i = 0; i < count.value; i++) {
-    const limits = readMemoryLimits(cur, allowMemory64);
+    const limits = readMemoryLimits(cur, allowMemory64, cur.threads);
     if (limits.ok === false) return limits;
     out.push({ limits: limits.value });
   }
@@ -1966,6 +2057,7 @@ function decodeCodeSection(
       end: bodyEnd,
       skipBytesHex: cur.skipBytesHex,
       memory64: cur.memory64,
+      threads: cur.threads,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2112,6 +2204,7 @@ export function decodeWasmModule(
 ): WasmModuleDecodeResult {
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
+  const allowThreads = options.threads ?? false;
   const skipBytesHex = options.skipBytesHex ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
@@ -2147,7 +2240,7 @@ export function decodeWasmModule(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, budget };
   const sections: WasmDecodedSection[] = [];
   const customSections: WasmCustomSection[] = [];
   const types: WasmFuncType[] = [];
@@ -2206,7 +2299,7 @@ export function decodeWasmModule(
       );
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, budget };
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {

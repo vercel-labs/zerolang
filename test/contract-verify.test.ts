@@ -509,14 +509,21 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys-arm64/close", code: "opcode-not-allowed" },
   { id: "sys-arm64/exit", code: "opcode-not-allowed" },
   { id: "sys-arm64/fstat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wait", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wake", code: "opcode-not-allowed" },
   { id: "sys-arm64/getcwd", code: "opcode-not-allowed" },
   { id: "sys-arm64/getdents64", code: "opcode-not-allowed" },
   { id: "sys-arm64/mmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mmap_guarded", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mprotect_guarded", code: "opcode-not-allowed" },
   { id: "sys-arm64/munmap", code: "opcode-not-allowed" },
   { id: "sys-arm64/newfstatat", code: "opcode-not-allowed" },
   { id: "sys-arm64/openat", code: "opcode-not-allowed" },
   { id: "sys-arm64/read", code: "opcode-not-allowed" },
+  { id: "sys-arm64/seccomp_install", code: "opcode-not-allowed" },
+  { id: "sys-arm64/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys-arm64/write", code: "opcode-not-allowed" },
+  { id: "sys-arm64/write_all", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

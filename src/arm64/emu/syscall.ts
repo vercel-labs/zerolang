@@ -28,6 +28,7 @@ import type { Arm64Cpu } from "./state.ts";
 export const SYS_RESULT_CONTINUE: number = 0;
 export const SYS_RESULT_EXIT: number = 1;
 export const SYS_RESULT_SECCOMP: number = 2;
+export const SYS_RESULT_TIMEOUT: number = 3;
 
 export const SIGSYS: number = 31;
 
@@ -39,6 +40,7 @@ const AT_FDCWD_32: number = -100;
 const EPERM: number = 1;
 const ENOENT: number = 2;
 const EBADF: number = 9;
+const EAGAIN: number = 11;
 const ENOMEM: number = 12;
 const EACCES: number = 13;
 const EFAULT: number = 14;
@@ -49,6 +51,7 @@ const EFBIG: number = 27;
 const ENOSPC: number = 28;
 const EROFS: number = 30;
 const ENOSYS: number = 38;
+const ETIMEDOUT: number = 110;
 
 const O_ACCMODE: number = 3;
 const O_WRONLY: number = 1;
@@ -113,6 +116,7 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "rt_sigprocmask", nr: 135 },
   { name: "rt_sigreturn", nr: 139 },
   { name: "uname", nr: 160 },
+  { name: "prctl", nr: 167 },
   { name: "getpid", nr: 172 },
   { name: "getuid", nr: 174 },
   { name: "geteuid", nr: 175 },
@@ -123,11 +127,13 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "brk", nr: 214 },
   { name: "munmap", nr: 215 },
   { name: "mremap", nr: 216 },
+  { name: "clone", nr: 220 },
   { name: "mmap", nr: 222 },
   { name: "fadvise64", nr: 223 },
   { name: "mprotect", nr: 226 },
   { name: "madvise", nr: 233 },
   { name: "prlimit64", nr: 261 },
+  { name: "seccomp", nr: 277 },
   { name: "getrandom", nr: 278 },
   { name: "statx", nr: 291 },
   { name: "rseq", nr: 293 },
@@ -252,6 +258,8 @@ export class Arm64SyscallEnv {
   private totalOutputBytes: number = 0;
   private createdOutputFiles: number = 0;
   public exitCode: number = 0;
+  public wallDeadlineMs: number = 0;
+  public blockedMs: number = 0;
 
   constructor(
     allowed: Set<number>,
@@ -984,7 +992,7 @@ export class Arm64SyscallEnv {
 
     // clock_gettime (113)
     if (nr === 113) {
-      const nowMs: number = Date.now();
+      const nowMs: number = Date.now() + this.blockedMs;
       const sec: number = Math.floor(nowMs / 1000);
       const nsec: number = (nowMs % 1000) * 1000000;
       const buf = new Uint8Array(16);
@@ -1015,6 +1023,90 @@ export class Arm64SyscallEnv {
         if (!mem.writeGuestBytes(a3, buf, 16)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       }
       this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // futex (98): single-threaded FUTEX_WAIT / FUTEX_WAKE semantics
+    if (nr === 98) {
+      const opNoPriv: number = (a1 & ~0x80) >>> 0;
+      if ((a0 & 3) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (opNoPriv === 0) {
+        // FUTEX_WAIT: validate optional timespec (a3) before checking *uaddr == val
+        let waitMs: number = -1; // -1 means indefinite wait (a3 === 0)
+        if (a3 !== 0) {
+          const tsRaw = mem.readGuestBytes(a3, 16, 16);
+          if (tsRaw === null) {
+            this.setRet(cpu, -EFAULT);
+            return SYS_RESULT_CONTINUE;
+          }
+          const tvSecLo: number = getU32Le(tsRaw, 0);
+          const tvSecHi: number = getU32Le(tsRaw, 4);
+          const tvNsecLo: number = getU32Le(tsRaw, 8);
+          const tvNsecHi: number = getU32Le(tsRaw, 12);
+          if ((tvSecHi & 0x80000000) !== 0 || (tvNsecHi & 0x80000000) !== 0 || tvNsecHi !== 0 || tvNsecLo >= 1_000_000_000) {
+            this.setRet(cpu, -EINVAL);
+            return SYS_RESULT_CONTINUE;
+          }
+          if (tvSecHi !== 0 || tvSecLo > 86_400_000) {
+            waitMs = Number.MAX_SAFE_INTEGER;
+          } else {
+            waitMs = tvSecLo * 1000 + Math.ceil(tvNsecLo / 1_000_000);
+          }
+        }
+        const raw = mem.readGuestBytes(a0, 4, 4);
+        if (raw === null) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+        const cur: number = getU32Le(raw, 0);
+        const expected: number = a2 >>> 0;
+        if (cur !== expected) {
+          this.setRet(cpu, -EAGAIN);
+          return SYS_RESULT_CONTINUE;
+        }
+        // Matching FUTEX_WAIT blocks in this single-threaded emulator (no peer can wake it).
+        // If no timeout is given or the requested timeout meets/exceeds the runner's remaining
+        // wall deadline, the runner times out rather than letting the guest take its timeout path.
+        if (waitMs < 0) {
+          return SYS_RESULT_TIMEOUT;
+        }
+        if (waitMs === 0) {
+          this.setRet(cpu, -ETIMEDOUT);
+          return SYS_RESULT_CONTINUE;
+        }
+        const effectiveNowMs: number = Date.now() + this.blockedMs;
+        if (this.wallDeadlineMs > 0 && effectiveNowMs + waitMs >= this.wallDeadlineMs) {
+          return SYS_RESULT_TIMEOUT;
+        }
+        this.blockedMs += waitMs;
+        this.setRet(cpu, -ETIMEDOUT);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (opNoPriv === 1) {
+        // FUTEX_WAKE: verify uaddr is readable; 0 other threads waiting
+        const raw = mem.readGuestBytes(a0, 4, 4);
+        if (raw === null) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, -ENOSYS);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // prctl (167): accept PR_SET_NO_NEW_PRIVS(38, 1, 0, 0, 0)
+    if (nr === 167) {
+      const a4: number = u64ToAddr(cpu.getRegLo(4, false), cpu.getRegHi(4, false));
+      if (a0 === 38 && a1 === 1 && a2 === 0 && a3 === 0 && a4 === 0) {
+        this.setRet(cpu, 0);
+      } else {
+        this.setRet(cpu, -EINVAL);
+      }
       return SYS_RESULT_CONTINUE;
     }
 

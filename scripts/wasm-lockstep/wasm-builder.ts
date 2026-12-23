@@ -108,6 +108,10 @@ export function fcOp(sub: number, ...imm: number[]): number[] {
   return [0xfc, ...uleb(sub), ...imm];
 }
 
+export function feOp(sub: number, ...imm: number[]): number[] {
+  return [0xfe, ...uleb(sub), ...imm];
+}
+
 export function str(text: string): number[] {
   const enc = Buffer.from(text, "utf8");
   return [...uleb(enc.length), ...enc];
@@ -158,7 +162,7 @@ export type BuilderData =
 export type ModuleSpec = {
   types?: readonly { params: readonly number[]; results: readonly number[] }[];
   funcs: readonly BuilderFunc[];
-  memory?: { min: number; max?: number; memory64?: boolean; exportName?: string };
+  memory?: { min: number; max?: number; memory64?: boolean; shared?: boolean; exportName?: string };
   tables?: readonly BuilderTable[];
   globals?: readonly BuilderGlobal[];
   elems?: readonly BuilderElem[];
@@ -225,15 +229,16 @@ export function buildWasm(spec: ModuleSpec): Uint8Array {
   // Section 5: Memory
   if (spec.memory !== undefined) {
     let lim: number[];
+    const isShared = spec.memory.shared === true;
     if (spec.memory.memory64 === true) {
       lim =
         spec.memory.max !== undefined
-          ? [0x05, ...uleb64(BigInt(spec.memory.min)), ...uleb64(BigInt(spec.memory.max))]
+          ? [isShared ? 0x07 : 0x05, ...uleb64(BigInt(spec.memory.min)), ...uleb64(BigInt(spec.memory.max))]
           : [0x04, ...uleb64(BigInt(spec.memory.min))];
     } else {
       lim =
         spec.memory.max !== undefined
-          ? [0x01, ...uleb(spec.memory.min), ...uleb(spec.memory.max)]
+          ? [isShared ? 0x03 : 0x01, ...uleb(spec.memory.min), ...uleb(spec.memory.max)]
           : [0x00, ...uleb(spec.memory.min)];
     }
     out.push(...section(5, vec([lim])));

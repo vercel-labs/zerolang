@@ -160,6 +160,7 @@ export type Arm64Stmt =
   | { kind: "storeVecMulti"; baseReg: number; nregs: 1 | 2 | 3 | 4; bytesPerReg: 8 | 16; addr: Arm64Addr; requiredAlign?: 1 | 16 }
   | { kind: "setFlags"; spec: Arm64FlagSpec }
   | { kind: "branch"; target: number }
+  | { kind: "branchIndirect"; reg: Arm64RegPlace }
   | { kind: "branchCond"; cc: string; target: number; fallthrough: number }
   | { kind: "branchZero"; width: Arm64Width; nonZero: boolean; reg: Arm64RegPlace; target: number; fallthrough: number }
   | { kind: "branchBit"; nonZero: boolean; bit: number; reg: Arm64RegPlace; target: number; fallthrough: number }

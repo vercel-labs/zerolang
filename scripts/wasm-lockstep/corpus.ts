@@ -20,6 +20,7 @@ import {
   f32Const,
   f64Const,
   fcOp,
+  feOp,
   i32Const,
   i64Const,
   simdOp,
@@ -57,6 +58,8 @@ export type CorpusCase = {
   expectTrap: boolean;
   /** True when the trap happens during module instantiation rather than export invocation. */
   instantiateTrap?: boolean;
+  /** Allowed trap classes for simultaneous faults where engines differ (e.g., V8 static-offset OOB vs Wasmtime unaligned). */
+  expectTrapSet?: readonly string[];
   checkModes?: readonly ValueCheckMode[];
   /** Optional linear memory dump range `(offset, length)` to compare across engines (via exported helper or runner). */
   notes?: string;
@@ -955,6 +958,199 @@ function makeMemory64Cases(): CorpusCase[] {
   return cases;
 }
 
+function makeThreadsAtomicsCases(): CorpusCase[] {
+  const cases: CorpusCase[] = [];
+
+  // 1. wasm32 shared memory module exercising loads, stores, RMWs, narrow cmpxchg, fence, wait/notify, grow, and traps.
+  const t32 = buildWasm({
+    memory: { min: 1, max: 2, shared: true },
+    funcs: [
+      {
+        name: "store_load_32_64",
+        params: [],
+        results: [T_I64],
+        body: [
+          ...i32Const(0), ...i32Const(0x12345678), ...feOp(0x17, 2, 0), // i32.atomic.store [0]
+          ...i32Const(8), ...i64Const(0x0123456789abcdefn), ...feOp(0x18, 3, 0), // i64.atomic.store [8]
+          ...feOp(0x03, 0x00), // atomic.fence
+          ...i32Const(0), ...feOp(0x10, 2, 0), 0xad, // i32.atomic.load [0] -> i64.extend_i32_u
+          ...i32Const(8), ...feOp(0x11, 3, 0), // i64.atomic.load [8]
+          0x85, // i64.xor
+        ],
+      },
+      {
+        name: "subword_rmw_wrap",
+        params: [],
+        results: [T_I64],
+        body: [
+          // rmw8.add_u: store 0xff, add 0x1ff -> returns 255, byte becomes 0xfe (254)
+          ...i32Const(16), ...i32Const(0xff), ...feOp(0x19, 0, 0),
+          ...i32Const(16), ...i32Const(0x1ff), ...feOp(0x20, 0, 0), // i32.atomic.rmw8.add_u -> 255
+          ...i32Const(16), ...feOp(0x12, 0, 0), // i32.atomic.load8_u -> 254
+          0x6a, // 255 + 254 = 509
+          // rmw16.sub_u: store 0x0001, sub 2 -> returns 1, u16 becomes 0xffff (65535)
+          ...i32Const(20), ...i32Const(1), ...feOp(0x1a, 1, 0),
+          ...i32Const(20), ...i32Const(2), ...feOp(0x28, 1, 0), // i32.atomic.rmw16.sub_u -> 1
+          ...i32Const(20), ...feOp(0x13, 1, 0), // i32.atomic.load16_u -> 65535
+          0x6a, 0x6a, 0xad, // extend_i32_u
+          // i64.atomic.rmw32.or_u + load32_u zero-extension
+          ...i32Const(24), ...i64Const(0x80000001n), ...feOp(0x1d, 2, 0),
+          ...i32Const(24), ...i64Const(0x00000004n), ...feOp(0x39, 2, 0), // old=0x80000001n
+          ...i32Const(24), ...feOp(0x16, 2, 0), // new=0x80000005n
+          0x7c, 0x7c, // i64.add twice
+        ],
+      },
+      {
+        name: "rmw_all_ops_i64",
+        params: [],
+        results: [T_I64],
+        body: [
+          ...i32Const(32), ...i64Const(0x00ff00ff00ff00ffn), ...feOp(0x18, 3, 0),
+          ...i32Const(32), ...i64Const(0x0f0f0f0f0f0f0f0fn), ...feOp(0x2d, 3, 0), 0x1a, // i64.atomic.rmw.and
+          ...i32Const(32), ...i64Const(0xf000000000000000n), ...feOp(0x34, 3, 0), 0x1a, // i64.atomic.rmw.or
+          ...i32Const(32), ...i64Const(0x0000000011111111n), ...feOp(0x3b, 3, 0), 0x1a, // i64.atomic.rmw.xor
+          ...i32Const(32), ...i64Const(0x0000000000000007n), ...feOp(0x1f, 3, 0), 0x1a, // i64.atomic.rmw.add
+          ...i32Const(32), ...i64Const(0x0000000000000003n), ...feOp(0x26, 3, 0), 0x1a, // i64.atomic.rmw.sub
+          ...i32Const(32), ...i64Const(0x1122334455667788n), ...feOp(0x42, 3, 0), // i64.atomic.rmw.xchg -> old
+          ...i32Const(32), ...feOp(0x11, 3, 0), // load new
+          0x85, // xor
+        ],
+      },
+      {
+        name: "cmpxchg_narrow_and_wide",
+        params: [],
+        results: [T_I32],
+        body: [
+          // Narrow cmpxchg: byte at [48] is 0x00; expected=0x100 truncates to 0x00 -> SUCCEEDS, writes 0x5a!
+          ...i32Const(48), ...i32Const(0x100), ...i32Const(0x5a), ...feOp(0x4a, 0, 0), // old=0
+          ...i32Const(48), ...feOp(0x12, 0, 0), // loaded=0x5a
+          0x6a,
+          // Mismatching cmpxchg on [48]: expected=0x00 != 0x5a -> returns 0x5a, leaves 0x5a
+          ...i32Const(48), ...i32Const(0x00), ...i32Const(0x99), ...feOp(0x4a, 0, 0),
+          0x6a,
+          ...i32Const(48), ...feOp(0x12, 0, 0),
+          0x6a,
+          // Wide i32.atomic.rmw.cmpxchg hit then miss
+          ...i32Const(52), ...i32Const(0), ...i32Const(77), ...feOp(0x48, 2, 0), // returns 0, stores 77
+          0x6a,
+          ...i32Const(52), ...i32Const(77), ...i32Const(88), ...feOp(0x48, 2, 0), // returns 77, stores 88
+          0x6a,
+        ],
+      },
+      {
+        name: "wait_notify_shared",
+        params: [],
+        results: [T_I32],
+        body: [
+          // wait32 mismatch -> 1
+          ...i32Const(64), ...i32Const(99), ...i64Const(0n), ...feOp(0x01, 2, 0),
+          // wait32 match timeout=0 -> 2
+          ...i32Const(64), ...i32Const(0), ...i64Const(0n), ...feOp(0x01, 2, 0),
+          0x41, 0x04, 0x74, 0x6a, // + (2 << 4)
+          // wait64 match timeout=0 -> 2
+          ...i32Const(72), ...i64Const(0n), ...i64Const(0n), ...feOp(0x02, 3, 0),
+          0x41, 0x08, 0x74, 0x6a, // + (2 << 8)
+          // notify with count=-1 (u32::MAX) -> 0
+          ...i32Const(64), ...i32Const(-1), ...feOp(0x00, 2, 0),
+          0x6a,
+        ],
+      },
+      {
+        name: "shared_grow",
+        params: [],
+        results: [T_I32],
+        body: [
+          ...i32Const(1), 0x40, 0x00, // grow(1) -> 1
+          ...i32Const(1), 0x40, 0x00, // grow(1) -> -1 (past max 2)
+          0x6a, // 1 + (-1) = 0
+          0x3f, 0x00, // memory.size -> 2
+          0x6a, // 2
+        ],
+      },
+      { name: "trap_unaligned", params: [], results: [T_I32], body: [...i32Const(1), ...feOp(0x10, 2, 0)] },
+      { name: "trap_oob_aligned", params: [], results: [T_I32], body: [...i32Const(65536), ...feOp(0x10, 2, 0)] },
+      // Simultaneous unaligned + static offset > maxBytes (1-page max=1 in t32_1p below)
+    ],
+  });
+
+  const t32OnePage = buildWasm({
+    memory: { min: 1, max: 1, shared: true },
+    funcs: [
+      { name: "trap_sim_off65533", params: [], results: [T_I32], body: [...i32Const(0), ...feOp(0x10, 2, ...uleb64(65533n))] },
+    ],
+  });
+
+  // Unshared memory: atomic load works, notify returns 0, wait32/wait64 trap.
+  const t32Unshared = buildWasm({
+    memory: { min: 1, max: 1, shared: false },
+    funcs: [
+      {
+        name: "unshared_load_notify",
+        params: [],
+        results: [T_I32],
+        body: [
+          ...i32Const(0), ...i32Const(42), ...feOp(0x17, 2, 0),
+          ...i32Const(0), ...feOp(0x10, 2, 0),
+          ...i32Const(0), ...i32Const(1), ...feOp(0x00, 2, 0),
+          0x6a, // 42 + 0 = 42
+        ],
+      },
+      { name: "trap_wait32_unshared", params: [], results: [T_I32], body: [...i32Const(0), ...i32Const(99), ...i64Const(0n), ...feOp(0x01, 2, 0)] },
+      { name: "trap_notify_unshared_unaligned", params: [], results: [T_I32], body: [...i32Const(1), ...i32Const(1), ...feOp(0x00, 2, 0)] },
+    ],
+  });
+
+  // wasm64 shared memory (flags 0x07)
+  const t64 = buildWasm({
+    memory: { min: 1, max: 1, memory64: true, shared: true },
+    funcs: [
+      {
+        name: "m64_atomics",
+        params: [],
+        results: [T_I64],
+        body: [
+          ...i64Const(0n), ...i64Const(100n), ...feOp(0x18, 3, 0),
+          ...i64Const(0n), ...i64Const(23n), ...feOp(0x1f, 3, 0), // old=100, new=123
+          ...i64Const(0n), ...i64Const(123n), ...i64Const(200n), ...feOp(0x49, 3, 0), // old=123, new=200
+          0x7c, // 100 + 123 = 223
+          ...i64Const(0n), ...i64Const(200n), ...i64Const(0n), ...feOp(0x02, 3, 0), 0xad, // wait64 timeout=0 -> 2
+          0x7c, // 225
+          ...i64Const(0n), ...i32Const(-1), ...feOp(0x00, 2, 0), 0xad, // notify -> 0
+          0x7c,
+        ],
+      },
+      { name: "trap_m64_unaligned", params: [], results: [T_I32], body: [...i64Const(65537n), ...feOp(0x10, 2, 0)] },
+      { name: "trap_m64_wrap_aligned", params: [], results: [T_I32], body: [...i64Const(-4n), ...feOp(0x10, 2, 8)] },
+      { name: "trap_m64_wrap_unaligned", params: [], results: [T_I32], body: [...i64Const(-4n), ...feOp(0x10, 2, 5)] },
+      { name: "trap_m64_sim_off65537", params: [], results: [T_I32], body: [...i64Const(0n), ...feOp(0x10, 2, ...uleb64(65537n))] },
+      { name: "trap_m64_sim_max", params: [], results: [T_I32], body: [...i64Const(-1n), ...feOp(0x10, 2, ...uleb64(0xffffffffffffffffn))] },
+    ],
+  });
+
+  cases.push(
+    { id: "threads/store-load-32-64", category: "core", wasm: t32, exportName: "store_load_32_64", args: [], expectTrap: false },
+    { id: "threads/subword-rmw-wrap", category: "core", wasm: t32, exportName: "subword_rmw_wrap", args: [], expectTrap: false },
+    { id: "threads/rmw-all-ops-i64", category: "core", wasm: t32, exportName: "rmw_all_ops_i64", args: [], expectTrap: false },
+    { id: "threads/cmpxchg-narrow-wide", category: "core", wasm: t32, exportName: "cmpxchg_narrow_and_wide", args: [], expectTrap: false },
+    { id: "threads/wait-notify-shared", category: "core", wasm: t32, exportName: "wait_notify_shared", args: [], expectTrap: false },
+    { id: "threads/shared-grow", category: "core", wasm: t32, exportName: "shared_grow", args: [], expectTrap: false },
+    { id: "threads/unshared-load-notify", category: "core", wasm: t32Unshared, exportName: "unshared_load_notify", args: [], expectTrap: false },
+    { id: "threads/m64-atomics", category: "core", wasm: t64, exportName: "m64_atomics", args: [], expectTrap: false },
+    { id: "trap/threads-unaligned", category: "trap", wasm: t32, exportName: "trap_unaligned", args: [], expectTrap: true },
+    { id: "trap/threads-oob-aligned", category: "trap", wasm: t32, exportName: "trap_oob_aligned", args: [], expectTrap: true },
+    { id: "trap/threads-wait32-unshared", category: "trap", wasm: t32Unshared, exportName: "trap_wait32_unshared", args: [], expectTrap: true },
+    { id: "trap/threads-notify-unshared-unaligned", category: "trap", wasm: t32Unshared, exportName: "trap_notify_unshared_unaligned", args: [], expectTrap: true },
+    { id: "trap/threads-sim-off65533", category: "trap", wasm: t32OnePage, exportName: "trap_sim_off65533", args: [], expectTrap: true, expectTrapSet: ["unaligned-atomic", "oob-memory"] },
+    { id: "trap/threads-m64-unaligned", category: "trap", wasm: t64, exportName: "trap_m64_unaligned", args: [], expectTrap: true },
+    { id: "trap/threads-m64-wrap-aligned", category: "trap", wasm: t64, exportName: "trap_m64_wrap_aligned", args: [], expectTrap: true },
+    { id: "trap/threads-m64-wrap-unaligned", category: "trap", wasm: t64, exportName: "trap_m64_wrap_unaligned", args: [], expectTrap: true },
+    { id: "trap/threads-m64-sim-off65537", category: "trap", wasm: t64, exportName: "trap_m64_sim_off65537", args: [], expectTrap: true, expectTrapSet: ["unaligned-atomic", "oob-memory"] },
+    { id: "trap/threads-m64-sim-max", category: "trap", wasm: t64, exportName: "trap_m64_sim_max", args: [], expectTrap: true, expectTrapSet: ["unaligned-atomic", "oob-memory"] },
+  );
+
+  return cases;
+}
+
 export function buildLockstepCorpus(): CorpusCase[] {
   return [
     ...makeCoreNumericCases(),
@@ -962,5 +1158,6 @@ export function buildLockstepCorpus(): CorpusCase[] {
     ...makeNanCases(),
     ...makeTrapCases(),
     ...makeMemory64Cases(),
+    ...makeThreadsAtomicsCases(),
   ];
 }

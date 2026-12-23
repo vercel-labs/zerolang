@@ -176,6 +176,8 @@ export type GuestRun = {
   outcome: GuestOutcome;
   /** rax on return, as a 64-bit hex string. */
   result: string;
+  /** The 16 vector registers as 32-hex strings when the caller asked for them, else null. */
+  vectors?: string[] | null;
   /** The same value read as a signed 64-bit integer. */
   resultDec: string;
   /** Process exit status: the guest's own, or 128 plus the signal that killed it. */

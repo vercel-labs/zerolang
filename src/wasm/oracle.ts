@@ -81,6 +81,7 @@ export type WasmOracleModuleResult =
 export type WasmOracleOptions = {
   simd?: boolean;
   memory64?: boolean;
+  threads?: boolean;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -90,6 +91,7 @@ type Step<T> = { ok: true; value: T; next: number } | WasmOracleFailure;
 
 type ImmTag =
   | "none"
+  | "z0"
   | "bt"
   | "u32"
   | "brt"
@@ -379,7 +381,41 @@ function buildFdTable(): (OpSpec | null)[] {
 
 const CORE_SPEC: readonly (OpSpec | null)[] = buildCoreTable();
 const FC_SPEC: readonly (OpSpec | null)[] = buildFcTable();
+function buildFeTable(): (OpSpec | null)[] {
+  const t: (OpSpec | null)[] = new Array<OpSpec | null>(0x4f).fill(null);
+  t[0x00] = { name: "memory.atomic.notify", imm: "ma" };
+  t[0x01] = { name: "memory.atomic.wait32", imm: "ma" };
+  t[0x02] = { name: "memory.atomic.wait64", imm: "ma" };
+  t[0x03] = { name: "atomic.fence", imm: "z0" };
+  const loadNames: readonly string[] = [
+    "i32.atomic.load", "i64.atomic.load", "i32.atomic.load8_u", "i32.atomic.load16_u",
+    "i64.atomic.load8_u", "i64.atomic.load16_u", "i64.atomic.load32_u",
+  ];
+  for (let i = 0; i < loadNames.length; i++) t[0x10 + i] = { name: loadNames[i] as string, imm: "ma" };
+  const storeNames: readonly string[] = [
+    "i32.atomic.store", "i64.atomic.store", "i32.atomic.store8", "i32.atomic.store16",
+    "i64.atomic.store8", "i64.atomic.store16", "i64.atomic.store32",
+  ];
+  for (let i = 0; i < storeNames.length; i++) t[0x17 + i] = { name: storeNames[i] as string, imm: "ma" };
+  const rmwOps: readonly string[] = ["add", "sub", "and", "or", "xor", "xchg", "cmpxchg"];
+  const rmwPrefixes: readonly string[] = [
+    "i32.atomic.rmw", "i64.atomic.rmw",
+    "i32.atomic.rmw8", "i32.atomic.rmw16",
+    "i64.atomic.rmw8", "i64.atomic.rmw16", "i64.atomic.rmw32",
+  ];
+  for (let g = 0; g < rmwOps.length; g++) {
+    const opName = rmwOps[g] as string;
+    const base = 0x1e + g * 7;
+    for (let s = 0; s < rmwPrefixes.length; s++) {
+      const suffix = s < 2 ? "" : "_u";
+      t[base + s] = { name: `${rmwPrefixes[s] as string}.${opName}${suffix}`, imm: "ma" };
+    }
+  }
+  return t;
+}
+
 const FD_SPEC: readonly (OpSpec | null)[] = buildFdTable();
+const FE_SPEC: readonly (OpSpec | null)[] = buildFeTable();
 
 function stepU8(bytes: readonly number[], pos: number, end: number): Step<number> {
   if (pos >= end) return err(bytes, "oracle-truncated", pos, `unexpected EOF at ${String(pos)}`, 0);
@@ -611,6 +647,7 @@ function stepMemoryLimitsText(
   pos: number,
   end: number,
   allowMemory64: boolean,
+  allowThreads: boolean = false,
 ): Step<{ text: string; memory64: boolean }> {
   const fl = stepU8(bytes, pos, end);
   if (fl.ok === false) return fl;
@@ -628,6 +665,17 @@ function stepMemoryLimitsText(
       next: max.next,
     };
   }
+  if (allowThreads && fl.value === 0x03) {
+    const min = stepVarU32(bytes, fl.next, end);
+    if (min.ok === false) return min;
+    const max = stepVarU32(bytes, min.next, end);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: { text: `i32:shared:${String(min.value)}..${String(max.value)}`, memory64: false },
+      next: max.next,
+    };
+  }
   if (allowMemory64 && (fl.value === 0x04 || fl.value === 0x05)) {
     const min = stepVarU64Text(bytes, fl.next, end);
     if (min.ok === false) return min;
@@ -639,6 +687,17 @@ function stepMemoryLimitsText(
     return {
       ok: true,
       value: { text: `i64:${min.value}..${max.value}`, memory64: true },
+      next: max.next,
+    };
+  }
+  if (allowMemory64 && allowThreads && fl.value === 0x07) {
+    const min = stepVarU64Text(bytes, fl.next, end);
+    if (min.ok === false) return min;
+    const max = stepVarU64Text(bytes, min.next, end);
+    if (max.ok === false) return max;
+    return {
+      ok: true,
+      value: { text: `i64:shared:${min.value}..${max.value}`, memory64: true },
       next: max.next,
     };
   }
@@ -690,6 +749,12 @@ function stepBlockTypeText(bytes: readonly number[], pos: number, end: number): 
 
 function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag, isMemory64: boolean): Step<string> {
   if (tag === "none") return { ok: true, value: "", next: pos };
+  if (tag === "z0") {
+    const b = stepU8(bytes, pos, end);
+    if (b.ok === false) return b;
+    if (b.value !== 0x00) return err(bytes, "oracle-bad-reserved", pos, `expected 0x00 at ${String(pos)}`);
+    return { ok: true, value: "", next: b.next };
+  }
   if (tag === "bt") return stepBlockTypeText(bytes, pos, end);
   if (tag === "u32") {
     const v = stepVarU32(bytes, pos, end);
@@ -852,6 +917,7 @@ function stepOneInsn(
   end: number,
   allowSimd: boolean,
   isMemory64: boolean = false,
+  allowThreads: boolean = false,
 ): Step<WasmOracleInsn> {
   const opStep = stepU8(bytes, pos, end);
   if (opStep.ok === false) return opStep;
@@ -878,6 +944,17 @@ function stepOneInsn(
     immStart = sub.next;
     if (spec === null) {
       return err(bytes, "oracle-unknown-op", pos, `unknown 0xfd sub-opcode ${String(sub.value)} at ${String(pos)}`, sub.next - pos);
+    }
+  } else if (op === 0xfe) {
+    if (allowThreads === false) {
+      return err(bytes, "oracle-unknown-op", pos, `unknown opcode 0xfe at ${String(pos)}`);
+    }
+    const sub = stepVarU32(bytes, opStep.next, end);
+    if (sub.ok === false) return sub;
+    spec = sub.value < FE_SPEC.length ? (FE_SPEC[sub.value] as OpSpec | null) : null;
+    immStart = sub.next;
+    if (spec === null) {
+      return err(bytes, "oracle-unknown-op", pos, `unknown 0xfe sub-opcode ${String(sub.value)} at ${String(pos)}`, sub.next - pos);
     }
   } else {
     spec = CORE_SPEC[op] as OpSpec | null;
@@ -908,12 +985,13 @@ function stepExpr(
   end: number,
   allowSimd: boolean,
   isMemory64: boolean = false,
+  allowThreads: boolean = false,
 ): Step<WasmOracleInsn[]> {
   const insns: WasmOracleInsn[] = [];
   const stack: string[] = [];
   let cur = pos;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads);
     if (one.ok === false) return one;
     const insn = one.value;
     insns.push(insn);
@@ -953,6 +1031,7 @@ export function decodeWasmInstructionsWithOracle(
 ): WasmOracleInsnResult {
   const allowSimd = options.simd ?? true;
   const isMemory64 = options.memory64 ?? false;
+  const allowThreads = options.threads ?? false;
   const start = options.startOffset ?? 0;
   const end = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
@@ -966,7 +1045,7 @@ export function decodeWasmInstructionsWithOracle(
     return err(bytes, "oracle-bad-range", 0, `bad slice [${String(start)}, ${String(end)})`, 0);
   }
   if (requireEnd) {
-    const expr = stepExpr(bytes, start, end, allowSimd, isMemory64);
+    const expr = stepExpr(bytes, start, end, allowSimd, isMemory64, allowThreads);
     if (expr.ok === false) return expr;
     if (expr.next !== end) {
       return err(bytes, "oracle-trailing", expr.next, `trailing bytes after end at ${String(expr.next)}`);
@@ -976,7 +1055,7 @@ export function decodeWasmInstructionsWithOracle(
   const insns: WasmOracleInsn[] = [];
   let cur = start;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads);
     if (one.ok === false) return one;
     insns.push(one.value);
     cur = one.next;
@@ -987,10 +1066,11 @@ export function decodeWasmInstructionsWithOracle(
 /** Independently decodes a complete `.wasm` binary module. */
 export function decodeWasmModuleWithOracle(
   bytes: readonly number[],
-  options: { simd?: boolean; memory64?: boolean } = {},
+  options: { simd?: boolean; memory64?: boolean; threads?: boolean } = {},
 ): WasmOracleModuleResult {
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
+  const allowThreads = options.threads ?? false;
   if (bytes.length < 8) {
     return err(bytes, "oracle-truncated", 0, `module shorter than 8 bytes`, bytes.length);
   }
@@ -1116,7 +1196,7 @@ export function decodeWasmModuleWithOracle(
           s = lim.next;
           importSummaries.push(`table:${mod.value}.${fld.value}:${rt}:${lim.value}`);
         } else if (kind.value === 0x02) {
-          const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64);
+          const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64, allowThreads);
           if (lim.ok === false) return lim;
           s = lim.next;
           if (!mem0Resolved) {
@@ -1167,7 +1247,7 @@ export function decodeWasmModuleWithOracle(
       if (cnt.ok === false) return cnt;
       s = cnt.next;
       for (let i = 0; i < cnt.value; i++) {
-        const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64);
+        const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64, allowThreads);
         if (lim.ok === false) return lim;
         if (!mem0Resolved) {
           mem0Resolved = true;
@@ -1188,7 +1268,7 @@ export function decodeWasmModuleWithOracle(
         const mut = stepU8(bytes, vtB.next, payloadEnd);
         if (mut.ok === false) return mut;
         if (mut.value !== 0 && mut.value !== 1) return err(bytes, "oracle-bad-mut", vtB.next, `bad mut at ${String(vtB.next)}`);
-        const expr = stepExpr(bytes, mut.next, payloadEnd, allowSimd);
+        const expr = stepExpr(bytes, mut.next, payloadEnd, allowSimd, mem0Is64, allowThreads);
         if (expr.ok === false) return expr;
         globalSummaries.push(`${mut.value === 1 ? "mut" : "const"}:${vt}=${summarizeExpr(expr.value)}`);
         s = expr.next;
@@ -1238,7 +1318,7 @@ export function decodeWasmModuleWithOracle(
             ti = tStep.value;
             s = tStep.next;
           }
-          const off = stepExpr(bytes, s, payloadEnd, allowSimd);
+          const off = stepExpr(bytes, s, payloadEnd, allowSimd, mem0Is64, allowThreads);
           if (off.ok === false) return off;
           s = off.next;
           head += `:active:t=${String(ti)}:off=${summarizeExpr(off.value)}`;
@@ -1265,7 +1345,7 @@ export function decodeWasmModuleWithOracle(
         const items: string[] = [];
         if ((f & 4) !== 0) {
           for (let j = 0; j < n.value; j++) {
-            const ex = stepExpr(bytes, s, payloadEnd, allowSimd);
+            const ex = stepExpr(bytes, s, payloadEnd, allowSimd, mem0Is64, allowThreads);
             if (ex.ok === false) return ex;
             items.push(summarizeExpr(ex.value));
             s = ex.next;
@@ -1319,7 +1399,7 @@ export function decodeWasmModuleWithOracle(
           bCur = vtB.next;
         }
         const insnsStart = bCur;
-        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64);
+        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64, allowThreads);
         if (expr.ok === false) return expr;
         if (expr.next !== bodyEnd) {
           return err(bytes, "oracle-trailing", expr.next, `trailing bytes in func ${String(i)}`);
@@ -1356,7 +1436,7 @@ export function decodeWasmModuleWithOracle(
             mi = mStep.value;
             s = mStep.next;
           }
-          const off = stepExpr(bytes, s, payloadEnd, allowSimd);
+          const off = stepExpr(bytes, s, payloadEnd, allowSimd, mem0Is64, allowThreads);
           if (off.ok === false) return off;
           s = off.next;
           head += `:active:m=${String(mi)}:off=${summarizeExpr(off.value)}`;

@@ -138,8 +138,6 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       "r2",
       "--leaf",
       ARM64_RET_LEN_HEX,
-      "--intent",
-      "return input length",
     ]);
     assert.equal(r2Write.status, 0, r2Write.stderr || r2Write.stdout);
     // Remove current revision pointer and install the multi-range public test suite.

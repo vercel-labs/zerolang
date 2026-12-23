@@ -54,9 +54,9 @@ on the built-in interpreter.
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 | `zero pack` | | [WebAssembly hex tools](/docs/wasm/hex-tools) | Writes exact raw bytes from an authored `.hex` file to `--out` |
 | `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
-| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, or Memory64 module against a target and profile |
-| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32` or `wasm64` `.wasm` module on the built-in interpreter |
-| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32` or `wasm64` leaf or module under a profile |
+| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, Memory64, or Threads/Atomics module against a target and profile |
+| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32`, `wasm64`, or WebAssembly Threads `.wasm` module on the built-in interpreter |
+| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
 | `zero coverage` | | [Coverage](/docs/cli/coverage) | Reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
@@ -70,8 +70,8 @@ change or be removed without a major release.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` (`docs/experimental/hex-index.md`) |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` ([Proving routines](/docs/prove)) |
+| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads` (`docs/experimental/hex-index.md`) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, and unshared `wasm32-threads` / `wasm64-threads` ([Proving routines](/docs/prove)) |
 
 ## Exit codes
 
@@ -79,7 +79,7 @@ change or be removed without a major release.
 | --- | --- | --- |
 | <Num>0</Num> | The command ran: the leaf verified, the bundle is valid, the guest returned or exited cleanly, or the project operation was accepted | `stdout` (JSON) |
 | <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON), except an image the ELF loader refuses, which is one JSON line on `stderr` |
-| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
+| <Num>2</Num> | The command could not run: no command, an unknown command, an unknown, missing, or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
 
 A non-zero status still prints its JSON report. Which stream it goes to and which fields it carries
 depend on the command, and the [failure and refusal page](/docs/reference/failure-codes) has a table
@@ -106,15 +106,15 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.15.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.16.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
+{"name":"zero","version":"0.16.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.15.0 (linux-x86_64)`, where the value
+Without `--json`, `zero --version` prints one line, `zero 0.16.0 (linux-x86_64)`, where the value
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
 

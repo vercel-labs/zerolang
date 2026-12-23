@@ -50,6 +50,7 @@ export {
   callExport,
   clearBreakpoints,
   clearWatchpoints,
+  completeBlockedWait,
   inspectState,
   instantiateModule,
   prepareCall,
@@ -86,6 +87,7 @@ export {
 } from "./i64.ts";
 export {
   DEFAULT_LIMITS,
+  DEFAULT_MAX_VIRTUAL_WAIT_NS,
   VAL_EXTERNREF,
   VAL_F32,
   VAL_F64,
@@ -120,9 +122,12 @@ export {
   type HostTable,
   type ImportEntry,
   type InstantiateOptions,
+  type InterferenceOptions,
   type MemoryAccessEvent,
+  type RaceAccessKind,
   type ReturnEvent,
   type RuntimeLimits,
+  type SchedulerWaitBridge,
   type StateSnapshot,
   type StepResult,
   type StepTraceEvent,
@@ -134,3 +139,29 @@ export {
   type WatchpointHit,
   type WatchpointSpec,
 } from "./types.ts";
+export {
+  DEFAULT_MAX_RACE_SHADOW_BYTES,
+  MAX_REPORTED_CONFLICTS,
+  SparseRaceLinter,
+  type RaceConflict,
+  type RaceDetectionStatus,
+  type RaceLintReport,
+} from "./race-lint.ts";
+export {
+  DEFAULT_MAX_THREADS,
+  DEFAULT_MAX_WAITERS_PER_ADDRESS,
+  DEFAULT_NS_PER_STEP,
+  DEFAULT_QUANTUM,
+  HARD_MAX_THREADS,
+  clockAddU64,
+  clockCmp,
+  runCooperativeThreads,
+  type SchedulePolicy,
+  type SchedulerOptions,
+  type SchedulerRunResult,
+  type SchedulerStatus,
+  type ThreadPlanEntry,
+  type VirtualClock96,
+  type WorkerState,
+  type WorkerSummary,
+} from "./scheduler.ts";
