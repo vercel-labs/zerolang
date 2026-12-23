@@ -766,7 +766,10 @@ Statically accepted bytes are still treated as hostile.
   store into it, and the default stays read-only. `--dump-input FILE` writes the input
   region back after the run, read by the tracer at the return trap, so a case compares its
   post images. All three are refused for whole-program runs, and `--regs` is refused on an
-  AArch64 helper.
+  AArch64 helper. The built-in AArch64 emulator has no case mode, so a request that names
+  any of the three is refused with `case-mode-unsupported` instead of being dropped. A run
+  that faults, traps, or times out returns its structured verdict with no post image:
+  `inputAfter` is absent because the guest never reached its return trap.
 - A failure returns structured JSON: `range_id`, `offset`, `instruction_bytes`,
   `violated_invariant`, the minimized failing input, expected versus actual output,
   and, when a predicted trace was supplied, the first divergent instruction offset with

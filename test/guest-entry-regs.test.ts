@@ -93,6 +93,35 @@ test("a writable input accepts a store and the dump returns the post image", () 
   assert.deepEqual(Array.from(reply.inputAfter ?? []), [0x2a, 0, 0, 0, 0, 0, 0, 0]);
 });
 
+test("a run that faults keeps its structured verdict even when a dump was requested", () => {
+  const reply = runOrSkip(leaf(STORE_42, { dumpInput: true }));
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "fault", "the fault is still reported");
+  assert.equal(reply.inputAfter ?? null, null, "a run that never returned has no post image");
+});
+
+test("dump paths keep the separator of the host run directory", () => {
+  assert.equal(dumpInputPath("/tmp/x/stdin.bin"), "/tmp/x/input-after.bin");
+  assert.equal(dumpInputPath("C:\\Users\\agent\\run\\stdin.bin"), "C:\\Users\\agent\\run\\input-after.bin");
+  assert.equal(dumpInputPath("stdin.bin"), "input-after.bin");
+});
+
+test("the built-in AArch64 emulator refuses case options instead of ignoring them", () => {
+  // ret
+  const armRet = [0xc0, 0x03, 0x5f, 0xd6];
+  const withRegs = runGuest({
+    ...leaf(armRet),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "1" },
+  });
+  assert.equal(withRegs.error, "case-mode-unsupported");
+  const withDump = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, dumpInput: true });
+  assert.equal(withDump.error, "case-mode-unsupported");
+  const withRw = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, rwInput: true });
+  assert.equal(withRw.error, "case-mode-unsupported");
+});
+
 test("the default input stays read-only, so a store faults without the flag", () => {
   const reply = runOrSkip(leaf(STORE_42));
   if (reply === null) return;

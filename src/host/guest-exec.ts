@@ -12,7 +12,7 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -506,17 +506,23 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.rwInput === true) args.push("--rw-input");
   if (req.dumpInput === true) {
     args.push("--dump-input");
-    args.push(dumpInputPath(stdinPath));
+    args.push(guestPath(dumpInputPath(stdinPath)));
   }
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
 }
 
-/** Where the helper writes the input region back when a request asks for a dump. */
+/**
+ * Where the helper writes the input region back when a request asks for a dump. The run
+ * directory is a host path, so a Windows caller's backslashes and a POSIX caller's slashes
+ * both have to be preserved: the helper is handed the guest form of this same path.
+ */
 export function dumpInputPath(stdinPath: string): string {
-  const cut = stdinPath.lastIndexOf("/");
-  const dir = cut < 0 ? "" : stdinPath.slice(0, cut);
-  return (dir === "" ? "" : dir + "/") + "input-after.bin";
+  const slash = stdinPath.lastIndexOf("/");
+  const backslash = stdinPath.lastIndexOf("\\");
+  const cut = slash > backslash ? slash : backslash;
+  if (cut < 0) return "input-after.bin";
+  return stdinPath.slice(0, cut + 1) + "input-after.bin";
 }
 
 function isNativeArm64Linux(): boolean {
@@ -624,6 +630,18 @@ export function runGuest(req: GuestRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+    /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
+     * no writable data mapping, so case options are refused instead of being dropped: a
+     * reply that looked successful while ignoring them would be a wrong answer. */
+    if (req.regs !== undefined || req.rwInput === true || req.dumpInput === true) {
+      return {
+        run: emptyRun(),
+        error: "case-mode-unsupported",
+        detail: "the built-in AArch64 emulator has no entry-register or case-data mode",
+        verified: false,
+        verification: null,
+      };
+    }
     const emu = runArm64LeafEmu({
       code: req.code,
       stdin: req.stdin,
@@ -650,7 +668,8 @@ export function runGuest(req: GuestRequest): RunReply {
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
   let inputAfter: Uint8Array | null = null;
   if (req.dumpInput === true && reply.error === "") {
-    inputAfter = new Uint8Array(readFileSync(dumpInputPath(stdinPath)));
+    const dumped: string = dumpInputPath(stdinPath);
+    if (existsSync(dumped)) inputAfter = new Uint8Array(readFileSync(dumped));
   }
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;

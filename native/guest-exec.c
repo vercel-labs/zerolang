@@ -1496,6 +1496,11 @@ static void child_run(const guest_plan *plan) {
   }
   g_entry_regs[0] = plan->entry_regs_given & 1u ? plan->entry_regs[0] : (uint64_t)(uintptr_t)buf;
   g_entry_regs[1] = plan->entry_regs_given & 2u ? plan->entry_regs[1] : plan->input_len;
+#else
+  /* The AArch64 stub loads x0 and x1 from these two symbols, and it has no register table,
+   * so the leaf ABI values still have to be written here. */
+  g_entry_buf = buf;
+  g_entry_len = plan->input_len;
 #endif
   g_entry_stack = stack_top;
 
