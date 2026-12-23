@@ -326,6 +326,35 @@ test("darwin-aarch64 checks source locations and rejects incompatible inputs and
     "--range", "leaf_main:0:128", "--leaf", LENGTH_LEAF]).status, 2);
 });
 
+test("darwin-aarch64 packs and runs a word counter on files up to 4096 bytes", () => {
+  const dir = makeScratch("zero-darwin-words-");
+  const file = join(ROOT, "test/fixtures/arm64/count-words.hex");
+  const code = join(dir, "words.bin");
+  const input = join(dir, "input");
+  const target = ["--target", "darwin-aarch64"];
+  const verified = runCli(["verify-leaf", ...target, "--file", file]);
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  const packed = runCli(["pack", "--file", file, "--out", code]);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+  const leaf = parseJsonOut(verified.stdout).leaf as JsonRecord;
+  assert.equal(leaf.bytes, 72);
+  assert.equal(parseJsonOut(packed.stdout).sha256, leaf.sha256);
+
+  const args = ["run-leaf", ...target, "--code", code, "--stdin", input];
+  for (const text of ["", " \t\n\v\f\r", "  one\ttwo\nthree\vfour\ffive\rsix", "नमस्ते दुनिया", "a ".repeat(2048)]) {
+    writeFileSync(input, text);
+    const result = runCli(args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const body = parseJsonOut(result.stdout);
+    assert.equal(body.verified, true);
+    assert.equal(body.resultDec, String(text.match(/[^ \t\n\v\f\r]+/g)?.length ?? 0));
+  }
+  writeFileSync(input, "a".repeat(4097));
+  const rejected = runCli(args);
+  assert.equal(rejected.status, 2);
+  assert.equal(parseJsonOut(rejected.stderr).error, "input-too-large");
+});
+
 test("darwin-aarch64 runs only verified leaves in the emulator and checks Arm64 trace predictions", () => {
   const target = ["--target", "darwin-aarch64"];
   const run = runCli(["run-leaf", ...target, "--code-hex", COUNT_NEWLINES_LEAF.replace(/\s/g, ""),

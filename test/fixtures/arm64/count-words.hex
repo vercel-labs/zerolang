@@ -1,0 +1,18 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: c1 01 00 b4 ; cbz x1, done
+000c: 03 14 40 38 ; loop: ldrb w3, [x0], #1
+0010: 7f 80 00 71 ; cmp w3, #32
+0014: 00 01 00 54 ; b.eq space
+0018: 63 24 00 51 ; sub w3, w3, #9
+001c: 7f 10 00 71 ; cmp w3, #4
+0020: a9 00 00 54 ; b.ls space
+0024: a4 00 00 b5 ; cbnz x4, next
+0028: 42 04 00 91 ; add x2, x2, #1
+002c: 24 00 80 d2 ; movz x4, #1
+0030: 02 00 00 14 ; b next
+0034: 04 00 80 d2 ; space: movz x4, #0
+0038: 21 04 00 f1 ; next: subs x1, x1, #1
+003c: 81 fe ff 54 ; b.ne loop
+0040: e0 03 02 aa ; done: mov x0, x2
+0044: c0 03 5f d6 ; ret
