@@ -143,6 +143,7 @@ import {
 } from "./simd.ts";
 import {
   DEFAULT_LIMITS,
+  DEFAULT_MAX_VIRTUAL_WAIT_NS,
   VAL_EXTERNREF,
   VAL_F32,
   VAL_F64,
@@ -161,9 +162,13 @@ import {
   type HostGlobal,
   type ImportEntry,
   type InstantiateOptions,
+  type InterferenceOptions,
+  type RaceAccessKind,
   type RuntimeLimits,
+  type SchedulerWaitBridge,
   type StateSnapshot,
   type StepResult,
+  type StopReason,
   type TrapKind,
   type WasmValue,
   type WatchKind,
@@ -176,7 +181,25 @@ type RuntimeMemory = {
   maxPages: number | null;
   maxPagesHi?: number | null;
   isMemory64?: boolean;
+  isShared?: boolean;
 };
+
+type InterferenceState = {
+  rng: number;
+  mutateBytes: boolean;
+  injectWaitNotify: boolean;
+  growMemory: boolean;
+};
+
+function nextInterfereU32(st: InterferenceState): number {
+  let x = st.rng >>> 0;
+  if (x === 0) x = 0x9e3779b9;
+  x ^= (x << 13) >>> 0;
+  x ^= x >>> 17;
+  x ^= (x << 5) >>> 0;
+  st.rng = x >>> 0;
+  return st.rng;
+}
 
 function effectiveMemoryCap(limits: RuntimeLimits): number {
   if (limits.maxMemoryBytes <= 0) return 0;
@@ -332,6 +355,11 @@ export type WasmInstance = {
   steps: number;
   startWallMs: number;
   deadlineWallMs: number;
+  virtualWaitNsLo: number;
+  virtualWaitNsHi: number;
+  interference: InterferenceState | null;
+  schedulerBridge: SchedulerWaitBridge | null;
+  onRaceEvent: ((addr: number, width: number, kind: RaceAccessKind) => void) | null;
 
   // Debuggers
   breakpoints: BreakpointSpec[];
@@ -361,6 +389,7 @@ function mergeLimits(partial: Partial<RuntimeLimits> | null): RuntimeLimits {
       maxCallDepth: DEFAULT_LIMITS.maxCallDepth,
       maxValueStack: DEFAULT_LIMITS.maxValueStack,
       maxTableElements: DEFAULT_LIMITS.maxTableElements,
+      maxVirtualWaitNs: DEFAULT_MAX_VIRTUAL_WAIT_NS,
     };
   }
   return {
@@ -370,6 +399,7 @@ function mergeLimits(partial: Partial<RuntimeLimits> | null): RuntimeLimits {
     maxCallDepth: partial.maxCallDepth !== undefined ? partial.maxCallDepth : DEFAULT_LIMITS.maxCallDepth,
     maxValueStack: partial.maxValueStack !== undefined ? partial.maxValueStack : DEFAULT_LIMITS.maxValueStack,
     maxTableElements: partial.maxTableElements !== undefined ? partial.maxTableElements : DEFAULT_LIMITS.maxTableElements,
+    maxVirtualWaitNs: partial.maxVirtualWaitNs !== undefined ? partial.maxVirtualWaitNs : DEFAULT_MAX_VIRTUAL_WAIT_NS,
   };
 }
 
@@ -519,6 +549,16 @@ export function instantiateModule(
           trap: null,
         };
       }
+      const wantShared = memLim.shared === true;
+      const gotShared = provided.memory.isShared === true;
+      if (wantShared !== gotShared) {
+        return {
+          ok: false,
+          error: "import-mismatch",
+          detail: `${imp.module}.${imp.name} memory shared state mismatch (declared=${wantShared ? "shared" : "unshared"}, imported=${gotShared ? "shared" : "unshared"})`,
+          trap: null,
+        };
+      }
       if (provided.memory.bytes.length % WASM_PAGE_BYTES !== 0) {
         return { ok: false, error: "import-mismatch", detail: "imported memory byte length is not page-aligned", trap: null };
       }
@@ -657,19 +697,46 @@ export function instantiateModule(
 
   // 2. Allocate locally defined memories under effective maxMemoryBytes cap (hard-capped at 4 GiB).
   const effCap = effectiveMemoryCap(limits);
+  const interfereOpt: InterferenceOptions | null =
+    options !== null && options.interference !== undefined ? options.interference : null;
+  const interference: InterferenceState | null =
+    interfereOpt !== null
+      ? {
+          rng: (interfereOpt.seed >>> 0) === 0 ? 0x9e3779b9 : (interfereOpt.seed >>> 0),
+          mutateBytes: interfereOpt.mutateBytes !== false,
+          injectWaitNotify: interfereOpt.injectWaitNotify !== false,
+          growMemory: interfereOpt.growMemory !== false,
+        }
+      : null;
+
   const capPages = Math.floor(effCap / WASM_PAGE_BYTES);
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as WasmModule["memories"][number]).limits;
     const minHi = (lim.minHi ?? 0) >>> 0;
-    if (minHi > 0 || lim.min > capPages) {
+    let initPages = lim.min;
+    if (
+      interference !== null &&
+      interference.growMemory &&
+      lim.shared === true &&
+      minHi === 0 &&
+      lim.max !== null
+    ) {
+      const maxCapPages =
+        (lim.maxHi ?? 0) > 0 || lim.max > capPages ? capPages : lim.max;
+      if (maxCapPages > initPages) {
+        const extra = nextInterfereU32(interference) % (maxCapPages - initPages + 1);
+        initPages += extra;
+      }
+    }
+    if (minHi > 0 || initPages > capPages) {
       return {
         ok: false,
         error: "memory-cap",
-        detail: `initial memory (${String(lim.min)} pages, hi=${String(minHi)}) exceeds cap (${String(effCap)} bytes)`,
+        detail: `initial memory (${String(initPages)} pages, hi=${String(minHi)}) exceeds cap (${String(effCap)} bytes)`,
         trap: null,
       };
     }
-    const byteLen = lim.min * WASM_PAGE_BYTES;
+    const byteLen = initPages * WASM_PAGE_BYTES;
     if (byteLen > effCap) {
       return {
         ok: false,
@@ -694,6 +761,7 @@ export function instantiateModule(
       maxPages: lim.max,
       maxPagesHi: lim.max !== null ? ((lim.maxHi ?? 0) >>> 0) : null,
       isMemory64: lim.memory64 === true,
+      isShared: lim.shared === true,
     });
   }
 
@@ -862,6 +930,11 @@ export function instantiateModule(
     steps: 0,
     startWallMs: 0,
     deadlineWallMs: -1,
+    virtualWaitNsLo: 0,
+    virtualWaitNsHi: 0,
+    interference,
+    schedulerBridge: null,
+    onRaceEvent: null,
     breakpoints: [],
     nextBreakpointId: 1,
     skipBreakpointOnce: false,
@@ -870,8 +943,8 @@ export function instantiateModule(
     pendingWatchHit: null,
   };
 
-  // 8. Execute start function if present.
-  if (mod.startFunc !== null) {
+  // 8. Execute start function if present (unless deferred to a cooperative multi-thread scheduler).
+  if (mod.startFunc !== null && !(options !== null && options.deferStart === true)) {
     const prep = prepareCallByIndex(inst, mod.startFunc, []);
     if (!prep.ok) {
       return { ok: false, error: prep.error, detail: prep.detail, trap: null };
@@ -1159,6 +1232,8 @@ export function prepareCallByIndex(
   inst.fuelRemaining = inst.limits.fuel;
   inst.fuelConsumed = 0;
   inst.steps = 0;
+  inst.virtualWaitNsLo = 0;
+  inst.virtualWaitNsHi = 0;
   const now = Date.now();
   inst.startWallMs = now;
   inst.deadlineWallMs = inst.limits.timeoutMs < 0 ? -1 : now + inst.limits.timeoutMs;
@@ -1251,8 +1326,12 @@ function noteMemoryAccess(
   isWrite: boolean,
   frame: CallFrame,
   insn: WasmInsn,
+  suppressPlainRace: boolean = false,
 ): void {
   if (len === 0) return;
+  if (!suppressPlainRace && memIndex === 0 && inst.onRaceEvent !== null) {
+    inst.onRaceEvent(addr, len, isWrite ? "plain-write" : "plain-read");
+  }
   if (inst.hooks !== null && inst.hooks.onMemoryAccess !== null) {
     inst.hooks.onMemoryAccess({
       memIndex,
@@ -1410,7 +1489,7 @@ function makeStop(
   inst: WasmInstance,
   frame: CallFrame,
   insn: WasmInsn,
-  reason: "out-of-fuel" | "timeout" | "breakpoint" | "watchpoint",
+  reason: StopReason,
   detail: string,
   bpHit: BreakpointHit | null,
   wpHit: WatchpointHit | null,
@@ -2121,8 +2200,21 @@ export function step(inst: WasmInstance): StepResult {
       return makeTrap(inst, frame, insn, err.trap, err.detail);
     }
     frame.pc += 1;
+  } else if (op === 0xfe) {
+    const feRes = execPrefixFE(inst, frame, insn);
+    if (feRes !== null) {
+      if (feRes.kind === "trap") {
+        return makeTrap(inst, frame, insn, feRes.trap, feRes.detail);
+      }
+      return makeStop(inst, frame, insn, feRes.reason, feRes.detail, null, null);
+    }
+    frame.pc += 1;
   } else {
     return makeTrap(inst, frame, insn, "unreachable", `unhandled opcode 0x${op.toString(16)}`);
+  }
+
+  if (inst.interference !== null && returnedVals === null) {
+    applySharedInterferenceStep(inst);
   }
 
   // Check if a watchpoint triggered during this instruction.
@@ -3616,6 +3708,406 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     valD[outSlot] = VR_U32[3] as number;
   }
   return null;
+}
+
+type FeOutcome =
+  | null
+  | { kind: "trap"; trap: TrapKind; detail: string }
+  | { kind: "stop"; reason: StopReason; detail: string };
+
+const ATOMIC_SLOT_WIDTHS: readonly number[] = [4, 8, 1, 2, 1, 2, 4];
+
+function checkAtomicAccess(
+  mem: RuntimeMemory,
+  addrLo: number,
+  addrHi: number,
+  offLo: number,
+  offHi: number,
+  width: number,
+): { ok: true; ea: number } | { ok: false; trap: TrapKind; detail: string } {
+  const mask = width - 1;
+  if (mask !== 0 && (((addrLo & mask) + (offLo & mask)) & mask) !== 0) {
+    return {
+      ok: false,
+      trap: "unaligned-atomic-access",
+      detail: `unaligned ${String(width)}-byte atomic access`,
+    };
+  }
+  const ea = effectiveAddr(mem.isMemory64 === true, addrLo, addrHi, offLo, offHi, width, mem.bytes.length);
+  if (ea < 0) {
+    return {
+      ok: false,
+      trap: "out-of-bounds-memory-access",
+      detail: `atomic memory access out of bounds (width=${String(width)}, memBytes=${String(mem.bytes.length)})`,
+    };
+  }
+  return { ok: true, ea };
+}
+
+function readAtomicLe(bytes: Uint8Array, ea: number, width: number, out: Uint32Array): void {
+  if (width === 1) {
+    out[0] = bytes[ea] as number;
+    out[1] = 0;
+  } else if (width === 2) {
+    out[0] = readU16Le(bytes, ea);
+    out[1] = 0;
+  } else if (width === 4) {
+    out[0] = readU32Le(bytes, ea);
+    out[1] = 0;
+  } else {
+    out[0] = readU32Le(bytes, ea);
+    out[1] = readU32Le(bytes, ea + 4);
+  }
+}
+
+function writeAtomicLe(bytes: Uint8Array, ea: number, width: number, lo: number, hi: number): void {
+  if (width === 1) {
+    bytes[ea] = lo & 0xff;
+  } else if (width === 2) {
+    writeU16Le(bytes, ea, lo);
+  } else if (width === 4) {
+    writeU32Le(bytes, ea, lo);
+  } else {
+    writeU32Le(bytes, ea, lo);
+    writeU32Le(bytes, ea + 4, hi);
+  }
+}
+
+const ATOMIC_OLD_OUT = new Uint32Array(2);
+
+function applySharedInterferenceStep(inst: WasmInstance): void {
+  const st = inst.interference;
+  if (st === null || inst.memories.length === 0) return;
+  const mem = inst.memories[0] as RuntimeMemory;
+  if (mem.isShared !== true || mem.bytes.length === 0) return;
+
+  const r0 = nextInterfereU32(st);
+  if (st.mutateBytes && (r0 & 3) === 0) {
+    const idx = nextInterfereU32(st) % mem.bytes.length;
+    const pick = nextInterfereU32(st);
+    const kind = pick & 3;
+    const val = kind === 0 ? 0x00 : kind === 1 ? 0xff : kind === 2 ? 0x01 : (pick >>> 8) & 0xff;
+    mem.bytes[idx] = val;
+  }
+  if (st.growMemory && (r0 & 31) === 15 && mem.maxPages !== null) {
+    const curPages = Math.floor(mem.bytes.length / WASM_PAGE_BYTES);
+    const capPages = Math.floor(effectiveMemoryCap(inst.limits) / WASM_PAGE_BYTES);
+    const limitPages =
+      (mem.maxPagesHi ?? 0) > 0 || mem.maxPages > capPages ? capPages : mem.maxPages;
+    if (curPages < limitPages) {
+      try {
+        const grown = new Uint8Array((curPages + 1) * WASM_PAGE_BYTES);
+        grown.set(mem.bytes, 0);
+        mem.bytes = grown;
+      } catch {
+        // Ignore allocation failure in sampled interference growth.
+      }
+    }
+  }
+}
+
+function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeOutcome {
+  const sub = insn.subOpcode;
+  if (sub === 0x03) {
+    // atomic.fence: sequential-consistency barrier (no-op for Wasm relaxed happens-before)
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(0, 0, "atomic-fence");
+    return null;
+  }
+
+  const mem = inst.memories[0];
+  if (mem === undefined) {
+    return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory 0 is not declared" };
+  }
+
+  const valTag = inst.valTag;
+  const valA = inst.valA;
+  const valB = inst.valB;
+  const valC = inst.valC;
+  const valD = inst.valD;
+  const offLo = insn.immA >>> 0;
+  const offHi = insn.immC >>> 0;
+
+  if (sub === 0x00) {
+    // memory.atomic.notify: [addr, count: i32] -> [i32]
+    const count = (valA[inst.sp - 1] as number) >>> 0;
+    const addrLo = (valA[inst.sp - 2] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    inst.sp -= 2;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, 4);
+    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    noteMemoryAccess(inst, 0, acc.ea, 4, false, frame, insn, true);
+    let woken = 0;
+    if (mem.isShared === true && inst.schedulerBridge !== null) {
+      woken = inst.schedulerBridge.notifyWaiters(acc.ea, count);
+    } else if (mem.isShared === true && inst.interference !== null && inst.interference.injectWaitNotify && count > 0) {
+      const bound = count < 4 ? count + 1 : 4;
+      woken = nextInterfereU32(inst.interference) % bound;
+    }
+    const out = inst.sp;
+    inst.sp = out + 1;
+    valTag[out] = VAL_I32;
+    valA[out] = woken >>> 0;
+    valB[out] = 0;
+    valC[out] = 0;
+    valD[out] = 0;
+    return null;
+  }
+
+  if (sub === 0x01 || sub === 0x02) {
+    // memory.atomic.wait32 / wait64: [addr, expected: i32|i64, timeout: i64] -> [i32]
+    const width: 4 | 8 = sub === 0x01 ? 4 : 8;
+    const timeoutLo = (valA[inst.sp - 1] as number) >>> 0;
+    const timeoutHi = (valB[inst.sp - 1] as number) >>> 0;
+    const expLo = (valA[inst.sp - 2] as number) >>> 0;
+    const expHi = width === 8 ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    const addrLo = (valA[inst.sp - 3] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
+    if (!acc.ok) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    }
+    if (mem.isShared !== true) {
+      inst.sp -= 3;
+      return {
+        kind: "trap",
+        trap: "atomic-wait-on-unshared-memory",
+        detail: "atomic wait on non-shared memory",
+      };
+    }
+    if (inst.schedulerBridge !== null && inst.schedulerBridge.mainThreadNoWait) {
+      inst.sp -= 3;
+      return {
+        kind: "trap",
+        trap: "atomic-wait-on-main-thread",
+        detail: "atomic wait is disallowed on the main thread (tid 0)",
+      };
+    }
+    readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
+    const curLo = ATOMIC_OLD_OUT[0] as number;
+    const curHi = ATOMIC_OLD_OUT[1] as number;
+    const equal = width === 4 ? curLo === expLo : curLo === expLo && curHi === expHi;
+    let result = 1; // 1 = not-equal
+    if (equal) {
+      const isNegativeTimeout = (timeoutHi & 0x80000000) !== 0;
+      if (inst.schedulerBridge !== null) {
+        if (timeoutLo === 0 && timeoutHi === 0) {
+          result = 2; // 2 = timed-out immediately
+        } else {
+          noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+          if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
+          const waitErr = inst.schedulerBridge.enqueueWait(acc.ea, width, timeoutLo, timeoutHi);
+          if (waitErr !== null) {
+            inst.sp -= 3;
+            return { kind: "trap", trap: "host-trap", detail: waitErr };
+          }
+          // Consume operands and advance PC past `wait`; scheduler pushes wake result (0 or 2) on resume.
+          inst.sp -= 3;
+          frame.pc += 1;
+          return { kind: "stop", reason: "blocked-wait", detail: "worker blocked on atomic wait" };
+        }
+      } else if (inst.interference !== null && inst.interference.injectWaitNotify) {
+        // Per WebAssembly Threads spec, a negative timeout (infinite wait) can never return 2 (timed-out).
+        result = isNegativeTimeout ? 0 : (nextInterfereU32(inst.interference) & 1) === 0 ? 0 : 2;
+      } else if (timeoutLo === 0 && timeoutHi === 0) {
+        result = 2; // 2 = timed-out immediately
+      } else if (isNegativeTimeout) {
+        // Leave operands on the stack and PC unchanged so resuming after an external write works cleanly.
+        return {
+          kind: "stop",
+          reason: "blocked-wait",
+          detail: "atomic wait with negative timeout blocks indefinitely in single-thread mode",
+        };
+      } else {
+        const budget = inst.limits.maxVirtualWaitNs !== undefined ? inst.limits.maxVirtualWaitNs : DEFAULT_MAX_VIRTUAL_WAIT_NS;
+        if (budget >= 0) {
+          const bLo = budget >>> 0;
+          const bHi = Math.floor(budget / 0x100000000) >>> 0;
+          const sumLo = (inst.virtualWaitNsLo >>> 0) + timeoutLo;
+          const carry = sumLo >= 0x100000000 ? 1 : 0;
+          const sumHi = (inst.virtualWaitNsHi >>> 0) + timeoutHi + carry;
+          if (sumHi >= 0x100000000 || u64Gt(sumLo >>> 0, sumHi >>> 0, bLo, bHi)) {
+            return {
+              kind: "stop",
+              reason: "timeout",
+              detail: `atomic wait exceeded deterministic virtual wait budget (${String(budget)} ns)`,
+            };
+          }
+          inst.virtualWaitNsLo = sumLo >>> 0;
+          inst.virtualWaitNsHi = sumHi >>> 0;
+        }
+        result = 2; // 2 = timed-out within virtual budget
+      }
+    }
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
+    const out = inst.sp - 3;
+    inst.sp = out + 1;
+    valTag[out] = VAL_I32;
+    valA[out] = result >>> 0;
+    valB[out] = 0;
+    valC[out] = 0;
+    valD[out] = 0;
+    return null;
+  }
+
+  if (sub >= 0x10 && sub <= 0x16) {
+    // Atomic loads: [addr] -> [i32 | i64]
+    const slot = sub - 0x10;
+    const width = ATOMIC_SLOT_WIDTHS[slot] as number;
+    const isI64 = slot === 1 || slot >= 4;
+    const addrLo = (valA[inst.sp - 1] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    inst.sp -= 1;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
+    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
+    readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
+    const out = inst.sp;
+    inst.sp = out + 1;
+    valTag[out] = isI64 ? VAL_I64 : VAL_I32;
+    valA[out] = ATOMIC_OLD_OUT[0] as number;
+    valB[out] = isI64 ? (ATOMIC_OLD_OUT[1] as number) : 0;
+    valC[out] = 0;
+    valD[out] = 0;
+    return null;
+  }
+
+  if (sub >= 0x17 && sub <= 0x1d) {
+    // Atomic stores: [addr, val] -> []
+    const slot = sub - 0x17;
+    const width = ATOMIC_SLOT_WIDTHS[slot] as number;
+    const vLo = (valA[inst.sp - 1] as number) >>> 0;
+    const vHi = width === 8 ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    const addrLo = (valA[inst.sp - 2] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    inst.sp -= 2;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
+    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    writeAtomicLe(mem.bytes, acc.ea, width, vLo, vHi);
+    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-write");
+    return null;
+  }
+
+  if (sub >= 0x1e && sub <= 0x47) {
+    // Atomic RMW (add=0, sub=1, and=2, or=3, xor=4, xchg=5): [addr, arg] -> [old]
+    const rel = sub - 0x1e;
+    const rmwOp = Math.floor(rel / 7);
+    const slot = rel % 7;
+    const width = ATOMIC_SLOT_WIDTHS[slot] as number;
+    const isI64 = slot === 1 || slot >= 4;
+    const argLo = (valA[inst.sp - 1] as number) >>> 0;
+    const argHi = width === 8 ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    const addrLo = (valA[inst.sp - 2] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    inst.sp -= 2;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
+    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
+    const oldLo = ATOMIC_OLD_OUT[0] as number;
+    const oldHi = ATOMIC_OLD_OUT[1] as number;
+    let newLo = 0;
+    let newHi = 0;
+    if (width === 8) {
+      if (rmwOp === 0) {
+        i64Add(oldLo, oldHi, argLo, argHi);
+        newLo = I64_OUT[0] as number;
+        newHi = I64_OUT[1] as number;
+      } else if (rmwOp === 1) {
+        i64Sub(oldLo, oldHi, argLo, argHi);
+        newLo = I64_OUT[0] as number;
+        newHi = I64_OUT[1] as number;
+      } else if (rmwOp === 2) {
+        newLo = (oldLo & argLo) >>> 0;
+        newHi = (oldHi & argHi) >>> 0;
+      } else if (rmwOp === 3) {
+        newLo = (oldLo | argLo) >>> 0;
+        newHi = (oldHi | argHi) >>> 0;
+      } else if (rmwOp === 4) {
+        newLo = (oldLo ^ argLo) >>> 0;
+        newHi = (oldHi ^ argHi) >>> 0;
+      } else {
+        newLo = argLo;
+        newHi = argHi;
+      }
+    } else {
+      const mask = width === 1 ? 0xff : width === 2 ? 0xffff : 0xffffffff;
+      if (rmwOp === 0) newLo = ((oldLo + argLo) & mask) >>> 0;
+      else if (rmwOp === 1) newLo = ((oldLo - argLo) & mask) >>> 0;
+      else if (rmwOp === 2) newLo = ((oldLo & argLo) & mask) >>> 0;
+      else if (rmwOp === 3) newLo = ((oldLo | argLo) & mask) >>> 0;
+      else if (rmwOp === 4) newLo = ((oldLo ^ argLo) & mask) >>> 0;
+      else newLo = (argLo & mask) >>> 0;
+    }
+    writeAtomicLe(mem.bytes, acc.ea, width, newLo, newHi);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-rmw");
+    const out = inst.sp;
+    inst.sp = out + 1;
+    valTag[out] = isI64 ? VAL_I64 : VAL_I32;
+    valA[out] = oldLo;
+    valB[out] = isI64 ? oldHi : 0;
+    valC[out] = 0;
+    valD[out] = 0;
+    return null;
+  }
+
+  if (sub >= 0x48 && sub <= 0x4e) {
+    // Atomic cmpxchg: [addr, expected, replacement] -> [old]
+    const slot = sub - 0x48;
+    const width = ATOMIC_SLOT_WIDTHS[slot] as number;
+    const isI64 = slot === 1 || slot >= 4;
+    const repLo = (valA[inst.sp - 1] as number) >>> 0;
+    const repHi = width === 8 ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    const expLo = (valA[inst.sp - 2] as number) >>> 0;
+    const expHi = width === 8 ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    const addrLo = (valA[inst.sp - 3] as number) >>> 0;
+    const addrHi = mem.isMemory64 === true ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
+    inst.sp -= 3;
+    const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
+    if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
+    readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
+    const oldLo = ATOMIC_OLD_OUT[0] as number;
+    const oldHi = ATOMIC_OLD_OUT[1] as number;
+    const mask = width === 1 ? 0xff : width === 2 ? 0xffff : 0xffffffff;
+    const matched = width === 8 ? oldLo === expLo && oldHi === expHi : oldLo === ((expLo & mask) >>> 0);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    if (matched) {
+      writeAtomicLe(mem.bytes, acc.ea, width, repLo, repHi);
+      noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+      if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-cas-ok");
+    } else {
+      // Failed CAS is strictly read-only for conflict lint & release/acquire!
+      if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-cas-fail");
+    }
+    const out = inst.sp;
+    inst.sp = out + 1;
+    valTag[out] = isI64 ? VAL_I64 : VAL_I32;
+    valA[out] = oldLo;
+    valB[out] = isI64 ? oldHi : 0;
+    valC[out] = 0;
+    valD[out] = 0;
+    return null;
+  }
+
+  return { kind: "trap", trap: "unreachable", detail: `unhandled 0xfe sub-opcode ${String(sub)}` };
+}
+
+/**
+ * Push the `i32` wake result (`0` = woken by notify, `2` = timed-out) onto a worker instance
+ * that blocked in `execPrefixFE` via `schedulerBridge.enqueueWait`.
+ */
+export function completeBlockedWait(inst: WasmInstance, wakeResult: 0 | 2): void {
+  const out = inst.sp;
+  inst.sp = out + 1;
+  inst.valTag[out] = VAL_I32;
+  inst.valA[out] = wakeResult >>> 0;
+  inst.valB[out] = 0;
+  inst.valC[out] = 0;
+  inst.valD[out] = 0;
 }
 
 // Keep unused reference-type constant referenced if callers inspect it from engine.

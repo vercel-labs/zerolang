@@ -29,6 +29,8 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
+  readSync,
   renameSync,
   type Stats,
   unlinkSync,
@@ -41,7 +43,10 @@ import { guestBinaryPath } from "../host/guest-exec.ts";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const DIR_PIN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
+const FILE_READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const HELPER_TIMEOUT_MS = 10_000;
 const TEMP_CREATE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
@@ -386,6 +391,7 @@ export function writeFileSafeNoFollow(
       input: content,
       encoding: "utf8",
       maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
     });
     if (res.error !== undefined) {
       throw new Error("safe-write helper failed: " + res.error.message);
@@ -548,6 +554,106 @@ export function verifySafeDirIdentity(
   }
 }
 
+/**
+ * Moves regular `.covraw.json` files from a pinned staging directory into a pinned destination
+ * directory without following symlinks at any ancestor or leaf.
+ *
+ * On Linux (`guest-exec` present), executes `--safe-flush-cov` so every ancestor walk, `(dev, ino)`
+ * and ownership check, `fdopendir`, `openat`, `renameat`, and `unlinkat` happens strictly on
+ * verified kernel directory descriptors.
+ */
+export function flushStagedCoverageDir(opts: {
+  stageDir: string;
+  stageRoot: string | null;
+  stageDev: number;
+  stageIno: number;
+  destDir: string;
+  destRoot: string | null;
+  destDev: number;
+  destIno: number;
+  helperPathOverride?: string | null;
+}): void {
+  const normStage = normalizeDarwinSystemPath(resolve(opts.stageDir));
+  const normDest = normalizeDarwinSystemPath(resolve(opts.destDir));
+  const normDestRoot = opts.destRoot !== null ? normalizeDarwinSystemPath(resolve(opts.destRoot)) : null;
+  if (normDestRoot !== null && !isWithinRoot(normDest, normDestRoot)) {
+    throw new Error("destination directory escapes allowed root " + normDestRoot + ": " + normDest);
+  }
+  const helper =
+    opts.helperPathOverride !== undefined
+      ? opts.helperPathOverride ?? ""
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
+  if (helper.length > 0) {
+    const args: string[] = [
+      "--safe-flush-cov",
+      normStage,
+      "--safe-flush-dest",
+      normDest,
+      "--safe-flush-stage-id",
+      String(opts.stageDev) + ":" + String(opts.stageIno),
+      "--safe-flush-dest-id",
+      String(opts.destDev) + ":" + String(opts.destIno),
+    ];
+    if (normDestRoot !== null) {
+      args.push("--safe-write-root", normDestRoot);
+    }
+    const res = spawnSync(helper, args, {
+      encoding: "utf8",
+      maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
+    });
+    if (res.error !== undefined) throw new Error("safe-flush-cov helper failed: " + res.error.message);
+    if (res.status !== 0) {
+      throw new Error((res.stderr || res.stdout || "safe-flush-cov failed").trim());
+    }
+    return;
+  }
+
+  // Non-Linux / helper-absent fallback: re-verify pinned (dev, ino), ownership, and private 0700 mode
+  // on both stageDir and destDir before touching any entry.
+  verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
+  verifySafeDirIdentity(normDest, normDestRoot, opts.destDev, opts.destIno);
+  const names = readdirSync(normStage).slice().sort();
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i] as string;
+    if (!name.endsWith(".covraw.json")) continue;
+    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
+    const srcPath = join(normStage, name);
+    const preSt: Stats = lstatSync(srcPath);
+    if (!preSt.isFile()) {
+      throw new Error("refusing symlink, FIFO, or non-regular staged coverage entry: " + name);
+    }
+    const fd: number = openSync(srcPath, FILE_READ_NOFOLLOW_FLAGS);
+    let text = "";
+    try {
+      const st: Stats = fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1 || st.size > 16 * 1024 * 1024) {
+        throw new Error("refusing non-regular, hardlinked, or oversized staged coverage file: " + name);
+      }
+      const chunks: Buffer[] = [];
+      const buf = Buffer.alloc(65536);
+      let total = 0;
+      for (;;) {
+        const nr: number = readSync(fd, buf, 0, buf.length, null);
+        if (nr <= 0) break;
+        total += nr;
+        if (total > 16 * 1024 * 1024) {
+          throw new Error("staged coverage file exceeds 16 MiB limit: " + name);
+        }
+        chunks.push(Buffer.from(buf.subarray(0, nr)));
+      }
+      text = Buffer.concat(chunks).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+    writeFileSafeNoFollow(join(normDest, name), text, normDestRoot, helper);
+    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
+    unlinkSync(srcPath);
+  }
+}
+
 /** Ensures a safe directory exists via `guest-exec --safe-mkdir` on Linux or strict 0700 root validation. */
 export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null = null): string {
   const normDir = normalizeDarwinSystemPath(resolve(dir));
@@ -559,7 +665,7 @@ export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null 
   if (helper.length > 0) {
     const args: string[] = ["--safe-mkdir", normDir];
     if (normRoot !== null) args.push("--safe-write-root", normRoot);
-    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536 });
+    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536, timeout: HELPER_TIMEOUT_MS });
     if (res.error !== undefined) throw new Error("safe-mkdir helper failed: " + res.error.message);
     if (res.status !== 0) {
       throw new Error((res.stderr || res.stdout || "safe-mkdir failed").trim());

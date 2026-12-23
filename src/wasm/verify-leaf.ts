@@ -88,11 +88,27 @@ export type WasmCallContext = {
   callees: readonly WasmCalleeSpec[];
 };
 
+export type WasmMemorySubRegionAccess = "read" | "read_write" | "atomic_only";
+
 export type WasmMemorySubRegion = {
   name: string;
   base: number;
   size: number;
-  access: "read" | "read_write";
+  access: WasmMemorySubRegionAccess;
+};
+
+export type WasmMemoryAccessKind =
+  | "read"
+  | "write"
+  | "atomic_read"
+  | "atomic_write"
+  | "atomic_rmw"
+  | "atomic_wait_notify";
+
+export type WasmLeafAssumptions = {
+  entryAbiGranted: boolean;
+  ptrAlign: 1 | 2 | 4 | 8;
+  workerOnly: boolean;
 };
 
 export type WasmImmutableTable = {
@@ -181,6 +197,8 @@ export type WasmLeafVerifyResult = {
   violatedInvariant: string | null;
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
+  assumptions?: WasmLeafAssumptions;
+  race_freedom?: "not-checked";
 };
 
 type Failure = {
@@ -190,6 +208,60 @@ type Failure = {
   bytesHex: string | null;
   invariant: string;
 };
+
+type AlignMod = 1 | 2 | 4 | 8;
+
+type AlignMaskMeta = {
+  localIdx: number;
+  localVersion: number;
+  localOffset: number;
+  align: 2 | 4 | 8;
+};
+
+type AlignGuardMeta = {
+  localIdx: number;
+  localVersion: number;
+  localOffset: number;
+  align: 2 | 4 | 8;
+  eqZero: boolean;
+};
+
+function gcd8(n: number): AlignMod {
+  const m = n & 7;
+  if (m === 0) return 8;
+  if ((m & 3) === 0) return 4;
+  if ((m & 1) === 0) return 2;
+  return 1;
+}
+
+function minAlign(a: AlignMod, b: AlignMod): AlignMod {
+  return a < b ? a : b;
+}
+
+function maxAlign(a: AlignMod, b: AlignMod): AlignMod {
+  return a > b ? a : b;
+}
+
+function mulAlign(a: AlignMod, b: AlignMod): AlignMod {
+  const p = a * b;
+  if (p >= 8) return 8;
+  if (p === 4) return 4;
+  if (p === 2) return 2;
+  return 1;
+}
+
+function shlAlign(a: AlignMod, shift: number): AlignMod {
+  if (shift >= 3) return 8;
+  if (shift === 2) return mulAlign(a, 4);
+  if (shift === 1) return mulAlign(a, 2);
+  return a;
+}
+
+function withAlign(v: AbsVal, alignMod: AlignMod, alignMask: AlignMaskMeta | null = null): AbsVal {
+  v.alignMod = alignMod;
+  v.alignMask = alignMask;
+  return v;
+}
 
 type CmpMeta = {
   /** Normalized comparison opcode in `0x45..0x4f` (`eqz`, `eq`, `ne`, `lt_s`, `lt_u`, `gt_s`, `gt_u`, `le_s`, `le_u`, `ge_s`, `ge_u`). */
@@ -207,6 +279,7 @@ type CmpMeta = {
   lhsIsLen: boolean;
   lhsOffset: number;
   rhsOffset: number;
+  alignGuard?: AlignGuardMeta | null;
 };
 
 type AbsVal = {
@@ -218,10 +291,12 @@ type AbsVal = {
   localIdx: number;
   localVersion: number;
   localOffset: number;
+  alignMod: AlignMod;
+  alignMask: AlignMaskMeta | null;
   cmp: CmpMeta | null;
 };
 
-function makeTop(width: 32 | 64 = 32): AbsVal {
+function makeTop(width: 32 | 64 = 32, alignMod: AlignMod = 1): AbsVal {
   return {
     kind: "top",
     width,
@@ -231,18 +306,53 @@ function makeTop(width: 32 | 64 = 32): AbsVal {
     localIdx: -1,
     localVersion: -1,
     localOffset: 0,
+    alignMod,
+    alignMask: null,
     cmp: null,
   };
 }
 
 function makeRef(localIdx = -1, localVersion = -1): AbsVal {
-  return { kind: "ref", width: 32, lo: 0, hi: U32_MAX, maxMinusLen: null, localIdx, localVersion, localOffset: 0, cmp: null };
+  return {
+    kind: "ref",
+    width: 32,
+    lo: 0,
+    hi: U32_MAX,
+    maxMinusLen: null,
+    localIdx,
+    localVersion,
+    localOffset: 0,
+    alignMod: 1,
+    alignMask: null,
+    cmp: null,
+  };
 }
 
-function makeInt(lo: number, hi: number, maxMinusLen: number | null = null, localIdx = -1, localOffset = 0, localVersion = -1): AbsVal {
+function makeInt(
+  lo: number,
+  hi: number,
+  maxMinusLen: number | null = null,
+  localIdx = -1,
+  localOffset = 0,
+  localVersion = -1,
+  alignMod: AlignMod = 1,
+): AbsVal {
   const clo = lo < 0 ? 0 : lo > U32_MAX ? U32_MAX : lo;
   const chi = hi < clo ? clo : hi > U32_MAX ? U32_MAX : hi;
-  return { kind: "int", width: 32, lo: clo, hi: chi, maxMinusLen, localIdx, localVersion, localOffset, cmp: null };
+  const effAlign: AlignMod = clo === chi ? gcd8(clo >>> 0) : alignMod;
+  return {
+    kind: "int",
+    width: 32,
+    lo: clo,
+    hi: chi,
+    maxMinusLen,
+    localIdx,
+    localVersion,
+    localOffset,
+    alignMod: effAlign,
+    alignMask: null,
+    cmp: null,
+  };
 }
 
 function makeInt64(
@@ -252,12 +362,26 @@ function makeInt64(
   localIdx = -1,
   localOffset = 0,
   localVersion = -1,
+  alignMod: AlignMod = 1,
 ): AbsVal {
   // Never clamp an i64 upper bound downward: any bound outside exact safe integers becomes `top`.
   if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > SAFE_U64_MAX) {
-    return makeTop(64);
+    return makeTop(64, alignMod);
   }
-  return { kind: "int", width: 64, lo, hi, maxMinusLen, localIdx, localVersion, localOffset, cmp: null };
+  const effAlign: AlignMod = lo === hi ? gcd8(lo % 8) : alignMod;
+  return {
+    kind: "int",
+    width: 64,
+    lo,
+    hi,
+    maxMinusLen,
+    localIdx,
+    localVersion,
+    localOffset,
+    alignMod: effAlign,
+    alignMask: null,
+    cmp: null,
+  };
 }
 
 function makeIntW(
@@ -268,22 +392,47 @@ function makeIntW(
   localIdx = -1,
   localOffset = 0,
   localVersion = -1,
+  alignMod: AlignMod = 1,
 ): AbsVal {
   return width === 64
-    ? makeInt64(lo, hi, maxMinusLen, localIdx, localOffset, localVersion)
-    : makeInt(lo, hi, maxMinusLen, localIdx, localOffset, localVersion);
+    ? makeInt64(lo, hi, maxMinusLen, localIdx, localOffset, localVersion, alignMod)
+    : makeInt(lo, hi, maxMinusLen, localIdx, localOffset, localVersion, alignMod);
 }
 
 function makeConst(u32: number): AbsVal {
   const v = u32 >>> 0;
-  return { kind: "int", width: 32, lo: v, hi: v, maxMinusLen: null, localIdx: -1, localVersion: -1, localOffset: 0, cmp: null };
+  return {
+    kind: "int",
+    width: 32,
+    lo: v,
+    hi: v,
+    maxMinusLen: null,
+    localIdx: -1,
+    localVersion: -1,
+    localOffset: 0,
+    alignMod: gcd8(v),
+    alignMask: null,
+    cmp: null,
+  };
 }
 
 function makeConst64(val: number): AbsVal {
   if (!Number.isSafeInteger(val) || val < 0 || val > SAFE_U64_MAX) {
     return makeTop(64);
   }
-  return { kind: "int", width: 64, lo: val, hi: val, maxMinusLen: null, localIdx: -1, localVersion: -1, localOffset: 0, cmp: null };
+  return {
+    kind: "int",
+    width: 64,
+    lo: val,
+    hi: val,
+    maxMinusLen: null,
+    localIdx: -1,
+    localVersion: -1,
+    localOffset: 0,
+    alignMod: gcd8(val % 8),
+    alignMask: null,
+    cmp: null,
+  };
 }
 
 function makePtr(
@@ -293,9 +442,10 @@ function makePtr(
   localIdx = -1,
   localVersion = -1,
   width: 32 | 64 = 32,
+  alignMod: AlignMod = 1,
 ): AbsVal {
   if (width === 64 && (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < 0 || offHi < offLo || offHi > SAFE_U64_MAX)) {
-    return makeTop(64);
+    return makeTop(64, alignMod);
   }
   return {
     kind: "ptr",
@@ -306,14 +456,17 @@ function makePtr(
     localIdx,
     localVersion,
     localOffset: 0,
+    alignMod,
+    alignMask: null,
     cmp: null,
   };
 }
 
-function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width: 32 | 64 = 32): AbsVal {
+function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width: 32 | 64 = 32, alignMod: AlignMod = 1): AbsVal {
   if (width === 64 && (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > SAFE_U64_MAX)) {
-    return makeTop(64);
+    return makeTop(64, alignMod);
   }
+  const effAlign: AlignMod = lo === hi ? gcd8(lo % 8) : alignMod;
   return {
     kind: "len",
     width,
@@ -323,6 +476,8 @@ function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width
     localIdx,
     localVersion,
     localOffset: 0,
+    alignMod: effAlign,
+    alignMask: null,
     cmp: null,
   };
 }
@@ -337,6 +492,8 @@ function cloneAbs(v: AbsVal): AbsVal {
     localIdx: v.localIdx,
     localVersion: v.localVersion,
     localOffset: v.localOffset,
+    alignMod: v.alignMod,
+    alignMask: v.alignMask,
     cmp: v.cmp,
   };
 }
@@ -349,21 +506,22 @@ function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
     return makeRef();
   }
   const width: 32 | 64 = a.width === 64 || b.width === 64 ? 64 : 32;
-  if (a.kind === "top" || b.kind === "top" || a.width !== b.width) return makeTop(width);
+  const joinedAlign = a.width === b.width ? minAlign(a.alignMod, b.alignMod) : 1;
+  if (a.kind === "top" || b.kind === "top" || a.width !== b.width) return makeTop(width, joinedAlign);
   const maxMinusLen =
     a.maxMinusLen !== null && b.maxMinusLen !== null
       ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
       : null;
   if (a.kind === "ptr" && b.kind === "ptr") {
-    return makePtr(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, a.localIdx === b.localIdx ? a.localIdx : -1, -1, width);
+    return makePtr(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, a.localIdx === b.localIdx ? a.localIdx : -1, -1, width, joinedAlign);
   }
   if (a.kind === "len" && b.kind === "len") {
-    return makeLen(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, a.localIdx === b.localIdx ? a.localIdx : -1, -1, width);
+    return makeLen(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, a.localIdx === b.localIdx ? a.localIdx : -1, -1, width, joinedAlign);
   }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    return makeIntW(width, a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, -1, 0);
+    return makeIntW(width, a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi, maxMinusLen, -1, 0, -1, joinedAlign);
   }
-  return makeTop(width);
+  return makeTop(width, joinedAlign);
 }
 
 function sha256Hex(bytes: readonly number[]): string {
@@ -952,7 +1110,7 @@ export function validateSubRegionsStructure(
       r.size <= 0 ||
       r.size > maxEnd ||
       r.base > maxEnd - r.size ||
-      (r.access !== "read" && r.access !== "read_write")
+      (r.access !== "read" && r.access !== "read_write" && r.access !== "atomic_only")
     ) {
       return {
         ok: false,
@@ -1016,10 +1174,10 @@ export function parseWasmMemorySubRegionsSpec(
         message: `invalid --memory-subregions numeric bounds in "${raw}"`,
       };
     }
-    if (access !== "read" && access !== "read_write") {
+    if (access !== "read" && access !== "read_write" && access !== "atomic_only") {
       return {
         ok: false,
-        message: `invalid --memory-subregions access "${access}" in "${raw}"; expected "read" or "read_write"`,
+        message: `invalid --memory-subregions access "${access}" in "${raw}"; expected "read", "read_write", or "atomic_only"`,
       };
     }
     parsed.push({ name, base, size, access });
@@ -1080,7 +1238,12 @@ export function parseWasmMemorySubRegionsJson(
     const base = asSafeInt(objGet(entry, "base"));
     const size = asSafeInt(objGet(entry, "size"));
     const access = asString(objGet(entry, "access"));
-    if (name === null || base === null || size === null || (access !== "read" && access !== "read_write")) {
+    if (
+      name === null ||
+      base === null ||
+      size === null ||
+      (access !== "read" && access !== "read_write" && access !== "atomic_only")
+    ) {
       return {
         ok: false,
         message: `sub-region entry ${String(i)} requires { name, base, size, access: "read" | "read_write" }`,
@@ -1120,15 +1283,30 @@ function validateSubRegions(
 function checkSubRegionRange(
   lo: number,
   hi: number,
-  isWrite: boolean,
+  accessKind: WasmMemoryAccessKind,
   subRegions: readonly WasmMemorySubRegion[],
   insn: WasmInsn,
 ): Failure | null {
   if (subRegions.length === 0) return null;
+  const isAtomic =
+    accessKind === "atomic_read" ||
+    accessKind === "atomic_write" ||
+    accessKind === "atomic_rmw" ||
+    accessKind === "atomic_wait_notify";
+  const isWrite = accessKind === "write" || accessKind === "atomic_write" || accessKind === "atomic_rmw";
   for (let i = 0; i < subRegions.length; i++) {
     const r = subRegions[i]!;
     if (lo >= r.base && lo < r.base + r.size && hi <= r.base + r.size) {
-      if (isWrite && r.access !== "read_write") {
+      if (r.access === "atomic_only" && !isAtomic) {
+        return {
+          code: "memory-region-violation",
+          message: `${insn.mnemonic} performs non-atomic access to atomic_only linear-memory sub-region "${r.name}" [${String(r.base)}, ${String(r.base + r.size)})`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "memory-regions",
+        };
+      }
+      if (isWrite && r.access === "read") {
         return {
           code: "memory-region-violation",
           message: `${insn.mnemonic} writes to read-only linear-memory sub-region "${r.name}" [${String(r.base)}, ${String(r.base + r.size)})`,
@@ -1156,7 +1334,7 @@ function checkMemoryAccess(
   memBytes: number,
   maxInputBytes: number,
   insn: WasmInsn,
-  isWrite: boolean = false,
+  accessKind: WasmMemoryAccessKind,
   subRegions: readonly WasmMemorySubRegion[] = [],
   memOffsetHi: number = 0,
   isMemory64: boolean = false,
@@ -1222,7 +1400,7 @@ function checkMemoryAccess(
         if (subRegions.length > 0) {
           // An unpinned `(ptr, len)` parameter can start anywhere in `[0, memBytes)`, so it is
           // only contained in a declared sub-region when one sub-region covers all of `[0, memBytes)`.
-          return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+          return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
         }
         return null;
       }
@@ -1249,7 +1427,7 @@ function checkMemoryAccess(
     if (addr.hi <= addrRoom) {
       const startAddr = addr.lo + memOffset;
       const endAddr = addr.hi + memOffset + width;
-      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
+      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
     }
     return {
       code: "memory-out-of-bounds",
@@ -1275,7 +1453,7 @@ function checkBulkMemoryRange(
   memBytes: number,
   maxInputBytes: number,
   insn: WasmInsn,
-  isWrite: boolean = false,
+  accessKind: WasmMemoryAccessKind,
   subRegions: readonly WasmMemorySubRegion[] = [],
   isMemory64: boolean = false,
 ): Failure | null {
@@ -1310,7 +1488,7 @@ function checkBulkMemoryRange(
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
       }
       return null;
     }
@@ -1321,7 +1499,7 @@ function checkBulkMemoryRange(
       maxInputBytes <= memBytes
     ) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
       }
       return null;
     }
@@ -1355,7 +1533,7 @@ function checkBulkMemoryRange(
     if (count.hi <= memBytes && base.hi <= memBytes - count.hi) {
       const startAddr = base.lo;
       const endAddr = base.hi + count.hi;
-      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
+      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
     }
   }
   return {
@@ -1394,13 +1572,13 @@ function checkWasiMemoryAccess(
 
   const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
-    return checkMemoryAccess(ptr, 0, width, memBytes, maxInputBytes, insn, isWrite, subRegions);
+    return checkMemoryAccess(ptr, 0, width, memBytes, maxInputBytes, insn, isWrite ? "write" : "read", subRegions);
   };
 
   const checkRange = (ptrIdx: number, lenIdx: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
     const len = args[lenIdx] ?? makeTop();
-    return checkBulkMemoryRange(ptr, len, memBytes, maxInputBytes, insn, isWrite, subRegions);
+    return checkBulkMemoryRange(ptr, len, memBytes, maxInputBytes, insn, isWrite ? "write" : "read", subRegions);
   };
 
   const checkUnboundedWrite = (ptrIdx: number): Failure | null => {
@@ -1424,9 +1602,9 @@ function checkWasiMemoryAccess(
           invariant: "memory-bounds",
         };
       }
-      return checkSubRegionRange(ptr.lo, maxMemBytes, true, subRegions, insn);
+      return checkSubRegionRange(ptr.lo, maxMemBytes, "write", subRegions, insn);
     }
-    return checkSubRegionRange(0, maxMemBytes, true, subRegions, insn);
+    return checkSubRegionRange(0, maxMemBytes, "write", subRegions, insn);
   };
 
   const checkIovecs = (iovsPtrIdx: number, iovsLenIdx: number, isWriteBuffers: boolean): Failure | null => {
@@ -1465,12 +1643,12 @@ function checkWasiMemoryAccess(
       memBytes,
       maxInputBytes,
       insn,
-      false,
+      "read",
       subRegions,
     );
     if (tableErr !== null) return tableErr;
     if (!(iovsLen.kind === "int" && iovsLen.lo === 0 && iovsLen.hi === 0)) {
-      return checkSubRegionRange(0, maxMemBytes, isWriteBuffers, subRegions, insn);
+      return checkSubRegionRange(0, maxMemBytes, isWriteBuffers ? "write" : "read", subRegions, insn);
     }
     return null;
   };
@@ -1542,18 +1720,19 @@ function checkImportedCalleeMemory(
 }
 
 function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+  const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo + b.lo) >>> 0);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
-    if (a.hi + b.hi > U32_MAX) return makeTop();
+    if (a.hi + b.hi > U32_MAX) return makeTop(32, al);
     let newMaxMinusLen: number | null = null;
     if (a.lo === 0 && a.hi === 0 && b.maxMinusLen !== null) {
       newMaxMinusLen = b.maxMinusLen;
     } else if (a.maxMinusLen !== null && b.kind === "int" && b.lo === b.hi && b.lo <= maxInputBytes) {
       newMaxMinusLen = a.maxMinusLen + b.lo;
     }
-    return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1);
+    return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 32, al);
   }
   if ((a.kind === "int" || a.kind === "len") && b.kind === "ptr") {
     return evalI32Add(b, a, maxInputBytes);
@@ -1572,7 +1751,7 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
       localOffset = b.localOffset + a.lo;
     }
     if (a.hi + b.hi > U32_MAX) {
-      const top = makeTop();
+      const top = makeTop(32, al);
       top.localIdx = localIdx;
       top.localVersion = localVersion;
       top.localOffset = localOffset;
@@ -1584,31 +1763,59 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     } else if (b.maxMinusLen !== null && a.lo === a.hi) {
       maxMinusLen = b.maxMinusLen + a.lo;
     }
-    return makeInt(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion);
+    return makeInt(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion, al);
   }
-  return makeTop();
+  const top = makeTop(32, al);
+  if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
+    top.localIdx = a.localIdx;
+    top.localVersion = a.localVersion;
+    top.localOffset = a.localOffset + b.lo;
+  } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
+    top.localIdx = b.localIdx;
+    top.localVersion = b.localVersion;
+    top.localOffset = b.localOffset + a.lo;
+  }
+  return top;
 }
 
 function evalI32Sub(a: AbsVal, b: AbsVal): AbsVal {
+  const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo - b.lo) >>> 0);
   }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    if (a.lo < b.hi) return makeTop();
+    if (a.lo < b.hi) return makeTop(32, al);
     const lo = a.lo - b.hi;
     const hi = a.hi - b.lo;
     let maxMinusLen: number | null = null;
     if (a.maxMinusLen !== null && b.lo === b.hi) {
       maxMinusLen = a.maxMinusLen - b.lo;
     }
-    return makeInt(lo, hi, maxMinusLen, -1, 0);
+    return makeInt(lo, hi, maxMinusLen, -1, 0, -1, al);
   }
-  return makeTop();
+  return makeTop(32, al);
 }
 
 function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo & b.lo) >>> 0);
+  }
+  const al = maxAlign(a.alignMod, b.alignMod);
+  let maskMeta: AlignMaskMeta | null = null;
+  if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && (b.lo === 1 || b.lo === 3 || b.lo === 7)) {
+    maskMeta = {
+      localIdx: a.localIdx,
+      localVersion: a.localVersion,
+      localOffset: a.localOffset,
+      align: (b.lo + 1) as 2 | 4 | 8,
+    };
+  } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && (a.lo === 1 || a.lo === 3 || a.lo === 7)) {
+    maskMeta = {
+      localIdx: b.localIdx,
+      localVersion: b.localVersion,
+      localOffset: b.localOffset,
+      align: (a.lo + 1) as 2 | 4 | 8,
+    };
   }
   let hi = U32_MAX;
   if (a.kind === "int" || a.kind === "len") {
@@ -1617,8 +1824,8 @@ function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
   if (b.kind === "int" || b.kind === "len") {
     if (b.hi < hi) hi = b.hi;
   }
-  if (hi < U32_MAX) return makeInt(0, hi, null, -1, 0);
-  return makeTop();
+  if (hi < U32_MAX) return withAlign(makeInt(0, hi, null, -1, 0, -1, al), al, maskMeta);
+  return withAlign(makeTop(32, al), al, maskMeta);
 }
 
 function evalI32ShrU(a: AbsVal, b: AbsVal): AbsVal {
@@ -1636,42 +1843,49 @@ function evalI32Shl(a: AbsVal, b: AbsVal): AbsVal {
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo << (b.lo & 31)) >>> 0);
   }
-  if ((a.kind === "int" || a.kind === "len") && b.kind === "int" && b.lo === b.hi) {
+  if (b.kind === "int" && b.lo === b.hi) {
     const shift = b.lo & 31;
-    const mult = Math.pow(2, shift);
-    if (a.hi * mult > U32_MAX) return makeTop();
-    return makeInt(a.lo * mult, a.hi * mult, null, -1, 0);
+    const al = shlAlign(a.alignMod, shift);
+    if (a.kind === "int" || a.kind === "len") {
+      const mult = Math.pow(2, shift);
+      if (a.hi * mult > U32_MAX) return makeTop(32, al);
+      return makeInt(a.lo * mult, a.hi * mult, null, -1, 0, -1, al);
+    }
+    return makeTop(32, al);
   }
-  return makeTop();
+  // Unknown shift count conservatively yields alignMod = 1.
+  return makeTop(32, 1);
 }
 
 function evalI32Mul(a: AbsVal, b: AbsVal): AbsVal {
+  const al = mulAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst(Math.imul(a.lo, b.lo) >>> 0);
   }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    if (a.hi * b.hi > U32_MAX) return makeTop();
-    return makeInt(a.lo * b.lo, a.hi * b.hi, null, -1, 0);
+    if (a.hi * b.hi > U32_MAX) return makeTop(32, al);
+    return makeInt(a.lo * b.lo, a.hi * b.hi, null, -1, 0, -1, al);
   }
-  return makeTop();
+  return makeTop(32, al);
 }
 
 function evalI64Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+  const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     if (a.lo <= SAFE_U64_MAX - b.lo) {
       return makeConst64(a.lo + b.lo);
     }
-    return makeTop(64);
+    return makeTop(64, al);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
-    if (a.hi > SAFE_U64_MAX - b.hi) return makeTop(64);
+    if (a.hi > SAFE_U64_MAX - b.hi) return makeTop(64, al);
     let newMaxMinusLen: number | null = null;
     if (a.lo === 0 && a.hi === 0 && b.maxMinusLen !== null) {
       newMaxMinusLen = b.maxMinusLen;
     } else if (a.maxMinusLen !== null && b.kind === "int" && b.lo === b.hi && b.lo <= maxInputBytes) {
       newMaxMinusLen = a.maxMinusLen + b.lo;
     }
-    return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 64);
+    return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 64, al);
   }
   if ((a.kind === "int" || a.kind === "len") && b.kind === "ptr") {
     return evalI64Add(b, a, maxInputBytes);
@@ -1690,7 +1904,7 @@ function evalI64Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
       localOffset = b.localOffset + a.lo;
     }
     if (a.hi > SAFE_U64_MAX - b.hi) {
-      const top = makeTop(64);
+      const top = makeTop(64, al);
       top.localIdx = localIdx;
       top.localVersion = localVersion;
       top.localOffset = localOffset;
@@ -1702,39 +1916,40 @@ function evalI64Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     } else if (b.maxMinusLen !== null && a.lo === a.hi) {
       maxMinusLen = b.maxMinusLen + a.lo;
     }
-    return makeInt64(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion);
+    return makeInt64(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion, al);
   }
   // Preserve `(localIdx, localVersion, localOffset)` on `top` when adding a small constant
   // so pass-0 loop guard recording sees `i + stride` on mutated i64 locals without fabricating bounds.
   if (a.kind === "top" && a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
-    const top = makeTop(64);
+    const top = makeTop(64, al);
     top.localIdx = a.localIdx;
     top.localVersion = a.localVersion;
     top.localOffset = a.localOffset + b.lo;
     return top;
   }
   if (b.kind === "top" && b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
-    const top = makeTop(64);
+    const top = makeTop(64, al);
     top.localIdx = b.localIdx;
     top.localVersion = b.localVersion;
     top.localOffset = b.localOffset + a.lo;
     return top;
   }
-  return makeTop(64);
+  return makeTop(64, al);
 }
 
 function evalI64Sub(a: AbsVal, b: AbsVal): AbsVal {
+  const al = minAlign(a.alignMod, b.alignMod);
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    if (a.lo < b.hi) return makeTop(64);
+    if (a.lo < b.hi) return makeTop(64, al);
     const lo = a.lo - b.hi;
     const hi = a.hi - b.lo;
     let maxMinusLen: number | null = null;
     if (a.maxMinusLen !== null && b.lo === b.hi) {
       maxMinusLen = a.maxMinusLen - b.lo;
     }
-    return makeInt64(lo, hi, maxMinusLen, -1, 0);
+    return makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al);
   }
-  return makeTop(64);
+  return makeTop(64, al);
 }
 
 function evalI64And(a: AbsVal, b: AbsVal): AbsVal {
@@ -1747,6 +1962,23 @@ function evalI64And(a: AbsVal, b: AbsVal): AbsVal {
     const rHi = (aHi & bHi) >>> 0;
     return makeConst64(rHi * 0x100000000 + rLo);
   }
+  const al = maxAlign(a.alignMod, b.alignMod);
+  let maskMeta: AlignMaskMeta | null = null;
+  if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && (b.lo === 1 || b.lo === 3 || b.lo === 7)) {
+    maskMeta = {
+      localIdx: a.localIdx,
+      localVersion: a.localVersion,
+      localOffset: a.localOffset,
+      align: (b.lo + 1) as 2 | 4 | 8,
+    };
+  } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && (a.lo === 1 || a.lo === 3 || a.lo === 7)) {
+    maskMeta = {
+      localIdx: b.localIdx,
+      localVersion: b.localVersion,
+      localOffset: b.localOffset,
+      align: (a.lo + 1) as 2 | 4 | 8,
+    };
+  }
   let hi = Infinity;
   if (a.kind === "int" || a.kind === "len") {
     if (a.hi < hi) hi = a.hi;
@@ -1754,8 +1986,8 @@ function evalI64And(a: AbsVal, b: AbsVal): AbsVal {
   if (b.kind === "int" || b.kind === "len") {
     if (b.hi < hi) hi = b.hi;
   }
-  if (Number.isSafeInteger(hi) && hi <= SAFE_U64_MAX) return makeInt64(0, hi, null, -1, 0);
-  return makeTop(64);
+  if (Number.isSafeInteger(hi) && hi <= SAFE_U64_MAX) return withAlign(makeInt64(0, hi, null, -1, 0, -1, al), al, maskMeta);
+  return withAlign(makeTop(64, al), al, maskMeta);
 }
 
 function evalI64ShrU(a: AbsVal, b: AbsVal): AbsVal {
@@ -1773,28 +2005,34 @@ function evalI64ShrU(a: AbsVal, b: AbsVal): AbsVal {
 }
 
 function evalI64Shl(a: AbsVal, b: AbsVal): AbsVal {
-  if ((a.kind === "int" || a.kind === "len") && b.kind === "int" && b.lo === b.hi) {
+  if (b.kind === "int" && b.lo === b.hi) {
     // WebAssembly i64.shl reduces the shift count modulo 64.
     const shift = b.lo % 64;
-    if (a.hi === 0) return makeConst64(0);
-    if (shift >= 53) return makeTop(64);
-    const mult = Math.pow(2, shift);
-    if (a.hi > Math.floor(SAFE_U64_MAX / mult)) return makeTop(64);
-    return makeInt64(a.lo * mult, a.hi * mult, null, -1, 0);
+    const al = shlAlign(a.alignMod, shift);
+    if (a.kind === "int" || a.kind === "len") {
+      if (a.hi === 0) return makeConst64(0);
+      if (shift >= 53) return makeTop(64, al);
+      const mult = Math.pow(2, shift);
+      if (a.hi > Math.floor(SAFE_U64_MAX / mult)) return makeTop(64, al);
+      return makeInt64(a.lo * mult, a.hi * mult, null, -1, 0, -1, al);
+    }
+    return makeTop(64, al);
   }
-  return makeTop(64);
+  // Unknown shift count conservatively yields alignMod = 1.
+  return makeTop(64, 1);
 }
 
 function evalI64Mul(a: AbsVal, b: AbsVal): AbsVal {
+  const al = mulAlign(a.alignMod, b.alignMod);
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
     if (a.hi === 0 || b.hi === 0) return makeConst64(0);
     // Check overflow BEFORE multiplying so IEEE-754 rounding never fakes a small upper bound.
-    if (a.hi > Math.floor(SAFE_U64_MAX / b.hi)) return makeTop(64);
+    if (a.hi > Math.floor(SAFE_U64_MAX / b.hi)) return makeTop(64, al);
     const prodHi = a.hi * b.hi;
-    if (!Number.isSafeInteger(prodHi) || prodHi > SAFE_U64_MAX) return makeTop(64);
-    return makeInt64(a.lo * b.lo, prodHi, null, -1, 0);
+    if (!Number.isSafeInteger(prodHi) || prodHi > SAFE_U64_MAX) return makeTop(64, al);
+    return makeInt64(a.lo * b.lo, prodHi, null, -1, 0, -1, al);
   }
-  return makeTop(64);
+  return makeTop(64, al);
 }
 
 function negateCmpOp(op: number): number {
@@ -1831,8 +2069,21 @@ function cmpStillFresh(
   ) {
     return false;
   }
+  if (
+    cmp.alignGuard !== undefined &&
+    cmp.alignGuard !== null &&
+    localVersions[cmp.alignGuard.localIdx] !== cmp.alignGuard.localVersion
+  ) {
+    return false;
+  }
   return true;
 }
+
+type AlignFact = {
+  version: number;
+  offset: number;
+  align: 2 | 4 | 8;
+};
 
 function refineLocalsFromCmp(
   locals: AbsVal[],
@@ -1842,7 +2093,29 @@ function refineLocalsFromCmp(
   maxInputBytes: number,
   localVersions: readonly number[] | null = null,
   certifiedLoopLhsWrapSafe: boolean = false,
+  alignFactsOut: Map<number, AlignFact> | null = null,
+  currentVersionsForFacts: readonly number[] | null = null,
 ): void {
+  if (cmp.alignGuard !== undefined && cmp.alignGuard !== null) {
+    const g = cmp.alignGuard;
+    if (
+      truth === g.eqZero &&
+      g.localIdx >= 0 &&
+      g.localIdx < locals.length &&
+      (localVersions === null || g.localVersion === localVersions[g.localIdx])
+    ) {
+      if ((g.localOffset & (g.align - 1)) === 0) {
+        const cur = locals[g.localIdx]!;
+        cur.alignMod = maxAlign(cur.alignMod, g.align);
+      } else if (alignFactsOut !== null) {
+        const ver =
+          currentVersionsForFacts !== null
+            ? (currentVersionsForFacts[g.localIdx] as number)
+            : g.localVersion;
+        alignFactsOut.set(g.localIdx, { version: ver, offset: g.localOffset, align: g.align });
+      }
+    }
+  }
   if (!cmpStillFresh(cmp, localVersions, lenLocalIdx)) return;
   const w: 32 | 64 = cmp.width;
   const maxBound = w === 64 ? SAFE_U64_MAX : U32_MAX;
@@ -2638,6 +2911,12 @@ type WasmMemoryBound = {
   minBytes: number;
   maxPages: number;
   hasExplicitMax: boolean;
+  /** True when the memory may start larger than `minPages` or be grown externally (imported, exported, shared, or standalone leaf context). */
+  canGrowExternally?: boolean;
+  /** True when the linear memory is declared shared (`0x03`/`0x07`). */
+  isShared?: boolean;
+  /** True when the linear memory is imported rather than locally defined. */
+  isImported?: boolean;
 };
 
 function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
@@ -2708,8 +2987,11 @@ function verifyFunctionBody(
   declaredFuncs: ReadonlySet<number> | null = null,
   waiverChecker: WasmWaiverChecker | null = null,
   waivedOut: WasmWaivedSite[] | null = null,
+  ptrAlign: AlignMod = 1,
+  workerOnly: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
+  const allowThreads = profile.threads === true;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
@@ -2834,11 +3116,14 @@ function verifyFunctionBody(
       const lt = localTypes[i] as number;
       if (i < sig.params.length) {
         if (isPtrLenAbi && i === 0) {
-          arr.push(makePtr(0, 0, null, 0, 0, memAddrWidth));
+          arr.push(makePtr(0, 0, null, 0, 0, memAddrWidth, ptrAlign));
         } else if (isPtrLenAbi && i === 1) {
           arr.push(makeLen(0, profile.maxInputBytes, 1, 0, memAddrWidth));
         } else {
-          arr.push(defaultAbsForType(lt, i, 0));
+          const p = defaultAbsForType(lt, i, 0);
+          p.localIdx = i;
+          p.localVersion = 0;
+          arr.push(p);
         }
       } else if (lt === VAL_I32) {
         arr.push(makeInt(0, 0, null, i, 0, 0));
@@ -2905,6 +3190,69 @@ function verifyFunctionBody(
     }
   }
 
+  // Precompute 2-pass sound loop-header `alignMod` step GCDs per loop:
+  // A mutated local keeps `min(entry.alignMod, gcd8(delta_1), ...)` at the loop header ONLY when
+  // EVERY write to it anywhere inside the loop (and nested loops) is a constant additive step
+  // `local +/- const`. Any cross-local copy (`a = b`), unknown shift, or other write resets to 1.
+  const loopAlignStepByLoop: Map<number, AlignMod>[] = [];
+  for (let li = 0; li < loopRanges.length; li++) {
+    const loop = loopRanges[li]!;
+    const stepAlign = new Map<number, AlignMod>();
+    const nonStepAlign = new Set<number>();
+    for (let pc = loop.headerPc + 1; pc < loop.endPc; pc++) {
+      const insn = insns[pc] as WasmInsn;
+      const op = insn.opcode;
+      if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
+        const v = insn.imm.value;
+        const lt = localTypes[v];
+        if (lt !== VAL_I32 && lt !== VAL_I64) {
+          nonStepAlign.add(v);
+          continue;
+        }
+        let deltaLo: number | null = null;
+        if (pc >= loop.headerPc + 4) {
+          const i1 = insns[pc - 3] as WasmInsn;
+          const i2 = insns[pc - 2] as WasmInsn;
+          const i3 = insns[pc - 1] as WasmInsn;
+          if (lt === VAL_I32) {
+            if (i3.opcode === 0x6a) {
+              if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x41 && i2.imm.kind === "i32") {
+                deltaLo = i2.imm.value >>> 0;
+              } else if (i2.opcode === 0x20 && i2.imm.kind === "u32" && i2.imm.value === v && i1.opcode === 0x41 && i1.imm.kind === "i32") {
+                deltaLo = i1.imm.value >>> 0;
+              }
+            } else if (i3.opcode === 0x6b) {
+              if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x41 && i2.imm.kind === "i32") {
+                deltaLo = i2.imm.value >>> 0;
+              }
+            }
+          } else if (lt === VAL_I64) {
+            if (i3.opcode === 0x7c) {
+              if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x42 && i2.imm.kind === "i64") {
+                deltaLo = i2.imm.lo >>> 0;
+              } else if (i2.opcode === 0x20 && i2.imm.kind === "u32" && i2.imm.value === v && i1.opcode === 0x42 && i1.imm.kind === "i64") {
+                deltaLo = i1.imm.lo >>> 0;
+              }
+            } else if (i3.opcode === 0x7d) {
+              if (i1.opcode === 0x20 && i1.imm.kind === "u32" && i1.imm.value === v && i2.opcode === 0x42 && i2.imm.kind === "i64") {
+                deltaLo = i2.imm.lo >>> 0;
+              }
+            }
+          }
+        }
+        if (deltaLo === null) {
+          nonStepAlign.add(v);
+        } else {
+          const g = gcd8(deltaLo);
+          const prev = stepAlign.get(v);
+          stepAlign.set(v, prev === undefined ? g : minAlign(prev, g));
+        }
+      }
+    }
+    nonStepAlign.forEach((v) => stepAlign.delete(v));
+    loopAlignStepByLoop.push(stepAlign);
+  }
+
   const loopEntryRefinements = new Map<
     number,
     Map<number, { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number }>
@@ -2926,6 +3274,7 @@ function verifyFunctionBody(
   }
 
   for (let pass = 0; pass < 2; pass++) {
+    const activeAlignFacts = new Map<number, AlignFact>();
     if (workBudget !== null) {
       workBudget.remaining -= insns.length;
       if (workBudget.remaining < 0) {
@@ -3275,9 +3624,20 @@ const MAX_LOOP_BACK_EDGES = 256;
               ifCondLocalVersion = condVal.localVersion;
             }
             if (ifCondCmp !== null) {
-              refineLocalsFromCmp(locals, ifCondCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
+              refineLocalsFromCmp(
+                locals,
+                ifCondCmp,
+                true,
+                lenLocalIdx,
+                profile.maxInputBytes,
+                localVersions,
+                false,
+                activeAlignFacts,
+                localVersions,
+              );
             }
           } else if (op === 0x03) {
+            activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
               if (pass === 0) {
@@ -3285,9 +3645,12 @@ const MAX_LOOP_BACK_EDGES = 256;
               }
               const mutated = loopMutatedLocals[loopIdx]!;
               const refined = loopEntryRefinements.get(loopIdx);
+              const stepAlignMap = loopAlignStepByLoop[loopIdx]!;
               mutated.forEach((lIdx) => {
                 const cur = locals[lIdx];
                 if (cur === undefined) return;
+                const stepAlign = stepAlignMap.get(lIdx);
+                const loopAlign: AlignMod = stepAlign !== undefined ? minAlign(cur.alignMod, stepAlign) : 1;
                 bumpLocalVersion(lIdx);
                 const ver = localVersions[lIdx] as number;
                 if (refined !== undefined && refined.has(lIdx)) {
@@ -3302,12 +3665,15 @@ const MAX_LOOP_BACK_EDGES = 256;
                       locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
                   if (entryFitsHi && entryFitsRel) {
                     const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
-                    locals[lIdx] = makeIntW(ref.width, entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver);
+                    locals[lIdx] = makeIntW(ref.width, entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver, loopAlign);
                     return;
                   }
                 }
                 const lt = localTypes[lIdx] as number;
-                locals[lIdx] = lt === VAL_I32 ? makeInt(0, U32_MAX, null, lIdx, 0, ver) : defaultAbsForType(lt, lIdx, ver);
+                locals[lIdx] =
+                  lt === VAL_I32
+                    ? makeInt(0, U32_MAX, null, lIdx, 0, ver, loopAlign)
+                    : withAlign(defaultAbsForType(lt, lIdx, ver), loopAlign);
               });
             }
           }
@@ -3348,12 +3714,23 @@ const MAX_LOOP_BACK_EDGES = 256;
         const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
         ctrlStack.pop();
         if (!frame.entryUnreachable && frame.preIfLocals !== null) {
+          activeAlignFacts.clear();
           for (let i = 0; i < locals.length; i++) {
             locals[i] = cloneAbs(frame.preIfLocals[i]!);
             bumpLocalVersion(i);
           }
           if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
-            refineLocalsFromCmp(locals, frame.ifCondCmp, false, lenLocalIdx, profile.maxInputBytes, frame.preIfVersions);
+            refineLocalsFromCmp(
+              locals,
+              frame.ifCondCmp,
+              false,
+              lenLocalIdx,
+              profile.maxInputBytes,
+              frame.preIfVersions,
+              false,
+              activeAlignFacts,
+              localVersions,
+            );
           }
         }
         ctrlStack.push({
@@ -3438,9 +3815,30 @@ const MAX_LOOP_BACK_EDGES = 256;
 
           if (merged !== null) {
             const finalMerged = merged as AbsVal[];
+            activeAlignFacts.clear();
             for (let i = 0; i < locals.length; i++) {
               locals[i] = finalMerged[i]!;
               bumpLocalVersion(i);
+            }
+            if (
+              frame.opcode === 0x04 &&
+              frame.preIfLocals !== null &&
+              frame.unreachable &&
+              frame.blockExitLocals === null &&
+              frame.ifCondCmp !== null &&
+              cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)
+            ) {
+              refineLocalsFromCmp(
+                locals,
+                frame.ifCondCmp,
+                false,
+                lenLocalIdx,
+                profile.maxInputBytes,
+                frame.preIfVersions,
+                false,
+                activeAlignFacts,
+                localVersions,
+              );
             }
           } else {
             // Every path through this block diverged: enclosing frame becomes unreachable.
@@ -3523,7 +3921,17 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (failure !== null) break;
         pushValsTop(lt, insn);
         if (!topCtrl().unreachable && freshCmp !== null) {
-          refineLocalsFromCmp(locals, freshCmp, false, lenLocalIdx, profile.maxInputBytes, localVersions);
+          refineLocalsFromCmp(
+            locals,
+            freshCmp,
+            false,
+            lenLocalIdx,
+            profile.maxInputBytes,
+            localVersions,
+            false,
+            activeAlignFacts,
+            localVersions,
+          );
         }
       } else if (op === 0x0e) {
         popExpect(VAL_I32, insn);
@@ -4043,7 +4451,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           mem0.minBytes,
           profile.maxInputBytes,
           insn,
-          spec.isStore,
+          spec.isStore ? "write" : "read",
           subRegions,
           insn.imm.offsetHi,
           isMemory64,
@@ -4071,9 +4479,17 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-        if (allowMemoryGrow) {
+        if (allowMemoryGrow || mem0.canGrowExternally === true) {
           const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
-          push(memAddrType, makeIntW(memAddrWidth, minPages, maxPages), insn);
+          push(
+            memAddrType,
+            maxPages === minPages
+              ? isMemory64
+                ? makeConst64(minPages)
+                : makeConst(minPages)
+              : makeIntW(memAddrWidth, minPages, maxPages),
+            insn,
+          );
         } else {
           push(memAddrType, isMemory64 ? makeConst64(minPages) : makeConst(minPages), insn);
         }
@@ -4145,7 +4561,8 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (insn.imm.kind === "i64" && (insn.imm.hi >>> 0) <= SAFE_U64_MAX_HI32) {
           push(VAL_I64, makeConst64((insn.imm.hi >>> 0) * 0x100000000 + (insn.imm.lo >>> 0)), insn);
         } else {
-          push(VAL_I64, makeTop(64), insn);
+          const al: AlignMod = insn.imm.kind === "i64" ? gcd8(insn.imm.lo >>> 0) : 1;
+          push(VAL_I64, makeTop(64, al), insn);
         }
       } else if (op === 0x43) {
         push(VAL_F32, makeTop(), insn);
@@ -4155,27 +4572,46 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v = popExpect(VAL_I32, insn);
         if (failure !== null) break;
         const res = makeInt(0, 1);
-        if (
-          !topCtrl().unreachable &&
-          v.localIdx >= 0 &&
-          v.localOffset === 0 &&
-          v.localVersion === localVersions[v.localIdx]
-        ) {
-          res.cmp = {
-            op: 0x45,
-            width: 32,
-            lhsLocal: v.localIdx,
-            rhsLocal: -1,
-            lhsVersion: v.localVersion,
-            rhsVersion: -1,
-            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
-            rhsConst: 0,
-            rhsIsLen: false,
-            lhsConst: null,
-            lhsIsLen: v.kind === "len",
-            lhsOffset: 0,
-            rhsOffset: 0,
-          };
+        if (!topCtrl().unreachable) {
+          const ag: AlignGuardMeta | null =
+            v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
+              ? { ...v.alignMask, eqZero: true }
+              : null;
+          if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
+            res.cmp = {
+              op: 0x45,
+              width: 32,
+              lhsLocal: v.localIdx,
+              rhsLocal: -1,
+              lhsVersion: v.localVersion,
+              rhsVersion: -1,
+              lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
+              rhsConst: 0,
+              rhsIsLen: false,
+              lhsConst: null,
+              lhsIsLen: v.kind === "len",
+              lhsOffset: 0,
+              rhsOffset: 0,
+              alignGuard: ag,
+            };
+          } else if (ag !== null) {
+            res.cmp = {
+              op: 0x45,
+              width: 32,
+              lhsLocal: -1,
+              rhsLocal: -1,
+              lhsVersion: -1,
+              rhsVersion: -1,
+              lenVersion: -1,
+              rhsConst: 0,
+              rhsIsLen: false,
+              lhsConst: null,
+              lhsIsLen: false,
+              lhsOffset: 0,
+              rhsOffset: 0,
+              alignGuard: ag,
+            };
+          }
         }
         push(VAL_I32, res, insn);
       } else if (op >= 0x46 && op <= 0x4f) {
@@ -4188,6 +4624,16 @@ const MAX_LOOP_BACK_EDGES = 256;
           const rhsFresh = rhs.localIdx >= 0 && rhs.localVersion === localVersions[rhs.localIdx];
           const lhsLoc = lhsFresh ? lhs.localIdx : -1;
           const rhsLoc = rhsFresh ? rhs.localIdx : -1;
+          const lhsConst = lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null;
+          const rhsConst = rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null;
+          let ag: AlignGuardMeta | null = null;
+          if (op === 0x46 || op === 0x47) {
+            if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
+              ag = { ...lhs.alignMask, eqZero: op === 0x46 };
+            } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
+              ag = { ...rhs.alignMask, eqZero: op === 0x46 };
+            }
+          }
           res.cmp = {
             op,
             width: 32,
@@ -4196,12 +4642,13 @@ const MAX_LOOP_BACK_EDGES = 256;
             lhsVersion: lhsFresh ? lhs.localVersion : -1,
             rhsVersion: rhsFresh ? rhs.localVersion : -1,
             lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
-            lhsConst: lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null,
-            rhsConst: rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null,
+            lhsConst,
+            rhsConst,
             lhsIsLen: lhs.kind === "len",
             rhsIsLen: rhs.kind === "len",
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
+            alignGuard: ag,
           };
         }
         push(VAL_I32, res, insn);
@@ -4209,27 +4656,46 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v = popExpect(VAL_I64, insn);
         if (failure !== null) break;
         const res = makeInt(0, 1);
-        if (
-          !topCtrl().unreachable &&
-          v.localIdx >= 0 &&
-          v.localOffset === 0 &&
-          v.localVersion === localVersions[v.localIdx]
-        ) {
-          res.cmp = {
-            op: 0x45,
-            width: 64,
-            lhsLocal: v.localIdx,
-            rhsLocal: -1,
-            lhsVersion: v.localVersion,
-            rhsVersion: -1,
-            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
-            rhsConst: 0,
-            rhsIsLen: false,
-            lhsConst: null,
-            lhsIsLen: v.kind === "len",
-            lhsOffset: 0,
-            rhsOffset: 0,
-          };
+        if (!topCtrl().unreachable) {
+          const ag: AlignGuardMeta | null =
+            v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
+              ? { ...v.alignMask, eqZero: true }
+              : null;
+          if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
+            res.cmp = {
+              op: 0x45,
+              width: 64,
+              lhsLocal: v.localIdx,
+              rhsLocal: -1,
+              lhsVersion: v.localVersion,
+              rhsVersion: -1,
+              lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
+              rhsConst: 0,
+              rhsIsLen: false,
+              lhsConst: null,
+              lhsIsLen: v.kind === "len",
+              lhsOffset: 0,
+              rhsOffset: 0,
+              alignGuard: ag,
+            };
+          } else if (ag !== null) {
+            res.cmp = {
+              op: 0x45,
+              width: 64,
+              lhsLocal: -1,
+              rhsLocal: -1,
+              lhsVersion: -1,
+              rhsVersion: -1,
+              lenVersion: -1,
+              rhsConst: 0,
+              rhsIsLen: false,
+              lhsConst: null,
+              lhsIsLen: false,
+              lhsOffset: 0,
+              rhsOffset: 0,
+              alignGuard: ag,
+            };
+          }
         }
         push(VAL_I32, res, insn);
       } else if (op >= 0x51 && op <= 0x5a) {
@@ -4242,6 +4708,16 @@ const MAX_LOOP_BACK_EDGES = 256;
           const rhsFresh = rhs.localIdx >= 0 && rhs.localVersion === localVersions[rhs.localIdx];
           const lhsLoc = lhsFresh ? lhs.localIdx : -1;
           const rhsLoc = rhsFresh ? rhs.localIdx : -1;
+          const lhsConst = lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null;
+          const rhsConst = rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null;
+          let ag: AlignGuardMeta | null = null;
+          if (op === 0x51 || op === 0x52) {
+            if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
+              ag = { ...lhs.alignMask, eqZero: op === 0x51 };
+            } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
+              ag = { ...rhs.alignMask, eqZero: op === 0x51 };
+            }
+          }
           res.cmp = {
             op: op - 11,
             width: 64,
@@ -4250,12 +4726,13 @@ const MAX_LOOP_BACK_EDGES = 256;
             lhsVersion: lhsFresh ? lhs.localVersion : -1,
             rhsVersion: rhsFresh ? rhs.localVersion : -1,
             lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
-            lhsConst: lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null,
-            rhsConst: rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null,
+            lhsConst,
+            rhsConst,
             lhsIsLen: lhs.kind === "len",
             rhsIsLen: rhs.kind === "len",
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
+            alignGuard: ag,
           };
         }
         push(VAL_I32, res, insn);
@@ -4312,9 +4789,9 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_F64, makeTop(), insn);
       } else if (op === 0xa7) {
-        // i32.wrap_i64 drops pointer/bounds provenance unconditionally.
-        popExpect(VAL_I64, insn);
-        if (failure === null) push(VAL_I32, makeTop(32), insn);
+        // i32.wrap_i64 drops pointer/bounds provenance unconditionally but preserves mod-8 alignment.
+        const v = popExpect(VAL_I64, insn);
+        if (failure === null) push(VAL_I32, makeTop(32, v.alignMod), insn);
       } else if (op === 0xa8 || op === 0xa9 || op === 0xbc) {
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
@@ -4322,15 +4799,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xac) {
-        popExpect(VAL_I32, insn);
-        if (failure === null) push(VAL_I64, makeTop(64), insn);
+        const v = popExpect(VAL_I32, insn);
+        if (failure === null) push(VAL_I64, makeTop(64, v.alignMod), insn);
       } else if (op === 0xad) {
         const v = popExpect(VAL_I32, insn);
         if (failure === null) {
           const out =
             v.kind === "int" || v.kind === "len"
-              ? makeInt64(v.lo, v.hi)
-              : makeInt64(0, U32_MAX);
+              ? makeInt64(v.lo, v.hi, null, -1, 0, -1, v.alignMod)
+              : makeInt64(0, U32_MAX, null, -1, 0, -1, v.alignMod);
           push(VAL_I64, out, insn);
         }
       } else if (op === 0xae || op === 0xaf) {
@@ -4423,12 +4900,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions, isMemory64);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "write", subRegions, isMemory64);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, false, subRegions, isMemory64);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "read", subRegions, isMemory64);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -4451,7 +4928,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions, isMemory64);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "write", subRegions, isMemory64);
             if (e1 !== null) {
               failure = e1;
               break;
@@ -4533,7 +5010,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             mem0.minBytes,
             profile.maxInputBytes,
             insn,
-            memInfo.isStore,
+            memInfo.isStore ? "write" : "read",
             subRegions,
             memOffsetHi,
             isMemory64,
@@ -4625,6 +5102,193 @@ const MAX_LOOP_BACK_EDGES = 256;
           if (failure === null) push(VAL_V128, makeTop(), insn);
         } else {
           fail("wasm-unknown-opcode", `unknown 0xfd sub-opcode ${String(sub)}`, insn, "decoding");
+          break;
+        }
+      } else if (op === 0xfe) {
+        if (!allowThreads) {
+          fail("threads-disallowed", `atomic instruction ${insn.mnemonic} is disallowed by profile ${profile.id}`, insn, "allowlist");
+          break;
+        }
+        const sub = insn.subOpcode;
+        if (sub === null) {
+          fail("wasm-unknown-opcode", "missing 0xfe sub-opcode", insn, "decoding");
+          break;
+        }
+        if (sub === 0x03) {
+          // atomic.fence: stack-neutral ordering barrier.
+          continue;
+        }
+        if (insn.imm.kind !== "memarg") {
+          fail("wasm-invalid-immediate", `expected memarg immediate for ${insn.mnemonic}`, insn, "decoding");
+          break;
+        }
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const curLenLo =
+          !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+            ? locals[lenLocalIdx]!.lo
+            : 0;
+        const memOffset = insn.imm.offset;
+        const memOffsetHi = insn.imm.offsetHi;
+        const checkAtomicAlign = (addrVal: AbsVal, width: 1 | 2 | 4 | 8): boolean => {
+          if (width === 1) return true;
+          if (memOffsetHi === 0 && minAlign(addrVal.alignMod, gcd8(memOffset >>> 0)) >= width) {
+            return true;
+          }
+          if (memOffsetHi === 0 && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
+            const fact = activeAlignFacts.get(addrVal.localIdx);
+            if (
+              fact !== undefined &&
+              fact.version === localVersions[addrVal.localIdx] &&
+              fact.align >= width &&
+              ((((addrVal.localOffset + memOffset) - fact.offset) & (width - 1)) === 0)
+            ) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        if (sub === 0x00) {
+          // memory.atomic.notify: [addr, count: i32] -> [i32]
+          if (insn.imm.align !== 2) {
+            fail("wasm-atomic-alignment-mismatch", `${insn.mnemonic} requires exact alignment 2, got ${String(insn.imm.align)}`, insn, "type-safety");
+            break;
+          }
+          const countVal = popExpect(VAL_I32, insn);
+          const addrVal = popExpect(memAddrType, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, profile.maxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            if (memErr !== null) {
+              failure = memErr;
+              break;
+            }
+            if (!checkAtomicAlign(addrVal, 4)) {
+              fail("unaligned-atomic-access", `${insn.mnemonic} address is not proven 4-byte aligned`, insn, "atomic-alignment");
+              break;
+            }
+          }
+          memOpCount += 1;
+          const maxWoken = countVal.kind === "int" || countVal.kind === "len" ? countVal.hi : U32_MAX;
+          push(VAL_I32, makeInt(0, maxWoken), insn);
+        } else if (sub === 0x01 || sub === 0x02) {
+          // memory.atomic.wait32 / wait64: [addr, expected: i32|i64, timeout: i64] -> [i32]
+          const isWait64 = sub === 0x02;
+          const width: 4 | 8 = isWait64 ? 8 : 4;
+          const wantAlign = isWait64 ? 3 : 2;
+          if (insn.imm.align !== wantAlign) {
+            fail("wasm-atomic-alignment-mismatch", `${insn.mnemonic} requires exact alignment ${String(wantAlign)}, got ${String(insn.imm.align)}`, insn, "type-safety");
+            break;
+          }
+          const timeoutVal = popExpect(VAL_I64, insn);
+          popExpect(isWait64 ? VAL_I64 : VAL_I32, insn);
+          const addrVal = popExpect(memAddrType, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            if (mem0.isShared !== true) {
+              fail("unshared-atomic-wait", `${insn.mnemonic} traps unconditionally on unshared linear memory 0`, insn, "atomic-wait");
+              break;
+            }
+            if (
+              (profile.target === "wasm32-browser-threads" || profile.target === "wasm64-browser-threads") &&
+              !workerOnly
+            ) {
+              fail(
+                "browser-main-thread-wait-disallowed",
+                `${insn.mnemonic} is disallowed on ${profile.target} unless --worker-only is explicitly set`,
+                insn,
+                "atomic-wait",
+              );
+              break;
+            }
+            const maxWaitNs = profile.memory.maxWaitTimeoutNs ?? 0;
+            if (
+              timeoutVal.kind !== "int" ||
+              timeoutVal.lo < 0 ||
+              timeoutVal.hi > maxWaitNs
+            ) {
+              fail(
+                "unbounded-atomic-wait",
+                `${insn.mnemonic} timeout is not proven non-negative and <= ${String(maxWaitNs)} ns`,
+                insn,
+                "atomic-wait",
+              );
+              break;
+            }
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, profile.maxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            if (memErr !== null) {
+              failure = memErr;
+              break;
+            }
+            if (!checkAtomicAlign(addrVal, width)) {
+              fail("unaligned-atomic-access", `${insn.mnemonic} address is not proven ${String(width)}-byte aligned`, insn, "atomic-alignment");
+              break;
+            }
+          }
+          memOpCount += 1;
+          push(VAL_I32, makeInt(0, 2), insn);
+        } else if (sub >= 0x10 && sub <= 0x4e) {
+          const slot = (sub - 0x10) % 7;
+          const slotWidths: readonly (1 | 2 | 4 | 8)[] = [4, 8, 1, 2, 1, 2, 4];
+          const slotAligns: readonly number[] = [2, 3, 0, 1, 0, 1, 2];
+          const slotValTypes: readonly number[] = [VAL_I32, VAL_I64, VAL_I32, VAL_I32, VAL_I64, VAL_I64, VAL_I64];
+          const width = slotWidths[slot] as 1 | 2 | 4 | 8;
+          const wantAlign = slotAligns[slot] as number;
+          const valType = slotValTypes[slot] as number;
+          if (insn.imm.align !== wantAlign) {
+            fail("wasm-atomic-alignment-mismatch", `${insn.mnemonic} requires exact alignment ${String(wantAlign)}, got ${String(insn.imm.align)}`, insn, "type-safety");
+            break;
+          }
+          const isLoad = sub <= 0x16;
+          const isStore = sub >= 0x17 && sub <= 0x1d;
+          const isCmpxchg = sub >= 0x48;
+          const accessKind: WasmMemoryAccessKind = isLoad
+            ? "atomic_read"
+            : isStore
+              ? "atomic_write"
+              : "atomic_rmw";
+          if (!isLoad && pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids ${insn.mnemonic}`, insn, "allowlist");
+            break;
+          }
+          if (!isLoad) writesMemory = true;
+          if (isCmpxchg) {
+            popExpect(valType, insn); // replacement
+            popExpect(valType, insn); // expected
+          } else if (!isLoad) {
+            popExpect(valType, insn); // value
+          }
+          const addrVal = popExpect(memAddrType, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, profile.maxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo);
+            if (memErr !== null) {
+              failure = memErr;
+              break;
+            }
+            if (!checkAtomicAlign(addrVal, width)) {
+              fail("unaligned-atomic-access", `${insn.mnemonic} address is not proven ${String(width)}-byte aligned`, insn, "atomic-alignment");
+              break;
+            }
+          }
+          memOpCount += 1;
+          if (!isStore) {
+            // Preserve ONLY width/zero-extension bounds (never previously stored values).
+            const loaded =
+              slot === 2 ? makeInt(0, 0xff) :
+              slot === 3 ? makeInt(0, 0xffff) :
+              slot === 4 ? makeInt64(0, 0xff) :
+              slot === 5 ? makeInt64(0, 0xffff) :
+              slot === 6 ? makeInt64(0, U32_MAX) :
+              defaultAbsForType(valType);
+            push(valType, loaded, insn);
+          }
+        } else {
+          fail("wasm-unknown-opcode", `unknown 0xfe sub-opcode ${String(sub)}`, insn, "decoding");
           break;
         }
       } else {
@@ -4878,6 +5542,16 @@ export function verifyWasmLeaf(
     disagreements: [],
   };
 
+  if (profile.threads === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `WebAssembly threads static leaf verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (bytes.length > profile.maxSlotBytes) {
     return {
       ...base,
@@ -4966,8 +5640,21 @@ export function verifyWasmLeaf(
       oracle: oracleInfo,
     };
   }
+  if (
+    options.memoryMaxPages !== undefined &&
+    (!Number.isInteger(options.memoryMaxPages) || options.memoryMaxPages < pages)
+  ) {
+    return {
+      ...base,
+      code: "memory-limit-invalid",
+      message: `memory max pages (${String(options.memoryMaxPages)}) must be an integer >= memoryPages (${String(pages)})`,
+      offset: 0,
+      violatedInvariant: "memory-bounds",
+      oracle: oracleInfo,
+    };
+  }
   const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
-  const maxPages = options.memoryMaxPages ?? (profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages);
+  const maxPages = options.memoryMaxPages ?? profile.memory.maxPages;
   const leafTables = options.tables ?? [];
   const leafDeclared = new Set<number>();
   let leafTotalFuncs = 0;
@@ -4992,7 +5679,7 @@ export function verifyWasmLeaf(
     locRes.locals,
     sig,
     profile,
-    [{ minBytes: memoryBytes, maxPages, hasExplicitMax }],
+    [{ minBytes: memoryBytes, maxPages, hasExplicitMax, canGrowExternally: true }],
     options.callContext ?? null,
     [],
     [],
@@ -5040,13 +5727,30 @@ export function verifyWasmModuleLeaf(
     memorySubRegions?: readonly WasmMemorySubRegion[];
     skipOracle?: boolean;
     waiverChecker?: WasmWaiverChecker | null;
+    /** Opt-in leaf `(ptr, len)` ABI precondition for threads profiles (defaults to false under `profile.threads`). */
+    assumeLeafAbi?: boolean;
+    /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
+    ptrAlign?: 1 | 2 | 4 | 8;
+    /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
+    workerOnly?: boolean;
   } = {},
 ): WasmLeafVerifyResult {
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
+  const isThreads = profile.threads === true;
   const skipOracle = options.skipOracle ?? false;
   const waiverChecker = options.waiverChecker ?? null;
+  const assumeLeafAbi = options.assumeLeafAbi === true;
+  const rawPtrAlign = options.ptrAlign ?? 1;
+  const workerOnly = options.workerOnly === true;
   const waivedSites: WasmWaivedSite[] = [];
+  const threadsAssumptions: WasmLeafAssumptions | undefined = isThreads
+    ? {
+        entryAbiGranted: assumeLeafAbi,
+        ptrAlign: rawPtrAlign === 1 || rawPtrAlign === 2 || rawPtrAlign === 4 || rawPtrAlign === 8 ? rawPtrAlign : 1,
+        workerOnly,
+      }
+    : undefined;
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -5065,7 +5769,28 @@ export function verifyWasmModuleLeaf(
     bytesHex: null,
     violatedInvariant: null,
     disagreements: [],
+    ...(isThreads ? { assumptions: threadsAssumptions, race_freedom: "not-checked" as const } : {}),
   };
+
+  if (rawPtrAlign !== 1 && rawPtrAlign !== 2 && rawPtrAlign !== 4 && rawPtrAlign !== 8) {
+    return {
+      ...base,
+      code: "invalid-ptr-align",
+      message: `ptrAlign must be 1, 2, 4, or 8, got ${String(rawPtrAlign)}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+  if (rawPtrAlign > 1 && isThreads && !assumeLeafAbi) {
+    return {
+      ...base,
+      code: "invalid-ptr-align",
+      message: "ptrAlign > 1 on a threads profile requires assumeLeafAbi: true (--assume-leaf-abi)",
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+  const ptrAlign: AlignMod = rawPtrAlign;
 
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {
@@ -5077,7 +5802,7 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64 });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads });
   if (decoded.ok === false) {
     return {
       ...base,
@@ -5095,7 +5820,7 @@ export function verifyWasmModuleLeaf(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64 });
+    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {
@@ -5174,6 +5899,9 @@ export function verifyWasmModuleLeaf(
         maxPages:
           imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
         hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+        canGrowExternally: true,
+        isShared: imp.desc.memoryType.limits.shared === true,
+        isImported: true,
       });
     } else if (imp.desc.kind === "global") {
       importedGlobals.push(imp.desc.globalType);
@@ -5197,6 +5925,9 @@ export function verifyWasmModuleLeaf(
       minBytes: lim.min * WASM_PAGE_BYTES,
       maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
       hasExplicitMax: lim.max !== null,
+      canGrowExternally: lim.shared === true,
+      isShared: lim.shared === true,
+      isImported: false,
     });
   }
 
@@ -5342,14 +6073,17 @@ export function verifyWasmModuleLeaf(
         };
       }
       exportedTables.add(exp.index);
-    } else if (exp.kind === "memory" && exp.index >= memories.length) {
-      return {
-        ...base,
-        code: "wasm-unknown-memory",
-        message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
-        violatedInvariant: "type-safety",
-        oracle: oracleInfo,
-      };
+    } else if (exp.kind === "memory") {
+      if (exp.index >= memories.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-memory",
+          message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      memories[exp.index]!.canGrowExternally = true;
     } else if (exp.kind === "global" && exp.index >= allGlobals.length) {
       return {
         ...base,
@@ -5559,6 +6293,17 @@ export function verifyWasmModuleLeaf(
       };
     }
     const mem0 = memories[seg.memoryIndex]!;
+    if (mem0.isImported === true && mem0.isShared === true) {
+      return {
+        ...base,
+        code: "wasm-shared-active-data",
+        message: `data ${String(i)}: active data segments on imported shared linear memory race with running workers on re-instantiation`,
+        offset: seg.offsetExpr[0]?.offset ?? null,
+        bytesHex: seg.offsetExpr[0]?.bytesHex ?? null,
+        violatedInvariant: "shared-instantiation",
+        oracle: oracleInfo,
+      };
+    }
     const offInsn = seg.offsetExpr[0]!;
     if (isMemory64) {
       if (offInsn.opcode !== 0x42 || offInsn.imm.kind !== "i64") {
@@ -5632,6 +6377,7 @@ export function verifyWasmModuleLeaf(
   const seenCallsByCode: Set<number>[] = [];
   const indirectSitesByCode: { tableIdx: number; typeIdx: number; offset: number }[][] = [];
   const pureByCode: boolean[] = [];
+  const hasNonAtomicMemWriteByCode: boolean[] = [];
 
   for (let i = 0; i < mod.codes.length; i++) {
     const body = mod.codes[i]!;
@@ -5644,6 +6390,7 @@ export function verifyWasmModuleLeaf(
     const indirectSites: { tableIdx: number; typeIdx: number; offset: number }[] = [];
     const seenIndirect = new Set<string>();
     let pure = true;
+    let hasNonAtomicMemWrite = false;
     for (let k = 0; k < body.insns.length; k++) {
       const insn = body.insns[k]!;
       if (insn.opcode === 0x26) {
@@ -5681,13 +6428,19 @@ export function verifyWasmModuleLeaf(
           allTablesGrow = true;
         }
       }
-      if (
+      const isNonAtomicWrite =
         (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
+        (insn.opcode === 0xfc && (insn.subOpcode === 8 || insn.subOpcode === 10 || insn.subOpcode === 11)) ||
+        (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)));
+      if (isNonAtomicWrite) {
+        hasNonAtomicMemWrite = true;
+      }
+      if (
+        isNonAtomicWrite ||
         insn.opcode === 0x24 ||
         insn.opcode === 0x26 ||
         insn.opcode === 0x40 ||
-        (insn.opcode === 0xfc && (insn.subOpcode === 10 || insn.subOpcode === 11)) ||
-        (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)))
+        (insn.opcode === 0xfe && insn.subOpcode !== null && (insn.subOpcode <= 0x03 || insn.subOpcode >= 0x17))
       ) {
         pure = false;
       }
@@ -5696,6 +6449,7 @@ export function verifyWasmModuleLeaf(
     seenCallsByCode.push(seenCalls);
     indirectSitesByCode.push(indirectSites);
     pureByCode.push(pure);
+    hasNonAtomicMemWriteByCode.push(hasNonAtomicMemWrite);
   }
 
   // Only build immutable-table metadata and intern type signatures when the module actually
@@ -6154,6 +6908,43 @@ export function verifyWasmModuleLeaf(
 
   // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
   // after their own body verifies cleanly (callee-first post-order).
+  if (mod.start !== null && memories.length > 0 && memories[0]!.isImported === true && memories[0]!.isShared === true) {
+    const startSeen = new Set<number>();
+    const startQueue: number[] = [mod.start];
+    while (startQueue.length > 0) {
+      const fn = startQueue.pop() as number;
+      if (startSeen.has(fn)) continue;
+      startSeen.add(fn);
+      if (fn < importedFuncs) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: mod.start },
+          code: "wasm-shared-start-non-atomic-write",
+          message: `start function ${String(mod.start)} calls imported function ${String(fn)} on imported shared linear memory`,
+          violatedInvariant: "shared-instantiation",
+          oracle: oracleInfo,
+        };
+      }
+      const codeIdx = fn - importedFuncs;
+      if (codeIdx >= 0 && codeIdx < hasNonAtomicMemWriteByCode.length && hasNonAtomicMemWriteByCode[codeIdx]) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: fn },
+          code: "wasm-shared-start-non-atomic-write",
+          message: `start function ${String(mod.start)} reaches non-atomic memory write in function ${String(fn)} on imported shared linear memory`,
+          offset: mod.codes[codeIdx]?.bodyOffset ?? null,
+          violatedInvariant: "shared-instantiation",
+          oracle: oracleInfo,
+        };
+      }
+      const edges = callAdj.get(fn);
+      if (edges !== undefined) {
+        for (let ei = 0; ei < edges.length; ei++) {
+          startQueue.push(edges[ei] as number);
+        }
+      }
+    }
+  }
   const verifiedCalleeMap = new Map<number, WasmCalleeSpec>();
   for (let i = 0; i < importedFuncs; i++) {
     verifiedCalleeMap.set(i, calleesByIndex.get(i)!);
@@ -6190,16 +6981,26 @@ export function verifyWasmModuleLeaf(
       };
     }
     const ft = allFuncTypes[fnIdx]!;
+    // On threads profiles, every function defaults to `grantEntryAbi = false` (all params at top,
+    // `alignMod = 1`) unless `--assume-leaf-abi` (`assumeLeafAbi: true`) is explicitly passed.
     // On wasm64, grant the `(ptr: i64, len: i64)` leaf ABI precondition ONLY at the single
     // verified entry point, never on helpers, table/indirect targets, start, or arbitrary exports.
-    const grantEntryAbi = isMemory64
-      ? !internallyCalled.has(fnIdx) &&
+    const grantEntryAbi = isThreads
+      ? assumeLeafAbi &&
+        !internallyCalled.has(fnIdx) &&
         !tableReferencedFuncs.has(fnIdx) &&
         fnIdx !== mod.start &&
         (selectedFuncIndex !== null
           ? fnIdx === selectedFuncIndex
           : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
-      : !internallyCalled.has(fnIdx);
+      : isMemory64
+        ? !internallyCalled.has(fnIdx) &&
+          !tableReferencedFuncs.has(fnIdx) &&
+          fnIdx !== mod.start &&
+          (selectedFuncIndex !== null
+            ? fnIdx === selectedFuncIndex
+            : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
+        : !internallyCalled.has(fnIdx);
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -6222,6 +7023,8 @@ export function verifyWasmModuleLeaf(
       declaredFuncs,
       waiverChecker,
       waivedSites,
+      grantEntryAbi ? ptrAlign : 1,
+      workerOnly,
     );
     if (res.ok === false) {
       return {

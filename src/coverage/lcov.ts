@@ -7,7 +7,8 @@
  * resolves every `SF:` path safely, sanitizes `TN:` to `[A-Za-z0-9_]`, emits LCOV 2.0
  * `FN:<start>,<end>,<name>`, uses gapless 0-based per-line block IDs in `BRDA:`,
  * distinguishes `-` (unevaluated branch) from `0` (evaluated untaken arm) per `geninfo(1)`,
- * and guarantees a `DA:` record for every `BRDA:` line.
+ * counts a line with the highest count of its counted instructions for `DA:`, and guarantees
+ * a `DA:` record for every `BRDA:` line and a hit line for every hit function.
  */
 import { createHash } from "node:crypto";
 import { closeSync, existsSync } from "node:fs";
@@ -168,6 +169,7 @@ export function emitLcovTested(
   const out: string[] = [];
   const listingFiles: string[] = [];
   const usedListingKeys = new Set<string>();
+  const nextBlockBySfLine = new Map<string, number>();
   let totalLf = 0;
   let totalLh = 0;
   let totalBrf = 0;
@@ -240,6 +242,9 @@ export function emitLcovTested(
     for (let i = 0; i < sortedBranches.length; i++) {
       const br = sortedBranches[i] as MappedBranch;
       if (excludedSet.has(br.image_offset)) continue;
+      const blockKey = sfPath + "\0" + String(br.line);
+      const blockId = nextBlockBySfLine.get(blockKey) ?? 0;
+      nextBlockBySfLine.set(blockKey, blockId + 1);
       const insnRec = insnHitsByOffset.get(br.image_offset);
       const insnHits = insnRec === undefined ? 0 : effectiveHits(insnRec.test_hits, insnRec.fuzz_hits);
       for (let k = 0; k < br.arms.length; k++) {
@@ -253,7 +258,7 @@ export function emitLcovTested(
           "BRDA:" +
             String(br.line) +
             "," +
-            String(br.line_block_id) +
+            String(blockId) +
             "," +
             String(arm) +
             "," +
@@ -266,28 +271,53 @@ export function emitLcovTested(
     totalBrf += brf;
     totalBrh += brh;
 
-    let lf = 0;
-    let lh = 0;
+    const daLines: number[] = [];
+    const daHits: number[] = [];
     for (let i = 0; i < routine.lines.length; i++) {
       const line = routine.lines[i] as MappedLine;
       if (!line.executable || line.insn_offsets.length === 0) continue;
+      // A line's count is how often the line executed, so it is the highest count of any
+      // counted instruction on it: when a branch inside the line skips its tail, the
+      // instructions before the branch still put the line in the hit set. The lowest count
+      // would instead report `DA:<line>,0` for such a line, and a tracefile whose hit
+      // function has no hit line is refused by `lcov` as inconsistent.
       let lineHits = -1;
-      let nonExcl = 0;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
         if (excludedSet.has(off)) continue;
-        nonExcl += 1;
         const rec = insnHitsByOffset.get(off);
         const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
-        if (lineHits < 0 || h < lineHits) {
+        if (h > lineHits) {
           lineHits = h;
         }
       }
-      if (nonExcl === 0) continue;
+      if (lineHits < 0) continue;
+      daLines.push(line.line);
+      daHits.push(lineHits);
+    }
+    // A positive entry count proves the routine ran, and the entry instruction sits on its
+    // first counted line, so that line carries at least the entry count even when every
+    // other counter on it is missing. Without this, a tracefile could still hold a hit
+    // function with no hit line, which `lcov` refuses as inconsistent.
+    if (entryHits > 0 && daHits.length > 0) {
+      let anyHit = false;
+      for (let i = 0; i < daHits.length; i++) {
+        if ((daHits[i] as number) > 0) {
+          anyHit = true;
+          break;
+        }
+      }
+      if (!anyHit) {
+        daHits[0] = entryHits;
+      }
+    }
+    let lf = 0;
+    let lh = 0;
+    for (let i = 0; i < daHits.length; i++) {
       lf += 1;
-      const finalHits = lineHits < 0 ? 0 : lineHits;
+      const finalHits = daHits[i] as number;
       if (finalHits > 0) lh += 1;
-      out.push("DA:" + String(line.line) + "," + String(finalHits));
+      out.push("DA:" + String(daLines[i] as number) + "," + String(finalHits));
     }
     out.push("LF:" + String(lf));
     out.push("LH:" + String(lh));

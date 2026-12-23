@@ -56,17 +56,18 @@
 0106: 4d 85 ed                         ; test r13, r13
 0109: 0f 84 1a 02 00 00                ; jz @parse_done -> parse_done (0329)
 010f: 49 8b 34 24                      ; mov rsi, [r12] ; operand
-0113: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
-0116: 0f 85 63 00 00 00                ; jne @do_operand -> do_operand (017f)
-011c: 80 7e 01 00                      ; cmp byte [rsi+1], 0 ; lone "-" is the stdin operand
-0120: 0f 84 59 00 00 00                ; je @do_operand -> do_operand (017f)
-0126: 80 7e 01 2d                      ; cmp byte [rsi+1], 0x2d ; "--"?
-012a: 75 16                            ; jne @opt_chars -> opt_chars (0142)
-012c: 80 7e 02 00                      ; cmp byte [rsi+2], 0
-0130: 0f 85 93 05 00 00                ; jne @bad_option -> bad_option (06c9)
-0136: 49 83 c4 08                      ; add r12, 8 ; "--": the rest are operands
-013a: 49 ff cd                         ; dec r13
-013d: e9 c4 ff ff ff                   ; jmp @arg_loop -> arg_loop (0106)
+0113: 4d 85 f6                         ; test r14, r14 ; bit 63: "--" seen, the rest are operands
+0116: 78 67                            ; js @do_operand -> do_operand (017f)
+0118: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
+011b: 0f 85 5e 00 00 00                ; jne @do_operand -> do_operand (017f)
+0121: 80 7e 01 00                      ; cmp byte [rsi+1], 0 ; lone "-" is the stdin operand
+0125: 0f 84 54 00 00 00                ; je @do_operand -> do_operand (017f)
+012b: 80 7e 01 2d                      ; cmp byte [rsi+1], 0x2d ; "--"?
+012f: 75 11                            ; jne @opt_chars -> opt_chars (0142)
+0131: 80 7e 02 00                      ; cmp byte [rsi+2], 0
+0135: 0f 85 8e 05 00 00                ; jne @bad_option -> bad_option (06c9)
+013b: 49 0f ba ee 3f                   ; bts r14, 63 ; "--" seen
+0140: eb 31                            ; jmp @opt_done -> opt_done (0173)
 ; opt_chars:
 0142: 48 8d 7e 01                      ; lea rdi, [rsi+1]
 ; opt_loop:

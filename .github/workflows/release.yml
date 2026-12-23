@@ -4,7 +4,7 @@ name: Release
 # binaries to a GitHub release. Nothing else publishes: no npm package, no release app.
 #
 # Trigger it by pushing a tag that matches the version in package.json:
-#   git tag v0.15.0 && git push origin v0.15.0
+#   git tag v0.16.0 && git push origin v0.16.0
 # The workflow refuses to build when the tag and the package version disagree, and it
 # refuses to build the command line when src/cli.ts is missing from the tagged commit.
 #
@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and release, for example v0.15.0 (leave empty for a dry run on the current ref)
+        description: Existing tag to build and release, for example v0.16.0 (leave empty for a dry run on the current ref)
         required: false
         type: string
         default: ""

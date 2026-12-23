@@ -155,16 +155,19 @@ For `linux-aarch64`, `src/verify/decode-arm64.ts` decodes fixed 4-byte A64 instr
 independently (`src/verify/cross-check-arm64.ts`).
 
 - `zerolang-leaf-arm64-v1`: scalar A64 instructions for leaves up to 256 bytes (the `elf64-pie-arm64`
-  template allocates a 128-byte `leaf_main` slot). `x0` holds the read-only input pointer, `x1`
-  holds the length, `x0` holds the return value, and `00 00 20 d4` (`brk #0`) is required trap
-  slack.
+  and `elf64-pie-bti-arm64` templates allocate a 128-byte `leaf_main` slot). `x0` holds the
+  read-only input pointer, `x1` holds the length, `x0` holds the return value, and `00 00 20 d4`
+  (`brk #0`) is required trap slack.
 - `zerolang-neon-arm64-v1`: adds ARMv8.0-A Advanced SIMD (NEON) integer and scalar floating-point
   instructions for routines up to 4,096 bytes. The two-tier IR lifts the modeled NEON integer set
   (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
   `tbl`/`tbx`, `cnt`, compares, reductions, shuffles, bitwise, arithmetic, and shifts) exactly for
   functional proving, while NEON floating-point forms stay refused under functional proving. Static
-  PIE ELF64 template `elf64-pie-neon-arm64` provides a 3,840-byte `leaf_main` slot.
+  PIE ELF64 templates `elf64-pie-neon-arm64` and `elf64-pie-neon-bti-arm64` provide a 3,840-byte
+  `leaf_main` slot.
 - Both AArch64 profiles refuse the platform register `x18`, raw `svc` syscalls, PC-relative `adr` and
-  `adrp`, and any `ret` register other than `x30`. AAPCS64 callee-saved SIMD registers `v8`–`v15`
-  must be preserved and cannot be listed in `abi.clobbers`. PAC and BTI instructions and
-  `PT_GNU_PROPERTY` notes are checked by `verify-elf` and `verify`.
+  `adrp` (outside verified constant jump-table sequences), and any `ret` register other than `x30`.
+  AAPCS64 callee-saved SIMD registers `v8`–`v15` must be preserved and cannot be listed in
+  `abi.clobbers`. PAC and BTI instructions and `PT_GNU_PROPERTY` notes are checked by `verify-elf`
+  and `verify`, and `elf64-pie-bti-arm64` and `elf64-pie-neon-bti-arm64` ship with `BTI | PAC` notes
+  and 64 KiB segment guard gaps.

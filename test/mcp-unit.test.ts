@@ -6,7 +6,19 @@
  * acceptance of generated argv against both Node 24 and `dist/zero`.
  */
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+
+import { buildWasm, i64Const, T_I64 } from "../scripts/wasm-lockstep/wasm-builder.ts";
+import {
+  ANATOMY_ARCHS,
+  CLI_TARGET_VALUES,
+  CT_MODEL_IDS,
+  PROOF_TARGETS,
+} from "../src/arch/targets.ts";
+import { resolveHexIndexTarget } from "../src/experimental/hex-index/parse.ts";
 
 import {
   INVALID_REQUEST,
@@ -574,4 +586,180 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   assert.equal(hostileRes.stdout, "");
   assert.ok(hostileRes.stderr.includes("--help"));
   assert.equal(hostileRes.stderr.includes("Usage:"), false);
+});
+
+test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model while refusing wasm64-wasi", () => {
+  const zeroProve = requireTool("zero_prove");
+  const zeroSearch = requireTool("zero_hex_index_search");
+  const zeroSlice = requireTool("zero_hex_index_slice");
+  const zeroLint = requireTool("zero_lint");
+  const zeroOffset = requireTool("zero_offset_propose");
+
+  const optionEnum = (spec: McpToolSpec, prop: string): readonly string[] => {
+    const props = asObject((asObject(toolDefinition(spec)["inputSchema"]) as JsonObject)["properties"]) as JsonObject;
+    const schema = asObject(props[prop]) as JsonObject;
+    const vals = schema["enum"];
+    assert.ok(Array.isArray(vals), toolName(spec) + "." + prop + " must have enum");
+    return vals as string[];
+  };
+
+  // Schema enums stay locked to the shared CLI lists.
+  assert.deepEqual(optionEnum(zeroProve, "target"), [...PROOF_TARGETS]);
+  assert.deepEqual(optionEnum(zeroProve, "arch"), [...ANATOMY_ARCHS]);
+  assert.deepEqual(optionEnum(zeroProve, "ct_model"), [...CT_MODEL_IDS]);
+  assert.deepEqual(optionEnum(zeroSearch, "target"), [...CLI_TARGET_VALUES]);
+  assert.deepEqual(optionEnum(zeroSlice, "target"), [...CLI_TARGET_VALUES]);
+  assert.deepEqual(optionEnum(zeroLint, "target"), [...CLI_TARGET_VALUES]);
+  assert.deepEqual(optionEnum(zeroOffset, "target"), [...CLI_TARGET_VALUES]);
+
+  // Every hex-index target enum value resolves in the CLI; wasm64-wasi stays refused.
+  for (const target of optionEnum(zeroSearch, "target")) {
+    assert.notEqual(resolveHexIndexTarget(target), null, "CLI must accept " + target);
+  }
+  assert.equal(resolveHexIndexTarget("wasm64-wasi"), null);
+
+  // toolArgv accepts wasm64 options on zero_prove, zero_hex_index_search, and zero_hex_index_slice.
+  for (const ctModel of ["wasm64-ct-v1", "wasm64-ct-strict-v1"]) {
+    assert.deepEqual(
+      toolArgv(zeroProve, {
+        target: "wasm64",
+        arch: "wasm64",
+        ct_model: ctModel,
+        wasm: "m64.wasm",
+        func: "id64",
+        spec: "id64.spec.json",
+        solver: "none",
+      }),
+      [
+        "--experimental=prove",
+        "prove",
+        "--target=wasm64",
+        "--arch=wasm64",
+        "--ct-model=" + ctModel,
+        "--wasm=m64.wasm",
+        "--func=id64",
+        "--spec=id64.spec.json",
+        "--solver=none",
+      ],
+    );
+  }
+
+  for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
+    assert.deepEqual(
+      toolArgv(zeroSearch, { file: "m64.hex", target, mnemonic: "i64.const" }),
+      ["--experimental=hex-index", "search", "--file=m64.hex", "--target=" + target, "--mnemonic=i64.const"],
+    );
+    assert.deepEqual(
+      toolArgv(zeroSlice, { file: "m64.hex", target, lines: "1..2" }),
+      ["--experimental=hex-index", "slice", "--file=m64.hex", "--target=" + target, "--lines=1..2"],
+    );
+  }
+
+  // Negative: wasm64-wasi is refused everywhere; concrete wasm64-* targets stay refused by zero_prove --target.
+  assert.throws(() => toolArgv(zeroProve, { target: "wasm64-wasi" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroProve, { target: "wasm64-core" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroProve, { target: "wasm64-browser" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroProve, { arch: "wasm64-wasi" }), /arch must be one of/);
+  assert.throws(() => toolArgv(zeroSearch, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroSlice, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroLint, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
+  assert.throws(
+    () => toolArgv(zeroOffset, { file: "m64.hex", target: "wasm64-wasi", at: "0", expected: "01", new: "01" }),
+    /target must be one of/,
+  );
+
+  // Live CLI check: generated wasm64 argv runs cleanly on prove, hex-index search, and hex-index slice.
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-mcp-wasm64-"));
+  try {
+    const wasmBytes = buildWasm({
+      memory: { min: 1, max: 1, memory64: true },
+      funcs: [{ name: "id64", params: [T_I64], results: [T_I64], body: [0x20, 0x00, ...i64Const(0n), 0x7c] }],
+    });
+    const wasmPath = join(dir, "id64.wasm");
+    writeFileSync(wasmPath, Buffer.from(wasmBytes));
+
+    const hexPath = join(dir, "id64.hex");
+    writeFileSync(hexPath, "0000: 20 00 42 00 7c 0b ; local.get 0; i64.const 0; i64.add; end\n", "utf8");
+
+    const specPath = join(dir, "id64.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+
+    for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
+      const sRes = runCli(toolArgv(zeroSearch, { file: hexPath, target, mnemonic: "i64.const" }));
+      assert.equal(sRes.status, 0, target + " search: " + sRes.stdout + sRes.stderr);
+      const sJson = JSON.parse(sRes.stdout) as JsonObject;
+      assert.equal(sJson["ok"], true);
+      assert.equal(sJson["target"], "wasm64");
+
+      const slRes = runCli(toolArgv(zeroSlice, { file: hexPath, target, lines: "1..1" }));
+      assert.equal(slRes.status, 0, target + " slice: " + slRes.stdout + slRes.stderr);
+      const slJson = JSON.parse(slRes.stdout) as JsonObject;
+      assert.equal(slJson["ok"], true);
+      assert.equal(slJson["target"], "wasm64");
+    }
+
+    for (const ctModel of ["wasm64-ct-v1", "wasm64-ct-strict-v1"]) {
+      const pRes = runCli(
+        toolArgv(zeroProve, {
+          target: "wasm64",
+          wasm: wasmPath,
+          func: "id64",
+          spec: specPath,
+          ct_model: ctModel,
+          solver: "none",
+          no_cache: true,
+        }),
+      );
+      assert.equal(pRes.status, 0, ctModel + " prove: " + pRes.stdout + pRes.stderr);
+      const pJson = JSON.parse(pRes.stdout) as JsonObject;
+      assert.equal(pJson["ok"], true);
+      assert.equal(pJson["verdict"], "EMITTED");
+      assert.equal(pJson["target"], "wasm64");
+    }
+
+    // Anatomy dir auto-discovery with arch="wasm64"
+    const anatomyDir = join(dir, "bundle");
+    mkdirSync(join(anatomyDir, "src", "wasm64"), { recursive: true });
+    const modHex = Array.from(wasmBytes, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    writeFileSync(join(anatomyDir, "src", "wasm64", "id64.hex"), modHex, "utf8");
+    writeFileSync(
+      join(anatomyDir, "spec.json"),
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    const archRes = runCli(
+      toolArgv(zeroProve, {
+        target: "wasm64",
+        dir: anatomyDir,
+        arch: "wasm64",
+        routine: "id64",
+        func: "id64",
+        solver: "none",
+        no_cache: true,
+      }),
+    );
+    assert.equal(archRes.status, 0, "arch=wasm64 prove: " + archRes.stdout + archRes.stderr);
+    const archJson = JSON.parse(archRes.stdout) as JsonObject;
+    assert.equal(archJson["ok"], true);
+    assert.equal(archJson["verdict"], "EMITTED");
+    assert.equal(archJson["target"], "wasm64");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

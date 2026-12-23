@@ -11,9 +11,10 @@
  */
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 
 import { parseSmtScript, sexprKey, type SExpr } from "./reduction-check.ts";
-import type { ActiveSolver } from "./solver.ts";
+import { resolveSolverExecutable, solverSpawnEnv, type ActiveSolver } from "./solver.ts";
 
 export type ProofCounterexampleSource = "original" | "refute_confirmation";
 
@@ -347,13 +348,18 @@ export function extractUnweakenedCounterexample(opts: ExtractCounterexampleOptio
   const plan = buildCounterexampleQuery(chosen.smt2);
   if (plan === null) return null;
 
+  const exe = resolveSolverExecutable(opts.solver);
+  if (exe === null) return null;
   const budgetMs = clampModelBudgetMs(opts.remainingMs);
   const args = modelSolverArgv(opts.solver, budgetMs);
-  const res = spawnSync(opts.solver, args, {
+  const res = spawnSync(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
     input: plan.smt2,
     encoding: "utf8",
     timeout: budgetMs + COUNTEREXAMPLE_KILL_GRACE_MS,
     maxBuffer: MAX_MODEL_OUTPUT_BYTES,
+    windowsHide: true,
   });
   if (res.error !== undefined || res.status !== 0) return null;
   if ((res.stderr ?? "").trim().length > 0) return null;
@@ -382,9 +388,16 @@ export async function extractUnweakenedCounterexampleAsync(
   const plan = buildCounterexampleQuery(chosen.smt2);
   if (plan === null) return null;
 
+  const exe = resolveSolverExecutable(opts.solver);
+  if (exe === null) return null;
   const budgetMs = clampModelBudgetMs(opts.remainingMs);
   const args = modelSolverArgv(opts.solver, budgetMs);
-  const child = spawn(opts.solver, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
 
   return new Promise<ProofCounterexample | null>((resolve) => {
     let settled = false;

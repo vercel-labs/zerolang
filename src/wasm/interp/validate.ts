@@ -256,6 +256,7 @@ function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
 }
 
 function isValidMemoryLimits(lim: WasmLimits): boolean {
+  if (lim.shared === true && lim.max === null) return false;
   if (lim.memory64 === true) {
     const minLo = lim.min >>> 0;
     const minHi = (lim.minHi ?? 0) >>> 0;
@@ -1240,6 +1241,97 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       }
     } else if (op === 0xfd) {
       validateSimdOp(insn);
+    } else if (op === 0xfe) {
+      const sub = insn.subOpcode;
+      if (sub === 0x03) {
+        // atomic.fence: [] -> [], no memory required.
+      } else {
+        if (ctx.memCount === 0) {
+          failAt(`unknown memory 0 for 0xfe sub-opcode ${String(sub)}`, off);
+          break;
+        }
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        const slotAligns: readonly number[] = [2, 3, 0, 1, 0, 1, 2];
+        if (sub === 0x00) {
+          if (insn.immB !== 2) {
+            failAt(`memory.atomic.notify requires exact alignment 2, got ${String(insn.immB)}`, off);
+            break;
+          }
+          popExpect(VAL_I32, off);
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(VAL_I32);
+        } else if (sub === 0x01) {
+          if (insn.immB !== 2) {
+            failAt(`memory.atomic.wait32 requires exact alignment 2, got ${String(insn.immB)}`, off);
+            break;
+          }
+          popExpect(VAL_I64, off);
+          popExpect(VAL_I32, off);
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(VAL_I32);
+        } else if (sub === 0x02) {
+          if (insn.immB !== 3) {
+            failAt(`memory.atomic.wait64 requires exact alignment 3, got ${String(insn.immB)}`, off);
+            break;
+          }
+          popExpect(VAL_I64, off);
+          popExpect(VAL_I64, off);
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(VAL_I32);
+        } else if (sub >= 0x10 && sub <= 0x16) {
+          const slot = sub - 0x10;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.immB !== exactAlign) {
+            failAt(`atomic load requires exact alignment ${String(exactAlign)}, got ${String(insn.immB)}`, off);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(valType);
+        } else if (sub >= 0x17 && sub <= 0x1d) {
+          const slot = sub - 0x17;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.immB !== exactAlign) {
+            failAt(`atomic store requires exact alignment ${String(exactAlign)}, got ${String(insn.immB)}`, off);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, off);
+          popExpect(memAddrType, off);
+        } else if (sub >= 0x1e && sub <= 0x47) {
+          const slot = (sub - 0x1e) % 7;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.immB !== exactAlign) {
+            failAt(`atomic RMW requires exact alignment ${String(exactAlign)}, got ${String(insn.immB)}`, off);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, off);
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(valType);
+        } else if (sub >= 0x48 && sub <= 0x4e) {
+          const slot = sub - 0x48;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.immB !== exactAlign) {
+            failAt(`atomic cmpxchg requires exact alignment ${String(exactAlign)}, got ${String(insn.immB)}`, off);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, off);
+          popExpect(valType, off);
+          popExpect(memAddrType, off);
+          if (errMsg !== "") break;
+          pushVal(valType);
+        } else {
+          failAt(`unknown 0xFE sub-opcode ${String(sub)}`, off);
+          break;
+        }
+      }
     } else {
       failAt(`unknown opcode 0x${op.toString(16)}`, off);
       break;
@@ -1301,7 +1393,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
-      if (lim.memory64 === true || (lim.max !== null && lim.min > lim.max)) {
+      if (lim.shared === true || lim.memory64 === true || (lim.max !== null && lim.min > lim.max)) {
         return { ok: false, detail: `import ${imp.module}.${imp.name}: invalid table limits`, funcIndex: -1, byteOffset: 0 };
       }
       tables.push({ elemType: valTypeCode(imp.desc.tableType.elemType) });
@@ -1354,7 +1446,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
 
   for (let i = 0; i < mod.tables.length; i++) {
     const tt = mod.tables[i] as WasmModule["tables"][number];
-    if (tt.limits.max !== null && tt.limits.min > tt.limits.max) {
+    if (tt.limits.shared === true || tt.limits.memory64 === true || (tt.limits.max !== null && tt.limits.min > tt.limits.max)) {
       return { ok: false, detail: `table ${i}: invalid table limits`, funcIndex: -1, byteOffset: 0 };
     }
     tables.push({ elemType: valTypeCode(tt.elemType) });

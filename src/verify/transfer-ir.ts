@@ -962,6 +962,16 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           newFlags = null;
           break;
         }
+        case "divU64": {
+          const raxI = archGprIndex(arch, "rax");
+          const rdxI = archGprIndex(arch, "rdx");
+          if (raxI >= 0) next.regs[raxI] = topVal();
+          if (rdxI >= 0) next.regs[rdxI] = topVal();
+          writtenRegs.push("rax", "rdx");
+          flagsUpdated = true;
+          newFlags = null;
+          break;
+        }
         case "nop":
           break;
       }

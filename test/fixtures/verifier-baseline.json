@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 95,
-    "bundles_catalog_verify_ok": 91,
+    "bundles_total": 102,
+    "bundles_catalog_verify_ok": 98,
     "bundles_catalog_verify_refused": 4,
     "examples_total": 27
   },
@@ -1776,6 +1776,58 @@
       }
     },
     {
+      "path": "catalog/sys-arm64/futex_wait@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 24
+        }
+      }
+    },
+    {
+      "path": "catalog/sys-arm64/futex_wake@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 28
+        }
+      }
+    },
+    {
       "path": "catalog/sys-arm64/getcwd@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1850,6 +1902,58 @@
           "ok": false,
           "code": "opcode-not-allowed",
           "offset": 4
+        }
+      }
+    },
+    {
+      "path": "catalog/sys-arm64/mmap_guarded@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 12
+        }
+      }
+    },
+    {
+      "path": "catalog/sys-arm64/mprotect_guarded@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 36
         }
       }
     },
@@ -1958,6 +2062,58 @@
       }
     },
     {
+      "path": "catalog/sys-arm64/seccomp_install@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 32
+        }
+      }
+    },
+    {
+      "path": "catalog/sys-arm64/spawn_worker@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 48
+        }
+      }
+    },
+    {
       "path": "catalog/sys-arm64/write@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1980,6 +2136,32 @@
           "ok": false,
           "code": "opcode-not-allowed",
           "offset": 4
+        }
+      }
+    },
+    {
+      "path": "catalog/sys-arm64/write_all@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 20
         }
       }
     },
@@ -3087,7 +3269,7 @@
           "status": 1,
           "ok": false,
           "code": "opcode-not-allowed",
-          "offset": 257
+          "offset": 139
         }
       }
     },

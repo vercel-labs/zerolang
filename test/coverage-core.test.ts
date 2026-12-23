@@ -4,10 +4,18 @@
  * aggregation, and the `zero coverage merge` CLI command.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import {
+  defaultEvaluatorCoverageDir,
+  isTrustedEvaluatorRootPath,
+  writeFileSafeNoFollow,
+} from "../src/coverage/safe-io.ts";
+import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
 import {
   buildCovRawFile,
@@ -613,4 +621,158 @@ test("mergeCovRawFiles refuses counter files with identical constituent lineage 
   const forgedParse = parseCovRawJson(serializeCovRawFile(forgedLeaf), built.map);
   assert.equal(forgedParse.ok, false);
   if (!forgedParse.ok) assert.equal(forgedParse.code, "cov-merge-conflict");
+
+  // Disjoint aggregates with identical counter totals (same run_id, disjoint constituent_run_ids)
+  // must both be merged rather than silently deduplicated.
+  const idC = "sha256:" + "c".repeat(64);
+  const idD = "sha256:" + "d".repeat(64);
+  const disjointSameCounts = buildCovRawFile({
+    provenance: "direct",
+    subject,
+    manifest: makeManifest({ expected_cases: 2, completed_cases: 2 }),
+    entries: [{ range_id: "leaf_clamp", test_entries: 2, fuzz_entries: 0 }],
+    insns: [{ image_offset: 0, test_hits: 2, fuzz_hits: 0 }],
+    branches: [],
+    constituentRunIds: [idC, idD],
+  });
+  assert.equal(disjointSameCounts.run_id, merged1.run_id);
+  const disjointMerged = mergeCovRawFiles([merged1, disjointSameCounts], { map: built.map });
+  assert.equal(disjointMerged.ok, true);
+  if (!disjointMerged.ok) return;
+  assert.equal(disjointMerged.inputs_deduped, 0);
+  assert.equal(disjointMerged.merged.constituent_run_ids.length, 4);
+  assert.equal(disjointMerged.merged.insns[0]!.test_hits, 4);
+});
+
+test("security regression: zero coverage merge refuses leaf and ancestor symlinks via descriptor-anchored openat/renameat", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-cov-merge-sec-"));
+  const keyFile = join(work, "eval.key");
+  const prevKey = process.env[KEY_PATH_ENV];
+  process.env[KEY_PATH_ENV] = keyFile;
+  try {
+    const projDir = join(work, "proj");
+    assert.equal(runCli(["new", projDir, "--leaf", "31 c0 c3"]).status, 0);
+    const loaded = loadProject(projDir);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) throw new Error("unreachable");
+    const built = buildProjectCoverageMap(loaded.project);
+    assert.equal(built.ok, true);
+    if (!built.ok) throw new Error("unreachable");
+    const map = built.map;
+
+    const r = map.routines[0]!;
+    const kRes = openEvaluatorKey();
+    assert.equal(kRes.ok, true);
+    if (!kRes.ok) throw new Error("unreachable");
+
+    const rawFile = buildCovRawFile({
+      provenance: "direct",
+      subject: {
+        target: map.target,
+        image_sha256: map.image_sha256,
+        slice_offset: r.file_offset,
+        slice_length: r.used_length,
+        wasm_func_index: null,
+        map_digest: map.map_digest,
+        selector_mode: map.selector_mode,
+        exclusions_digest: null,
+      },
+      manifest: makeManifest({ tests_digest: testsDigest(loaded.project), expected_cases: 1, completed_cases: 1 }),
+      entries: [{ range_id: r.range_id, test_entries: 1, fuzz_entries: 0 }],
+      insns: [{ image_offset: r.insns[0]!.image_offset, test_hits: 1, fuzz_hits: 0 }],
+      branches: [],
+      evaluatorKey: kRes.key,
+    });
+    const inDir = join(work, "in-counters");
+    mkdirSync(inDir, { recursive: true });
+    const inFile = join(inDir, "run.covraw.json");
+    writeFileSync(inFile, serializeCovRawFile(rawFile) + "\n", "utf8");
+
+    // 1. Leaf symlink inside project pointing to outside fake auth key MUST fail closed (would overwrite before fix!)
+    const fakeAuthKey = join(work, "outside-auth.key");
+    writeFileSync(fakeAuthKey, "SECRET_EVALUATOR_KEY\n", "utf8");
+    const leafLink = join(projDir, "merged.covraw.json");
+    symlinkSync(fakeAuthKey, leafLink);
+
+    const leafRes = runCli(["coverage", "merge", "--project", projDir, "--counters", inFile, "-o", leafLink]);
+    assert.equal(leafRes.status, 1);
+    assert.equal((JSON.parse(leafRes.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(fakeAuthKey, "utf8"), "SECRET_EVALUATOR_KEY\n");
+
+    // 2. Ancestor directory symlink inside project pointing outside MUST fail closed!
+    const outsideDir = join(work, "outside-dir");
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, join(projDir, "escaped-dir"));
+    const ancRes = runCli([
+      "coverage",
+      "merge",
+      "--project",
+      projDir,
+      "--counters",
+      inFile,
+      "-o",
+      join(projDir, "escaped-dir", "out.covraw.json"),
+    ]);
+    assert.equal(ancRes.status, 1);
+    assert.equal((JSON.parse(ancRes.stdout) as { code: string }).code, "cov-write-failed");
+
+    // 3. Direct native guest-exec --safe-write check on Linux: verifies real openat/renameat + --safe-write-root
+    const helper = guestBinaryPath();
+    if (process.platform === "linux" && helper.length > 0) {
+      const okTarget = join(work, "native-sw", "nested", "ok.txt");
+      const okRun = spawnSync(helper, ["--safe-write", okTarget, "--safe-write-root", work], {
+        input: "HELLO_OPENAT\n",
+        encoding: "utf8",
+      });
+      assert.equal(okRun.status, 0, okRun.stderr || okRun.stdout);
+      assert.equal(readFileSync(okTarget, "utf8"), "HELLO_OPENAT\n");
+
+      // Root escape refused
+      const escRun = spawnSync(helper, ["--safe-write", join(work, "escape.txt"), "--safe-write-root", projDir], {
+        input: "NOPE\n",
+        encoding: "utf8",
+      });
+      assert.equal(escRun.status, 1);
+    }
+
+    // 4. Fail-before/pass-after regression: when guest-exec is absent, NEVER fall back to path-based writes
+    // inside a project checkout or bare /tmp — ONLY private 0700 evaluator-owned roots are permitted!
+    assert.equal(isTrustedEvaluatorRootPath(join(projDir, "merged.covraw.json")), false);
+    assert.throws(
+      () => writeFileSafeNoFollow(join(projDir, "no-helper.covraw.json"), "{}\n", projDir, ""),
+      /refusing path-based coverage write/,
+    );
+    assert.throws(
+      () => writeFileSafeNoFollow(join(work, "bare-tmp.covraw.json"), "{}\n", null, ""),
+      /refusing path-based coverage write/,
+    );
+    // Private 0700 evaluator-owned dir outside project succeeds even without guest-exec; 0755 dir is refused!
+    const prevHome = process.env["ZERO_COVERAGE_HOME"];
+    const privHome = join(work, "private-eval-home");
+    const sharedHome = join(work, "shared-eval-home");
+    mkdirSync(sharedHome, { recursive: true });
+    chmodSync(sharedHome, 0o755);
+    try {
+      process.env["ZERO_COVERAGE_HOME"] = privHome;
+      const evalOut = join(defaultEvaluatorCoverageDir(projDir), "safe.covraw.json");
+      writeFileSafeNoFollow(evalOut, "{\"ok\":true}\n", null, "");
+      assert.equal(readFileSync(evalOut, "utf8"), "{\"ok\":true}\n");
+      if (process.platform !== "win32") {
+        assert.equal(statSync(privHome).mode & 0o077, 0);
+      }
+
+      process.env["ZERO_COVERAGE_HOME"] = sharedHome;
+      assert.throws(
+        () => writeFileSafeNoFollow(join(defaultEvaluatorCoverageDir(projDir), "bad.covraw.json"), "{}\n", null, ""),
+        /refusing shared or non-0700/,
+      );
+    } finally {
+      if (prevHome === undefined) delete process.env["ZERO_COVERAGE_HOME"];
+      else process.env["ZERO_COVERAGE_HOME"] = prevHome;
+    }
+  } finally {
+    if (prevKey === undefined) delete process.env[KEY_PATH_ENV];
+    else process.env[KEY_PATH_ENV] = prevKey;
+    rmSync(work, { recursive: true, force: true });
+  }
 });

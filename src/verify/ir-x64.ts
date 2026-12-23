@@ -276,6 +276,7 @@ export type IrStmt =
   | { kind: "call"; target: number; returnOffset: number }
   | { kind: "ret" }
   | { kind: "repneScasb" }
+  | { kind: "divU64"; divisor: IrExpr }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
   | { kind: "havocReg"; place: IrRegPlace; reason: string }

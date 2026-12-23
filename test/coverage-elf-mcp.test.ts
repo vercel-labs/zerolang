@@ -5,13 +5,15 @@
  * (`zero_coverage_report` and `zero_coverage_show`).
  */
 import assert from "node:assert/strict";
-import { closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   ensureSafeDirNoSymlink,
+  flushStagedCoverageDir,
   isAbsoluteOrDriveQualified,
   isTrustedEvaluatorRootPath,
   isWithinRoot,
@@ -136,8 +138,6 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       "r2",
       "--leaf",
       ARM64_RET_LEN_HEX,
-      "--intent",
-      "return input length",
     ]);
     assert.equal(r2Write.status, 0, r2Write.stderr || r2Write.stdout);
     // Remove current revision pointer and install the multi-range public test suite.
@@ -443,6 +443,96 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
     }
     assert.equal(readFileSync(join(hostSecretDir, "secret.txt"), "utf8"), "HOST_SECRET\n");
     assert.equal(readdirSync(hostSecretDir).length, 1);
+
+    // 7c. Staging-dir symlink/ancestor swap regression (PR #756): if a suite swaps the staging dir
+    // (or its parent ancestor) for a symlink to a host dir containing `.covraw.json`,
+    // flushStagedCoverageDir MUST refuse via openat(O_DIRECTORY|O_NOFOLLOW) + (dev, ino) check,
+    // copy ZERO files, and NOT unlink the host file!
+    const hostCovDir = join(work, "host-hidden-cov");
+    mkdirSync(hostCovDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(hostCovDir, "hidden.covraw.json"), "{\"secret\":true}\n", "utf8");
+
+    const stageHome = join(work, "fake-isolated-home");
+    const stageSub = join(stageHome, "zero-cov-stage");
+    mkdirSync(stageSub, { recursive: true, mode: 0o700 });
+    const flushDest = join(work, "flush-dest");
+    mkdirSync(flushDest, { recursive: true, mode: 0o700 });
+    const pinStage = pinSafeDirIdentity(stageSub, stageHome);
+    const pinDest = pinSafeDirIdentity(flushDest, work);
+    try {
+      // Positive: legitimate staged .covraw.json transfers and unlinks cleanly via openat/renameat/unlinkat
+      writeFileSync(join(stageSub, "legit.covraw.json"), "{\"ok\":1}\n", "utf8");
+      flushStagedCoverageDir({
+        stageDir: stageSub,
+        stageRoot: stageHome,
+        stageDev: pinStage.dev,
+        stageIno: pinStage.ino,
+        destDir: flushDest,
+        destRoot: work,
+        destDev: pinDest.dev,
+        destIno: pinDest.ino,
+      });
+      assert.equal(readFileSync(join(flushDest, "legit.covraw.json"), "utf8"), "{\"ok\":1}\n");
+      assert.equal(readdirSync(stageSub).length, 0);
+
+      // Negative (FIFO DoS regression, PR #756): a FIFO named *.covraw.json MUST fail closed immediately
+      // without blocking via fstatat(AT_SYMLINK_NOFOLLOW) + O_NONBLOCK!
+      if (process.platform !== "win32") {
+        const fifoPath = join(stageSub, "hang.covraw.json");
+        const mkf = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+        assert.equal(mkf.status, 0, mkf.stderr);
+        const t0 = Date.now();
+        assert.throws(() =>
+          flushStagedCoverageDir({
+            stageDir: stageSub,
+            stageRoot: stageHome,
+            stageDev: pinStage.dev,
+            stageIno: pinStage.ino,
+            destDir: flushDest,
+            destRoot: work,
+            destDev: pinDest.dev,
+            destIno: pinDest.ino,
+          }),
+        );
+        assert.ok(Date.now() - t0 < 5_000, "FIFO flush took too long / blocked");
+        assert.equal(readdirSync(flushDest).includes("hang.covraw.json"), false);
+        unlinkSync(fifoPath);
+      }
+
+      // Negative: swap stageSub for a symlink to hostCovDir -> MUST fail closed and leave hostCovDir untouched!
+      renameSync(stageSub, join(stageHome, "stage-moved"));
+      symlinkSync(hostCovDir, stageSub);
+      assert.throws(() =>
+        flushStagedCoverageDir({
+          stageDir: stageSub,
+          stageRoot: stageHome,
+          stageDev: pinStage.dev,
+          stageIno: pinStage.ino,
+          destDir: flushDest,
+          destRoot: work,
+          destDev: pinDest.dev,
+          destIno: pinDest.ino,
+        }),
+      );
+      assert.equal(readFileSync(join(hostCovDir, "hidden.covraw.json"), "utf8"), "{\"secret\":true}\n");
+      assert.equal(readdirSync(flushDest).includes("hidden.covraw.json"), false);
+    } finally {
+      closeSync(pinStage.fd);
+      closeSync(pinDest.fd);
+    }
+
+    // 7d. Helper-absent (macOS) staging dir trust via ZERO_COVERAGE_TRUSTED_DIR
+    const macStage = join(work, "mac-stage-0700");
+    mkdirSync(macStage, { mode: 0o700 });
+    const prevTrusted = process.env["ZERO_COVERAGE_TRUSTED_DIR"];
+    process.env["ZERO_COVERAGE_TRUSTED_DIR"] = macStage;
+    try {
+      const writtenMac = writeFileSafeNoFollow(join(macStage, "ok.covraw.json"), "{\"mac\":1}\n", null, "");
+      assert.equal(readFileSync(writtenMac, "utf8"), "{\"mac\":1}\n");
+    } finally {
+      if (prevTrusted === undefined) delete process.env["ZERO_COVERAGE_TRUSTED_DIR"];
+      else process.env["ZERO_COVERAGE_TRUSTED_DIR"] = prevTrusted;
+    }
   });
 });
 

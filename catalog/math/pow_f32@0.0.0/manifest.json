@@ -5,11 +5,12 @@
   "files": {
     "contract.json": "sha256:cd215443d1d0a2b3fbaf0279e9cbfc4125547f190cb329d5cbd08aab4884d37f",
     "intent.md": "sha256:da4f69d27fcdca347f4bad5a71c1f470a461c90369d9da09b3761d3f71363817",
-    "tests/public.json": "sha256:64f0e44ac5e57227938948ca3f1a3bbec2c74938a5895fde18112e2e8ab75fc7",
+    "tests/public.json": "sha256:d9708177f41b73519157c3f8c82dba9754c9ae25dc5be5b2a52ef3fd39b790ce",
     "x86_64/code.hex": "sha256:dab484eec18e849e2892cb14364d4547b3533f1fcbc72b238c28ef5fe3cd5933",
     "x86_64/convention.md": "sha256:9d26c4e881634ef368beb7c24e1e9d02ec5ad48e8cf9e711b70a66c7db980973",
     "x86_64/proof-card.md": "sha256:859d6acfa322f2c16cb6c008bb73c29cb4a6cec9f8d5a9308652d14668aecdab",
     "x86_64/rodata.hex": "sha256:695b1b46d2b07413a41939c3afdb251ddf54487a47e67cf856b81210f8bf1fd6"
   },
-  "bundle_digest": "sha256:1cd78428b19aa7b5f8fe7a49a30d095277658cb65d018be139fffc5fabcffcb4"
+  "bundle_digest": "sha256:53a5dcc4e4e206e570dd85ff05dc73600cfe6906e17ac8fab1fe912712f6e352",
+  "tests_digest": "sha256:11cd501c52b9b82751b9e4958cf9a63dd3b1f7a3560d5d63ff0d4b08e1c600af"
 }

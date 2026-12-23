@@ -758,3 +758,104 @@ test("elf64-pie-arm64 template and zero new --target linux-aarch64 build, verify
   const mismatched = runCli(["create", fresh(), "--template", "elf64-pie-arm64", "--target", "linux-x86_64"]);
   assert.equal(mismatched.status, 2);
 });
+
+test("elf64-pie-bti-arm64 and elf64-pie-neon-bti-arm64 verify under --bti-pac required --require-guard-gaps and run", () => {
+  for (const tpl of [
+    { name: "elf64-pie-bti-arm64", capacity: 128 },
+    { name: "elf64-pie-neon-bti-arm64", capacity: 3840 },
+  ]) {
+    const dir = fresh();
+    const created = runCli(["create", dir, "--template", tpl.name]);
+    assert.equal(created.status, 0, created.stdout + created.stderr);
+    const report = json(created);
+    assert.equal(report.ok, true);
+    assert.equal(report.template, tpl.name);
+    assert.equal(report.range_capacity, tpl.capacity);
+    assert.equal(report.starter_hex, "5f 24 03 d5 e0 03 01 aa c0 03 5f d6");
+
+    // Passes verify-elf in default envelope layout with strict BTI/PAC and 64 KiB guard gaps.
+    const velf = runCli([
+      "verify-elf",
+      "--elf", join(dir, "app"),
+      "--project", dir,
+      "--bti-pac", "required",
+      "--require-guard-gaps",
+      "--json",
+    ]);
+    assert.equal(velf.status, 0, velf.stdout + velf.stderr);
+    const vj = json(velf) as {
+      ok: boolean;
+      elf: { hardening: { arm64_bti: boolean; arm64_pac: boolean; entry_bti: boolean; guard_gaps: boolean } };
+    };
+    assert.equal(vj.ok, true);
+    assert.equal(vj.elf.hardening.arm64_bti, true);
+    assert.equal(vj.elf.hardening.arm64_pac, true);
+    assert.equal(vj.elf.hardening.entry_bti, true);
+    assert.equal(vj.elf.hardening.guard_gaps, true);
+
+    // Passes unified `zero verify --project` with strict BTI/PAC and guard gaps.
+    const vproj = runCli([
+      "verify",
+      "--project", dir,
+      "--bti-pac", "required",
+      "--require-guard-gaps",
+      "--json",
+    ]);
+    assert.equal(vproj.status, 0, vproj.stdout + vproj.stderr);
+    assert.equal(json(vproj).ok, true);
+
+    // Runs end-to-end in the built-in arm64 emulator and prints stdin length.
+    const runEmpty = runCli(["run-elf", "--elf", join(dir, "app"), "--project", dir, "--stdin-hex", "", "--json"]);
+    assert.equal(runEmpty.status, 0, runEmpty.stdout + runEmpty.stderr);
+    assert.equal(Buffer.from(String(json(runEmpty).stdout), "hex").toString("utf8"), "0\n");
+
+    const runHello = runCli(["run-elf", "--elf", join(dir, "app"), "--project", dir, "--stdin-hex", "68656c6c6f", "--json"]);
+    assert.equal(runHello.status, 0, runHello.stdout + runHello.stderr);
+    assert.equal(Buffer.from(String(json(runHello).stdout), "hex").toString("utf8"), "5\n");
+  }
+
+  // Negative 1: tampering the pinned BTI envelope at 0x1000 fails closed with `elf-envelope`.
+  const tamperDir = fresh();
+  assert.equal(runCli(["create", tamperDir, "--template", "elf64-pie-bti-arm64"]).status, 0);
+  const appPath = join(tamperDir, "app");
+  const tampered = Buffer.from(readFileSync(appPath));
+  tampered[0x1000] = 0x1f;
+  tampered[0x1001] = 0x20;
+  tampered[0x1002] = 0x03;
+  tampered[0x1003] = 0xd5; // nop instead of bti c
+  const badElf = join(tamperDir, "tampered.elf");
+  writeFileSync(badElf, tampered);
+  const vBad = runCli(["verify-elf", "--elf", badElf, "--project", tamperDir, "--bti-pac", "required", "--json"]);
+  assert.equal(vBad.status, 1);
+  assert.equal(json(vBad).code, "elf-envelope");
+
+  // Negative 2: undeclared interior `bti c` inside `leaf_main` fails `--bti-pac required` with `elf-bti-pac`.
+  const interiorDir = fresh();
+  assert.equal(runCli(["create", interiorDir, "--template", "elf64-pie-bti-arm64"]).status, 0);
+  const interiorLeaf = writeFiles(
+    "0000: 5f 24 03 d5 ; bti c\n0004: 5f 24 03 d5 ; bti c (undeclared interior)\n0008: e0 03 01 aa ; mov x0, x1\n000c: c0 03 5f d6 ; ret",
+    JSON.stringify({ cases: [] }, null, 2),
+  );
+  const wRes = runCli([
+    "write",
+    "--project", interiorDir,
+    "--range", "leaf_main",
+    "--leaf-file", interiorLeaf.leafFile,
+    "--intent-file", interiorLeaf.intentFile,
+    "--tests-file", interiorLeaf.testsFile,
+  ]);
+  assert.equal(wRes.status, 0, wRes.stdout + wRes.stderr);
+  const vInt = runCli(["verify-elf", "--elf", join(interiorDir, "app"), "--project", interiorDir, "--bti-pac", "required", "--json"]);
+  assert.equal(vInt.status, 1);
+  assert.equal(json(vInt).code, "elf-bti-pac");
+
+  // Negative 3: non-BTI `elf64-pie-arm64` fails `--bti-pac required` and `--require-guard-gaps`.
+  const plainDir = fresh();
+  assert.equal(runCli(["create", plainDir, "--template", "elf64-pie-arm64"]).status, 0);
+  const vPlainBti = runCli(["verify-elf", "--elf", join(plainDir, "app"), "--project", plainDir, "--bti-pac", "required", "--json"]);
+  assert.equal(vPlainBti.status, 1);
+  assert.equal(json(vPlainBti).code, "elf-bti-pac");
+  const vPlainGap = runCli(["verify-elf", "--elf", join(plainDir, "app"), "--project", plainDir, "--require-guard-gaps", "--json"]);
+  assert.equal(vPlainGap.status, 1);
+  assert.equal(json(vPlainGap).code, "elf-guard-gap");
+});

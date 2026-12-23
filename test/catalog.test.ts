@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
-import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 type CatalogReport = {
@@ -186,6 +186,7 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
     version: "0.0.0",
     files: filesMap,
     bundle_digest: bundleDigest,
+    tests_digest: computeTestsDigest(entries),
   };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifestObj, null, 2) + "\n", "utf8");
 

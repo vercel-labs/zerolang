@@ -54,7 +54,10 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `stack-imbalance` | Unbalanced `rsp`/`sp`, unaligned AArch64 `sp`, or clobbered callee-saved reg | Restore callee-saved regs and `rsp`/`sp` before every `ret` |
 | `stale-base` / `receipt-untrusted` | Project file edited by hand | Use `zero write`, `zero edit`, or `zero rollback` |
 | `criteria-frozen` | `--intent-file` or `--tests-file` passed after first authored `write` | Omit criteria flags on subsequent writes |
-| `wasm-invalid-limits` | Unprofiled `validate-wasm` (or `--target wasm32-*`) saw Memory64 limits `0x05`, or unsupported `table64`/shared limits | Pass `--target wasm64-core` or `--target wasm64-browser` (or a `wasm64` profile) for Memory64 modules |
+| `wasm-invalid-limits` | Unprofiled `validate-wasm` (or a legacy target) saw Memory64 `0x05` or shared `0x03`/`0x07` limits, or unsupported `table64`/shared table limits | Pass `--target wasm64-*` for Memory64 or `--target wasm{32,64}-{core,browser}-threads` for shared memory (`max` required) |
+| `wasm-atomic-alignment-mismatch` / `unaligned-atomic-access` | `0xfe` atomic instruction has non-natural `memarg.align` or statically unproven runtime alignment | Set `align = log2(width)` and prove address alignment via constant/stride/mask/guard or `--assume-leaf-abi --ptr-align <w>` |
+| `browser-main-thread-wait-disallowed` / `unshared-atomic-wait` / `unbounded-atomic-wait` | `memory.atomic.wait32`/`wait64` on browser target without `--worker-only`, on unshared memory, or with negative/unproven timeout | Pass `--worker-only` (if worker-only), use shared memory, and pass a bounded non-negative timeout `<= 1_000_000_000` ns |
+| `prove-shared-memory-unsupported` / `ct-shared-memory-unsupported` | Shared linear memory module passed to Phase 1 `--experimental=prove` or `--mode side-channel` | Phase 1 `prove` and CT checks cover unshared (`single-thread-atomics`) modules only; verify shared modules with `verify-wasm-leaf --wasm` |
 | `memory-address-type-mismatch` | A `memory32` module (`flags=0x01`) was checked under `--target wasm64-*` | Use `flags=0x05` Memory64 limits and `i64` addresses, or switch to `--target wasm32-*` |
 | `memory-cap` | Module initial memory exceeds interpreter `--max-memory` (64 MiB default, 4 GiB hard ceiling) | Reduce initial pages or pass `--max-memory <bytes>` up to `4294967296` |
 

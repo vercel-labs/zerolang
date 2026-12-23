@@ -160,7 +160,8 @@ function formatTableLimits(lim: WasmLimits): string {
 }
 
 function formatMemoryLimits(lim: WasmLimits): string {
-  const prefix = lim.memory64 === true ? "i64:" : "i32:";
+  const addrPrefix = lim.memory64 === true ? "i64:" : "i32:";
+  const prefix = lim.shared === true ? `${addrPrefix}shared:` : addrPrefix;
   const minText = formatU64(lim.min, lim.minHi ?? 0);
   if (lim.max === null) {
     return `${prefix}${minText}..unbounded`;

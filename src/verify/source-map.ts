@@ -25,7 +25,13 @@
  * A comment never changes a byte, and no field here is a decoded mnemonic. A diagnostic
  * prints the annotation as `authorComment`, separate from anything a decoder says.
  */
-import { parseHexInput, splitComment, type ParseError, type WordOrder } from "./parse-hex.ts";
+import {
+  parseHexSource,
+  type ParseError,
+  type ParsedHexLine,
+  type ParsedHexSource,
+  type WordOrder,
+} from "./parse-hex.ts";
 
 /** Whether a line holds instructions or data. The default is `code`. */
 export type SpanKind = "code" | "data";
@@ -73,29 +79,16 @@ export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; err
 
 export type GapMeasureResult = { ok: true; totalBytes: number } | { ok: false; error: ParseError };
 
+export type PackHexResult =
+  | { ok: true; buffer: Buffer; gaps: number }
+  | { ok: false; error: ParseError };
+
+type MeasuredGaps =
+  | { ok: true; totalBytes: number; totalGap: number }
+  | { ok: false; error: ParseError };
+
 /** The largest cumulative gap or image size a gapped source may describe, in bytes. */
 export const MAX_GAP_FILL: number = 64 * 1024 * 1024;
-
-/** The offset notation the byte ruler uses: hex digits, optionally `0x`-prefixed. */
-function readRuler(text: string): { rulerOffset: number | null; rest: string } {
-  const colon = text.indexOf(":");
-  if (colon < 0 || colon > 8) {
-    return { rulerOffset: null, rest: text };
-  }
-  const head = text.slice(0, colon).trim();
-  const digits = head.startsWith("0x") ? head.slice(2) : head;
-  return { rulerOffset: parseInt(digits, 16), rest: text.slice(colon + 1).trim() };
-}
-
-function countBytes(text: string): number {
-  let count = 0;
-  for (const token of text.split(/\s+/)) {
-    if (token.length > 0) {
-      count += token.length / 2;
-    }
-  }
-  return count;
-}
 
 /** A label name: a letter, `.` or `_` first, then the same plus digits. */
 function isLabelName(text: string): boolean {
@@ -139,42 +132,39 @@ function withoutCarriageReturn(text: string): string {
  * source it refuses is refused here with the same error.
  */
 export function parseHexWithMap(text: string, file: string): ParseMapResult {
-  const parsed = parseHexInput(text);
+  const parsed = parseHexSource(text);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
   }
+  const src = parsed.source;
 
-  const sourceLines = text.split("\n");
   const lines: SourceLine[] = [];
   const written: string[] = [];
   let cursor = 0;
   let spanKind: SpanKind = "code";
 
-  for (let i = 0; i < sourceLines.length; i++) {
-    const raw = sourceLines[i] as string;
-    written.push(withoutCarriageReturn(raw));
-    const split = splitComment(raw);
-    const body = split.body;
-    const annotation = split.comment;
-    const ruler = readRuler(body.trim());
-    const read = readAnnotation(annotation);
+  for (let i = 0; i < src.sourceLines.length; i++) {
+    const cleanRaw = withoutCarriageReturn(src.sourceLines[i] as string);
+    written.push(cleanRaw);
+    const entry = src.parsedLines[i] as ParsedHexLine;
+    const read = readAnnotation(entry.annotation);
     if (read.marker !== null) {
       spanKind = read.marker;
     }
 
     const startByte = cursor;
-    const endByte = cursor + countBytes(ruler.rest);
-    if (endByte > startByte || annotation.length > 0) {
+    const endByte = cursor + entry.byteCount;
+    if (endByte > startByte || entry.annotation.length > 0) {
       lines.push({
         file,
-        line: i + 1,
+        line: entry.line,
         startByte,
         endByte,
         spanKind,
-        rulerOffset: ruler.rulerOffset,
+        rulerOffset: entry.rulerOffset,
         label: read.label,
         comment: read.comment,
-        rawText: withoutCarriageReturn(raw),
+        rawText: cleanRaw,
       });
     }
     cursor = endByte;
@@ -184,13 +174,84 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
     ok: true,
     map: {
       file,
-      bytes: parsed.bytes,
-      wordOrder: parsed.wordOrder,
-      wordOrderLine: parsed.wordOrderLine,
+      bytes: src.bytes,
+      wordOrder: src.wordOrder,
+      wordOrderLine: src.wordOrderLine,
       lines,
       sourceLines: written,
     },
   };
+}
+
+function measureParsedGaps(
+  parsedLines: readonly ParsedHexLine[],
+  maxTotalBytes: number,
+): MeasuredGaps {
+  let cursor = 0;
+  let totalGap = 0;
+  for (let i = 0; i < parsedLines.length; i++) {
+    const entry = parsedLines[i] as ParsedHexLine;
+    if (entry.rulerOffset !== null && entry.rulerOffset !== cursor) {
+      if (entry.rulerOffset < cursor) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-backwards",
+            line: entry.line,
+            text: String(entry.rulerOffset),
+            message: "ruler-backwards on line " + String(entry.line) + ": " + String(entry.rulerOffset) +
+              " is before the " + String(cursor) + " bytes already written",
+          },
+        };
+      }
+      const gap: number = entry.rulerOffset - cursor;
+      totalGap += gap;
+      if (gap > MAX_GAP_FILL || totalGap > MAX_GAP_FILL || entry.rulerOffset > maxTotalBytes) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-gap",
+            line: entry.line,
+            text: String(entry.rulerOffset),
+            message: "ruler-gap on line " + String(entry.line) + ": cumulative size " + String(entry.rulerOffset) +
+              " bytes is above the " + String(maxTotalBytes) + " byte limit",
+          },
+        };
+      }
+      cursor = entry.rulerOffset;
+    }
+
+    cursor += entry.byteCount;
+    if (cursor > maxTotalBytes) {
+      return {
+        ok: false,
+        error: {
+          code: "ruler-gap",
+          line: entry.line,
+          text: String(cursor),
+          message: "ruler-gap on line " + String(entry.line) + ": cumulative size " + String(cursor) +
+            " bytes is above the " + String(maxTotalBytes) + " byte limit",
+        },
+      };
+    }
+  }
+
+  return { ok: true, totalBytes: cursor, totalGap };
+}
+
+/**
+ * Measures the cumulative byte length of an already-parsed hex source without allocating
+ * gap bytes.
+ */
+export function measureParsedHexWithGaps(
+  source: ParsedHexSource,
+  maxTotalBytes: number = MAX_GAP_FILL,
+): GapMeasureResult {
+  const measured = measureParsedGaps(source.parsedLines, maxTotalBytes);
+  if (measured.ok === false) {
+    return { ok: false, error: measured.error };
+  }
+  return { ok: true, totalBytes: measured.totalBytes };
 }
 
 /**
@@ -201,66 +262,85 @@ export function measureHexWithGaps(
   text: string,
   maxTotalBytes: number = MAX_GAP_FILL,
 ): GapMeasureResult {
-  const parsed = parseHexInput(text);
+  const parsed = parseHexSource(text);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
   }
+  return measureParsedHexWithGaps(parsed.source, maxTotalBytes);
+}
 
-  const sourceLines = text.split("\n");
+/**
+ * Builds a gapped `ByteSourceMap` from an already-parsed hex source without re-parsing text.
+ */
+export function parseHexWithGapsFromSource(
+  src: ParsedHexSource,
+  file: string,
+  maxTotalBytes: number = MAX_GAP_FILL,
+): ParseMapResult {
+  const measured = measureParsedGaps(src.parsedLines, maxTotalBytes);
+  if (measured.ok === false) {
+    return { ok: false, error: measured.error };
+  }
+
+  const lines: SourceLine[] = [];
+  const written: string[] = [];
+  const hasGaps = measured.totalGap > 0;
+  const bytes: number[] = hasGaps ? [] : src.bytes;
   let cursor = 0;
-  let totalGap = 0;
-  for (let i = 0; i < sourceLines.length; i++) {
-    const raw = sourceLines[i] as string;
-    const body = splitComment(raw).body;
-    const ruler = readRuler(body.trim());
+  let flat = 0;
+  let spanKind: SpanKind = "code";
 
-    if (ruler.rulerOffset !== null && ruler.rulerOffset !== cursor) {
-      if (ruler.rulerOffset < cursor) {
-        return {
-          ok: false,
-          error: {
-            code: "ruler-backwards",
-            line: i + 1,
-            text: String(ruler.rulerOffset),
-            message: "ruler-backwards on line " + String(i + 1) + ": " + String(ruler.rulerOffset) +
-              " is before the " + String(cursor) + " bytes already written",
-          },
-        };
-      }
-      const gap: number = ruler.rulerOffset - cursor;
-      totalGap += gap;
-      if (gap > MAX_GAP_FILL || totalGap > MAX_GAP_FILL || ruler.rulerOffset > maxTotalBytes) {
-        return {
-          ok: false,
-          error: {
-            code: "ruler-gap",
-            line: i + 1,
-            text: String(ruler.rulerOffset),
-            message: "ruler-gap on line " + String(i + 1) + ": cumulative size " + String(ruler.rulerOffset) +
-              " bytes is above the " + String(maxTotalBytes) + " byte limit",
-          },
-        };
-      }
-      cursor = ruler.rulerOffset;
+  for (let i = 0; i < src.sourceLines.length; i++) {
+    const cleanRaw = withoutCarriageReturn(src.sourceLines[i] as string);
+    written.push(cleanRaw);
+    const entry = src.parsedLines[i] as ParsedHexLine;
+    const read = readAnnotation(entry.annotation);
+    if (read.marker !== null) {
+      spanKind = read.marker;
     }
 
-    const width = countBytes(ruler.rest);
+    if (hasGaps && entry.rulerOffset !== null && entry.rulerOffset > cursor) {
+      const gap: number = entry.rulerOffset - cursor;
+      for (let g = 0; g < gap; g++) bytes.push(0);
+      cursor = entry.rulerOffset;
+    }
+
+    const startByte = cursor;
+    const width = entry.byteCount;
+    if (hasGaps) {
+      for (let b = 0; b < width; b++) {
+        bytes.push(src.bytes[flat + b] as number);
+      }
+      flat += width;
+    }
     cursor += width;
-    if (cursor > maxTotalBytes) {
-      return {
-        ok: false,
-        error: {
-          code: "ruler-gap",
-          line: i + 1,
-          text: String(cursor),
-          message: "ruler-gap on line " + String(i + 1) + ": cumulative size " + String(cursor) +
-            " bytes is above the " + String(maxTotalBytes) + " byte limit",
-        },
-      };
+    const endByte = cursor;
+    if (endByte > startByte || entry.annotation.length > 0) {
+      lines.push({
+        file,
+        line: entry.line,
+        startByte,
+        endByte,
+        spanKind,
+        rulerOffset: entry.rulerOffset,
+        label: read.label,
+        comment: read.comment,
+        rawText: cleanRaw,
+      });
     }
   }
 
-  return { ok: true, totalBytes: cursor };
+  return {
+    ok: true,
+    map: {
+      file,
+      bytes,
+      wordOrder: src.wordOrder,
+      wordOrderLine: src.wordOrderLine,
+      lines,
+      sourceLines: written,
+    },
+  };
 }
 
 /**
@@ -280,72 +360,56 @@ export function parseHexWithGaps(
   file: string,
   maxTotalBytes: number = MAX_GAP_FILL,
 ): ParseMapResult {
-  const measured = measureHexWithGaps(text, maxTotalBytes);
-  if (measured.ok === false) {
-    return { ok: false, error: measured.error };
-  }
-  const parsed = parseHexInput(text);
+  const parsed = parseHexSource(text);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
   }
+  return parseHexWithGapsFromSource(parsed.source, file, maxTotalBytes);
+}
 
-  const sourceLines = text.split("\n");
-  const lines: SourceLine[] = [];
-  const written: string[] = [];
-  const bytes: number[] = [];
-  let flat = 0;
-  let spanKind: SpanKind = "code";
-
-  for (let i = 0; i < sourceLines.length; i++) {
-    const raw = sourceLines[i] as string;
-    written.push(withoutCarriageReturn(raw));
-    const split = splitComment(raw);
-    const body = split.body;
-    const annotation = split.comment;
-    const ruler = readRuler(body.trim());
-    const read = readAnnotation(annotation);
-    if (read.marker !== null) {
-      spanKind = read.marker;
-    }
-
-    if (ruler.rulerOffset !== null && ruler.rulerOffset > bytes.length) {
-      const gap: number = ruler.rulerOffset - bytes.length;
-      for (let g = 0; g < gap; g++) bytes.push(0);
-    }
-
-    const startByte = bytes.length;
-    const width = countBytes(ruler.rest);
-    for (let b = 0; b < width; b++) {
-      bytes.push(parsed.bytes[flat + b] as number);
-    }
-    flat += width;
-    const endByte = bytes.length;
-    if (endByte > startByte || annotation.length > 0) {
-      lines.push({
-        file,
-        line: i + 1,
-        startByte,
-        endByte,
-        spanKind,
-        rulerOffset: ruler.rulerOffset,
-        label: read.label,
-        comment: read.comment,
-        rawText: withoutCarriageReturn(raw),
-      });
-    }
+/**
+ * Parses a hex source once, validates its rulers and cumulative gap bound, and writes the
+ * exact image bytes (with skipped ruler offsets filled with `0x00`) into a `Buffer`.
+ */
+export function packHexWithGaps(
+  text: string,
+  maxTotalBytes: number = MAX_GAP_FILL,
+): PackHexResult {
+  const parsed = parseHexSource(text);
+  if (parsed.ok === false) {
+    return { ok: false, error: parsed.error };
+  }
+  const src = parsed.source;
+  const measured = measureParsedGaps(src.parsedLines, maxTotalBytes);
+  if (measured.ok === false) {
+    return { ok: false, error: measured.error };
   }
 
-  return {
-    ok: true,
-    map: {
-      file,
-      bytes,
-      wordOrder: parsed.wordOrder,
-      wordOrderLine: parsed.wordOrderLine,
-      lines,
-      sourceLines: written,
-    },
-  };
+  const buffer = Buffer.alloc(measured.totalBytes);
+  const srcBytes = src.bytes;
+  if (measured.totalGap === 0) {
+    for (let i = 0; i < srcBytes.length; i++) {
+      buffer[i] = srcBytes[i] as number;
+    }
+    return { ok: true, buffer, gaps: 0 };
+  }
+
+  let cursor = 0;
+  let flat = 0;
+  for (let i = 0; i < src.parsedLines.length; i++) {
+    const entry = src.parsedLines[i] as ParsedHexLine;
+    if (entry.rulerOffset !== null && entry.rulerOffset > cursor) {
+      cursor = entry.rulerOffset;
+    }
+    const width = entry.byteCount;
+    for (let b = 0; b < width; b++) {
+      buffer[cursor + b] = srcBytes[flat + b] as number;
+    }
+    cursor += width;
+    flat += width;
+  }
+
+  return { ok: true, buffer, gaps: measured.totalGap };
 }
 
 /**

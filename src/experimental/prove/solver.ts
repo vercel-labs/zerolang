@@ -24,7 +24,9 @@
 
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { availableParallelism } from "node:os";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import {
   extractUnweakenedCounterexample,
@@ -614,11 +616,159 @@ function interpretSolverExit(
   };
 }
 
+export const MCP_WORKSPACE_DIR_ENV = "ZERO_MCP_WORKSPACE_DIR";
+
+function safeRealpath(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+function normalizeForCompare(pathText: string, isWin: boolean): string {
+  const unified = isWin ? pathText.replaceAll("/", "\\").toLowerCase() : pathText;
+  let end = unified.length;
+  const minLen = isWin && /^[a-z]:\\/.test(unified) ? 3 : 1;
+  while (end > minLen && (unified.charAt(end - 1) === "\\" || unified.charAt(end - 1) === "/")) {
+    end -= 1;
+  }
+  return unified.slice(0, end);
+}
+
+function isSameOrInsideDir(candidate: string, parentDir: string, isWin: boolean): boolean {
+  const cand = normalizeForCompare(candidate, isWin);
+  const parent = normalizeForCompare(parentDir, isWin);
+  if (cand === parent) return true;
+  const sep = isWin ? "\\" : "/";
+  const prefix = parent.endsWith(sep) ? parent : parent + sep;
+  return cand.startsWith(prefix);
+}
+
+function isStrictAbsoluteDir(dir: string, isWin: boolean): boolean {
+  if (dir.length === 0) return false;
+  if (isWin) {
+    return /^[A-Za-z]:[\\/]/.test(dir);
+  }
+  return dir.startsWith("/");
+}
+
+/**
+ * Builds a child environment for solver spawns that disables Windows cwd-first executable lookup.
+ */
+export function solverSpawnEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const keys = Object.keys(process.env);
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i] as string;
+    const v = process.env[k];
+    if (typeof v === "string") {
+      out[k] = v;
+    }
+  }
+  out["NoDefaultCurrentDirectoryInExePath"] = "1";
+  return out;
+}
+
+export type ResolveSolverExecOptions = {
+  readonly pathEnv?: string;
+  readonly cwd?: string;
+  readonly excludeDir?: string | null;
+  readonly platform?: string;
+};
+
+/**
+ * Resolves `z3` or `bitwuzla` to an absolute executable path from validated absolute `PATH`
+ * entries strictly outside `cwd` and `ZERO_MCP_WORKSPACE_DIR`. Never returns a bare command
+ * name and refuses executables (or symlink targets) residing inside the working directory.
+ */
+export function resolveSolverExecutable(
+  bin: ActiveSolver,
+  opts?: ResolveSolverExecOptions,
+): string | null {
+  const platform = opts?.platform ?? process.platform;
+  const isWin = platform === "win32";
+  const pathEnv = opts?.pathEnv ?? process.env["PATH"] ?? process.env["Path"] ?? "";
+  if (pathEnv.length === 0) return null;
+
+  const cwdRaw = opts?.cwd ?? process.cwd();
+  const cwdAbs = isWin ? cwdRaw : resolve(cwdRaw);
+  const cwdReal = safeRealpath(cwdAbs);
+
+  const exclRaw =
+    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env[MCP_WORKSPACE_DIR_ENV] ?? null);
+  const exclAbs = exclRaw !== null && exclRaw.length > 0 ? (isWin ? exclRaw : resolve(exclRaw)) : null;
+  const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
+
+  const sep = isWin ? ";" : ":";
+  const entries = pathEnv.split(sep);
+  const fileName = isWin ? bin + ".exe" : bin;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    let dir = (entries[i] as string).trim();
+    if (isWin && dir.startsWith('"') && dir.endsWith('"') && dir.length >= 2) {
+      dir = dir.slice(1, dir.length - 1).trim();
+    }
+    if (isStrictAbsoluteDir(dir, isWin) === false) {
+      continue;
+    }
+    const dirReal = safeRealpath(dir);
+    if (isSameOrInsideDir(dir, cwdAbs, isWin) || isSameOrInsideDir(dirReal, cwdReal, isWin)) {
+      continue;
+    }
+    if (
+      exclAbs !== null &&
+      exclReal !== null &&
+      (isSameOrInsideDir(dir, exclAbs, isWin) || isSameOrInsideDir(dirReal, exclReal, isWin))
+    ) {
+      continue;
+    }
+
+    const candidate = isWin
+      ? (dir.endsWith("\\") || dir.endsWith("/") ? dir + fileName : dir + "\\" + fileName)
+      : join(dir, fileName);
+
+    let isRegular = false;
+    try {
+      isRegular = statSync(candidate).isFile();
+    } catch {
+      isRegular = false;
+    }
+    if (isRegular === false) {
+      continue;
+    }
+    if (isWin === false) {
+      try {
+        accessSync(candidate, constants.X_OK);
+      } catch {
+        continue;
+      }
+    }
+    const candReal = safeRealpath(candidate);
+    if (isSameOrInsideDir(candReal, cwdReal, isWin)) {
+      continue;
+    }
+    if (exclReal !== null && isSameOrInsideDir(candReal, exclReal, isWin)) {
+      continue;
+    }
+    return candidate;
+  }
+
+  return null;
+}
+
 function probeBinary(bin: ActiveSolver): string | null {
-  const res = spawnSync(bin, ["--version"], {
+  const exe = resolveSolverExecutable(bin);
+  if (exe === null) {
+    return null;
+  }
+  const res = spawnSync(exe, ["--version"], {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 65536,
+    windowsHide: true,
   });
   if (res.error !== undefined || res.status !== 0) {
     return null;
@@ -759,14 +909,21 @@ function runSmt2ExactBudget(
       : budgetMs > MAX_TIMEOUT_MS
         ? MAX_TIMEOUT_MS
         : budgetMs;
+  const exe = resolveSolverExecutable(solver);
+  if (exe === null) {
+    return { status: "error", ms: 0, detail: `${solver} executable not found on PATH outside working directory` };
+  }
   const args = solverArgv(solver, effectiveMs, rlimit);
 
   const t0 = Date.now();
-  const res = spawnSync(solver, args, {
+  const res = spawnSync(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
     input: smt2,
     encoding: "utf8",
     timeout: effectiveMs + HARD_KILL_GRACE_MS,
     maxBuffer: MAX_SOLVER_OUTPUT_BYTES,
+    windowsHide: true,
   });
   const ms = Date.now() - t0;
 
@@ -825,9 +982,26 @@ export function startSmt2Async(
       : budgetMs > MAX_TIMEOUT_MS
         ? MAX_TIMEOUT_MS
         : budgetMs;
+  const exe = resolveSolverExecutable(solver);
+  if (exe === null) {
+    return {
+      solver,
+      promise: Promise.resolve({
+        status: "error",
+        ms: 0,
+        detail: `${solver} executable not found on PATH outside working directory`,
+      }),
+      cancel: () => {},
+    };
+  }
   const args = solverArgv(solver, effectiveMs, rlimit);
   const t0 = Date.now();
-  const child = spawn(solver, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
 
   let settled = false;
   let cancelled = false;
@@ -1646,7 +1820,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
-  const deadline = createVcDeadline(opts.timeoutMs, nowFn());
+  let deadline = createVcDeadline(opts.timeoutMs, nowFn());
   const queries: SolvedQueryRecord[] = [];
   const digests: string[] = [];
   let ccAgreed = 0;
@@ -1849,6 +2023,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       reductionStatus = "rejected";
       reductionError = check.code + ": " + check.message;
     } else {
+      // Start the cumulative solver deadline after deterministic AST reduction checking completes
+      // so solver parts + fallback share one full `timeoutMs` budget.
+      deadline = createVcDeadline(opts.timeoutMs, nowFn());
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
@@ -2292,7 +2469,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       // per-VC deadlines tick simultaneously.
       const hasHeavyMultiPart = indices.some((idx) => {
         const v = opts.vcs[idx] as VcSolveInput;
-        return v.qfParts !== undefined && v.qfParts.length >= 64;
+        return v.qfParts !== undefined && v.qfParts.length >= 32;
       });
       const workerCount = hasHeavyMultiPart ? 1 : Math.min(effectiveJobs, indices.length);
       let activePermits = 0;
@@ -2418,7 +2595,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
       for (let i = 0; i < proofIndices.length; i++) {
         const idx = proofIndices[i] as number;
         const v = opts.vcs[idx] as VcSolveInput;
-        if (v.qfParts !== undefined && v.qfParts.length >= 64) {
+        if (v.qfParts !== undefined && v.qfParts.length >= 32) {
           heavyProofIndices.push(idx);
         } else {
           lightProofIndices.push(idx);
