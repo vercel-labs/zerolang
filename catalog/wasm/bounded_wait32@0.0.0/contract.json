@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/bounded_wait32",
+  "version": "0.0.0",
+  "target": "wasm32-browser-threads",
+  "isa_profile": "zerolang-wasm32-browser-threads-v1",
+  "verification_mode": "self_verified",
+  "worker_only": true,
+  "code_sha256": "sha256:0624dead8c94de9d1c0c11dbd406ef53bcfe06e59fadfff9fa2579267b48311f",
+  "code_bytes": 179,
+  "export": "bounded_wait32",
+  "abi": {
+    "params": [
+      { "index": 0, "name": "addr", "type": "i32" },
+      { "index": 1, "name": "expected", "type": "i32" },
+      { "index": 2, "name": "timeout_ns", "type": "i32" },
+      { "index": 3, "name": "max_retries", "type": "i32" }
+    ],
+    "results": [
+      { "index": 0, "name": "changed", "type": "i32" }
+    ]
+  },
+  "memory": {
+    "shared": true,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "atomic_wait"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": "max_retries"
+  }
+}

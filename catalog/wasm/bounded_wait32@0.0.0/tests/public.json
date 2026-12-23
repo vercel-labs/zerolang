@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "unaligned_addr_returns_neg1",
+      "mem_writes": [],
+      "args": ["i32:2", "i32:0", "i32:1000", "i32:3"],
+      "expected": "i32:-1"
+    },
+    {
+      "name": "oob_addr_returns_neg1",
+      "mem_writes": [],
+      "args": ["i32:65536", "i32:0", "i32:1000", "i32:3"],
+      "expected": "i32:-1"
+    },
+    {
+      "name": "already_changed_returns_1",
+      "mem_writes": [{ "offset": 0, "hex": "01000000" }],
+      "args": ["i32:0", "i32:0", "i32:1000", "i32:3"],
+      "expected": "i32:1"
+    },
+    {
+      "name": "zero_retries_unchanged_returns_0",
+      "mem_writes": [{ "offset": 0, "hex": "00000000" }],
+      "args": ["i32:0", "i32:0", "i32:1000", "i32:0"],
+      "expected": "i32:0"
+    },
+    {
+      "name": "bounded_retries_timeout_returns_0",
+      "mem_writes": [{ "offset": 0, "hex": "00000000" }],
+      "args": ["i32:0", "i32:0", "i32:500", "i32:3"],
+      "expected": "i32:0"
+    },
+    {
+      "name": "clamped_large_timeout_returns_0",
+      "mem_writes": [{ "offset": 0, "hex": "00000000" }],
+      "args": ["i32:0", "i32:0", "i32:-1", "i32:1"],
+      "expected": "i32:0"
+    }
+  ]
+}

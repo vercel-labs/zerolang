@@ -5199,7 +5199,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             ) {
               fail(
                 "browser-main-thread-wait-disallowed",
-                `${insn.mnemonic} is disallowed on ${profile.target} unless --worker-only is explicitly set`,
+                `${insn.mnemonic} cannot block on the browser main thread ([[CanBlock]] = false) on ${profile.target}: declare the module worker-only with --worker-only if it only runs in a worker`,
                 insn,
                 "atomic-wait",
               );

@@ -271,19 +271,37 @@ function padElfToLoadEnd(buf: Buffer): Buffer {
   return maxEnd > buf.length ? Buffer.concat([buf, Buffer.alloc(maxEnd - buf.length)]) : buf;
 }
 
-test("baseline pins all 112 catalog bundles across validate, catalog verify, and verify-leaf", () => {
+test("baseline pins all 112 native catalog bundles and verifies wasm catalog bundles", () => {
   assert.equal(BASELINE.schema, "zerolang-verifier-baseline-v1");
   const liveBundles: string[] = [];
   findBundleDirs(join(ROOT, "catalog"), "catalog", liveBundles);
   liveBundles.sort();
 
-  assert.equal(liveBundles.length, 112, "expected 112 catalog bundles in tree");
-  assert.equal(BASELINE.bundles.length, liveBundles.length);
+  const nativeBundles: string[] = [];
+  const wasmBundles: string[] = [];
+  for (const rel of liveBundles) {
+    const raw = JSON.parse(readFileSync(join(ROOT, rel, "contract.json"), "utf8")) as { schema?: string };
+    if (raw.schema === "zerolang-wasm-contract-v1") {
+      wasmBundles.push(rel);
+    } else {
+      nativeBundles.push(rel);
+    }
+  }
+
+  assert.equal(nativeBundles.length, 112, "expected 112 native catalog bundles in tree");
+  assert.equal(BASELINE.bundles.length, nativeBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
-    liveBundles,
+    nativeBundles,
     "catalog bundle list drifted from verifier-baseline.json",
   );
+
+  for (const wasmRel of wasmBundles) {
+    const val = outcomeOf(["catalog", "validate", "--dir", wasmRel, "--json"]);
+    assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${wasmRel} catalog validate failed`);
+    const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmRel, "--json"]);
+    assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmRel} catalog verify failed`);
+  }
 
   let catalogOk = 0;
   let catalogRefused = 0;

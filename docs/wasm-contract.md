@@ -183,6 +183,10 @@ This build implements:
 - `zero fuzz --wasm` and `zero profile --wasm`, which fuzz and profile `.wasm` modules directly on
   the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
   step counts, and `--source` line mapping.
+- `zero test (--wasm <path> | --hex <bytes>) --threads <n1,n2,...>`, which runs a shared-memory
+  WebAssembly test at each listed thread count on the cooperative scheduler and fails with
+  `threads-output-mismatch` (reporting the first differing thread count and byte offset) if output
+  bytes differ. This checks determinism across thread counts only and does not prove race freedom.
 - Hex lab tools (`fmt`, `lint`, `lint-offsets`, `offset propose`, `pack`, and
   `--experimental=hex-index` `index`, `search`, `slice`, and scoped `lint` / `lint-offsets` /
   `validate-wasm` / `verify-wasm-leaf`) for `wasm32-*`, `wasm64-*`, and the opt-in WebAssembly
