@@ -5,12 +5,21 @@
  * (`zero_coverage_report` and `zero_coverage_show`).
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "../src/coverage/safe-io.ts";
+import {
+  ensureSafeDirNoSymlink,
+  isAbsoluteOrDriveQualified,
+  isTrustedEvaluatorRootPath,
+  isWithinRoot,
+  pinSafeDirIdentity,
+  verifySafeDirIdentity,
+  writeFileSafeNoFollow,
+} from "../src/coverage/safe-io.ts";
+import { runProjectTestScripts } from "../src/test-runner/scripts.ts";
 
 import { DEFAULT_LIMITS, ELF_DEFAULT_MAX_CODE, ELF_DEFAULT_MAX_INPUT, ELF_DEFAULT_STACK, isElfCoverageBackendAvailable, runElf } from "../src/host/guest-exec.ts";
 import { findTool, toolArgv } from "../src/mcp/tools.ts";
@@ -345,6 +354,95 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       () => writeFileSafeNoFollow(join(multiDir, "no-helper.json"), "{}\n", multiDir, ""),
       /refusing path-based coverage write/,
     );
+
+    // 6. Windows cross-drive containment regression (D:\... vs C:\... must fail closed)
+    assert.equal(isAbsoluteOrDriveQualified("D:\\evil\\out.json"), true);
+    assert.equal(isWithinRoot("D:\\evil\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("\\\\evil\\share\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("C:\\Users\\eval\\cov\\sub\\out.json", "C:\\Users\\eval\\cov"), true);
+    assert.equal(isTrustedEvaluatorRootPath("D:\\evil\\out.json", "win32", ["C:\\Users\\eval\\cov"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("C:\\Users\\eval\\cov\\out.json", "win32", ["C:\\Users\\eval\\cov"]), true);
+
+    // 7. Script coverage ancestor-swap & evaluator-key overlap regressions
+    const swapProj = join(work, "swap-proj");
+    assert.equal(runCli(["new", swapProj, "--leaf", "31 c0 c3"]).status, 0);
+    const nestedParent = join(swapProj, "nested-parent");
+    const nestedCov = join(nestedParent, "cov");
+    mkdirSync(nestedCov, { recursive: true });
+    const hostSecretDir = join(work, "host-secret-dir");
+    mkdirSync(hostSecretDir, { recursive: true });
+    writeFileSync(join(hostSecretDir, "secret.txt"), "HOST_SECRET\n", "utf8");
+    mkdirSync(join(swapProj, "author-tests"), { recursive: true });
+    writeFileSync(
+      join(swapProj, "author-tests", "01-swap.test.ts"),
+      [
+        'import { renameSync, symlinkSync } from "node:fs";',
+        'import { test } from "node:test";',
+        'test("swap ancestor", () => {',
+        `  renameSync(${JSON.stringify(nestedParent)}, ${JSON.stringify(join(swapProj, "nested-moved"))});`,
+        `  symlinkSync(${JSON.stringify(hostSecretDir)}, ${JSON.stringify(nestedParent)});`,
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      join(swapProj, "author-tests", "02-read.test.ts"),
+      [
+        'import { existsSync } from "node:fs";',
+        'import { test } from "node:test";',
+        'test("must not run or see host secret", () => {',
+        `  if (existsSync(${JSON.stringify(join(hostSecretDir, "secret.txt"))})) throw new Error("LEAKED");`,
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 7a. Script coverage MUST refuse any coverageDir overlapping an evaluator key path BEFORE sandbox probe
+    const keyDir = join(work, ".zerolang");
+    mkdirSync(keyDir, { recursive: true });
+    const fakeKey = join(keyDir, "evaluator.key");
+    writeFileSync(fakeKey, "0".repeat(64) + "\n", "utf8");
+    const prevKeyEnv = process.env[KEY_PATH_ENV];
+    process.env[KEY_PATH_ENV] = fakeKey;
+    try {
+      const overlapRes = runProjectTestScripts(swapProj, 10_000, keyDir);
+      assert.equal(overlapRes.ok, false);
+      assert.equal(overlapRes.code, "cov-write-failed");
+      assert.equal(overlapRes.suites.length, 0);
+      const childOverlap = runProjectTestScripts(swapProj, 10_000, join(keyDir, "nested-cov"));
+      assert.equal(childOverlap.ok, false);
+      assert.equal(childOverlap.code, "cov-write-failed");
+      assert.equal(childOverlap.suites.length, 0);
+    } finally {
+      if (prevKeyEnv === undefined) delete process.env[KEY_PATH_ENV];
+      else process.env[KEY_PATH_ENV] = prevKeyEnv;
+    }
+
+    // 7b. Direct pin/verify regression: swapping a nested project coverage dir ancestor to a symlink
+    // pointing outside MUST fail verifySafeDirIdentity (and runProjectTestScripts fails closed)!
+    const directParent = join(swapProj, "direct-parent");
+    const directCov = join(directParent, "cov");
+    mkdirSync(directCov, { recursive: true });
+    const pinnedDir = pinSafeDirIdentity(directCov, swapProj);
+    try {
+      verifySafeDirIdentity(directCov, swapProj, pinnedDir.dev, pinnedDir.ino);
+      renameSync(directParent, join(swapProj, "direct-moved"));
+      symlinkSync(hostSecretDir, directParent);
+      assert.throws(() => verifySafeDirIdentity(directCov, swapProj, pinnedDir.dev, pinnedDir.ino));
+    } finally {
+      closeSync(pinnedDir.fd);
+    }
+
+    const swapRes = runProjectTestScripts(swapProj, 10_000, nestedCov);
+    assert.equal(swapRes.ok, false);
+    assert.ok(swapRes.code === "cov-write-failed" || swapRes.code === "test-script-unsafe", swapRes.code);
+    if (swapRes.code === "cov-write-failed") {
+      assert.equal(swapRes.suites.length, 1);
+    }
+    assert.equal(readFileSync(join(hostSecretDir, "secret.txt"), "utf8"), "HOST_SECRET\n");
+    assert.equal(readdirSync(hostSecretDir).length, 1);
   });
 });
 

@@ -168,19 +168,28 @@ export function summarizeCoverage(
     let rLinesGross = 0;
     let rLinesExcl = 0;
     let rLinesTested = 0;
+    let rLinesGrossTested = 0;
     for (let i = 0; i < routine.lines.length; i++) {
       const line = routine.lines[i] as MappedLine;
       if (!line.executable || line.insn_offsets.length === 0) continue;
       rLinesGross += 1;
       let nonExclCount = 0;
       let allNonExclCovered = true;
+      let allGrossCovered = true;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
+        const covered = insnCoveredSet.has(off);
+        if (!covered) {
+          allGrossCovered = false;
+        }
         if (excludedSet.has(off)) continue;
         nonExclCount += 1;
-        if (!insnCoveredSet.has(off)) {
+        if (!covered) {
           allNonExclCovered = false;
         }
+      }
+      if (allGrossCovered) {
+        rLinesGrossTested += 1;
       }
       if (nonExclCount === 0) {
         rLinesExcl += 1;
@@ -228,7 +237,7 @@ export function summarizeCoverage(
       grossBytes = addBuckets(grossBytes, makeBucket(rBytesGross, 0, rBytesTested, rBytesExcl));
       grossInsns = addBuckets(grossInsns, makeBucket(rInsnsGross, 0, rInsnsTested, rInsnsExcl));
       grossBranches = addBuckets(grossBranches, makeBucket(rBranchesGross, 0, rBranchesTested, rBranchesExcl));
-      grossLines = addBuckets(grossLines, makeBucket(rLinesGross, 0, rLinesTested, rLinesExcl));
+      grossLines = addBuckets(grossLines, makeBucket(rLinesGross, 0, rLinesGrossTested, rLinesExcl));
 
       routinesGrossTotal += 1;
       if (allRoutineExcluded) {
