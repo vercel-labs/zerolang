@@ -16,15 +16,21 @@ commands work on that source instead of on the packed module.
 
 `fmt`, `lint`, `lint-offsets`, and `offset propose` decode hex bytes as x86-64 instructions unless
 `--target` names a WebAssembly target. Pass `--target wasm32-core`, `--target wasm32-wasi`,
-`--target wasm32-browser`, `--target wasm64-core`, or `--target wasm64-browser` and the same
-commands check the source as WebAssembly instructions (`wasm64-*` decodes 64-bit Memory64 limits and
-`memarg` offsets, which `wasm32-*` refuses):
+`--target wasm32-browser`, `--target wasm64-core`, `--target wasm64-browser`, or a threads target
+(`--target wasm32-threads`, `--target wasm64-threads`, `--target wasm32-core-threads`,
+`--target wasm32-browser-threads`, `--target wasm64-core-threads`, `--target wasm64-browser-threads`)
+and the same commands check the source as WebAssembly instructions (`wasm64-*` decodes 64-bit
+Memory64 limits and `memarg` offsets; `wasm*-threads` additionally decodes `0x03`/`0x07` shared
+limits and all 67 `0xfe` atomic opcodes, checking exact natural alignment with
+`wasm-atomic-alignment-mismatch` and non-minimal `0xfe` LEB128 advisories, while legacy targets
+refuse them):
 
 ```sh
 zero fmt --target wasm32-core --file add.hex --check
 zero lint --target wasm32-core --file add.hex
 zero lint-offsets --target wasm32-core --file add.hex
 zero fmt --target wasm64-core --file add64.hex --check
+zero lint --target wasm32-core-threads --file atomic_inc.hex
 ```
 
 Without the flag these commands read the file as x86-64 bytes and refuse it, because a WebAssembly
