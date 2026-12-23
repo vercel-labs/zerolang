@@ -12,13 +12,14 @@ import {
   wasmProfileById,
 } from "../wasm/targets.ts";
 import type { WasmDecodedModule } from "../wasm/decode.ts";
-import type { WasmLeafFacts } from "../wasm/verify-leaf.ts";
-import type {
-  WasmFuncType,
-  WasmMemoryType,
-  WasmProfile,
-  WasmProfileId,
-  WasmTargetId,
+import type { WasmEntryAbiPrecondition, WasmLeafFacts } from "../wasm/verify-leaf.ts";
+import {
+  WASM_PAGE_BYTES,
+  type WasmFuncType,
+  type WasmMemoryType,
+  type WasmProfile,
+  type WasmProfileId,
+  type WasmTargetId,
 } from "../wasm/types.ts";
 import {
   asArr,
@@ -44,6 +45,13 @@ export type WasmContractParam = {
   type: WasmContractValType;
 };
 
+export type WasmContractEntryPreconditions = {
+  ptr_param: number;
+  len_param: number;
+  max_len: number;
+  ptr_align: 1 | 2 | 4 | 8;
+};
+
 export type WasmRoutineContract = {
   schema: "zerolang-wasm-contract-v1";
   id: string;
@@ -58,6 +66,7 @@ export type WasmRoutineContract = {
   abi: {
     params: WasmContractParam[];
     results: WasmContractParam[];
+    entry_preconditions?: WasmContractEntryPreconditions;
   };
   memory: {
     shared: boolean;
@@ -251,13 +260,15 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
 
   let params: WasmContractParam[] = [];
   let results: WasmContractParam[] = [];
+  let rawEntryPreconditions: JsonValue | null = null;
   const abiObj = asObj(objGet(root, "abi"));
   if (abiObj === null) {
     errors.push({ path: "abi", message: "abi must be an object" });
   } else {
-    checkAllowedKeys(abiObj, ["params", "results"], "abi", errors);
+    checkAllowedKeys(abiObj, ["params", "results", "entry_preconditions"], "abi", errors);
     params = parseParamList(objGet(abiObj, "params"), "abi.params", errors);
     results = parseParamList(objGet(abiObj, "results"), "abi.results", errors);
+    rawEntryPreconditions = objGet(abiObj, "entry_preconditions");
   }
 
   let shared = false;
@@ -353,6 +364,89 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
     }
   }
 
+  let entryPreconditions: WasmContractEntryPreconditions | undefined = undefined;
+  if (rawEntryPreconditions !== null && rawEntryPreconditions.kind !== "null") {
+    const epObj = asObj(rawEntryPreconditions);
+    if (epObj === null) {
+      errors.push({ path: "abi.entry_preconditions", message: "entry_preconditions must be an object or null" });
+    } else {
+      checkAllowedKeys(epObj, ["ptr_param", "len_param", "max_len", "ptr_align"], "abi.entry_preconditions", errors);
+      const addrType: WasmContractValType = isWasm64Target(validTarget) ? "i64" : "i32";
+      const profileObj = wasmProfileById(validProfile);
+      const maxProfileInput = profileObj !== null ? profileObj.maxInputBytes : 4096;
+      const ptrParam = asSafeInt(objGet(epObj, "ptr_param"));
+      const lenParam = asSafeInt(objGet(epObj, "len_param"));
+      const maxLen = asSafeInt(objGet(epObj, "max_len"));
+      const rawAlign = objGet(epObj, "ptr_align");
+      const ptrAlign = rawAlign === null ? 1 : asSafeInt(rawAlign);
+
+      if (ptrParam === null || ptrParam < 0 || ptrParam >= params.length) {
+        errors.push({ path: "abi.entry_preconditions.ptr_param", message: "ptr_param must be a valid parameter index" });
+      } else if (params[ptrParam]!.type !== addrType) {
+        errors.push({
+          path: "abi.entry_preconditions.ptr_param",
+          message: `ptr_param must reference an ${addrType} parameter`,
+        });
+      }
+      if (lenParam === null || lenParam < 0 || lenParam >= params.length) {
+        errors.push({ path: "abi.entry_preconditions.len_param", message: "len_param must be a valid parameter index" });
+      } else if (params[lenParam]!.type !== addrType) {
+        errors.push({
+          path: "abi.entry_preconditions.len_param",
+          message: `len_param must reference an ${addrType} parameter`,
+        });
+      } else if (ptrParam !== null && lenParam === ptrParam) {
+        errors.push({
+          path: "abi.entry_preconditions.len_param",
+          message: "len_param must differ from ptr_param",
+        });
+      }
+      if (minPages < 1) {
+        errors.push({
+          path: "abi.entry_preconditions",
+          message: "entry_preconditions requires memory.min_pages >= 1",
+        });
+      }
+      const memMinBytes = minPages * WASM_PAGE_BYTES;
+      const upperLen = maxProfileInput < memMinBytes ? maxProfileInput : memMinBytes;
+      if (maxLen === null || maxLen < 0 || maxLen > upperLen) {
+        errors.push({
+          path: "abi.entry_preconditions.max_len",
+          message: `max_len must be an integer in [0, ${String(upperLen)}]`,
+        });
+      }
+      if (ptrAlign !== 1 && ptrAlign !== 2 && ptrAlign !== 4 && ptrAlign !== 8) {
+        errors.push({
+          path: "abi.entry_preconditions.ptr_align",
+          message: "ptr_align must be 1, 2, 4, or 8",
+        });
+      }
+      if (
+        ptrParam !== null &&
+        lenParam !== null &&
+        ptrParam >= 0 &&
+        ptrParam < params.length &&
+        lenParam >= 0 &&
+        lenParam < params.length &&
+        ptrParam !== lenParam &&
+        params[ptrParam]!.type === addrType &&
+        params[lenParam]!.type === addrType &&
+        minPages >= 1 &&
+        maxLen !== null &&
+        maxLen >= 0 &&
+        maxLen <= upperLen &&
+        (ptrAlign === 1 || ptrAlign === 2 || ptrAlign === 4 || ptrAlign === 8)
+      ) {
+        entryPreconditions = {
+          ptr_param: ptrParam,
+          len_param: lenParam,
+          max_len: maxLen,
+          ptr_align: ptrAlign,
+        };
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
@@ -370,7 +464,10 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       code_sha256: codeSha as string,
       code_bytes: codeBytes as number,
       export: exportName as string,
-      abi: { params, results },
+      abi:
+        entryPreconditions !== undefined
+          ? { params, results, entry_preconditions: entryPreconditions }
+          : { params, results },
       memory: {
         shared,
         min_pages: minPages,
@@ -386,19 +483,57 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
 }
 
 /**
+ * Derive explicit entry pointer/length preconditions solely from what the sealed
+ * `zerolang-wasm-contract-v1` contract declares. Contracts that declare no
+ * `abi.entry_preconditions` receive `{ kind: "none" }` so every entry parameter starts
+ * unrestricted and memory accesses must prove their own bounds.
+ */
+export function deriveWasmEntryPrecondition(contract: WasmRoutineContract): WasmEntryAbiPrecondition {
+  const ep = contract.abi.entry_preconditions;
+  if (ep === undefined) {
+    return { kind: "none" };
+  }
+  return {
+    kind: "ptr_len",
+    ptrParam: ep.ptr_param,
+    lenParam: ep.len_param,
+    maxLen: ep.max_len,
+    ptrAlign: ep.ptr_align,
+  };
+}
+
+function stripHostFunctionImports(profile: WasmProfile): WasmProfile {
+  return {
+    ...profile,
+    imports: {
+      kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
+      allowWasi: false,
+      allowedModules: [],
+      ...(profile.imports.allowSharedMemoryImport === true ? { allowSharedMemoryImport: true } : {}),
+    },
+  };
+}
+
+/**
  * Derive the effective verification profile as the intersection of the target profile's
  * permissions and the contract's own declared `memory.side_effect_class`.
+ *
+ * Security Review Finding 2: Every memory-only side-effect class (`pure`, `mem_write`,
+ * `stateful_arena`, `atomic_wait`) strips WASI/host function imports (`allowWasi: false`,
+ * `allowedModules: []`) and excludes `"wasi:preview1"` from `allowedSideEffects`, so
+ * external host I/O cannot slip through a memory-only contract.
  */
 export function intersectWasmProfileWithContract(
   profile: WasmProfile,
   contract: WasmRoutineContract,
 ): { ok: true; profile: WasmProfile } | { ok: false; message: string } {
   const se = contract.memory.side_effect_class;
+  const noHostImports = stripHostFunctionImports(profile);
   if (se === "pure") {
     if (profile.allowedSideEffects.indexOf("pure") < 0) {
       return { ok: false, message: `profile ${profile.id} does not allow side_effect_class "pure"` };
     }
-    return { ok: true, profile: { ...profile, allowedSideEffects: ["pure"] } };
+    return { ok: true, profile: { ...noHostImports, allowedSideEffects: ["pure"] } };
   }
   if (se === "mem_write" || se === "stateful_arena") {
     if (profile.allowedSideEffects.indexOf(se) < 0) {
@@ -407,7 +542,7 @@ export function intersectWasmProfileWithContract(
     const allowed: string[] = [];
     if (profile.allowedSideEffects.indexOf("pure") >= 0) allowed.push("pure");
     allowed.push(se);
-    return { ok: true, profile: { ...profile, allowedSideEffects: allowed } };
+    return { ok: true, profile: { ...noHostImports, allowedSideEffects: allowed } };
   }
   // atomic_wait
   if (profile.threads !== true) {
@@ -416,7 +551,12 @@ export function intersectWasmProfileWithContract(
   if (!contract.memory.shared) {
     return { ok: false, message: `side_effect_class "atomic_wait" requires shared linear memory` };
   }
-  return { ok: true, profile };
+  const allowed: string[] = [];
+  for (let i = 0; i < profile.allowedSideEffects.length; i++) {
+    const item = profile.allowedSideEffects[i] as string;
+    if (item !== "wasi:preview1") allowed.push(item);
+  }
+  return { ok: true, profile: { ...noHostImports, allowedSideEffects: allowed } };
 }
 
 type DefinedExportResolution =
@@ -589,13 +729,27 @@ export function checkWasmModuleMatchesContract(
   // 3. Enforce contract memory.side_effect_class across every instruction, import, and data segment
   const se = contract.memory.side_effect_class;
   const importedFuncs = countImportedFuncs(mod);
-  if (se === "pure") {
-    if (importedFuncs > 0) {
-      return {
-        ok: false,
-        message: `side_effect_class "pure" forbids imported functions (${String(importedFuncs)} function import(s) found)`,
-      };
+  // Security Review Finding 2: every memory-only side_effect_class forbids host/WASI function
+  // imports and any direct or tail call to an imported function.
+  if (importedFuncs > 0) {
+    return {
+      ok: false,
+      message: `side_effect_class "${se}" forbids imported functions (${String(importedFuncs)} host/WASI function import(s) found)`,
+    };
+  }
+  for (let c = 0; c < mod.codes.length; c++) {
+    const insns = mod.codes[c]!.insns;
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i]!;
+      if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32" && insn.imm.value < importedFuncs) {
+        return {
+          ok: false,
+          message: `side_effect_class "${se}" forbids calling imported function ${String(insn.imm.value)}`,
+        };
+      }
     }
+  }
+  if (se === "pure") {
     for (let i = 0; i < mod.data.length; i++) {
       if (mod.data[i]!.mode === "active") {
         return { ok: false, message: `side_effect_class "pure" forbids active data segments` };
@@ -608,12 +762,6 @@ export function checkWasmModuleMatchesContract(
       const insns = mod.codes[c]!.insns;
       for (let i = 0; i < insns.length; i++) {
         const insn = insns[i]!;
-        if (insn.opcode === 0x10 && insn.imm.kind === "u32" && insn.imm.value < importedFuncs) {
-          return {
-            ok: false,
-            message: `side_effect_class "pure" forbids calling imported function ${String(insn.imm.value)}`,
-          };
-        }
         const bad = isPureForbiddenOp(insn.opcode, insn.subOpcode);
         if (bad !== null) {
           return {

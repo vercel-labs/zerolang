@@ -76,7 +76,11 @@ import {
   sha256Buffer,
   validateBundleDir,
 } from "./validate.ts";
-import { checkWasmModuleMatchesContract, intersectWasmProfileWithContract } from "./wasm-contract.ts";
+import {
+  checkWasmModuleMatchesContract,
+  deriveWasmEntryPrecondition,
+  intersectWasmProfileWithContract,
+} from "./wasm-contract.ts";
 import { runWasmPublicCases } from "./wasm-cases.ts";
 import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
@@ -6855,9 +6859,12 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
     if (decodedMod.ok === false) {
       return fail(decodedMod.code, decodedMod.message, wc.id, wc.version);
     }
+    const entryAbiPrecondition = deriveWasmEntryPrecondition(wc);
     const leafVer = verifyWasmModuleLeaf(bytes, {
       profile: effectiveProfile,
       workerOnly: wc.worker_only,
+      entryAbiPrecondition,
+      entryExportName: wc.export,
     });
     if (leafVer.ok === false) {
       return fail(leafVer.code, leafVer.message, wc.id, wc.version);
