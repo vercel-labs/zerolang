@@ -251,3 +251,29 @@ Runs one export on the built-in interpreter and counts steps per function (`func
 (`opcodes`), and per module byte offset (`hotOffsets`, mapped to `--source` lines when provided),
 along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Exits `0` (`code: "profiled"`) when
 the export returns cleanly, `1` on a trap or source mismatch, and `2` on usage errors.
+
+## `zero test --threads`
+
+```sh
+zero test (--wasm <path> | --hex "<bytes>") --threads <n1,n2,...> [--invoke <export>] [--arg <type:value>]... [--mem-write <offset:hex>]... [--mem-dump <offset:len>] [--schedule round-robin|random] [--schedule-seed <n>] [--quantum <n>] [--ns-per-step <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--abort-on-trap] [--main-thread-no-wait] [--detect-races] [--json]
+```
+
+Runs the same shared-memory WebAssembly test at each thread count listed in `--threads` (for
+example `--threads 1,2,3,4`) on the cooperative multi-thread scheduler and compares the resulting
+output bytes against the first thread count. When `--mem-dump <offset:len>` is set, only that slice
+of shared linear memory is compared. Otherwise the full shared linear memory is compared.
+
+When `--arg` is omitted and the exported function takes one `i32` or `i64` parameter, each worker
+receives its 0-based `tid`. When the exported function takes two `i32` or `i64` parameters, each
+worker receives `(tid, thread_count)`. Explicit `--arg` values also accept `i32:tid`, `i64:tid`,
+`i32:threads`, and `i64:threads`.
+
+If any thread count produces different output bytes from the first count, `zero test` exits `1`
+with `code: "threads-output-mismatch"` and reports the first differing count (`differing_threads`),
+byte offset (`differing_offset` and `memory_offset`), and both bytes (`expected_byte`,
+`actual_byte`).
+
+This mode checks output determinism across the listed thread counts under the cooperative
+scheduler. It does not check or prove race freedom (`checks_race_freedom: false`). A racy module
+can still produce matching bytes under one schedule. Use `--detect-races` for conflict linting
+during a run and `zero verify-wasm-leaf` or `zero --experimental=prove` for static checks.

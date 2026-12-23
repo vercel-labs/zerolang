@@ -16,6 +16,7 @@
 ```sh
 zero test --project demo
 zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no exposed evaluator key)
+zero test --wasm worker.wasm --threads 1,2,3,4 --mem-dump 0:64  # checks determinism across thread counts, not race freedom
 ```
 
 ## Execution, tracing, and profiling

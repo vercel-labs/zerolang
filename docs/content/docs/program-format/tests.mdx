@@ -58,6 +58,10 @@ Malformed JSON fails with `suite-invalid`. An invalid field inside an individual
 - `zero test --scripts --dir <path>` runs script test suites (`tests/*.test.ts` and
   `tests/test_*.py`) inside a `zerolang-manifest-v2` directory, refusing with `test-script-unsafe`
   when an evaluator receipt key is reachable without OS filesystem isolation.
+- `zero test --wasm <path> --threads 1,2,3,4` runs a shared-memory WebAssembly test at each listed
+  thread count and fails with `threads-output-mismatch`, naming the first differing thread count
+  and byte offset, if the output bytes differ. This checks determinism across thread counts, not
+  race freedom.
 
 ## Public cases versus hidden oracles
 
