@@ -1149,6 +1149,10 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `rodata_bytes`: declared byte length of `rodata`, or `null`.
 - `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
+- `subject`: `{ image_sha256, slice_offset, slice_length, wasm_func_index, fragment_exits }` binding the proved bytes uniformly across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
+- `path_coverage`: `{ mode: "routine-only" | "entry-witness", feasible_insns, feasible_arms, infeasible_arms, unknown_arms }`. Per-arm credit requires entry-reachable witnesses from the declared entry under `requires` (never cutpoint over-approximation SAT), and `infeasible_arms` requires an unweakened UNSAT proof.
+- `solver_binary_sha256` and `solver_trusted`: SHA-256 digest of the solver binary; `solver_trusted` is `true` only when resolved via absolute path and pinned SHA-256 from evaluator-owned `ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`, and `false` for bare `PATH` lookups.
+- `seal`: evaluator HMAC-SHA256 (`hmac-sha256:<64 hex>`) binding receipt fields including the full `side_channel` object (`model`, `constant_time`, `secret_erasure`, `declassified`, table digests, and erasure counts), `subject`, `path_coverage`, `solver_binary_sha256`, `solver_trusted`, `rlimit`, and any WebAssembly Threads receipt fields, or `null` when unsealed.
 
 Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
 `"wasm64-threads-v1"`) additionally require eight closed-key fields — `concurrency_model`
@@ -1207,13 +1211,25 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
-- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64` and native
-  Linux `aarch64`) single-steps a leaf under `ptrace` with a deterministic step budget (default
-  `1_000_000`, cap `100_000_000`), recording compact `[offset, hits]` instruction counts and
-  sorted `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
+- `guest-exec --code FILE --coverage [--max-coverage-steps N]` and
+  `guest-exec --elf FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64` and native
+  Linux `aarch64`) single-step verified leaf or whole-ELF executable segments under `ptrace`
+  with a deterministic step budget (default `1_000_000`, cap `100_000_000`), recording compact
+  `[offset, hits]` instruction counts and sorted `[from, to, hits]` transitions saturated at
+  `2^53 - 1` (`9007199254740991`), and emit
   `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
   only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
   and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
+- When `ZERO_COVERAGE_DIR` is set during verified `zero run-elf --project <dir>` (including
+  `zero test --scripts --coverage` on Linux with `guest-exec`, which flushes staged counters
+  strictly via descriptor-anchored `openat`/`unlinkat` and fails closed with
+  `cov-backend-unavailable` when the helper is absent), unsealed `provenance: "script"` counter
+  files are written into that directory without exposing the evaluator key. Script counters are
+  refused by default (`cov-script-untrusted`), never pass `--require-sealed`
+  (`cov-untrusted-evidence`), and require explicit `--allow-script-counters` for non-gate
+  inspection.
+- `zero mcp` registers read-only `zero_coverage_report` and `zero_coverage_show` only (no
+  file-writing coverage subcommands or `--coverage` on `zero_test`).
 - `zero test --project <dir> --coverage [--coverage-dir <dir>]` and
   `zero fuzz --project <dir> --coverage [--coverage-dir <dir>]` collect out-of-band counters
   inside the same engine that judges the run, committing counters only for passing test cases
@@ -1233,12 +1249,18 @@ refused as `cov-empty-target`.
 - `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
   renders an annotated hex listing marking uncovered executable lines with `#####`,
   non-executable lines with `-`, and inline branch taken/fallthrough counts.
-- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|json -o <path> [--listing-dir <dir>]`
+- `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|cobertura|json -o <path> [--listing-dir <dir>]`
   writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
   in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block
   IDs, `-` for unevaluated branches and `0` for reached untaken arms, and a `DA` line for every
   `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
-  function that is hit always has at least one hit line) or `zerolang-coverage-v1` JSON.
+  function that is hit always has at least one hit line), a Cobertura (`coverage-04.dtd`) XML
+  file, or `zerolang-coverage-v1` JSON.
+- `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
+  verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
+  call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,
+  `onCall`, `onBranch`), and `zero fuzz --project <wasm-proj> --coverage` collects sealed fuzz
+  counters on WebAssembly targets.
 - `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
   validates subject compatibility, checks `tests_digest` against the project when `--project`
   is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially

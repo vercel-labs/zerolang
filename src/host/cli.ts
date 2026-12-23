@@ -29,12 +29,18 @@ import {
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
+  isArm64EmuBackend,
+  isElfCoverageBackendAvailable,
   MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
+import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { loadProject, testsDigest } from "../project/project.ts";
+import { digestBytes } from "../receipt/receipt.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
@@ -877,6 +883,29 @@ function runElfCommand(args: readonly string[]): number {
     }
     verified = true;
   }
+  const scriptCovDir: string =
+    verified && projectDir !== null && process.env["ZERO_COVERAGE_DIR"] !== undefined
+      ? (process.env["ZERO_COVERAGE_DIR"] as string).trim()
+      : "";
+  let scriptCovAcc: CoverageAccumulator | null = null;
+  let scriptCovProjectTarget = "";
+  let scriptCovTestsDigest: string | null = null;
+  let scriptCovUseArm64Emu = false;
+  if (scriptCovDir.length > 0 && projectDir !== null) {
+    const loadedProj = loadProject(projectDir);
+    if (loadedProj.ok && isElfCoverageBackendAvailable(loadedProj.project.file.target)) {
+      const builtMap = buildProjectCoverageMap(loadedProj.project);
+      const executedElfDigest = digestBytes(Array.from(options.elf as Uint8Array));
+      if (builtMap.ok && executedElfDigest === builtMap.map.image_sha256) {
+        scriptCovAcc = new CoverageAccumulator(builtMap.map);
+        scriptCovAcc.beginCase();
+        scriptCovProjectTarget = loadedProj.project.file.target;
+        scriptCovTestsDigest = testsDigest(loadedProj.project);
+        scriptCovUseArm64Emu = isArm64EmuBackend(scriptCovProjectTarget);
+      }
+    }
+  }
+
   const reply = runElf({
     elf: options.elf as Uint8Array,
     argv: options.argv,
@@ -892,6 +921,8 @@ function runElfCommand(args: readonly string[]): number {
     requireNamespaces: options.requireNamespaces,
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
+    coverage: scriptCovAcc !== null && scriptCovUseArm64Emu ? scriptCovAcc.makeArm64ElfSink() : null,
+    collectCoverage: scriptCovAcc !== null && !scriptCovUseArm64Emu,
   });
   if (reply.error !== "") {
     /* An image the helper could not read or lay out is a refusal of the image, which is
@@ -906,6 +937,45 @@ function runElfCommand(args: readonly string[]): number {
     return image ? EXIT_FAIL : EXIT_USAGE;
   }
   const run: GuestRun = reply.run;
+  if (scriptCovAcc !== null && scriptCovDir.length > 0 && (run.outcome === "exited" || run.outcome === "returned")) {
+    let truncated = false;
+    if (!scriptCovUseArm64Emu && run.coverage !== undefined) {
+      if (run.coverage.truncated) truncated = true;
+      scriptCovAcc.recordNativeElfCoverage(run.coverage);
+    }
+    if (!truncated) {
+      scriptCovAcc.commitCase("test");
+      const covFile = scriptCovAcc.finalize({
+        provenance: "script",
+        sliceOffset: 0,
+        sliceLength: (options.elf as Uint8Array).length,
+        wasmFuncIndex: null,
+        exclusionsDigest: null,
+        manifest: {
+          tests_digest: scriptCovTestsDigest,
+          expected_cases: 1,
+          completed_cases: 1,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: run.ok,
+          complete: true,
+          truncated: false,
+          tool_version: "0.15.0",
+          backend: scriptCovUseArm64Emu
+            ? "arm64-emu-script"
+            : scriptCovProjectTarget === "linux-aarch64"
+              ? "guest-exec-arm64-script"
+              : "guest-exec-x64-script",
+        },
+        evaluatorKey: null,
+      });
+      try {
+        writeCovRawToDir(scriptCovDir, covFile, null);
+      } catch {
+        // Never break a verified run-elf reply on best-effort script counter persistence
+      }
+    }
+  }
   const triage = triageRun(run);
   const faultClass: FaultClass | null = triage.faultClass;
   const source: SourceContext | null =

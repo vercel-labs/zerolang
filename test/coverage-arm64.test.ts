@@ -284,11 +284,7 @@ test("unsupported backend exits 2 with cov-backend-unavailable and --unverified 
     const created = runCli(["new", x64Dir, "--leaf", X64_LEAF_HEX, "--tests-file", testsPath]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
 
-    // Whole-ELF x86-64 fuzz coverage is not wired yet and exits 2 with cov-backend-unavailable.
-    const x64FuzzCov = runCli(["fuzz", "--project", x64Dir, "--iterations", "2", "--coverage"]);
-    assert.equal(x64FuzzCov.status, 2);
-    assert.equal((JSON.parse(x64FuzzCov.stderr) as { error: string }).error, "cov-backend-unavailable");
-
+    // Whole-ELF x86-64 fuzz coverage now works on Linux x86-64; --unverified on zero coverage stays refused.
     const unv = runCli(["coverage", "--project", x64Dir, "--unverified"]);
     assert.equal(unv.status, 2);
   });
@@ -378,18 +374,17 @@ test("regression: empty suite refused in one-step coverage, fresh --require-seal
       process.env[KEY_PATH_ENV] = prevKey;
     }
 
-    // 3. WebAssembly project with zero fuzz --project --coverage must exit 2 with cov-backend-unavailable
+    // 3. WebAssembly project with zero fuzz --project --coverage now collects sealed wasm-interp coverage!
     const wasmDir = join(work, "wasm-proj");
     const wasmBytes = Uint8Array.from([
       0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
       0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
       0x03, 0x02, 0x01, 0x00,
       0x07, 0x08, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00,
-      0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+      0x0a, 0x05, 0x01, 0x03, 0x00, 0x01, 0x0b,
     ]);
     const cWasm = runCli(["create", wasmDir, "--target", "wasm32-core", "--range", "fn0:0:64", "--leaf", "00 0b"]);
     if (cWasm.status !== 0) {
-      // Write minimal wasm32-core project manifest directly when create does not accept wasm32-core
       mkdirSync(join(wasmDir, "tests"), { recursive: true });
       writeFileSync(join(wasmDir, "app"), wasmBytes);
       writeFileSync(join(wasmDir, "intent.md"), "# wasm test\n", "utf8");
@@ -405,9 +400,12 @@ test("regression: empty suite refused in one-step coverage, fresh --require-seal
         "utf8",
       );
     }
-    const wasmFuzz = runCli(["fuzz", "--project", wasmDir, "--iterations", "2", "--coverage"]);
-    assert.equal(wasmFuzz.status, 2);
-    assert.equal((JSON.parse(wasmFuzz.stderr) as { error: string }).error, "cov-backend-unavailable");
+    const wasmFuzzCovDir = join(work, "wasm-fuzz-cov");
+    const wasmFuzz = runCli(["fuzz", "--project", wasmDir, "--iterations", "2", "--coverage", "--coverage-dir", wasmFuzzCovDir]);
+    assert.equal(wasmFuzz.status, 0, wasmFuzz.stderr || wasmFuzz.stdout);
+    const wasmFuzzJson = JSON.parse(wasmFuzz.stdout) as { ok: boolean; coverage_file?: string };
+    assert.equal(wasmFuzzJson.ok, true);
+    assert.ok(wasmFuzzJson.coverage_file !== undefined);
   });
 });
 

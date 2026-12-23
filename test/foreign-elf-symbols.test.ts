@@ -449,13 +449,63 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       ok: boolean;
       verdict: string;
       target: string;
-      elf_symbol: { symbol: string; verification_subject_digest: string };
+      subject: { image_sha256: string; slice_offset: number; slice_length: number };
+      elf_symbol: { symbol: string; vaddr: number; file_offset: number; verification_subject_digest: string };
     };
     assert.equal(proveJson.ok, true);
     assert.equal(proveJson.verdict, "EMITTED");
     assert.equal(proveJson.target, "linux-aarch64");
     assert.equal(proveJson.elf_symbol.symbol, "ret42");
     assert.match(proveJson.elf_symbol.verification_subject_digest, /^sha256:[0-9a-f]{64}$/);
+    // Regression: proof subject.slice_offset MUST be the ELF file offset (not vaddr), matching the hashed ELF bytes!
+    assert.equal(proveJson.subject.slice_offset, proveJson.elf_symbol.file_offset);
+    assert.equal(proveJson.subject.slice_length, RET42_ARM64.length);
+    assert.deepEqual(
+      Array.from(armElf.subarray(proveJson.subject.slice_offset, proveJson.subject.slice_offset + proveJson.subject.slice_length)),
+      RET42_ARM64,
+    );
+
+    // Explicit vaddr !== file_offset regression (ET_EXEC with codeVa = 0x401000, fileOffset = 0x1000)
+    const highVaElf = buildSyntheticElf({
+      elfType: 2,
+      machine: 183,
+      codeVa: 0x401000,
+      codeBytes: RET42_ARM64,
+      symbols: [{ name: "ret42_hi", vaddr: 0x401000, size: RET42_ARM64.length }],
+    });
+    const highVaPath = join(dir, "arm64-highva.elf");
+    writeFileSync(highVaPath, highVaElf);
+    const highVaProve = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      highVaPath,
+      "--symbol",
+      "ret42_hi",
+      "--spec",
+      specPath,
+      "--solver",
+      "none",
+    ]);
+    assert.equal(highVaProve.status, 0, highVaProve.stderr + highVaProve.stdout);
+    const highVaJson = JSON.parse(highVaProve.stdout) as {
+      ok: boolean;
+      subject: { slice_offset: number; slice_length: number };
+      elf_symbol: { vaddr: number; file_offset: number };
+    };
+    assert.equal(highVaJson.ok, true);
+    assert.equal(highVaJson.elf_symbol.vaddr, 0x401000);
+    assert.notEqual(highVaJson.elf_symbol.vaddr, highVaJson.elf_symbol.file_offset);
+    assert.equal(highVaJson.subject.slice_offset, highVaJson.elf_symbol.file_offset);
+    assert.deepEqual(
+      Array.from(
+        highVaElf.subarray(
+          highVaJson.subject.slice_offset,
+          highVaJson.subject.slice_offset + highVaJson.subject.slice_length,
+        ),
+      ),
+      RET42_ARM64,
+    );
   });
 });
 
@@ -887,6 +937,93 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
     const badJson = JSON.parse(badRes.stdout) as { ok: boolean; code: string };
     assert.equal(badJson.ok, false);
     assert.equal(badJson.code, "prove-callee-bytes-mismatch");
+
+    // Negative 2 (regression): when caller vaddr (0x401000) !== fileOffset (0x1000),
+    // callee validation MUST use caller vaddr (0x401000 + 0x4000 = VA 0x405000), NOT fileOffset
+    // (0x1000 + 0x4000 = VA 0x5000), even when decoy executable bytes sit at VA 0x5000!
+    // Meanwhile, proof subject.slice_offset MUST still equal fileOffset (0x1000).
+    const hiOut = new Uint8Array(out.length);
+    hiOut.set(out);
+    w16(hiOut, 16, 2); // ET_EXEC
+    w64(hiOut, 24, 0x401000);
+    // Replace the 3 PT_LOADs:
+    //   seg 1: caller at VA 0x401000 -> file 0x1000
+    //   seg 2: real callee at VA 0x405000 -> file 0x2000 (xor eax, eax; ret)
+    //   seg 3: DECOY executable segment at VA 0x5000 (callerFileOffset + 0x4000) -> file 0x5000 (mov eax, 42; ret)
+    const hiPhdrs = [
+      { flags: 5, off: 0x1000, va: 0x401000, sz: callerBytes.length },
+      { flags: 5, off: 0x2000, va: 0x405000, sz: realCalleeBytes.length },
+      { flags: 5, off: 0x5000, va: 0x5000, sz: decoyCalleeBytes.length },
+    ];
+    for (let i = 0; i < hiPhdrs.length; i++) {
+      const p = hiPhdrs[i]!;
+      const at = 64 + i * 56;
+      w32(hiOut, at, 1);
+      w32(hiOut, at + 4, p.flags);
+      w64(hiOut, at + 8, p.off);
+      w64(hiOut, at + 16, p.va);
+      w64(hiOut, at + 24, p.va);
+      w64(hiOut, at + 32, p.sz);
+      w64(hiOut, at + 40, p.sz);
+      w64(hiOut, at + 48, 0x1000);
+    }
+    // Update symbol caller_fn st_value -> 0x401000 and section .text sh_addr -> 0x401000
+    w64(hiOut, symtabOff + 32, 0x401000);
+    w64(hiOut, shoff + 1 * 64 + 16, 0x401000);
+    const hiElfPath = join(dir, "split-highva-decoy.elf");
+    writeFileSync(hiElfPath, hiOut);
+
+    const hiDecoyRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      hiElfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${decoyHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(hiDecoyRes.status, 1, hiDecoyRes.stdout + hiDecoyRes.stderr);
+    const hiDecoyJson = JSON.parse(hiDecoyRes.stdout) as { ok: boolean; code: string };
+    assert.equal(hiDecoyJson.ok, false);
+    assert.equal(hiDecoyJson.code, "prove-callee-bytes-mismatch");
+
+    const hiRealRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      hiElfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${realHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(hiRealRes.status, 0, hiRealRes.stdout + hiRealRes.stderr);
+    const hiRealJson = JSON.parse(hiRealRes.stdout) as {
+      ok: boolean;
+      subject: { slice_offset: number; slice_length: number };
+      elf_symbol: { vaddr: number; file_offset: number };
+    };
+    assert.equal(hiRealJson.ok, true);
+    assert.equal(hiRealJson.elf_symbol.vaddr, 0x401000);
+    assert.equal(hiRealJson.elf_symbol.file_offset, 0x1000);
+    assert.equal(hiRealJson.subject.slice_offset, 0x1000);
 
     // Negative 2: target landing in non-executable rodata VA 0x3000 (offset +0x2000) MUST be refused.
     const roTargetRes = runCli([

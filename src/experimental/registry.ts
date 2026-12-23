@@ -175,6 +175,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--fuzz",
   "--gate-require-passing-tests",
   "--only-uncovered",
+  "--allow-script-counters",
 ];
 
 function isBooleanFlag(token: string): boolean {

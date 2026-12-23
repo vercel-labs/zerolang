@@ -26,7 +26,8 @@ import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { runProjectLeafCasesWithCoverage } from "./collect.ts";
+import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "./collect.ts";
+import { emitCoberturaXml, type CoberturaEmitResult } from "./cobertura.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import {
   checkExcludedNotExecuted,
@@ -41,10 +42,11 @@ import {
 } from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
-import { buildProjectCoverageMap } from "./map.ts";
+import { buildProjectCoverageMap, buildWasmCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
+import { runWasmCasesWithCoverage } from "./wasm-collect.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -165,6 +167,7 @@ function runMergeSubcommand(args: readonly string[]): number {
   let outputPath: string | null = null;
   let projectDir: string | null = null;
   let requireSealed = false;
+  let allowScriptCounters = false;
 
   let i = 0;
   while (i < args.length) {
@@ -199,6 +202,8 @@ function runMergeSubcommand(args: readonly string[]): number {
       projectDir = val;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--json") {
       // JSON is the default output format.
     } else {
@@ -255,6 +260,7 @@ function runMergeSubcommand(args: readonly string[]): number {
     map,
     evaluatorKey: key,
     requireSealed,
+    allowScriptCounters,
     expectedTestsDigest,
   });
   if (mergedRes.ok === false) {
@@ -306,6 +312,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
   let format: "json" | "summary" = "json";
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   let wantFuzz = false;
   let fuzzIterations: number | null = null;
   let fuzzSeed: number | null = null;
@@ -449,6 +456,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--fuzz") {
       wantFuzz = true;
     } else if (tok === "--iterations") {
@@ -629,6 +638,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     map: baseMap,
     evaluatorKey: key,
     requireSealed: effectiveRequireSealed,
+    allowScriptCounters,
     expectedTestsDigest,
   });
   if (mergedRes.ok === false) {
@@ -702,6 +712,7 @@ function loadProjectCountersContext(input: {
   scope?: CoverageScope;
   requirePassingTestsOnly: boolean;
   requireSealed: boolean;
+  allowScriptCounters: boolean;
 }): LoadedReportContext {
   const loaded = loadProject(input.projectDir);
   if (loaded.ok === false) {
@@ -779,6 +790,7 @@ function loadProjectCountersContext(input: {
     map: baseMap,
     evaluatorKey: key,
     requireSealed: effectiveRequireSealed,
+    allowScriptCounters: input.allowScriptCounters,
     expectedTestsDigest: testsDigest(project),
   });
   if (mergedRes.ok === false) {
@@ -859,6 +871,7 @@ function runShowSubcommand(args: readonly string[]): number {
   let contextLines = 2;
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   const counterInputs: string[] = [];
 
   let i = 0;
@@ -907,11 +920,15 @@ function runShowSubcommand(args: readonly string[]): number {
       if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
       exclusionsPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions=")) {
+      exclusionsPath = tok.slice("--exclusions=".length);
     } else if (tok === "--exclusions-policy") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
       exclusionsPolicyPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions-policy=")) {
+      exclusionsPolicyPath = tok.slice("--exclusions-policy=".length);
     } else if (tok === "--only-uncovered") {
       onlyUncovered = true;
     } else if (tok === "--context") {
@@ -920,10 +937,16 @@ function runShowSubcommand(args: readonly string[]): number {
       if (n === null || n > 32) return usageErr("--context must be an integer in 0..32");
       contextLines = n;
       i += 1;
+    } else if (tok.startsWith("--context=")) {
+      const n = parseNonNegIntFlag(tok.slice("--context=".length), "--context");
+      if (n === null || n > 32) return usageErr("--context must be an integer in 0..32");
+      contextLines = n;
     } else if (tok === "--gate-require-passing-tests") {
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -944,6 +967,7 @@ function runShowSubcommand(args: readonly string[]): number {
     scope,
     requirePassingTestsOnly,
     requireSealed,
+    allowScriptCounters,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 
@@ -966,12 +990,13 @@ function runExportSubcommand(args: readonly string[]): number {
   let exclusionsPath: string | null = null;
   let exclusionsPolicyPath: string | null = null;
   let scope: CoverageScope = "authored";
-  let format: "lcov" | "json" = "lcov";
+  let format: "lcov" | "json" | "cobertura" = "lcov";
   let outputPath: string | null = null;
   let listingDir: string | null = null;
   let testName = "tested";
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   const counterInputs: string[] = [];
 
   let i = 0;
@@ -994,12 +1019,16 @@ function runExportSubcommand(args: readonly string[]): number {
       counterInputs.push(tok.slice("--counters=".length));
     } else if (tok === "--format") {
       const val = i < args.length ? (args[i] as string) : null;
-      if (val !== "lcov" && val !== "json") return usageErr("--format must be lcov or json");
+      if (val !== "lcov" && val !== "json" && val !== "cobertura") {
+        return usageErr("--format must be lcov, cobertura, or json");
+      }
       format = val;
       i += 1;
     } else if (tok.startsWith("--format=")) {
       const val = tok.slice("--format=".length);
-      if (val !== "lcov" && val !== "json") return usageErr("--format must be lcov or json");
+      if (val !== "lcov" && val !== "json" && val !== "cobertura") {
+        return usageErr("--format must be lcov, cobertura, or json");
+      }
       format = val;
     } else if (tok === "-o" || tok === "--out") {
       const val = i < args.length ? (args[i] as string) : null;
@@ -1020,11 +1049,15 @@ function runExportSubcommand(args: readonly string[]): number {
       if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
       exclusionsPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions=")) {
+      exclusionsPath = tok.slice("--exclusions=".length);
     } else if (tok === "--exclusions-policy") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
       exclusionsPolicyPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions-policy=")) {
+      exclusionsPolicyPath = tok.slice("--exclusions-policy=".length);
     } else if (tok === "--test-name") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--test-name needs a name");
@@ -1057,6 +1090,8 @@ function runExportSubcommand(args: readonly string[]): number {
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -1078,6 +1113,7 @@ function runExportSubcommand(args: readonly string[]): number {
     scope,
     requirePassingTestsOnly,
     requireSealed,
+    allowScriptCounters,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 
@@ -1097,6 +1133,46 @@ function runExportSubcommand(args: readonly string[]): number {
       return refuse("cov-write-failed", "cannot write " + outputPath + ": " + msg);
     }
     emit(JSON.stringify({ ok: true, code: "ok", action: "export", format: "json", output: outputPath }, null, 2));
+    return EXIT_OK;
+  }
+
+  if (format === "cobertura") {
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let cob: CoberturaEmitResult;
+    try {
+      cob = emitCoberturaXml(ctx.displayMap, ctx.merged, {
+        scope,
+        requirePassingTestsOnly,
+        exclusions: ctx.exclusions,
+        toolVersion: TOOL_VERSION,
+        listingDir: effectiveListingDir,
+        writeListings: true,
+      });
+      writeFileSafeNoFollow(outputPath, cob.xml, null);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write Cobertura XML to " + outputPath + ": " + msg);
+    }
+    emit(
+      JSON.stringify(
+        {
+          ok: true,
+          code: "ok",
+          action: "export",
+          format: "cobertura",
+          output: outputPath,
+          listing_dir: effectiveListingDir,
+          listing_files: cob.listingFiles.length,
+          routines: cob.routines,
+          lines_valid: cob.linesValid,
+          lines_covered: cob.linesCovered,
+          branches_valid: cob.branchesValid,
+          branches_covered: cob.branchesCovered,
+        },
+        null,
+        2,
+      ),
+    );
     return EXIT_OK;
   }
 
@@ -1139,12 +1215,262 @@ function runExportSubcommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
-/** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>`. */
+function readBoundedBinaryFile(
+  path: string,
+): { ok: true; bytes: Uint8Array } | { ok: false; code: string; message: string } {
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (err) {
+    return { ok: false, code: "cov-raw-unreadable", message: "cannot open " + path + ": " + (err as Error).message };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "cov-raw-unreadable", message: path + " is not a regular file" };
+    }
+    const size = Number(st.size);
+    if (size > MAX_JSON_CHARS) {
+      return { ok: false, code: "cov-raw-unreadable", message: path + " exceeds size limit" };
+    }
+    const buf = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const n = readSync(fd, buf, offset, size - offset, null);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return { ok: true, bytes: Uint8Array.from(buf.subarray(0, offset)) };
+  } catch (err) {
+    return { ok: false, code: "cov-raw-unreadable", message: "cannot read " + path + ": " + (err as Error).message };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close failure
+    }
+  }
+}
+
+function runWasmCoverageCommand(args: readonly string[]): number {
+  let wasmPath: string | null = null;
+  let casesPath: string | null = null;
+  let targetId = "wasm32-core";
+  let coverageDir: string | null = null;
+  let outputPath: string | null = null;
+  let listingDir: string | null = null;
+  let format: "json" | "summary" | "lcov" | "cobertura" = "json";
+  let showView = false;
+  let onlyUncovered = false;
+  let requireSealed = false;
+  let minBytesBp: number | null = null;
+  let minInsnsBp: number | null = null;
+  let minBranchesBp: number | null = null;
+  let minRoutinesBp: number | null = null;
+  let minLinesBp: number | null = null;
+
+  let i = 0;
+  while (i < args.length) {
+    const tok = args[i] as string;
+    i += 1;
+    if (tok === "--wasm") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--wasm needs a file path");
+      wasmPath = val;
+      i += 1;
+    } else if (tok.startsWith("--wasm=")) {
+      wasmPath = tok.slice("--wasm=".length);
+    } else if (tok === "--cases") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--cases needs a JSON file path");
+      casesPath = val;
+      i += 1;
+    } else if (tok.startsWith("--cases=")) {
+      casesPath = tok.slice("--cases=".length);
+    } else if (tok === "--target") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--target needs a wasm target id");
+      targetId = val;
+      i += 1;
+    } else if (tok.startsWith("--target=")) {
+      targetId = tok.slice("--target=".length);
+    } else if (tok === "--coverage-dir") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--coverage-dir needs a directory path");
+      coverageDir = val;
+      i += 1;
+    } else if (tok.startsWith("--coverage-dir=")) {
+      coverageDir = tok.slice("--coverage-dir=".length);
+    } else if (tok === "-o" || tok === "--out") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr(tok + " needs an output path");
+      outputPath = val;
+      i += 1;
+    } else if (tok.startsWith("--out=")) {
+      outputPath = tok.slice("--out=".length);
+    } else if (tok === "--listing-dir") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--listing-dir needs a directory path");
+      listingDir = val;
+      i += 1;
+    } else if (tok === "--format") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val !== "json" && val !== "summary" && val !== "lcov" && val !== "cobertura") {
+        return usageErr("--format must be json, summary, lcov, or cobertura");
+      }
+      format = val;
+      i += 1;
+    } else if (tok.startsWith("--format=")) {
+      const val = tok.slice("--format=".length);
+      if (val !== "json" && val !== "summary" && val !== "lcov" && val !== "cobertura") {
+        return usageErr("--format must be json, summary, lcov, or cobertura");
+      }
+      format = val;
+    } else if (tok === "--show") {
+      showView = true;
+    } else if (tok === "--only-uncovered") {
+      onlyUncovered = true;
+    } else if (tok === "--require-sealed") {
+      requireSealed = true;
+    } else if (tok === "--min" || tok === "--min-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr(tok + " must be a percentage in 0..100");
+      minBytesBp = bp;
+      i += 1;
+    } else if (tok === "--min-insns") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-insns must be a percentage in 0..100");
+      minInsnsBp = bp;
+      i += 1;
+    } else if (tok === "--min-branches") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-branches must be a percentage in 0..100");
+      minBranchesBp = bp;
+      i += 1;
+    } else if (tok === "--min-routines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-routines must be a percentage in 0..100");
+      minRoutinesBp = bp;
+      i += 1;
+    } else if (tok === "--min-lines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-lines must be a percentage in 0..100");
+      minLinesBp = bp;
+      i += 1;
+    } else if (tok === "--unverified") {
+      return usageErr("--unverified is not supported on zero coverage");
+    } else if (tok === "--json") {
+      format = "json";
+    } else {
+      return usageErr("unknown flag for wasm coverage: " + tok);
+    }
+  }
+
+  if (wasmPath === null) return usageErr("wasm coverage requires --wasm <path>");
+  if (casesPath === null) return usageErr("wasm coverage requires --cases <json>");
+  if ((format === "lcov" || format === "cobertura") && outputPath === null) {
+    return usageErr("--format " + format + " requires -o <path>");
+  }
+
+  const rawWasm = readBoundedBinaryFile(wasmPath);
+  if (rawWasm.ok === false) return refuse(rawWasm.code, rawWasm.message);
+  const rawCases = readBoundedRegularFile(casesPath);
+  if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
+
+  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath);
+  if (built.ok === false) return refuse(built.code, built.message);
+  const map = built.map;
+
+  const ran = runWasmCasesWithCoverage(rawWasm.bytes, rawCases.text, map, TOOL_VERSION);
+  if (ran.ok === false) return refuse(ran.code, ran.message);
+
+  if (coverageDir !== null) {
+    try {
+      writeCovRawToDir(coverageDir, ran.covraw, null);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      return refuse("cov-write-failed", "cannot write wasm coverage file: " + msg);
+    }
+  }
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp: 0,
+  };
+  const wasmGateActive = hasAnyMinThreshold(thresholds);
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles([ran.covraw], {
+    map,
+    evaluatorKey: key,
+    requireSealed: requireSealed || wasmGateActive,
+  });
+  if (mergedRes.ok === false) return refuse(mergedRes.code, mergedRes.message);
+
+  const summaryReport = summarizeCoverage(map, mergedRes.merged, { scope: "authored" });
+  if (wasmGateActive) {
+    const verdict = evaluateCoverageGate(summaryReport, thresholds, false);
+    summaryReport.gate = verdict;
+    if (!verdict.passed) {
+      summaryReport.ok = false;
+      summaryReport.code = verdict.code;
+    }
+  }
+
+  if (showView) {
+    emit(renderHexView(map, mergedRes.merged, { onlyUncovered }));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "cobertura" && outputPath !== null) {
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let cob: CoberturaEmitResult;
+    try {
+      cob = emitCoberturaXml(map, mergedRes.merged, {
+        toolVersion: TOOL_VERSION,
+        listingDir: effectiveListingDir,
+        writeListings: true,
+      });
+      writeFileSafeNoFollow(outputPath, cob.xml, null);
+    } catch (err) {
+      return refuse("cov-write-failed", "cannot write Cobertura XML: " + (err as Error).message);
+    }
+    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "cobertura", output: outputPath, listing_dir: effectiveListingDir, listing_files: cob.listingFiles.length, lines_valid: cob.linesValid, lines_covered: cob.linesCovered, branches_valid: cob.branchesValid, branches_covered: cob.branchesCovered }, null, 2));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "lcov" && outputPath !== null) {
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let lcov: LcovEmitResult;
+    try {
+      lcov = emitLcovTested(map, mergedRes.merged, { listingDir: effectiveListingDir, writeListings: true });
+      writeFileSafeNoFollow(outputPath, lcov.text, null);
+    } catch (err) {
+      return refuse("cov-write-failed", "cannot write LCOV export: " + (err as Error).message);
+    }
+    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "lcov", output: outputPath, lines_found: lcov.linesFound, lines_hit: lcov.linesHit, branches_found: lcov.branchesFound, branches_hit: lcov.branchesHit }, null, 2));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "summary") {
+    emit(formatSummaryTable(summaryReport));
+  } else {
+    emit(JSON.stringify(summaryReport, null, 2));
+  }
+  return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+/** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>` / `--wasm <path>`. */
 export function coverageCommand(args: readonly string[]): number {
   const sub = args.length > 0 ? (args[0] as string) : "";
   if (sub === "" || sub === "--help" || sub === "-h") {
     return usageErr(
-      "usage (experimental): zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir>",
+      "usage: zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir> | zero coverage --wasm <path> --cases <json>",
     );
   }
   if (sub === "merge") {
@@ -1159,8 +1485,17 @@ export function coverageCommand(args: readonly string[]): number {
   if (sub === "export") {
     return runExportSubcommand(args.slice(1));
   }
+  if (sub === "collect") {
+    return runWasmCoverageCommand(args.slice(1));
+  }
   if (sub.startsWith("--")) {
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k] as string;
+      if (a === "--wasm" || a.startsWith("--wasm=")) {
+        return runWasmCoverageCommand(args);
+      }
+    }
     return runReportOrOneStep(args, false);
   }
-  return usageErr("unknown coverage subcommand: " + sub + " (available: report, show, export, merge)");
+  return usageErr("unknown coverage subcommand: " + sub + " (available: report, show, export, merge, collect)");
 }

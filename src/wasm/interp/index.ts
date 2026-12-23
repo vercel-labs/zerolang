@@ -110,6 +110,7 @@ export {
   limitsFromProfile,
   v128Val,
   valTypeName,
+  type BranchEvent,
   type BreakpointHit,
   type BreakpointSpec,
   type CallEvent,

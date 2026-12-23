@@ -960,6 +960,10 @@ export type ElfRequest = {
   unverified?: boolean;
   /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
   coverage?: Arm64CoverageSink | null;
+  /** When true, request compact whole-ELF coverage counters from native `guest-exec --elf --coverage`. */
+  collectCoverage?: boolean;
+  /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
+  maxCoverageSteps?: number;
 };
 
 /** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
@@ -991,6 +995,11 @@ export function isNativeGuestCoverageBackend(
 
 /** Returns true when leaf coverage collection is available for `targetArch` on this host. */
 export function isLeafCoverageBackendAvailable(targetArch: string): boolean {
+  if (isArm64EmuBackend(targetArch)) return true;
+  return isNativeGuestCoverageBackend(targetArch);
+}
+/** Returns true when whole-ELF coverage collection is available for `targetArch` on this host. */
+export function isElfCoverageBackendAvailable(targetArch: string): boolean {
   if (isArm64EmuBackend(targetArch)) return true;
   return isNativeGuestCoverageBackend(targetArch);
 }
@@ -1036,6 +1045,12 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   }
   if (req.unverified === true) {
     args.push("--unverified");
+  }
+  if (req.collectCoverage === true) {
+    args.push("--coverage");
+    if (req.maxCoverageSteps !== undefined) {
+      args.push("--max-coverage-steps", String(clamp(req.maxCoverageSteps, 1, 100_000_000)));
+    }
   }
   /* One argument per flag, in the order the caller gave them. */
   for (const value of req.argv) args.push("--argv", value);
@@ -1167,14 +1182,18 @@ export function runElf(req: ElfRequest): RunReply {
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
   }
-  if (req.coverage !== undefined && req.coverage !== null) {
-    return {
-      run: emptyRun(),
-      error: "cov-backend-unavailable",
-      detail: "whole-ELF coverage collection is not yet available on native guest-exec",
-      verified: false,
-      verification: null,
-    };
+  const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
+  if (wantCov) {
+    const elfTarget = isArm64Elf(req.elf) ? AARCH64_ARCH.id : DEFAULT_ARCH.id;
+    if (!isNativeGuestCoverageBackend(elfTarget, process.platform, process.arch, binary !== "")) {
+      return {
+        run: emptyRun(),
+        error: "cov-backend-unavailable",
+        detail: "whole-ELF coverage collection requires matching Linux x86_64 or aarch64 guest-exec (target " + elfTarget + ")",
+        verified: false,
+        verification: null,
+      };
+    }
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
@@ -1182,8 +1201,10 @@ export function runElf(req: ElfRequest): RunReply {
   const stdinPath: string = join(dir, "stdin.bin");
   writeFileSync(elfPath, req.elf);
   writeFileSync(stdinPath, req.stdin);
-  const args: string[] = elfArguments(req, elfPath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
+  const launchReq: ElfRequest = wantCov ? { ...req, collectCoverage: true } : req;
+  const args: string[] = elfArguments(launchReq, elfPath, stdinPath);
+  const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
+  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
   removeDirRecursiveWithRetry(dir);
   return reply;
 }

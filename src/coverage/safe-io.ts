@@ -24,6 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -39,8 +40,19 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { guestBinaryPath } from "../host/guest-exec.ts";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
+const DIR_PIN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
+const HELPER_TIMEOUT_MS = 10_000;
 const TEMP_CREATE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
+
+/**
+ * Returns true when the descriptor-anchored `openat`/`unlinkat` helper (`guest-exec`)
+ * is available on this host for safe staged script-coverage flushing.
+ */
+export function hasSafeFlushHelper(): boolean {
+  return process.platform === "linux" && guestBinaryPath().length > 0;
+}
 
 export type SafeDirHandle = {
   /** -1 when writes go through `guest-exec --safe-write` or strict evaluator-owned root. */
@@ -161,7 +173,6 @@ export function isWithinRoot(candidate: string, root: string): boolean {
     }
   }
 
-  // Cross-check native path.relative() when running on matching path style and reject absolute/drive-qualified results.
   if (!winMode || process.platform === "win32") {
     const rel = relative(root, candidate);
     if (rel === "") return true;
@@ -278,14 +289,21 @@ function splitPathSegments(absPath: string): { rootPart: string; segments: strin
   return { rootPart, segments: segs };
 }
 
-function validatePrivateEvaluatorDir(normDir: string, normRoot: string | null): void {
+function validatePrivateEvaluatorDir(
+  normDir: string,
+  normRoot: string | null,
+  extraTrustedRoot: string | null = null,
+): void {
   if (normRoot !== null) {
     throw new Error(
       "refusing path-based coverage write inside project root without descriptor-anchored guest-exec helper: " +
         normDir,
     );
   }
-  const trustedRoots = getTrustedEvaluatorRoots();
+  const trustedRoots: string[] = [...getTrustedEvaluatorRoots()];
+  if (extraTrustedRoot !== null && extraTrustedRoot.length > 0) {
+    trustedRoots.push(normalizeDarwinSystemPath(resolve(extraTrustedRoot)));
+  }
   let matchedTrustedRoot: string | null = null;
   for (let i = 0; i < trustedRoots.length; i++) {
     const tr = trustedRoots[i] as string;
@@ -384,6 +402,7 @@ export function writeFileSafeNoFollow(
       input: content,
       encoding: "utf8",
       maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
     });
     if (res.error !== undefined) {
       throw new Error("safe-write helper failed: " + res.error.message);
@@ -498,8 +517,162 @@ export function createEvaluatorScratchDir(projectDir: string, prefix: string = "
   return mkdtempSync(join(baseDir, prefix));
 }
 
-/** Ensures a safe directory exists and returns its normalized path. */
-export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null = null): string {
-  const handle = openSafeDirFd(dir, rootBoundary);
-  return handle.displayPath;
+export type SafeDirOptions = {
+  helperPathOverride?: string | null;
+  extraTrustedRoot?: string | null;
+};
+
+/**
+ * Ensures `dir` exists without following symlinks, opens it with `O_DIRECTORY | O_NOFOLLOW`,
+ * and returns its open descriptor plus `(dev, ino)` identity for subsequent swap checks.
+ */
+export function pinSafeDirIdentity(
+  dir: string,
+  rootBoundary: string | null = null,
+  options?: SafeDirOptions,
+): { path: string; fd: number; dev: number; ino: number } {
+  const safePath = ensureSafeDirNoSymlink(dir, rootBoundary, options);
+  const fd = openSync(safePath, DIR_PIN_FLAGS);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isDirectory()) {
+      throw new Error("coverage directory is not a directory: " + safePath);
+    }
+    return { path: safePath, fd, dev: st.dev, ino: st.ino };
+  } catch (err) {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close failure
+    }
+    throw err;
+  }
+}
+
+/**
+ * Re-validates every ancestor of `safePath` without following symlinks and verifies that
+ * opening `safePath` with `O_DIRECTORY | O_NOFOLLOW` yields the exact pinned `(dev, ino)`.
+ */
+export function verifySafeDirIdentity(
+  safePath: string,
+  rootBoundary: string | null,
+  expectedDev: number,
+  expectedIno: number,
+  options?: SafeDirOptions,
+): void {
+  ensureSafeDirNoSymlink(safePath, rootBoundary, options);
+  const fd = openSync(safePath, DIR_PIN_FLAGS);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isDirectory() || st.dev !== expectedDev || st.ino !== expectedIno) {
+      throw new Error("coverage directory identity changed between launches: " + safePath);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Moves regular `.covraw.json` files from a pinned staging directory into a pinned destination
+ * directory without following symlinks at any ancestor or leaf.
+ *
+ * On Linux (`guest-exec` present), executes `--safe-flush-cov` so every ancestor walk, `(dev, ino)`
+ * and ownership check, `fdopendir`, `openat`, `renameat`, and `unlinkat` happens strictly on
+ * verified kernel directory descriptors.
+ */
+export function flushStagedCoverageDir(opts: {
+  stageDir: string;
+  stageRoot: string | null;
+  stageExtraTrustedRoot?: string | null;
+  stageDev: number;
+  stageIno: number;
+  destDir: string;
+  destRoot: string | null;
+  destDev: number;
+  destIno: number;
+  helperPathOverride?: string | null;
+}): void {
+  const normStage = normalizeDarwinSystemPath(resolve(opts.stageDir));
+  const normDest = normalizeDarwinSystemPath(resolve(opts.destDir));
+  const normDestRoot = opts.destRoot !== null ? normalizeDarwinSystemPath(resolve(opts.destRoot)) : null;
+  if (normDestRoot !== null && !isWithinRoot(normDest, normDestRoot)) {
+    throw new Error("destination directory escapes allowed root " + normDestRoot + ": " + normDest);
+  }
+  const helper =
+    opts.helperPathOverride !== undefined
+      ? opts.helperPathOverride ?? ""
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
+  if (helper.length > 0) {
+    const args: string[] = [
+      "--safe-flush-cov",
+      normStage,
+      "--safe-flush-dest",
+      normDest,
+      "--safe-flush-stage-id",
+      String(opts.stageDev) + ":" + String(opts.stageIno),
+      "--safe-flush-dest-id",
+      String(opts.destDev) + ":" + String(opts.destIno),
+    ];
+    if (normDestRoot !== null) {
+      args.push("--safe-write-root", normDestRoot);
+    }
+    const res = spawnSync(helper, args, {
+      encoding: "utf8",
+      maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
+    });
+    if (res.error !== undefined) throw new Error("safe-flush-cov helper failed: " + res.error.message);
+    if (res.status !== 0) {
+      throw new Error((res.stderr || res.stdout || "safe-flush-cov failed").trim());
+    }
+    return;
+  }
+
+  // Fail closed when no descriptor-anchored openat/unlinkat helper is available:
+  // never perform path-based reads, copies, or deletes in a suite-writable staging directory.
+  throw new Error(
+    "refusing path-based staged coverage flush without descriptor-anchored openat/unlinkat helper (guest-exec): " +
+      normStage,
+  );
+}
+
+/** Ensures a safe directory exists via `guest-exec --safe-mkdir` on Linux or strict 0700 root validation. */
+export function ensureSafeDirNoSymlink(
+  dir: string,
+  rootBoundary: string | null = null,
+  options?: SafeDirOptions,
+): string {
+  const normDir = normalizeDarwinSystemPath(resolve(dir));
+  const normRoot = rootBoundary !== null ? normalizeDarwinSystemPath(resolve(rootBoundary)) : null;
+  const normExtraTrusted =
+    options?.extraTrustedRoot !== undefined && options.extraTrustedRoot !== null && options.extraTrustedRoot.length > 0
+      ? normalizeDarwinSystemPath(resolve(options.extraTrustedRoot))
+      : null;
+  if (normRoot !== null && !isWithinRoot(normDir, normRoot)) {
+    throw new Error("output directory escapes allowed root " + normRoot + ": " + normDir);
+  }
+  if (normExtraTrusted !== null && !isWithinRoot(normDir, normExtraTrusted)) {
+    throw new Error("output directory escapes allowed root " + normExtraTrusted + ": " + normDir);
+  }
+  const helper =
+    options?.helperPathOverride !== undefined
+      ? (options.helperPathOverride ?? "")
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
+  if (helper.length > 0) {
+    const args: string[] = ["--safe-mkdir", normDir];
+    const helperRoot = normRoot ?? normExtraTrusted;
+    if (helperRoot !== null) args.push("--safe-write-root", helperRoot);
+    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536, timeout: HELPER_TIMEOUT_MS });
+    if (res.error !== undefined) throw new Error("safe-mkdir helper failed: " + res.error.message);
+    if (res.status !== 0) {
+      throw new Error((res.stderr || res.stdout || "safe-mkdir failed").trim());
+    }
+    return normDir;
+  }
+  validatePrivateEvaluatorDir(normDir, normRoot, normExtraTrusted);
+  return normDir;
 }

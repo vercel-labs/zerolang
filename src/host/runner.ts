@@ -19,6 +19,8 @@ export type TestCase = {
   stdin_hex: string;
   stdout: string;
   exit: number;
+  /** Optional target range_id for multi-range projects; defaults to the selected `--range`. */
+  range?: string;
   limits?: CaseLimits;
 };
 

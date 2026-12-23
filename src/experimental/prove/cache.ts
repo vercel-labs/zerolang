@@ -76,8 +76,10 @@ export type ProofCacheKeyInputs = {
   solverMode: "single" | "portfolio";
   primarySolver: ActiveSolver;
   primarySolverVersion: string;
+  primarySolverBinarySha256?: string | null;
   secondarySolver: ActiveSolver | null;
   secondarySolverVersion: string | null;
+  secondarySolverBinarySha256?: string | null;
   crosscheckEnabled: boolean;
   timeoutMs: number;
   rlimit?: number | null;
@@ -236,8 +238,10 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     solver_mode: inputs.solverMode,
     primary_solver: inputs.primarySolver,
     primary_solver_version: inputs.primarySolverVersion,
+    primary_solver_binary_sha256: inputs.primarySolverBinarySha256 ?? null,
     secondary_solver: inputs.secondarySolver,
     secondary_solver_version: inputs.secondarySolverVersion,
+    secondary_solver_binary_sha256: inputs.secondarySolverBinarySha256 ?? null,
     crosscheck_enabled: inputs.crosscheckEnabled,
     timeout_ms: inputs.timeoutMs,
     rlimit: inputs.rlimit ?? null,

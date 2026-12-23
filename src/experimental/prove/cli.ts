@@ -113,6 +113,14 @@ import {
   type SolverMode,
   type VcSolveInput,
 } from "./solver.ts";
+import {
+  attestSolverBinary,
+  buildProofSubject,
+  routineOnlyPathCoverage,
+  trySealProofReceipt,
+  type ProofPathCoverage,
+  type ProofSubject,
+} from "./attestation.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
@@ -1461,6 +1469,10 @@ type PreparedProve =
       cacheKey: string;
       jobs: number;
       usePersistentZ3: boolean;
+      subject: ProofSubject;
+      pathCoverage: ProofPathCoverage;
+      solverBinarySha256: string | null;
+      solverTrusted: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
       elfSymbol: ElfSymbolProvenance | null;
     };
@@ -1743,7 +1755,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   if (resolvedElfSymbol !== null) {
     routineBytes = resolvedElfSymbol.codeBytes;
     imageBytes = [];
-    sliceOffset = resolvedElfSymbol.vaddr;
+    sliceOffset = resolvedElfSymbol.fileOffset;
     linkedImageSha256 = resolvedElfSymbol.elfSha256;
   } else if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
@@ -2496,6 +2508,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const calleeArgs = flagValues(flags, "callee");
   const calleeTailArgs = flagValues(flags, "callee-tail");
+  const calleeBaseOffset = resolvedElfSymbol !== null ? resolvedElfSymbol.vaddr : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
   if ((calleeArgs.length > 0 || calleeTailArgs.length > 0) && target === "linux-x86_64") {
     const verifiedCallees: CalleeSummaryHint[] = [];
@@ -2504,7 +2517,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         parsedSpec.spec,
         hints,
         imageBytes,
-        sliceOffset,
+        calleeBaseOffset,
         calleeArgs[i] as string,
         false,
         solverChoice,
@@ -2521,7 +2534,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         parsedSpec.spec,
         hints,
         imageBytes,
-        sliceOffset,
+        calleeBaseOffset,
         calleeTailArgs[i] as string,
         true,
         solverChoice,
@@ -2631,6 +2644,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
         : (emitted.irSchema ?? IR_X64_SCHEMA);
   const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
 
+  const proofSubject = buildProofSubject({
+    codeSha256: emitted.codeSha256,
+    linkedImageSha256,
+    sliceOffset,
+    sliceLength: routineBytes.length,
+    wasmFuncIndex: isWasmTarget ? (emitted.wasmFuncIndex ?? null) : null,
+    fragmentExits,
+  });
+  const pathCoverage = routineOnlyPathCoverage();
   const elfSymbolProvenance: ElfSymbolProvenance | null =
     resolvedElfSymbol !== null
       ? buildSymbolSubjectAndProvenance(resolvedElfSymbol, {
@@ -2682,6 +2704,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
           solver: "none",
           solver_version: null,
           solver_mode: "none" as SolverMode,
+          solver_binary_sha256: null,
+          solver_trusted: false,
           secondary_solver: null,
           secondary_solver_version: null,
           crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } as CrosscheckSummary,
@@ -2689,6 +2713,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
           vcs: vcSummary,
           solved_queries: [] as SolvedQueryRecord[],
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
+          subject: proofSubject,
+          path_coverage: pathCoverage,
+          seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
           ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
         }),
@@ -2700,6 +2727,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
   if (!plan.ok) {
     return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
   }
+  const solverAttest = attestSolverBinary(
+    plan.mode === "portfolio" ? "portfolio" : plan.primary,
+    null,
+    plan.secondary,
+  );
 
   const cacheKey = computeProofCacheKey({
     target,
@@ -2734,8 +2766,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     solverMode: plan.mode,
     primarySolver: plan.primary,
     primarySolverVersion: plan.primaryVersion,
+    primarySolverBinarySha256: solverAttest.sha256,
     secondarySolver: plan.secondary,
     secondarySolverVersion: plan.secondaryVersion,
+    secondarySolverBinarySha256: solverAttest.secondarySha256,
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
@@ -2788,6 +2822,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
             solver: cached.solver,
             solver_version: cached.solver_version,
             solver_mode: cached.solver_mode,
+            solver_binary_sha256: solverAttest.sha256,
+            solver_trusted: solverAttest.trusted,
             secondary_solver: cached.secondary_solver,
             secondary_solver_version: cached.secondary_solver_version,
             crosscheck: cached.crosscheck,
@@ -2797,6 +2833,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
             vcs: cached.vcs,
             solved_queries: cached.solved_queries,
             side_channel: buildSideChannelReceipt("proved"),
+            subject: proofSubject,
+            path_coverage: pathCoverage,
+            // Cache hits never mint a fresh evaluator seal; gate-grade proof credit requires
+            // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
+            seal: null,
             ...(threadsReceipt !== null ? threadsReceipt : {}),
             ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
           }),
@@ -2844,6 +2885,10 @@ function prepareProve(args: readonly string[]): PreparedProve {
     cacheKey,
     jobs,
     usePersistentZ3,
+    subject: proofSubject,
+    pathCoverage,
+    solverBinarySha256: solverAttest.sha256,
+    solverTrusted: solverAttest.trusted,
     buildSideChannelReceipt,
     elfSymbol: elfSymbolProvenance,
   };
@@ -2935,6 +2980,36 @@ function formatProveBatch(
     hit: false,
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
+  const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
+  const freshSeal = batch.ok
+    ? trySealProofReceipt({
+        schema: PROOF_RECEIPT_SCHEMA,
+        lowering: prep.lowering,
+        ir_schema: prep.irSchema,
+        ok: batch.ok,
+        verdict,
+        target: prep.target,
+        proof_mode: prep.proofMode,
+        profile: prep.profileId,
+        code_sha256: prep.codeSha256,
+        rodata_sha256: prep.rodataSha256,
+        contract_sha256: prep.contractSha256,
+        spec_sha256: prep.specSha256,
+        hints_sha256: prep.hintsSha256,
+        vc_set_sha256: prep.vcSetSha256,
+        solved_query_set_sha256: solvedQuerySetSha256,
+        solver: solverLabel,
+        solver_version: prep.plan.primaryVersion,
+        solver_mode: prep.plan.mode,
+        solver_binary_sha256: prep.solverBinarySha256,
+        solver_trusted: prep.solverTrusted,
+        rlimit: prep.rlimit,
+        side_channel: sideChannelReceipt,
+        subject: prep.subject,
+        path_coverage: prep.pathCoverage,
+        threads: prep.threadsReceipt,
+      })
+    : null;
   return jsonOut(
     batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
@@ -2964,6 +3039,8 @@ function formatProveBatch(
       solver: solverLabel,
       solver_version: prep.plan.primaryVersion,
       solver_mode: prep.plan.mode,
+      solver_binary_sha256: prep.solverBinarySha256,
+      solver_trusted: prep.solverTrusted,
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
@@ -2972,7 +3049,10 @@ function formatProveBatch(
       counterexample: emittedCounterexample,
       vcs: vcReports,
       solved_queries: solvedQueries,
-      side_channel: prep.buildSideChannelReceipt(erasureStatus),
+      side_channel: sideChannelReceipt,
+      subject: prep.subject,
+      path_coverage: prep.pathCoverage,
+      seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
     }),

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import type { GuestCoverage } from "../host/protocol.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
@@ -69,8 +70,10 @@ export type FuzzOptions = {
   fuzzFile?: string | null;
   /** Optional per-case coverage sink factory, invoked only on main iterations (never probes or shrinks). */
   coverageFactory?: (() => Arm64CoverageSink | null) | null;
-  /** Optional callback after each main iteration finishes with its outcome string. */
-  onCaseComplete?: ((outcome: string) => void) | null;
+  /** When true, pass `--coverage` to native `guest-exec --elf` on main iterations (never probes or shrinks). */
+  collectNativeCoverage?: boolean;
+  /** Optional callback after each main iteration finishes with its outcome string and optional native coverage. */
+  onCaseComplete?: ((outcome: string, nativeCoverage?: GuestCoverage) => void) | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -274,6 +277,7 @@ function runCase(
   tempFixtureDir: string | null,
   guestFilePath: string | null,
   coverage: Arm64CoverageSink | null,
+  collectNativeCoverage: boolean = false,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
@@ -295,6 +299,7 @@ function runCase(
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
     coverage,
+    collectCoverage: collectNativeCoverage,
   });
   return { reply, argv };
 }
@@ -435,7 +440,14 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
         options.coverageFactory !== undefined && options.coverageFactory !== null
           ? options.coverageFactory()
           : null;
-      const ran = runCase(options, input, tempFixtureDir, guestFilePath, covSink);
+      const ran = runCase(
+        options,
+        input,
+        tempFixtureDir,
+        guestFilePath,
+        covSink,
+        options.collectNativeCoverage === true,
+      );
       const reply: RunReply = ran.reply;
       if (reply.error !== "") {
         return {
@@ -449,7 +461,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       const found: Case = describe(reply, map);
       const outcome: string = found.run.outcome;
       if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
-        options.onCaseComplete(outcome);
+        options.onCaseComplete(outcome, reply.run.coverage);
       }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);

@@ -2106,6 +2106,20 @@ static int image_offset_of(uint64_t address, uint64_t *off) {
   return 0;
 }
 
+/* Map a virtual address inside an executable text/code region back to its file offset. */
+static int text_file_offset_of(uint64_t address, uint64_t *off) {
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec region = g_share->region[i];
+    if (region.name != REG_CODE && region.name != REG_TEXT) continue;
+    uint64_t region_end = 0;
+    if (add_u64(region.base, region.len, &region_end) != 0) continue;
+    if (address < region.base || address >= region_end) continue;
+    if (add_u64(region.file_off, address - region.base, off) != 0) return 0;
+    return 1;
+  }
+  return 0;
+}
+
 /* Record one stop in the report. A slot that keeps firing on a hot instruction past the
  * cap is counted but not named again, so a loop cannot fill the reply. */
 static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t rip, uint64_t addr) {
@@ -2373,7 +2387,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
+        if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
@@ -2407,26 +2421,33 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       return;
     }
 
-    if (inside && counts_as_a_step) {
-      if (st->trace != NULL) {
-        if (st->steps >= max_steps) {
-          st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap(pid, st);
-          return;
-        }
-        /* One entry per instruction: the state the machine is in as it executes it. */
-        guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+    if (inside && counts_as_a_step && st->trace != NULL) {
+      if (st->steps >= max_steps) {
+        st->outcome = OUT_STEP_LIMIT;
+        kill_and_reap(pid, st);
+        return;
       }
-      if (st->cov_insns != NULL) {
+      /* One entry per instruction: the state the machine is in as it executes it. */
+      guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+    }
+    if (st->cov_insns != NULL) {
+      uint64_t cov_off = 0;
+      int cov_inside = 0;
+      if (program) {
+        cov_inside = text_file_offset_of(rip, &cov_off);
+      } else if (inside) {
+        cov_inside = 1;
+        cov_off = rip - base;
+      }
+      if (cov_inside && counts_as_a_step) {
         if (st->cov_steps >= st->cov_max_steps) {
           st->cov_truncated = 1;
           st->outcome = OUT_STEP_LIMIT;
           kill_and_reap(pid, st);
           return;
         }
-        uint64_t rel = rip - base;
-        if (rel < st->cov_code_len) {
-          uint32_t off = (uint32_t)rel;
+        if (cov_off < st->cov_code_len) {
+          uint32_t off = (uint32_t)cov_off;
           st->cov_steps++;
           cov_inc(&st->cov_insns[off], &st->cov_saturated);
           if (st->cov_have_prev) {
@@ -2435,9 +2456,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           st->cov_prev_off = off;
           st->cov_have_prev = 1;
         }
+      } else if (!cov_inside) {
+        st->cov_have_prev = 0;
       }
-    } else if (!inside && st->cov_insns != NULL) {
-      st->cov_have_prev = 0;
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
@@ -3167,6 +3188,57 @@ static int walk_dir_nofollow(int start_fd, const char *rel_path, int create_miss
   return 0;
 }
 
+static int run_safe_mkdir(const char *dir_path, const char *root_path) {
+  if (dir_path == NULL || dir_path[0] != '/') {
+    return fail(2, "cov-write-failed", "--safe-mkdir requires an absolute directory path");
+  }
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) {
+    return fail(1, "cov-write-failed", "cannot open root directory");
+  }
+  int dir_fd = -1;
+  if (root_path != NULL && root_path[0] != '\0') {
+    if (root_path[0] != '/') {
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(root_path);
+    while (root_len > 1 && root_path[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, root_path, root_len);
+    norm_root[root_len] = '\0';
+    if (strncmp(dir_path, norm_root, root_len) != 0 ||
+        (dir_path[root_len] != '\0' && dir_path[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "directory escapes --safe-write-root");
+    }
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    if (walk_dir_nofollow(root_fd, dir_path + root_len, 1, &dir_fd) != 0) {
+      close(root_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible directory inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, dir_path, 1, &dir_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible directory");
+    }
+    close(slash_fd);
+  }
+  close(dir_fd);
+  printf("{\"ok\":true}\n");
+  return 0;
+}
+
 /* Descriptor-anchored atomic file writer: walks every parent component via
  * openat(O_DIRECTORY|O_NOFOLLOW), optionally pins a --safe-write-root boundary fd,
  * rejects symlink/directory leaves via fstatat(AT_SYMLINK_NOFOLLOW), stages stdin into
@@ -3323,12 +3395,244 @@ static int run_safe_write(const char *target_path, const char *root_path) {
   return 0;
 }
 
+static int parse_dev_ino_pair(const char *s, uint64_t *out_dev, uint64_t *out_ino) {
+  if (s == NULL || s[0] == '\0') return -1;
+  char *colon = NULL;
+  unsigned long long d = strtoull(s, &colon, 10);
+  if (colon == s || *colon != ':' || colon[1] == '\0') return -1;
+  char *end = NULL;
+  unsigned long long ino = strtoull(colon + 1, &end, 10);
+  if (end == colon + 1 || *end != '\0') return -1;
+  *out_dev = (uint64_t)d;
+  *out_ino = (uint64_t)ino;
+  return 0;
+}
+
+static int run_safe_flush_cov(
+    const char *stage_path,
+    const char *dest_path,
+    const char *stage_id,
+    const char *dest_id,
+    const char *dest_root) {
+  uint64_t want_stage_dev = 0, want_stage_ino = 0;
+  uint64_t want_dest_dev = 0, want_dest_ino = 0;
+  if (stage_path == NULL || stage_path[0] != '/' ||
+      dest_path == NULL || dest_path[0] != '/' ||
+      parse_dev_ino_pair(stage_id, &want_stage_dev, &want_stage_ino) != 0 ||
+      parse_dev_ino_pair(dest_id, &want_dest_dev, &want_dest_ino) != 0) {
+    return fail(2, "cov-write-failed", "invalid --safe-flush-cov arguments");
+  }
+
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) return fail(1, "cov-write-failed", "cannot open root directory");
+
+  int stage_fd = -1;
+  if (walk_dir_nofollow(slash_fd, stage_path, 0, &stage_fd) != 0) {
+    close(slash_fd);
+    return fail(1, "cov-write-failed", "staging directory symlink or missing ancestor");
+  }
+  struct stat stage_st;
+  if (fstat(stage_fd, &stage_st) != 0 || !S_ISDIR(stage_st.st_mode) ||
+      stage_st.st_uid != getuid() || (stage_st.st_mode & 0077) != 0 ||
+      (uint64_t)stage_st.st_dev != want_stage_dev || (uint64_t)stage_st.st_ino != want_stage_ino) {
+    close(stage_fd);
+    close(slash_fd);
+    return fail(1, "cov-write-failed", "staging directory ownership, mode, or identity changed");
+  }
+
+  int dest_fd = -1;
+  if (dest_root != NULL && dest_root[0] != '\0') {
+    if (dest_root[0] != '/') {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(dest_root);
+    while (root_len > 1 && dest_root[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, dest_root, root_len);
+    norm_root[root_len] = '\0';
+    if (strncmp(dest_path, norm_root, root_len) != 0 ||
+        (dest_path[root_len] != '\0' && dest_path[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "destination directory escapes --safe-write-root");
+    }
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    if (walk_dir_nofollow(root_fd, dest_path + root_len, 0, &dest_fd) != 0) {
+      close(root_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "destination directory symlink or missing ancestor inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, dest_path, 0, &dest_fd) != 0) {
+      close(slash_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "destination directory symlink or missing ancestor");
+    }
+    close(slash_fd);
+  }
+
+  struct stat dest_st;
+  if (fstat(dest_fd, &dest_st) != 0 || !S_ISDIR(dest_st.st_mode) ||
+      (uint64_t)dest_st.st_dev != want_dest_dev || (uint64_t)dest_st.st_ino != want_dest_ino) {
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "destination directory identity changed");
+  }
+
+  int dir_dup = dup(stage_fd);
+  if (dir_dup < 0) {
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "cannot dup staging directory fd");
+  }
+  DIR *dp = fdopendir(dir_dup);
+  if (dp == NULL) {
+    close(dir_dup);
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "fdopendir failed on staging directory");
+  }
+
+  const size_t max_bytes = 16u * 1024u * 1024u;
+  uint8_t io_buf[65536];
+  unsigned copied = 0;
+  struct dirent *ent;
+  while ((ent = readdir(dp)) != NULL) {
+    const char *name = ent->d_name;
+    size_t nlen = strlen(name);
+    if (nlen <= 12 || strcmp(name + nlen - 12, ".covraw.json") != 0) continue;
+    if (nlen >= 256 || strchr(name, '/') != NULL) continue;
+
+    struct stat pre_st;
+    if (fstatat(stage_fd, name, &pre_st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(pre_st.st_mode)) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink, FIFO, or non-regular staged coverage entry");
+    }
+
+    int src_fd = openat(stage_fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (src_fd < 0) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or unreadable staged coverage file");
+    }
+    struct stat src_st;
+    if (fstat(src_fd, &src_st) != 0 || !S_ISREG(src_st.st_mode) ||
+        src_st.st_nlink != 1 || (uint64_t)src_st.st_size > max_bytes) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing non-regular, hardlinked, or oversized staged coverage file");
+    }
+
+    struct stat leaf_st;
+    if (fstatat(dest_fd, name, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or non-regular destination coverage file");
+    }
+
+    char tmp_name[128];
+    int tmp_fd = -1;
+    uint64_t seed = (uint64_t)getpid() ^ now_us() ^ copied;
+    for (unsigned attempt = 0; attempt < 32; attempt++) {
+      snprintf(tmp_name, sizeof(tmp_name), ".zero-fl-%ld-%llx-%u.tmp",
+               (long)getpid(), (unsigned long long)(seed + attempt), attempt);
+      tmp_fd = openat(dest_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      if (tmp_fd >= 0) break;
+      if (errno != EEXIST) break;
+    }
+    if (tmp_fd < 0) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "cannot create temp destination file via openat");
+    }
+
+    size_t total = 0;
+    int copy_err = 0;
+    for (;;) {
+      ssize_t nr = read(src_fd, io_buf, sizeof(io_buf));
+      if (nr < 0) {
+        if (errno == EINTR) continue;
+        copy_err = 1;
+        break;
+      }
+      if (nr == 0) break;
+      if (total + (size_t)nr > max_bytes || safe_write_all(tmp_fd, io_buf, (size_t)nr) != 0) {
+        copy_err = 1;
+        break;
+      }
+      total += (size_t)nr;
+    }
+    close(src_fd);
+    if (close(tmp_fd) != 0) copy_err = 1;
+    if (copy_err != 0) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "failed copying staged coverage file");
+    }
+
+    if (fstatat(dest_fd, name, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink target before renameat");
+    }
+    if (renameat(dest_fd, tmp_name, dest_fd, name) != 0) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "renameat failed during coverage flush");
+    }
+    if (unlinkat(stage_fd, name, 0) != 0) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "unlinkat failed on staged coverage file");
+    }
+    copied += 1;
+  }
+
+  closedir(dp);
+  close(dest_fd);
+  close(stage_fd);
+  printf("{\"ok\":true,\"copied\":%u}\n", copied);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
-  const char *safe_write_target = NULL, *safe_write_root = NULL;
+  const char *safe_write_target = NULL, *safe_write_root = NULL, *safe_mkdir_target = NULL;
+  const char *safe_flush_stage = NULL, *safe_flush_dest = NULL;
+  const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
   const char *dump_input_path = NULL;
   int rw_input = 0;
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -3402,6 +3706,11 @@ int main(int argc, char **argv) {
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
     else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
+    else if (strcmp(a, "--safe-mkdir") == 0) safe_mkdir_target = v;
+    else if (strcmp(a, "--safe-flush-cov") == 0) safe_flush_stage = v;
+    else if (strcmp(a, "--safe-flush-dest") == 0) safe_flush_dest = v;
+    else if (strcmp(a, "--safe-flush-stage-id") == 0) safe_flush_stage_id = v;
+    else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
@@ -3514,6 +3823,13 @@ int main(int argc, char **argv) {
   if (probe_features) {
     return print_probe_features();
   }
+  if (safe_flush_stage != NULL) {
+    return run_safe_flush_cov(
+      safe_flush_stage, safe_flush_dest, safe_flush_stage_id, safe_flush_dest_id, safe_write_root);
+  }
+  if (safe_mkdir_target != NULL) {
+    return run_safe_mkdir(safe_mkdir_target, safe_write_root);
+  }
   if (safe_write_target != NULL) {
     return run_safe_write(safe_write_target, safe_write_root);
   }
@@ -3551,7 +3867,6 @@ int main(int argc, char **argv) {
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
-  if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
   if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
 #if !defined(__x86_64__) && !defined(__aarch64__)
   if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");

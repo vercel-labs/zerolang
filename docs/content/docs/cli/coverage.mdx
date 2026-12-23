@@ -74,11 +74,24 @@ evaluated with exact integer basis-point arithmetic:
 
 ## Current backend support
 
-- `linux-aarch64` leaves collect counters via native `guest-exec --code --coverage` on Linux
-  `aarch64` hosts when `guest-exec` is built, and automatically via the built-in AArch64 emulator
-  on every other host (as well as for static AArch64 ELF64 images and `zero fuzz --coverage`).
-- `linux-x86_64` leaves collect counters on Linux `x86_64` via `guest-exec --code --coverage` with
-  a deterministic `--max-coverage-steps` budget.
+- `linux-aarch64` leaves and static ELF64 images collect counters via native `guest-exec`
+  (`--code --coverage` and `--elf --coverage`) on Linux `aarch64` hosts when `guest-exec` is
+  built, and automatically via the built-in AArch64 emulator on every other host.
+- `linux-x86_64` leaves and static ELF64 images collect counters on Linux `x86_64` via
+  `guest-exec --code --coverage` and `guest-exec --elf --coverage` (supporting `zero test --coverage`,
+  `zero fuzz --project --coverage`, and verified `zero run-elf --project` under `ZERO_COVERAGE_DIR`).
+- `zero test --scripts --coverage` (on Linux with `guest-exec` built) stages unsealed
+  `provenance: "script"` counters in an isolated directory and flushes them strictly via
+  descriptor-anchored `openat`/`unlinkat` (`--safe-flush-cov`), failing closed with
+  `cov-backend-unavailable` when the helper is absent (inspected with `--allow-script-counters`,
+  never accepted by `--require-sealed`).
+- `wasm32-*` and `wasm64-*` modules collect counters on every host through the built-in
+  WebAssembly stepping interpreter (`zero coverage --wasm <file> --cases <json>` and
+  `zero fuzz --project <dir> --coverage`), tracking `if`, `br_if`, `br_table` selector arms,
+  `select`, and true call entries (`onCall`).
+- `zero coverage export` supports `--format lcov`, `--format cobertura` (`coverage-04.dtd` XML),
+  and `--format json`.
+- `zero mcp` exposes read-only `zero_coverage_report` and `zero_coverage_show` only.
 - Requests on a target or host whose coverage backend is not yet wired exit `2` with
   `cov-backend-unavailable`.
 - `--unverified` is refused on `zero coverage`.

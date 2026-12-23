@@ -9,15 +9,15 @@
 import { closeSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
-import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
 import { isArm64EmuBackend, isLeafCoverageBackendAvailable, runGuest, type RunReply } from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
-import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project/project.ts";
+import { findRange, testsDigest, usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
 import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
 import { loadAndValidateExclusions } from "./exclusions.ts";
+import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -151,6 +151,77 @@ export class CoverageAccumulator {
           this.recordBranchHits(fromImage, armSpec.arm, hits);
           break;
         }
+      }
+    }
+  }
+
+  /**
+   * Ingests compact `(fileOffset, hits)` and `(fromOff, toOff, hits)` counters emitted by
+   * `native/guest-exec.c --elf --coverage` for a whole-ELF run. Detects true routine entry
+   * events from external-caller transitions into `entry_image_offset` (never double-counting
+   * intra-routine loop backedges).
+   */
+  public recordNativeElfCoverage(cov: GuestCoverage): void {
+    if (cov.saturated) this.saturated = true;
+    const hitInsnOffsets = new Set<number>();
+    for (let i = 0; i < cov.insns.length; i++) {
+      const pair = cov.insns[i]!;
+      const off = pair[0] as number;
+      const hits = pair[1] as number;
+      if (hits > 0) hitInsnOffsets.add(off);
+      this.recordInsnHits(off, hits);
+    }
+
+    const routineByEntry = new Map<number, { range_id: string; start: number; end: number }>();
+    for (let i = 0; i < this.map.routines.length; i++) {
+      const r = this.map.routines[i]!;
+      routineByEntry.set(r.entry_image_offset, {
+        range_id: r.range_id,
+        start: r.file_offset,
+        end: r.file_offset + r.used_length,
+      });
+    }
+
+    const externalEntries = new Map<string, number>();
+    for (let i = 0; i < cov.edges.length; i++) {
+      const edge = cov.edges[i]!;
+      const fromOff = edge[0] as number;
+      const toOff = edge[1] as number;
+      const hits = edge[2] as number;
+
+      // Branch arm matching
+      const br = this.map.branch_by_offset.get(fromOff);
+      if (br !== undefined) {
+        for (let k = 0; k < br.arms.length; k++) {
+          const armSpec = br.arms[k]!;
+          if (armSpec.target_offset === toOff) {
+            this.recordBranchHits(fromOff, armSpec.arm, hits);
+            break;
+          }
+        }
+      }
+
+      // True routine entry: caller outside [routine.start, routine.end) entering routine's entry_image_offset.
+      const targetRoutine = routineByEntry.get(toOff);
+      if (targetRoutine !== undefined && (fromOff < targetRoutine.start || fromOff >= targetRoutine.end)) {
+        const prev = externalEntries.get(targetRoutine.range_id) ?? 0;
+        const next = saturatingAdd(prev, hits);
+        externalEntries.set(targetRoutine.range_id, next.value);
+        if (next.saturated) this.saturated = true;
+      }
+    }
+
+    for (let i = 0; i < this.map.routines.length; i++) {
+      const r = this.map.routines[i]!;
+      const ext = externalEntries.get(r.range_id) ?? 0;
+      if (ext > 0) {
+        const prev = this.caseEntries.get(r.range_id) ?? 0;
+        const next = saturatingAdd(prev, ext);
+        this.caseEntries.set(r.range_id, next.value);
+        if (next.saturated) this.saturated = true;
+      } else if (hitInsnOffsets.has(r.entry_image_offset)) {
+        // ELF entry point or directly entered routine with no external-caller edge: count 1 entry.
+        this.recordEntry(r.entry_image_offset);
       }
     }
   }
@@ -374,12 +445,28 @@ export function runProjectLeafCasesWithCoverage(
   }
 
   const acc = new CoverageAccumulator(map);
-  const leaf = usedBytes(project.app, range);
-  const code = Uint8Array.from(leaf);
   let truncated = false;
+  let allSameRange = true;
 
   for (let i = 0; i < parsed.suite.cases.length; i++) {
     const testCase = parsed.suite.cases[i] as TestCase;
+    let caseRange: RangeSpec = range;
+    if (testCase.range !== undefined && testCase.range !== "" && testCase.range !== range.range_id) {
+      const foundRange = findRange(project, testCase.range);
+      if (foundRange === null) {
+        return {
+          ok: false,
+          status: 1,
+          code: "range-unknown",
+          message: testCase.name + ": no range named " + testCase.range,
+          results,
+        };
+      }
+      caseRange = foundRange;
+      allSameRange = false;
+    }
+    const leaf = usedBytes(project.app, caseRange);
+    const code = Uint8Array.from(leaf);
     const input = hexToBytes(testCase.stdin_hex);
     if (input === null) {
       return {
@@ -401,7 +488,7 @@ export function runProjectLeafCasesWithCoverage(
       requireNamespaces: true,
       targetArch: project.file.target,
       profileId: project.file.abi,
-      coverage: useArm64Emu ? acc.makeArm64LeafSink(range.file_offset) : null,
+      coverage: useArm64Emu ? acc.makeArm64LeafSink(caseRange.file_offset) : null,
       collectCoverage: !useArm64Emu,
       maxCoverageSteps,
     });
@@ -415,7 +502,7 @@ export function runProjectLeafCasesWithCoverage(
     const run = reply.run;
     if (!useArm64Emu && run.coverage !== undefined) {
       if (run.coverage.truncated) truncated = true;
-      acc.recordNativeLeafCoverage(range.file_offset, run.coverage);
+      acc.recordNativeLeafCoverage(caseRange.file_offset, run.coverage);
     }
     const expected = expectedLeafResult(testCase);
     const ok =
@@ -470,8 +557,8 @@ export function runProjectLeafCasesWithCoverage(
 
   const covraw = acc.finalize({
     provenance: "direct",
-    sliceOffset: range.file_offset,
-    sliceLength: range.used_length,
+    sliceOffset: allSameRange ? range.file_offset : 0,
+    sliceLength: allSameRange ? range.used_length : project.app.length,
     wasmFuncIndex: null,
     exclusionsDigest,
     manifest: {
