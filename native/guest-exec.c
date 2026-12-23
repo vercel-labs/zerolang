@@ -2209,7 +2209,11 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
               return;
             }
             prev_rip = guest_reg_pc(&regs);
-            ptrace(PTRACE_CONT, pid, NULL, NULL);
+            /* The next call resumes in the mode the first one ran in: a traced or covered run
+             * single-steps every call, and the instruction budget counts across all of them,
+             * rather than the later calls running free of both. */
+            if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
+            else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
             continue;
           }
 #endif
@@ -3372,12 +3376,15 @@ int main(int argc, char **argv) {
   }
   if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
-#if GUEST_SUPPORTS_ENTRY_REGS
-  if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
-  if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
+  /* A target without the entry-register helpers cannot re-enter a leaf, so it refuses the flag
+   * outright. This check must sit outside the positive guard, or it would be compiled away on
+   * exactly the architecture it exists for. */
 #if !GUEST_SUPPORTS_ENTRY_REGS
   if (g_calls > 1) return fail(2, "calls-unsupported", GUEST_ARCH_NAME);
 #endif
+#if GUEST_SUPPORTS_ENTRY_REGS
+  if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
   if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
   if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
 #endif

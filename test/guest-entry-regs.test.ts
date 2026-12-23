@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { ROOT } from "./harness.ts";
 
 import {
   DEFAULT_LIMITS,
@@ -231,4 +235,59 @@ test("a later call does not inherit registers the case never named", () => {
   if (reply === null) return;
   assert.equal(reply.error, "");
   assert.deepEqual(reply.run.calls, ["0x1234", "0x8"], "the second call sees the default length, not the first call's value");
+});
+
+test("the refusal of multi-call runs on another architecture is not compiled away", () => {
+  /* The check that refuses --calls where the entry-register helpers do not exist has to sit
+   * outside the positive guard, or it disappears on exactly the architecture it is for. This
+   * reads the helper's source because the test host can only run one of the two builds. */
+  const source = readFileSync(join(ROOT, "native/guest-exec.c"), "utf8");
+  const negative = source.indexOf("#if !GUEST_SUPPORTS_ENTRY_REGS");
+  const refusal = source.indexOf('"calls-unsupported"');
+  const positive = source.indexOf("#if GUEST_SUPPORTS_ENTRY_REGS", negative + 1);
+  assert.ok(negative >= 0 && refusal > negative, "the refusal sits inside the negative guard");
+  assert.ok(positive === -1 || refusal < positive, "the refusal is not inside the positive guard");
+  const between = source.slice(negative, source.indexOf("#endif", negative));
+  assert.match(between, /calls-unsupported/, "the negative guard is the one that holds the refusal");
+});
+
+test("the instruction budget counts across every call of a run", () => {
+  /* The leaf is four instructions, so a six-instruction budget covers one call and not two. */
+  const two = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], trace: true, maxSteps: 6 }),
+  );
+  if (two === null) return;
+  assert.equal(two.run.outcome, "step-limit", "the second call spends the same budget as the first");
+
+  const one = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], trace: true, maxSteps: 6 }));
+  if (one === null) return;
+  assert.equal(one.run.outcome, "returned", "a single call fits the same budget");
+});
+
+test("coverage counts the instructions of every call", () => {
+  const single = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], collectCoverage: true }));
+  if (single === null) return;
+  const oneCall = single.run.coverage?.steps ?? 0;
+  assert.equal(oneCall, 4, "the leaf is four instructions");
+
+  const both = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], collectCoverage: true }),
+  );
+  if (both === null) return;
+  assert.equal(both.error, "");
+  assert.equal(both.run.coverage?.steps, oneCall * 2, "coverage counts both calls, not only the first");
+});
+
+test("a traced run single-steps through every call", () => {
+  const single = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], trace: true, maxSteps: 4096 }));
+  if (single === null) return;
+  const oneCall = single.run.trace?.length ?? 0;
+  assert.equal(oneCall, 4, "the leaf is four instructions");
+
+  const both = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], trace: true, maxSteps: 4096 }),
+  );
+  if (both === null) return;
+  assert.equal(both.error, "");
+  assert.equal(both.run.trace?.length, oneCall * 2, "both calls are traced, not only the first");
 });
