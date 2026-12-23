@@ -82,6 +82,8 @@ import {
   type ByteInterval,
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
+import { resolveForeignAbiContext } from "./foreign/abi.ts";
+import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
@@ -457,6 +459,9 @@ function verifyCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
   const targetArg = flagValue(args, "--target");
@@ -667,6 +672,39 @@ function verifyCommand(args: readonly string[]): number {
     };
   }
 
+  let abiCtx: ForeignAbiVerifyContext | null = null;
+  let effectiveAbiId: string = profile.abi;
+  let effectiveSignatureId: string | null = null;
+  let effectiveCallerStackBytes = 0;
+  if (abiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
+    let parsedCallerStack = 0;
+    if (callerStackBytesArg !== null) {
+      const n = parseNonNegativeInt(callerStackBytesArg);
+      if (n === null) {
+        return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+      }
+      parsedCallerStack = n;
+    }
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return usageError(`--abi / --signature / --caller-stack-bytes require linux-x86_64 or linux-aarch64 target`);
+    }
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg,
+      target,
+      signature: signatureArg,
+      callerStackBytes: parsedCallerStack,
+      profile,
+      hasExplicitContract: contract !== null,
+    });
+    if (resolvedAbi.ok === false) {
+      return usageError(resolvedAbi.message);
+    }
+    abiCtx = resolvedAbi.verifyCtx;
+    effectiveAbiId = resolvedAbi.spec.id;
+    effectiveSignatureId = resolvedAbi.signatureId;
+    effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
+  }
+
   const result: VerifyResult = verifyLeaf(
     bytesToVerify,
     profile,
@@ -676,11 +714,14 @@ function verifyCommand(args: readonly string[]): number {
     wordOrder,
     null,
     jumpTableCtx,
+    abiCtx,
   );
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
-      abiId: profile.abi,
+      abiId: effectiveAbiId,
+      signatureId: effectiveSignatureId,
+      callerStackBytes: effectiveCallerStackBytes,
       contractSha256,
     });
     process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
@@ -706,6 +747,9 @@ function inferContractCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const idArg = flagValue(args, "--id");
@@ -810,16 +854,62 @@ function inferContractCommand(args: readonly string[]): number {
     overrides = parsedOv.overrides;
   }
 
+  let abiCtx: ForeignAbiVerifyContext | null = null;
+  let effectiveAbiId: string = profile.abi;
+  let effectiveSignatureId: string | null = null;
+  let effectiveCallerStackBytes = 0;
+  if (abiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
+    let parsedCallerStack = 0;
+    if (callerStackBytesArg !== null) {
+      const n = parseNonNegativeInt(callerStackBytesArg);
+      if (n === null) {
+        return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+      }
+      parsedCallerStack = n;
+    }
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return usageError(`--abi / --signature / --caller-stack-bytes require linux-x86_64 or linux-aarch64 target`);
+    }
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg,
+      target,
+      signature: signatureArg,
+      callerStackBytes: parsedCallerStack,
+      profile,
+      hasExplicitContract: false,
+    });
+    if (resolvedAbi.ok === false) {
+      return usageError(resolvedAbi.message);
+    }
+    abiCtx = resolvedAbi.verifyCtx;
+    effectiveAbiId = resolvedAbi.spec.id;
+    effectiveSignatureId = resolvedAbi.signatureId;
+    effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
+  }
+
+  const elfJumpTableCtx: JumpTableContext | null =
+    resolvedSymbol !== null
+      ? {
+          codeVa: resolvedSymbol.vaddr,
+          roRegions: resolvedSymbol.roRegions,
+          isPie: resolvedSymbol.elfType === "ET_DYN",
+        }
+      : null;
+
   const inferred = inferContract(bytesToInfer, {
     id: idArg ?? undefined,
     profile,
     callCtx,
     overrides,
+    jumpTableCtx: elfJumpTableCtx,
+    abiCtx,
   });
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
-      abiId: profile.abi,
+      abiId: effectiveAbiId,
+      signatureId: effectiveSignatureId,
+      callerStackBytes: effectiveCallerStackBytes,
     });
     process.stdout.write(JSON.stringify({ ...inferred, elf_symbol: provenance }, null, 2) + "\n");
     return inferred.ok ? EXIT_OK : EXIT_REJECTED;

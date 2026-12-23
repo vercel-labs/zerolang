@@ -163,6 +163,49 @@ export type FrameSlot =
   | { kind: "spill"; value: RegVal }
   | { kind: "local" };
 
+export type CallerStackSlotAccess = "ro_init" | "rw_uninit" | "rw_init";
+
+export type CallerStackSlot = {
+  /** Starting byte offset above `entry_sp` (must be >= `forbiddenPrefixBytes`). */
+  offset: number;
+  /** Byte size of this slot (typically 8). */
+  size: number;
+  /** Read-only initialized argument, or read-write spill/result slot. */
+  access: CallerStackSlotAccess;
+  /** Initial abstract value when readable before first write (`ro_init` or `rw_init`). */
+  initialValue?: RegVal;
+};
+
+export type CallerStackWindow = {
+  /** Unwaivably forbidden prefix `[0, forbiddenPrefixBytes)` (8 for x86-64/Go arm64, 0 for AAPCS64). */
+  forbiddenPrefixBytes: number;
+  /** Total caller stack bytes above `forbiddenPrefixBytes` (`--caller-stack-bytes`). */
+  windowBytes: number;
+  /** Explicit typed slots inside `[forbiddenPrefixBytes, forbiddenPrefixBytes + windowBytes)`. */
+  slots: readonly CallerStackSlot[];
+};
+
+export type CallerSlotRuntimeState = {
+  initialized: boolean;
+  value: RegVal;
+};
+
+export type ForeignAbiVerifyContext = {
+  abiId: string;
+  target: "linux-x86_64" | "linux-aarch64";
+  signatureId: string | null;
+  preservedRegs: readonly string[];
+  entryStackResidue: EntryStackResidue;
+  /** When true (Go `ABIInternal` on x86-64), `xmm15` must be zero on return and before calls. */
+  requireXmm15ZeroAtRet?: boolean;
+  callerStack: CallerStackWindow | null;
+  entryRegs?: ReadonlyMap<string, RegVal>;
+  entryRegions?: readonly RegionState[];
+  lenLo?: number;
+  lenHi?: number;
+  lenReg?: number;
+};
+
 /**
  * The frame below the entry `rsp`, addressed by depth: depth 0 is the return address
  * at the entry `rsp`, and a larger depth is further down the stack. `rspOffset` is how
@@ -179,6 +222,10 @@ export type FrameState = {
   slots: Map<number, FrameSlot>;
   /** Proven stack residue at function entry (`"mod16_8"` for System V call/leaf_main, `"mod8_any"` for stack_align 8). */
   entryStackResidue?: EntryStackResidue;
+  /** Opt-in caller-owned stack slot states above `entry_sp` (undefined for default `.hex` leaves). */
+  callerSlots?: Map<number, CallerSlotRuntimeState>;
+  /** Opt-in Go `ABIInternal` x86-64 `xmm15` non-zero tracking (undefined for default `.hex` leaves). */
+  xmm15Dirty?: boolean;
 };
 
 /**
@@ -319,7 +366,14 @@ export function copyFrame(frame: FrameState): FrameState {
       slots.set(depth, slot);
     }
   }
-  return {
+  let callerSlots: Map<number, CallerSlotRuntimeState> | undefined = undefined;
+  if (frame.callerSlots !== undefined) {
+    callerSlots = new Map<number, CallerSlotRuntimeState>();
+    for (const [off, cs] of frame.callerSlots.entries()) {
+      callerSlots.set(off, { initialized: cs.initialized, value: cs.value });
+    }
+  }
+  const out: FrameState = {
     rspOffset: frame.rspOffset,
     frameAlloc: frame.frameAlloc,
     pushes: frame.pushes,
@@ -327,6 +381,9 @@ export function copyFrame(frame: FrameState): FrameState {
     slots: slots,
     entryStackResidue: frame.entryStackResidue,
   };
+  if (callerSlots !== undefined) out.callerSlots = callerSlots;
+  if (frame.xmm15Dirty !== undefined) out.xmm15Dirty = frame.xmm15Dirty;
+  return out;
 }
 
 /**
@@ -396,6 +453,18 @@ export function equalFrame(a: FrameState, b: FrameState): boolean {
   for (const [depth, y] of b.slots.entries()) {
     if (a.slots.has(depth)) continue;
     if (y.kind !== "local") return false;
+  }
+  if (Boolean(a.xmm15Dirty) !== Boolean(b.xmm15Dirty)) return false;
+  if (a.callerSlots !== undefined || b.callerSlots !== undefined) {
+    const ca = a.callerSlots;
+    const cb = b.callerSlots;
+    if (ca === undefined || cb === undefined || ca.size !== cb.size) return false;
+    for (const [off, xa] of ca.entries()) {
+      const xb = cb.get(off);
+      if (xb === undefined || xa.initialized !== xb.initialized || !equalVal(xa.value, xb.value)) {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -1148,7 +1217,19 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
       return null;
     }
   }
-  return {
+  let callerSlots: Map<number, CallerSlotRuntimeState> | undefined = undefined;
+  if (a.callerSlots !== undefined && b.callerSlots !== undefined) {
+    callerSlots = new Map<number, CallerSlotRuntimeState>();
+    for (const [off, xa] of a.callerSlots.entries()) {
+      const xb = b.callerSlots.get(off);
+      if (xb !== undefined && xa.initialized && xb.initialized) {
+        callerSlots.set(off, { initialized: true, value: joinVal(xa.value, xb.value) });
+      } else {
+        callerSlots.set(off, { initialized: false, value: { tag: "top" } });
+      }
+    }
+  }
+  const out: FrameState = {
     rspOffset: a.rspOffset,
     frameAlloc: a.frameAlloc,
     pushes: a.pushes,
@@ -1157,6 +1238,11 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
     entryStackResidue:
       a.entryStackResidue === b.entryStackResidue ? a.entryStackResidue : "mod8_any",
   };
+  if (callerSlots !== undefined) out.callerSlots = callerSlots;
+  if (a.xmm15Dirty !== undefined || b.xmm15Dirty !== undefined) {
+    out.xmm15Dirty = Boolean(a.xmm15Dirty || b.xmm15Dirty);
+  }
+  return out;
 }
 
 /**

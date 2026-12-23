@@ -94,7 +94,7 @@ import {
   resolveWasmFuncBody,
   type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
-import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
+import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
   clampSolverTimeout,
@@ -124,6 +124,8 @@ import {
   type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "../../foreign/elf-symbols.ts";
+import { defaultForeignProveBindings, resolveForeignAbiContext } from "../../foreign/abi.ts";
+import type { ForeignAbiVerifyContext } from "../../verify/domain.ts";
 import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
@@ -1525,6 +1527,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const elfPath = flagValue(flags, "elf");
   const symbolName = flagValue(flags, "symbol");
   const symbolVaRaw = flagValue(flags, "symbol-va");
+  const abiFlag = flagValue(flags, "abi");
+  const signatureFlag = flagValue(flags, "signature");
+  const callerStackBytesFlag = flagValue(flags, "caller-stack-bytes");
   const explicitTargetFlag = flagValue(flags, "target");
 
   if (elfPath === null && (symbolName !== null || symbolVaRaw !== null)) {
@@ -1718,6 +1723,45 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
   if (profile === null) {
     return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
+  }
+
+  let foreignAbiCtx: ForeignAbiVerifyContext | null = null;
+  let proveCallerStackWindow: ProveCallerStackWindow | null = null;
+  let effectiveAbiId: string = profile.abi;
+  let effectiveSignatureId: string | null = null;
+  let effectiveCallerStackBytes = 0;
+  let defaultForeignBindings: { regBindings: Record<string, string>; retReg: string | null } | null = null;
+  if (abiFlag !== null || signatureFlag !== null || callerStackBytesFlag !== null) {
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return donePrep(usageError("--abi, --signature, and --caller-stack-bytes require linux-x86_64 or linux-aarch64"));
+    }
+    const csRes = parseNonNegIntFlag(callerStackBytesFlag, "caller-stack-bytes");
+    if (!csRes.ok) return donePrep(csRes.result);
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiFlag,
+      target,
+      signature: signatureFlag,
+      callerStackBytes: csRes.value ?? 0,
+      profile,
+      hasExplicitContract: parsedContract !== null,
+    });
+    if (resolvedAbi.ok === false) {
+      return donePrep(usageError(resolvedAbi.message));
+    }
+    foreignAbiCtx = resolvedAbi.verifyCtx;
+    effectiveAbiId = resolvedAbi.spec.id;
+    effectiveSignatureId = resolvedAbi.signatureId;
+    effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
+    if (resolvedAbi.verifyCtx.callerStack !== null && resolvedAbi.callerStackBytes > 0) {
+      proveCallerStackWindow = {
+        forbiddenPrefixBytes: resolvedAbi.verifyCtx.callerStack.forbiddenPrefixBytes,
+        windowBytes: resolvedAbi.callerStackBytes,
+        writable: resolvedAbi.spec.defaultCallerSlotAccess !== "ro_init" || resolvedAbi.spec.stackOnlyArgs,
+      };
+    }
+    if (resolvedAbi.signatureId !== null) {
+      defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
+    }
   }
 
   let hints: ProofHints | null = null;
@@ -2124,6 +2168,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         undefined,
         null,
         elfJumpTableCtx,
+        foreignAbiCtx,
       );
       if (!leafCheck.ok) {
         return donePrep(
@@ -2548,6 +2593,44 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   }
 
+  if (defaultForeignBindings !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
+    const baseHints: ProofHints =
+      hints !== null
+        ? {
+            ...hints,
+            regBindings: hints.regBindings.slice(),
+            retBindings: hints.retBindings.slice(),
+          }
+        : {
+            schema: "zerolang-proof-hints-v1",
+            target,
+            regBindings: [],
+            retBindings: [],
+            invariants: [],
+          };
+    const boundParams = new Set<string>();
+    for (let i = 0; i < baseHints.regBindings.length; i++) {
+      boundParams.add((baseHints.regBindings[i] as { param: string }).param);
+    }
+    for (let i = 0; i < parsedSpec.spec.params.length; i++) {
+      const sp = parsedSpec.spec.params[i] as { name: string };
+      if (boundParams.has(sp.name)) continue;
+      const defaultLoc = defaultForeignBindings.regBindings[sp.name];
+      if (defaultLoc !== undefined) {
+        baseHints.regBindings.push({ param: sp.name, reg: defaultLoc });
+      }
+    }
+    if (
+      defaultForeignBindings.retReg !== null &&
+      baseHints.retBindings.length === 0 &&
+      parsedSpec.spec.returns.length === 1
+    ) {
+      const sr = parsedSpec.spec.returns[0] as { name: string };
+      baseHints.retBindings.push({ result: sr.name, loc: defaultForeignBindings.retReg });
+    }
+    hints = baseHints;
+  }
+
   const emitted =
     target === "wasm64-threads"
       ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
@@ -2564,8 +2647,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
           : target === "wasm32"
             ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -2635,7 +2718,9 @@ function prepareProve(args: readonly string[]): PreparedProve {
     resolvedElfSymbol !== null
       ? buildSymbolSubjectAndProvenance(resolvedElfSymbol, {
           profileId: effectiveProfileId,
-          abiId: profile.abi,
+          abiId: effectiveAbiId,
+          signatureId: effectiveSignatureId,
+          callerStackBytes: effectiveCallerStackBytes,
           contractSha256,
           specSha256,
         }).provenance

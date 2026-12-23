@@ -19,7 +19,7 @@ import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
 import type { CallDiagnostic } from "./cfg.ts";
-import type { FlowState } from "./domain.ts";
+import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
@@ -127,6 +127,7 @@ export function verifyLeafWithStates(
   /** Spans, sorted by start, that approved exceptions cover. */
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): VerifyLeafWithStatesResult {
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
@@ -270,6 +271,8 @@ export function verifyLeafWithStates(
     waiverWindows,
     base.waived,
     jumpTableCtx,
+    undefined,
+    abiCtx,
   );
   if (structure.ok === false) {
     const bad = structure as Violation;
@@ -372,8 +375,9 @@ export function verifyLeaf(
   /** Spans, sorted by start, that approved exceptions cover. */
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): VerifyResult {
-  return verifyLeafWithStates(bytes, profile, callCtx, contract, source, wordOrder, waiverWindows, jumpTableCtx).result;
+  return verifyLeafWithStates(bytes, profile, callCtx, contract, source, wordOrder, waiverWindows, jumpTableCtx, abiCtx).result;
 }
 
 export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };

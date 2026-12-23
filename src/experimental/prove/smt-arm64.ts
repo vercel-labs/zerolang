@@ -18,6 +18,8 @@
 import { createHash } from "node:crypto";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
+import { parseExtendedParamLoc } from "./hints.ts";
+import type { ProveCallerStackWindow } from "./smt-x64.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -2476,6 +2478,7 @@ type LowerCtx = {
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
+  callerStackWindow?: ProveCallerStackWindow | null;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -2757,10 +2760,24 @@ function linearAddress(ptrName: string, off: SpecExpr): SpecExpr | null {
   return off.a;
 }
 
+function readStackU64Arm64(mem: string, spBase: string, disp: number): string {
+  const bytes8: string[] = [];
+  for (let b = 7; b >= 0; b--) {
+    const off = disp + b;
+    const addr = off === 0 ? spBase : "(bvadd " + spBase + " " + bv64Int(off) + ")";
+    bytes8.push("(select " + mem + " " + addr + ")");
+  }
+  return "(concat " + bytes8.join(" ") + ")";
+}
+
 function readParamTerm(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, Arm64ParamBinding>, name: string): string | null {
   const p = findParam(spec, name);
   const binding = paramBindings.get(name);
   if (p === null || binding === undefined) return null;
+  const extLoc = parseExtendedParamLoc(binding.reg);
+  if (extLoc !== null && extLoc.kind === "stack_u64") {
+    return readStackU64Arm64(st.mem, "s0_sp", extLoc.disp);
+  }
   const sort: SpecSort = p.kind === "int" ? p.sort : "u64";
   const regTerm = readRegForSort(st, binding.reg, sort);
   if (regTerm === null) return null;
@@ -2849,6 +2866,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (r.sort === "bool") {
         const ft = readFlagByName(ctx.curState, binding.loc);
         return ft === null ? null : { term: ft, safe: "true" };
+      }
+      const retExt = parseExtendedParamLoc(binding.loc);
+      if (retExt !== null && retExt.kind === "stack_u64") {
+        return { term: readStackU64Arm64(ctx.curState.mem, "s0_sp", retExt.disp), safe: "true" };
       }
       const t = readRegForSort(ctx.curState, binding.loc, r.sort);
       if (t === null) return null;
@@ -3041,15 +3062,27 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0) {
+      const cw = ctx.callerStackWindow ?? null;
+      const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
+      if (privBytes === 0 && !hasWritableCaller) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const sp0 = ctx.entryState.regs.get("sp") as string;
-      const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      if (privBytes > 0) {
+        const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + "))");
+      }
+      if (hasWritableCaller && cw !== null) {
+        const cLo = cw.forbiddenPrefixBytes === 0 ? sp0 : "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes) + ")";
+        const cHi = "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes + cw.windowBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + cLo + ") (bvuge " + fa + " " + cHi + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -3173,6 +3206,23 @@ function buildBindings(
       };
     }
 
+    const chosenArmExt = parseExtendedParamLoc(chosenReg);
+    if (chosenArmExt !== null && chosenArmExt.kind === "stack_u64") {
+      if (pSort !== "u64") {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': '${chosenReg}' requires a u64 or ptr parameter` };
+      }
+      if (minusReg !== null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': 'minus_reg' cannot be used with '${chosenReg}'` };
+      }
+      const prevParam = usedParamBases.get(chosenArmExt.key);
+      if (prevParam !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `location '${chosenArmExt.key}' is bound to multiple parameters ('${prevParam}' and '${p.name}')` };
+      }
+      usedParamBases.set(chosenArmExt.key, p.name);
+      paramBindings.set(p.name, { reg: chosenReg, minusReg: null });
+      continue;
+    }
+
     const sortCheck = validateArm64LocForSort(chosenReg, pSort, false);
     if (!sortCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': ${sortCheck.message}` };
@@ -3265,7 +3315,13 @@ function buildBindings(
       };
     }
 
-    const retCheck = validateArm64LocForSort(chosenLoc, r.sort, true);
+    const retArmExt = parseExtendedParamLoc(chosenLoc);
+    const retCheck =
+      retArmExt !== null && retArmExt.kind === "stack_u64"
+        ? r.sort === "u64"
+          ? { ok: true as const, key: retArmExt.key }
+          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+        : validateArm64LocForSort(chosenLoc, r.sort, true);
     if (!retCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `result '${r.name}': ${retCheck.message}` };
     }
@@ -3566,6 +3622,7 @@ export function emitArm64ProofVcs(
   eraseOnly: boolean = false,
   smtOnly: boolean = false,
   fragmentExits: readonly number[] = [],
+  callerStackWindow: ProveCallerStackWindow | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -3736,13 +3793,18 @@ export function emitArm64ProofVcs(
   // Stack window disjointness from all parameter pointer spans. A zero-length pointer span
   // touches no bytes and may sit at any address, including inside the private stack window.
   const privBytes = spec.stackBytes + spec.redZoneBytes;
-  if (privBytes > 0) {
+  const callerWindowTop =
+    callerStackWindow !== null && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : 0;
+  if (privBytes > 0 || callerWindowTop > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
-    const privLo = "(bvsub s0_sp " + bv64Int(privBytes) + ")";
+    const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
+    const stackTop = callerWindowTop > 0 ? "(bvadd s0_sp " + bv64Int(callerWindowTop) + ")" : "s0_sp";
     for (const [, info] of ptrSpanTerms) {
       preAsserts.push(
-        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " s0_sp))",
+        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
       );
     }
   }
@@ -3773,6 +3835,18 @@ export function emitArm64ProofVcs(
     readRegions.push(stackReg);
     writeRegions.push(stackReg);
   }
+  if (callerStackWindow !== null && callerStackWindow.windowBytes > 0) {
+    const cLo =
+      callerStackWindow.forbiddenPrefixBytes === 0
+        ? "s0_sp"
+        : "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes) + ")";
+    const cHi = "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes) + ")";
+    const callerReg: MemRegion = { lo: cLo, hi: cHi, nonEmpty: "true" };
+    readRegions.push(callerReg);
+    if (callerStackWindow.writable) {
+      writeRegions.push(callerReg);
+    }
+  }
 
   // Guarded fold axioms (`n < count`, `count < 2^64 - 1`)
   const nextQuantId = { n: 0 };
@@ -3780,6 +3854,7 @@ export function emitArm64ProofVcs(
     spec,
     entryState: entry.st,
     curState: entry.st,
+    callerStackWindow,
     paramBindings,
     retBindings,
     retExprs,

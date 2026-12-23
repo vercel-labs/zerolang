@@ -110,9 +110,10 @@ A per-architecture hints file (`schema: "zerolang-proof-hints-v1"`) binds portab
 concrete machine locations and supplies loop cutpoints:
 
 - `target`: `"linux-x86_64"`, `"linux-aarch64"`, `"wasm32"`, or `"wasm64"`.
-- `reg_bindings`: maps each spec parameter name to a width-matched ABI register.
-- `ret_bindings`: maps each spec return name to a width-matched ABI register or status flag (for
-  `bool`).
+- `reg_bindings`: maps each spec parameter name to a width-matched ABI register, or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u64:+<disp>` for `u64` or pointer parameters on `linux-x86_64` and `linux-aarch64`).
+- `ret_bindings`: maps each spec return name to a width-matched ABI register, a status flag (for
+  `bool`), or `stack_u64:+<disp>` for 64-bit stack return slots (such as Go `ABI0`).
+- Opt-in `--abi <id>`, `--signature <id>`, and `--caller-stack-bytes <n>` flags work on `prove` to select foreign ABI verification and caller-stack windows (`sysv`, `aapcs64`, `go-internal`, `go-abi0`), binding `abi_id`, `signature_id`, and `caller_stack_bytes` into `elf_symbol.verification_subject_digest`.
 - `invariants`: list of cutpoint entries (`label`, `offset`, `expr`, `ranking`) for loops. Every
   loop requires both an inductive invariant (`expr`) and a strictly decreasing termination measure
   (`ranking`).
