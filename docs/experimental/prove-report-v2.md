@@ -23,11 +23,11 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `schema` | `"zerolang-proof-receipt-v2"` | Frozen receipt schema version |
-| `lowering` | `"x64-ir-v1" \| "arm64-v1" \| "wasm32-v1" \| "wasm64-v1"` | Target SMT lowering version |
-| `ir_schema` | `"zerolang-ir-x64-v1" \| null` | IR schema identifier (`"zerolang-ir-x64-v1"` on `x64-ir-v1`, `null` on `arm64-v1`, `wasm32-v1`, and `wasm64-v1`) |
+| `lowering` | `"x64-ir-v1" \| "arm64-v1" \| "wasm32-v1" \| "wasm64-v1" \| "wasm32-threads-v1" \| "wasm64-threads-v1"` | Target SMT lowering version |
+| `ir_schema` | `"zerolang-ir-x64-v1" \| null` | IR schema identifier (`"zerolang-ir-x64-v1"` on `x64-ir-v1`, `null` on `arm64-v1`, `wasm32-v1`, `wasm64-v1`, `wasm32-threads-v1`, and `wasm64-threads-v1`) |
 | `ok` | `boolean` | `true` iff `verdict` is `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, or `EMITTED` |
 | `verdict` | string | One of `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `EMITTED`, `REFUTED`, `VACUOUS`, `UNKNOWN`, `ERROR` |
-| `target` | `"linux-x86_64" \| "linux-aarch64" \| "wasm32" \| "wasm64"` | Target architecture |
+| `target` | `"linux-x86_64" \| "linux-aarch64" \| "wasm32" \| "wasm64" \| "wasm32-threads" \| "wasm64-threads"` | Target architecture |
 | `code` | string | `"ok"` on success, or stable failure code (`prove-refuted`, `prove-vacuous`, `prove-unknown`, `prove-solver-disagreement`) |
 | `proof_mode` | `"full" \| "functional" \| "side-channel"` | Proof mode selected via `--mode` |
 | `profile` | string | Static verifier profile ID or `"smt-only"` |
@@ -55,6 +55,14 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `solved_queries` | array | Every dispatched solver query (`vc_name`, `role`, `part_index`, `query_sha256`, `solver`, `status`, `ms`, optional `steps`, `reduction_checked`, `callee_target`, optional `detail`) |
 | `side_channel` | object | Constant-time and secret-erasure attestation (`{ checked: false }` or full CT model/table hashes) |
 | `experimental` | `"prove"` | Experimental feature marker appended by the CLI registry |
+| `concurrency_model` | `"single-thread-atomics"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings; forbidden on legacy lowerings |
+| `shared_memory` | `false` (`wasm*-threads-v1` only) | Confirms Phase 1 proofs cover unshared linear memory only |
+| `atomics_count` | integer >= 0 (`wasm*-threads-v1` only) | Count of `0xfe` instructions in the proved function body |
+| `proof_scope` | `"post-instantiation-invocation"` (`wasm*-threads-v1` only) | Explicit invocation scope of the proof certificate |
+| `blocking_context` | `"main" \| "worker"` (`wasm*-threads-v1` only) | Declared embedding context (`--blocking-context`), bound into proof cache keys |
+| `entry_abi_granted` | `boolean` (`wasm*-threads-v1` only) | Whether leaf `(ptr, len)` ABI preconditions were assumed |
+| `ptr_align` | `1 \| 2 \| 4 \| 8` (`wasm*-threads-v1` only) | Assumed alignment of entry parameter 0 |
+| `host_memory_model_unverified` | `true` (`wasm*-threads-v1` only) | Explicit attestation that host runtime memory-model lowering is outside the SMT proof |
 
 ## Unweakened counterexample contract
 

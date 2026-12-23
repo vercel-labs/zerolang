@@ -102,8 +102,10 @@ export type WasmValidateOptions = {
   profile?: WasmProfile | null;
   /** Allow Fixed-Width 128-bit SIMD (`v128` and `0xfd` prefix). Defaults to profile.simd or true. */
   simd?: boolean;
-  /** Allow WebAssembly Memory64 (`0x04`/`0x05` limits and `i64` memory addressing). Defaults to profile.memory.addressType === "i64" (false when unprofiled). */
+  /** Allow WebAssembly Memory64 (`0x04`/`0x05`/`0x07` limits and `i64` memory addressing). Defaults to profile.memory.addressType === "i64" (false when unprofiled). */
   memory64?: boolean;
+  /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory and `0xfe` opcodes). Defaults to profile.threads === true (false when unprofiled). */
+  threads?: boolean;
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -129,6 +131,8 @@ export type WasmModuleFacts = {
   maxStackDepth: number;
   usesSimd: boolean;
   usesMemoryGrow: boolean;
+  usesSharedMemory: boolean;
+  usesAtomics: boolean;
   allPaddedSizes: boolean;
 };
 
@@ -171,6 +175,7 @@ type ValidatorCtx = {
   elemCount: number;
   declaredFuncs: Set<number>;
   allowSimd: boolean;
+  allowThreads: boolean;
   allowMemoryGrow: boolean;
   maxStackDepthLimit: number | null;
   maxLocalsLimit: number | null;
@@ -181,6 +186,7 @@ type ValidatorCtx = {
   peakStackDepth: number;
   usesSimd: boolean;
   usesMemoryGrow: boolean;
+  usesAtomics: boolean;
 };
 
 function valTypeName(code: number): string {
@@ -262,11 +268,43 @@ function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
   return (aLo >>> 0) > (bLo >>> 0);
 }
 
+function resolveThreadsOption(
+  options: WasmValidateOptions,
+  profile: WasmProfile | null,
+): { ok: true; allowThreads: boolean } | { ok: false; code: string; message: string } {
+  const profileThreads = profile !== null && profile.threads === true;
+  if (options.threads !== undefined && profile !== null && options.threads !== profileThreads) {
+    return {
+      ok: false,
+      code: "wasm-profile-feature-conflict",
+      message: `threads option (${String(options.threads)}) conflicts with profile ${profile.id} (threads=${String(profileThreads)})`,
+    };
+  }
+  return { ok: true, allowThreads: options.threads ?? profileThreads };
+}
+
 function validateSpecMemoryLimits(
   lim: WasmLimits,
   allowMemory64: boolean,
+  allowThreads: boolean,
   label: string,
 ): { ok: true } | { ok: false; code: string; message: string } {
+  if (lim.shared === true) {
+    if (!allowThreads) {
+      return {
+        ok: false,
+        code: "wasm-invalid-limits",
+        message: `${label}: shared memory limits require an explicit threads target, profile, or threads option`,
+      };
+    }
+    if (lim.max === null) {
+      return {
+        ok: false,
+        code: "wasm-invalid-limits",
+        message: `${label}: shared memory must declare an explicit maximum`,
+      };
+    }
+  }
   if (lim.memory64 === true) {
     if (!allowMemory64) {
       return {
@@ -1681,6 +1719,115 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       }
     } else if (op === 0xfd) {
       validateSimdInsn(insn);
+    } else if (op === 0xfe) {
+      ctx.usesAtomics = true;
+      if (!ctx.allowThreads) {
+        fail("atomics-disallowed", `atomic instruction ${insn.mnemonic} is disallowed when threads are disabled`, insn);
+        break;
+      }
+      const sub = insn.subOpcode;
+      if (sub === null) {
+        fail("wasm-unknown-opcode", "missing 0xfe atomic sub-opcode", insn);
+        break;
+      }
+      if (sub === 0x03) {
+        // atomic.fence: [] -> [], does not require a declared memory.
+        if (insn.imm.kind !== "none") {
+          fail("wasm-invalid-immediate", "atomic.fence expects no memarg immediate", insn);
+          break;
+        }
+      } else {
+        if (ctx.memCount === 0) {
+          fail("wasm-unknown-memory", `unknown memory 0 for ${insn.mnemonic}`, insn);
+          break;
+        }
+        if (insn.imm.kind !== "memarg") {
+          fail("wasm-invalid-immediate", `expected memarg immediate for ${insn.mnemonic}`, insn);
+          break;
+        }
+        const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
+        const slotAligns: readonly number[] = [2, 3, 0, 1, 0, 1, 2];
+        if (sub === 0x00) {
+          // memory.atomic.notify: [addr, i32] -> [i32], exact align 2
+          if (insn.imm.align !== 2) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment 2, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          popExpect(VAL_I32, insn);
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(VAL_I32, insn);
+        } else if (sub === 0x01) {
+          // memory.atomic.wait32: [addr, i32, i64] -> [i32], exact align 2
+          if (insn.imm.align !== 2) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment 2, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I32, insn);
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(VAL_I32, insn);
+        } else if (sub === 0x02) {
+          // memory.atomic.wait64: [addr, i64, i64] -> [i32], exact align 3
+          if (insn.imm.align !== 3) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment 3, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(VAL_I32, insn);
+        } else if (sub >= 0x10 && sub <= 0x16) {
+          // atomic loads: [addr] -> [valType]
+          const slot = sub - 0x10;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.imm.align !== exactAlign) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment ${String(exactAlign)}, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(valType, insn);
+        } else if (sub >= 0x17 && sub <= 0x1d) {
+          // atomic stores: [addr, valType] -> []
+          const slot = sub - 0x17;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.imm.align !== exactAlign) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment ${String(exactAlign)}, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, insn);
+          popExpect(memAddrType, insn);
+        } else if (sub >= 0x1e && sub <= 0x47) {
+          // atomic RMW (add, sub, and, or, xor, xchg): [addr, valType] -> [valType]
+          const slot = (sub - 0x1e) % 7;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.imm.align !== exactAlign) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment ${String(exactAlign)}, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, insn);
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(valType, insn);
+        } else if (sub >= 0x48 && sub <= 0x4e) {
+          // atomic cmpxchg: [addr, expected: valType, replacement: valType] -> [valType]
+          const slot = sub - 0x48;
+          const exactAlign = slotAligns[slot] as number;
+          if (insn.imm.align !== exactAlign) {
+            fail("wasm-atomic-alignment-mismatch", `atomic instruction ${insn.mnemonic} requires exact natural alignment ${String(exactAlign)}, got ${String(insn.imm.align)}`, insn);
+            break;
+          }
+          const valType = slot === 0 || slot === 2 || slot === 3 ? VAL_I32 : VAL_I64;
+          popExpect(valType, insn);
+          popExpect(valType, insn);
+          popExpect(memAddrType, insn);
+          if (failure === null) pushVal(valType, insn);
+        } else {
+          fail("wasm-unknown-opcode", `unknown 0xfe sub-opcode ${String(sub)}`, insn);
+          break;
+        }
+      }
     } else {
       fail("wasm-unknown-opcode", `unknown opcode 0x${op.toString(16)}`, insn);
       break;
@@ -1717,6 +1864,22 @@ export function validateDecodedWasmModule(
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
+  const threadsRes = resolveThreadsOption(options, profile);
+  if (threadsRes.ok === false) {
+    return {
+      ok: false,
+      code: threadsRes.code,
+      message: threadsRes.message,
+      section: null,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const allowThreads = threadsRes.allowThreads;
   const allowMemoryGrow = profile !== null ? profile.memory.allowMemoryGrow : true;
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
@@ -1752,6 +1915,7 @@ export function validateDecodedWasmModule(
 
   let workRemaining = WASM_MAX_VALIDATION_WORK;
   let usesSimd = false;
+  let usesSharedMemory = false;
 
   // Check padded 5-byte LEB128 headers if requested.
   let allPaddedSizes = true;
@@ -1875,7 +2039,7 @@ export function validateDecodedWasmModule(
       funcs.push(sig);
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
-      const specCheck = validateSpecMemoryLimits(lim, allowMemory64, `import ${imp.module}.${imp.name}`);
+      const specCheck = validateSpecMemoryLimits(lim, allowMemory64, allowThreads, `import ${imp.module}.${imp.name}`);
       if (specCheck.ok === false) {
         return failRes({
           code: specCheck.code,
@@ -1899,10 +2063,21 @@ export function validateDecodedWasmModule(
           });
         }
       }
+      if (lim.shared === true) usesSharedMemory = true;
       if (memCount === 0) mem0Is64 = lim.memory64 === true;
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
+      if (lim.shared === true || lim.memory64 === true) {
+        return failRes({
+          code: "wasm-invalid-limits",
+          message: `import ${imp.module}.${imp.name}: tables cannot be shared or table64`,
+          section: "import",
+          funcIndex: null,
+          offset: null,
+          bytesHex: null,
+        });
+      }
       if (lim.max !== null && lim.min > lim.max) {
         return failRes({
           code: "wasm-table-limit-invalid",
@@ -1970,6 +2145,16 @@ export function validateDecodedWasmModule(
   // Table section.
   for (let i = 0; i < mod.tables.length; i++) {
     const tt = mod.tables[i]!;
+    if (tt.limits.shared === true || tt.limits.memory64 === true) {
+      return failRes({
+        code: "wasm-invalid-limits",
+        message: `table ${String(i)}: tables cannot be shared or table64`,
+        section: "table",
+        funcIndex: null,
+        offset: null,
+        bytesHex: null,
+      });
+    }
     if (tt.limits.max !== null && tt.limits.min > tt.limits.max) {
       return failRes({
         code: "wasm-table-limit-invalid",
@@ -1986,7 +2171,7 @@ export function validateDecodedWasmModule(
   // Memory section.
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = mod.memories[i]!.limits;
-    const specCheck = validateSpecMemoryLimits(lim, allowMemory64, `memory ${String(i)}`);
+    const specCheck = validateSpecMemoryLimits(lim, allowMemory64, allowThreads, `memory ${String(i)}`);
     if (specCheck.ok === false) {
       return failRes({
         code: specCheck.code,
@@ -2010,6 +2195,7 @@ export function validateDecodedWasmModule(
         });
       }
     }
+    if (lim.shared === true) usesSharedMemory = true;
     if (memCount === 0) mem0Is64 = lim.memory64 === true;
     memCount += 1;
   }
@@ -2329,6 +2515,7 @@ export function validateDecodedWasmModule(
     elemCount: mod.elements.length,
     declaredFuncs,
     allowSimd,
+    allowThreads,
     allowMemoryGrow,
     maxStackDepthLimit: profile !== null ? profile.maxStackDepth : null,
     maxLocalsLimit: profile !== null ? profile.maxLocals : null,
@@ -2339,6 +2526,7 @@ export function validateDecodedWasmModule(
     peakStackDepth: 0,
     usesSimd,
     usesMemoryGrow: false,
+    usesAtomics: false,
   };
 
   for (let i = 0; i < mod.codes.length; i++) {
@@ -2403,6 +2591,8 @@ export function validateDecodedWasmModule(
       maxStackDepth: ctx.peakStackDepth,
       usesSimd: ctx.usesSimd,
       usesMemoryGrow: ctx.usesMemoryGrow,
+      usesSharedMemory,
+      usesAtomics: ctx.usesAtomics,
       allPaddedSizes,
     },
     oracle: { used: false, name: null, checked: 0 },
@@ -2422,6 +2612,22 @@ export function validateWasmModuleBytes(
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
+  const threadsRes = resolveThreadsOption(options, profile);
+  if (threadsRes.ok === false) {
+    return {
+      ok: false,
+      code: threadsRes.code,
+      message: threadsRes.message,
+      section: null,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const allowThreads = threadsRes.allowThreads;
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
     options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
@@ -2442,7 +2648,7 @@ export function validateWasmModuleBytes(
     };
   }
 
-  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64 });
+  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -2464,7 +2670,7 @@ export function validateWasmModuleBytes(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64 });
+    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {

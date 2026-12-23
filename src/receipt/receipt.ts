@@ -70,12 +70,16 @@ export type ReceiptCheck =
 
 export const RECEIPT_SCHEMA = "zerolang-receipt-v1";
 
+export function digestBuffer(buffer: Buffer): string {
+  return "sha256:" + createHash("sha256").update(buffer).digest("hex");
+}
+
 export function digestBytes(bytes: readonly number[]): string {
   const buffer = Buffer.alloc(bytes.length);
   for (let i = 0; i < bytes.length; i++) {
     buffer[i] = bytes[i] as number;
   }
-  return "sha256:" + createHash("sha256").update(buffer).digest("hex");
+  return digestBuffer(buffer);
 }
 
 export function digestText(text: string): string {

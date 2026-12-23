@@ -3269,7 +3269,7 @@
           "status": 1,
           "ok": false,
           "code": "opcode-not-allowed",
-          "offset": 257
+          "offset": 139
         }
       }
     },

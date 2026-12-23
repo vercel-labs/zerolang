@@ -368,11 +368,11 @@ test("arm64 prove --smt-only CLI: proves bounded write routine, refutes read-onl
 });
 
 test("arm64 prove: ret_exprs, entry_reg, and fragmentExits prove live and fail closed on invalid offsets", (t) => {
-  // Fragment without `ret`:
+  // Fragment without `ret` (8-byte slice falling through to fragment exit 0x08):
   // 0x00: add x2, x0, x1 (0x8b010002)
   // 0x04: add x0, x2, #1 (0x91000440)
-  // 0x08: nop            (0xd503201f) <-- fragment exit
-  const fragBytes = wordsToBytes([0x8b010002, 0x91000440, 0xd503201f]);
+  // 0x08: <-- fragment exit (slice end)
+  const fragBytes = wordsToBytes([0x8b010002, 0x91000440]);
   const specObj = {
     schema: "zerolang-spec-v1",
     params: [
@@ -418,10 +418,14 @@ test("arm64 prove: ret_exprs, entry_reg, and fragmentExits prove live and fail c
   assert.equal(emitted.ok, true, emitted.ok ? "" : `${emitted.code}: ${emitted.message}`);
   if (!emitted.ok) return;
 
-  // Negative: unaligned fragment exit offset must fail closed.
+  // Negative: interior or unaligned fragment exit offsets must fail closed with prove-invalid-exit-offset.
+  const badInteriorExit = emitArm64ProofVcs(fragBytes, spec, hints, false, false, [0x04]);
+  assert.equal(badInteriorExit.ok, false);
+  assert.equal((badInteriorExit as { code: string }).code, "prove-invalid-exit-offset");
+
   const badExit = emitArm64ProofVcs(fragBytes, spec, hints, false, false, [0x03]);
   assert.equal(badExit.ok, false);
-  assert.equal((badExit as { code: string }).code, "hints-invalid");
+  assert.equal((badExit as { code: string }).code, "prove-invalid-exit-offset");
 
   const solver = requireZ3OrSkip(t);
   if (solver === null) return;

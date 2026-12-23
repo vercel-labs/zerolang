@@ -12,13 +12,13 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
-import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
+import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
@@ -233,6 +233,33 @@ export type GuestRequest = {
   profileId?: string;
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
+  maxInput?: number;
+  /** Initial vector registers, by `xmm0`..`xmm15`, each 32 hex characters. */
+  vecs?: Record<string, string>;
+  /** True to report the vector registers the stub stored after the call. */
+  readVecs?: boolean;
+  /**
+   * Entry registers for a catalog case, in helper syntax: `rdi=0x2a,rsi=...`. The default
+   * run sets rdi to the input buffer and rsi to its length, so naming registers is how a
+   * routine whose contract is not the one-buffer leaf ABI is entered. `rsp` and `rip` are
+   * refused by the helper, and the flag is refused for an AArch64 target.
+   */
+  regs?: Readonly<Record<string, string>>;
+  /**
+   * Map the input region writable so a routine with a write parameter can store into it.
+   * The default read-only input is what every verifier receipt was written against, so
+   * this is explicit and never implied.
+   */
+  rwInput?: boolean;
+  /**
+   * Capture the input region after the run, which is how a case compares its post images.
+   * Only a leaf run may ask for it.
+   */
+  dumpInput?: boolean;
+
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -244,6 +271,8 @@ export type RunReply = {
   verified: boolean;
   /** The verifier's report when it refused the bytes, otherwise null. */
   verification: VerifyResult | null;
+  /** The input region after the run when the request asked for it (`dumpInput`). */
+  inputAfter?: Uint8Array | null;
 };
 
 /* The module's own URL, fixed at build time. Reading it through a typed constant keeps
@@ -477,8 +506,45 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  if (req.vecs !== undefined) {
+    const named: string[] = [];
+    for (const [reg, value] of Object.entries(req.vecs)) named.push(reg + "=" + value);
+    if (named.length > 0) {
+      args.push("--vecs");
+      args.push(named.join(","));
+    }
+  }
+  if (req.readVecs === true) args.push("--read-vecs");
+  if (req.maxInput !== undefined) {
+    args.push("--max-input");
+    args.push(String(req.maxInput));
+  }
+  if (req.regs !== undefined) {
+    const pairs: string[] = [];
+    for (const name of Object.keys(req.regs)) pairs.push(name + "=" + String(req.regs[name]));
+    args.push("--regs");
+    args.push(pairs.join(","));
+  }
+  if (req.rwInput === true) args.push("--rw-input");
+  if (req.dumpInput === true) {
+    args.push("--dump-input");
+    args.push(guestPath(dumpInputPath(stdinPath)));
+  }
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
+}
+
+/**
+ * Where the helper writes the input region back when a request asks for a dump. The run
+ * directory is a host path, so a Windows caller's backslashes and a POSIX caller's slashes
+ * both have to be preserved: the helper is handed the guest form of this same path.
+ */
+export function dumpInputPath(stdinPath: string): string {
+  const slash = stdinPath.lastIndexOf("/");
+  const backslash = stdinPath.lastIndexOf("\\");
+  const cut = slash > backslash ? slash : backslash;
+  if (cut < 0) return "input-after.bin";
+  return stdinPath.slice(0, cut + 1) + "input-after.bin";
 }
 
 function isNativeArm64Linux(): boolean {
@@ -586,6 +652,18 @@ export function runGuest(req: GuestRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+    /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
+     * no writable data mapping, so case options are refused instead of being dropped: a
+     * reply that looked successful while ignoring them would be a wrong answer. */
+    if (req.regs !== undefined || req.rwInput === true || req.dumpInput === true) {
+      return {
+        run: emptyRun(),
+        error: "case-mode-unsupported",
+        detail: "the built-in AArch64 emulator has no entry-register or case-data mode",
+        verified: false,
+        verification: null,
+      };
+    }
     const emu = runArm64LeafEmu({
       code: req.code,
       stdin: req.stdin,
@@ -596,8 +674,18 @@ export function runGuest(req: GuestRequest): RunReply {
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
       verified: verification !== null,
+      coverage: req.coverage ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+  }
+  if (req.coverage !== undefined && req.coverage !== null) {
+    return {
+      run: emptyRun(),
+      error: "cov-backend-unavailable",
+      detail: "coverage collection is not yet available on native guest-exec for target " + archId,
+      verified: false,
+      verification: null,
+    };
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -610,9 +698,14 @@ export function runGuest(req: GuestRequest): RunReply {
     computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
+  let inputAfter: Uint8Array | null = null;
+  if (req.dumpInput === true && reply.error === "") {
+    const dumped: string = dumpInputPath(stdinPath);
+    if (existsSync(dumped)) inputAfter = new Uint8Array(readFileSync(dumped));
+  }
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;
-  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null, inputAfter };
 }
 
 /**
@@ -771,7 +864,14 @@ export type ElfRequest = {
   requireIsa?: CpuLevel;
   /** True for unverified standalone ELF runs. */
   unverified?: boolean;
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
 };
+
+/** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
+export function isArm64EmuBackend(targetArch: string): boolean {
+  return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
+}
 
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
@@ -942,8 +1042,18 @@ export function runElf(req: ElfRequest): RunReply {
       requireNamespaces: req.requireNamespaces,
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
+      coverage: req.coverage ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
+  }
+  if (req.coverage !== undefined && req.coverage !== null) {
+    return {
+      run: emptyRun(),
+      error: "cov-backend-unavailable",
+      detail: "whole-ELF coverage collection is not yet available on native guest-exec",
+      verified: false,
+      verification: null,
+    };
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));

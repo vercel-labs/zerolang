@@ -407,6 +407,7 @@ export function resolveScopeForWasmBinary(
   spec: ScopeSpec,
   bytes: readonly number[],
   memory64: boolean = false,
+  threads: boolean = false,
 ): ScopeResolveResult {
   if (spec.kind === "lines") {
     return {
@@ -437,7 +438,7 @@ export function resolveScopeForWasmBinary(
       },
     };
   }
-  const decoded = decodeWasmModule(bytes, { simd: true, memory64 });
+  const decoded = decodeWasmModule(bytes, { simd: true, memory64, threads });
   if (decoded.ok === false) {
     return {
       ok: false,

@@ -6786,7 +6786,7 @@ function publicCases(
       }],
     };
   }
-  return runPublicCases(contract.id, bytes, parsed.value, contract.target);
+  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract);
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */

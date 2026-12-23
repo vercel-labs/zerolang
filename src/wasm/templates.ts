@@ -374,6 +374,146 @@ const WASM64_BROWSER_HEADER = [
   "0046: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
 ].join("\n");
 
+/**
+ * Starter body for `wasm32-*-threads` templates: bounded 8-attempt atomic CAS increment on
+ * `i32` at aligned shared-memory address `0`, returning the previous value (`grantEntryAbi = false`).
+ */
+const STARTER_ATOMIC_CAS32_HEX = [
+  "0000: 01 02 7f                                     ; 2 locals of type i32 (retries, old)",
+  "0003: 02 40                                        ; block $exit",
+  "0005: 03 40                                        ; loop $retry",
+  "0007: 41 00                                        ; i32.const 0 (aligned slot 0)",
+  "0009: fe 10 02 00                                  ; i32.atomic.load align=2 offset=0",
+  "000d: 22 03                                        ; local.tee 3 (old)",
+  "000f: 41 00                                        ; i32.const 0",
+  "0011: 20 03                                        ; local.get 3 (expected)",
+  "0013: 20 03 41 01 6a                               ; old + 1 (replacement)",
+  "0018: fe 48 02 00                                  ; i32.atomic.rmw.cmpxchg align=2 offset=0",
+  "001c: 46                                           ; i32.eq (actual == old)",
+  "001d: 0d 01                                        ; br_if $exit",
+  "001f: 20 02 41 01 6a 22 02                         ; retries = retries + 1",
+  "0026: 41 08 49                                     ; retries <u 8",
+  "0029: 0d 00                                        ; br_if $retry",
+  "002b: 0b                                           ; end loop",
+  "002c: 0b                                           ; end block",
+  "002d: 20 03                                        ; local.get 3 (return old)",
+  "002f: 0f                                           ; return (slack 0x00 + closing 0x0b follow)",
+].join("\n");
+
+/**
+ * Starter body for `wasm64-*-threads` templates: bounded 8-attempt atomic CAS increment on
+ * `i64` at aligned shared-memory address `0`, returning the previous value (`grantEntryAbi = false`).
+ */
+const STARTER_ATOMIC_CAS64_HEX = [
+  "0000: 01 02 7e                                     ; 2 locals of type i64 (retries, old)",
+  "0003: 02 40                                        ; block $exit",
+  "0005: 03 40                                        ; loop $retry",
+  "0007: 42 00                                        ; i64.const 0 (aligned slot 0)",
+  "0009: fe 11 03 00                                  ; i64.atomic.load align=3 offset=0",
+  "000d: 22 03                                        ; local.tee 3 (old)",
+  "000f: 42 00                                        ; i64.const 0",
+  "0011: 20 03                                        ; local.get 3 (expected)",
+  "0013: 20 03 42 01 7c                               ; old + 1 (replacement)",
+  "0018: fe 49 03 00                                  ; i64.atomic.rmw.cmpxchg align=3 offset=0",
+  "001c: 51                                           ; i64.eq (actual == old)",
+  "001d: 0d 01                                        ; br_if $exit",
+  "001f: 20 02 42 01 7c 22 02                         ; retries = retries + 1",
+  "0026: 42 08 54                                     ; retries <u 8",
+  "0029: 0d 00                                        ; br_if $retry",
+  "002b: 0b                                           ; end loop",
+  "002c: 0b                                           ; end block",
+  "002d: 20 03                                        ; local.get 3 (return old)",
+  "002f: 0f                                           ; return (slack 0x00 + closing 0x0b follow)",
+].join("\n");
+
+const WASM32_CORE_THREADS_HEADER = [
+  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
+  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
+  "000e: 01 60 02 7f 7f 01 7f                         ; 1 type: (i32, i32) -> (i32)",
+  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
+  "001b: 01 00                                        ; 1 func: type 0",
+  "001d: 05 84 80 80 80 00                            ; memory section, padded size 4",
+  "0023: 01 03 01 10                                  ; 1 shared memory32: min 1, max 16 pages (1 MiB)",
+  "0027: 07 99 80 80 80 00                            ; export section, padded size 25",
+  "002d: 02                                           ; 2 exports",
+  "002e: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
+  "0037: 0c 74 68 72 65 61 64 73 5f 6d 61 69 6e 00 00 ; \"threads_main\" -> func 0",
+  "0046: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
+  "004d: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
+].join("\n");
+
+const WASM32_BROWSER_THREADS_HEADER = [
+  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
+  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
+  "000e: 01 60 02 7f 7f 01 7f                         ; 1 type: (i32, i32) -> (i32)",
+  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
+  "001b: 01 00                                        ; 1 func: type 0",
+  "001d: 05 85 80 80 80 00                            ; memory section, padded size 5",
+  "0023: 01 03 01 80 02                               ; 1 shared memory32: min 1, max 256 pages (16 MiB)",
+  "0028: 07 90 80 80 80 00                            ; export section, padded size 16",
+  "002e: 02                                           ; 2 exports",
+  "002f: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
+  "0038: 03 72 75 6e 00 00                            ; \"run\" -> func 0",
+  "003e: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
+  "0045: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
+].join("\n");
+
+const WASM64_CORE_THREADS_HEADER = [
+  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
+  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
+  "000e: 01 60 02 7e 7e 01 7e                         ; 1 type: (i64, i64) -> (i64)",
+  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
+  "001b: 01 00                                        ; 1 func: type 0",
+  "001d: 05 84 80 80 80 00                            ; memory section, padded size 4",
+  "0023: 01 07 01 10                                  ; 1 shared memory64: min 1, max 16 pages (1 MiB)",
+  "0027: 07 99 80 80 80 00                            ; export section, padded size 25",
+  "002d: 02                                           ; 2 exports",
+  "002e: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
+  "0037: 0c 74 68 72 65 61 64 73 5f 6d 61 69 6e 00 00 ; \"threads_main\" -> func 0",
+  "0046: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
+  "004d: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
+].join("\n");
+
+const WASM64_BROWSER_THREADS_HEADER = [
+  "0000: 00 61 73 6d 01 00 00 00                      ; \\0asm, version 1",
+  "0008: 01 87 80 80 80 00                            ; type section, padded size 7",
+  "000e: 01 60 02 7e 7e 01 7e                         ; 1 type: (i64, i64) -> (i64)",
+  "0015: 03 82 80 80 80 00                            ; function section, padded size 2",
+  "001b: 01 00                                        ; 1 func: type 0",
+  "001d: 05 86 80 80 80 00                            ; memory section, padded size 6",
+  "0023: 01 07 01 80 80 04                            ; 1 shared memory64: min 1, max 65536 pages (4 GiB)",
+  "0029: 07 90 80 80 80 00                            ; export section, padded size 16",
+  "002f: 02                                           ; 2 exports",
+  "0030: 06 6d 65 6d 6f 72 79 02 00                   ; \"memory\" -> memory 0",
+  "0039: 03 72 75 6e 00 00                            ; \"run\" -> func 0",
+  "003f: 0a 86 c0 80 80 00 01                         ; code section, padded size 8198, 1 body",
+  "0046: 80 c0 80 80 00                               ; func 0 body_size = 8192 (padded u32 LEB128)",
+].join("\n");
+
+const WASM32_CORE_THREADS_INTENT = `# Intent
+
+Verified WebAssembly 32-bit Threads module (\`wasm32-core-threads\`) with shared linear memory
+(\`0x03\`, 1..16 pages) and a bounded 8-attempt atomic CAS increment on aligned slot 0.
+`;
+
+const WASM32_BROWSER_THREADS_INTENT = `# Intent
+
+Verified WebAssembly 32-bit Browser Threads module (\`wasm32-browser-threads\`) with shared linear
+memory (\`0x03\`, 1..256 pages) and a bounded 8-attempt atomic CAS increment on aligned slot 0.
+`;
+
+const WASM64_CORE_THREADS_INTENT = `# Intent
+
+Verified WebAssembly 64-bit Threads module (\`wasm64-core-threads\`) with shared Memory64
+(\`0x07\`, 1..16 pages) and a bounded 8-attempt atomic CAS increment on aligned slot 0.
+`;
+
+const WASM64_BROWSER_THREADS_INTENT = `# Intent
+
+Verified WebAssembly 64-bit Browser Threads module (\`wasm64-browser-threads\`) with shared Memory64
+(\`0x07\`, 1..65536 pages) and a bounded 8-attempt atomic CAS increment on aligned slot 0.
+`;
+
 export const WASM_TEMPLATES: readonly WasmTemplate[] = [
   {
     name: "wasm32-core",
@@ -478,6 +618,66 @@ export const WASM_TEMPLATES: readonly WasmTemplate[] = [
     leaf_hex: STARTER_RETURN_LEN_HEX,
     starter: "returns the input length",
     intent: WASM64_BROWSER_INTENT,
+    tests: EMPTY_TESTS,
+  },
+  {
+    name: "wasm32-core-threads",
+    target: "wasm32-core-threads",
+    abi: "zerolang-wasm32-threads-v1",
+    summary: "a wasm32-core-threads module with 1..16-page shared memory and one 8,192-byte atomic CAS slot",
+    range_id: "threads_main",
+    size_offset: 77,
+    file_offset: 82,
+    capacity: WASM_MODULE_SLOT_MAX_BYTES,
+    header_hex: WASM32_CORE_THREADS_HEADER,
+    leaf_hex: STARTER_ATOMIC_CAS32_HEX,
+    starter: "atomically increments i32 at address 0 with a bounded 8-attempt CAS loop",
+    intent: WASM32_CORE_THREADS_INTENT,
+    tests: EMPTY_TESTS,
+  },
+  {
+    name: "wasm32-browser-threads",
+    target: "wasm32-browser-threads",
+    abi: "zerolang-wasm32-browser-threads-v1",
+    summary: "a zero-import wasm32-browser-threads module with 1..256-page shared memory and one 8,192-byte atomic CAS slot",
+    range_id: "browser_threads_run",
+    size_offset: 69,
+    file_offset: 74,
+    capacity: WASM_MODULE_SLOT_MAX_BYTES,
+    header_hex: WASM32_BROWSER_THREADS_HEADER,
+    leaf_hex: STARTER_ATOMIC_CAS32_HEX,
+    starter: "atomically increments i32 at address 0 with a bounded 8-attempt CAS loop",
+    intent: WASM32_BROWSER_THREADS_INTENT,
+    tests: EMPTY_TESTS,
+  },
+  {
+    name: "wasm64-core-threads",
+    target: "wasm64-core-threads",
+    abi: "zerolang-wasm64-threads-v1",
+    summary: "a wasm64-core-threads module with 1..16-page shared Memory64 and one 8,192-byte atomic CAS slot",
+    range_id: "threads_main",
+    size_offset: 77,
+    file_offset: 82,
+    capacity: WASM_MODULE_SLOT_MAX_BYTES,
+    header_hex: WASM64_CORE_THREADS_HEADER,
+    leaf_hex: STARTER_ATOMIC_CAS64_HEX,
+    starter: "atomically increments i64 at address 0 with a bounded 8-attempt CAS loop",
+    intent: WASM64_CORE_THREADS_INTENT,
+    tests: EMPTY_TESTS,
+  },
+  {
+    name: "wasm64-browser-threads",
+    target: "wasm64-browser-threads",
+    abi: "zerolang-wasm64-browser-threads-v1",
+    summary: "a zero-import wasm64-browser-threads module with 1..65536-page shared Memory64 and one 8,192-byte atomic CAS slot",
+    range_id: "browser_threads_run",
+    size_offset: 70,
+    file_offset: 75,
+    capacity: WASM_MODULE_SLOT_MAX_BYTES,
+    header_hex: WASM64_BROWSER_THREADS_HEADER,
+    leaf_hex: STARTER_ATOMIC_CAS64_HEX,
+    starter: "atomically increments i64 at address 0 with a bounded 8-attempt CAS loop",
+    intent: WASM64_BROWSER_THREADS_INTENT,
     tests: EMPTY_TESTS,
   },
 ];

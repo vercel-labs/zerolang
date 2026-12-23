@@ -22,6 +22,8 @@ Use `--target <id>` to select the target architecture. The default target is `li
 | AArch64 Linux | `linux-aarch64`, `arm64`, `aarch64` |
 | WebAssembly (32-bit) | `wasm32`, `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
 | WebAssembly (Memory64) | `wasm64`, `wasm64-core`, `wasm64-browser` |
+| WebAssembly (Threads, 32-bit) | `wasm32-threads`, `wasm32-core-threads`, `wasm32-browser-threads` |
+| WebAssembly (Threads, Memory64) | `wasm64-threads`, `wasm64-core-threads`, `wasm64-browser-threads` |
 
 Unknown targets exit with status `2`. If an ELF64 header at offset `0` declares an `e_machine` value that disagrees with `--target`, the command fails with `target-mismatch` and exits with status `1`.
 
