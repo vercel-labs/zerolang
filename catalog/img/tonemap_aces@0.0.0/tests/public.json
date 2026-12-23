@@ -1,6 +1,49 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "black", "rgb": [0.0, 0.0, 0.0, 0.0] },
-    { "name": "mid_hdr", "rgb": [1.0, 0.5, 4.0, 0.0] }
+    {
+      "name": "black",
+      "buffers": {
+        "consts": "d7a32040d7a32040d7a32040000000008fc2f53c8fc2f53c8fc2f53c000000001f851b401f851b401f851b40000000003d0a173f3d0a173f3d0a173f00000000295c0f3e295c0f3e295c0f3e0000803f0000803f0000803f0000803f00000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "linear_rgb": {
+          "bytes": "00000000000000000000000000000000"
+        }
+      },
+      "returns": {
+        "mapped_rgb": {
+          "bytes": "00000000000000000000000000000000",
+          "tolerance": 0.0001
+        }
+      }
+    },
+    {
+      "name": "mid_hdr",
+      "buffers": {
+        "consts": "d7a32040d7a32040d7a32040000000008fc2f53c8fc2f53c8fc2f53c000000001f851b401f851b401f851b40000000003d0a173f3d0a173f3d0a173f00000000295c0f3e295c0f3e295c0f3e0000803f0000803f0000803f0000803f00000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "linear_rgb": {
+          "bytes": "0000803f0000003f0000804000000000"
+        }
+      },
+      "returns": {
+        "mapped_rgb": {
+          "bytes": "acc54d3f4bc61d3fdd31793f00000000",
+          "tolerance": 0.0001
+        }
+      }
+    }
   ]
 }

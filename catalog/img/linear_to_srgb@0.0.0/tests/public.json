@@ -1,5 +1,37 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "black_mid_white", "n_pixels": 3 }
+    {
+      "name": "black_mid_white",
+      "buffers": {
+        "src": "00000000000000000000000000000000890a5d3e890a5d3e890a5d3e000000000000803f0000803f0000803f00000000",
+        "dst": "000000000000000000",
+        "consts": "1c2e4d3b1c2e4d3b1c2e4d3b1c2e4d3b52b84e4152b84e4152b84e4152b84e413d0a873f3d0a873f3d0a873f3d0a873fae47613dae47613dae47613dae47613d0000803fabaa2a3f398ee3bd88454a3dc9fbebbc86529d3c00007f430000003f"
+      },
+      "params": {
+        "src_rgba32f": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 48
+        },
+        "dst_rgb8": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "n_pixels": 3,
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "converted": 3
+      },
+      "post": {
+        "dst": "000000808080ffffff"
+      }
+    }
   ]
 }

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
@@ -15,7 +15,12 @@ for (const item of readdirSync(root).sort()) {
   if (!statSync(dir).isDirectory()) continue;
   const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
   const casesRaw = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
-  const codeRaw = parseHexInput(readFileSync(join(dir, "x86_64/code.hex"), "utf8"));
+  const codePath = join(dir, "x86_64/code.hex");
+  if (!existsSync(codePath)) {
+    console.log(`${item.padEnd(20)} skipped: no x86-64 code in this bundle`);
+    continue;
+  }
+  const codeRaw = parseHexInput(readFileSync(codePath, "utf8"));
   if (!contractRaw.ok || !casesRaw.ok || !codeRaw.ok) {
     console.log(`${item}: input refused`);
     failed += 1;

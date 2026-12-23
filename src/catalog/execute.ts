@@ -571,6 +571,21 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
     for (const post of plan.post) {
       const offset = bufferOffset(post.buffer);
       if (offset === null) return "the case posts a buffer the plan does not hold";
+      if (plan.postTolerance !== undefined) {
+        const gotHex = bytesToHex(Array.from(after.slice(offset, offset + post.bytes.length)));
+        for (let lane = 0; lane < post.bytes.length / 4; lane++) {
+          const got = f32At(gotHex, lane);
+          const want = f32At(bytesToHex(post.bytes), lane);
+          if (got === null || want === null) return post.buffer + " has an unreadable lane";
+          if (Number.isFinite(want) && !Number.isFinite(got)) {
+            return post.buffer + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want);
+          }
+          if (!withinTolerance(got, want, plan.postTolerance)) {
+            return post.buffer + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want) + " within " + String(plan.postTolerance);
+          }
+        }
+        continue;
+      }
       for (let i = 0; i < post.bytes.length; i++) {
         const got = after[offset + i];
         if (got !== post.bytes[i]) {
