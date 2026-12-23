@@ -1,0 +1,22 @@
+0000: 85 ff                   ; test edi, edi
+0002: 75 03                   ; jne nonzero
+0004: 31 c0                   ; xor eax, eax
+0006: c3                      ; ret
+0007: 78 0b                   ; nonzero: js neg
+0009: 81 ff ff 00 00 00       ; cmp edi, 255
+000f: 77 1e                   ; ja ret_1
+0011: 89 f8                   ; mov eax, edi
+0013: c3                      ; ret
+0014: 83 ff fe                ; neg: cmp edi, -2
+0017: 74 1c                   ; je ret_2
+0019: 83 ff f3                ; cmp edi, -13
+001c: 75 06                   ; jne chk_domain
+001e: b8 7e 00 00 00          ; mov eax, 126
+0023: c3                      ; ret
+0024: 8d 8f f8 03 00 00       ; chk_domain: lea ecx, [rdi+1016]
+002a: 83 f9 0f                ; cmp ecx, 15
+002d: 76 06                   ; jbe ret_2
+002f: b8 01 00 00 00          ; ret_1: mov eax, 1
+0034: c3                      ; ret
+0035: b8 02 00 00 00          ; ret_2: mov eax, 2
+003a: c3                      ; ret
