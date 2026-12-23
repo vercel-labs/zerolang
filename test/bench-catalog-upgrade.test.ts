@@ -9,8 +9,9 @@ import {
   mockProvider,
   parseManifest,
   planCells,
+  formatLogRecord,
   runBenchmark,
-  sanitizeLine,
+  sanitizeText,
   summarize,
 } from "../bench/catalog-upgrade/run.ts";
 
@@ -72,10 +73,51 @@ test("catalog-upgrade cell plan is the full design in a deterministic randomized
 
 test("catalog-upgrade sanitized log drops repository paths and credentials", () => {
   const line = `run at ${ROOT}/bench failed with token=abc123 and sk-ABCDEFGHIJKLMNOPQRSTUV`;
-  const cleaned = sanitizeLine(line, ROOT);
+  const cleaned = sanitizeText(line, ROOT);
   assert.equal(cleaned.includes(ROOT), false);
   assert.equal(cleaned.includes("abc123"), false);
   assert.equal(cleaned.includes("sk-ABCDEFGHIJKLMNOPQRSTUV"), false);
+});
+
+test("catalog-upgrade sanitizer removes a bearer token whole, scheme included", () => {
+  const cases = [
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+    '{"authorization":"Bearer abcdefghijklmnop123456"}',
+    "proxy-authorization=Basic dXNlcjpwYXNzd29yZA==",
+    "header Bearer ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    "api_key: sk-live-abcdefghijklmnopqrstuvwx",
+  ];
+  for (const line of cases) {
+    const cleaned = sanitizeText(line, ROOT);
+    assert.equal(/bearer|basic|digest/i.test(cleaned), false, `scheme survived: ${cleaned}`);
+    assert.equal(/eyJhbGci|abcdefghijklmnop123456|dXNlcjpwYXNzd29yZA|ghp_ABCDEF|sk-live-/.test(cleaned), false, `token survived: ${cleaned}`);
+    assert.ok(cleaned.includes("<redacted>"));
+  }
+});
+
+test("catalog-upgrade log records stay valid JSON for long or credential-ending details", () => {
+  const long = "x".repeat(50_000) + " Authorization: Bearer super-secret-token-value";
+  const record = {
+    cell: 7,
+    task: "crc-fnv-xor",
+    control: "upgraded-catalog",
+    session: 2,
+    total_tokens: 1000,
+    passed: true,
+    detail: long,
+  };
+  const line = formatLogRecord(record, ROOT);
+  const parsed = JSON.parse(line) as Record<string, unknown>;
+  assert.equal(parsed["cell"], 7);
+  assert.equal(parsed["passed"], true);
+  assert.equal(typeof parsed["detail"], "string");
+  const detail = parsed["detail"] as string;
+  assert.ok(detail.length <= 2001, `detail field must be capped, got ${String(detail.length)}`);
+  assert.equal(detail.includes("super-secret-token-value"), false);
+  assert.equal(line.includes("\n"), false);
+
+  const quoted = formatLogRecord({ detail: 'said "Bearer abcdefghijklmnopqrst" and \\ path' }, ROOT);
+  assert.doesNotThrow(() => JSON.parse(quoted));
 });
 
 test("catalog-upgrade harness runs every cell on the offline mock and reports each arm", () => {
@@ -89,6 +131,8 @@ test("catalog-upgrade harness runs every cell on the offline mock and reports ea
   assert.equal(logLines.length, results.length);
   for (const line of logLines) {
     assert.equal(line.includes(ROOT), false, "the raw log must not carry the repository path");
+    const parsed = JSON.parse(line) as Record<string, unknown>;
+    assert.equal(typeof parsed["task"], "string", "every log line must be valid JSON");
   }
   const summary = summarize(m, "mock", "sha256:test", results);
   assert.equal(summary.arms.length, m.controls.length);

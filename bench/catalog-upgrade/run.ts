@@ -254,18 +254,51 @@ export function mockProvider(model: string, seed: number): ModelProvider {
   };
 }
 
+/* Credential shapes, applied to plain text before any JSON serialization. The first two
+ * consume the whole header value, so an `Authorization: Bearer <token>` line loses the
+ * token and not just the scheme. Order matters: the header rules run first. */
 const SECRET_PATTERNS: readonly RegExp[] = [
-  /(?:token|secret|api[_-]?key|authorization)\s*[=:]\s*\S+/gi,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /sk-[A-Za-z0-9]{20,}/g,
+  /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:bearer|basic|digest|negotiate|token)?\s*[^\s"',}]+/gi,
+  /\b(?:bearer|basic|digest)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\b(?:token|secret|api[_-]?key|password|passwd|credential)s?["']?\s*[=:]\s*["']?[^\s"',}]+/gi,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bsk-[A-Za-z0-9_-]{16,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{35}\b/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
 ];
 
-/** A log line with absolute paths, credentials, and environment values removed. */
-export function sanitizeLine(text: string, repoRoot: string): string {
-  let out = text.split(repoRoot).join("<repo>");
+/* Long provider details are capped as a field, before serialization, so a cap can never
+ * truncate a serialized line and leave invalid JSON behind. */
+const MAX_FIELD_CHARS = 2000;
+
+/** Plain text with repository paths, control characters, and credentials removed. */
+export function sanitizeText(text: string, repoRoot: string): string {
+  let out = repoRoot.length > 0 ? text.split(repoRoot).join("<repo>") : text;
   out = out.split("\u0000").join("");
   for (const re of SECRET_PATTERNS) out = out.replace(re, "<redacted>");
-  return out.length > 2000 ? out.slice(0, 2000) + "…" : out;
+  return out;
+}
+
+/** One string field: sanitized, then capped, which is safe because it is still a field. */
+export function sanitizeField(text: string, repoRoot: string): string {
+  const out = sanitizeText(text, repoRoot);
+  return out.length > MAX_FIELD_CHARS ? out.slice(0, MAX_FIELD_CHARS) + "…" : out;
+}
+
+export type LogRecord = Record<string, string | number | boolean | null>;
+
+/** One JSONL line built from a record whose string fields are already sanitized. */
+export function formatLogRecord(record: LogRecord, repoRoot: string): string {
+  const clean: LogRecord = {};
+  for (const key of Object.keys(record)) {
+    const value = record[key];
+    if (typeof value === "string") clean[key] = sanitizeField(value, repoRoot);
+    else clean[key] = value === undefined ? null : value;
+  }
+  return JSON.stringify(clean);
 }
 
 export type ArmSummary = {
@@ -356,8 +389,8 @@ export function runBenchmark(
     const totalTokens = usage.inputTokens + usage.outputTokens;
     results.push({ ...cell, usage, totalTokens });
     logLines.push(
-      sanitizeLine(
-        JSON.stringify({
+      formatLogRecord(
+        {
           cell: cell.index,
           task: cell.task.id,
           control: cell.control.id,
@@ -373,7 +406,7 @@ export function runBenchmark(
           passed: usage.passed,
           hidden_wrong_answers: usage.hiddenWrongAnswers,
           detail: usage.detail,
-        }),
+        },
         repoRoot,
       ),
     );
