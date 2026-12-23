@@ -1031,3 +1031,167 @@ test("security: aliased read-only PT_LOAD file ranges fail closed with elf-rodat
     if (!ra.ok) assert.equal(ra.code, "elf-rodata-limit");
   }
 });
+
+test("security: aliased allocated relocation sections and zero-width reloc floods fail closed within work cap", () => {
+  // 1. Bounded-size static ELF (no PT_DYNAMIC) with 2,500 SHF_ALLOC SHT_REL sections all
+  // aliasing the same 4 KiB page of 256 R_X86_64_NONE entries (640,000 entries > MAX_ELF_RELOCS).
+  const aliasCount = 2500;
+  const relPageSize = 4096; // 256 SHT_REL entries (16 bytes each), all zero => R_X86_64_NONE
+  const shoff = 0x3000;
+  const shCount = 2 + aliasCount;
+  const aliasedRel = new Uint8Array(shoff + shCount * 64);
+  aliasedRel[0] = 0x7f;
+  aliasedRel[1] = 0x45;
+  aliasedRel[2] = 0x4c;
+  aliasedRel[3] = 0x46;
+  aliasedRel[4] = 2; // ELF64
+  aliasedRel[5] = 1; // LE
+  aliasedRel[6] = 1;
+  w16(aliasedRel, 16, 2); // ET_EXEC
+  w16(aliasedRel, 18, 62); // x86_64
+  w32(aliasedRel, 20, 1);
+  w64(aliasedRel, 24, 0x1000);
+  w64(aliasedRel, 32, 64);
+  w64(aliasedRel, 40, shoff);
+  w16(aliasedRel, 52, 64);
+  w16(aliasedRel, 54, 56);
+  w16(aliasedRel, 56, 2); // 1 RX + 1 RW PT_LOAD
+  w16(aliasedRel, 58, 64);
+  w16(aliasedRel, 60, shCount);
+  // phdr 0: RX code at 0x1000
+  w32(aliasedRel, 64, 1);
+  w32(aliasedRel, 68, 5);
+  w64(aliasedRel, 72, 0x1000);
+  w64(aliasedRel, 80, 0x1000);
+  w64(aliasedRel, 88, 0x1000);
+  w64(aliasedRel, 96, SUM_LEAF_X64.length);
+  w64(aliasedRel, 104, SUM_LEAF_X64.length);
+  w64(aliasedRel, 112, 0x1000);
+  // phdr 1: RW page at 0x2000 holding 256 zeroed SHT_REL entries
+  w32(aliasedRel, 120, 1);
+  w32(aliasedRel, 124, 6);
+  w64(aliasedRel, 128, 0x2000);
+  w64(aliasedRel, 136, 0x2000);
+  w64(aliasedRel, 144, 0x2000);
+  w64(aliasedRel, 152, relPageSize);
+  w64(aliasedRel, 160, relPageSize);
+  w64(aliasedRel, 168, 0x1000);
+  for (let i = 0; i < SUM_LEAF_X64.length; i++) aliasedRel[0x1000 + i] = SUM_LEAF_X64[i]!;
+  // shdr 1: .text
+  w32(aliasedRel, shoff + 64 + 4, 1);
+  w64(aliasedRel, shoff + 64 + 8, 6);
+  w64(aliasedRel, shoff + 64 + 16, 0x1000);
+  w64(aliasedRel, shoff + 64 + 24, 0x1000);
+  w64(aliasedRel, shoff + 64 + 32, SUM_LEAF_X64.length);
+  // shdr 2..2+aliasCount-1: aliased SHF_ALLOC SHT_REL sections all at VA/off 0x2000
+  for (let i = 0; i < aliasCount; i++) {
+    const at = shoff + (2 + i) * 64;
+    w32(aliasedRel, at + 4, 9); // SHT_REL
+    w64(aliasedRel, at + 8, 2); // SHF_ALLOC
+    w64(aliasedRel, at + 16, 0x2000);
+    w64(aliasedRel, at + 24, 0x2000);
+    w64(aliasedRel, at + 32, relPageSize);
+    w64(aliasedRel, at + 56, 16);
+  }
+  const aliasedRes = parseForeignElf(aliasedRel);
+  assert.equal(aliasedRes.ok, false, "overlapping SHF_ALLOC SHT_REL sections must be rejected");
+
+  // 2. Same attack with SHT_RELR empty bitmap words (base + 511 empty bitmaps x 1100 aliases).
+  const aliasedRelr = new Uint8Array(aliasedRel);
+  w64(aliasedRelr, 0x2000, 0x2000); // base word (even)
+  for (let w = 1; w < relPageSize / 8; w++) {
+    w64(aliasedRelr, 0x2000 + w * 8, 1); // empty bitmap word (odd, zero high bits)
+  }
+  for (let i = 0; i < aliasCount; i++) {
+    const at = shoff + (2 + i) * 64;
+    w32(aliasedRelr, at + 4, 19); // SHT_RELR
+    w64(aliasedRelr, at + 56, 8);
+  }
+  const aliasedRelrRes = parseForeignElf(aliasedRelr);
+  assert.equal(aliasedRelrRes.ok, false, "overlapping SHF_ALLOC SHT_RELR sections must be rejected");
+
+  // 3. Non-overlapping DT_REL + DT_JMPREL totaling 600,000 R_X86_64_NONE entries (> MAX_ELF_RELOCS)
+  // must still hit the per-entry work cap even though width === 0 pushes zero byte intervals.
+  const entriesEach = 300_000;
+  const tableBytes = entriesEach * 16; // 4,800,000 bytes each
+  const dynOff = 0x2000;
+  const rel1Off = 0x3000;
+  const rel2Off = rel1Off + tableBytes;
+  const bigRwSize = (rel2Off + tableBytes) - dynOff;
+  const nonOverlap = new Uint8Array(rel2Off + tableBytes);
+  nonOverlap[0] = 0x7f;
+  nonOverlap[1] = 0x45;
+  nonOverlap[2] = 0x4c;
+  nonOverlap[3] = 0x46;
+  nonOverlap[4] = 2;
+  nonOverlap[5] = 1;
+  nonOverlap[6] = 1;
+  w16(nonOverlap, 16, 3); // ET_DYN
+  w16(nonOverlap, 18, 62);
+  w32(nonOverlap, 20, 1);
+  w64(nonOverlap, 24, 0x1000);
+  w64(nonOverlap, 32, 64);
+  w16(nonOverlap, 52, 64);
+  w16(nonOverlap, 54, 56);
+  w16(nonOverlap, 56, 3); // RX + RW + PT_DYNAMIC
+  // phdr 0: RX
+  w32(nonOverlap, 64, 1);
+  w32(nonOverlap, 68, 5);
+  w64(nonOverlap, 72, 0x1000);
+  w64(nonOverlap, 80, 0x1000);
+  w64(nonOverlap, 88, 0x1000);
+  w64(nonOverlap, 96, SUM_LEAF_X64.length);
+  w64(nonOverlap, 104, SUM_LEAF_X64.length);
+  w64(nonOverlap, 112, 0x1000);
+  for (let i = 0; i < SUM_LEAF_X64.length; i++) nonOverlap[0x1000 + i] = SUM_LEAF_X64[i]!;
+  // phdr 1: RW covering dyn + rel1 + rel2
+  w32(nonOverlap, 120, 1);
+  w32(nonOverlap, 124, 6);
+  w64(nonOverlap, 128, dynOff);
+  w64(nonOverlap, 136, dynOff);
+  w64(nonOverlap, 144, dynOff);
+  w64(nonOverlap, 152, bigRwSize);
+  w64(nonOverlap, 160, bigRwSize);
+  w64(nonOverlap, 168, 0x1000);
+  // PT_DYNAMIC entries: DT_REL, DT_RELSZ, DT_RELENT, DT_JMPREL, DT_PLTRELSZ, DT_PLTREL=DT_REL, DT_NULL
+  const dynPairs: [number, number][] = [
+    [17, rel1Off],
+    [18, tableBytes],
+    [19, 16],
+    [23, rel2Off],
+    [2, tableBytes],
+    [20, 17],
+    [0, 0],
+  ];
+  const dynSize = dynPairs.length * 16;
+  for (let i = 0; i < dynPairs.length; i++) {
+    w64(nonOverlap, dynOff + i * 16, dynPairs[i]![0]);
+    w64(nonOverlap, dynOff + i * 16 + 8, dynPairs[i]![1]);
+  }
+  // phdr 2: PT_DYNAMIC
+  w32(nonOverlap, 176, 2);
+  w32(nonOverlap, 180, 6);
+  w64(nonOverlap, 184, dynOff);
+  w64(nonOverlap, 192, dynOff);
+  w64(nonOverlap, 200, dynOff);
+  w64(nonOverlap, 208, dynSize);
+  w64(nonOverlap, 216, dynSize);
+  w64(nonOverlap, 224, 8);
+
+  const zeroWidthRes = parseForeignElf(nonOverlap);
+  assert.equal(zeroWidthRes.ok, false, "zero-width relocation entries must still count toward MAX_ELF_RELOCS");
+  if (!zeroWidthRes.ok) assert.equal(zeroWidthRes.code, "elf-reloc-unsupported");
+
+  // 4. Overlapping PT_DYNAMIC relocation tables (DT_RELA and DT_JMPREL aliasing the same VA) must be rejected.
+  const overlapDyn = buildSyntheticElf({
+    dynamicRelas: [{ offset: 0x3500, rType: 8 }],
+    extraDynamicTags: [
+      [23, 0x3100], // DT_JMPREL -> same VA as DT_RELA
+      [2, 24],      // DT_PLTRELSZ
+      [20, 7],      // DT_PLTREL = DT_RELA
+    ],
+  });
+  const overlapDynRes = parseForeignElf(overlapDyn);
+  assert.equal(overlapDynRes.ok, false, "overlapping PT_DYNAMIC relocation tables must be rejected");
+  if (!overlapDynRes.ok) assert.equal(overlapDynRes.code, "elf-reloc-conflict");
+});
