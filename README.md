@@ -101,8 +101,19 @@ The `zerolang-leaf-darwin-arm64-v1` profile requires verification and runs in th
 built-in AArch64 emulator on every host. Use `--target darwin-aarch64` with `fmt`,
 `lint`, `lint-offsets`, and `offset propose --file` for Arm64 hex sources.
 `zero verify-macho --macho <path>` checks the layout of a thin macOS Arm64 executable.
-It leaves instructions and signatures unchecked. Mach-O projects and native execution
-remain unavailable.
+It leaves instructions and signatures unchecked.
+
+To run a project natively on Apple silicon, start with the pinned Mach-O template.
+The starter counts the three input bytes and prints `3` followed by a newline.
+
+```sh
+zero new count --target darwin-aarch64
+zero verify --project count --full
+zero run-macho --project count --stdin-hex 616263
+```
+
+`run-macho` verifies the editable leaf and fixed startup, ad-hoc signs a temporary
+copy, and launches it through macOS `sandbox-exec`. The project stays unsigned.
 
 For WebAssembly (`wasm32-*` and `wasm64-*`), author a `.wasm` module as hex, pack it, check it with
 `zero validate-wasm` and `zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in

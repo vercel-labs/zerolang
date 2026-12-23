@@ -140,6 +140,14 @@ caller runs with a contract attached.
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
 | `catalog-range` | <Num>0</Num> | `observe --flow` names a range that holds a catalog placement, so no leaf state exists for it. The range was read and the report is `ok`, and the refusal sits in its `flow` field |
 
+## `run-macho` and Darwin projects
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `macho-envelope` | 1 | The pinned image, slot or signed code differs from the expected bytes |
+| `macho-run` | 1 | The sandbox failed, the run exceeded a limit or the guest failed to return a decimal line |
+| `host-unavailable` | 2 | Apple silicon macOS, private staging or ad-hoc signing is unavailable |
+
 ## `verify-macho`
 
 `macho-layout` exits 1 when the image exceeds 64 MiB or fails a layout check.

@@ -9,6 +9,7 @@
  * library happens to lay out keys.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { MACHO_PIN, matchesMachOEnvelope } from "../verify/macho.ts";
 
 import {
   hasElfMagic,
@@ -412,6 +413,10 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       message: "the receipt has no envelope digest",
       field: "envelope_digest",
     });
+  } else if (receipt.target === "darwin-aarch64") {
+    if (receipt.envelope_digest !== MACHO_PIN || !matchesMachOEnvelope(artifacts.app)) {
+      problems.push({ code: "envelope-mismatch", message: "Mach-O envelope differs from its pin", field: "envelope_digest" });
+    }
   } else if (receipt.envelope_digest === NONE_ENVELOPE_DIGEST) {
     if (hasElfMagic(artifacts.app)) {
       problems.push({

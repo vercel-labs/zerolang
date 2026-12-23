@@ -19,6 +19,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { readRegularBytesBounded } from "./io.ts";
 import { isArm64Target, isLeafTarget } from "../arch/descriptor.ts";
 import {
   clampLimits,
@@ -264,12 +265,6 @@ type BoundedSeedRead =
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const SEED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
-const BOUNDED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
-
-type BoundedBytesRead =
-  | { ok: true; bytes: Uint8Array }
-  | { ok: false; kind: "unreadable" | "non-regular" }
-  | { ok: false; kind: "too-large"; size: number };
 
 function clampWhole(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -277,43 +272,6 @@ function clampWhole(value: number, min: number, max: number): number {
   if (whole < min) return min;
   if (whole > max) return max;
   return whole;
-}
-
-/**
- * Opens a file non-blocking, verifies it is a regular file, checks `fstat` size before
- * allocating, and reads at most `maxBytes + 1` bytes.
- */
-export function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRead {
-  let fd = -1;
-  try {
-    fd = openSync(path, BOUNDED_OPEN_FLAGS);
-  } catch {
-    return { ok: false, kind: "unreadable" };
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (stat.isFile() === false) {
-      return { ok: false, kind: "non-regular" };
-    }
-    if (stat.size > maxBytes) {
-      return { ok: false, kind: "too-large", size: stat.size };
-    }
-    // One extra byte detects a file growing between fstat and read without a second copy.
-    const buf = Buffer.alloc(stat.size + 1);
-    let total = 0;
-    while (total < buf.length) {
-      const n = readSync(fd, buf, total, buf.length - total, null);
-      if (n === 0) break;
-      total += n;
-    }
-    if (total > maxBytes) return { ok: false, kind: "too-large", size: total };
-    if (total !== stat.size) return { ok: false, kind: "unreadable" };
-    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
-  } catch {
-    return { ok: false, kind: "unreadable" };
-  } finally {
-    closeSync(fd);
-  }
 }
 
 /**

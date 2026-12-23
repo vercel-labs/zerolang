@@ -122,7 +122,7 @@ a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note dec
 the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
 `0x2100`, and RW scratch at `0x4000`), and `elf64-pie-arm64` (Linux AArch64 static PIE ELF64
 with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
-RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
+RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). ELF templates also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
 `cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
@@ -165,7 +165,8 @@ the verifier to recognize new frame records.
 Verification reports include `"scope": "leaf-only"` and
 `"project_and_prove_supported": false`. A verified leaf exits 0. A rejected leaf
 exits 1. An incompatible profile, ELF input, call table, contract, address option,
-or read-only data option exits 2. This target has no project support.
+or read-only data option exits 2. A project may embed this isolated leaf in the
+pinned Mach-O template. Functional proving remains unavailable.
 
 `run-leaf` and `trace-leaf` verify the same profile before interpreting the bytes
 in the built-in Arm64 emulator. `--unverified` exits 2. The emulator exposes no
@@ -176,7 +177,39 @@ and both `can_verify` and `can_run` are true on every host.
 
 `fmt`, `lint`, `lint-offsets`, and file-based `offset propose` accept
 `--target darwin-aarch64` and use the AArch64 instruction and branch rules.
-Only the leaf verifier enforces the Darwin leaf profile.
+The leaf verifier enforces the Darwin register and memory rules.
+
+### macOS Arm64 projects
+
+`zero new <dir> --target darwin-aarch64` selects `macho64-pie`. The equivalent
+explicit form is `zero create <dir> --template macho64-pie`. The ABI is
+`zerolang-leaf-darwin-arm64-v1`. The 16,400-byte unsigned image starts at
+`LC_MAIN` offset `0x300`. Its only range is `leaf_main` at `0x400`, with capacity
+256 bytes, a positive multiple of four used bytes and `brk #0` padding.
+The project cannot set custom ranges, allowed edges, catalog placements or
+`allowed_syscalls`. Only the startup routine issues `read`, `write` and `exit`.
+
+The receipt's `envelope_digest` is SHA-256 over `app[0:0x400]` followed by
+`app[0x500:0x4010]`, with exclusive end offsets. Its required value is
+`sha256:6e9a95bbc2c85e0c7bb8a8506d8ab9eaa44ea797b53225b73a82e36102577714`.
+An altered envelope or slot fails with `macho-envelope`. Public cases and
+coverage use the Arm64 emulator. Project verification checks the pin and
+padding even on a receipt cache hit.
+
+`zero run-macho --project <dir> [--stdin <path> | --stdin-hex <hex>] [--json]`
+requires Apple silicon macOS. Input defaults to empty and is limited to 4096 bytes.
+The command rechecks the leaf, signs a private copy with `codesign`, verifies
+the signature, checks the layout and compares the full 512-byte text section
+to the verified snapshot. It uses a deny-by-default `sandbox-exec` profile
+with loader access, a two-second timeout and a 4096-byte capture limit.
+There is no unsandboxed or unverified mode. The working image stays unsigned.
+
+Exit 0 reports `ok: true`, `code: "exited"`, `target: "darwin-aarch64"`,
+`sandbox: "sandbox-exec"`, `signature: "ad-hoc"`, `exit: 0` and `stdout` as a
+signed decimal line including its newline. Exit 1 covers verification refusals
+and `macho-run` failures. These report `ok: false`, `code` and `message`.
+Usage and input errors exit 2, as does `host-unavailable` for an unsupported
+host, staging failure or signing failure.
 
 ### macOS Arm64 Mach-O layout
 

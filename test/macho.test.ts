@@ -7,6 +7,91 @@ import { MAX_MACHO_BYTES, verifyMachOLayout } from "../src/verify/macho.ts";
 import { packHexWithGaps } from "../src/verify/source-map.ts";
 import { ROOT, runCli } from "./harness.ts";
 
+const words = "test/fixtures/arm64/count-words.hex";
+const native = process.platform === "darwin" && process.arch === "arm64";
+
+function check(args: string[], status = 0) {
+  const result = runCli(args);
+  assert.equal(result.status, status, result.stdout + result.stderr);
+  return JSON.parse(result.stdout || result.stderr);
+}
+
+test("Darwin projects bind the startup, slot and leaf to the revision", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-darwin-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = ["--project", dir];
+  const slot = [...project, "--range", "leaf_main"];
+  const app = join(dir, "app");
+  const root = check(["new", dir, "--target", "darwin-aarch64"]);
+  assert.equal(root.template, "macho64-pie");
+  assert.equal(check(["verify-macho", "--macho", app]).entry_offset, 0x300);
+  assert.equal(check(["verify", ...project, "--full"]).verified_ranges, 1);
+  assert.equal(check(["observe", ...slot, "--flow"]).flow.steps.length, 2);
+  check(["verify-elf", ...project, "--elf", app], 1);
+  check(["run-macho", ...project, "--unverified"], 2);
+  check(["run-macho", ...project, "--stdin-hex", "ff".repeat(4097)], 2);
+  check(["run-macho", ...project, "--stdin", app, "--stdin-hex", "ff"], 2);
+  const original = readFileSync(app);
+  check(["write", ...slot, "--leaf-hex", "010000d4 c0035fd6"], 1);
+  check(["write", ...slot, "--leaf-hex", "fd7bbfa9 000080d2 fd7bc1a8 c0035fd6"], 1);
+  assert.deepEqual(readFileSync(app), original);
+  const cases = join(dir, "cases.json");
+  writeFileSync(cases, JSON.stringify({ cases: [{ name: "two", stdin_hex: "610962", stdout: "2\n", exit: 0 }] }));
+  const written = check(["write", ...slot, "--leaf-file", words, "--tests-file", cases]);
+  assert.equal(written.cases[0].ok, true);
+  assert.equal(check(["test", ...project, "--coverage"]).recorded_cases, 1);
+  assert.equal(check(["verify", ...project]).cached_ranges, 1);
+  check(["receipt", ...project]);
+  check(["rollback", ...project, "--to", root.revision]);
+  assert.deepEqual(readFileSync(app), original);
+  check(["edit", ...slot, "--offset", "0", "--expected", "e00301aa", "--new", "20058092"]);
+  check(["receipt", ...project]);
+  if (native) assert.equal(check(["run-macho", ...project]).stdout, "-42\n");
+  else assert.equal(check(["run-macho", ...project], 2).code, "host-unavailable");
+
+  for (const pos of [0, 0x1c0, 0x408, 0x4000]) {
+    const damaged = Buffer.from(original);
+    damaged[pos] = 0xff;
+    writeFileSync(app, damaged);
+    for (const cmd of ["verify", "run-macho"]) assert.equal(check([cmd, ...project], 1).code, "macho-envelope");
+  }
+  // A well-formed executable with a different startup must never reach the launcher.
+  const greeting = join(dir, "hello");
+  check(["pack", "--file", "test/fixtures/arm64/macho-hello.hex", "--out", greeting]);
+  assert.equal(check(["verify-macho", "--macho", greeting]).text.size, 32);
+  writeFileSync(app, readFileSync(greeting));
+  assert.equal(check(["run-macho", ...project], 1).code, "macho-envelope");
+  writeFileSync(app, original);
+  const spec = join(dir, "project.json");
+  const file = JSON.parse(readFileSync(spec, "utf8"));
+  file.ranges[0].file_offset += 4;
+  writeFileSync(spec, JSON.stringify(file));
+  assert.equal(check(["run-macho", ...project], 1).code, "macho-envelope");
+});
+
+test("native Darwin execution matches emulation and never signs the working app", { skip: !native }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-mac-run-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = ["--project", dir];
+  const input = join(dir, "input");
+  const code = join(dir, "words");
+  check(["create", dir, "--template", "macho64-pie"]);
+  assert.equal(check(["run-macho", ...project, "--stdin-hex", "0041ff42"]).stdout, "4\n");
+  check(["write", ...project, "--range", "leaf_main", "--leaf-file", words]);
+  check(["pack", "--file", words, "--out", code]);
+  const app = join(dir, "app");
+  const before = readFileSync(app);
+  for (const text of ["", "a\tb\nनमस्ते दुनिया", "a ".repeat(2048)]) {
+    writeFileSync(input, text);
+    const expected = check(["run-leaf", "--target", "darwin-aarch64", "--code", code, "--stdin", input]);
+    const run = check(["run-macho", ...project, "--stdin", input]);
+    assert.equal(run.sandbox, "sandbox-exec");
+    assert.equal(run.stdout, expected.resultDec + "\n");
+  }
+  assert.deepEqual(readFileSync(app), before);
+  check(["receipt", ...project]);
+});
+
 const fixture = join(ROOT, "test/fixtures/arm64/macho-return.hex");
 const packed = packHexWithGaps(readFileSync(fixture, "utf8"));
 assert.ok(packed.ok);

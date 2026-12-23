@@ -15,7 +15,9 @@ and `catalog place`, which publishes a revision). `verify`, `audit`, `verify-elf
 
 ## `zero verify`
 
-Verifies a whole project in one command (`linux-x86_64` or `linux-aarch64`):
+Verifies a whole project for `linux-x86_64`, `linux-aarch64`, or `darwin-aarch64`.
+For Darwin, Zero checks the pinned Mach-O startup, the fixed slot and its trap
+padding before checking the leaf. Use `--full` to repeat the leaf proof.
 
 1. Checks the ELF64 container when `app` carries an ELF64 header (`W^X`, non-executable stack,
    pinned startup envelope, trap padding, guard gaps, x86-64 CET or AArch64 BTI/PAC notes, and

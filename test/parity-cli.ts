@@ -155,6 +155,12 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
   { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
   { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
+  { args: (dir) => ["new", join(dir, "mac"), "--target", "darwin-aarch64"] },
+  { args: (dir) => ["verify", "--project", join(dir, "mac"), "--full"] },
+  { args: (dir) => ["write", "--project", join(dir, "mac"), "--range", "leaf_main", "--leaf-file", "test/fixtures/arm64/count-words.hex"] },
+  { args: (dir) => ["receipt", "--project", join(dir, "mac")] },
+  { args: (dir) => ["run-macho", "--project", join(dir, "mac"), "--stdin-hex", "610962"] },
+  { args: (dir) => ["run-macho", "--project", join(dir, "mac"), "--unverified"] },
   // Coverage CLI usage, empty-directory merge refusal, and AArch64 report parity.
   { args: () => ["coverage"] },
   { args: () => ["coverage", "merge"] },

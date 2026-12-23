@@ -62,7 +62,7 @@ test("per-form policy table and capability partial order behave deterministicall
   assert.equal(isProjectSupportedProfile("zerolang-avx2-v1"), true);
   assert.equal(isProveFunctionalSupportedProfile("zerolang-avx2-v1"), true);
   assert.equal(profileScope("zerolang-leaf-darwin-arm64-v1"), "leaf-only");
-  assert.equal(isProjectSupportedProfile("zerolang-leaf-darwin-arm64-v1"), false);
+  assert.equal(isProjectSupportedProfile("zerolang-leaf-darwin-arm64-v1"), true);
   assert.equal(isProveFunctionalSupportedProfile("zerolang-leaf-darwin-arm64-v1"), false);
   assert.equal(NON_OVERRIDABLE_CODES.indexOf("profile-verify-only") >= 0, true);
 });

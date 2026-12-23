@@ -433,6 +433,7 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Exp
   }
 
   const target = targetArg ?? DEFAULT_ARCH_ID;
+  if (target === "darwin-aarch64") return usageResult("use verify-leaf directly for darwin-aarch64");
   if (isKnownTarget(target) === false) {
     return usageResult(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
   }

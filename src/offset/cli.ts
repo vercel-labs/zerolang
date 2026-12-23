@@ -15,7 +15,7 @@
  */
 import { readFileSync } from "node:fs";
 
-import { DEFAULT_ARCH, archById, archForLeaf, isLeafTarget, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, projectArch, archForLeaf, isLeafTarget, type ArchDescriptor } from "../arch/descriptor.ts";
 import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
@@ -183,7 +183,7 @@ export function offsetCommand(args: OffsetArgs): number {
       return refuse(loaded.code, loaded.message, null);
     }
     projectTarget = loaded.project.file.target;
-    arch = archById(projectTarget) ?? DEFAULT_ARCH;
+    arch = projectArch(projectTarget) ?? DEFAULT_ARCH;
     const range = findRange(loaded.project, rangeId);
     if (range === null) {
       return refuse("range-unknown", "no range named " + rangeId, null);

@@ -103,9 +103,9 @@ export function profileScope(profileId: string): ProfileScope {
   return profileId === "zerolang-leaf-darwin-arm64-v1" ? "leaf-only" : "full";
 }
 
-/** True when `profileId` is accepted for projects (`create`, `verify --project`, `verify-elf`). */
+/** A Darwin project contains a single isolated leaf in a pinned Mach-O envelope. */
 export function isProjectSupportedProfile(profileId: string): boolean {
-  return profileScope(profileId) === "full";
+  return profileScope(profileId) !== "verify-only";
 }
 
 /** True when `profileId` is accepted for functional proving (`--mode functional` / `--mode full`). */

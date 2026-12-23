@@ -1,6 +1,6 @@
 ---
 title: Host execution commands
-description: Flags, isolation, hardware slots, and JSON verdicts for run-leaf, trace-leaf, run-elf, and profile
+description: Flags, isolation, hardware slots, and JSON verdicts for run-leaf, trace-leaf, run-elf, run-macho, and profile
 summary: Execute verified leaves and static ELF64 programs inside guest-exec, record instruction traces, and map recorded samples to source lines.
 related:
   - /docs/cli
@@ -25,6 +25,26 @@ through `wsl.exe -e`, passes each path in the guest's form (`C:\work` is `/mnt/c
 the run's directory with `--cd`. A host with WSL2 not installed is refused with `wsl-missing`, a
 host with no distribution with `wsl-no-distribution`, and a default distribution running WSL1 with
 `wsl-not-wsl2`. Each exits 2, and the detail names the command that fixes it.
+
+## `zero run-macho`
+
+Run the current `macho64-pie` project on Apple silicon macOS.
+
+```sh
+zero new count --target darwin-aarch64
+zero run-macho --project count --stdin-hex 0041ff42
+```
+
+The starter returns the byte count. The JSON field `stdout` contains `"4\n"`.
+Use `--stdin <file>` for binary input or omit both input flags for empty input.
+The limit is 4,096 bytes.
+
+Zero checks the startup and verifies the leaf on each run. It ad-hoc signs a
+private copy, verifies its signature and compares the code bytes. The copy
+runs under `sandbox-exec` with a two-second timeout and no network or project
+file access. If the sandbox fails, the command stops. The original `app`
+and its receipt stay unchanged. Use `zero test` to run public cases in the
+emulator on other hosts.
 
 ## `zero run-leaf` and `zero trace-leaf`
 

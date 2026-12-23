@@ -2578,7 +2578,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
   // all authored and catalog executable spans.
   const activeProfile = options.profile ?? null;
-  if (activeProfile !== null && !isProjectSupportedProfile(activeProfile.id)) {
+  if (activeProfile !== null && (activeProfile.target === "darwin-aarch64" || !isProjectSupportedProfile(activeProfile.id))) {
     return refuse(
       "profile-verify-only",
       "profile " + activeProfile.id + " is verify-only and is not supported for ELF verification",

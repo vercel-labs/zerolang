@@ -440,6 +440,11 @@ export function archForLeaf(target: LeafTarget): ArchDescriptor {
   return arch;
 }
 
+/** Projects share instruction decoding and trap padding, never OS loaders. */
+export function projectArch(target: string): ArchDescriptor | null {
+  return isLeafTarget(target) ? archForLeaf(target) : null;
+}
+
 export function isSupportedArch(target: string): target is ArchId {
   return target === "linux-x86_64" || target === "linux-aarch64";
 }

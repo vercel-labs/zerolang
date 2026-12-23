@@ -16,7 +16,8 @@ import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
-import { hostCommand, readRegularBytesBounded } from "./host/cli.ts";
+import { hostCommand } from "./host/cli.ts";
+import { readRegularBytesBounded } from "./host/io.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
@@ -37,7 +38,7 @@ import {
 } from "./verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
 import { MAX_MACHO_BYTES, verifyMachOLayout } from "./verify/macho.ts";
-import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
+import { defaultAbiForTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import {
@@ -559,7 +560,7 @@ function verifyCommand(args: readonly string[]): number {
   }
 
   if (!isLeafTarget(target)) {
-    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}, darwin-aarch64`);
+    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
   }
   const profile = profileForLeaf(target, profileArg);
   if (profile === null) {
@@ -736,10 +737,10 @@ function inferContractCommand(args: readonly string[]): number {
   }
 
   const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
-  if (isKnownTarget(target) === false || isWasmTarget(target)) {
+  const arch = archById(target);
+  if (arch === null) {
     return usageError(`infer-contract does not support target "${target}"`);
   }
-  const arch = archById(target) ?? DEFAULT_ARCH;
   let profile: LeafProfile = defaultProfileForArch(arch);
   if (profileArg !== null) {
     const resolved = profileByIdForArch(arch, profileArg);

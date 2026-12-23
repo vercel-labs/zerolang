@@ -3,6 +3,31 @@
  * A layout verdict says nothing about the instructions or signature authenticity.
  */
 import { createHash } from "node:crypto";
+import { AARCH64_ARCH, trapByteAt } from "../arch/descriptor.ts";
+import type { RangeSpec } from "../project/project.ts";
+import { MACHO_PIE } from "../templates/templates.ts";
+
+/** Pin every byte outside leaf_main, including load commands and __LINKEDIT. */
+export const MACHO_PIN = "sha256:6e9a95bbc2c85e0c7bb8a8506d8ab9eaa44ea797b53225b73a82e36102577714";
+
+export function matchesMachOEnvelope(app: readonly number[]): boolean {
+  if (app.length !== MACHO_PIE.image_size) return false;
+  const hash = createHash("sha256");
+  hash.update(Buffer.from(app.slice(0, MACHO_PIE.file_offset)));
+  hash.update(Buffer.from(app.slice(MACHO_PIE.file_offset + MACHO_PIE.capacity)));
+  return "sha256:" + hash.digest("hex") === MACHO_PIN;
+}
+
+export function validMachOSlot(app: readonly number[], ranges: readonly RangeSpec[]): boolean {
+  const slot = ranges[0];
+  if (ranges.length !== 1 || !slot || slot.range_id !== MACHO_PIE.range_id || slot.catalog !== undefined ||
+      slot.file_offset !== MACHO_PIE.file_offset || slot.capacity !== MACHO_PIE.capacity ||
+      slot.allowed_edges.length !== 0 || !slot.used_length || slot.used_length % 4 !== 0) return false;
+  for (let i = slot.used_length; i < slot.capacity; i++) {
+    if (app[slot.file_offset + i] !== trapByteAt(AARCH64_ARCH, i - slot.used_length)) return false;
+  }
+  return true;
+}
 
 export const MAX_MACHO_BYTES = 64 * 1024 * 1024;
 const PAGE = 0x4000;

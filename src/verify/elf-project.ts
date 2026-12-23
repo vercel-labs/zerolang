@@ -137,6 +137,9 @@ export function verifyElfAgainstProject(
   if (loaded.ok === false) {
     return { status: "project", code: loaded.code, message: loaded.message };
   }
+  if (loaded.project.file.target === "darwin-aarch64") {
+    return { status: "project", code: "project-invalid", message: "a Darwin project cannot verify an ELF image" };
+  }
   const ranges: AuthoredRange[] = [];
   for (const range of loaded.project.file.ranges) {
     ranges.push({

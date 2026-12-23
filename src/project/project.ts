@@ -9,11 +9,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, projectArch, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
+import { readRegularBytesBounded } from "../host/io.ts";
 import type { CatalogRange } from "../verify/elf.ts";
+import { DARWIN_ARM64_PROFILE } from "../verify/isa-arm64.ts";
+import { matchesMachOEnvelope, validMachOSlot } from "../verify/macho.ts";
 import { isProjectSupportedProfile } from "../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
@@ -89,6 +92,7 @@ export const DEFAULT_TARGET = "linux-x86_64";
 
 export const KNOWN_TARGETS: readonly string[] = [
   ...SUPPORTED_ARCHS,
+  "darwin-aarch64",
   ...WASM_TARGETS,
 ];
 
@@ -109,6 +113,7 @@ export function isKnownTarget(target: string): boolean {
 }
 
 export function defaultAbiForTarget(target: string): string | null {
+  if (target === "darwin-aarch64") return DARWIN_ARM64_PROFILE.abi;
   const arch = archById(target);
   if (arch !== null) {
     return defaultProfileForArch(arch).abi;
@@ -121,7 +126,7 @@ export function trapByteForTarget(target: string): number {
   if (isWasmTarget(target)) {
     return WASM_TRAP_BYTE;
   }
-  const arch = archById(target);
+  const arch = projectArch(target);
   if (arch !== null) {
     return arch.trapPattern[0] as number;
   }
@@ -134,7 +139,7 @@ export type RangeBounds =
 
 /** Resolves the slot capacity bound for a `(target, abi)` pair across native and wasm32 targets. */
 export function rangeBoundsFor(target: string, abi: string): RangeBounds {
-  const arch = archById(target);
+  const arch = projectArch(target);
   if (arch !== null) {
     if (!isProjectSupportedProfile(abi)) {
       return {
@@ -143,7 +148,7 @@ export function rangeBoundsFor(target: string, abi: string): RangeBounds {
         message: `profile ${abi} does not support projects, ELF binaries, or functional proving`,
       };
     }
-    const profile = profileForAbi(abi, arch);
+    const profile = projectProfileFor(target, abi);
     if (profile === null) {
       return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
     }
@@ -164,6 +169,12 @@ export function rangeBoundsFor(target: string, abi: string): RangeBounds {
  */
 export function profileForAbi(abi: string, arch: ArchDescriptor = DEFAULT_ARCH): LeafProfile | null {
   return profileForAbiForArch(arch, abi);
+}
+
+export function projectProfileFor(target: string, abi: string): LeafProfile | null {
+  if (target === "darwin-aarch64") return abi === DARWIN_ARM64_PROFILE.abi ? DARWIN_ARM64_PROFILE : null;
+  const arch = archById(target);
+  return arch === null ? null : profileForAbi(abi, arch);
 }
 
 export function projectPath(dir: string): string {
@@ -387,14 +398,6 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     }
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
   }
-  // A native target also has to name an ABI its architecture descriptor knows. A wasm
-  // target's ABI is the one its target names, and `rangeBoundsFor` has just checked it.
-  if (isWasmTarget(parsed.target) === false) {
-    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
-    if (profileForAbi(parsed.abi, arch) === null) {
-      return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
-    }
-  }
   if (Array.isArray(parsed.ranges) === false) {
     return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
   }
@@ -532,7 +535,7 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     parsed.memory_subregions = checkedSubs.regions;
   }
   if (parsed.allowed_syscalls !== undefined) {
-    if (isWasmTarget(parsed.target)) {
+    if (isWasmTarget(parsed.target) || parsed.target === "darwin-aarch64") {
       return {
         ok: false,
         code: "project-invalid",
@@ -586,15 +589,23 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
-  let app: number[] = [];
-  if (existsSync(join(dir, "app"))) {
-    const bytes = readFileSync(join(dir, "app"));
-    for (const byte of bytes) {
-      app.push(byte);
-    }
+  const path = join(dir, "app");
+  let bytes: Uint8Array;
+  if (parsed.target === "darwin-aarch64") {
+    const read = readRegularBytesBounded(path, MAX_IMAGE_BYTES, true);
+    if (!read.ok) return { ok: false, code: "project-invalid", message: "cannot read regular Mach-O app" };
+    bytes = read.bytes;
+  } else {
+    bytes = existsSync(path) ? readFileSync(path) : new Uint8Array(0);
   }
-  if (app.length > MAX_IMAGE_BYTES) {
-    return { ok: false, code: "project-invalid", message: `the image is ${app.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
+  if (bytes.length > MAX_IMAGE_BYTES) {
+    return { ok: false, code: "project-invalid", message: `the image is ${bytes.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
+  }
+  const app = new Array<number>(bytes.length);
+  for (let i = 0; i < bytes.length; i++) app[i] = bytes[i]!;
+  if (parsed.target === "darwin-aarch64" &&
+      (parsed.catalog_ranges !== undefined || !validMachOSlot(app, parsed.ranges) || !matchesMachOEnvelope(app))) {
+    return { ok: false, code: "macho-envelope", message: "expected the pinned macho64-pie image and one padded leaf_main slot" };
   }
   return { ok: true, project: { dir, file: parsed, intent, tests, app } };
 }

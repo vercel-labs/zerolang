@@ -24,14 +24,13 @@
  * and exits with `exit_group(0)`. Uncovered executable bytes inside `[0x1000, 0x1400)` are
  * `0xCC` trap padding.
  */
-import { AARCH64_ARCH, DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type LeafTarget } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 export type Template = {
   /** The name `--template` accepts. */
   name: string;
-  /** The Linux target architecture this template targets. */
-  target: ArchId;
+  target: LeafTarget;
   /** One line, printed by `zero create --list-templates`. */
   summary: string;
   /** The ABI the project file names, and so the profile that bounds every range. */
@@ -905,6 +904,103 @@ const ELF64_ARM64_PIE_ENVELOPE = [
   "009c: 01 00 00 d4 ; svc #0",
 ].join("\n");
 
+/** Thin Arm64 PIE. The loader and ad-hoc signature command fit before __text. */
+export const MACHO_PIE: Template = {
+  name: "macho64-pie",
+  target: "darwin-aarch64",
+  summary: "macOS Arm64 PIE with an isolated scalar leaf at 0x400",
+  abi: "zerolang-leaf-darwin-arm64-v1",
+  range_id: "leaf_main",
+  file_offset: 0x400,
+  capacity: 256,
+  image_size: 0x4010,
+  header_hex: `
+0000: cf fa ed fe 0c 00 00 01 00 00 00 00 02 00 00 00
+0010: 08 00 00 00 c8 01 00 00 85 00 20 00 00 00 00 00
+0020: 19 00 00 00 48 00 00 00
+0028: 5f 5f 50 41 47 45 5a 45 52 4f 00 00 00 00 00 00 ; __PAGEZERO
+0038: 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00
+0048: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0058: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0068: 19 00 00 00 98 00 00 00
+0070: 5f 5f 54 45 58 54 00 00 00 00 00 00 00 00 00 00 ; __TEXT
+0080: 00 00 00 00 01 00 00 00 00 40 00 00 00 00 00 00
+0090: 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00
+00a0: 05 00 00 00 05 00 00 00 01 00 00 00 00 00 00 00
+00b0: 5f 5f 74 65 78 74 00 00 00 00 00 00 00 00 00 00 ; __text
+00c0: 5f 5f 54 45 58 54 00 00 00 00 00 00 00 00 00 00
+00d0: 00 03 00 00 01 00 00 00 00 02 00 00 00 00 00 00
+00e0: 00 03 00 00 02 00 00 00 00 00 00 00 00 00 00 00
+00f0: 00 04 00 80 00 00 00 00 00 00 00 00 00 00 00 00
+0100: 19 00 00 00 48 00 00 00
+0108: 5f 5f 4c 49 4e 4b 45 44 49 54 00 00 00 00 00 00 ; __LINKEDIT
+0118: 00 40 00 00 01 00 00 00 00 40 00 00 00 00 00 00
+0128: 00 40 00 00 00 00 00 00 10 00 00 00 00 00 00 00
+0138: 01 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00
+0148: 0e 00 00 00 20 00 00 00 0c 00 00 00             ; LC_LOAD_DYLINKER
+0154: 2f 75 73 72 2f 6c 69 62 2f 64 79 6c 64 00 00 00
+0164: 00 00 00 00
+0168: 0c 00 00 00 38 00 00 00 18 00 00 00 02 00 00 00 ; LC_LOAD_DYLIB
+0178: 00 00 01 00 00 00 01 00
+0180: 2f 75 73 72 2f 6c 69 62 2f 6c 69 62 53 79 73 74
+0190: 65 6d 2e 42 2e 64 79 6c 69 62 00 00 00 00 00 00
+01a0: 32 00 00 00 18 00 00 00 01 00 00 00 00 00 0b 00 ; LC_BUILD_VERSION
+01b0: 00 00 0b 00 00 00 00 00
+01b8: 28 00 00 80 18 00 00 00 00 03 00 00 00 00 00 00 ; LC_MAIN
+01c8: 00 00 00 00 00 00 00 00
+01d0: 02 00 00 00 18 00 00 00 00 40 00 00 00 00 00 00 ; LC_SYMTAB
+01e0: 00 40 00 00 10 00 00 00`,
+  envelope_offset: 0x300,
+  envelope_hex: `
+0000: ff 07 40 d1 ; sub sp, sp, #4096
+0004: 00 00 80 d2 ; mov x0, #0
+0008: e1 03 00 91 ; mov x1, sp
+000c: 02 00 82 d2 ; mov x2, #4096
+0010: 70 00 80 d2 ; mov x16, #3
+0014: 01 10 00 d4 ; svc #0x80  (read)
+0018: 62 04 00 54 ; b.cs error
+001c: e1 03 00 aa ; mov x1, x0
+0020: e0 03 00 91 ; mov x0, sp
+0024: 37 00 00 94 ; bl leaf_main
+0028: f3 03 00 aa ; mov x19, x0
+002c: 14 00 80 d2 ; mov x20, #0
+0030: 7f 02 00 f1 ; cmp x19, #0
+0034: 6a 00 00 54 ; b.ge +12
+0038: f3 03 13 cb ; neg x19, x19
+003c: 34 00 80 d2 ; mov x20, #1
+0040: f5 03 01 91 ; add x21, sp, #64
+0044: 49 01 80 52 ; mov w9, #10
+0048: a9 02 00 39 ; strb w9, [x21]
+004c: f6 03 15 aa ; mov x22, x21
+0050: 4a 01 80 d2 ; mov x10, #10
+0054: 6b 0a ca 9a ; digits: udiv x11, x19, x10
+0058: 6c cd 0a 9b ; msub x12, x11, x10, x19
+005c: 8c c1 00 11 ; add w12, w12, #48
+0060: ac fe 1f 38 ; strb w12, [x21, #-1]!
+0064: f3 03 0b aa ; mov x19, x11
+0068: 73 ff ff b5 ; cbnz x19, digits
+006c: 74 00 00 b4 ; cbz x20, +12
+0070: a9 05 80 52 ; mov w9, #45
+0074: a9 fe 1f 38 ; strb w9, [x21, #-1]!
+0078: 20 00 80 d2 ; mov x0, #1
+007c: e1 03 15 aa ; mov x1, x21
+0080: c2 02 15 cb ; sub x2, x22, x21
+0084: 42 04 00 91 ; add x2, x2, #1
+0088: 90 00 80 d2 ; mov x16, #4
+008c: 01 10 00 d4 ; svc #0x80  (write)
+0090: a2 00 00 54 ; b.cs error
+0094: 1f 00 02 eb ; cmp x0, x2
+0098: e0 07 9f 1a ; cset w0, ne
+009c: 30 00 80 d2 ; exit: mov x16, #1
+00a0: 01 10 00 d4 ; svc #0x80  (exit)
+00a4: 20 00 80 d2 ; error: mov x0, #1
+00a8: fd ff ff 17 ; b exit`,
+  leaf_hex: ELF64_ARM64_LEAF,
+  starter: "returns the input length",
+  intent: ELF64_INTENT,
+  tests: ELF64_TESTS,
+};
+
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
@@ -1104,6 +1200,7 @@ export const TEMPLATES: readonly Template[] = [
     tests: ELF64_TESTS,
     fuzz: ELF64_FUZZ,
   },
+  MACHO_PIE,
 ];
 
 export function templatesForArch(arch: ArchDescriptor = DEFAULT_ARCH): Template[] {

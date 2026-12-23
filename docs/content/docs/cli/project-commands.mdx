@@ -35,8 +35,8 @@ template chosen for you: the first project needs no flag beyond its directory.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, or `elf64-pie-neon-bti-arm64`). Defaults to `elf64-pie` |
-| `--target <id>` | no | Target architecture (`linux-x86_64` or `linux-aarch64`) |
+| `--template <name>` | no | The template to start from (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, `elf64-pie-neon-bti-arm64`, or `macho64-pie`). Defaults to `elf64-pie` |
+| `--target <id>` | no | Target architecture (`linux-x86_64`, `linux-aarch64`, or `darwin-aarch64`) |
 | `--leaf <hex>` | no | Starter bytes to use instead of the template's |
 | `--intent-file <path>` | no | Copied into `intent.md` instead of the template's |
 | `--tests-file <path>` | no | Copied into `tests/public.json` instead of the template's, and run before publication |
@@ -76,7 +76,7 @@ half-made project.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default) or `linux-aarch64` |
+| `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, or `darwin-aarch64` with `--template macho64-pie` |
 | `--abi <id>` | no | ABI profile (`zerolang-leaf-v1` or `zerolang-leaf-arm64-v1`) |
 | `--range <id:offset:capacity>` | yes, unless `--template` | One named range, repeatable. `offset + capacity` must stay inside the image cap, and capacity may not exceed the profile's slot |
 | `--leaf "<hex>"` | yes, unless the template names a starter leaf | The bytes for the first range. Other ranges start empty and filled with `0xCC` |
@@ -113,10 +113,11 @@ first starts empty: its bytes are `0xCC` across its whole capacity, and `used_le
 $ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
 ```
 
-With `--template`, the project starts from a hand-authored static PIE ELF64 image with a pinned
-startup envelope: the template copies its container and envelope bytes to `app`, places `leaf_main`
-at a fixed offset, and writes its starter leaf, intent, tests, and default `tests/fuzz.json`. This
-build ships 11 native templates:
+Each template supplies a hand-authored image, pinned startup code, a fixed
+`leaf_main` slot, a starter leaf, intent and public tests. Linux templates
+also include a default `tests/fuzz.json`. Darwin projects require the
+`macho64-pie` template and use [`zero run-macho`](/docs/cli/host-execution#zero-run-macho)
+for native execution.
 
 | Template | Target | Range | What it is |
 | --- | --- | --- | --- |
@@ -127,6 +128,7 @@ build ships 11 native templates:
 | `elf64-pie-avx512` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | Static PIE ELF64 image under `zerolang-avx512-v1`, with the `x86-64-v4` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate. |
 | `elf64-pie-avx512-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | CET-hardened static PIE ELF64 image under `zerolang-avx512-v1`, with IBT+SHSTK and `x86-64-v4` notes, a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) gate, and 4 KiB guard gaps. |
 | `elf64-pie-cet` | `linux-x86_64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | CET-hardened static PIE ELF64 image with `PT_GNU_PROPERTY` (IBT+SHSTK), `endbr64` entry, and 4 KiB segment guard gaps. |
+| `macho64-pie` | `darwin-aarch64` | `leaf_main` at `0x400`, capacity 256 | macOS Arm64 PIE with startup at `0x300`. Public tests run in the emulator. |
 | `elf64-pie-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | Linux AArch64 static PIE ELF64 image with the 160-byte pinned startup envelope at `0x1000`, `leaf_main` at `0x1100`, and RW scratch at `0x2000`. |
 | `elf64-pie-neon-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 3840 | Linux AArch64 static PIE ELF64 image under `zerolang-neon-arm64-v1` with a 3,840-byte `leaf_main` slot and the 160-byte pinned startup envelope at `0x1000`. |
 | `elf64-pie-bti-arm64` | `linux-aarch64` | `leaf_main` at offset `0x1100` (4352), capacity 128 | BTI/PAC-hardened Linux AArch64 static PIE ELF64 image under `zerolang-leaf-arm64-v1` with `PT_GNU_PROPERTY` (`BTI \| PAC`) notes and 64 KiB segment guard gaps. |
@@ -159,7 +161,7 @@ it. A project created from explicit `--range` tokens reports `template` and `nex
 
 The template's container and startup envelope are fixed bytes, so a write to `leaf_main` never
 rewrites the headers or the envelope. The receipt pins the envelope digest (`envelope_digest`), and
-`zero verify` and `zero verify-elf` check both the container and the envelope. For `elf64-pie-arm64`,
+`zero verify` checks the project. For ELF images, `zero verify-elf` checks the container and envelope. For `elf64-pie-arm64`,
 `zero run-elf` and `zero fuzz` run the static PIE image directly on the built-in AArch64 emulator.
 For x86-64 `ET_DYN` images, `guest-exec` maps fixed-address `ET_EXEC` images and refuses `ET_DYN`
 with `elf-dynamic-base` (the leaf range still executes via `zero test` and `zero run-leaf`).

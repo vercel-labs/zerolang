@@ -14,6 +14,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only"]],
   ["verify-elf", ["elf", "project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps"]],
   ["verify-macho", ["macho"]],
+  ["run-macho", ["project", "stdin", "stdin-hex"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd"]],
   ["catalog validate", ["dir", "contract"]],
   ["catalog verify", ["dir", "contract", "hex"]],

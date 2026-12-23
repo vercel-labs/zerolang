@@ -501,6 +501,7 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.deepEqual(KNOWN_TARGETS, [
     "linux-x86_64",
     "linux-aarch64",
+    "darwin-aarch64",
     "wasm32-core",
     "wasm32-wasi",
     "wasm32-browser",

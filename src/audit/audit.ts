@@ -10,13 +10,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { archById } from "../arch/descriptor.ts";
 import { placementTargets } from "../catalog/place.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import {
   findRange,
-  profileForAbi,
+  projectProfileFor,
   usedBytes,
   type Project,
   type RangeSpec,
@@ -233,15 +232,7 @@ function verifyRangeForAudit(
       waived: [],
     };
   }
-  const arch = archById(project.file.target);
-  if (arch === null) {
-    return {
-      ok: false,
-      verdict: { range_id: range.range_id, ok: false, code: "target-unsupported", offset: null, message: "" },
-      waived: [],
-    };
-  }
-  const profile = profileForAbi(project.file.abi, arch);
+  const profile = projectProfileFor(project.file.target, project.file.abi);
   if (profile === null) {
     return {
       ok: false,

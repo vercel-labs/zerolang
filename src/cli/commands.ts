@@ -31,6 +31,7 @@ import {
   archById,
   isArm64Target,
   isLeafTarget,
+  projectArch,
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
@@ -75,7 +76,7 @@ import {
   KNOWN_TARGETS,
   loadProject,
   parseRanges,
-  profileForAbi,
+  projectProfileFor,
   shellQuoteArgOrNull,
   PROJECT_SCHEMA,
   projectPath,
@@ -108,6 +109,7 @@ import {
 } from "../wasm/templates.ts";
 import {
   findTemplate,
+  MACHO_PIE,
   TEMPLATES,
   templatesForArch,
   templateEnvelope,
@@ -126,6 +128,8 @@ import {
   type PlacementProblem,
 } from "../catalog/place.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
+import { readRegularBytesBounded } from "../host/io.ts";
+import { runMachO } from "../host/macho.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
@@ -136,6 +140,7 @@ import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
+import { MACHO_PIN, matchesMachOEnvelope, validMachOSlot } from "../verify/macho.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -211,6 +216,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "coverage",
   "symbols",
   "verify-macho",
+  "run-macho",
 ];
 
 const EXIT_OK = 0;
@@ -252,10 +258,12 @@ export const USAGE = [
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
   "  zero verify-leaf (--hex \"<hex>\" | --file <path>) [--target <id>] [--profile <id>] [--calls <json>] [--json]",
-  "                                          verify one leaf. darwin-aarch64 supports standalone scalar leaves only",
+  "                                          verify one leaf. darwin-aarch64 supports scalar leaves",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
   "  zero verify-macho --macho <path> [--json]  check macOS Arm64 Mach-O layout only",
+  "  zero run-macho --project <dir> [--stdin <file> | --stdin-hex <hex>] [--json]",
+  "                                          verify, sign a copy and run in the macOS sandbox",
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
   "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
@@ -596,8 +604,7 @@ function rangeTable(project: Project): RangeSlot[] {
 }
 
 function projectProfile(project: Project): LeafProfile {
-  const arch = archById(project.file.target) ?? DEFAULT_ARCH;
-  return profileForAbi(project.file.abi, arch) ?? defaultProfileForArch(arch);
+  return projectProfileFor(project.file.target, project.file.abi) ?? LEAF_PROFILE;
 }
 
 /** Reads optional `exceptions.json` text for receipt verification, failing closed on error. */
@@ -691,7 +698,7 @@ function slackRefusal(
   target: string = DEFAULT_ARCH_ID,
 ): RangeRefusal | null {
   const end = fileOffset + capacity;
-  const arch = archById(target);
+  const arch = projectArch(target);
   const start = fileOffset + usedLength;
   const expectedHex = arch !== null ? arch.trapPatternHex : toHex([trapByte]);
   for (let i = start; i < end; i++) {
@@ -736,7 +743,7 @@ export function incrementalScopeFor(receipt: Receipt, project: Project, editedRa
     return null;
   }
   const profile = projectProfile(project);
-  const envelope = inspectImageEnvelope(project.app);
+  const envelope = project.file.target === "darwin-aarch64" ? { ok: true, digest: MACHO_PIN } : inspectImageEnvelope(project.app);
   if (envelope.ok === false) {
     return null;
   }
@@ -876,7 +883,7 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
-    const result = verifyLeaf(used, profile, {
+    const result = verifyLeaf(used, profile, target === "darwin-aarch64" ? null : {
       callerRangeId: range.range_id,
       callerVa: range.file_offset,
       targets: placed.targets,
@@ -1059,7 +1066,11 @@ function publish(
     }
     publicResults = ran.results;
   }
-  const envelope = inspectImageEnvelope(app);
+  const darwin = project.file.target === "darwin-aarch64";
+  if (darwin && (!validMachOSlot(app, project.file.ranges) || !matchesMachOEnvelope(app))) {
+    return { ok: false, code: "macho-envelope", message: "unrecognized Mach-O startup or slot" };
+  }
+  const envelope = darwin ? { ok: true as const, digest: MACHO_PIN } : inspectImageEnvelope(app);
   if (envelope.ok === false) {
     return { ok: false, code: envelope.code, message: envelope.message };
   }
@@ -1125,6 +1136,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     return { ok: false, status: EXIT_USAGE };
   }
   if (templateName === null) {
+    if (target === "darwin-aarch64") {
+      usageError("Darwin projects require --template macho64-pie");
+      return { ok: false, status: EXIT_USAGE };
+    }
     const defaultAbi = defaultAbiForTarget(target) ?? LEAF_ABI;
     const abi = abiFlag ?? defaultAbi;
     const bounds = rangeBoundsFor(target, abi);
@@ -1348,8 +1363,8 @@ function createCommand(args: Args): number {
       "verifier for target " + shaped.target + " is not implemented in this build",
     );
   }
-  const arch = archById(shaped.target) ?? DEFAULT_ARCH;
-  const profile = profileForAbi(shaped.abi, arch) ?? defaultProfileForArch(arch);
+  const profile = projectProfileFor(shaped.target, shaped.abi);
+  if (profile === null) return usageError("incompatible target and ABI");
   const verified = verifyLeaf(leaf, profile, null, null, leafSource, leafWordOrder);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
@@ -1368,9 +1383,13 @@ function createCommand(args: Args): number {
   }
   first.used_length = leaf.length;
   const trapByte = trapByteForTarget(shaped.target);
-  const shapedArch = archById(shaped.target);
+  const shapedArch = projectArch(shaped.target);
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
+    if (shaped.target === "darwin-aarch64" && (i < first.file_offset || i >= first.file_offset + first.capacity)) {
+      app.push(0);
+      continue;
+    }
     app.push(shapedArch !== null ? trapByteAt(shapedArch, i) : trapByte);
   }
   for (let i = 0; i < shaped.header.length; i++) {
@@ -1485,6 +1504,30 @@ function loadForCommand(args: Args): { ok: true; project: Project } | { ok: fals
   return { ok: true, project: loaded.project };
 }
 
+function runMachOCommand(args: Args): number {
+  const dir = flagValue(args, "project");
+  const path = flagValue(args, "stdin");
+  const hex = flagValue(args, "stdin-hex");
+  const flags = args.flags.filter((flag) => flag.name !== "json" || flag.value !== null);
+  if (!dir || args.positionals.length || (path !== null && hex !== null) ||
+      flags.length !== (path === null && hex === null ? 1 : 2)) {
+    return usageError("run-macho requires one --project and at most one --stdin or --stdin-hex");
+  }
+  let input: Uint8Array;
+  if (path !== null) {
+    const read = readRegularBytesBounded(path, 4096);
+    if (!read.ok) return usageError("--stdin requires a regular file of at most 4096 bytes");
+    input = read.bytes;
+  } else {
+    const bytes = hex !== null && hex.length > 8192 ? null : hexToBytes(hex ?? "");
+    if (bytes === null) return usageError("--stdin-hex requires up to 4096 hex-encoded bytes");
+    input = bytes;
+  }
+  const result = runMachO(dir, input);
+  emit(JSON.stringify(result, null, 2));
+  return result.ok ? EXIT_OK : result.code === "host-unavailable" ? EXIT_USAGE : EXIT_REJECTED;
+}
+
 function observeCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -1560,12 +1603,10 @@ function observeCommand(args: Args): number {
     }
     acceptedRanges.push(spec);
   }
-  const receiptArch = archById(revision.sealed.receipt.target);
+  const receiptArch = projectArch(revision.sealed.receipt.target);
   const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
-  const acceptedProfile = profileForAbi(
-    revision.sealed.receipt.abi,
-    effectiveArch,
-  ) ?? defaultProfileForArch(effectiveArch);
+  const acceptedProfile = projectProfileFor(revision.sealed.receipt.target, revision.sealed.receipt.abi)
+    ?? defaultProfileForArch(effectiveArch);
 
   // The same two facts `zero lsp` shows on hover: the decoded instruction boundaries, and
   // the verifier's abstract state before each instruction. The state is solved with this
@@ -1647,7 +1688,7 @@ function rangeFlow(
   if (placed.ok === false) {
     return { ok: false, code: placed.code, message: placed.message, offset: null };
   }
-  const report = leafFlow(bytes, profile, null, {
+  const report = leafFlow(bytes, profile, null, profile.target === "darwin-aarch64" ? null : {
     callerRangeId: range.range_id,
     callerVa: range.file_offset,
     targets: placed.targets,
@@ -2035,7 +2076,7 @@ function writeCommand(args: Args): number {
   }
 
   const trapByte = trapByteForTarget(project.file.target);
-  const writeArch = archById(project.file.target);
+  const writeArch = projectArch(project.file.target);
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
     nextApp[range.file_offset + i] =
@@ -3461,7 +3502,7 @@ export function runCli(argv: readonly string[]): number {
       const reqTarget = flagValue(parsed, "target");
       const reqArch = reqTarget !== null ? archById(reqTarget) : DEFAULT_ARCH;
       const pool = reqArch !== null ? templatesForArch(reqArch) : [];
-      const first = pool[0];
+      const first = reqTarget === "darwin-aarch64" ? MACHO_PIE : pool[0];
       if (first === undefined) {
         return usageError(
           "this build ships no template for target " +
@@ -3481,6 +3522,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
   if (command === "test") return testCommand(parsed);
+  if (command === "run-macho") return runMachOCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);

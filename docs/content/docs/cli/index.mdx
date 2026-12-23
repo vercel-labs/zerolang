@@ -28,6 +28,7 @@ on the built-in interpreter.
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
+| `zero run-macho` | | [Host execution](/docs/cli/host-execution) | Runs a verified Darwin project in the macOS sandbox |
 | `zero verify-macho` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks a macOS Arm64 Mach-O executable's layout |
 | `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
@@ -114,7 +115,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","verify-macho"]}
+{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","verify-macho","run-macho"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.17.0 (linux-x86_64)`, where the value
@@ -237,7 +238,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--profile` | `verify-leaf`, `run-leaf`, `trace-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
-| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
+| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `run-macho`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |
 | `--require-padded` | `validate-wasm` |
@@ -251,8 +252,8 @@ commands in the first position, not flags that a command takes after its name.
 | `--source` | `verify`, `audit`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
 | `--stack-bytes` | `run-elf`, `fuzz` |
 | `--stack-top` | `trace` |
-| `--stdin` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
-| `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
+| `--stdin` | `run-leaf`, `trace-leaf`, `run-elf`, `run-macho`, `trace`, `profile --wasm` |
+| `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `run-macho`, `trace`, `profile --wasm` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--symbol` | `verify-leaf`, `infer-contract` |

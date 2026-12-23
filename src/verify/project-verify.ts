@@ -13,7 +13,7 @@
  *      and the failure code is overridable.
  *   5. Optional read-only source lint (`lintSource`) when `--source <hex>` is supplied.
  */
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, projectArch } from "../arch/descriptor.ts";
 import {
   auditProject,
   coveringExceptionForFailure,
@@ -38,6 +38,7 @@ import { lintSource, type LintFinding } from "../lint/lint.ts";
 import {
   loadProject,
   profileForAbi,
+  projectProfileFor,
   usedBytes,
   type Project,
 } from "../project/project.ts";
@@ -290,8 +291,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   let firstCatalogError: { code: string; message: string } | null = null;
   if (!isWasmTarget(project.file.target)) {
     const layout = options.layout ?? "envelope";
-    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
-    const projectProf = profileForAbi(project.file.abi, arch);
+    const projectProf = projectProfileFor(project.file.target, project.file.abi);
     const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app) : null;
     const envelopeFileOffset =
       inspectedEnv !== null && inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
@@ -604,8 +604,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         lint: { checked: false, ok: true, problems: [] },
       };
     }
-    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
-    const profile = profileForAbi(project.file.abi, arch);
+    const profile = projectProfileFor(project.file.target, project.file.abi);
     if (profile === null) {
       return {
         ok: false,
@@ -782,7 +781,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     !isWasmTarget(project.file.target)
   ) {
     lintSummary.checked = true;
-    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const arch = projectArch(project.file.target) ?? DEFAULT_ARCH;
     const parsed = parseHexWithMap(options.sourceText, options.sourceName ?? "source.hex");
     if (parsed.ok === false) {
       lintSummary.ok = false;
