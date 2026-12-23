@@ -23,7 +23,12 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["read", ["project", "range", "flow"]],
   ["edit", ["project", "range", "offset", "expected", "new"]],
   ["write", ["project", "range", "leaf-hex", "leaf", "leaf-file", "intent-file", "tests-file"]],
-  ["test", ["project", "range", "scripts", "dir", "timeout-ms", "coverage", "coverage-dir"]],
+  ["test", [
+    "project", "range", "scripts", "dir", "timeout-ms", "coverage", "coverage-dir",
+    "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+    "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
+    "abort-on-trap", "main-thread-no-wait", "detect-races",
+  ]],
   ["revisions", ["project"]],
   ["receipt", ["project"]],
   ["rollback", ["project", "to"]],
