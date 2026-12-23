@@ -118,14 +118,10 @@ export type ProofSealPayload = {
   threads?: ProofThreadsSealFields | null;
 };
 
-const READ_NOFOLLOW_FLAGS: number =
-  process.platform === "win32"
-    ? constants.O_RDONLY
-    : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-const READ_NONBLOCK_FLAGS: number =
-  process.platform === "win32"
-    ? constants.O_RDONLY
-    : constants.O_RDONLY | constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const READ_NONBLOCK_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
 
 function safeRealpath(p: string): string {
   try {

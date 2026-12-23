@@ -621,7 +621,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
   client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
 
   const listed = await client.result(client.request("tools/list"));
-  assert.equal((listed["tools"] as JsonValue[]).length, 7);
+  assert.equal((listed["tools"] as JsonValue[]).length, 9);
 
   // 1. zero_verify (positive + negative)
   const verifyOk = await client.result(client.call("zero_verify", { project: goodProj }));
