@@ -165,6 +165,7 @@ function runMergeSubcommand(args: readonly string[]): number {
   let outputPath: string | null = null;
   let projectDir: string | null = null;
   let requireSealed = false;
+  let allowScriptCounters = false;
 
   let i = 0;
   while (i < args.length) {
@@ -199,6 +200,8 @@ function runMergeSubcommand(args: readonly string[]): number {
       projectDir = val;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--json") {
       // JSON is the default output format.
     } else {
@@ -255,6 +258,7 @@ function runMergeSubcommand(args: readonly string[]): number {
     map,
     evaluatorKey: key,
     requireSealed,
+    allowScriptCounters,
     expectedTestsDigest,
   });
   if (mergedRes.ok === false) {
@@ -306,6 +310,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
   let format: "json" | "summary" = "json";
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   let wantFuzz = false;
   let fuzzIterations: number | null = null;
   let fuzzSeed: number | null = null;
@@ -449,6 +454,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--fuzz") {
       wantFuzz = true;
     } else if (tok === "--iterations") {
@@ -629,6 +636,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     map: baseMap,
     evaluatorKey: key,
     requireSealed: effectiveRequireSealed,
+    allowScriptCounters,
     expectedTestsDigest,
   });
   if (mergedRes.ok === false) {
@@ -702,6 +710,7 @@ function loadProjectCountersContext(input: {
   scope?: CoverageScope;
   requirePassingTestsOnly: boolean;
   requireSealed: boolean;
+  allowScriptCounters: boolean;
 }): LoadedReportContext {
   const loaded = loadProject(input.projectDir);
   if (loaded.ok === false) {
@@ -779,6 +788,7 @@ function loadProjectCountersContext(input: {
     map: baseMap,
     evaluatorKey: key,
     requireSealed: effectiveRequireSealed,
+    allowScriptCounters: input.allowScriptCounters,
     expectedTestsDigest: testsDigest(project),
   });
   if (mergedRes.ok === false) {
@@ -859,6 +869,7 @@ function runShowSubcommand(args: readonly string[]): number {
   let contextLines = 2;
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   const counterInputs: string[] = [];
 
   let i = 0;
@@ -907,11 +918,15 @@ function runShowSubcommand(args: readonly string[]): number {
       if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
       exclusionsPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions=")) {
+      exclusionsPath = tok.slice("--exclusions=".length);
     } else if (tok === "--exclusions-policy") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
       exclusionsPolicyPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions-policy=")) {
+      exclusionsPolicyPath = tok.slice("--exclusions-policy=".length);
     } else if (tok === "--only-uncovered") {
       onlyUncovered = true;
     } else if (tok === "--context") {
@@ -920,10 +935,16 @@ function runShowSubcommand(args: readonly string[]): number {
       if (n === null || n > 32) return usageErr("--context must be an integer in 0..32");
       contextLines = n;
       i += 1;
+    } else if (tok.startsWith("--context=")) {
+      const n = parseNonNegIntFlag(tok.slice("--context=".length), "--context");
+      if (n === null || n > 32) return usageErr("--context must be an integer in 0..32");
+      contextLines = n;
     } else if (tok === "--gate-require-passing-tests") {
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -944,6 +965,7 @@ function runShowSubcommand(args: readonly string[]): number {
     scope,
     requirePassingTestsOnly,
     requireSealed,
+    allowScriptCounters,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 
@@ -972,6 +994,7 @@ function runExportSubcommand(args: readonly string[]): number {
   let testName = "tested";
   let requirePassingTestsOnly = false;
   let requireSealed = false;
+  let allowScriptCounters = false;
   const counterInputs: string[] = [];
 
   let i = 0;
@@ -1020,11 +1043,15 @@ function runExportSubcommand(args: readonly string[]): number {
       if (val === null || val.startsWith("-")) return usageErr("--exclusions needs a JSON file path");
       exclusionsPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions=")) {
+      exclusionsPath = tok.slice("--exclusions=".length);
     } else if (tok === "--exclusions-policy") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--exclusions-policy needs a JSON file path");
       exclusionsPolicyPath = val;
       i += 1;
+    } else if (tok.startsWith("--exclusions-policy=")) {
+      exclusionsPolicyPath = tok.slice("--exclusions-policy=".length);
     } else if (tok === "--test-name") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--test-name needs a name");
@@ -1057,6 +1084,8 @@ function runExportSubcommand(args: readonly string[]): number {
       requirePassingTestsOnly = true;
     } else if (tok === "--require-sealed") {
       requireSealed = true;
+    } else if (tok === "--allow-script-counters") {
+      allowScriptCounters = true;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -1078,6 +1107,7 @@ function runExportSubcommand(args: readonly string[]): number {
     scope,
     requirePassingTestsOnly,
     requireSealed,
+    allowScriptCounters,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 

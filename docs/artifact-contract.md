@@ -1207,10 +1207,19 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
-- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64` and native
-  Linux `aarch64`) single-steps a leaf under `ptrace` with a deterministic step budget (default
-  `1_000_000`, cap `100_000_000`), recording compact `[offset, hits]` instruction counts and
-  sorted `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
+- `guest-exec --code FILE --coverage [--max-coverage-steps N]` and
+  `guest-exec --elf FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64` and native
+  Linux `aarch64`) single-step verified leaf or whole-ELF executable segments under `ptrace`
+  with a deterministic step budget (default `1_000_000`, cap `100_000_000`), recording compact
+  `[offset, hits]` instruction counts and sorted `[from, to, hits]` transitions saturated at
+  `2^53 - 1` (`9007199254740991`), and emit `coverage` in the helper JSON reply.
+- When `ZERO_COVERAGE_DIR` is set during verified `zero run-elf --project <dir>` (including
+  `zero test --scripts --coverage`), unsealed `provenance: "script"` counter files are written
+  into that directory without exposing the evaluator key. Script counters are refused by
+  default (`cov-script-untrusted`), never pass `--require-sealed` (`cov-untrusted-evidence`),
+  and require explicit `--allow-script-counters` for non-gate inspection.
+- `zero mcp` registers read-only `zero_coverage_report` and `zero_coverage_show` only (no
+  file-writing coverage subcommands or `--coverage` on `zero_test`).
   `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
   only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
   and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.
