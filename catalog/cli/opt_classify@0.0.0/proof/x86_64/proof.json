@@ -1,0 +1,5 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": []
+}

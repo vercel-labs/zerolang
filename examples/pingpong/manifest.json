@@ -23,5 +23,6 @@
     "tests/pingpong.test.ts": "sha256:aec7d08de7eb3fc776098a27e9f3bd02d5f373597f7ec7b802f343313e494e82",
     "tests/public.json": "sha256:be640f26884ad2467a22595388635ebd0f7e71b580e1a7808b1ea0efdfc7516f"
   },
-  "bundle_digest": "sha256:36707a8689d979bf216f5cb3165b4e04ab47276079577c1dcf8a8eb77ee5670c"
+  "bundle_digest": "sha256:feb0a5aca5c16b787fb519e2bf59a32c10c341b877af6776fa0c505364e76731",
+  "tests_digest": "sha256:3f6108479c622465abc39124d4052adf3c47f756d9235aa3147a168ab802c99c"
 }

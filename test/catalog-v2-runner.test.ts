@@ -7,8 +7,9 @@ import { ROOT } from "./harness.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { CASES_SCHEMA_V2, parseCases } from "../src/catalog/cases.ts";
-import { planCase } from "../src/catalog/case-runner.ts";
+import { planCase, planCaseSteps, type CasePlan } from "../src/catalog/case-runner.ts";
 import { runPublicCases } from "../src/catalog/execute.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 function realContract(id: string): RoutineContract {
   const parsed = parseJson(readFileSync(join(ROOT, "catalog", id, "contract.json"), "utf8"));
@@ -105,4 +106,385 @@ test("a vector case runs and its lane bytes are compared", () => {
   assert.equal(report.executed, 1, JSON.stringify(report.cases));
   assert.equal(report.failed, 0, JSON.stringify(report.cases));
   assert.equal(report.skipped, 0);
+});
+
+/** mov eax, <imm32> ; movd xmm0, eax ; ret */
+function xmm0Constant(imm: number): number[] {
+  return [0xb8, imm & 0xff, (imm >>> 8) & 0xff, (imm >>> 16) & 0xff, (imm >>> 24) & 0xff, 0x66, 0x0f, 0x6e, 0xc0, 0xc3];
+}
+
+const F32_ONE = 0x3f800000;
+const F32_NAN = 0x7fc00000;
+const F32_INF = 0x7f800000;
+
+test("a NaN lane fails a tolerance comparison instead of passing it", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "nan",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_NAN), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(report.cases[0]?.detail ?? "", /NaN/i);
+});
+
+test("an infinite lane fails a tolerance comparison against a finite expectation", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "inf",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_INF), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+});
+
+test("a NaN lane in a vector return also fails", () => {
+  const contract = realContract("math/vec3_norm@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "nan_lane",
+          params: { v: { bytes: "0000803f000000000000000000000000" } },
+          returns: { unit: { bytes: "0000803f000000000000000000000000", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_norm", xmm0Constant(F32_NAN), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+});
+
+test("a value inside the tolerance still passes", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "one",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_ONE), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+  assert.equal(report.executed, 1);
+});
+
+// mov rax, rdi ; ret  (writes nothing, returns its destination)
+const NO_WRITE_RETURNING_DST = [0x48, 0x89, 0xf8, 0xc3];
+
+test("a tolerant post image of the largest legal size compares in linear time", () => {
+  /* Reading float lanes through hex strings rebuilt the image once per lane, so a bundle's
+   * own 64 KiB post image cost quadratic work in the verifier process, which no guest limit
+   * bounds. The expected image here differs from the untouched destination in its last lane
+   * only, so the pass has to walk every lane and still finish at once. */
+  const size = 65_536;
+  const fill = "00".repeat(size);
+  const last = fill.slice(0, size * 2 - 8) + "0000803f";
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "large_tolerant_image",
+          buffers: { dst: fill, src: "" },
+          params: {
+            dst: { buffer: "dst", offset: 0, len: size },
+            src: { buffer: "src", offset: 0, len: 0 },
+            len: 0,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { dst: last },
+          post_tolerance: 1e-5,
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memcpy@0.0.0");
+  const started = Date.now();
+  const report = runPublicCases(contract.id, NO_WRITE_RETURNING_DST, raw.value, "linux-x86_64", contract);
+  const elapsed = Date.now() - started;
+  if (report.host !== "") return; // no guest on this host
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /lane 16383 /, "the last lane is the one that differs");
+  assert.ok(elapsed < 1000, `the comparison took ${String(elapsed)} ms`);
+});
+
+test("a tolerant post image that is not whole 32-bit lanes is refused", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "partial_lane",
+          buffers: { dst: "00000000aabb", src: "" },
+          params: {
+            dst: { buffer: "dst", offset: 0, len: 6 },
+            src: { buffer: "src", offset: 0, len: 0 },
+            len: 0,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { dst: "0000803faabb" },
+          post_tolerance: 1e-5,
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("core/memcpy@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.match(parsed.message, /not a whole number of 32-bit lanes/);
+});
+
+/** The catalog's own memset bytes, so the test runs the routine the fixture names. */
+function catalogCode(id: string): readonly number[] {
+  const parsed = parseHexInput(readFileSync(join(ROOT, "catalog", id, "x86_64/code.hex"), "utf8"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.error.code);
+  if (!parsed.ok) throw new Error("code did not parse");
+  return parsed.bytes;
+}
+
+test("a case with steps carries the image from one call to the next", () => {
+  const contract = realContract("core/memset@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_writes",
+          buffers: { dst: "00".repeat(16), src: "" },
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 16 }, byte: 0x41, len: 4 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "41".repeat(4) + "00".repeat(12) },
+            },
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 16 }, byte: 0x42, len: 2 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "42".repeat(2) + "41".repeat(2) + "00".repeat(12) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases(contract.id, catalogCode("core/memset@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.executed, 1, JSON.stringify(report.cases));
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+test("a word buffer holds a real address into the pinned image", () => {
+  /* The header names the start of the region, so the routine reads the address the image
+   * actually landed at. If the pin were ignored the pointer would not be this region. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "reads_its_own_pointer",
+          buffers: { region: "00".repeat(8), header: { size: 8, words: ["region+0"] } },
+          params: {
+            dst: { buffer: "header", offset: 0, len: 8 },
+            src: { buffer: "header", offset: 0, len: 8 },
+            len: 8,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { header: { size: 8, words: ["region+0"] } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memcpy@0.0.0");
+  const report = runPublicCases(contract.id, NO_WRITE_RETURNING_DST, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+function refused(message: string, cases: unknown[]): string {
+  const parsed = parseJson(JSON.stringify(casesFile(cases)));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return "";
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  if (result.ok) return "";
+  assert.match(result.message, new RegExp(message));
+  return result.message;
+}
+
+test("a case that names steps and also top-level params is refused", () => {
+  const message = refused("names steps and also top-level", [
+    {
+      name: "both",
+      buffers: { dst: "00" },
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      steps: [{ params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 }, returns: {} }],
+    },
+  ]);
+  assert.notEqual(message, "");
+});
+
+test("a word buffer that points at a buffer the case does not declare is refused", () => {
+  const message = refused("points buffer header at undeclared buffer elsewhere", [
+    {
+      name: "dangling",
+      buffers: { header: { size: 8, words: ["elsewhere+0"] } },
+      params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+    },
+  ]);
+  assert.notEqual(message, "");
+});
+
+test("every step of a case shares one pinned address and one set of offsets", () => {
+  /* Only the first step posts a word image, and the second passes a different buffer to the
+   * same parameter. One layout for the case keeps the pin and the offsets the same for both. */
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_steps",
+          /* The word form appears in the first step's post only, so a step planned on its own
+           * would forget the pin even though the shared image now holds a pointer. */
+          buffers: { region: "00".repeat(64), header: "00".repeat(8), other: "00".repeat(16) },
+          steps: [
+            {
+              params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { header: { size: 8, words: ["region+0"] } },
+            },
+            {
+              params: { dst: { buffer: "other", offset: 0, len: 16 }, byte: 2, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { other: "02" + "00".repeat(15) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, true, result.ok ? "" : result.message);
+  if (!result.ok) return;
+  const one = result.value.cases[0];
+  assert.ok(one !== undefined);
+  if (one === undefined) return;
+  const plans = planCaseSteps(one, realContract("core/memset@0.0.0"));
+  assert.equal(plans.ok, true, plans.ok ? "" : plans.message);
+  if (!plans.ok) return;
+  assert.equal(plans.count, 2);
+  const builtFirst = plans.planAt(0);
+  const builtSecond = plans.planAt(1);
+  assert.equal(builtFirst.ok, true);
+  assert.equal(builtSecond.ok, true);
+  if (!builtFirst.ok || !builtSecond.ok) return;
+  const first = builtFirst.plan;
+  const second = builtSecond.plan;
+  assert.notEqual(first.inputAddr, undefined, "the case is pinned");
+  assert.equal(second.inputAddr, first.inputAddr, "the second step keeps the same pinned address");
+  assert.deepEqual(
+    second.buffers.map((b) => `${b.name}@${String(b.offset)}`),
+    first.buffers.map((b) => `${b.name}@${String(b.offset)}`),
+    "every step uses the same buffer offsets",
+  );
+});
+
+test("a fractional word in a buffer is refused instead of thrown", () => {
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "fraction",
+          buffers: { header: { size: 8, words: [1.5] } },
+          params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+          returns: { dst_out: { param: "dst" } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /neither hex nor 8-byte words/);
+});
+
+test("a case with more steps than the cap is refused", () => {
+  const steps = [];
+  for (let i = 0; i < 65; i++) {
+    steps.push({
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+      post: { dst: "01" },
+    });
+  }
+  const parsed = parseJson(JSON.stringify(casesFile([{ name: "too_many", buffers: { dst: "00" }, steps }])));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /steps, more than the 64 a case may have/);
+});
+
+test("a file that asks for more planned bytes than the cap is refused", () => {
+  /* Sixty-four steps over a 64 KiB buffer is four megabytes per case, so a few cases pass the
+   * eight-megabyte budget the file may hold. */
+  const big = "00".repeat(65_536);
+  const steps = [];
+  for (let i = 0; i < 48; i++) {
+    steps.push({
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+    });
+  }
+  const cases = [
+    { name: "wide_one", buffers: { dst: big }, steps },
+    { name: "wide_two", buffers: { dst: big }, steps },
+    { name: "wide_three", buffers: { dst: big }, steps },
+  ];
+  const parsed = parseJson(JSON.stringify(casesFile(cases)));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /planned bytes/);
 });

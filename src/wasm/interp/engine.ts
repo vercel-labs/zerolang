@@ -163,7 +163,9 @@ import {
   type ImportEntry,
   type InstantiateOptions,
   type InterferenceOptions,
+  type RaceAccessKind,
   type RuntimeLimits,
+  type SchedulerWaitBridge,
   type StateSnapshot,
   type StepResult,
   type StopReason,
@@ -356,6 +358,8 @@ export type WasmInstance = {
   virtualWaitNsLo: number;
   virtualWaitNsHi: number;
   interference: InterferenceState | null;
+  schedulerBridge: SchedulerWaitBridge | null;
+  onRaceEvent: ((addr: number, width: number, kind: RaceAccessKind) => void) | null;
 
   // Debuggers
   breakpoints: BreakpointSpec[];
@@ -929,6 +933,8 @@ export function instantiateModule(
     virtualWaitNsLo: 0,
     virtualWaitNsHi: 0,
     interference,
+    schedulerBridge: null,
+    onRaceEvent: null,
     breakpoints: [],
     nextBreakpointId: 1,
     skipBreakpointOnce: false,
@@ -937,8 +943,8 @@ export function instantiateModule(
     pendingWatchHit: null,
   };
 
-  // 8. Execute start function if present.
-  if (mod.startFunc !== null) {
+  // 8. Execute start function if present (unless deferred to a cooperative multi-thread scheduler).
+  if (mod.startFunc !== null && !(options !== null && options.deferStart === true)) {
     const prep = prepareCallByIndex(inst, mod.startFunc, []);
     if (!prep.ok) {
       return { ok: false, error: prep.error, detail: prep.detail, trap: null };
@@ -1320,8 +1326,12 @@ function noteMemoryAccess(
   isWrite: boolean,
   frame: CallFrame,
   insn: WasmInsn,
+  suppressPlainRace: boolean = false,
 ): void {
   if (len === 0) return;
+  if (!suppressPlainRace && memIndex === 0 && inst.onRaceEvent !== null) {
+    inst.onRaceEvent(addr, len, isWrite ? "plain-write" : "plain-read");
+  }
   if (inst.hooks !== null && inst.hooks.onMemoryAccess !== null) {
     inst.hooks.onMemoryAccess({
       memIndex,
@@ -3762,7 +3772,8 @@ function applySharedInterferenceStep(inst: WasmInstance): void {
 function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeOutcome {
   const sub = insn.subOpcode;
   if (sub === 0x03) {
-    // atomic.fence: sequential-consistency barrier (single-thread no-op)
+    // atomic.fence: sequential-consistency barrier (no-op for Wasm relaxed happens-before)
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(0, 0, "atomic-fence");
     return null;
   }
 
@@ -3787,9 +3798,11 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     inst.sp -= 2;
     const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, 4);
     if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
-    noteMemoryAccess(inst, 0, acc.ea, 4, false, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, 4, false, frame, insn, true);
     let woken = 0;
-    if (mem.isShared === true && inst.interference !== null && inst.interference.injectWaitNotify && count > 0) {
+    if (mem.isShared === true && inst.schedulerBridge !== null) {
+      woken = inst.schedulerBridge.notifyWaiters(acc.ea, count);
+    } else if (mem.isShared === true && inst.interference !== null && inst.interference.injectWaitNotify && count > 0) {
       const bound = count < 4 ? count + 1 : 4;
       woken = nextInterfereU32(inst.interference) % bound;
     }
@@ -3805,7 +3818,7 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
 
   if (sub === 0x01 || sub === 0x02) {
     // memory.atomic.wait32 / wait64: [addr, expected: i32|i64, timeout: i64] -> [i32]
-    const width = sub === 0x01 ? 4 : 8;
+    const width: 4 | 8 = sub === 0x01 ? 4 : 8;
     const timeoutLo = (valA[inst.sp - 1] as number) >>> 0;
     const timeoutHi = (valB[inst.sp - 1] as number) >>> 0;
     const expLo = (valA[inst.sp - 2] as number) >>> 0;
@@ -3825,6 +3838,14 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
         detail: "atomic wait on non-shared memory",
       };
     }
+    if (inst.schedulerBridge !== null && inst.schedulerBridge.mainThreadNoWait) {
+      inst.sp -= 3;
+      return {
+        kind: "trap",
+        trap: "atomic-wait-on-main-thread",
+        detail: "atomic wait is disallowed on the main thread (tid 0)",
+      };
+    }
     readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
     const curLo = ATOMIC_OLD_OUT[0] as number;
     const curHi = ATOMIC_OLD_OUT[1] as number;
@@ -3832,7 +3853,23 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     let result = 1; // 1 = not-equal
     if (equal) {
       const isNegativeTimeout = (timeoutHi & 0x80000000) !== 0;
-      if (inst.interference !== null && inst.interference.injectWaitNotify) {
+      if (inst.schedulerBridge !== null) {
+        if (timeoutLo === 0 && timeoutHi === 0) {
+          result = 2; // 2 = timed-out immediately
+        } else {
+          noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+          if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
+          const waitErr = inst.schedulerBridge.enqueueWait(acc.ea, width, timeoutLo, timeoutHi);
+          if (waitErr !== null) {
+            inst.sp -= 3;
+            return { kind: "trap", trap: "host-trap", detail: waitErr };
+          }
+          // Consume operands and advance PC past `wait`; scheduler pushes wake result (0 or 2) on resume.
+          inst.sp -= 3;
+          frame.pc += 1;
+          return { kind: "stop", reason: "blocked-wait", detail: "worker blocked on atomic wait" };
+        }
+      } else if (inst.interference !== null && inst.interference.injectWaitNotify) {
         // Per WebAssembly Threads spec, a negative timeout (infinite wait) can never return 2 (timed-out).
         result = isNegativeTimeout ? 0 : (nextInterfereU32(inst.interference) & 1) === 0 ? 0 : 2;
       } else if (timeoutLo === 0 && timeoutHi === 0) {
@@ -3865,7 +3902,8 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
         result = 2; // 2 = timed-out within virtual budget
       }
     }
-    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
     const out = inst.sp - 3;
     inst.sp = out + 1;
     valTag[out] = VAL_I32;
@@ -3886,7 +3924,8 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     inst.sp -= 1;
     const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
     if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
-    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-read");
     readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);
     const out = inst.sp;
     inst.sp = out + 1;
@@ -3910,7 +3949,8 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     const acc = checkAtomicAccess(mem, addrLo, addrHi, offLo, offHi, width);
     if (!acc.ok) return { kind: "trap", trap: acc.trap, detail: acc.detail };
     writeAtomicLe(mem.bytes, acc.ea, width, vLo, vHi);
-    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-write");
     return null;
   }
 
@@ -3965,8 +4005,9 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
       else newLo = (argLo & mask) >>> 0;
     }
     writeAtomicLe(mem.bytes, acc.ea, width, newLo, newHi);
-    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
-    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
+    noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+    if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-rmw");
     const out = inst.sp;
     inst.sp = out + 1;
     valTag[out] = isI64 ? VAL_I64 : VAL_I32;
@@ -3996,10 +4037,14 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
     const oldHi = ATOMIC_OLD_OUT[1] as number;
     const mask = width === 1 ? 0xff : width === 2 ? 0xffff : 0xffffffff;
     const matched = width === 8 ? oldLo === expLo && oldHi === expHi : oldLo === ((expLo & mask) >>> 0);
-    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn);
+    noteMemoryAccess(inst, 0, acc.ea, width, false, frame, insn, true);
     if (matched) {
       writeAtomicLe(mem.bytes, acc.ea, width, repLo, repHi);
-      noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn);
+      noteMemoryAccess(inst, 0, acc.ea, width, true, frame, insn, true);
+      if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-cas-ok");
+    } else {
+      // Failed CAS is strictly read-only for conflict lint & release/acquire!
+      if (inst.onRaceEvent !== null) inst.onRaceEvent(acc.ea, width, "atomic-cas-fail");
     }
     const out = inst.sp;
     inst.sp = out + 1;
@@ -4012,6 +4057,20 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
   }
 
   return { kind: "trap", trap: "unreachable", detail: `unhandled 0xfe sub-opcode ${String(sub)}` };
+}
+
+/**
+ * Push the `i32` wake result (`0` = woken by notify, `2` = timed-out) onto a worker instance
+ * that blocked in `execPrefixFE` via `schedulerBridge.enqueueWait`.
+ */
+export function completeBlockedWait(inst: WasmInstance, wakeResult: 0 | 2): void {
+  const out = inst.sp;
+  inst.sp = out + 1;
+  inst.valTag[out] = VAL_I32;
+  inst.valA[out] = wakeResult >>> 0;
+  inst.valB[out] = 0;
+  inst.valC[out] = 0;
+  inst.valD[out] = 0;
 }
 
 // Keep unused reference-type constant referenced if callers inspect it from engine.

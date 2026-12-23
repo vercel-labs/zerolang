@@ -34,8 +34,9 @@ zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex 
 zero run-elf --elf prog.elf --project demo --stdin-hex 616263
 zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
 
-# Tracing and profiling (native perf script or built-in wasm32/wasm64 interpreter)
+# Tracing and profiling (native perf script or built-in wasm32/wasm64/threads interpreter)
 zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40 [--max-memory <bytes>]
+zero trace --wasm atomic.wasm --workers 2 --invoke worker --schedule random --schedule-seed 1 --detect-races
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
 zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
@@ -44,14 +45,36 @@ zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
   `--watch-addr <addr:len:r|w|rw>`.
 - On `linux-aarch64`, `run-leaf`, `trace-leaf`, `run-elf` (`ET_EXEC` and static PIE `ET_DYN`), and
   `fuzz` run automatically on the built-in AArch64 emulator when `guest-exec` is absent.
+- On shared-memory WebAssembly modules, `zero trace` accepts `--workers <n>` or `--thread-plan <path>`,
+  `--schedule round-robin|random`, `--schedule-seed <n>`, `--quantum <n>`, `--ns-per-step <n>`,
+  `--detect-races`, `--abort-on-trap`, and `--main-thread-no-wait`.
 
 ## Fuzzing
 
 ```sh
-zero fuzz --project demo --iterations 200 --seed 1
+zero fuzz --project demo --iterations 200 --seed 1 [--coverage --coverage-dir cov]
 zero fuzz --elf prog.elf --source prog.hex --iterations 200 --seed 1 [--fuzz-argv] [--fuzz-file input.bin]
 zero fuzz --wasm add.wasm --invoke add --iterations 200 --seed 1
 ```
+
+## Coverage (experimental)
+
+`zero coverage` and `--coverage` on `zero test` and `zero fuzz` are experimental and may change
+without a major release.
+
+```sh
+# Collect sealed counters inside the judging engine (AArch64 emulator or Linux x86-64 guest-exec leaves)
+zero test --project demo --coverage --coverage-dir cov
+zero coverage merge --project demo --counters cov --require-sealed -o merged.covraw.json
+zero coverage report --project demo --counters cov --format summary
+zero coverage show --project demo --counters cov --only-uncovered
+zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
+```
+
+- `zero coverage` fails closed on `--unverified`, on stale `tests_digest` (`cov-stale-tests`), on
+  executable-page tampering (`cov-code-modified`), on conflicting merge lineage
+  (`cov-merge-conflict`), and on unwired targets (`cov-backend-unavailable`).
+- `--gate-require-passing-tests` counts only passing `test_hits` and excludes oracle-free `fuzz_hits`.
 
 ## Experimental commands (opt-in)
 
@@ -59,17 +82,17 @@ Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required).
 commands may change or be removed without a major release.
 
 ```sh
-# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32, wasm64)
+# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32, wasm64, wasm*-threads)
 zero --experimental=hex-index index --file prog.hex [--target <id>]
 zero --experimental=hex-index search --file prog.hex --mnemonic call
 zero --experimental=hex-index slice --file prog.hex --routine main
 zero --experimental=hex-index lint --file prog.hex --scope main
 
-# prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
-#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 and wasm64 Core/SIMD128)
+# prove: zerolang-spec-v1 check/fmt/eval and SMT functional, trap-safety, or side-channel proofs
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
 zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
+zero --experimental=prove prove --elf path/to/binary --symbol fn_name --spec spec.json --hints fn.proof.json --smt-only --solver z3
 zero --experimental=prove prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
 zero --experimental=prove prove --hex linked.hex --offset 0x40 --length 64 --spec caller.spec.json --hints caller.proof.json --callee "-0x40:callee.hex:callee.spec.json:callee.proof.json" --smt-only --solver z3
 zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
@@ -80,8 +103,9 @@ zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq -
 zero --experimental=prove spec-check --spec add64.spec.json --target wasm64
 zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
 zero --experimental=prove prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
-# WebAssembly Threads (unshared single-thread-atomics only; shared memory is unconditionally refused)
+# WebAssembly Threads: default single-thread-atomics (unshared) or opt-in interference-havoc (shared trap-safety)
 zero --experimental=prove prove --target wasm32-threads --wasm atomic_unshared.wasm --func f --spec spec.json --blocking-context main --solver auto
+zero --experimental=prove prove --target wasm32-threads --wasm atomic_shared.wasm --func f --spec trap_spec.json --concurrency-model interference-havoc --blocking-context worker --solver auto
 zero --experimental=prove prove --target wasm64-threads --wasm atomic64_unshared.wasm --func f --spec spec64.json --mode full --ct-model wasm64-threads-ct-v1 --solver auto
 ```
 
@@ -93,9 +117,11 @@ outside the repository (default `~/.cache/zerolang/prove`) with `--no-cache`, `-
 entailment records in `solved_queries` and `solved_query_set_sha256`, and `doitm_list_revision`
 `2024-03` under `x86_64-doitm-v1`).
 
-Note on targets and specs: `prove` and `spec-*` take `--target wasm32` or `--target wasm64` (not
-`wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`). For `wasm64`
-side-channel proofs use `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1` (receipts record
+Note on targets and specs: `prove` and `spec-*` take `--target wasm32`, `wasm64`, `wasm32-threads`,
+or `wasm64-threads` (not `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`,
+`wasm64-browser`, or `wasm{32,64}-{core,browser}-threads`). For side-channel proofs use `--ct-model`
+with `wasm32-ct-v1` / `wasm32-ct-strict-v1`, `wasm64-ct-v1` / `wasm64-ct-strict-v1`,
+`wasm32-threads-ct-v1`, or `wasm64-threads-ct-v1` (receipts record
 `host_jit_erasure_unverified: true`). Each entry in `params` requires `"kind": "int" | "ptr"`.
 Integer sorts in `zerolang-spec-v1` are unsigned (`u8`, `u32`, `u64`, using `u64` for WebAssembly
 `i64`), parameter references use `"op": "param"` (not `"var"`, which binds quantifiers), arithmetic

@@ -107,9 +107,9 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
 | WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads` |
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64), `zerolang-wasm32-threads-v1` / `zerolang-wasm64-threads-v1` (wasm threads) |
-| CLI commands | 33 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `mcp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
-| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, wasm32, wasm64, and unshared wasm32-threads / wasm64-threads, with functional and side-channel proofs) |
-| Catalog bundles | 102 across 10 domains (83 x86-64, 19 AArch64, totaling 16,792 code bytes and 383 public cases) |
+| CLI commands | 34 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `symbols`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `mcp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) plus experimental `coverage` |
+| Experimental commands | `zero coverage` (machine-code coverage), opt-in `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`), and opt-in `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, ELF64 symbols, wasm32, wasm64, and wasm32-threads / wasm64-threads, with functional, shared-memory trap-safety, and side-channel proofs) |
+| Catalog bundles | 108 across 12 domains (89 x86-64, 19 AArch64, totaling 17,489 code bytes and 483 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
@@ -193,13 +193,18 @@ The verifier fails closed on any fact it cannot prove:
   RIP-relative constant segment, and pointer regions, and refuses an access whose alignment it
   cannot prove as `unaligned-memory-access`. On WebAssembly, `verify-wasm-leaf` also checks
   reference types, memory sub-regions, WASI memory effects, indirect calls, and `memory.grow`.
-- **Whole-project verification and auditing:** `zero verify --project <dir>` checks the ELF64
-  container (x86-64 and AArch64, including `W^X`, NX stack, guard gaps, CET IBT/SHSTK, and AArch64
-  BTI/PAC), applies the project's ISA profile and `GNU_PROPERTY` CPU-level note, verifies every
-  authored and placed catalog range, audits `exceptions.json`, and optionally lints `--source`.
-  `zero audit` audits `exceptions.json` and inline `@unsafe` markers against live image bytes.
-  `zero infer-contract` infers and verifies a `zerolang-contract-v1` signature from machine-code
-  bytes.
+- **Whole-project verification, ELF symbols, and auditing:** `zero verify --project <dir>` checks
+  the ELF64 container (x86-64 and AArch64, including `W^X`, NX stack, guard gaps, CET IBT/SHSTK,
+  and AArch64 BTI/PAC), applies the project's ISA profile and `GNU_PROPERTY` CPU-level note,
+  verifies every authored and placed catalog range, audits `exceptions.json`, and optionally lints
+  `--source`. `zero symbols --elf <path>` lists function symbols in an ELF64 binary and audits
+  `PT_LOAD` mapping and dynamic relocations, and `zero verify-leaf` and `zero infer-contract`
+  accept `--elf <path> --symbol <name>` to verify or infer contracts for relocation-free ELF64
+  symbols. `zero audit` audits `exceptions.json` and inline `@unsafe` markers against live image
+  bytes. `zero infer-contract` infers and verifies a `zerolang-contract-v1` signature from
+  machine-code bytes. Under `zerolang-simd-v1`, x86-64 decoding also admits SSE2 scalar
+  double-precision instructions at the `havoc` lifting tier. `zero mcp` serves verify, prove, test,
+  lint, `offset propose`, and `hex-index` tools over stdio.
 - **Syscall policy for ELF images:** a project may declare `allowed_syscalls`, a list of up to 128
   canonical Linux syscall names. `zero verify-elf` accepts an authored `syscall` or `svc #0` only at
   a decoded instruction whose number register holds a statically proved constant in that list, and
@@ -251,44 +256,54 @@ PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
 
 ## Experimental commands
 
-Two opt-in experimental features ship behind `--experimental=<name>` (or `ZERO_EXPERIMENTAL=<name>`).
-Experimental commands may change or be removed without a major release:
+Experimental commands may change or be removed without a major release. `zero coverage` is
+experimental on the main command surface, and two additional feature sets require
+`--experimental=<name>` (or `ZERO_EXPERIMENTAL=<name>`):
 
+- `zero coverage` (experimental): out-of-band machine-code coverage (`zero test --coverage`,
+  `zero fuzz --coverage`, `zero coverage report`, `show`, `export`, `merge`, and one-step
+  `zero coverage --project`) with LCOV 2.0 and JSON export, annotated hex listings, threshold
+  gates, and byte-pinned exclusions for `linux-aarch64` (built-in emulator) and `linux-x86_64`
+  leaves (`guest-exec`).
 - `--experimental=hex-index`: read-only `zero index`, `zero search`, and `zero slice` over `.hex`
   files across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and
   `wasm64-threads`, plus `--scope` filtering on check commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
   functional-correctness proving (`zero prove`) for `linux-x86_64` (scalar, SSE2, AVX2 + BMI1 +
   `bzhi` + `popcnt`, and AVX-512 EVEX integer + opmask, including verified `--callee` and
-  `--callee-tail` call summaries), `linux-aarch64` (scalar and ARMv8.0-A NEON integer, including
-  `--smt-only` loop and memory-bounds proofs), `wasm32` (Core, Bulk, and SIMD128), `wasm64`
-  (Memory64 Core, Bulk, and SIMD128), and `wasm32-threads` / `wasm64-threads` (all 67 `0xfe`
-  atomic opcodes on unshared linear memory only; shared memory is unconditionally refused), with
-  constant-time and secret-erasure proofs across all six targets. Proofs emit frozen
-  `zerolang-proof-receipt-v2` reports,
-  run on a solver pool behind `--jobs`, support deterministic `--rlimit` step limits and the
-  stability regression gate (`pnpm run test:prove:stability`), and cache solved results outside the
-  repository. See `docs/experimental/prove.md`.
+  `--callee-tail` call summaries and `--elf`/`--symbol` proving), `linux-aarch64` (scalar and
+  ARMv8.0-A NEON integer, including `--smt-only` loop and memory-bounds proofs and
+  `--elf`/`--symbol`), `wasm32` (Core, Bulk, and SIMD128), `wasm64` (Memory64 Core, Bulk, and
+  SIMD128), and `wasm32-threads` / `wasm64-threads` (all 67 `0xfe` atomic opcodes, defaulting to
+  unshared linear memory under `--concurrency-model single-thread-atomics` with opt-in
+  shared-memory trap-safety proofs under `--concurrency-model interference-havoc`), with
+  constant-time and secret-erasure proofs across all six targets (unshared only on threads
+  targets). Proofs emit frozen `zerolang-proof-receipt-v2` reports, run on a solver pool behind
+  `--jobs`, support deterministic `--rlimit` step limits and the stability regression gate
+  (`pnpm run test:prove:stability`), and cache solved results outside the repository. See
+  `docs/experimental/prove.md`.
 
 ## Routine catalog
 
-`catalog/` holds 102 immutable, SHA-256-sealed byte bundles using `code.hex` as source across 10
-domains (83 `linux-x86_64`, 19 `linux-aarch64`). Of the 102 bundles, 98 verify statically without
+`catalog/` holds 108 immutable, SHA-256-sealed byte bundles using `code.hex` as source across 12
+domains (89 `linux-x86_64`, 19 `linux-aarch64`). Of the 108 bundles, 104 verify statically without
 exception and 4 are pinned in `catalog/exceptions.json`:
 
 | Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
 | --- | --- | ---: | ---: | ---: | --- |
 | `catalog/arena/` | `linux-x86_64` | 3 | 123 | 13 | `self_verified` |
-| `catalog/core/` | `linux-x86_64` | 22 | 1,742 | 204 | `self_verified` |
+| `catalog/cli/` | `linux-x86_64` | 3 | 136 | 29 | `self_verified` |
+| `catalog/core/` | `linux-x86_64` | 22 | 1,742 | 236 | `self_verified` |
 | `catalog/geom/` | `linux-x86_64` | 6 | 3,886 | 13 | `self_verified` |
 | `catalog/img/` | `linux-x86_64`, `linux-aarch64` | 8 | 2,470 | 27 | `self_verified` |
 | `catalog/math/` | `linux-x86_64` | 11 | 1,227 | 30 | `self_verified` |
 | `catalog/rast/` | `linux-x86_64` | 3 | 1,155 | 6 | `self_verified` |
-| `catalog/rng/` | `linux-x86_64` | 4 | 832 | 5 | `self_verified` |
-| `catalog/shade/` | `linux-x86_64` | 8 | 4,117 | 13 | `self_verified` |
-| `catalog/sys/` | `linux-x86_64` | 19 | 588 | 59 | `audited_syscall_primitive` |
+| `catalog/rng/` | `linux-x86_64` | 4 | 832 | 11 | `self_verified` |
+| `catalog/shade/` | `linux-x86_64` | 8 | 4,117 | 14 | `self_verified` |
+| `catalog/sys/` | `linux-x86_64` | 19 | 588 | 57 | `audited_syscall_primitive` |
 | `catalog/sys-arm64/` | `linux-aarch64` | 18 | 652 | 13 | `audited_syscall_primitive` |
-| **Total** | 83 x86-64, 19 AArch64 | **102** | **16,792** | **383** | 65 self-verified, 37 audited |
+| `catalog/utf8/` | `linux-x86_64` | 3 | 561 | 34 | `self_verified` |
+| **Total** | 89 x86-64, 19 AArch64 | **108** | **17,489** | **483** | 71 self-verified, 37 audited |
 
 Validate any bundle with `zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`, verify
 it against its contract with `zero catalog verify --dir catalog/core/find_byte@0.0.0 --json`, and

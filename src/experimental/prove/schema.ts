@@ -2146,10 +2146,17 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     const ea = asBool(objGet(root, "entry_abi_granted"));
     const pa = objGet(root, "ptr_align");
     const hm = asBool(objGet(root, "host_memory_model_unverified"));
-    if (cm !== "single-thread-atomics") {
-      return { ok: false, code: "receipt-invalid", message: `threads lowering requires concurrency_model 'single-thread-atomics', got '${String(cm)}'` };
+    if (cm !== "single-thread-atomics" && cm !== "interference-havoc") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `threads lowering requires concurrency_model 'single-thread-atomics' or 'interference-havoc', got '${String(cm)}'`,
+      };
     }
-    if (sm !== false) {
+    if (sm === null) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean shared_memory" };
+    }
+    if (cm === "single-thread-atomics" && sm !== false) {
       return { ok: false, code: "receipt-invalid", message: "single-thread-atomics lowering requires shared_memory: false" };
     }
     if (!isNonNegInt(ac, 0)) {

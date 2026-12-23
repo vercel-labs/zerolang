@@ -162,6 +162,16 @@ const STEPS: Step[] = [
   { args: (dir) => ["test", "--project", join(dir, "arm64-cov"), "--coverage", "--coverage-dir", join(dir, "arm64-cov-out")] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "json"] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "summary"] },
+  // Linux x86_64 leaf coverage parity via guest-exec --coverage.
+  { args: (dir) => ["test", "--project", dir, "--coverage", "--coverage-dir", join(dir, "x64-cov-out")] },
+  { args: (dir) => ["coverage", "report", "--project", dir, "--counters", join(dir, "x64-cov-out"), "--format", "json"] },
+  // Annotated hex view and LCOV export parity.
+  { args: (dir) => ["coverage", "show", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out")] },
+  { args: (dir) => ["coverage", "show", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--only-uncovered"] },
+  { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "lcov", "--listing-dir", join(dir, "arm64-listings"), "-o", join(dir, "arm64-tested.info")] },
+  // CI --min gate pass and fail parity.
+  { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min", "90", "--min-branches", "66.66"] },
+  { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min-branches", "66.67"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

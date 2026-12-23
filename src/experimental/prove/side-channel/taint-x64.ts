@@ -579,7 +579,7 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
     return true;
   }
   if (
-    op === "pxor" || op === "xorps" || op === "pandn" ||
+    op === "pxor" || op === "xorps" || op === "xorpd" || op === "pandn" ||
     op === "psubb" || op === "psubw" || op === "psubd" || op === "psubq"
   ) {
     return insn.dstReg !== null && insn.srcReg !== null && insn.dstReg === insn.srcReg;
@@ -1616,7 +1616,7 @@ function stepTaintInsn(
         insn.opName === "shr" || insn.opName === "sar" || insn.opName === "rol" ||
         insn.opName === "ror" || insn.opName === "bsf" || insn.opName === "bsr" ||
         (insn.opName === "imul" && insn.immediate === null) ||
-        insn.opClass.startsWith("sse_");
+        (insn.opClass.startsWith("sse_") && insn.dstReg !== null && insn.readsRegs.indexOf(insn.dstReg) >= 0);
 
       if (hasExplicitRegSpec) {
         if (insn.srcReg !== null) tIn |= readAnyRegTaint(pre, insn.srcReg);
@@ -1663,7 +1663,15 @@ function stepTaintInsn(
   }
 
   // Write destination register or memory
-  if (insn.opName !== "cmp" && insn.opName !== "test" && insn.opName !== "ucomiss" && insn.opName !== "comiss" && !insn.opName.startsWith("kortest")) {
+  if (
+    insn.opName !== "cmp" &&
+    insn.opName !== "test" &&
+    insn.opName !== "ucomiss" &&
+    insn.opName !== "comiss" &&
+    insn.opName !== "ucomisd" &&
+    insn.opName !== "comisd" &&
+    !insn.opName.startsWith("kortest")
+  ) {
     if (insn.dstReg !== null) {
       if (parseSubReg(insn.dstReg) !== null) {
         writeGprTaint(next, insn.dstReg, tIn);

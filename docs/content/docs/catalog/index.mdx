@@ -1,6 +1,6 @@
 ---
 title: Routine catalog
-description: 102 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 10 domains
+description: 108 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 12 domains
 summary: Audited x86-64 and AArch64 routines stored as immutable byte bundles using code.hex as source, sealed by RoutineContract and BundleManifest digests.
 related:
   - /docs/catalog/contracts
@@ -101,25 +101,29 @@ same string.
 
 ## Shipped domains and verification baseline
 
-The repository ships 102 bundles across 10 domains, totaling 16,792 bytes of machine code and 383
-public test cases (83 `linux-x86_64` bundles and 19 `linux-aarch64` bundles). Every bundle passes
-`zero catalog validate`, 98 of 102 verify statically under `zero catalog verify` without exception,
+The repository ships 108 bundles across 12 domains, totaling 17,489 bytes of machine code and 483
+public test cases (89 `linux-x86_64` bundles and 19 `linux-aarch64` bundles). Every bundle passes
+`zero catalog validate`, 104 of 108 verify statically under `zero catalog verify` without exception,
 and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`core/fmt_u64_hex`,
-`geom/bvh_build_sah`, `img/denoise_atrous`, and `rast/clip_tri_frustum`).
+`geom/bvh_build_sah`, `img/denoise_atrous`, and `rast/clip_tri_frustum`). Manifests seal test files
+under `tests_digest` separately from `bundle_digest`, so updating test cases does not change a
+bundle's code identity.
 
 | Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
 | --- | --- | ---: | ---: | ---: | --- |
 | [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
-| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>204</Num> | `self_verified` |
+| `catalog/cli/` | `linux-x86_64` | <Num>3</Num> | <Num>136</Num> | <Num>29</Num> | `self_verified` |
+| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>236</Num> | `self_verified` |
 | `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
 | `catalog/img/` | `linux-x86_64`, `linux-aarch64` | <Num>8</Num> | <Num>2,470</Num> | <Num>27</Num> | `self_verified` |
 | `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
 | `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
-| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
-| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
-| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
+| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>11</Num> | `self_verified` |
+| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>14</Num> | `self_verified` |
+| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>57</Num> | `audited_syscall_primitive` |
 | [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>18</Num> | <Num>652</Num> | <Num>13</Num> | `audited_syscall_primitive` |
-| **Total** | 83 x86-64, 19 AArch64 | <Num>102</Num> | <Num>16,792</Num> | <Num>383</Num> | 65 self-verified, 37 audited |
+| `catalog/utf8/` | `linux-x86_64` | <Num>3</Num> | <Num>561</Num> | <Num>34</Num> | `self_verified` |
+| **Total** | 89 x86-64, 19 AArch64 | <Num>108</Num> | <Num>17,489</Num> | <Num>483</Num> | 71 self-verified, 37 audited |
 
 ## Validating a bundle
 
@@ -135,7 +139,10 @@ and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`cor
 - `zero catalog place` pins a bundle into a project range, and from then on `verify`, `create`,
   `edit`, `write`, and `test` re-verify the placement and resolve direct calls to that range against
   the bundle's contract. A placed range is never rewritten in place.
-- `zero catalog verify --dir` runs the public cases the leaf ABI can decide. A bundle that needs a
-  writable buffer, a second pointer, or a file descriptor reports those cases as skipped.
+- `zero catalog verify --dir` runs `zerolang-catalog-cases-v2` public cases directly against the
+  bundle's contract (supporting entry register overrides, `xmm` vector registers, writable input
+  buffers, post-image checks, multi-step stateful sequences, fixed self-referential input addresses,
+  and bounded per-case syscalls). Currently 73 bundles use `zerolang-catalog-cases-v2`, and the
+  remaining 35 v1 bundles report cases outside the single-buffer leaf ABI as skipped.
 - Benchmarks charge embedded catalog bytes to executable size and report model-authored bytes
   separately from unchanged catalog bytes.

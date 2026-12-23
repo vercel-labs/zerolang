@@ -58,7 +58,8 @@ on the built-in interpreter.
 | `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, Memory64, or Threads/Atomics module against a target and profile |
 | `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32`, `wasm64`, or WebAssembly Threads `.wasm` module on the built-in interpreter |
 | `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
-| `zero coverage` | | [Artifact contract](/docs/artifact-contract) | Reports and merges `zerolang-covraw-v1` machine-code counters (`report`, `merge`, and one-step `--project`) |
+| `zero coverage` | | [Coverage (experimental)](/docs/cli/coverage) | Experimental: reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters |
+| `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -72,7 +73,7 @@ change or be removed without a major release.
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
 | `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads` (`docs/experimental/hex-index.md`) |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, and unshared `wasm32-threads` / `wasm64-threads` ([Proving routines](/docs/prove)) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf --symbol`), `wasm32`, `wasm64`, and `wasm32-threads` / `wasm64-threads` (unshared by default, opt-in shared-memory trap-safety under `--concurrency-model interference-havoc`) ([Proving routines](/docs/prove)) |
 
 ## Exit codes
 
@@ -107,15 +108,15 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.16.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.17.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.16.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
+{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.16.0 (linux-x86_64)`, where the value
+Without `--json`, `zero --version` prints one line, `zero 0.17.0 (linux-x86_64)`, where the value
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
 
@@ -176,9 +177,13 @@ commands in the first position, not flags that a command takes after its name.
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--code-va` | `verify-leaf` |
 | `--contract` | `catalog validate`, `verify-leaf` |
+| `--counters` | `coverage` (experimental) |
+| `--coverage` | `test`, `fuzz` (experimental) |
+| `--coverage-dir` | `test`, `fuzz` (experimental) |
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--detect-races` | `trace` |
 | `--dir` | `catalog validate`, `catalog verify`, `test --scripts` |
-| `--elf` | `verify-elf`, `run-elf`, `fuzz` |
+| `--elf` | `verify-elf`, `verify-leaf`, `infer-contract`, `symbols`, `run-elf`, `fuzz` |
 | `--executable` | `pack` |
 | `--expected` | `edit`, `offset propose` |
 | `--experimental` | top-level opt-in (`--experimental=<name>`) |
@@ -204,6 +209,8 @@ commands in the first position, not flags that a command takes after its name.
 | `--leaf-file` | `write` |
 | `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
+| `--main-thread-no-wait` | `trace` |
+| `--match` | `symbols` |
 | `--max-bss-bytes` | `verify`, `verify-elf` |
 | `--max-code` | `run-elf`, `fuzz` |
 | `--max-depth` | `trace`, `fuzz --wasm`, `profile --wasm` |
@@ -245,9 +252,12 @@ commands in the first position, not flags that a command takes after its name.
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--symbol` | `verify-leaf`, `infer-contract` |
+| `--symbol-va` | `verify-leaf`, `infer-contract` |
 | `--target` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf`, `run-leaf`, `trace-leaf`, `create`, `new`, `fmt`, `lint`, `lint-offsets`, `lsp`, `offset propose` |
 | `--template` | `create`, `new` |
 | `--tests-file` | `create`, `new`, `write` |
+| `--thread-plan` | `trace` |
 | `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
@@ -257,6 +267,8 @@ commands in the first position, not flags that a command takes after its name.
 | `--wasm` | `validate-wasm`, `trace`, `verify-wasm-leaf`, `fuzz`, `profile` |
 | `--watch` | `trace` |
 | `--watch-addr` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--worker-only` | `verify-wasm-leaf` |
+| `--workers` | `trace` |
 
 `-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
 after an equals sign, as in `--offset=13`. A host command takes its value as the next argument, so
@@ -295,10 +307,11 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 - [MCP server](/docs/cli/mcp): `mcp`, client configuration, the seven read-only tools, output
   limits, and safety boundaries.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
-  `infer-contract`, `verify-elf`, `catalog validate`, `catalog verify`, `catalog place`,
+  `infer-contract`, `verify-elf`, `symbols`, `catalog validate`, `catalog verify`, `catalog place`,
   `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz` (`--elf`, `--project`, `--wasm`).
+- [Coverage (experimental)](/docs/cli/coverage): `coverage` (`report`, `show`, `export`, `merge`, `--project`).
 - [Project commands](/docs/cli/project-commands): `new`, `create`, `observe`, `edit`, `write`, `test`,
   `revisions`, `receipt`, `rollback`.
 - [WebAssembly commands](/docs/wasm/commands): `validate-wasm`, `trace`, `verify-wasm-leaf`.

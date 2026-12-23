@@ -116,6 +116,9 @@ export {
   emitWasm32ThreadsProofVcs,
   emitWasm64ProofVcs,
   emitWasm64ThreadsProofVcs,
+  type WasmThreadsBlockingContext,
+  type WasmThreadsConcurrencyModel,
+  type WasmThreadsProveOptions,
 } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {

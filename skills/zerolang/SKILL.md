@@ -27,21 +27,33 @@ zero test --project demo
 zero run-leaf [--target <id>] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
 zero run-elf --elf demo/app --project demo --stdin-hex "616263"
 zero fuzz --project demo --iterations 200 --seed 1
+zero symbols --elf path/to/binary [--match <substring>]
+zero verify-leaf --elf path/to/binary --symbol <name>
 zero receipt --project demo
+zero mcp                                # stdio MCP server
+```
+
+Experimental coverage commands (`zero coverage` and `--coverage` on `test` / `fuzz` may change without a major release):
+
+```sh
+zero test --project demo --coverage --coverage-dir cov
+zero coverage show --project demo --counters cov --only-uncovered
+zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
 ```
 
 - Default target is `linux-x86_64` (native `guest-exec` on Linux x86-64).
 - `linux-aarch64` runs on the built-in AArch64 emulator on every host without `guest-exec`.
 - `wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` run on the built-in WebAssembly interpreter on every host.
+- Every command refuses flags it does not read with exit code `2` before running anything.
 
 ## Reference files
 
 Locate this skill directory with `zero skills path zerolang`, then read only the topic needed:
 
-- [references/targets.md](references/targets.md): x86-64, AArch64, wasm32, and wasm64 ABIs, profiles, word order, and verified starter examples.
+- [references/targets.md](references/targets.md): x86-64, AArch64, wasm32, wasm64, and WebAssembly Threads ABIs, profiles, word order, and verified starter examples.
 - [references/errors.md](references/errors.md): reading refusal JSON (`code`, `offset`, `violatedInvariant`, `source`), fixes, and common mistakes.
-- [references/projects.md](references/projects.md): project layout, templates, `write` vs `edit` vs `offset propose`, `observe --flow`, `verify`, `audit`, `exceptions.json`, `rollback`.
-- [references/catalog.md](references/catalog.md): `code.hex` bundles, `validate`, `verify`, `place`, `call rel32`, `--calls`, `infer-contract`.
-- [references/testing-and-fuzz.md](references/testing-and-fuzz.md): `tests/public.json`, `test --scripts`, `run-leaf`, `trace-leaf --predict`, `run-elf`, `fuzz`, `profile`, and opt-in `--experimental` flags.
+- [references/projects.md](references/projects.md): project layout, templates, `write` vs `edit` vs `offset propose`, `observe --flow`, `verify`, `symbols`, `audit`, `exceptions.json`, `rollback`.
+- [references/catalog.md](references/catalog.md): `code.hex` bundles, `validate`, `verify`, `place`, `call rel32`, `--calls`, `infer-contract`, ELF symbol checks.
+- [references/testing-and-fuzz.md](references/testing-and-fuzz.md): `tests/public.json`, `test --scripts`, `run-leaf`, `trace-leaf --predict`, `run-elf`, `fuzz`, `profile`, experimental `coverage`, and opt-in `--experimental` flags.
 
 Docs: https://zerolang.ai/docs

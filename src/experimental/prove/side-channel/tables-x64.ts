@@ -119,10 +119,14 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_mov", opName: "movdqu", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movaps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movups", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movapd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movupd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movss", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movlpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movhpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movhlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movlhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movmskps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -134,6 +138,10 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_bitwise", opName: "andnps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "orps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "xorps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "andpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "andnpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "orpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "xorpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
 
   // SSE2 integer arithmetic
   { opClass: "sse_arith", opName: "paddb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -189,6 +197,11 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtsi2sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtsd2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvttsd2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtsd2ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtss2sd", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvtps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvttps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvtdq2ps", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -204,6 +217,9 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_cmp", opName: "comiss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cmp", opName: "cmpss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cmp", opName: "cmpps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "ucomisd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "comisd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "cmpsd", countForm: "any", doitm: "variable", noMul: "variable" },
   // SSE2 integer shifts split by countForm: immediate shifts are fixed_all, while register/memory
   // count forms require a public shift count (fixed_public_ctrl).
   { opClass: "sse_shift", opName: "psllw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
@@ -650,7 +666,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
   }
 
   if (cls === "sse_cmp") {
-    if (op === "ucomiss" || op === "comiss") return FLAGS_ARITH_ALL;
+    if (op === "ucomiss" || op === "comiss" || op === "ucomisd" || op === "comisd") return FLAGS_ARITH_ALL;
     return FLAGS_NONE;
   }
 
@@ -878,8 +894,19 @@ export function lookupX64ImplicitSpec(insn: DecodedInsn): ImplicitOpSpec | null 
 /** True when a legacy SSE instruction preserves untouched bits inside lane 0 of its destination XMM. */
 export function isPartialLane0VectorWrite(insn: DecodedInsn): boolean {
   const op = insn.opName;
-  if (op === "movlps" || op === "movhps" || op === "cvtsi2ss") return true;
-  if ((op === "movss" || op === "movsd") && insn.memAccess.length === 0) return true;
+  if (
+    op === "movlps" ||
+    op === "movhps" ||
+    op === "movlpd" ||
+    op === "movhpd" ||
+    op === "cvtsi2ss" ||
+    op === "cvtsi2sd" ||
+    op === "cvtsd2ss" ||
+    op === "cvtss2sd"
+  ) {
+    return true;
+  }
+  if ((op === "movss" || op === "movsd") && insn.opClass === "sse_mov" && insn.memAccess.length === 0) return true;
   return false;
 }
 
@@ -905,7 +932,7 @@ export function transferTablesSha256(): string {
     "flags:arith=63,logic=31/u32,incdec=62/p1,shift0=p63,shift1=31/u32,shiftgt1=23/u40,shiftcl=u63,rot1=9/p54,rotgt1=1/u8/p54,mul=9/u54,div=u63,bitscan=2/u61,cf=1/p62",
     "implicit:mul8=al->ax,mul16=ax->dx:ax,mul32=eax->edx:eax(z),mul64=rax->rdx:rax,div8=ax->ax,div16=dx:ax->dx:ax,div32=edx:eax->edx:eax(z),div64=rdx:rax->rdx:rax,cdq=eax->edx(z),cqo=rax->rdx,vzeroupper=0..15",
     "selfclear:exact-dstReg-eq-srcReg,and-imm0,mov-imm,vec-exact-self,kxor-exact-self",
-    "partial-vec:movss-reg,movsd-reg,movlps,movhps,cvtsi2ss",
+    "partial-vec:movss-reg,movsd-reg,movlps,movhps,movlpd,movhpd,cvtsi2ss,cvtsi2sd,cvtsd2ss,cvtss2sd",
   ].join("\n");
   return sha256Text(canonical);
 }

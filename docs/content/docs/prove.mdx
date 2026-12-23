@@ -46,7 +46,10 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--target <id>` | `linux-x86_64` | Target architecture: `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, or `wasm64-threads` |
-| `--hex <path>` | required unless `--dir` or `--wasm` | Instruction-framed `.hex` file (or raw hex for WebAssembly targets) |
+| `--hex <path>` | required unless `--dir`, `--wasm`, or `--elf` | Instruction-framed `.hex` file (or raw hex for WebAssembly targets) |
+| `--elf <path>` | none | ELF64 binary (`linux-x86_64` or `linux-aarch64`) to extract a relocation-free function symbol from (requires `--symbol`) |
+| `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | no | Virtual address to disambiguate a duplicate symbol name inside `--elf` |
 | `--wasm <path>` | none | Binary `.wasm` module for `wasm32`, `wasm64`, `wasm32-threads`, or `wasm64-threads` |
 | `--func <name\|index>` | required for WebAssembly | Exported function name or function index in a WebAssembly module |
 | `--offset <n\|0xhex>` | <Num>0</Num> | Byte start offset inside `--hex` on native targets |
@@ -64,7 +67,8 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` using the same syntax as `--callee` |
 | `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
 | `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64`, `wasm32-threads-ct-v1` on `wasm32-threads`, and `wasm64-threads-ct-v1` on `wasm64-threads` |
-| `--blocking-context <main\|worker>` | `main` | Threads lowering receipt & cache-key context (`main` or `worker`) |
+| `--blocking-context <main\|worker>` | `main` | Threads lowering receipt and cache-key context (`main` or `worker`) |
+| `--concurrency-model <mode>` | `single-thread-atomics` | Threads lowering model: `single-thread-atomics` (unshared memory only) or `interference-havoc` (opt-in shared-memory trap-safety only) |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
@@ -419,8 +423,8 @@ malformed:
 | `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | ARMv8.0-A NEON integer forms (`zerolang-neon-arm64-v1`, 128-bit lanes), no floating point | Supported | Supported (requires `--contract`, `secrets`, and `--ct-model aarch64-dit-v1`) |
 | `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm32-ct-v1` or `wasm32-ct-strict-v1`, no `--contract`) |
 | `wasm64` | `wasm64-v1` | Module decode (`decodeWasmModule`, Memory64) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1`, no `--contract`) |
-| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm32` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
-| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm64` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
+| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`) | All 67 `0xfe` atomic opcodes + `wasm32` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
+| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`) | All 67 `0xfe` atomic opcodes + `wasm64` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
 
 - **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
@@ -449,17 +453,27 @@ malformed:
   [Memory64 (`wasm64-core`) example](/docs/wasm#memory64-wasm64-core-example) for a worked `wasm64`
   proof.
 
-- **`wasm32-threads` and `wasm64-threads` (unshared `single-thread-atomics` only):** lower all 67
-  `0xfe` atomic opcodes on **unshared** linear memory with 34/66-bit bounds checks, natural
-  alignment checks, exact narrow `cmpxchg` truncation, `notify -> 0`, and immediate symbolic trap
-  termination for reachable unshared `wait32`/`wait64`. Shared-memory modules are strictly refused
-  (`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`). Receipts emit
-  `lowering: "wasm32-threads-v1"` or `"wasm64-threads-v1"` and require eight concurrency
-  attestation fields (`concurrency_model: "single-thread-atomics"`, `shared_memory: false`,
-  `atomics_count`, `proof_scope: "post-instantiation-invocation"`, `blocking_context`,
-  `entry_abi_granted`, `ptr_align`, and `host_memory_model_unverified: true`), all bound into the
-  proof cache key. An unshared proof or CT certificate makes no claim about the same bytes in a
-  shared-memory module.
+- **`wasm32-threads` and `wasm64-threads`:** lower all 67 `0xfe` atomic opcodes with 34/66-bit
+  bounds checks, natural alignment checks, and exact narrow `cmpxchg` truncation.
+  - Default **`--concurrency-model single-thread-atomics`** covers **unshared** linear memory only
+    (`notify -> 0`, immediate symbolic trap termination for reachable unshared `wait32`/`wait64`;
+    shared-memory modules are strictly refused with `prove-shared-memory-unsupported`).
+  - Opt-in **`--concurrency-model interference-havoc`** proves **shared-memory trap-safety only**
+    under full-observation havoc (fresh unconstrained memory array before every dynamic read,
+    recursive rejection of memory reads across `requires`, `ensures`, `lets`, `folds`, loop
+    `invariants`/`ranking`, `mem_unchanged_all`, `frame_outside`, and `secrets.erase.memory` via
+    `prove-shared-mem-clause-unsupported`, `--blocking-context worker` required for `wait32`/`wait64`
+    via `prove-wait-requires-worker-context`, proven finite non-negative wait timeouts via
+    `prove-unbounded-atomic-wait`, abstract `notify` in `[0, count]` and `wait` in `[0, 2]`, and
+    every havoc `SAT` downgraded to `UNKNOWN` / `prove-havoc-inconclusive` unless
+    interference-injector replay reproduces a concrete trap).
+  - Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
+    (`ct-shared-memory-unsupported`). Receipts emit `lowering: "wasm32-threads-v1"` or
+    `"wasm64-threads-v1"` and require eight concurrency attestation fields (`concurrency_model`,
+    `shared_memory`, `atomics_count`, `proof_scope: "post-instantiation-invocation"`,
+    `blocking_context`, `entry_abi_granted`, `ptr_align`, and `host_memory_model_unverified: true`),
+    all bound into the proof cache key. An unshared proof or CT certificate makes no claim about the
+    same bytes in a shared-memory module.
 
 ## Current limits
 
@@ -471,14 +485,16 @@ malformed:
   point, SSSE3 `pshufb`, unmodeled VEX forms (`vpmaddubsw`, `bextr`, `shlx`), gather/scatter
   (`vpgather*`), and compress/expand lift to `havoc` tier in `src/verify/lift-x64.ts` and are
   refused with `UNMODELED` (`prove-unmodeled-insn`) under functional proving.
-- **Side-channel proofs cover four targets:** `linux-x86_64`, `linux-aarch64`, `wasm32`, and
-  `wasm64` check constant-time execution and secret erasure when `spec.json` declares `secrets` and
-  `--mode` is not `functional`.
-  - `linux-x86_64` and `linux-aarch64` require `--contract <path>`. On `wasm32` and `wasm64` no
+- **Side-channel proofs cover six targets:** `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`,
+  `wasm32-threads`, and `wasm64-threads` (unshared linear memory only on threads targets) check
+  constant-time execution and secret erasure when `spec.json` declares `secrets` and `--mode` is not
+  `functional`.
+  - `linux-x86_64` and `linux-aarch64` require `--contract <path>`. On WebAssembly targets no
     contract is required, and the spec and hints carry the bindings.
   - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default) or
-    `x86_64-no-mul-v1`, `aarch64-dit-v1`, `wasm32-ct-v1` or `wasm32-ct-strict-v1`, and
-    `wasm64-ct-v1` or `wasm64-ct-strict-v1`. A model from another target is a usage error.
+    `x86_64-no-mul-v1`, `aarch64-dit-v1`, `wasm32-ct-v1` or `wasm32-ct-strict-v1`,
+    `wasm64-ct-v1` or `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, and `wasm64-threads-ct-v1`.
+    A model from another target is a usage error.
   - On `linux-x86_64`, constant-time and secret-erasure proofs cover SSE2, AVX2, and AVX-512 SIMD
     routines (including high-bank `zmm16`–`zmm31` and `k0`–`k7`). `vzeroupper` clears taint in the
     upper 128..511 bits of `zmm0`–`zmm15` while preserving the low 128 bits and `zmm16`–`zmm31`.

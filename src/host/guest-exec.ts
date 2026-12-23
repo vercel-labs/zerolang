@@ -235,6 +235,22 @@ export type GuestRequest = {
   requireIsa?: CpuLevel;
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
   maxInput?: number;
+  /**
+   * Several calls into one process, each naming its own entry registers. Descriptor and futex
+   * state carries between them, which is what a case that closes or shares a descriptor needs.
+   */
+  calls?: readonly Readonly<Record<string, string>>[];
+  /**
+   * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
+   * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
+   * a name outside the set a case may declare.
+   */
+  leafSyscalls?: readonly string[];
+  /**
+   * Pin where the input lands, for a case whose own bytes point into the image. The helper
+   * fails the run rather than moving the mapping, so the pointers cannot go stale.
+   */
+  inputAddr?: number;
   /** Initial vector registers, by `xmm0`..`xmm15`, each 32 hex characters. */
   vecs?: Record<string, string>;
   /** True to report the vector registers the stub stored after the call. */
@@ -260,6 +276,10 @@ export type GuestRequest = {
 
   /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
   coverage?: Arm64CoverageSink | null;
+  /** When true, request compact leaf coverage counters from native `guest-exec --coverage`. */
+  collectCoverage?: boolean;
+  /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
+  maxCoverageSteps?: number;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -506,6 +526,13 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  if (req.collectCoverage === true) {
+    args.push("--coverage");
+    if (req.maxCoverageSteps !== undefined && req.maxCoverageSteps > 0) {
+      args.push("--max-coverage-steps");
+      args.push(String(Math.trunc(req.maxCoverageSteps)));
+    }
+  }
   if (req.vecs !== undefined) {
     const named: string[] = [];
     for (const [reg, value] of Object.entries(req.vecs)) named.push(reg + "=" + value);
@@ -518,6 +545,24 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.maxInput !== undefined) {
     args.push("--max-input");
     args.push(String(req.maxInput));
+  }
+  if (req.inputAddr !== undefined) {
+    args.push("--input-addr");
+    args.push("0x" + req.inputAddr.toString(16));
+  }
+  if (req.calls !== undefined && req.calls.length > 0) {
+    args.push("--calls");
+    args.push(String(req.calls.length));
+    for (const one of req.calls) {
+      const pairs: string[] = [];
+      for (const name of Object.keys(one)) pairs.push(name + "=" + String(one[name]));
+      args.push("--regs");
+      args.push(pairs.join(","));
+    }
+  }
+  if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
+    args.push("--allow-syscalls");
+    args.push(req.leafSyscalls.join(","));
   }
   if (req.regs !== undefined) {
     const pairs: string[] = [];
@@ -655,11 +700,17 @@ export function runGuest(req: GuestRequest): RunReply {
     /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
      * no writable data mapping, so case options are refused instead of being dropped: a
      * reply that looked successful while ignoring them would be a wrong answer. */
-    if (req.regs !== undefined || req.rwInput === true || req.dumpInput === true) {
+    if (
+      req.regs !== undefined ||
+      req.rwInput === true ||
+      req.dumpInput === true ||
+      (req.calls !== undefined && req.calls.length > 0) ||
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+    ) {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no entry-register or case-data mode",
+        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
         verified: false,
         verification: null,
       };
@@ -678,14 +729,17 @@ export function runGuest(req: GuestRequest): RunReply {
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
   }
-  if (req.coverage !== undefined && req.coverage !== null) {
-    return {
-      run: emptyRun(),
-      error: "cov-backend-unavailable",
-      detail: "coverage collection is not yet available on native guest-exec for target " + archId,
-      verified: false,
-      verification: null,
-    };
+  const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
+  if (wantCov) {
+    if (archId !== DEFAULT_ARCH.id || !platformSupportsGuest() || binary === "" || process.arch !== "x64") {
+      return {
+        run: emptyRun(),
+        error: "cov-backend-unavailable",
+        detail: "native leaf coverage collection is currently supported on linux-x86_64 hosts with guest-exec only (target " + archId + ")",
+        verified: false,
+        verification: null,
+      };
+    }
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -694,10 +748,14 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
 
-  const launchReq: GuestRequest =
-    computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
+  const launchReq: GuestRequest = {
+    ...req,
+    requireIsa: computedRequireIsa !== undefined ? computedRequireIsa : req.requireIsa,
+    collectCoverage: wantCov ? true : req.collectCoverage,
+  };
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
+  const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
+  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
   let inputAfter: Uint8Array | null = null;
   if (req.dumpInput === true && reply.error === "") {
     const dumped: string = dumpInputPath(stdinPath);
@@ -873,6 +931,14 @@ export function isArm64EmuBackend(targetArch: string): boolean {
   return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
 }
 
+/** Returns true when leaf coverage collection is available for `targetArch` on this host. */
+export function isLeafCoverageBackendAvailable(targetArch: string): boolean {
+  if (isArm64EmuBackend(targetArch)) return true;
+  if (targetArch === DEFAULT_ARCH.id && platformSupportsGuest() && process.arch === "x64" && guestBinaryPath() !== "") {
+    return true;
+  }
+  return false;
+}
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
 export const ELF_DEFAULT_MAX_INPUT: number = 1024 * 1024;

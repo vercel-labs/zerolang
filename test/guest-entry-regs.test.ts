@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { ROOT } from "./harness.ts";
 
 import {
   DEFAULT_LIMITS,
@@ -157,4 +161,190 @@ test("a readback without entry vectors still reports what the guest left", () =>
   assert.equal(reply.error, "", reply.detail);
   assert.equal(reply.run.vectors?.length, 16);
   assert.match(reply.run.vectors?.[0] ?? "", /^[0-9a-f]{32}$/);
+});
+
+// mov eax, 9 (mmap) with a 4 KiB anonymous mapping requested, then ret.
+const MMAP_4K = [
+  0xb8, 0x09, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x10, 0x00, 0x00,
+  0xba, 0x03, 0x00, 0x00, 0x00, 0x41, 0xba, 0x22, 0x00, 0x00, 0x00, 0x49,
+  0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05, 0xc3,
+];
+
+test("a leaf stays sealed unless the case names a syscall it may use", () => {
+  const sealed = runOrSkip(leaf(MMAP_4K));
+  if (sealed === null) return;
+  assert.equal(sealed.run.outcome, "seccomp", "a leaf that names nothing cannot map memory");
+
+  const allowed = runOrSkip(leaf(MMAP_4K, { leafSyscalls: ["mmap"] }));
+  if (allowed === null) return;
+  assert.equal(allowed.error, "");
+  assert.equal(allowed.run.outcome, "returned");
+  assert.notEqual(allowed.run.result, "0x0");
+});
+
+test("a leaf case cannot declare a syscall outside the set it is allowed", () => {
+  const refused = runOrSkip(leaf(MMAP_4K, { leafSyscalls: ["execve"] }));
+  if (refused === null) return;
+  assert.notEqual(refused.error, "", "the run is refused before the guest starts");
+  assert.match(refused.error + refused.detail, /leaf-syscall|execve/);
+});
+
+// mov eax, 3 (close) ; mov edi, 1 ; syscall ; ret
+const CLOSE_STDOUT = [0xb8, 0x03, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+test("a re-entrant run keeps descriptor state between its calls", () => {
+  const once = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"] }));
+  if (once === null) return;
+  assert.equal(once.run.result, "0x0", "the first close of the pipe succeeds");
+
+  const twice = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }] }),
+  );
+  if (twice === null) return;
+  assert.equal(twice.error, "");
+  assert.deepEqual(twice.run.calls, ["0x0", "0xfffffffffffffff7"], "the second close sees the descriptor gone");
+});
+
+
+test("the first call runs with the first row's registers, not the last", () => {
+  /* Row 0 closes the pipe, row 1 names a descriptor that was never open. A run that let the
+   * last row overwrite the first would report the error for both calls. */
+  const reply = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "9999" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.deepEqual(reply.run.calls, ["0x0", "0xfffffffffffffff7"]);
+});
+
+test("the AArch64 emulator refuses a multi-call run instead of running one call", () => {
+  const reply = runOrSkip(
+    leaf(CLOSE_STDOUT, { targetArch: "linux-aarch64", calls: [{ x0: "1" }, { x0: "1" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "case-mode-unsupported");
+  assert.match(reply.detail, /multi-call/);
+});
+
+test("a later call does not inherit registers the case never named", () => {
+  /* The second call names only rdi. If registers carried over, rsi would still hold the first
+   * call's value; instead it is the input length, the same default a first call gets. */
+  const reply = runOrSkip(
+    leaf([0x48, 0x89, 0xf0, 0xc3], { calls: [{ rdi: "1", rsi: "0x1234" }, { rdi: "1" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.deepEqual(reply.run.calls, ["0x1234", "0x8"], "the second call sees the default length, not the first call's value");
+});
+
+test("the refusal of multi-call runs on another architecture is not compiled away", () => {
+  /* The check that refuses --calls where the entry-register helpers do not exist has to sit
+   * outside the positive guard, or it disappears on exactly the architecture it is for. This
+   * reads the helper's source because the test host can only run one of the two builds. */
+  const source = readFileSync(join(ROOT, "native/guest-exec.c"), "utf8");
+  const negative = source.indexOf("#if !GUEST_SUPPORTS_ENTRY_REGS");
+  const refusal = source.indexOf('"calls-unsupported"');
+  const positive = source.indexOf("#if GUEST_SUPPORTS_ENTRY_REGS", negative + 1);
+  assert.ok(negative >= 0 && refusal > negative, "the refusal sits inside the negative guard");
+  assert.ok(positive === -1 || refusal < positive, "the refusal is not inside the positive guard");
+  const between = source.slice(negative, source.indexOf("#endif", negative));
+  assert.match(between, /calls-unsupported/, "the negative guard is the one that holds the refusal");
+});
+
+test("the instruction budget counts across every call of a run", () => {
+  /* The leaf is four instructions, so a six-instruction budget covers one call and not two. */
+  const two = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], trace: true, maxSteps: 6 }),
+  );
+  if (two === null) return;
+  assert.equal(two.run.outcome, "step-limit", "the second call spends the same budget as the first");
+
+  const one = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], trace: true, maxSteps: 6 }));
+  if (one === null) return;
+  assert.equal(one.run.outcome, "returned", "a single call fits the same budget");
+});
+
+test("coverage counts the instructions of every call", () => {
+  const single = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], collectCoverage: true }));
+  if (single === null) return;
+  const oneCall = single.run.coverage?.steps ?? 0;
+  assert.equal(oneCall, 4, "the leaf is four instructions");
+
+  const both = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], collectCoverage: true }),
+  );
+  if (both === null) return;
+  assert.equal(both.error, "");
+  assert.equal(both.run.coverage?.steps, oneCall * 2, "coverage counts both calls, not only the first");
+});
+
+test("a traced run single-steps through every call", () => {
+  const single = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], trace: true, maxSteps: 4096 }));
+  if (single === null) return;
+  const oneCall = single.run.trace?.length ?? 0;
+  assert.equal(oneCall, 4, "the leaf is four instructions");
+
+  const both = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }], trace: true, maxSteps: 4096 }),
+  );
+  if (both === null) return;
+  assert.equal(both.error, "");
+  assert.equal(both.run.trace?.length, oneCall * 2, "both calls are traced, not only the first");
+});
+
+/* On call 2 (rdi == 2), locates guest_trap_on_return (`cc b8 e7 00`) starting from [rsp],
+ * calls mprotect(RWX), and rewrites the bytes after `int3` to loop back to `int3` 70 times
+ * before calling exit_group(0). */
+const REWRITE_RETURN_STUB = [
+  0x48, 0x83, 0xff, 0x02,                         // cmp rdi, 2
+  0x74, 0x06,                                     // je +6
+  0xb8, 0x11, 0x00, 0x00, 0x00,                   // mov eax, 0x11
+  0xc3,                                           // ret
+  0x4c, 0x8b, 0x04, 0x24,                         // mov r8, [rsp]
+  0xb9, 0x00, 0x01, 0x00, 0x00,                   // mov ecx, 256
+  0x41, 0x81, 0x38, 0xcc, 0xb8, 0xe7, 0x00,       // cmp dword [r8], 0x00e7b8cc
+  0x74, 0x08,                                     // je +8
+  0x49, 0xff, 0xc0,                               // inc r8
+  0xff, 0xc9,                                     // dec ecx
+  0x75, 0xf0,                                     // jnz -16
+  0xc3,                                           // ret
+  0x4c, 0x89, 0xc7,                               // mov rdi, r8
+  0x48, 0x81, 0xe7, 0x00, 0xf0, 0xff, 0xff,       // and rdi, ~0xfff
+  0xbe, 0x00, 0x20, 0x00, 0x00,                   // mov esi, 0x2000
+  0xba, 0x07, 0x00, 0x00, 0x00,                   // mov edx, 7
+  0xb8, 0x0a, 0x00, 0x00, 0x00,                   // mov eax, 10 (mprotect)
+  0x0f, 0x05,                                     // syscall
+  0x48, 0xb8, 0xff, 0xc9, 0x75, 0xfb, 0xb8, 0xe7, 0x00, 0x00, // mov rax, 0x0000e7b8fb75c9ff
+  0x49, 0x89, 0x40, 0x01,                         // mov [r8 + 1], rax
+  0x41, 0xc7, 0x40, 0x08, 0x00, 0x00, 0x0f, 0x05, // mov dword [r8 + 8], 0x050f0000
+  0xb9, 0x46, 0x00, 0x00, 0x00,                   // mov ecx, 70
+  0x31, 0xff,                                     // xor edi, edi
+  0xb8, 0x22, 0x00, 0x00, 0x00,                   // mov eax, 0x22
+  0xc3,                                           // ret
+];
+
+test("extra return traps from a rewritten return stub fault and never overflow call results", () => {
+  const reply = runOrSkip(
+    leaf(REWRITE_RETURN_STUB, {
+      leafSyscalls: ["mprotect"],
+      calls: [{ rdi: "1" }, { rdi: "2" }],
+    }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.ok, false, "extra return traps must not report a clean return");
+  assert.equal(reply.run.outcome, "fault", "extra return traps must be treated as a guest fault");
+  assert.ok((reply.run.calls?.length ?? 0) <= 2, "call results must not exceed the requested call count");
+  assert.ok((reply.run.calls?.length ?? 0) <= 64, "call results must never exceed MAX_CALLS");
+
+  const single = runOrSkip(
+    leaf(REWRITE_RETURN_STUB, {
+      leafSyscalls: ["mprotect"],
+      regs: { rdi: "2" },
+    }),
+  );
+  if (single === null) return;
+  assert.equal(single.error, "");
+  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fault");
+  assert.equal(single.run.outcome, "fault");
 });

@@ -352,16 +352,17 @@ test("live side-by-side z3 + bitwuzla: direct flags, portfolio race, and --cross
   const bwUnsat = runSmt2("bitwuzla", "(set-option :produce-models false)\n(declare-const a (_ BitVec 64))\n(assert (not (= a a)))\n(check-sat)\n", 1000);
   assert.equal(bwUnsat.status, "unsat", bwUnsat.detail);
 
+  // 128-bit semiprime factoring (`(2^63 + 29) * (2^63 + 61)`): satisfiable so low-bit
+  // propagation cannot refute it, ensuring a deterministic Bitwuzla timeout at 150 ms.
   const bwHard = [
     "(set-logic QF_BV)",
-    "(declare-const a (_ BitVec 64))",
-    "(declare-const b (_ BitVec 64))",
-    "(declare-const c (_ BitVec 64))",
-    "(assert (bvugt a #x0000000100000000))",
-    "(assert (bvugt b #x0000000100000000))",
-    "(assert (= (bvmul a b) #x123456789abcdef1))",
-    "(assert (= (bvmul (bvxor a c) (bvadd b c)) #x0fedcba987654321))",
-    "(assert (= (bvmul (bvadd a c) (bvxor b c)) #x13579bdf2468ace1))",
+    "(declare-const a (_ BitVec 128))",
+    "(declare-const b (_ BitVec 128))",
+    "(assert (bvugt a #x00000000000000000000000000000001))",
+    "(assert (bvugt b #x00000000000000000000000000000001))",
+    "(assert (bvult a #x00000000000000010000000000000000))",
+    "(assert (bvult b #x00000000000000010000000000000000))",
+    "(assert (= (bvmul a b) #x400000000000002d00000000000006e9))",
     "(check-sat)",
   ].join("\n");
   const bwTo = runSmt2("bitwuzla", bwHard, 150);

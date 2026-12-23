@@ -514,6 +514,136 @@ function makeV128FromLanes(lanes: string[], boolLanes?: string[]): StackVal {
   return boolLanes !== undefined ? { type: "v128", expr: "", lanes, boolLanes } : { type: "v128", expr: "", lanes };
 }
 
+export type WasmThreadsBlockingContext = "main" | "worker";
+export type WasmThreadsConcurrencyModel = "single-thread-atomics" | "interference-havoc";
+export type WasmThreadsProveOptions = {
+  blockingContext?: WasmThreadsBlockingContext;
+  concurrencyModel?: WasmThreadsConcurrencyModel;
+};
+
+function havocMem(s: WasmSymState, prefix: string, isMemory64: boolean): string | null {
+  const sym = prefix + "_mhavoc_" + String(s.nextFillId);
+  s.nextFillId += 1;
+  const addrSort = isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
+  const decl = "(declare-const " + sym + " (Array " + addrSort + " (_ BitVec 8)))";
+  if (!chargeWasmChars(s.termBudget, decl.length)) return null;
+  s.extraDecls.push(decl);
+  s.mem = sym;
+  return sym;
+}
+
+function isNonNegativeWaitTimeout(expr: string, extraAsserts: readonly string[] = [], depth: number = 0): boolean {
+  // Concrete 64-bit hex literal with MSB bit 63 === 0 (`#x0...` .. `#x7...`)
+  if (expr.length === 18 && expr.startsWith("#x")) {
+    const first = expr.charCodeAt(2);
+    return first >= 0x30 && first <= 0x37; // '0'..'7'
+  }
+  // Zero-extended narrower bitvector (`zero_extend 32`, `48`, `56`) is strictly in [0, 2^32 - 1] < 2^63.
+  if (
+    expr.startsWith("((_ zero_extend 32) ") ||
+    expr.startsWith("((_ zero_extend 48) ") ||
+    expr.startsWith("((_ zero_extend 56) ")
+  ) {
+    return true;
+  }
+  // Follow SSA hash-cons definitions `(= <sym> <rhs>)` recorded in `s.extraAsserts`!
+  if (depth < 4 && expr.length > 0 && expr.indexOf("(") < 0 && !expr.startsWith("#")) {
+    const prefix = "(= " + expr + " ";
+    for (let i = extraAsserts.length - 1; i >= 0; i--) {
+      const a = extraAsserts[i] as string;
+      if (a.startsWith(prefix) && a.endsWith(")")) {
+        const rhs = a.slice(prefix.length, a.length - 1);
+        if (isNonNegativeWaitTimeout(rhs, extraAsserts, depth + 1)) return true;
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+function exprReadsMemory(expr: SpecExpr): boolean {
+  switch (expr.op) {
+    case "load":
+    case "fold_at":
+    case "mem_unchanged_all":
+    case "frame_outside":
+      return true;
+    case "bin":
+    case "cmp":
+      return exprReadsMemory(expr.a) || exprReadsMemory(expr.b);
+    case "bitnot":
+    case "zext":
+    case "trunc":
+    case "not":
+      return exprReadsMemory(expr.x);
+    case "and":
+    case "or": {
+      for (let i = 0; i < expr.args.length; i++) {
+        if (exprReadsMemory(expr.args[i] as SpecExpr)) return true;
+      }
+      return false;
+    }
+    case "ite":
+      return exprReadsMemory(expr.cond) || exprReadsMemory(expr.thenExpr) || exprReadsMemory(expr.elseExpr);
+    case "quant":
+      return exprReadsMemory(expr.lo) || exprReadsMemory(expr.hi) || exprReadsMemory(expr.body);
+    case "vec_broadcast_eq":
+      return exprReadsMemory(expr.value);
+    case "param":
+    case "result":
+    case "var":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return false;
+  }
+}
+
+function findSharedMemClauseViolation(spec: RoutineSpec, hints: ProofHints | null): string | null {
+  if (spec.folds.length > 0) {
+    return `spec.folds['${(spec.folds[0] as { name: string }).name}'] reads linear memory, which is disallowed under interference-havoc`;
+  }
+  for (let i = 0; i < spec.lets.length; i++) {
+    const l = spec.lets[i] as { name: string; expr: SpecExpr };
+    if (exprReadsMemory(l.expr)) {
+      return `spec.lets['${l.name}'] reads linear memory, which is disallowed under interference-havoc`;
+    }
+  }
+  for (let i = 0; i < spec.requires.length; i++) {
+    if (exprReadsMemory(spec.requires[i] as SpecExpr)) {
+      return `spec.requires[${String(i)}] reads linear memory, which is disallowed under interference-havoc`;
+    }
+  }
+  for (let i = 0; i < spec.ensures.length; i++) {
+    if (exprReadsMemory(spec.ensures[i] as SpecExpr)) {
+      return `spec.ensures[${String(i)}] reads linear memory, which is disallowed under interference-havoc`;
+    }
+  }
+  if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
+    return "spec.secrets.erase.memory is disallowed under interference-havoc";
+  }
+  if (hints !== null) {
+    for (let i = 0; i < hints.invariants.length; i++) {
+      const inv = hints.invariants[i] as HintInvariant;
+      if (exprReadsMemory(inv.expr)) {
+        return `hints.invariants[${String(i)}].expr reads linear memory, which is disallowed under interference-havoc`;
+      }
+      if (inv.ranking !== null && exprReadsMemory(inv.ranking)) {
+        return `hints.invariants[${String(i)}].ranking reads linear memory, which is disallowed under interference-havoc`;
+      }
+    }
+  }
+  return null;
+}
+
 function stepWasmInsn(
   st: WasmSymState,
   curIdx: number,
@@ -525,6 +655,9 @@ function stepWasmInsn(
   prefix: string,
   isMemory64: boolean = false,
   allowThreads: boolean = false,
+  interferenceHavoc: boolean = false,
+  blockingContext: WasmThreadsBlockingContext = "main",
+  mem0IsShared: boolean = false,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -709,6 +842,11 @@ function stepWasmInsn(
     const addr = isMemory64
       ? (ins.imm.offset === 0 && ins.imm.offsetHi === 0 ? base.expr : "(bvadd " + base.expr + " " + bv64Hex(ins.imm.offset, ins.imm.offsetHi) + ")")
       : (ins.imm.offset === 0 ? base.expr : "(bvadd " + base.expr + " " + bv32(ins.imm.offset) + ")");
+    if (interferenceHavoc) {
+      if (havocMem(s, prefix, isMemory64) === null) {
+        return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+      }
+    }
     if (m === "v128.load") {
       s.stack.push(makeV128FromLanes(loadLanes16(s.mem, base.expr, ins.imm.offset, ins.imm.offsetHi, isMemory64)));
       return { ok: true, next: [s] };
@@ -802,21 +940,63 @@ function stepWasmInsn(
       return addr;
     };
     if (sub === 0x00) {
-      // memory.atomic.notify: [addr, count: i32] -> [i32 = 0]
+      // memory.atomic.notify: [addr, count: i32] -> [i32]
       const cnt = s.stack.pop();
       const base = s.stack.pop();
       if (!cnt || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       emitAtomicAddrAndChecks(base.expr, 4);
-      s.stack.push({ type: "i32", expr: bv32(0) });
+      if (interferenceHavoc && mem0IsShared) {
+        const sym = prefix + "_wnotify_" + String(s.nextFillId);
+        s.nextFillId += 1;
+        const decl = "(declare-const " + sym + " (_ BitVec 32))";
+        const bound = "(bvule " + sym + " " + cnt.expr + ")";
+        if (!chargeWasmChars(s.termBudget, decl.length + bound.length)) {
+          return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        }
+        s.extraDecls.push(decl);
+        s.extraAsserts.push(bound);
+        s.stack.push({ type: "i32", expr: sym });
+      } else {
+        s.stack.push({ type: "i32", expr: bv32(0) });
+      }
       return { ok: true, next: [s] };
     }
     if (sub === 0x01 || sub === 0x02) {
-      // memory.atomic.wait32 / wait64 on unshared memory: always traps when reached!
+      // memory.atomic.wait32 / wait64
       const nb = sub === 0x02 ? 8 : 4;
       const timeout = s.stack.pop();
       const exp = s.stack.pop();
       const base = s.stack.pop();
       if (!timeout || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      if (interferenceHavoc && mem0IsShared) {
+        if (blockingContext !== "worker") {
+          return {
+            ok: false,
+            code: "prove-wait-requires-worker-context",
+            message: `${m} requires --blocking-context worker under interference-havoc`,
+          };
+        }
+        emitAtomicAddrAndChecks(base.expr, nb);
+        if (!isNonNegativeWaitTimeout(timeout.expr, s.extraAsserts)) {
+          return {
+            ok: false,
+            code: "prove-unbounded-atomic-wait",
+            message: `${m} requires a proven finite non-negative timeout under interference-havoc`,
+          };
+        }
+        const sym = prefix + "_wwait_" + String(s.nextFillId);
+        s.nextFillId += 1;
+        const decl = "(declare-const " + sym + " (_ BitVec 32))";
+        const bound = "(bvule " + sym + " #x00000002)";
+        if (!chargeWasmChars(s.termBudget, decl.length + bound.length)) {
+          return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        }
+        s.extraDecls.push(decl);
+        s.extraAsserts.push(bound);
+        s.stack.push({ type: "i32", expr: sym });
+        return { ok: true, next: [s] };
+      }
+      // On unshared memory, memory.atomic.wait32 / wait64 ALWAYS traps at runtime!
       emitAtomicAddrAndChecks(base.expr, nb);
       s.loc = { kind: "trapped" };
       return { ok: true, next: [s] };
@@ -839,6 +1019,11 @@ function stepWasmInsn(
         const base = s.stack.pop();
         if (!base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
         const addr = emitAtomicAddrAndChecks(base.expr, nb);
+        if (interferenceHavoc) {
+          if (havocMem(s, prefix, isMemory64) === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+          }
+        }
         const raw = loadMem(s.mem, addr, nb, isMemory64);
         const shared = shareWasmExpr(s, valType, zextOf(raw), prefix);
         if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
@@ -860,6 +1045,11 @@ function stepWasmInsn(
         const base = s.stack.pop();
         if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
         const addr = emitAtomicAddrAndChecks(base.expr, nb);
+        if (interferenceHavoc) {
+          if (havocMem(s, prefix, isMemory64) === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+          }
+        }
         const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
         const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
         if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
@@ -883,6 +1073,11 @@ function stepWasmInsn(
       const base = s.stack.pop();
       if (!rep || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       const addr = emitAtomicAddrAndChecks(base.expr, nb);
+      if (interferenceHavoc) {
+        if (havocMem(s, prefix, isMemory64) === null) {
+          return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+        }
+      }
       const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
       const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
       if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
@@ -2027,6 +2222,9 @@ function runWasmAcyclic(
   prefix: string,
   isMemory64: boolean = false,
   allowThreads: boolean = false,
+  interferenceHavoc: boolean = false,
+  blockingContext: WasmThreadsBlockingContext = "main",
+  mem0IsShared: boolean = false,
 ): { ok: true; exits: WasmSymState[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -2063,7 +2261,21 @@ function runWasmAcyclic(
     nextSeen.add(idx);
     const prevPathLen = st.path.length;
     const prevTrapLen = st.trapChecks.length;
-    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64, allowThreads);
+    const stepped = stepWasmInsn(
+      st,
+      idx,
+      insns,
+      cfg,
+      memBytes,
+      funcResultCount,
+      modTypes,
+      prefix,
+      isMemory64,
+      allowThreads,
+      interferenceHavoc,
+      blockingContext,
+      mem0IsShared,
+    );
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
       const ns = stepped.next[i] as WasmSymState;
@@ -2290,8 +2502,19 @@ export function emitWasm32ThreadsProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
   eraseOnly: boolean = false,
+  options?: WasmThreadsProveOptions,
 ): VcEmitResult {
-  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, false, true);
+  return emitWasmProofVcsImpl(
+    moduleBytes,
+    funcSelector,
+    spec,
+    hints,
+    eraseOnly,
+    false,
+    true,
+    options?.concurrencyModel ?? "single-thread-atomics",
+    options?.blockingContext ?? "main",
+  );
 }
 
 export function emitWasm64ThreadsProofVcs(
@@ -2300,8 +2523,19 @@ export function emitWasm64ThreadsProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
   eraseOnly: boolean = false,
+  options?: WasmThreadsProveOptions,
 ): VcEmitResult {
-  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, true, true);
+  return emitWasmProofVcsImpl(
+    moduleBytes,
+    funcSelector,
+    spec,
+    hints,
+    eraseOnly,
+    true,
+    true,
+    options?.concurrencyModel ?? "single-thread-atomics",
+    options?.blockingContext ?? "main",
+  );
 }
 
 function emitWasmProofVcsImpl(
@@ -2312,7 +2546,10 @@ function emitWasmProofVcsImpl(
   eraseOnly: boolean,
   isMemory64: boolean,
   allowThreads: boolean,
+  concurrencyModel: WasmThreadsConcurrencyModel = "single-thread-atomics",
+  blockingContext: WasmThreadsBlockingContext = "main",
 ): VcEmitResult {
+  const interferenceHavoc = allowThreads && concurrencyModel === "interference-havoc";
   const targetName = allowThreads
     ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
     : (isMemory64 ? "wasm64" : "wasm32");
@@ -2357,15 +2594,19 @@ function emitWasmProofVcsImpl(
   let memPagesHi = 0;
   let hasMemory0 = false;
   let mem0Is64 = false;
+  let mem0IsShared = false;
   for (let i = 0; i < mod.imports.length; i++) {
     const im = mod.imports[i] as (typeof mod.imports)[number];
     if (im.desc.kind === "memory") {
       if (im.desc.memoryType.limits.shared === true) {
-        return {
-          ok: false,
-          code: "prove-shared-memory-unsupported",
-          message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules",
-        };
+        if (!interferenceHavoc) {
+          return {
+            ok: false,
+            code: "prove-shared-memory-unsupported",
+            message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc for shared trap-safety)",
+          };
+        }
+        mem0IsShared = true;
       }
       if (!hasMemory0) {
         hasMemory0 = true;
@@ -2381,11 +2622,14 @@ function emitWasmProofVcsImpl(
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as (typeof mod.memories)[number]).limits;
     if (lim.shared === true) {
-      return {
-        ok: false,
-        code: "prove-shared-memory-unsupported",
-        message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules",
-      };
+      if (!interferenceHavoc) {
+        return {
+          ok: false,
+          code: "prove-shared-memory-unsupported",
+          message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc for shared trap-safety)",
+        };
+      }
+      mem0IsShared = true;
     }
     if (!hasMemory0) {
       hasMemory0 = true;
@@ -2395,6 +2639,12 @@ function emitWasmProofVcsImpl(
     }
     if (!isMemory64 && lim.memory64 === true) {
       return { ok: false, code: "prove-unsupported-target", message: "wasm64 (memory64) modules are not supported by the wasm32 prover" };
+    }
+  }
+  if (interferenceHavoc) {
+    const memClauseErr = findSharedMemClauseViolation(spec, hints);
+    if (memClauseErr !== null) {
+      return { ok: false, code: "prove-shared-mem-clause-unsupported", message: memClauseErr };
     }
   }
   if (isMemory64 && hasMemory0 && !mem0Is64) {
@@ -2411,6 +2661,18 @@ function emitWasmProofVcsImpl(
   const funcType = resolved.funcType;
   if (funcType.results.length > 1) {
     return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
+  }
+  if (interferenceHavoc && blockingContext !== "worker") {
+    for (let i = 0; i < body.insns.length; i++) {
+      const ins = body.insns[i] as WasmInsn;
+      if (ins.opcode === 0xfe && (ins.subOpcode === 0x01 || ins.subOpcode === 0x02)) {
+        return {
+          ok: false,
+          code: "prove-wait-requires-worker-context",
+          message: `${ins.mnemonic} requires --blocking-context worker under interference-havoc`,
+        };
+      }
+    }
   }
 
   const memBytes = memPages * WASM_PAGE_BYTES;
@@ -2724,7 +2986,21 @@ function emitWasmProofVcsImpl(
   }
 
   // Entry VCs: pc 0 -> {cutpoints, return/trap}
-  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, mod.types, "we", isMemory64, allowThreads);
+  const entryRun = runWasmAcyclic(
+    body.insns,
+    cfg,
+    entryState,
+    stopIndices,
+    memBytes,
+    funcType.results.length,
+    mod.types,
+    "we",
+    isMemory64,
+    allowThreads,
+    interferenceHavoc,
+    blockingContext,
+    mem0IsShared,
+  );
   if (!entryRun.ok) return entryRun;
 
   // Track constant/invariant v128 locals that reach a cutpoint identically on all incoming paths
@@ -2975,7 +3251,21 @@ function emitWasmProofVcsImpl(
       }
       const preRank = lowerRank(inv, lpState);
 
-      const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx, isMemory64, allowThreads);
+      const lpRun = runWasmAcyclic(
+        body.insns,
+        cfg,
+        lpState,
+        stopIndices,
+        memBytes,
+        funcType.results.length,
+        mod.types,
+        pfx,
+        isMemory64,
+        allowThreads,
+        interferenceHavoc,
+        blockingContext,
+        mem0IsShared,
+      );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
@@ -3086,6 +3376,7 @@ function emitWasmProofVcsImpl(
     insnCount: body.insns.length,
     wasmFuncIndex: resolved.funcIndex,
     atomicsCount,
-    sharedMemory: false,
+    sharedMemory: mem0IsShared,
+    ...(allowThreads ? { concurrencyModel } : {}),
   };
 }

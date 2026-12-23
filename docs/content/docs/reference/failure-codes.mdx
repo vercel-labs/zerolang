@@ -55,7 +55,7 @@ part of the binary that produces them.
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
 | `word-order` | <Num>1</Num> | An AArch64 source's bytes decode as A64 only when each 4-byte word is reversed, so it reads as 32-bit words without a declaration. The message names the line, the word, the bytes in memory order, and the declaration to add |
-| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
+| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the active profile's allowlist (including SSE2 scalar double-precision forms under `zerolang-leaf-v1`, which report `requiredProfile: "zerolang-simd-v1"`). The 13 encodings refused by name report their name and reason |
 
 ## Structure, bounds, and loops
 
@@ -190,6 +190,10 @@ caller runs with a contract attached.
 | `elf-header-short`, `elf-segments`, `elf-segment`, `elf-empty` | <Num>1</Num> | The image is truncated, its program header table is malformed, or it holds no segment |
 | `elf-segment-unaligned`, `elf-segment-overlap` | <Num>1</Num> | A segment maps at an address its header cannot name exactly, or two segments overlap |
 | `elf-entry` | <Num>1</Num> | The entry point is not inside an executable segment |
+| `elf-phdr-unmapped` | <Num>1</Num> | No readable `PT_LOAD` segment covers the image's program header table |
+| `elf-wx-violation` | <Num>1</Num> | A `PT_LOAD` segment is both writable and executable |
+| `elf-symbol-not-found`, `elf-symbol-empty`, `elf-symbol-not-executable`, `elf-symbol-ambiguous`, `elf-symbol-ifunc` | <Num>1</Num> | A requested `--elf --symbol` is absent, zero-sized/undefined, outside executable file-backed segments, ambiguous without `--symbol-va`, or an `STT_GNU_IFUNC` resolver |
+| `elf-reloc-in-slice`, `elf-reloc-unsupported`, `elf-reloc-conflict`, `elf-rodata-limit` | <Num>1</Num> | A dynamic relocation intersects the selected symbol or read-only segment, uses an unsupported tag or type, disagrees between `PT_DYNAMIC` and `PT_LOAD`/relocation sections, or read-only `PT_LOAD` segments overlap in file range or exceed extraction limits |
 | `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
 | `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |

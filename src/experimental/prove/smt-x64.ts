@@ -75,6 +75,7 @@ export type VcEmitResult =
       wasmFuncIndex?: number;
       atomicsCount?: number;
       sharedMemory?: boolean;
+      concurrencyModel?: "single-thread-atomics" | "interference-havoc";
     }
   | {
       ok: false;
@@ -6799,6 +6800,53 @@ function buildSingleScalarQuantQfParts(
   for (let sgIdx = 0; sgIdx < subGoals.length; sgIdx++) {
     const sg = subGoals[sgIdx] as string;
     const usesSk = sg.indexOf(sk) >= 0;
+    // Fast path for 64-lane mask-split witness goals (`(=> (= ((_ extract k k) mask) #b1) (=> true (and <bounds> (= (select ...) ...))))`):
+    // decouple the pure scalar bounds check into a ~5 ms `QF_BV`/`lia-fastpath` lemma and discharge the
+    // byte-match implication with only the mask/load defs + vector/memory invariant equalities (~17 ms instead of ~3–5 s).
+    if (!usesSk && preInvQf !== null && sg.startsWith("(=> (= ((_ extract ")) {
+      const mLane = sg.match(/^\(=> (\(= \(\(_ extract (\d+) \2\) (t_\d+)\) #b1\)) \(=> true \(and (\(.+\))\)\)\)$/);
+      if (mLane !== null) {
+        const laneGuard = mLane[1] as string;
+        const innerCjs = splitTopAnds("(and " + (mLane[4] as string) + ")");
+        if (innerCjs.length >= 2) {
+          const matchPart = innerCjs[innerCjs.length - 1] as string;
+          const boundsCjs = innerCjs.slice(0, innerCjs.length - 1);
+          const boundsPart = boundsCjs.length === 1 ? (boundsCjs[0] as string) : "(and " + boundsCjs.join(" ") + ")";
+          if (
+            boundsPart.indexOf("(select ") < 0 &&
+            boundsPart.indexOf("zmm") < 0 &&
+            boundsPart.indexOf("ymm") < 0 &&
+            boundsPart.indexOf("xmm") < 0 &&
+            matchPart.indexOf("(select ") >= 0
+          ) {
+            const { sliced: laneDefs, usedSyms: laneSyms } = sliceDefsFor([laneGuard, matchPart]);
+            const laneInvEqs = splitTopAnds(preInvQf).filter((c) => {
+              if (!c.startsWith("(= ")) return false;
+              const sp = c.indexOf(" ", 3);
+              if (sp <= 3) return false;
+              const lhs = c.slice(3, sp);
+              return (
+                (lhs.indexOf("zmm") >= 0 || lhs.indexOf("ymm") >= 0 || lhs.indexOf("xmm") >= 0 || lhs.endsWith("_mem")) &&
+                (laneSyms.has(lhs) || laneDefs.some((d) => d.indexOf(lhs) >= 0) || matchPart.indexOf(lhs) >= 0)
+              );
+            });
+            emitPureScalarLemma(boundsPart);
+            outParts.push(
+              pruneUnusedDecls([
+                "(set-logic QF_ABV)",
+                ...headerDecls,
+                ...laneInvEqs.map((c) => "(assert " + c + ")"),
+                ...laneDefs.map((d) => "(assert " + d + ")"),
+                "(assert " + boundsPart + ")",
+                "(assert (not " + sg + "))",
+                "(check-sat)",
+              ]),
+            );
+            continue;
+          }
+        }
+      }
+    }
     const sgHasSelect =
       sg.indexOf("(select ") >= 0 ||
       pathNegExForalls.some((nef) => nef.raw.indexOf("(select ") >= 0) ||

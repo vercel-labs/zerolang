@@ -404,8 +404,11 @@
         },
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
         "experimental": { "const": "prove" },
-        "concurrency_model": { "const": "single-thread-atomics" },
-        "shared_memory": { "const": false },
+        "concurrency_model": {
+          "type": "string",
+          "enum": ["single-thread-atomics", "interference-havoc"]
+        },
+        "shared_memory": { "type": "boolean" },
         "atomics_count": { "type": "integer", "minimum": 0 },
         "proof_scope": { "const": "post-instantiation-invocation" },
         "blocking_context": {
@@ -437,7 +440,18 @@
           "entry_abi_granted",
           "ptr_align",
           "host_memory_model_unverified"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "concurrency_model": { "const": "single-thread-atomics" }
+          },
+          "required": ["concurrency_model"]
+        },
+        "then": {
+          "properties": {
+            "shared_memory": { "const": false }
+          }
+        }
       },
       "else": {
         "not": {

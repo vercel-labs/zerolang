@@ -182,6 +182,25 @@ static inline int guest_set_regs(int pid, const guest_regs_t *regs) {
   return ptrace(PTRACE_SETREGS, pid, NULL, regs) == 0 ? 0 : -1;
 }
 
+/* Sets one of the entry registers the caller may name, by the order the register table uses. */
+static inline int guest_set_entry_reg(guest_regs_t *r, int slot, uint64_t value) {
+  switch (slot) {
+    case 0: r->rdi = value; break;
+    case 1: r->rsi = value; break;
+    case 2: r->rdx = value; break;
+    case 3: r->rcx = value; break;
+    case 4: r->r8 = value; break;
+    case 5: r->r9 = value; break;
+    case 6: r->rax = value; break;
+    case 7: r->r10 = value; break;
+    case 8: r->r11 = value; break;
+    default: return -1;
+  }
+  return 0;
+}
+static inline void guest_set_sp(guest_regs_t *r, uint64_t value) { r->rsp = value; }
+static inline void guest_set_pc(guest_regs_t *r, uint64_t value) { r->rip = value; }
+
 static inline uint64_t guest_reg_pc(const guest_regs_t *r) { return (uint64_t)r->rip; }
 static inline uint64_t guest_reg_sp(const guest_regs_t *r) { return (uint64_t)r->rsp; }
 static inline uint64_t guest_reg_ret(const guest_regs_t *r) { return (uint64_t)r->rax; }

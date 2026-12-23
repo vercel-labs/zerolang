@@ -8,5 +8,6 @@
     "src/x86_64/tac.hex": "sha256:413b999930f3c7e362ab0d895717366b1556f31ce90a11d42eecc170e902e9b6",
     "tests/tac.test.ts": "sha256:87041b766d0155484aac4e16d20962564722934f5f66b815bee9799cad3b80e5"
   },
-  "bundle_digest": "sha256:cb1bee554317f44b2ffb8c1cd99f9fd8e76505d691272cc3e5b9c50a3cb5d928"
+  "bundle_digest": "sha256:749370947070e36aeabe4d29676b5a6aaef61bb30b7300ed4cbfcbe34cd2697b",
+  "tests_digest": "sha256:10adbeb2f59dbcf8f9d58f180b433becf24ae4363bf9ec1dfc48b4037b499814"
 }

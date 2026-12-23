@@ -55,8 +55,8 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `solved_queries` | array | Every dispatched solver query (`vc_name`, `role`, `part_index`, `query_sha256`, `solver`, `status`, `ms`, optional `steps`, `reduction_checked`, `callee_target`, optional `detail`) |
 | `side_channel` | object | Constant-time and secret-erasure attestation (`{ checked: false }` or full CT model/table hashes) |
 | `experimental` | `"prove"` | Experimental feature marker appended by the CLI registry |
-| `concurrency_model` | `"single-thread-atomics"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings; forbidden on legacy lowerings |
-| `shared_memory` | `false` (`wasm*-threads-v1` only) | Confirms Phase 1 proofs cover unshared linear memory only |
+| `concurrency_model` | `"single-thread-atomics"` \| `"interference-havoc"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings; forbidden on legacy lowerings |
+| `shared_memory` | boolean (`wasm*-threads-v1` only) | Must be `false` under `single-thread-atomics`; `true` or `false` under `interference-havoc` |
 | `atomics_count` | integer >= 0 (`wasm*-threads-v1` only) | Count of `0xfe` instructions in the proved function body |
 | `proof_scope` | `"post-instantiation-invocation"` (`wasm*-threads-v1` only) | Explicit invocation scope of the proof certificate |
 | `blocking_context` | `"main" \| "worker"` (`wasm*-threads-v1` only) | Declared embedding context (`--blocking-context`), bound into proof cache keys |

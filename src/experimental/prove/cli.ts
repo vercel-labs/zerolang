@@ -37,6 +37,21 @@ import {
 } from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
+import {
+  I64_OUT,
+  WASM_PAGE_BYTES,
+  decodeWasmModule as decodeInterpWasmModule,
+  i32Val,
+  i64Val,
+  instantiateModule,
+  parseI64Text,
+  prepareCallByIndex,
+  run as runInterpInstance,
+  type HostMemory,
+  type ImportEntry,
+  type WasmValue,
+} from "../../wasm/interp/index.ts";
+import type { ProofCounterexample } from "./counterexample.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import {
   clearProofCache,
@@ -77,6 +92,7 @@ import {
   emitWasm64ProofVcs,
   emitWasm64ThreadsProofVcs,
   resolveWasmFuncBody,
+  type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
 import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
 import {
@@ -98,6 +114,17 @@ import {
   type VcSolveInput,
 } from "./solver.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfExecutableRange,
+  resolveElfSymbol,
+  type ParsedForeignElf,
+  type ResolvedElfSymbol,
+} from "../../foreign/elf-symbols.ts";
+import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -392,6 +419,11 @@ function buildCalleeScalarBoundObligations(
   return { ok: true, obligations };
 }
 
+type ElfCalleeContext = {
+  bytes: Uint8Array;
+  elf: ParsedForeignElf;
+};
+
 /**
  * Recursively prove a callee routine from `--callee` / `--callee-tail` and derive a sound
  * call-site summary strictly from the proved callee's own spec and decoded bytes.
@@ -407,6 +439,7 @@ function proveVerifiedCallee(
   timeoutMs: number,
   depth: number,
   evidenceSink: SolvedQueryRecord[],
+  elfCtx: ElfCalleeContext | null = null,
 ): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -454,22 +487,42 @@ function proveVerifiedCallee(
   const cBytes = cParsedHex.map.bytes;
 
   const absCalleeOff = callerStart + target;
-  if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
-    return {
-      ok: false,
-      result: jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
+  if (elfCtx !== null) {
+    // ELF call targets are virtual addresses: translate [calleeVa, calleeVa + len) through
+    // the PT_LOAD mapping and verify it lies inside a relocation-free executable segment.
+    const mapped = resolveElfExecutableRange(elfCtx.bytes, elfCtx.elf, absCalleeOff, cBytes.length);
+    if (mapped.ok === false) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: mapped.code === "elf-reloc-in-slice" ? "elf-reloc-in-slice" : "prove-callee-bytes-mismatch",
+            message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(cBytes.length)} B): ${mapped.message}`,
+          }),
+        ),
+      };
+    }
+    for (let b = 0; b < cBytes.length; b++) {
+      if (mapped.bytes[b] !== cBytes[b]) {
+        return {
           ok: false,
-          verdict: "ERROR",
-          code: "prove-callee-bytes-mismatch",
-          message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
-        }),
-      ),
-    };
-  }
-  for (let b = 0; b < cBytes.length; b++) {
-    if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-bytes-mismatch",
+              message: `callee bytes at target ${String(target)} (va 0x${absCalleeOff.toString(16)}) disagree with mapped executable ELF bytes at offset +0x${b.toString(16)}`,
+            }),
+          ),
+        };
+      }
+    }
+  } else {
+    if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
       return {
         ok: false,
         result: jsonOut(
@@ -478,16 +531,32 @@ function proveVerifiedCallee(
             ok: false,
             verdict: "ERROR",
             code: "prove-callee-bytes-mismatch",
-            message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+            message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
           }),
         ),
       };
+    }
+    for (let b = 0; b < cBytes.length; b++) {
+      if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-bytes-mismatch",
+              message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+            }),
+          ),
+        };
+      }
     }
   }
 
   const nestedCallees: CalleeSummaryHint[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink);
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink, elfCtx);
     if (!sub.ok) return sub;
     nestedCallees.push(sub.summary);
   }
@@ -1201,7 +1270,7 @@ function readBoundedBytes(path: string, label: string): { ok: true; bytes: numbe
 }
 
 type ThreadsReceiptFields = {
-  concurrency_model: "single-thread-atomics";
+  concurrency_model: WasmThreadsConcurrencyModel;
   shared_memory: boolean;
   atomics_count: number;
   proof_scope: "post-instantiation-invocation";
@@ -1211,6 +1280,149 @@ type ThreadsReceiptFields = {
   host_memory_model_unverified: true;
 };
 
+function parseSmtBv32(raw: string): number | null {
+  const s = raw.trim();
+  if (s.startsWith("#x") || s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 8) return null;
+    const v = parseInt(hex, 16);
+    return Number.isSafeInteger(v) ? (v >>> 0) : null;
+  }
+  if (parseI64Text(s)) return (I64_OUT[0] as number) >>> 0;
+  return null;
+}
+
+function parseSmtBv64(raw: string): { lo: number; hi: number } | null {
+  const s = raw.trim();
+  if (s.startsWith("#x") || s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2).padStart(16, "0");
+    if (hex.length > 16) return null;
+    const hi = parseInt(hex.slice(0, 8), 16);
+    const lo = parseInt(hex.slice(8, 16), 16);
+    if (!Number.isSafeInteger(hi) || !Number.isSafeInteger(lo)) return null;
+    return { lo: lo >>> 0, hi: hi >>> 0 };
+  }
+  if (parseI64Text(s)) {
+    return { lo: (I64_OUT[0] as number) >>> 0, hi: (I64_OUT[1] as number) >>> 0 };
+  }
+  return null;
+}
+
+/**
+ * Under `interference-havoc`, every solver `SAT` defaults to `UNKNOWN` (`prove-havoc-inconclusive`)
+ * unless replaying the extracted concrete parameter model through the built-in interpreter
+ * (un-interfered and across deterministic interference-injector seeds) reproduces an actual trap.
+ */
+function replayHavocCounterexampleTrap(
+  moduleBytes: readonly number[] | null,
+  funcIndex: number | null,
+  ce: ProofCounterexample | null,
+): boolean {
+  if (moduleBytes === null || funcIndex === null || ce === null) return false;
+  const dec = decodeInterpWasmModule(Uint8Array.from(moduleBytes));
+  if (!dec.ok) return false;
+  const mod = dec.module;
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") importedFuncs += 1;
+  }
+  const defIdx = funcIndex - importedFuncs;
+  if (defIdx < 0 || defIdx >= mod.funcTypeIndices.length) return false;
+  const typeIdx = mod.funcTypeIndices[defIdx] as number;
+  const funcType = mod.types[typeIdx];
+  if (funcType === undefined) return false;
+
+  const byName = new Map<string, string>();
+  for (let i = 0; i < ce.assignments.length; i++) {
+    const a = ce.assignments[i]!;
+    byName.set(a.name, a.value);
+  }
+  const args: WasmValue[] = [];
+  for (let i = 0; i < funcType.params.length; i++) {
+    const pt = funcType.params[i]!;
+    const raw = byName.get("w0_local" + String(i));
+    if (pt === "i32") {
+      if (raw === undefined) {
+        args.push(i32Val(0));
+      } else {
+        const v = parseSmtBv32(raw);
+        if (v === null) return false;
+        args.push(i32Val(v));
+      }
+    } else if (pt === "i64") {
+      if (raw === undefined) {
+        args.push(i64Val(0, 0));
+      } else {
+        const v = parseSmtBv64(raw);
+        if (v === null) return false;
+        args.push(i64Val(v.lo, v.hi));
+      }
+    } else {
+      return false;
+    }
+  }
+
+  // Build synthetic shared memory import if memory 0 is imported (capped at 16 MiB for replay safety).
+  const MAX_REPLAY_MEM_BYTES = 16 * 1024 * 1024;
+  const buildImports = (): ImportEntry[] | null => {
+    const entries: ImportEntry[] = [];
+    for (let i = 0; i < mod.imports.length; i++) {
+      const imp = mod.imports[i]!;
+      if (imp.desc.kind === "memory") {
+        const lim = imp.desc.memoryType.limits;
+        const byteLen = lim.min * WASM_PAGE_BYTES;
+        if ((lim.minHi ?? 0) !== 0 || byteLen > MAX_REPLAY_MEM_BYTES) return null;
+        let memBytes: Uint8Array;
+        try {
+          memBytes = new Uint8Array(byteLen);
+        } catch {
+          return null;
+        }
+        const hostMem: HostMemory = {
+          bytes: memBytes,
+          maxPages: lim.max,
+          maxPagesHi: lim.maxHi ?? 0,
+          isMemory64: lim.memory64 === true,
+          isShared: lim.shared === true,
+        };
+        entries.push({
+          module: imp.module,
+          name: imp.name,
+          kind: "memory",
+          func: null,
+          global: null,
+          table: null,
+          memory: hostMem,
+        });
+      } else {
+        return null;
+      }
+    }
+    return entries;
+  };
+
+  for (let pass = 0; pass <= 8; pass++) {
+    const imports = buildImports();
+    if (imports === null) return false;
+    const instRes = instantiateModule(mod, {
+      limits: { fuel: 50_000, timeoutMs: 200, maxMemoryBytes: MAX_REPLAY_MEM_BYTES },
+      imports,
+      hooks: null,
+      interference: pass === 0 ? null : { seed: pass },
+    });
+    if (!instRes.ok) {
+      continue;
+    }
+    const prep = prepareCallByIndex(instRes.instance, funcIndex, args);
+    if (!prep.ok) return false;
+    const runRes = runInterpInstance(instRes.instance);
+    if (runRes.status === "trapped") {
+      return true;
+    }
+  }
+  return false;
+}
+
 type PreparedProve =
   | { kind: "done"; result: ExperimentalResult }
   | {
@@ -1219,6 +1431,8 @@ type PreparedProve =
       lowering: string;
       irSchema: string | null;
       threadsReceipt: ThreadsReceiptFields | null;
+      havocReplayBytes: readonly number[] | null;
+      havocReplayFuncIndex: number | null;
       proofMode: "full" | "functional" | "side-channel";
       smtOnlyGate: boolean;
       hasSecrets: boolean;
@@ -1248,6 +1462,7 @@ type PreparedProve =
       jobs: number;
       usePersistentZ3: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
+      elfSymbol: ElfSymbolProvenance | null;
     };
 
 function donePrep(result: ExperimentalResult): PreparedProve {
@@ -1307,7 +1522,59 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheMaxBytes = cacheMaxMb * 1024 * 1024;
   const cacheEnabled = !noCacheFlag;
 
-  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  const elfPath = flagValue(flags, "elf");
+  const symbolName = flagValue(flags, "symbol");
+  const symbolVaRaw = flagValue(flags, "symbol-va");
+  const explicitTargetFlag = flagValue(flags, "target");
+
+  if (elfPath === null && (symbolName !== null || symbolVaRaw !== null)) {
+    return donePrep(usageError("--symbol and --symbol-va require --elf <path>"));
+  }
+  let resolvedElfSymbol: ResolvedElfSymbol | null = null;
+  let elfCalleeCtx: ElfCalleeContext | null = null;
+  if (elfPath !== null && elfPath.length > 0) {
+    if (flagValue(flags, "hex") !== null || flagValue(flags, "dir") !== null || flagValue(flags, "wasm") !== null) {
+      return donePrep(usageError("--elf cannot be combined with --hex, --dir, or --wasm"));
+    }
+    if (symbolName === null || symbolName.length === 0) {
+      return donePrep(usageError("--elf requires --symbol <name>"));
+    }
+    const vaRes = parseNonNegIntFlag(symbolVaRaw, "symbol-va");
+    if (!vaRes.ok) return donePrep(vaRes.result);
+    const elfRead = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+    if (elfRead.ok === false) {
+      if (elfRead.kind === "too-large") {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "elf-too-large",
+              message: `${elfPath} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+            }),
+          ),
+        );
+      }
+      return donePrep(usageError(elfRead.detail));
+    }
+    const parsedElf = parseForeignElf(elfRead.bytes);
+    if (parsedElf.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedElf.code, message: parsedElf.message })));
+    }
+    if (explicitTargetFlag !== null && explicitTargetFlag !== parsedElf.elf.target) {
+      return donePrep(
+        usageError(`--target "${explicitTargetFlag}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`),
+      );
+    }
+    const symRes = resolveElfSymbol(elfRead.bytes, parsedElf.elf, symbolName, vaRes.value);
+    if (symRes.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
+    }
+    resolvedElfSymbol = symRes.resolved;
+    elfCalleeCtx = { bytes: elfRead.bytes, elf: parsedElf.elf };
+  }
+
+  const targetRaw = explicitTargetFlag ?? (resolvedElfSymbol !== null ? resolvedElfSymbol.target : "linux-x86_64");
   if (!isProofTarget(targetRaw)) {
     return donePrep(
       usageError(
@@ -1323,6 +1590,14 @@ function prepareProve(args: readonly string[]): PreparedProve {
     return donePrep(usageError("--blocking-context must be 'main' or 'worker'"));
   }
   const blockingContext: "main" | "worker" = blockingContextRaw;
+  const concurrencyModelRaw = flagValue(flags, "concurrency-model") ?? "single-thread-atomics";
+  if (concurrencyModelRaw !== "single-thread-atomics" && concurrencyModelRaw !== "interference-havoc") {
+    return donePrep(usageError("--concurrency-model must be 'single-thread-atomics' or 'interference-havoc'"));
+  }
+  const concurrencyModel: WasmThreadsConcurrencyModel = concurrencyModelRaw;
+  if (concurrencyModel === "interference-havoc" && !isWasmThreadsTarget) {
+    return donePrep(usageError("--concurrency-model interference-havoc requires --target wasm32-threads or wasm64-threads"));
+  }
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -1333,7 +1608,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
+  if (resolvedElfSymbol !== null) {
+    const rawSpec = flagValue(flags, "spec");
+    if (rawSpec === null || rawSpec.length === 0) {
+      return donePrep(usageError("missing required --spec <path>"));
+    }
+    specPath = rawSpec;
+    contractPath = flagValue(flags, "contract");
+    hintsPath = flagValue(flags, "hints");
+  } else if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -1457,7 +1740,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let imageBytes: readonly number[] = [];
   let sliceOffset = 0;
   let linkedImageSha256: string | null = null;
-  if (isWasmTarget) {
+  if (resolvedElfSymbol !== null) {
+    routineBytes = resolvedElfSymbol.codeBytes;
+    imageBytes = [];
+    sliceOffset = resolvedElfSymbol.vaddr;
+    linkedImageSha256 = resolvedElfSymbol.elfSha256;
+  } else if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
@@ -1819,7 +2107,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   } else {
     if (!smtOnlyGate) {
-      const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
+      const elfJumpTableCtx =
+        resolvedElfSymbol !== null
+          ? {
+              codeVa: resolvedElfSymbol.vaddr,
+              roRegions: resolvedElfSymbol.roRegions,
+              isPie: resolvedElfSymbol.elfType === "ET_DYN",
+            }
+          : null;
+      const leafCheck = verifyLeafWithStates(
+        routineBytes,
+        profile,
+        null,
+        parsedContract,
+        null,
+        undefined,
+        null,
+        elfJumpTableCtx,
+      );
       if (!leafCheck.ok) {
         return donePrep(
           jsonOut(
@@ -2206,6 +2511,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         timeoutMs,
         0,
         calleeEvidence,
+        elfCalleeCtx,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2222,6 +2528,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         timeoutMs,
         0,
         calleeEvidence,
+        elfCalleeCtx,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2243,9 +2550,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const emitted =
     target === "wasm64-threads"
-      ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+          blockingContext,
+          concurrencyModel,
+        })
       : target === "wasm32-threads"
-        ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+            blockingContext,
+            concurrencyModel,
+          })
         : target === "wasm64"
           ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
           : target === "wasm32"
@@ -2300,7 +2613,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               : (emitted.lowering ?? "x64-ir-v1");
   const threadsReceipt: ThreadsReceiptFields | null = isWasmThreadsTarget
     ? {
-        concurrency_model: "single-thread-atomics",
+        concurrency_model: concurrencyModel,
         shared_memory: emitted.sharedMemory === true,
         atomics_count: emitted.atomicsCount ?? 0,
         proof_scope: "post-instantiation-invocation",
@@ -2317,6 +2630,16 @@ function prepareProve(args: readonly string[]): PreparedProve {
         ? (emitted.irSchema ?? null)
         : (emitted.irSchema ?? IR_X64_SCHEMA);
   const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
+
+  const elfSymbolProvenance: ElfSymbolProvenance | null =
+    resolvedElfSymbol !== null
+      ? buildSymbolSubjectAndProvenance(resolvedElfSymbol, {
+          profileId: effectiveProfileId,
+          abiId: profile.abi,
+          contractSha256,
+          specSha256,
+        }).provenance
+      : null;
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
@@ -2367,6 +2690,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           solved_queries: [] as SolvedQueryRecord[],
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
           ...(threadsReceipt !== null ? threadsReceipt : {}),
+          ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
         }),
       ),
     );
@@ -2474,6 +2798,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             solved_queries: cached.solved_queries,
             side_channel: buildSideChannelReceipt("proved"),
             ...(threadsReceipt !== null ? threadsReceipt : {}),
+            ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
           }),
         ),
       );
@@ -2486,6 +2811,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
     lowering,
     irSchema,
     threadsReceipt,
+    havocReplayBytes: threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc" ? routineBytes : null,
+    havocReplayFuncIndex:
+      threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc"
+        ? (emitted.wasmFuncIndex ?? null)
+        : null,
     proofMode,
     smtOnlyGate,
     hasSecrets,
@@ -2515,6 +2845,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     jobs,
     usePersistentZ3,
     buildSideChannelReceipt,
+    elfSymbol: elfSymbolProvenance,
   };
 }
 
@@ -2541,13 +2872,32 @@ function formatProveBatch(
     });
   }
 
-  const verdict = batch.ok
+  let verdict = batch.ok
     ? prep.proofMode === "side-channel"
       ? "SIDE_CHANNEL_PROVED"
       : prep.proofMode === "functional" && prep.hasSecrets
         ? "FUNCTIONAL_PROVED"
         : "PROVED"
     : batch.verdict;
+  let resultCode = batch.code;
+  let emittedCounterexample = verdict === "REFUTED" ? (batch.counterexample ?? null) : null;
+  if (
+    !batch.ok &&
+    verdict === "REFUTED" &&
+    prep.threadsReceipt !== null &&
+    prep.threadsReceipt.concurrency_model === "interference-havoc"
+  ) {
+    const confirmedTrap = replayHavocCounterexampleTrap(
+      prep.havocReplayBytes,
+      prep.havocReplayFuncIndex,
+      batch.counterexample ?? null,
+    );
+    if (!confirmedTrap) {
+      verdict = "UNKNOWN";
+      resultCode = "prove-havoc-inconclusive";
+      emittedCounterexample = null;
+    }
+  }
   const erasureStatus: SecretErasureStatus =
     batch.ok
       ? "proved"
@@ -2594,7 +2944,7 @@ function formatProveBatch(
       ok: batch.ok,
       verdict,
       target: prep.target,
-      code: batch.code,
+      code: resultCode,
       proof_mode: prep.proofMode,
       profile: prep.profileId,
       code_bytes: prep.codeBytes,
@@ -2619,11 +2969,12 @@ function formatProveBatch(
       crosscheck: batch.crosscheck,
       rlimit: prep.rlimit,
       cache: cacheReceipt,
-      counterexample: verdict === "REFUTED" ? (batch.counterexample ?? null) : null,
+      counterexample: emittedCounterexample,
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
+      ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
     }),
   );
 }

@@ -19,7 +19,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
-import { parseHexInput } from "./verify/parse-hex.ts";
+import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
@@ -51,12 +51,15 @@ import {
   DEFAULT_TRACE_MAX_STEPS,
   DEFAULT_TRACE_STACK_TOP,
   MAX_TRACE_MAX_STEPS,
+  parseThreadPlanJson,
   parseWasmTypedArg,
   traceWasmModule,
+  traceWasmThreadsModule,
   type WasmTraceMemoryWrite,
   type WasmTracePcBreak,
   type WasmTraceWatchSpec,
 } from "./wasm/trace.ts";
+import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
@@ -69,9 +72,20 @@ import {
   type WasmMemorySubRegion,
 } from "./wasm/verify-leaf.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  buildSymbolSubjectAndProvenance,
+  intervalUnionBytes,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+  type ByteInterval,
+  type ResolvedElfSymbol,
+} from "./foreign/elf-symbols.ts";
+import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.16.0";
+const VERSION: string = "0.17.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -296,9 +310,153 @@ function contractOf(path: string): RoutineContract | number {
   return validated.value;
 }
 
+function resolveForeignSymbolFromFlags(
+  elfArg: string,
+  symbolArg: string | null,
+  symbolVaArg: string | null,
+  targetArg: string | null,
+): { ok: true; resolved: ResolvedElfSymbol } | { ok: false; status: number } {
+  if (symbolArg === null || symbolArg.length === 0) {
+    return { ok: false, status: usageError("--elf requires --symbol <name>") };
+  }
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    symbolVa = parseNonNegativeInt(symbolVaArg);
+    if (symbolVa === null) {
+      return { ok: false, status: usageError(`invalid --symbol-va value: ${symbolVaArg}`) };
+    }
+  }
+  const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "elf-too-large",
+            message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    return { ok: false, status: usageError(read.detail) };
+  }
+  const parsedElf = parseForeignElf(read.bytes);
+  if (parsedElf.ok === false) {
+    process.stdout.write(
+      JSON.stringify({ ok: false, code: parsedElf.code, message: parsedElf.message }, null, 2) + "\n",
+    );
+    return { ok: false, status: EXIT_REJECTED };
+  }
+  if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+    return {
+      ok: false,
+      status: usageError(
+        `--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`,
+      ),
+    };
+  }
+  const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+  if (resolved.ok === false) {
+    process.stdout.write(JSON.stringify(resolved, null, 2) + "\n");
+    return { ok: false, status: EXIT_REJECTED };
+  }
+  return { ok: true, resolved: resolved.resolved };
+}
+
+function symbolsCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const matchArg = flagValue(args, "--match");
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("symbols needs --elf <path>");
+  }
+  const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "elf-too-large",
+            message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsed = parseForeignElf(read.bytes);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+  const elf = parsed.elf;
+  const intervals: ByteInterval[] = [];
+  const listed: {
+    name: string;
+    vaddr: string;
+    file_offset: number | null;
+    size: number;
+    binding: string;
+    type: string;
+    executable: boolean;
+  }[] = [];
+  for (let i = 0; i < elf.symbols.length; i++) {
+    const sym = elf.symbols[i]!;
+    if (sym.executable && sym.size > 0) {
+      intervals.push({ lo: sym.vaddr, hi: sym.vaddr + sym.size });
+    }
+    if (matchArg !== null && matchArg.length > 0 && sym.name.indexOf(matchArg) < 0) {
+      continue;
+    }
+    listed.push({
+      name: sym.name,
+      vaddr: "0x" + sym.vaddr.toString(16),
+      file_offset: sym.fileOffset,
+      size: sym.size,
+      binding: sym.binding,
+      type: sym.kind,
+      executable: sym.executable,
+    });
+  }
+  listed.sort((a, b) => (a.vaddr < b.vaddr ? -1 : a.vaddr > b.vaddr ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  process.stdout.write(
+    JSON.stringify(
+      {
+        ok: true,
+        code: "ok",
+        elf_sha256: elf.elfSha256,
+        target: elf.target,
+        elf_type: elf.elfType,
+        symtab_present: elf.symtabPresent,
+        source_table: elf.sourceTable,
+        exec_bytes: elf.execBytes,
+        symbol_union_bytes: intervalUnionBytes(intervals),
+        reloc_count: elf.relocCount,
+        reloc_audit_digest: elf.relocAuditDigest,
+        symbols: listed,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  return EXIT_OK;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
+  const elfArg = flagValue(args, "--elf");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
   const targetArg = flagValue(args, "--target");
@@ -308,14 +466,25 @@ function verifyCommand(args: readonly string[]): number {
   const rodataVaArg = flagValue(args, "--rodata-va");
   const codeVaArg = flagValue(args, "--code-va");
 
-  if (hexArg !== null && fileArg !== null) {
-    return usageError("pass either --hex or --file, not both");
+  const inputCount = (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+  if (inputCount > 1) {
+    return usageError("pass only one of --hex, --file, or --elf");
   }
-  if (hexArg === null && fileArg === null) {
-    return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
+  if (inputCount === 0) {
+    return usageError("verify-leaf needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+  }
+  if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>");
   }
 
-  const target = targetArg ?? TARGET;
+  let resolvedSymbol: ResolvedElfSymbol | null = null;
+  if (elfArg !== null) {
+    const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
+    if (res.ok === false) return res.status;
+    resolvedSymbol = res.resolved;
+  }
+
+  const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
   if (isKnownTarget(target) === false) {
     return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
   }
@@ -409,33 +578,44 @@ function verifyCommand(args: readonly string[]): number {
     profile = resolved;
   }
 
+  let bytesToVerify: readonly number[];
+  let sourceLines: readonly HexLine[] | null = null;
+  let wordOrder: WordOrder = "bytes";
   let text = hexArg ?? "";
-  if (fileArg !== null) {
-    try {
-      text = readFileSync(fileArg, "utf8");
-    } catch (error) {
-      return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+
+  if (resolvedSymbol !== null) {
+    bytesToVerify = resolvedSymbol.codeBytes;
+  } else {
+    if (fileArg !== null) {
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (error) {
+        return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+      }
     }
+
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    bytesToVerify = parsed.bytes;
+    sourceLines = parsed.lines;
+    wordOrder = parsed.wordOrder;
   }
 
-  const parsed = parseHexInput(text);
-  if (parsed.ok === false) {
-    process.stdout.write(
-      JSON.stringify(
-        {
-          ok: false,
-          code: parsed.error.code,
-          message: parsed.error.message,
-          line: parsed.error.line,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-    return EXIT_REJECTED;
-  }
-
-  let callerVa: number | null = null;
+  let callerVa: number | null = resolvedSymbol !== null ? resolvedSymbol.vaddr : null;
   if (callerVaArg !== null) {
     callerVa = parseNonNegativeInt(callerVaArg);
     if (callerVa === null) {
@@ -450,14 +630,19 @@ function verifyCommand(args: readonly string[]): number {
   }
 
   let contract: RoutineContract | null = null;
+  let contractSha256: string | null = null;
   if (contractArg !== null) {
     const resolved = contractOf(contractArg);
     if (typeof resolved === "number") return resolved;
     contract = resolved;
+    contractSha256 = sha256TextHex(readFileSync(contractArg, "utf8"));
   }
 
   let jumpTableCtx: JumpTableContext | null = null;
   if (rodataHexArg !== null || rodataVaArg !== null || codeVaArg !== null) {
+    if (resolvedSymbol !== null) {
+      return usageError("--rodata-hex, --rodata-va, and --code-va cannot be used with --elf; read-only regions come from PT_LOAD");
+    }
     if (rodataHexArg === null || rodataVaArg === null) {
       return usageError("constant jump-table verification requires both --rodata-hex and --rodata-va");
     }
@@ -474,18 +659,33 @@ function verifyCommand(args: readonly string[]): number {
       return usageError(`invalid --code-va value: ${codeVaArg}`);
     }
     jumpTableCtx = { codeVa: cVa, roRegions: [{ va: roVa, bytes: roParsed.bytes }] };
+  } else if (resolvedSymbol !== null) {
+    jumpTableCtx = {
+      codeVa: resolvedSymbol.vaddr,
+      roRegions: resolvedSymbol.roRegions,
+      isPie: resolvedSymbol.elfType === "ET_DYN",
+    };
   }
 
   const result: VerifyResult = verifyLeaf(
-    parsed.bytes,
+    bytesToVerify,
     profile,
     callCtx,
     contract,
-    parsed.lines,
-    parsed.wordOrder,
+    sourceLines,
+    wordOrder,
     null,
     jumpTableCtx,
   );
+  if (resolvedSymbol !== null) {
+    const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
+      profileId: profile.id,
+      abiId: profile.abi,
+      contractSha256,
+    });
+    process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */
@@ -503,6 +703,9 @@ function verifyCommand(args: readonly string[]): number {
 function inferContractCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
+  const elfArg = flagValue(args, "--elf");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const idArg = flagValue(args, "--id");
@@ -510,14 +713,25 @@ function inferContractCommand(args: readonly string[]): number {
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
 
-  if (hexArg !== null && fileArg !== null) {
-    return usageError("pass either --hex or --file, not both");
+  const inputCount = (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+  if (inputCount > 1) {
+    return usageError("pass only one of --hex, --file, or --elf");
   }
-  if (hexArg === null && fileArg === null) {
-    return usageError("infer-contract needs --hex \"<bytes>\" or --file <path>");
+  if (inputCount === 0) {
+    return usageError("infer-contract needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+  }
+  if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>");
   }
 
-  const target = targetArg ?? TARGET;
+  let resolvedSymbol: ResolvedElfSymbol | null = null;
+  if (elfArg !== null) {
+    const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
+    if (res.ok === false) return res.status;
+    resolvedSymbol = res.resolved;
+  }
+
+  const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
   if (isKnownTarget(target) === false || isWasmTarget(target)) {
     return usageError(`infer-contract does not support target "${target}"`);
   }
@@ -531,31 +745,37 @@ function inferContractCommand(args: readonly string[]): number {
     profile = resolved;
   }
 
-  let text = hexArg ?? "";
-  if (fileArg !== null) {
-    const read = readRegularTextFileBounded(fileArg, MAX_CONTRACT_BYTES);
-    if (read.ok === false) {
-      return usageError(
-        read.kind === "too-large"
-          ? `hex file ${fileArg} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
-          : read.detail,
-      );
+  let bytesToInfer: readonly number[];
+  if (resolvedSymbol !== null) {
+    bytesToInfer = resolvedSymbol.codeBytes;
+  } else {
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      const read = readRegularTextFileBounded(fileArg, MAX_CONTRACT_BYTES);
+      if (read.ok === false) {
+        return usageError(
+          read.kind === "too-large"
+            ? `hex file ${fileArg} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+            : read.detail,
+        );
+      }
+      text = read.text;
     }
-    text = read.text;
-  }
-  const parsed = parseHexInput(text);
-  if (parsed.ok === false) {
-    process.stdout.write(
-      JSON.stringify(
-        { ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line },
-        null,
-        2,
-      ) + "\n",
-    );
-    return EXIT_REJECTED;
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          { ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    bytesToInfer = parsed.bytes;
   }
 
-  let callerVa: number | null = null;
+  let callerVa: number | null = resolvedSymbol !== null ? resolvedSymbol.vaddr : null;
   if (callerVaArg !== null) {
     callerVa = parseNonNegativeInt(callerVaArg);
     if (callerVa === null) {
@@ -590,12 +810,20 @@ function inferContractCommand(args: readonly string[]): number {
     overrides = parsedOv.overrides;
   }
 
-  const inferred = inferContract(parsed.bytes, {
+  const inferred = inferContract(bytesToInfer, {
     id: idArg ?? undefined,
     profile,
     callCtx,
     overrides,
   });
+  if (resolvedSymbol !== null) {
+    const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
+      profileId: profile.id,
+      abiId: profile.abi,
+    });
+    process.stdout.write(JSON.stringify({ ...inferred, elf_symbol: provenance }, null, 2) + "\n");
+    return inferred.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(inferred, null, 2) + "\n");
   return inferred.ok ? EXIT_OK : EXIT_REJECTED;
 }
@@ -894,6 +1122,15 @@ function traceWasmCommand(args: readonly string[]): number {
   const breakOffsets: number[] = [];
   const breakPcs: WasmTracePcBreak[] = [];
   const watchpoints: WasmTraceWatchSpec[] = [];
+  let workersCount: number | null = null;
+  let threadPlanPath: string | null = null;
+  let schedule: SchedulePolicy = "round-robin";
+  let scheduleSeed: number | undefined = undefined;
+  let quantum: number | undefined = undefined;
+  let nsPerStep: number | undefined = undefined;
+  let detectRaces = false;
+  let abortOnTrap = false;
+  let mainThreadNoWait = false;
 
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] as string;
@@ -906,6 +1143,48 @@ function traceWasmCommand(args: readonly string[]): number {
       continue;
     } else if (flag === "--no-memory-events") {
       recordMemoryEvents = false;
+    } else if (flag === "--workers") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --workers requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1 || n > HARD_MAX_THREADS) {
+        return usageError(`trace: --workers must be between 1 and ${String(HARD_MAX_THREADS)}`);
+      }
+      workersCount = n;
+    } else if (flag === "--thread-plan") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --thread-plan requires a JSON file path");
+      threadPlanPath = v;
+    } else if (flag === "--schedule") {
+      const v = takeVal();
+      if (v !== "round-robin" && v !== "random") {
+        return usageError('trace: --schedule must be "round-robin" or "random"');
+      }
+      schedule = v;
+    } else if (flag === "--schedule-seed") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --schedule-seed requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --schedule-seed "${v}"`);
+      scheduleSeed = n >>> 0;
+    } else if (flag === "--quantum") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --quantum requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --quantum "${v}"`);
+      quantum = n;
+    } else if (flag === "--ns-per-step") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --ns-per-step requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --ns-per-step "${v}"`);
+      nsPerStep = n;
+    } else if (flag === "--detect-races") {
+      detectRaces = true;
+    } else if (flag === "--abort-on-trap") {
+      abortOnTrap = true;
+    } else if (flag === "--main-thread-no-wait") {
+      mainThreadNoWait = true;
     } else if (flag === "--wasm") {
       const v = takeVal();
       if (v === null) return usageError("trace: --wasm requires a path");
@@ -1107,6 +1386,47 @@ function traceWasmCommand(args: readonly string[]): number {
       return usageError(`cannot parse --source ${sourcePath}: ${mapped.error.message}`);
     }
     sourceMap = mapped.map;
+  }
+
+  if (threadPlanPath !== null || workersCount !== null || detectRaces || mainThreadNoWait || abortOnTrap) {
+    let parsedPlan: ThreadPlanEntry[] | undefined = undefined;
+    if (threadPlanPath !== null) {
+      const planRead = readRegularTextFileBounded(threadPlanPath, MAX_CONTRACT_BYTES);
+      if (planRead.ok === false) {
+        return usageError(planRead.kind === "too-large" ? `${threadPlanPath} exceeds size cap` : planRead.detail);
+      }
+      const planRes = parseThreadPlanJson(planRead.text);
+      if (!planRes.ok) return usageError(`trace: ${planRes.message}`);
+      parsedPlan = planRes.plan;
+    }
+    const multiReport = traceWasmThreadsModule(rawBytes, {
+      workers: workersCount ?? (parsedPlan === undefined ? 1 : undefined),
+      threadPlan: parsedPlan,
+      exportName,
+      args: argValues,
+      memoryWrites,
+      schedule,
+      scheduleSeed,
+      quantum,
+      nsPerStep,
+      fuel,
+      timeoutMs,
+      maxMemoryBytes,
+      abortOnTrap,
+      mainThreadNoWait,
+      detectRaces,
+      memDump,
+    });
+    process.stdout.write(JSON.stringify(multiReport, null, 2) + "\n");
+    if (!multiReport.ok || multiReport.status !== "completed") {
+      return EXIT_REJECTED;
+    }
+    for (let i = 0; i < multiReport.workers.length; i++) {
+      if (multiReport.workers[i]!.status !== "returned") {
+        return EXIT_REJECTED;
+      }
+    }
+    return EXIT_OK;
   }
 
   const report = traceWasmModule(rawBytes, {
@@ -1700,6 +2020,7 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "audit",
   "verify-leaf",
   "infer-contract",
+  "symbols",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
@@ -1749,6 +2070,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "infer-contract") {
     return inferContractCommand(args.slice(1));
+  }
+
+  if (command === "symbols") {
+    return symbolsCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {
