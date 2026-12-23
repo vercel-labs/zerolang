@@ -1256,7 +1256,10 @@ refused as `cov-empty-target`.
   non-cached evaluator HMAC `seal`, functional `PROVED`/`FUNCTIONAL_PROVED` verdict with complete
   VCs (never `smt-only`, `SIDE_CHANNEL_PROVED` metadata-only), exact `--spec` digest match, and
   exact subject match (`image_sha256`, `slice_offset`, `slice_length`, `wasm_func_index`, stopping
-  at `fragment_exits`). Proof LCOV exports write a separate physical `proved.info` (`TN:proved`)
+  at `fragment_exits`). Active `--min-proved` / `--min-covered` gates require sealed,
+  untruncated, complete counters (`all_cases_passed: true`, `complete: true`, `truncated: false`,
+  and `completed_cases >= expected_cases`), failing closed with `cov-truncated` or `cov-incomplete`.
+  Proof LCOV exports write a separate physical `proved.info` (`TN:proved`)
   with `-` for `infeasible-under-spec` arms (kept in the denominator).
 - `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|cobertura|json -o <path> [--listing-dir <dir>]`
   writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files

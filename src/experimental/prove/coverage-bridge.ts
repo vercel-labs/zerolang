@@ -22,7 +22,7 @@
  *    enclosing routine from an interior slice (`slice_offset > routine.file_offset`).
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
@@ -117,6 +117,8 @@ export type ProofOverlayOptions = {
   evaluatorKey: string | null;
   scope?: CoverageScope;
   counters?: CovRawFile | null;
+  /** Exact byte length of the full image/module (used to match whole-module wasm proof receipts). */
+  imageByteLength?: number | null;
 };
 
 function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
@@ -503,13 +505,21 @@ export function buildProofCoverageOverlay(
     }
 
     // Match exact routine by (image_sha256, slice_offset, slice_length, wasm_func_index)
+    const imgByteLen = options.imageByteLength ?? null;
     let matchedRoutine: MappedRoutine | null = null;
     for (let ri = 0; ri < selectedRoutines.length; ri++) {
       const r = selectedRoutines[ri] as MappedRoutine;
       if (r.wasm_func_index !== null) {
         if (subject.wasm_func_index !== r.wasm_func_index) continue;
         if (subject.image_sha256 !== map.image_sha256) continue;
-        if (subject.slice_offset !== r.file_offset || subject.slice_length !== r.used_length) continue;
+        const matchesBodySlice =
+          subject.slice_offset === r.file_offset && subject.slice_length === r.used_length;
+        const matchesWholeModule =
+          subject.slice_offset === 0 &&
+          (imgByteLen !== null
+            ? subject.slice_length === imgByteLen
+            : subject.slice_length >= r.file_offset + r.used_length);
+        if (!matchesBodySlice && !matchesWholeModule) continue;
         matchedRoutine = r;
         break;
       } else {
@@ -528,31 +538,23 @@ export function buildProofCoverageOverlay(
     }
     const overlay = routineOverlays.get(matchedRoutine.range_id)!;
 
-    // Rule 3: profile !== smt-only and functional verdict check
+    // Rule 3: profile !== smt-only and valid verdict check (SIDE_CHANNEL_PROVED still must pass
+    // spec binding, solver trust, non-cached check, and HMAC seal verification below!)
     if (profile === "smt-only") {
       audits.push({ path: pPath, status: "rejected", reason: "smt-only-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
-    if (verdict === "SIDE_CHANNEL_PROVED") {
-      overlay.side_channel_proved = true;
-      audits.push({
-        path: pPath,
-        status: "claimed",
-        reason: "side-channel-only-metadata",
-        matched_range_id: matchedRoutine.range_id,
-        verdict,
-        side_channel_proved: true,
-      });
-      continue;
-    }
-    if (!okVal || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED")) {
+    const isSideChannelOnly = verdict === "SIDE_CHANNEL_PROVED";
+    if (!okVal || (!isSideChannelOnly && verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED")) {
       audits.push({ path: pPath, status: "rejected", reason: "verdict-not-proved", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
-    const vcCheck = checkCompleteVcs(root);
-    if (vcCheck.ok === false) {
-      audits.push({ path: pPath, status: "rejected", reason: vcCheck.reason, matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
-      continue;
+    if (!isSideChannelOnly) {
+      const vcCheck = checkCompleteVcs(root);
+      if (vcCheck.ok === false) {
+        audits.push({ path: pPath, status: "rejected", reason: vcCheck.reason, matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+        continue;
+      }
     }
 
     // Rule 4: explicit --spec / --contract / --hints binding
@@ -631,6 +633,19 @@ export function buildProofCoverageOverlay(
     }
 
     // ALL 5 GATE-GRADE RULES PASSED!
+    if (isSideChannelOnly) {
+      const scOk = sideChannel.checked === true && sideChannel.ok === true;
+      if (scOk) overlay.side_channel_proved = true;
+      audits.push({
+        path: pPath,
+        status: "claimed",
+        reason: "side-channel-only-metadata",
+        matched_range_id: matchedRoutine.range_id,
+        verdict,
+        side_channel_proved: scOk,
+      });
+      continue;
+    }
     overlay.routine_spec_proved = true;
     if (sideChannel.checked === true && sideChannel.ok === true) {
       overlay.side_channel_proved = true;
@@ -1047,6 +1062,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
   let provedOut: string | null = null;
   let listingDir: string | null = null;
   let scope: CoverageScope = "authored";
+  let formatFlag: string | null = null;
   let minProvedBp: number | null = null;
   let minCoveredBp: number | null = null;
   const proofPaths: string[] = [];
@@ -1112,7 +1128,12 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
         return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "invalid --min-covered" }) + "\n" };
       }
     } else if (tok === "--format") {
-      takeNext();
+      formatFlag = takeNext();
+      if (formatFlag === null) {
+        return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "missing value for --format" }) + "\n" };
+      }
+    } else if (tok.startsWith("--format=")) {
+      formatFlag = tok.slice("--format=".length);
     } else {
       return {
         status: 2,
@@ -1122,8 +1143,19 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     }
   }
 
+  if (sub === "show" && formatFlag !== null) {
+    return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "proof coverage show does not accept --format" }) + "\n" };
+  }
+  if (sub === "report" && formatFlag !== null && formatFlag !== "json") {
+    return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "proof coverage report supports --format json only" }) + "\n" };
+  }
+  if (sub === "export" && formatFlag !== null && formatFlag !== "lcov" && formatFlag !== "json") {
+    return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "proof coverage export supports --format lcov or json" }) + "\n" };
+  }
+
   let map: CoverageMap;
   let expectedTestsDigest: string | null = null;
+  let imageByteLength: number | null = null;
   if (projectDir !== null) {
     const loaded = loadProject(projectDir);
     if (loaded.ok === false) {
@@ -1135,6 +1167,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     }
     map = built.map;
     expectedTestsDigest = testsDigest(loaded.project);
+    imageByteLength = loaded.project.app.length;
   } else if (wasmPath !== null) {
     const rawWasm = readBoundedFileBytes(wasmPath);
     if (rawWasm.ok === false) {
@@ -1145,6 +1178,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
       return { status: 1, stdout: JSON.stringify({ ok: false, code: built.code, message: built.message }) + "\n", stderr: "" };
     }
     map = built.map;
+    imageByteLength = rawWasm.bytes.length;
   } else {
     return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "requires --project <dir> or --wasm <path>" }) + "\n" };
   }
@@ -1152,9 +1186,44 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
   const evaluatorKey = readEvaluatorKey();
   let mergedCounters: CovRawFile | null = null;
   if (counterPaths.length > 0) {
-    const parsedFiles: CovRawFile[] = [];
+    const expandedPaths: string[] = [];
     for (let i = 0; i < counterPaths.length; i++) {
-      const r = readBoundedFileBytes(counterPaths[i] as string);
+      const cp = counterPaths[i] as string;
+      let st;
+      try {
+        st = lstatSync(cp);
+      } catch (err) {
+        return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-raw-unreadable", message: "cannot stat " + cp + ": " + (err as Error).message }) + "\n", stderr: "" };
+      }
+      if (st.isSymbolicLink()) {
+        return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-raw-unreadable", message: "refusing symlink counter input: " + cp }) + "\n", stderr: "" };
+      }
+      if (st.isDirectory()) {
+        let names: string[];
+        try {
+          names = readdirSync(cp).slice().sort();
+        } catch (err) {
+          return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-raw-unreadable", message: "cannot read counter directory " + cp + ": " + (err as Error).message }) + "\n", stderr: "" };
+        }
+        let foundInDir = 0;
+        for (let j = 0; j < names.length; j++) {
+          const name = names[j] as string;
+          if (!name.endsWith(".covraw.json")) continue;
+          expandedPaths.push(join(cp, name));
+          foundInDir += 1;
+        }
+        if (foundInDir === 0) {
+          return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-merge-empty", message: "no .covraw.json files in " + cp }) + "\n", stderr: "" };
+        }
+      } else if (st.isFile()) {
+        expandedPaths.push(cp);
+      } else {
+        return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-raw-unreadable", message: cp + " is not a regular file or directory" }) + "\n", stderr: "" };
+      }
+    }
+    const parsedFiles: CovRawFile[] = [];
+    for (let i = 0; i < expandedPaths.length; i++) {
+      const r = readBoundedFileBytes(expandedPaths[i] as string);
       if (r.ok === false) {
         return { status: 1, stdout: JSON.stringify({ ok: false, code: "cov-raw-unreadable", message: r.message }) + "\n", stderr: "" };
       }
@@ -1184,30 +1253,76 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     evaluatorKey,
     scope,
     counters: mergedCounters,
+    imageByteLength,
   });
   if (ovRes.ok === false) {
     return { status: 1, stdout: JSON.stringify({ ok: false, code: ovRes.code, message: ovRes.message }) + "\n", stderr: "" };
   }
   const ov = ovRes.overlay;
 
-  // Evaluate --min-proved and --min-covered gates in exact integer basis points
+  // Evaluate completeness and --min-proved / --min-covered gates in exact integer basis points
   let gateOk = true;
   let gateCode = "ok";
-  const gateFailures: { metric: string; actual_bp: number; required_bp: number }[] = [];
+  const gateFailures: { metric: string; actual_bp: number; required_bp: number; message: string }[] = [];
+  const gateActive = minProvedBp !== null || minCoveredBp !== null;
+  if (gateActive && mergedCounters !== null) {
+    const m = mergedCounters.manifest;
+    if (m.truncated) {
+      gateOk = false;
+      gateCode = "cov-truncated";
+      gateFailures.push({
+        metric: "completeness",
+        actual_bp: 0,
+        required_bp: 10000,
+        message: "cannot pass coverage gate on truncated counters",
+      });
+    } else if (
+      !m.all_cases_passed ||
+      !m.complete ||
+      m.completed_cases < m.expected_cases ||
+      m.completed_shards < m.expected_shards
+    ) {
+      gateOk = false;
+      gateCode = "cov-incomplete";
+      gateFailures.push({
+        metric: "completeness",
+        actual_bp: 0,
+        required_bp: 10000,
+        message:
+          "cannot pass coverage gate on incomplete or failed run (" +
+          String(m.completed_cases) +
+          "/" +
+          String(m.expected_cases) +
+          " cases, all_cases_passed=" +
+          String(m.all_cases_passed) +
+          ")",
+      });
+    }
+  }
   if (minProvedBp !== null) {
     const actualBp = ov.total_bytes > 0 ? Math.floor((ov.proved_bytes * 10000) / ov.total_bytes) : 0;
     if (ov.total_bytes === 0 || actualBp < minProvedBp) {
       gateOk = false;
-      gateCode = "cov-below-min";
-      gateFailures.push({ metric: "proved_bytes", actual_bp: actualBp, required_bp: minProvedBp });
+      if (gateCode === "ok") gateCode = "cov-below-min";
+      gateFailures.push({
+        metric: "proved_bytes",
+        actual_bp: actualBp,
+        required_bp: minProvedBp,
+        message: "proved_bytes below --min-proved threshold",
+      });
     }
   }
   if (minCoveredBp !== null) {
     const actualBp = ov.total_bytes > 0 ? Math.floor((ov.covered_bytes * 10000) / ov.total_bytes) : 0;
     if (ov.total_bytes === 0 || actualBp < minCoveredBp) {
       gateOk = false;
-      gateCode = "cov-below-min";
-      gateFailures.push({ metric: "covered_bytes", actual_bp: actualBp, required_bp: minCoveredBp });
+      if (gateCode === "ok") gateCode = "cov-below-min";
+      gateFailures.push({
+        metric: "covered_bytes",
+        actual_bp: actualBp,
+        required_bp: minCoveredBp,
+        message: "covered_bytes below --min-covered threshold",
+      });
     }
   }
 
@@ -1217,32 +1332,6 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
       stdout: renderProofHexView(map, mergedCounters, ov, scope),
       stderr: "",
     };
-  }
-
-  if (sub === "export" || provedOut !== null) {
-    if (provedOut === null) {
-      return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "export requires --proved-out / -o <path>" }) + "\n" };
-    }
-    const effListingDir = listingDir !== null ? listingDir : join(dirname(provedOut), "listings");
-    const withinProject = (p: string): string | null =>
-      projectDir !== null && isWithinRoot(resolve(p), resolve(projectDir)) ? projectDir : null;
-    try {
-      const lcov = emitLcovProved(map, ov, effListingDir, scope, withinProject(effListingDir));
-      writeFileSafeNoFollow(provedOut, lcov.text, withinProject(provedOut));
-    } catch (err) {
-      return {
-        status: 1,
-        stdout: JSON.stringify({ ok: false, code: "cov-write-failed", message: (err as Error).message }) + "\n",
-        stderr: "",
-      };
-    }
-    if (sub === "export") {
-      return {
-        status: gateOk ? 0 : 1,
-        stdout: JSON.stringify({ ok: gateOk, code: gateCode, experimental: "prove", proved_lcov: provedOut, audits: ov.audits }, null, 2) + "\n",
-        stderr: "",
-      };
-    }
   }
 
   const testedSummary = summarizeCoverage(map, mergedCounters, { scope });
@@ -1269,43 +1358,88 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     });
   });
 
+  const reportJsonText =
+    JSON.stringify(
+      {
+        ok: gateOk,
+        code: gateCode,
+        experimental: "prove",
+        target: map.target,
+        image_sha256: map.image_sha256,
+        tested: testedSummary.summary,
+        proved: {
+          bytes: { covered: ov.proved_bytes, total: ov.total_bytes, pct: pctTenths(ov.proved_bytes, ov.total_bytes) },
+          insns: { covered: ov.proved_insns, total: ov.total_insns, pct: pctTenths(ov.proved_insns, ov.total_insns) },
+          branches: {
+            covered: ov.proved_branches,
+            infeasible_under_spec: ov.infeasible_branches,
+            total: ov.total_branches,
+            pct: pctTenths(ov.proved_branches, ov.total_branches),
+          },
+          routines: { covered: ov.proved_routines, total: ov.total_routines, pct: pctTenths(ov.proved_routines, ov.total_routines) },
+          lines: { covered: ov.proved_lines, total: ov.total_lines, pct: pctTenths(ov.proved_lines, ov.total_lines) },
+        },
+        covered: {
+          bytes: { covered: ov.covered_bytes, total: ov.total_bytes, pct: pctTenths(ov.covered_bytes, ov.total_bytes) },
+          insns: { covered: ov.covered_insns, total: ov.total_insns, pct: pctTenths(ov.covered_insns, ov.total_insns) },
+          branches: { covered: ov.covered_branches, total: ov.total_branches, pct: pctTenths(ov.covered_branches, ov.total_branches) },
+          routines: { covered: ov.covered_routines, total: ov.total_routines, pct: pctTenths(ov.covered_routines, ov.total_routines) },
+          lines: { covered: ov.covered_lines, total: ov.total_lines, pct: pctTenths(ov.covered_lines, ov.total_lines) },
+        },
+        gate_failures: gateFailures,
+        routines: routineOut,
+        audits: ov.audits,
+      },
+      null,
+      2,
+    ) + "\n";
+
+  if (sub === "export" || provedOut !== null) {
+    if (provedOut === null) {
+      return { status: 2, stdout: "", stderr: JSON.stringify({ error: "usage", message: "export requires --proved-out / -o <path>" }) + "\n" };
+    }
+    const effFormat = sub === "export" ? (formatFlag ?? "lcov") : "lcov";
+    const withinProject = (p: string): string | null =>
+      projectDir !== null && isWithinRoot(resolve(p), resolve(projectDir)) ? projectDir : null;
+    try {
+      if (effFormat === "json") {
+        writeFileSafeNoFollow(provedOut, reportJsonText, withinProject(provedOut));
+      } else {
+        const effListingDir = listingDir !== null ? listingDir : join(dirname(provedOut), "listings");
+        const lcov = emitLcovProved(map, ov, effListingDir, scope, withinProject(effListingDir));
+        writeFileSafeNoFollow(provedOut, lcov.text, withinProject(provedOut));
+      }
+    } catch (err) {
+      return {
+        status: 1,
+        stdout: JSON.stringify({ ok: false, code: "cov-write-failed", message: (err as Error).message }) + "\n",
+        stderr: "",
+      };
+    }
+    if (sub === "export") {
+      return {
+        status: gateOk ? 0 : 1,
+        stdout: JSON.stringify(
+          {
+            ok: gateOk,
+            code: gateCode,
+            experimental: "prove",
+            format: effFormat,
+            output: provedOut,
+            proved_lcov: effFormat === "lcov" ? provedOut : null,
+            audits: ov.audits,
+          },
+          null,
+          2,
+        ) + "\n",
+        stderr: "",
+      };
+    }
+  }
+
   return {
     status: gateOk ? 0 : 1,
-    stdout:
-      JSON.stringify(
-        {
-          ok: gateOk,
-          code: gateCode,
-          experimental: "prove",
-          target: map.target,
-          image_sha256: map.image_sha256,
-          tested: testedSummary.summary,
-          proved: {
-            bytes: { covered: ov.proved_bytes, total: ov.total_bytes, pct: pctTenths(ov.proved_bytes, ov.total_bytes) },
-            insns: { covered: ov.proved_insns, total: ov.total_insns, pct: pctTenths(ov.proved_insns, ov.total_insns) },
-            branches: {
-              covered: ov.proved_branches,
-              infeasible_under_spec: ov.infeasible_branches,
-              total: ov.total_branches,
-              pct: pctTenths(ov.proved_branches, ov.total_branches),
-            },
-            routines: { covered: ov.proved_routines, total: ov.total_routines, pct: pctTenths(ov.proved_routines, ov.total_routines) },
-            lines: { covered: ov.proved_lines, total: ov.total_lines, pct: pctTenths(ov.proved_lines, ov.total_lines) },
-          },
-          covered: {
-            bytes: { covered: ov.covered_bytes, total: ov.total_bytes, pct: pctTenths(ov.covered_bytes, ov.total_bytes) },
-            insns: { covered: ov.covered_insns, total: ov.total_insns, pct: pctTenths(ov.covered_insns, ov.total_insns) },
-            branches: { covered: ov.covered_branches, total: ov.total_branches, pct: pctTenths(ov.covered_branches, ov.total_branches) },
-            routines: { covered: ov.covered_routines, total: ov.total_routines, pct: pctTenths(ov.covered_routines, ov.total_routines) },
-            lines: { covered: ov.covered_lines, total: ov.total_lines, pct: pctTenths(ov.covered_lines, ov.total_lines) },
-          },
-          gate_failures: gateFailures,
-          routines: routineOut,
-          audits: ov.audits,
-        },
-        null,
-        2,
-      ) + "\n",
+    stdout: reportJsonText,
     stderr: "",
   };
 }

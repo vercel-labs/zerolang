@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { buildCovRawFile, computeCovRawRunId, serializeCovRawFile } from "../../src/coverage/covraw.ts";
 import { buildProjectCoverageMap, buildWasmCoverageMap } from "../../src/coverage/map.ts";
 import {
   buildEntryWitnessPathCoverage,
@@ -27,7 +28,7 @@ import {
   type ProofSealPayload,
 } from "../../src/experimental/prove/attestation.ts";
 import { PROOF_RECEIPT_SCHEMA } from "../../src/experimental/prove/types.ts";
-import { loadProject } from "../../src/project/project.ts";
+import { loadProject, testsDigest } from "../../src/project/project.ts";
 import { KEY_PATH_ENV, openEvaluatorKey } from "../../src/receipt/key.ts";
 import { runCli } from "../harness.ts";
 
@@ -102,7 +103,31 @@ function makeSignedReceipt(opts: {
     wasmFuncIndex: opts.wasmFuncIndex,
     fragmentExits: opts.fragmentExits ?? [],
   });
-  const sideChannel = { checked: false, skipped_by_mode: true };
+  const sideChannel =
+    verdict === "SIDE_CHANNEL_PROVED"
+      ? {
+          checked: true,
+          ok: true,
+          model: (opts.target === "linux-aarch64"
+            ? "aarch64-dit-v1"
+            : opts.target === "wasm32"
+              ? "wasm32-ct-v1"
+              : opts.target === "wasm64"
+                ? "wasm64-ct-v1"
+                : "x86_64-doitm-v1") as "x86_64-doitm-v1" | "aarch64-dit-v1" | "wasm32-ct-v1" | "wasm64-ct-v1",
+          assumed_cpu_feature: opts.target === "linux-aarch64" ? "DIT" : "DOITM",
+          cpu_timing_mode_attested: false as const,
+          latency_table_sha256: SHA_VC,
+          transfer_tables_sha256: SHA_SOLVER,
+          constant_time: true,
+          secret_erasure: "proved" as const,
+          declassified: [],
+          erased_regs_checked: 1,
+          erased_stack_bytes: 0,
+          erased_memory_spans: 0,
+        }
+      : { checked: false, skipped_by_mode: true };
+  const proofMode = verdict === "SIDE_CHANNEL_PROVED" ? "side-channel" : "functional";
   const payload: ProofSealPayload = {
     schema: PROOF_RECEIPT_SCHEMA,
     lowering,
@@ -110,7 +135,7 @@ function makeSignedReceipt(opts: {
     ok: true,
     verdict,
     target: opts.target,
-    proof_mode: "functional",
+    proof_mode: proofMode,
     profile,
     code_sha256: opts.imageSha256,
     rodata_sha256: null,
@@ -138,7 +163,7 @@ function makeSignedReceipt(opts: {
     verdict,
     target: opts.target,
     code: "ok",
-    proof_mode: "functional",
+    proof_mode: proofMode,
     profile,
     code_bytes: opts.sliceLength,
     insn_count: 1,
@@ -200,7 +225,7 @@ function makeSignedReceipt(opts: {
         callee_target: null,
       },
     ],
-    side_channel: { checked: false, skipped_by_mode: true },
+    side_channel: sideChannel,
     subject,
     path_coverage: opts.pathCoverage,
     seal,
@@ -446,6 +471,61 @@ test("proof coverage requires --experimental=prove, enforces all 5 trust rules, 
     assert.equal(scJson.routines[0]!.routine_spec_proved, false);
     assert.equal(scJson.routines[0]!.side_channel_proved, true);
 
+    // 5d-neg (regression): unsealed SIDE_CHANNEL_PROVED MUST NOT set side_channel_proved!
+    const unsealedScProof = join(work, "unsealed-sc.proof.json");
+    writeFileSync(
+      unsealedScProof,
+      makeSignedReceipt({
+        target: "linux-aarch64",
+        imageSha256: built.map.image_sha256,
+        sliceOffset: routine.file_offset,
+        sliceLength: routine.used_length,
+        wasmFuncIndex: null,
+        specSha256: specSha,
+        pathCoverage: entryWitnessPc,
+        key: null,
+        verdict: "SIDE_CHANNEL_PROVED",
+      }),
+      "utf8",
+    );
+    const unsealedScRes = runCli([
+      "--experimental=prove", "coverage", "report", "--project", projDir,
+      "--proof", unsealedScProof, "--spec", specPath,
+    ]);
+    assert.equal(unsealedScRes.status, 0);
+    const unsealedScJson = JSON.parse(unsealedScRes.stdout) as {
+      routines: { routine_spec_proved: boolean; side_channel_proved: boolean; claimed_only: boolean }[];
+      audits: { reason: string; side_channel_proved: boolean }[];
+    };
+    assert.equal(unsealedScJson.routines[0]!.routine_spec_proved, false);
+    assert.equal(unsealedScJson.routines[0]!.side_channel_proved, false);
+    assert.equal(unsealedScJson.routines[0]!.claimed_only, true);
+    assert.equal(unsealedScJson.audits[0]!.reason, "unsealed-or-invalid-seal");
+
+    // 5d-dir (regression): --counters accepts a directory of .covraw.json files!
+    const dirCountersRes = runCli([
+      "--experimental=prove", "coverage", "report", "--project", projDir,
+      "--counters", covDir, "--proof", goodProof, "--spec", specPath, "--min-covered", "100",
+    ]);
+    assert.equal(dirCountersRes.status, 0, dirCountersRes.stdout || dirCountersRes.stderr);
+
+    // 5d-fmt (regression): export rejects unsupported --format cobertura (exit 2) and supports --format json!
+    const badFmtOut = join(work, "bad-cobertura.xml");
+    const badFmtRes = runCli([
+      "--experimental=prove", "coverage", "export", "--project", projDir,
+      "--proof", goodProof, "--spec", specPath, "--format", "cobertura", "-o", badFmtOut,
+    ]);
+    assert.equal(badFmtRes.status, 2);
+    const jsonFmtOut = join(work, "proved-report.json");
+    const jsonFmtRes = runCli([
+      "--experimental=prove", "coverage", "export", "--project", projDir,
+      "--proof", goodProof, "--spec", specPath, "--format", "json", "-o", jsonFmtOut,
+    ]);
+    assert.equal(jsonFmtRes.status, 0, jsonFmtRes.stdout || jsonFmtRes.stderr);
+    const exportedReport = JSON.parse(readFileSync(jsonFmtOut, "utf8")) as { experimental: string; proved: { routines: { covered: number } } };
+    assert.equal(exportedReport.experimental, "prove");
+    assert.equal(exportedReport.proved.routines.covered, 1);
+
     // 5e. Interior slice (slice_offset > routine.file_offset) NEVER credits enclosing routine!
     const interiorProof = join(work, "interior.proof.json");
     writeFileSync(
@@ -588,6 +668,50 @@ test("negative: two identical wasm bodies with only func 0 proved never credit f
     assert.equal(j.routines[1]!.routine_spec_proved, false);
     assert.equal(j.routines[1]!.all_instructions_proved, false);
 
+    // Regression: whole-module Wasm receipt (slice_offset: 0, slice_length: WASM32_TWO_IDENTICAL.length)
+    // as emitted by `zero --experimental=prove prove --wasm ...` MUST match func 0 (and NEVER func 1)!
+    const wholeModProof = join(work, "fn0-whole-module.proof.json");
+    writeFileSync(
+      wholeModProof,
+      makeSignedReceipt({
+        target: "wasm32",
+        imageSha256: built.map.image_sha256,
+        sliceOffset: 0,
+        sliceLength: WASM32_TWO_IDENTICAL.length,
+        wasmFuncIndex: 0,
+        specSha256: specSha,
+        pathCoverage: buildEntryWitnessPathCoverage({
+          feasibleInsns: r0.insns.map((x) => x.image_offset),
+          feasibleArms: [],
+          infeasibleArms: [],
+          unknownArms: [],
+        }),
+        key,
+      }),
+      "utf8",
+    );
+    const wholeModRes = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--wasm",
+      wasmPath,
+      "--proof",
+      wholeModProof,
+      "--spec",
+      specPath,
+    ]);
+    assert.equal(wholeModRes.status, 0, wholeModRes.stdout || wholeModRes.stderr);
+    const wholeModJson = JSON.parse(wholeModRes.stdout) as {
+      proved: { routines: { covered: number; total: number } };
+      routines: { routine_spec_proved: boolean; all_instructions_proved: boolean }[];
+    };
+    assert.equal(wholeModJson.proved.routines.total, 2);
+    assert.equal(wholeModJson.proved.routines.covered, 1);
+    assert.equal(wholeModJson.routines[0]!.routine_spec_proved, true);
+    assert.equal(wholeModJson.routines[0]!.all_instructions_proved, true);
+    assert.equal(wholeModJson.routines[1]!.routine_spec_proved, false);
+
     // Security regression: tampering side_channel on a schema-valid sealed receipt MUST downgrade
     // to claimed (`unsealed-or-invalid-seal`) and NEVER grant proof or side-channel credit!
     const parsedFn0 = JSON.parse(readFileSync(fn0Proof, "utf8")) as Record<string, unknown>;
@@ -629,5 +753,210 @@ test("negative: two identical wasm bodies with only func 0 proved never credit f
     assert.equal(tamperedJson.routines[0]!.routine_spec_proved, false);
     assert.equal(tamperedJson.routines[0]!.side_channel_proved, false);
     assert.equal(tamperedJson.routines[0]!.claimed_only, true);
+  });
+});
+
+test("security regression: proof-aware --min-covered gate refuses truncated, crashed, or incomplete sealed counters", () => {
+  withTempKey((work, key) => {
+    const projDir = join(work, "arm64-complete-gate");
+    const testsPath = join(work, "tests.json");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "no_nl", stdin_hex: "6162", stdout: "0\n", exit: 0 }] }),
+      "utf8",
+    );
+    assert.equal(
+      runCli(["new", projDir, "--template", "elf64-pie-arm64", "--leaf", ARM64_COUNT_NL_HEX, "--tests-file", testsPath]).status,
+      0,
+    );
+    const loaded = loadProject(projDir);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) throw new Error("unreachable");
+    const mapRes = buildProjectCoverageMap(loaded.project);
+    assert.equal(mapRes.ok, true);
+    if (!mapRes.ok) throw new Error("unreachable");
+    const map = mapRes.map;
+    const routine = map.routines[0]!;
+    const tDigest = testsDigest(loaded.project);
+
+    const makeSealedFuzzCounters = (overrides: {
+      expected_cases: number;
+      completed_cases: number;
+      all_cases_passed: boolean;
+      complete: boolean;
+      truncated: boolean;
+    }): string => {
+      const cov = buildCovRawFile({
+        provenance: "direct",
+        subject: {
+          target: map.target,
+          image_sha256: map.image_sha256,
+          slice_offset: routine.file_offset,
+          slice_length: routine.used_length,
+          wasm_func_index: null,
+          map_digest: map.map_digest,
+          selector_mode: map.selector_mode,
+          exclusions_digest: null,
+        },
+        manifest: {
+          tests_digest: tDigest,
+          expected_cases: overrides.expected_cases,
+          completed_cases: overrides.completed_cases,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: overrides.all_cases_passed,
+          complete: overrides.complete,
+          truncated: overrides.truncated,
+          saturated: false,
+          tool_version: "0.17.0",
+          backend: "arm64-emu-fuzz",
+        },
+        entries: [{ range_id: routine.range_id, test_entries: 0, fuzz_entries: 5 }],
+        insns: routine.insns.map((ins) => ({ image_offset: ins.image_offset, test_hits: 0, fuzz_hits: 5 })),
+        branches: [],
+        evaluatorKey: key,
+      });
+      return serializeCovRawFile(cov);
+    };
+
+    // 1. Sealed truncated fuzz run covering 100% of bytes MUST be refused by --min-covered!
+    const truncPath = join(work, "truncated.covraw.json");
+    writeFileSync(
+      truncPath,
+      makeSealedFuzzCounters({
+        expected_cases: 20,
+        completed_cases: 5,
+        all_cases_passed: false,
+        complete: false,
+        truncated: true,
+      }),
+      "utf8",
+    );
+    const truncGate = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      truncPath,
+      "--min-covered",
+      "50",
+    ]);
+    assert.equal(truncGate.status, 1, truncGate.stdout || truncGate.stderr);
+    const truncJson = JSON.parse(truncGate.stdout) as {
+      ok: boolean;
+      code: string;
+      gate_failures: { metric: string; message: string }[];
+    };
+    assert.equal(truncJson.ok, false);
+    assert.equal(truncJson.code, "cov-truncated");
+    assert.equal(truncJson.gate_failures[0]!.metric, "completeness");
+
+    // 2. Sealed crashed/short fuzz run (all_cases_passed: false, 5/20 cases) MUST be refused by --min-covered!
+    const failedPath = join(work, "failed-fuzz.covraw.json");
+    const failedText = makeSealedFuzzCounters({
+      expected_cases: 20,
+      completed_cases: 5,
+      all_cases_passed: false,
+      complete: false,
+      truncated: false,
+    });
+    writeFileSync(failedPath, failedText, "utf8");
+    const failedGate = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      failedPath,
+      "--min-covered",
+      "50",
+    ]);
+    assert.equal(failedGate.status, 1, failedGate.stdout || failedGate.stderr);
+    const failedJson = JSON.parse(failedGate.stdout) as {
+      ok: boolean;
+      code: string;
+      gate_failures: { metric: string; message: string }[];
+    };
+    assert.equal(failedJson.ok, false);
+    assert.equal(failedJson.code, "cov-incomplete");
+    assert.equal(failedJson.gate_failures[0]!.metric, "completeness");
+
+    // 3. Tampering manifest completion fields on a sealed artifact MUST fail (even if run_id is recomputed)!
+    const tamperedObj = JSON.parse(failedText) as {
+      schema: string;
+      provenance: "direct" | "script";
+      subject: Parameters<typeof computeCovRawRunId>[0]["subject"];
+      manifest: Parameters<typeof computeCovRawRunId>[0]["manifest"];
+      entries: Parameters<typeof computeCovRawRunId>[0]["entries"];
+      insns: Parameters<typeof computeCovRawRunId>[0]["insns"];
+      branches: Parameters<typeof computeCovRawRunId>[0]["branches"];
+      checked_sums: Parameters<typeof computeCovRawRunId>[0]["checked_sums"];
+      run_id: string;
+      constituent_run_ids: string[];
+    };
+    tamperedObj.manifest.all_cases_passed = true;
+    tamperedObj.manifest.complete = true;
+    tamperedObj.manifest.completed_cases = 20;
+    const forgedRunId = computeCovRawRunId({
+      schema: tamperedObj.schema,
+      provenance: tamperedObj.provenance,
+      subject: tamperedObj.subject,
+      manifest: tamperedObj.manifest,
+      entries: tamperedObj.entries,
+      insns: tamperedObj.insns,
+      branches: tamperedObj.branches,
+      checked_sums: tamperedObj.checked_sums,
+    });
+    tamperedObj.run_id = forgedRunId;
+    tamperedObj.constituent_run_ids = [forgedRunId];
+    const tamperedPath = join(work, "tampered-complete.covraw.json");
+    writeFileSync(tamperedPath, JSON.stringify(tamperedObj), "utf8");
+    const tamperedGate = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      tamperedPath,
+      "--min-covered",
+      "50",
+    ]);
+    assert.equal(tamperedGate.status, 1, tamperedGate.stdout || tamperedGate.stderr);
+    const tamperedGateJson = JSON.parse(tamperedGate.stdout) as { ok: boolean; code: string };
+    assert.equal(tamperedGateJson.ok, false);
+    assert.equal(tamperedGateJson.code, "cov-untrusted-evidence");
+
+    // 4. Positive control: complete, untruncated, all-passed sealed fuzz run passes --min-covered!
+    const okPath = join(work, "complete-ok.covraw.json");
+    writeFileSync(
+      okPath,
+      makeSealedFuzzCounters({
+        expected_cases: 20,
+        completed_cases: 20,
+        all_cases_passed: true,
+        complete: true,
+        truncated: false,
+      }),
+      "utf8",
+    );
+    const okGate = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      okPath,
+      "--min-covered",
+      "50",
+    ]);
+    assert.equal(okGate.status, 0, okGate.stdout || okGate.stderr);
+    const okGateJson = JSON.parse(okGate.stdout) as { ok: boolean; code: string };
+    assert.equal(okGateJson.ok, true);
+    assert.equal(okGateJson.code, "ok");
   });
 });
