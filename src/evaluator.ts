@@ -88,7 +88,7 @@ const USAGE: string = [
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
   `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
   `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
-  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--json]`,
+  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--no-abi-grant] [--json]`,
   `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
@@ -131,6 +131,21 @@ function helpReport(): string {
 function usageError(message: string): number {
   process.stderr.write(JSON.stringify({ ok: false, error: "usage", message }) + "\n");
   return EXIT_USAGE;
+}
+
+/**
+ * True when `args` holds `name` as a switch, with or without an `=value` suffix. A value never
+ * turns a switch off: a flag that tightens the check counts whenever it appears.
+ */
+function switchFlag(args: readonly string[], name: string): boolean {
+  const prefix = name + "=";
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === name || arg.startsWith(prefix)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function flagValue(args: readonly string[], name: string): string | null {
@@ -1256,6 +1271,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const paramsArg = flagValue(args, "--params");
   const resultsArg = flagValue(args, "--results");
   const memPagesArg = flagValue(args, "--memory-pages");
+  const noAbiGrant = switchFlag(args, "--no-abi-grant");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1297,6 +1313,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
               message: `module (${String(read.size)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
               profile: profile.id,
               target: profile.target,
+              abiGrant: { applied: false, maxInputBytes: null, functions: [] },
             },
             null,
             2,
@@ -1308,7 +1325,12 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    const result = verifyWasmModuleLeaf(bytes, {
+      profile,
+      funcSelector: funcArg,
+      memorySubRegions,
+      grantLeafAbiBounds: !noAbiGrant,
+    });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -1331,6 +1353,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
           code: parsed.error.code,
           message: parsed.error.message,
           line: parsed.error.line,
+          abiGrant: { applied: false, maxInputBytes: null, functions: [] },
         },
         null,
         2,
@@ -1372,6 +1395,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     memoryPages,
     memorySubRegions,
     callContext,
+    grantLeafAbiBounds: !noAbiGrant,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;

@@ -201,6 +201,7 @@ test("step9 negative control: execution oracle catches OOB trap, non-termination
     target: (options?.profile ?? WASM32_LEAF_PROFILE).target,
     leaf: { bytes: _bytes.length, sha256: "0", funcIndex: 0 },
     facts: null,
+    abiGrant: { applied: false, maxInputBytes: null, functions: [] },
     oracle: { used: false, name: null, checked: 0 },
     offset: null,
     bytesHex: null,

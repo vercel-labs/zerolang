@@ -1,0 +1,6 @@
+0000: 00          ; no locals
+0001: 20 01       ; local.get 1 (len)
+0003: 41 07       ; i32.const 7
+0005: 71          ; i32.and
+0006: 2d 00 00    ; i32.load8_u align=1 offset=0
+0009: 0b          ; end

@@ -125,6 +125,36 @@ export type WasmLeafVerifyOptions = {
   declaredFuncs?: readonly number[];
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
+  /**
+   * Grant the entry leaf `(ptr, len <= profile.maxInputBytes)` ABI precondition when the first two
+   * parameters are the address type (defaults to true). When false, every parameter starts
+   * unbounded and a read at an address only the grant would bound is refused.
+   */
+  grantLeafAbiBounds?: boolean;
+};
+
+export type WasmLeafAbiGrantParam = {
+  /** Parameter index the precondition was granted to. */
+  index: number;
+  /** The role the verifier assumed for that parameter. */
+  role: "ptr" | "len";
+};
+
+export type WasmLeafAbiGrantFunction = {
+  /** Entry point that received the grant, or null for a raw `--hex` leaf. */
+  funcIndex: number | null;
+  params: WasmLeafAbiGrantParam[];
+};
+
+/**
+ * The `(ptr, len)` precondition the verifier assumed without the bytes proving it. The report
+ * always names it, so a proof that depends on the caller's contract is never silent.
+ */
+export type WasmLeafAbiGrant = {
+  applied: boolean;
+  /** Ceiling the grant assumed for the `len` parameter, or null when no grant was applied. */
+  maxInputBytes: number | null;
+  functions: WasmLeafAbiGrantFunction[];
 };
 
 export type WasmLeafFacts = {
@@ -171,6 +201,7 @@ export type WasmLeafVerifyResult = {
     funcIndex: number | null;
   };
   facts: WasmLeafFacts | null;
+  abiGrant: WasmLeafAbiGrant;
   oracle: {
     used: boolean;
     name: string | null;
@@ -182,6 +213,29 @@ export type WasmLeafVerifyResult = {
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
 };
+
+/**
+ * The reported `(ptr, len)` grant for a run: applied when any verified entry point received it,
+ * with the ceiling it assumed and the parameters it covered.
+ */
+function abiGrantReport(
+  maxInputBytes: number,
+  functions: readonly WasmLeafAbiGrantFunction[],
+): WasmLeafAbiGrant {
+  let applied = false;
+  const out: WasmLeafAbiGrantFunction[] = [];
+  for (let i = 0; i < functions.length; i++) {
+    const fn = functions[i] as WasmLeafAbiGrantFunction;
+    const params: WasmLeafAbiGrantParam[] = [];
+    for (let j = 0; j < fn.params.length; j++) {
+      const param = fn.params[j] as WasmLeafAbiGrantParam;
+      params.push({ index: param.index, role: param.role });
+    }
+    if (params.length > 0) applied = true;
+    out.push({ funcIndex: fn.funcIndex, params });
+  }
+  return { applied, maxInputBytes: applied ? maxInputBytes : null, functions: out };
+}
 
 type Failure = {
   code: string;
@@ -2708,6 +2762,7 @@ function verifyFunctionBody(
   declaredFuncs: ReadonlySet<number> | null = null,
   waiverChecker: WasmWaiverChecker | null = null,
   waivedOut: WasmWaivedSite[] | null = null,
+  abiGrantOut: WasmLeafAbiGrantParam[] | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -2940,6 +2995,12 @@ function verifyFunctionBody(
           },
         };
       }
+    }
+    // Record the grant only once its bounds are initialized: a refusal before the first
+    // pass (locals limit, work budget) never applied it, so the report must not claim it.
+    if (pass === 0 && isPtrLenAbi && abiGrantOut !== null) {
+      abiGrantOut.push({ index: 0, role: "ptr" });
+      abiGrantOut.push({ index: 1, role: "len" });
     }
     const valTypes: number[] = [];
     const valAbs: AbsVal[] = [];
@@ -4871,6 +4932,7 @@ export function verifyWasmLeaf(
       funcIndex: null,
     },
     facts: null,
+    abiGrant: abiGrantReport(profile.maxInputBytes, []),
     oracle: { used: false, name: null, checked: 0 },
     offset: null,
     bytesHex: null,
@@ -4986,6 +5048,7 @@ export function verifyWasmLeaf(
     }
   }
 
+  const leafGrantParams: WasmLeafAbiGrantParam[] = [];
   const verified = verifyFunctionBody(
     decoded.insns,
     bytes.length,
@@ -4997,7 +5060,7 @@ export function verifyWasmLeaf(
     [],
     [],
     true,
-    true,
+    options.grantLeafAbiBounds ?? true,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
     subRegionCheck.regions,
@@ -5006,10 +5069,18 @@ export function verifyWasmLeaf(
     leafTables,
     leafTotalFuncs,
     leafDeclared,
+    null,
+    null,
+    leafGrantParams,
+  );
+  const leafGrant = abiGrantReport(
+    profile.maxInputBytes,
+    leafGrantParams.length > 0 ? [{ funcIndex: null, params: leafGrantParams }] : [],
   );
   if (verified.ok === false) {
     return {
       ...base,
+      abiGrant: leafGrant,
       code: verified.failure.code,
       message: verified.failure.message,
       offset: verified.failure.offset,
@@ -5025,6 +5096,7 @@ export function verifyWasmLeaf(
     code: "verified",
     message: `verified ${isMemory64 ? "wasm64" : "wasm32"} leaf under profile ${profile.id}`,
     facts: verified.facts,
+    abiGrant: leafGrant,
     oracle: oracleInfo,
   };
 }
@@ -5040,13 +5112,17 @@ export function verifyWasmModuleLeaf(
     memorySubRegions?: readonly WasmMemorySubRegion[];
     skipOracle?: boolean;
     waiverChecker?: WasmWaiverChecker | null;
+    /** Grant the entry leaf `(ptr, len <= profile.maxInputBytes)` precondition (defaults to true). */
+    grantLeafAbiBounds?: boolean;
   } = {},
 ): WasmLeafVerifyResult {
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
   const skipOracle = options.skipOracle ?? false;
   const waiverChecker = options.waiverChecker ?? null;
+  const grantLeafAbiBounds = options.grantLeafAbiBounds ?? true;
   const waivedSites: WasmWaivedSite[] = [];
+  const abiGranted: WasmLeafAbiGrantFunction[] = [];
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -5060,6 +5136,7 @@ export function verifyWasmModuleLeaf(
       funcIndex: null,
     },
     facts: null,
+    abiGrant: abiGrantReport(profile.maxInputBytes, []),
     oracle: { used: false, name: null, checked: 0 },
     offset: null,
     bytesHex: null,
@@ -6192,14 +6269,17 @@ export function verifyWasmModuleLeaf(
     const ft = allFuncTypes[fnIdx]!;
     // On wasm64, grant the `(ptr: i64, len: i64)` leaf ABI precondition ONLY at the single
     // verified entry point, never on helpers, table/indirect targets, start, or arbitrary exports.
-    const grantEntryAbi = isMemory64
-      ? !internallyCalled.has(fnIdx) &&
-        !tableReferencedFuncs.has(fnIdx) &&
-        fnIdx !== mod.start &&
-        (selectedFuncIndex !== null
-          ? fnIdx === selectedFuncIndex
-          : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
-      : !internallyCalled.has(fnIdx);
+    const grantEntryAbi =
+      grantLeafAbiBounds &&
+      (isMemory64
+        ? !internallyCalled.has(fnIdx) &&
+          !tableReferencedFuncs.has(fnIdx) &&
+          fnIdx !== mod.start &&
+          (selectedFuncIndex !== null
+            ? fnIdx === selectedFuncIndex
+            : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
+        : !internallyCalled.has(fnIdx));
+    const fnGrantParams: WasmLeafAbiGrantParam[] = [];
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -6222,7 +6302,11 @@ export function verifyWasmModuleLeaf(
       declaredFuncs,
       waiverChecker,
       waivedSites,
+      fnGrantParams,
     );
+    if (fnGrantParams.length > 0) {
+      abiGranted.push({ funcIndex: fnIdx, params: fnGrantParams });
+    }
     if (res.ok === false) {
       return {
         ...base,
@@ -6234,6 +6318,7 @@ export function verifyWasmModuleLeaf(
         violatedInvariant: res.failure.invariant,
         oracle: oracleInfo,
         waived: waivedSites.length > 0 ? waivedSites : undefined,
+        abiGrant: abiGrantReport(profile.maxInputBytes, abiGranted),
       };
     }
     // Helper verified cleanly: its summary can now be trusted by callers.
@@ -6263,5 +6348,6 @@ export function verifyWasmModuleLeaf(
     facts: combined,
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
+    abiGrant: abiGrantReport(profile.maxInputBytes, abiGranted),
   };
 }

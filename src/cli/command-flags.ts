@@ -9,7 +9,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["audit", ["project", "source", "range", "fuzz-report"]],
   ["verify-leaf", ["hex", "file", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va"]],
   ["infer-contract", ["hex", "file", "target", "profile", "id", "overrides", "calls", "caller-va"]],
-  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file"]],
+  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "no-abi-grant"]],
   ["verify-elf", ["elf", "project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd"]],
   ["catalog validate", ["dir", "contract"]],
@@ -38,15 +38,22 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["offset", ["project", "range", "file", "at", "expected", "new", "target"]],
 ]);
 
-/** The usage message for the first flag in `args` that `command` does not read, or `null`. */
-export function unknownFlagMessage(command: string, args: readonly string[]): string | null {
+/**
+ * The usage message for the first flag in `args` that `command` does not read, or `null`.
+ * `extraFlags` names flags a caller accepts in addition to the command's own list.
+ */
+export function unknownFlagMessage(
+  command: string,
+  args: readonly string[],
+  extraFlags: readonly string[] = [],
+): string | null {
   const known = COMMAND_FLAGS.get(command);
   if (known === undefined) return null;
   for (const arg of args) {
     if (arg.startsWith("--") === false) continue;
     const eq = arg.indexOf("=");
     const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
-    if (name !== "json" && known.indexOf(name) < 0) {
+    if (name !== "json" && known.indexOf(name) < 0 && extraFlags.indexOf(name) < 0) {
       return command + " has no flag --" + name;
     }
   }

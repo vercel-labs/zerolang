@@ -123,5 +123,5 @@ Behavior:
 
 1. The full check always runs on the entire artifact. No invariant is skipped or weakened.
 2. The exit code matches an unscoped run.
-3. Printed output contains findings for the edited span plus every error or refusal anywhere else in the artifact. Passing details and non-failing advisories outside the edited span are omitted, and the `scope` object reports `fullCheckRan: true`, `brokenElsewhere`, and omitted counts.
-4. Invalid `--scope` syntax exits with status `2`. An unresolved routine, label, or range name exits with status `1` (`scope-not-found`).
+3. Printed output contains findings for the edited span plus every error or refusal anywhere else in the artifact. Passing details and non-failing advisories outside the edited span are omitted, and the `scope` object reports `fullCheckRan: true`, `brokenElsewhere`, and omitted counts. A scoped `verify-wasm-leaf` report keeps the `abiGrant` object, so a scoped pass still names the entry leaf `(ptr, len)` precondition it assumed, and `--no-abi-grant` turns that precondition off the same way it does unscoped.
+4. Invalid `--scope` syntax exits with status `2`. An unresolved routine, label, or range name exits with status `1` (`scope-not-found`). A flag the command does not read also exits with status `2`, exactly as it does unscoped, and a refusal that ends the run before verification still carries the empty `abiGrant`.
