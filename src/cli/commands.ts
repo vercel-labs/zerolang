@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -2532,9 +2532,16 @@ function testCommand(args: Args): number {
       return EXIT_REFUSED_HOST;
     }
     const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    let rootBound: string | null = null;
+    if (coverageDirFlag !== null) {
+      const relCov = relative(resolve(project.dir), resolve(outDir));
+      if (relCov === "" || (!relCov.startsWith("..") && !relCov.startsWith(sep))) {
+        rootBound = project.dir;
+      }
+    }
     let covPath: string;
     try {
-      covPath = writeCovRawToDir(outDir, covRan.covraw, null);
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));

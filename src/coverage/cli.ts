@@ -13,13 +13,11 @@ import {
   constants,
   fstatSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readSync,
   rmSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
@@ -31,7 +29,7 @@ import { runProjectLeafCasesWithCoverage } from "./collect.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
-import { writeFileSafeNoFollow } from "./safe-io.ts";
+import { createEvaluatorScratchDir, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
@@ -458,7 +456,12 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     parsedFiles.push(ranTests.covraw);
 
     if (wantFuzz) {
-      const scratchDir = mkdtempSync(join(tmpdir(), "zerolang-cov-fuzz-"));
+      let scratchDir: string;
+      try {
+        scratchDir = createEvaluatorScratchDir(project.dir, "fuzz-");
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot create evaluator fuzz scratch dir: " + (err as Error).message);
+      }
       try {
         const fuzzRes = runProjectFuzz({
           projectDir: project.dir,

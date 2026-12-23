@@ -11,6 +11,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 
 import {
+  createEvaluatorScratchDir,
   defaultEvaluatorCoverageDir,
   isTrustedEvaluatorRootPath,
   normalizeDarwinSystemPath,
@@ -553,6 +554,20 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
       if (process.platform !== "win32") {
         assert.equal(statSync(strictEvalHome).mode & 0o077, 0);
       }
+
+      // Regression (PR #748 discussion_r5026164168): createEvaluatorScratchDir lies inside the private 0700
+      // evaluator root so one-step coverage --fuzz succeeds even when guest-exec is absent!
+      const scratch = createEvaluatorScratchDir(projDir, "fuzz-");
+      try {
+        assert.equal(isTrustedEvaluatorRootPath(scratch), true);
+        const scratchFile = join(scratch, "fuzz.covraw.json");
+        writeFileSafeNoFollow(scratchFile, "{\"fuzz\":true}\n", null, "");
+        assert.equal(readFileSync(scratchFile, "utf8"), "{\"fuzz\":true}\n");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+      const oneStepFuzz = runCli(["coverage", "--project", projDir, "--fuzz", "--iterations", "2", "--seed", "1"]);
+      assert.equal(oneStepFuzz.status, 0, oneStepFuzz.stderr || oneStepFuzz.stdout);
       const looseHome = join(work, "loose-eval-0755");
       mkdirSync(looseHome, { recursive: true });
       chmodSync(looseHome, 0o755);

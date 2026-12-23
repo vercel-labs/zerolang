@@ -9,7 +9,7 @@
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { readProjectExceptions } from "../audit/audit.ts";
@@ -628,8 +628,15 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
       : defaultEvaluatorCoverageDir(project.dir);
+    let rootBound: string | null = null;
+    if (options.coverageDir !== undefined && options.coverageDir !== null) {
+      const relCov = relative(resolve(project.dir), resolve(outDir));
+      if (relCov === "" || (!relCov.startsWith("..") && !relCov.startsWith(sep))) {
+        rootBound = project.dir;
+      }
+    }
     try {
-      coverageFile = writeCovRawToDir(outDir, covRaw, null);
+      coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };
