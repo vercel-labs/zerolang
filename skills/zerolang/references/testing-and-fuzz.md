@@ -16,6 +16,7 @@
 ```sh
 zero test --project demo
 zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no exposed evaluator key)
+zero test --wasm worker.wasm --threads 1,2,3,4 --mem-dump 0:64  # checks determinism across thread counts, not race freedom
 ```
 
 ## Execution, tracing, and profiling
@@ -147,3 +148,46 @@ uses `"add"` / `"sub"` / `"mul"`, and memory framing uses `{ "op": "mem_unchange
   ]
 }
 ```
+
+## MCP server (`zero mcp`)
+
+`zero mcp` serves seven read-only CLI tools over stdio using newline-delimited JSON-RPC 2.0 (takes
+no CLI arguments, relative paths resolve against the server's startup directory):
+
+```json
+{
+  "mcpServers": {
+    "zero": {
+      "command": "zero",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+| Tool | Required args | Key optional args |
+| --- | --- | --- |
+| `zero_verify` | `project` | `source`, `range`, `layout`, `max_bss_bytes`, `cet`, `bti_pac`, `indirect_targets`, `require_guard_gaps`, `memory_subregions`, `memory_subregions_file`, `full` |
+| `zero_prove` | none (`hex` + `spec`, `wasm` + `func` + `spec`, or `dir`) | `target`, `hex`, `wasm`, `func`, `offset`, `length`, `spec`, `contract`, `hints`, `dir`, `arch`, `routine`, `profile`, `mode`, `ct_model`, `solver`, `crosscheck_solver`, `timeout_ms`, `rlimit`, `jobs`, `no_cache`, `cache_max_mb`, `no_persistent_z3`, `smt_only`, `fragment_exit` |
+| `zero_test` | `project` | `range` |
+| `zero_lint` | `file` | `base`, `target`, `scope` |
+| `zero_offset_propose` | `at`, `expected`, `new` (plus `project` + `range` or `file`) | `project`, `range`, `file`, `target` |
+| `zero_hex_index_search` | `file` (plus at least one filter) | `target`, `base`, `query`, `label`, `mnemonic`, `bytes`, `reg`, `syscall`, `calls`, `called_by`, `comment`, `limit`, `context` |
+| `zero_hex_index_slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
+
+- Argument formats and types: `base`, `at`, `offset`, and `length` are strings (decimal or `0x`
+  hex), `fragment_exit` is `string[]`, `lines` is `"<n>"` or `"<start>..<end>"`, `range` is a byte
+  offset `"<start>..<end>"` (decimal or `0x` hex) on `zero_hex_index_slice` and a project range id
+  such as `"leaf_main"` on `zero_verify`, `zero_test`, and `zero_offset_propose`, and `scope` is a
+  routine/label name, `"lines:<start>..<end>"`, `"L<start>..L<end>"`, or `"<start>..<end>"`.
+- Result envelope: `structuredContent` holds `exitCode`, plus `report` (parsed JSON when untruncated)
+  or `stdout` (raw slice text or truncated output), and optional `stderr`, `signal`, `timedOut`, and
+  `truncated`. `isError` is `true` when `exitCode !== 0`: CLI refusals (exit `1`) place refusal JSON
+  in `report`, while pre-spawn argument or concurrency errors return `exitCode: null` with plain text
+  in `stderr` and no `report`.
+- Limits: 4 MiB incoming line cap, 1 MiB per-stream stdout/stderr cap, at most 4 concurrent calls,
+  and a 5-minute per-call timeout.
+- Safety exclusions: `zero_test` excludes `--scripts`, `--dir`, and `--timeout-ms` (declarative
+  `tests/public.json` only). `zero_prove` excludes `--emit-smt2`, `--clear-cache`, and `--cache-dir`,
+  and resolves `z3`/`bitwuzla` only from absolute `PATH` entries outside the workspace. Mutating
+  commands (`new`, `create`, `edit`, `write`, `rollback`, `pack`, `catalog place`, `fmt`) stay CLI-only.

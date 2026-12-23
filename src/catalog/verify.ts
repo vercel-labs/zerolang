@@ -69,7 +69,19 @@ import {
   type PolyIneq,
   type RatioBound,
 } from "./sym.ts";
-import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
+import {
+  readContainedRegularFile,
+  resolveSealedRoutinePaths,
+  resolveSealedWasmRoutinePaths,
+  sha256Buffer,
+  validateBundleDir,
+} from "./validate.ts";
+import { checkWasmModuleMatchesContract, intersectWasmProfileWithContract } from "./wasm-contract.ts";
+import { runWasmPublicCases } from "./wasm-cases.ts";
+import { decodeWasmModule } from "../wasm/decode.ts";
+import { wasmProfileById } from "../wasm/targets.ts";
+import { validateWasmModuleBytes } from "../wasm/validate.ts";
+import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -6794,6 +6806,107 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
     return fail(validated.code, validated.message, validated.id, validated.version);
+  }
+
+  const wasmResolved = resolveSealedWasmRoutinePaths(dirPath);
+  if (wasmResolved.ok) {
+    const wc = wasmResolved.contract;
+    const parsedHex = parseHexInput(wasmResolved.codeHexData.toString("utf8"));
+    if (parsedHex.ok === false) {
+      return fail("bad-hex", `${wasmResolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, wc.id, wc.version);
+    }
+    const bytes: number[] = parsedHex.bytes;
+    if (bytes.length !== wc.code_bytes) {
+      return fail(
+        "catalog-digest-mismatch",
+        `code is ${String(bytes.length)} bytes, contract declares ${String(wc.code_bytes)}`,
+        wc.id,
+        wc.version,
+      );
+    }
+    const actualSha = sha256Buffer(Buffer.from(bytes));
+    if (actualSha !== wc.code_sha256) {
+      return fail(
+        "catalog-digest-mismatch",
+        `code digest (${actualSha}) disagrees with contract.code_sha256 (${wc.code_sha256})`,
+        wc.id,
+        wc.version,
+      );
+    }
+    const profile = wasmProfileById(wc.isa_profile);
+    if (profile === null) {
+      return fail("contract-violation", `unknown wasm isa_profile: ${wc.isa_profile}`, wc.id, wc.version);
+    }
+    const effProfileRes = intersectWasmProfileWithContract(profile, wc);
+    if (effProfileRes.ok === false) {
+      return fail("contract-violation", effProfileRes.message, wc.id, wc.version);
+    }
+    const effectiveProfile = effProfileRes.profile;
+    const modVal = validateWasmModuleBytes(bytes, { profile: effectiveProfile });
+    if (modVal.ok === false) {
+      return fail(modVal.code, modVal.message, wc.id, wc.version);
+    }
+    const decodedMod = decodeWasmModule(bytes, {
+      simd: effectiveProfile.simd,
+      memory64: effectiveProfile.memory.addressType === "i64",
+      threads: effectiveProfile.threads === true,
+      skipBytesHex: true,
+    });
+    if (decodedMod.ok === false) {
+      return fail(decodedMod.code, decodedMod.message, wc.id, wc.version);
+    }
+    const leafVer = verifyWasmModuleLeaf(bytes, {
+      profile: effectiveProfile,
+      workerOnly: wc.worker_only,
+    });
+    if (leafVer.ok === false) {
+      return fail(leafVer.code, leafVer.message, wc.id, wc.version);
+    }
+    const contractMatch = checkWasmModuleMatchesContract(decodedMod.module, wc, leafVer.facts);
+    if (contractMatch.ok === false) {
+      return fail("contract-violation", contractMatch.message, wc.id, wc.version);
+    }
+    let wasmCases: CaseReport | undefined = undefined;
+    if (runCases) {
+      const caseRun = runWasmPublicCases(dirPath, wasmResolved.rootReal, wasmResolved.sealedFiles, wc, bytes);
+      if (caseRun.ok === false) {
+        return {
+          ok: false,
+          code: caseRun.code,
+          message: caseRun.message,
+          id: wc.id,
+          version: wc.version,
+          offset: null,
+          bytesHex: null,
+          facts: null,
+          cases: caseRun.report,
+        };
+      }
+      wasmCases = caseRun.report;
+    }
+    const facts = leafVer.facts;
+    return {
+      ok: true,
+      code: "verified",
+      message: `catalog wasm bundle ${wc.id}@${wc.version} verified (${String(bytes.length)} B)`,
+      id: wc.id,
+      version: wc.version,
+      offset: null,
+      bytesHex: null,
+      facts: {
+        bytes: bytes.length,
+        instructions: facts !== null ? facts.instructions : 0,
+        loops: facts !== null ? facts.loops : 0,
+        stackBytes: 0,
+        isaProfile: wc.isa_profile,
+        verificationMode: wc.verification_mode,
+        oracleName: leafVer.oracle.name ?? "builtin-wasm32",
+      },
+      cases: wasmCases,
+    };
+  }
+  if (!wasmResolved.notWasm) {
+    return fail(wasmResolved.code, wasmResolved.message, validated.id, validated.version);
   }
 
   const resolved = resolveSealedRoutinePaths(dirPath);

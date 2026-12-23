@@ -291,3 +291,14 @@ export {
   proposeWasmOffsets,
   type WasmOffsetProposal,
 } from "./hex-tools.ts";
+
+export {
+  parseThreadCountsList,
+  parseWasmThreadArgSpec,
+  runWasmThreadsDeterminismTest,
+  type WasmThreadArgSpec,
+  type WasmThreadsTestOptions,
+  type WasmThreadsTestReport,
+  type WasmThreadsTestRunSummary,
+  type WasmThreadsTestWorkerFailure,
+} from "./test-threads.ts";

@@ -76,7 +76,12 @@ test("isNativeGuestCoverageBackend accepts matching Linux x86_64 and aarch64 hos
   assert.equal(isNativeGuestCoverageBackend("linux-aarch64", "linux", "x64", true), false);
   assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "linux", "arm64", true), false);
   assert.equal(isNativeGuestCoverageBackend("linux-aarch64", "darwin", "arm64", true), false);
-  assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "win32", "x64", true), false);
+  /* Windows reaches the helper through WSL, so the backend is there only when the helper path
+   * and the WSL probe are both present. */
+  assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "win32", "x64", true, false), false);
+  assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "win32", "x64", true, true), true);
+  assert.equal(isNativeGuestCoverageBackend("linux-aarch64", "win32", "arm64", true, true), true);
+  assert.equal(isNativeGuestCoverageBackend("linux-x86_64", "win32", "x64", false, true), false);
   assert.equal(isNativeGuestCoverageBackend("wasm32-core", "linux", "arm64", true), false);
 
   // Confirm native/guest-exec.c enables --coverage on both __x86_64__ and __aarch64__ builds.

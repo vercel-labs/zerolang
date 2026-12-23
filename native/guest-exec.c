@@ -3731,7 +3731,11 @@ int main(int argc, char **argv) {
        * the same register named again in a later call is a different call, not a duplicate. */
       uint32_t row_mask = 0, row_relative = 0;
       uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
-      if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      /* A call of a routine that takes no parameters still needs a row, and `-` names an empty
+       * one: the defaults a first call gets, and nothing named. */
+      if (strcmp(v, "-") != 0) {
+        if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      }
 #if GUEST_SUPPORTS_ENTRY_REGS
       if (g_call_rows < MAX_CALLS) {
         for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];

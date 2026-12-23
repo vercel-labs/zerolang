@@ -488,3 +488,131 @@ test("a file that asks for more planned bytes than the cap is refused", () => {
   if (result.ok) return;
   assert.match(result.message, /planned bytes/);
 });
+
+test("a one-process case refuses a post image before its last step", () => {
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_calls_one_image",
+          buffers: { dst: "00".repeat(8) },
+          same_process: true,
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 1, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "01" + "00".repeat(7) },
+            },
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 2, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /posts an image in a run with one image/);
+});
+
+test("a one-process case with a single step checks the call it made", () => {
+  /* The helper reports a calls list only for more than one call, so a single-call run has to
+   * fall back to the run's own result or the count check would fail every time. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "one_call",
+          buffers: { dst: "00".repeat(8) },
+          same_process: true,
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 0x41, len: 2 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "41".repeat(2) + "00".repeat(6) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memset@0.0.0");
+  const report = runPublicCases(contract.id, catalogCode("core/memset@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+test("a one-process case refuses inputs and expectations it could not give one call", () => {
+  /* A vector parameter cannot be set per call, because the stub loads the vector registers once
+   * before the first call. fresnel_schlick takes one, so a same-process case for it is refused
+   * rather than run with the input dropped. */
+  const vectors = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "vector_input",
+          same_process: true,
+          buffers: {},
+          steps: [
+            {
+              params: { f0: { bytes: "00000000000000000000000000000000" }, cos_theta: { bytes: "0000803f" } },
+              returns: { f: { bytes: "00000000000000000000000000000000" } },
+            },
+            {
+              params: { f0: { bytes: "00000000000000000000000000000000" }, cos_theta: { bytes: "0000803f" } },
+              returns: { f: { bytes: "00000000000000000000000000000000" } },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(vectors.ok, true);
+  if (!vectors.ok) return;
+  const fresnel = realContract("shade/fresnel_schlick@0.0.0");
+  const report = runPublicCases(fresnel.id, catalogCode("shade/fresnel_schlick@0.0.0"), vectors.value, "linux-x86_64", fresnel);
+  if (report.host !== "") return;
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /case-same-process-vectors/);
+});
+
+test("a one-process case refuses a register expectation before its last call", () => {
+  /* One trace covers the whole run, so only the final call's other registers are observable. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "early_register",
+          same_process: true,
+          buffers: { buf: "313233" },
+          steps: [
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
+              returns: { val: 123, status: 1, consumed: 3 },
+            },
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
+              returns: { val: 123, status: 1, consumed: 3 },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/parse_u64_dec@0.0.0");
+  const report = runPublicCases(contract.id, catalogCode("core/parse_u64_dec@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /case-same-process-register/);
+});

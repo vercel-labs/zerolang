@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32-threads",
+  "invariants": [
+    {
+      "label": "retry",
+      "offset": "0x8b",
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "eq", "a": { "op": "reg", "name": "local0", "sort": "u32" }, "b": { "op": "param", "name": "addr" } },
+          { "op": "eq", "a": { "op": "reg", "name": "local1", "sort": "u32" }, "b": { "op": "param", "name": "expected" } },
+          { "op": "ule", "a": { "op": "reg", "name": "local0", "sort": "u32" }, "b": { "op": "lit", "sort": "u32", "v": 65532 } },
+          {
+            "op": "eq",
+            "a": { "op": "bitand", "a": { "op": "reg", "name": "local0", "sort": "u32" }, "b": { "op": "lit", "sort": "u32", "v": 3 } },
+            "b": { "op": "lit", "sort": "u32", "v": 0 }
+          },
+          { "op": "ule", "a": { "op": "reg", "name": "local2", "sort": "u32" }, "b": { "op": "lit", "sort": "u32", "v": 1000000000 } },
+          { "op": "uge", "a": { "op": "reg", "name": "local3", "sort": "u32" }, "b": { "op": "lit", "sort": "u32", "v": 1 } }
+        ]
+      },
+      "ranking": {
+        "op": "zext",
+        "target": "u64",
+        "x": { "op": "reg", "name": "local3", "sort": "u32" }
+      }
+    }
+  ]
+}
