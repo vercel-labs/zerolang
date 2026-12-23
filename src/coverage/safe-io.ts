@@ -43,8 +43,10 @@ import { guestBinaryPath } from "../host/guest-exec.ts";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const DIR_PIN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
-const FILE_READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG;
+const FILE_READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const HELPER_TIMEOUT_MS = 10_000;
 const TEMP_CREATE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
@@ -389,6 +391,7 @@ export function writeFileSafeNoFollow(
       input: content,
       encoding: "utf8",
       maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
     });
     if (res.error !== undefined) {
       throw new Error("safe-write helper failed: " + res.error.message);
@@ -596,7 +599,11 @@ export function flushStagedCoverageDir(opts: {
     if (normDestRoot !== null) {
       args.push("--safe-write-root", normDestRoot);
     }
-    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536 });
+    const res = spawnSync(helper, args, {
+      encoding: "utf8",
+      maxBuffer: 65536,
+      timeout: HELPER_TIMEOUT_MS,
+    });
     if (res.error !== undefined) throw new Error("safe-flush-cov helper failed: " + res.error.message);
     if (res.status !== 0) {
       throw new Error((res.stderr || res.stdout || "safe-flush-cov failed").trim());
@@ -614,6 +621,10 @@ export function flushStagedCoverageDir(opts: {
     if (!name.endsWith(".covraw.json")) continue;
     verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
     const srcPath = join(normStage, name);
+    const preSt: Stats = lstatSync(srcPath);
+    if (!preSt.isFile()) {
+      throw new Error("refusing symlink, FIFO, or non-regular staged coverage entry: " + name);
+    }
     const fd: number = openSync(srcPath, FILE_READ_NOFOLLOW_FLAGS);
     let text = "";
     try {
@@ -654,7 +665,7 @@ export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null 
   if (helper.length > 0) {
     const args: string[] = ["--safe-mkdir", normDir];
     if (normRoot !== null) args.push("--safe-write-root", normRoot);
-    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536 });
+    const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536, timeout: HELPER_TIMEOUT_MS });
     if (res.error !== undefined) throw new Error("safe-mkdir helper failed: " + res.error.message);
     if (res.status !== 0) {
       throw new Error((res.stderr || res.stdout || "safe-mkdir failed").trim());

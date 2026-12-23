@@ -5,7 +5,8 @@
  * (`zero_coverage_report` and `zero_coverage_show`).
  */
 import assert from "node:assert/strict";
-import { closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -475,6 +476,30 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       });
       assert.equal(readFileSync(join(flushDest, "legit.covraw.json"), "utf8"), "{\"ok\":1}\n");
       assert.equal(readdirSync(stageSub).length, 0);
+
+      // Negative (FIFO DoS regression, PR #756): a FIFO named *.covraw.json MUST fail closed immediately
+      // without blocking via fstatat(AT_SYMLINK_NOFOLLOW) + O_NONBLOCK!
+      if (process.platform !== "win32") {
+        const fifoPath = join(stageSub, "hang.covraw.json");
+        const mkf = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+        assert.equal(mkf.status, 0, mkf.stderr);
+        const t0 = Date.now();
+        assert.throws(() =>
+          flushStagedCoverageDir({
+            stageDir: stageSub,
+            stageRoot: stageHome,
+            stageDev: pinStage.dev,
+            stageIno: pinStage.ino,
+            destDir: flushDest,
+            destRoot: work,
+            destDev: pinDest.dev,
+            destIno: pinDest.ino,
+          }),
+        );
+        assert.ok(Date.now() - t0 < 5_000, "FIFO flush took too long / blocked");
+        assert.equal(readdirSync(flushDest).includes("hang.covraw.json"), false);
+        unlinkSync(fifoPath);
+      }
 
       // Negative: swap stageSub for a symlink to hostCovDir -> MUST fail closed and leave hostCovDir untouched!
       renameSync(stageSub, join(stageHome, "stage-moved"));

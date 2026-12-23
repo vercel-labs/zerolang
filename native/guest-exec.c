@@ -2967,7 +2967,15 @@ static int run_safe_flush_cov(
     if (nlen <= 12 || strcmp(name + nlen - 12, ".covraw.json") != 0) continue;
     if (nlen >= 256 || strchr(name, '/') != NULL) continue;
 
-    int src_fd = openat(stage_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat pre_st;
+    if (fstatat(stage_fd, name, &pre_st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(pre_st.st_mode)) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink, FIFO, or non-regular staged coverage entry");
+    }
+
+    int src_fd = openat(stage_fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (src_fd < 0) {
       closedir(dp);
       close(dest_fd);
