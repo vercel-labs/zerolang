@@ -13,10 +13,11 @@
  *   author test scripts never grade themselves.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
 
@@ -474,7 +475,7 @@ function probeOsSandbox(
           return { kind: "bwrap", bwrapPrefix: prefix, seatbeltProfile: "" };
         }
       } finally {
-        rmSync(probeDir, { recursive: true, force: true });
+        removeDirRecursiveWithRetry(probeDir);
       }
     }
   } else if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
@@ -648,7 +649,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
       seatbeltDenyPaths.push(keyReal);
     }
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -670,7 +671,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
       candidateKeyPaths.push(keyReal);
     }
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -696,7 +697,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
     // project root, and a project root that is or contains such a home would let an author
     // script plant a receipt key at `<home>/.zerolang/key`.
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -739,7 +740,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
     nodeExec,
   );
   if (sandbox.kind === "none") {
-    rmSync(isolatedHome, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(isolatedHome);
     return {
       ok: false,
       code: "test-script-unsafe",
@@ -820,7 +821,7 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
       });
     }
   } finally {
-    rmSync(isolatedHome, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(isolatedHome);
   }
 
   return {

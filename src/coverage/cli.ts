@@ -17,11 +17,11 @@ import {
   openSync,
   readdirSync,
   readSync,
-  rmSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
@@ -579,7 +579,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
           parsedFiles.push(parsedFuzz.file);
         }
       } finally {
-        rmSync(scratchDir, { recursive: true, force: true });
+        removeDirRecursiveWithRetry(scratchDir);
       }
     }
   }

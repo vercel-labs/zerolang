@@ -3174,8 +3174,8 @@ function profileCommand(args: Args): number {
 
 const PACK_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const PACK_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
-const PACK_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const PACK_WRITE_BASE_FLAGS: number = constants.O_WRONLY | constants.O_CREAT | O_NONBLOCK_FLAG;
+const PACK_WRITE_FLAGS: number = PACK_WRITE_BASE_FLAGS | O_NOFOLLOW_FLAG;
 
 type PackFileRead =
   | { ok: true; text: string }
@@ -3224,7 +3224,7 @@ function readPackFile(path: string): PackFileRead {
   }
 }
 
-type PackFileWrite =
+export type PackFileWrite =
   | { ok: true }
   | { ok: false; code: "symlink-refused" | "write-failed"; message: string };
 
@@ -3233,10 +3233,32 @@ type PackFileWrite =
  * truncating, writes all bytes through the open descriptor, and sets mode `0755` via `fchmod`
  * when `executable` is requested so the symlink check, write, and chmod cannot race.
  */
-function writePackFile(outPath: string, buffer: Buffer, executable: boolean): PackFileWrite {
+export function writePackFile(
+  outPath: string,
+  buffer: Buffer,
+  executable: boolean,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): PackFileWrite {
+  if (noFollowFlag === 0) {
+    let isSym = false;
+    try {
+      isSym = lstatSync(outPath).isSymbolicLink();
+    } catch {
+      isSym = false;
+    }
+    if (isSym) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: outPath + " is a symbolic link; refusing to overwrite",
+      };
+    }
+  }
+  const writeFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? PACK_WRITE_FLAGS : PACK_WRITE_BASE_FLAGS | noFollowFlag;
   let fd = -1;
   try {
-    fd = openSync(outPath, PACK_WRITE_FLAGS, executable ? 0o755 : 0o644);
+    fd = openSync(outPath, writeFlags, executable ? 0o755 : 0o644);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     let isSym = detail.indexOf("ELOOP") >= 0 || detail.toLowerCase().indexOf("symbolic link") >= 0;
