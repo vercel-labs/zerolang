@@ -51,6 +51,8 @@ test("per-form policy table and capability partial order behave deterministicall
   assert.equal(profileAdmits("zerolang-leaf-v1", "zerolang-func-v2"), false);
   assert.equal(profileAdmits("zerolang-neon-arm64-v1", "zerolang-leaf-arm64-v1"), true);
   assert.equal(profileAdmits("zerolang-leaf-arm64-v1", "zerolang-neon-arm64-v1"), false);
+  assert.equal(profileAdmits("zerolang-leaf-darwin-arm64-v1", "zerolang-leaf-arm64-v1"), false);
+  assert.equal(profileAdmits("zerolang-neon-arm64-v1", "zerolang-leaf-darwin-arm64-v1"), false);
   assert.equal(profileAdmits("zerolang-avx2-v1", "zerolang-neon-arm64-v1"), false);
 
   assert.equal(profileScope("zerolang-avx512-v1"), "full");
@@ -59,6 +61,9 @@ test("per-form policy table and capability partial order behave deterministicall
   assert.equal(profileScope("zerolang-avx2-v1"), "full");
   assert.equal(isProjectSupportedProfile("zerolang-avx2-v1"), true);
   assert.equal(isProveFunctionalSupportedProfile("zerolang-avx2-v1"), true);
+  assert.equal(profileScope("zerolang-leaf-darwin-arm64-v1"), "leaf-only");
+  assert.equal(isProjectSupportedProfile("zerolang-leaf-darwin-arm64-v1"), false);
+  assert.equal(isProveFunctionalSupportedProfile("zerolang-leaf-darwin-arm64-v1"), false);
   assert.equal(NON_OVERRIDABLE_CODES.indexOf("profile-verify-only") >= 0, true);
 });
 

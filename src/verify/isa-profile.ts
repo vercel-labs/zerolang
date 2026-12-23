@@ -15,7 +15,7 @@ import {
   archNormalizeReg,
   archRegName64,
   archWidthOfReg,
-  type ArchId,
+  type LeafTarget,
 } from "../arch/descriptor.ts";
 import type { DecodedInsn, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
 import { lookupX64FormPolicy, profileAdmits } from "./isa-policy.ts";
@@ -86,7 +86,7 @@ export const CALLER_SAVED: readonly string[] = X86_64_ARCH.callerSaved;
 
 export type LeafProfile = {
   id: string;
-  target: ArchId;
+  target: LeafTarget;
   abi: string;
   maxLeafBytes: number;
   maxInputBytes: number;

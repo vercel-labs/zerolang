@@ -16,8 +16,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
-import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH, isLeafTarget } from "../arch/descriptor.ts";
+import { profileForLeaf } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
@@ -614,11 +614,20 @@ export function runGuest(req: GuestRequest): RunReply {
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   const archId: string = effectiveLeafArch(req);
+  const darwin = archId === "darwin-aarch64";
+  if (darwin && req.unverified) {
+    return {
+      run: emptyRun(),
+      error: "usage",
+      detail: "darwin-aarch64 requires verification and does not accept --unverified",
+      verified: false,
+      verification: null,
+    };
+  }
   let verification: VerifyResult | null = null;
   let computedRequireIsa: CpuLevel | undefined = req.requireIsa;
   if (!req.unverified) {
-    const arch = archById(archId);
-    if (arch === null) {
+    if (!isLeafTarget(archId)) {
       return {
         run: emptyRun(),
         error: "arch-mismatch",
@@ -627,10 +636,7 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    const profile =
-      req.profileId !== undefined && req.profileId !== ""
-        ? profileByIdForArch(arch, req.profileId)
-        : defaultProfileForArch(arch);
+    const profile = profileForLeaf(archId, req.profileId || null);
     if (profile === null) {
       return {
         run: emptyRun(),
@@ -695,8 +701,7 @@ export function runGuest(req: GuestRequest): RunReply {
       verification: null,
     };
   }
-  const binary: string = guestBinaryPath();
-  if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+  if (isArm64EmuBackend(archId)) {
     /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
      * no writable data mapping, so case options are refused instead of being dropped: a
      * reply that looked successful while ignoring them would be a wrong answer. */
@@ -727,8 +732,14 @@ export function runGuest(req: GuestRequest): RunReply {
       verified: verification !== null,
       coverage: req.coverage ?? null,
     });
+    if (darwin) {
+      // No Linux guest, kernel isolation primitives or syscall interface in this mode.
+      emu.run.syscalls.declared = [];
+      emu.run.isolation = { seccomp: false, namespaces: false, required: false, root: false, fs: false, emulated: true };
+    }
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
   }
+  const binary: string = guestBinaryPath();
   const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
   if (wantCov) {
     if (!isNativeGuestCoverageBackend(archId, process.platform, process.arch, binary !== "")) {
@@ -935,6 +946,7 @@ export type ElfRequest = {
 
 /** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
 export function isArm64EmuBackend(targetArch: string): boolean {
+  if (targetArch === "darwin-aarch64") return true;
   return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
 }
 

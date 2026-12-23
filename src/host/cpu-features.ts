@@ -8,13 +8,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
 import { guestBinaryPath } from "./guest-exec.ts";
-import { profileScope, type CpuLevel } from "../verify/isa-policy.ts";
+import { profileScope, type CpuLevel, type ProfileScope } from "../verify/isa-policy.ts";
 
 export type ProfileHostStatus = {
   profile: string;
   target: string;
   required_isa: CpuLevel;
-  scope: "full" | "verify-only";
+  scope: ProfileScope;
   can_verify: boolean;
   can_run: boolean;
   runtime: string;
@@ -156,19 +156,20 @@ export function collectHostFeatures(): HostFeaturesReport {
     { profile: "zerolang-avx512-v1", target: "linux-x86_64", required: "x86-64-v4" },
     { profile: "zerolang-leaf-arm64-v1", target: "linux-aarch64", required: "armv8-a" },
     { profile: "zerolang-neon-arm64-v1", target: "linux-aarch64", required: "armv8-a" },
+    { profile: "zerolang-leaf-darwin-arm64-v1", target: "darwin-aarch64", required: "armv8-a" },
   ];
 
   const profiles: ProfileHostStatus[] = [];
   for (let i = 0; i < specs.length; i++) {
     const s = specs[i]!;
-    const isArm = s.target === "linux-aarch64";
-    if (isArm) {
-      const nativeArm = isLinuxArm64 && hasHelper;
+    const scope = profileScope(s.profile);
+    if (s.required === "armv8-a") {
+      const nativeArm = s.target === "linux-aarch64" && isLinuxArm64 && hasHelper;
       profiles.push({
         profile: s.profile,
         target: s.target,
         required_isa: s.required,
-        scope: profileScope(s.profile),
+        scope,
         can_verify: true,
         can_run: true,
         runtime: nativeArm ? "native-guest-exec" : "arm64-emulator",
@@ -182,7 +183,7 @@ export function collectHostFeatures(): HostFeaturesReport {
         profile: s.profile,
         target: s.target,
         required_isa: s.required,
-        scope: profileScope(s.profile),
+        scope,
         can_verify: true,
         can_run: canRun,
         runtime: canRun ? "native-guest-exec" : hasHelper ? "unavailable-cpu" : "missing-guest-exec",

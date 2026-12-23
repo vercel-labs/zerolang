@@ -90,8 +90,8 @@ executable byte union counts alongside each symbol's virtual address, file offse
 
 ## `zero verify-leaf`
 
-Verifies one `linux-x86_64` or `linux-aarch64` leaf against its ISA profile (`zerolang-leaf-v1` by
-default for x86-64, `zerolang-leaf-arm64-v1` by default for AArch64). Extended profiles include
+Verifies one leaf against its ISA profile. Linux uses `zerolang-leaf-v1` by
+default for x86-64 and `zerolang-leaf-arm64-v1` for AArch64. Extended profiles include
 `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
 `zerolang-avx512-v1` on x86-64, and `zerolang-neon-arm64-v1` on AArch64.
 
@@ -99,6 +99,20 @@ Decoding and the allowlist are separate steps. The decoder reads every form it k
 profile then decides whether the leaf may contain what was decoded. A byte the decoder cannot account
 for fails as `undecodable`. A decoded instruction outside the profile fails as `opcode-not-allowed`,
 with the reason.
+
+### Check a macOS Arm64 leaf
+
+```sh
+zero verify-leaf --target darwin-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
+```
+
+This scalar leaf returns the input length from `x1` in `x0`. The report identifies
+`zerolang-leaf-darwin-arm64-v1` and `"scope": "leaf-only"`. Use `--hex` or `--file`
+without a contract, call table, or address options. The profile leaves `x18` and
+`x29` untouched to preserve the [Apple register conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms).
+The command checks the bytes without running them. Use [`run-leaf` or `trace-leaf`](/docs/cli/host-execution)
+to execute the verified leaf in the emulator. Mach-O images, projects, and native
+execution are unavailable for this target.
 
 ### `verify-leaf` flags
 
@@ -109,7 +123,7 @@ with the reason.
 | `--elf <path>` | one of `--hex`, `--file`, or `--elf` | An ELF64 binary to extract one relocation-free function symbol from (requires `--symbol`). Adds an `elf_symbol` provenance object with `verification_subject_digest` |
 | `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
 | `--symbol-va <int\|0xhex>` | no | Virtual address to disambiguate a duplicate symbol name inside `--elf` |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` (auto-detected from `--elf`) |
+| `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64` (standalone leaves only), `wasm32-*`, or `wasm64-*`. ELF input selects the Linux target automatically. |
 | `--profile <id>` | no | Verifier profile id for the selected target |
 | `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |
 | `--calls <path>` | no | A call-target table. Without it, a direct call is refused because its target cannot be resolved. |

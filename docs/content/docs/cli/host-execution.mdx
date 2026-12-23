@@ -31,13 +31,26 @@ host with no distribution with `wsl-no-distribution`, and a default distribution
 `run-leaf` runs one leaf. `trace-leaf` runs the same guest under single-step tracing and records
 the registers before each instruction.
 
+### Run a macOS Arm64 leaf
+
+```sh
+zero trace-leaf --target darwin-aarch64 --code-hex e00301aac0035fd6 --stdin-hex 616263
+```
+
+The two instructions return the input length. The trace shows `x1` holding `0x3` at
+offset 0 and `x0` holding `0x3` at offset 4. Both commands require verification under
+`zerolang-leaf-darwin-arm64-v1` and use the built-in emulator, even on Apple silicon.
+The report includes `isolation.emulated: true`, with all Linux isolation flags false
+and an empty `syscalls.declared` list. The emulator exposes no system calls to the leaf.
+
 ### `run-leaf` and `trace-leaf` flags
 
 | Flag | Applies to | Default | Meaning |
 | --- | --- | --- | --- |
 | `--code <path>` | both | required | The leaf as a file of raw bytes |
 | `--code-hex <hex>` | both | required | The leaf as hex pairs with no spaces |
-| `--target <id>` | both | `linux-x86_64` | Target architecture: `linux-x86_64` or `linux-aarch64` |
+| `--target <id>` | both | `linux-x86_64` | `linux-x86_64`, `linux-aarch64`, or `darwin-aarch64` |
+| `--profile <id>` | both | target default | ISA profile for verification |
 | `--stdin <path>` | both | empty | Input bytes for `rdi`/`rsi` (x86-64) or `x0`/`x1` (AArch64) |
 | `--stdin-hex <hex>` | both | empty | Input bytes as a hex string |
 | `--timeout-ms <n>` | both | <Num>2000</Num> | Wall-clock limit |
@@ -48,7 +61,7 @@ the registers before each instruction.
 | `--max-steps <n>` | `trace-leaf` | <Num>4096</Num> | Trace length before `step-limit` |
 | `--predict <path>` | `trace-leaf` | none | A predicted trace, compared against the recorded one |
 | `--timings` | both | off | Fills `wallUs`, otherwise 0 |
-| `--unverified` | both | off | Runs bytes the verifier rejects, for lab work |
+| `--unverified` | both | off | Runs bytes the verifier rejects for lab work on Linux targets. Darwin refuses this flag with exit status 2. |
 | `--allow-no-namespaces` | both | off | Accepts a host without unprivileged namespaces |
 | `--break-offset <off>` | both | none | Stops before the instruction at that code offset |
 | `--watch-addr <addr:len:rw>` | both | none | Stops after the instruction that touches that address |
@@ -131,7 +144,7 @@ so a breakpoint inside a loop reports every pass.
 Takes the flags of `run-leaf`, and adds one entry to `trace` for each executed instruction. Each
 entry holds `offset` and the registers before the instruction runs: `rax`, `rdi`, `rsi`, `rcx`,
 `rdx`, `r8`, `r9`, `r10`, `r11`, and `rflags` on `linux-x86_64`, or `x0` through `x7`, `sp`, and
-`nzcv` on `linux-aarch64`, all as 64-bit hex strings.
+`nzcv` on either AArch64 target, all as 64-bit hex strings.
 
 `--max-steps` caps the trace. A run that reaches the cap ends with `"outcome": "step-limit"`.
 

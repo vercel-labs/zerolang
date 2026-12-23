@@ -12,7 +12,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archForLeaf, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
@@ -64,9 +64,9 @@ export type VerifyResult = {
   intendedLabel: string | null;
   intendedOffset: number | null;
   actualTarget: number | null;
-  /** Set to `"verify-only"` when the profile is excluded from project, ELF, and functional prove flows. */
+  /** Set when the profile is excluded from project, ELF, and functional prove flows. */
   scope?: ProfileScope;
-  /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
+  /** Set to `false` for restricted profiles. */
   project_and_prove_supported?: boolean;
   /** Minimum profile that admits a refused instruction, when applicable. */
   requiredProfile?: string | null;
@@ -128,6 +128,7 @@ export function verifyLeafWithStates(
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
 ): VerifyLeafWithStatesResult {
+  const scope = profileScope(profile.id);
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
   if (bytes.length > profile.maxLeafBytes) {
@@ -157,6 +158,8 @@ export function verifyLeafWithStates(
         intendedLabel: null,
         intendedOffset: null,
         actualTarget: null,
+        scope: scope === "full" ? undefined : scope,
+        project_and_prove_supported: scope === "full" ? undefined : false,
       },
     };
   }
@@ -184,13 +187,26 @@ export function verifyLeafWithStates(
     intendedLabel: null,
     intendedOffset: null,
     actualTarget: null,
-    scope: profileScope(profile.id) === "verify-only" ? "verify-only" : undefined,
-    project_and_prove_supported: profileScope(profile.id) === "verify-only" ? false : undefined,
+    scope: scope === "full" ? undefined : scope,
+    project_and_prove_supported: scope === "full" ? undefined : false,
     requiredProfile: undefined,
     reason: undefined,
   };
 
-  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  if ((profile.target === "darwin-aarch64") !== (scope === "leaf-only")) {
+    return {
+      ok: false,
+      result: { ...base, code: "profile-verify-only", message: "Darwin leaf profile and target must match" },
+    };
+  }
+  if (scope === "leaf-only" &&
+      (callCtx !== null || contract !== null || waiverWindows !== null || jumpTableCtx !== null)) {
+    return {
+      ok: false,
+      result: { ...base, code: "profile-verify-only", message: "darwin-aarch64 requires a standalone leaf" },
+    };
+  }
+  const arch: ArchDescriptor = archForLeaf(profile.target);
 
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {

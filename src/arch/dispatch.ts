@@ -10,6 +10,7 @@ import { crossCheck, type CrossCheckResult } from "../verify/cross-check.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
 import {
+  DARWIN_ARM64_PROFILE,
   LEAF_ARM64_PROFILE,
   NEON_ARM64_PROFILE,
   arm64ProfileById,
@@ -30,7 +31,7 @@ import {
 } from "../verify/isa-profile.ts";
 import { decodeArm64WithOracle } from "../verify/oracle-arm64.ts";
 import { decodeWithOracle } from "../verify/oracle-x64.ts";
-import type { ArchDescriptor } from "./descriptor.ts";
+import { archForLeaf, type ArchDescriptor, type LeafTarget } from "./descriptor.ts";
 import type { DecodeResult, DecodedInsn, OracleDecodeResult } from "./insn.ts";
 
 // ---------------------------------------------------------------------------
@@ -90,6 +91,14 @@ export function crossCheckForArch(
 // ---------------------------------------------------------------------------
 // Verifier profiles and allowlist verdicts
 // ---------------------------------------------------------------------------
+
+export function profileForLeaf(target: LeafTarget, profileId: string | null): LeafProfile | null {
+  if (target === "darwin-aarch64") {
+    return profileId === null || profileId === DARWIN_ARM64_PROFILE.id ? DARWIN_ARM64_PROFILE : null;
+  }
+  const arch = archForLeaf(target);
+  return profileId === null ? defaultProfileForArch(arch) : profileByIdForArch(arch, profileId);
+}
 
 export function defaultProfileForArch(arch: ArchDescriptor): LeafProfile {
   if (arch.id === "linux-x86_64") {

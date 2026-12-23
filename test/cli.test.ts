@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT, packageJson, runCli } from "./harness.ts";
-import { buildGuest } from "../src/host/guest-exec.ts";
+import { buildGuest, platformSupportsGuest } from "../src/host/guest-exec.ts";
 import { ALL_COMMANDS, hostPlatform } from "../src/cli/commands.ts";
 
 test("--version --json reports the package version and target profile", () => {
@@ -204,17 +204,16 @@ test("refusals report on the stream and fields the failure-codes page documents"
   assert.equal(typeof usageError["detail"], "string");
   assert.equal(Array.isArray(usageError["usage"]), true);
 
-  // An image the loader refuses is the status-1 exception the overview table names: one JSON line
-  // on stderr, not a run report. The loader reads the image before the helper runs, so the helper
-  // has to exist for this path, and the test builds it the way the host tests do.
+  // Unsupported hosts refuse the helper before the ELF loader can inspect the image.
+  const hasGuest = platformSupportsGuest();
   const built = buildGuest();
-  assert.equal(built.error, "", "building native/guest-exec.c failed: " + built.detail);
+  assert.equal(built.error, hasGuest ? "" : "guest-build", built.detail);
   writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
   const image = runCli(["run-elf", "--unverified", "--elf", join(dir, "bad.elf")]);
-  assert.equal(image.status, 1);
+  assert.equal(image.status, hasGuest ? 1 : 2);
   assert.equal(image.stdout, "");
   const imageError = JSON.parse(image.stderr) as Record<string, unknown>;
-  assert.equal(imageError["error"], "elf-header-short");
+  assert.equal(imageError["error"], hasGuest ? "elf-header-short" : "guest-exec-missing");
   assert.equal(Array.isArray(imageError["usage"]), true);
 
   // The four lint-offsets problem codes and its success code are on the page.
@@ -235,7 +234,9 @@ test("the version and help examples in the CLI reference are the binary's output
 
   assert.equal(version.status, 0);
   assert.equal(help.status, 0);
-  assert.equal(doc.includes(version.stdout.trimEnd()), true, "the page shows the version JSON");
+  const platform = hostPlatform(process.platform, process.arch);
+  const example = version.stdout.trimEnd().replace(`"platform":"${platform}"`, '"platform":"linux-x86_64"');
+  assert.equal(doc.includes(example), true, "the page shows the Linux version JSON");
   assert.equal(doc.includes(help.stdout.trimEnd()), true, "the page shows the help JSON");
   assert.equal(doc.includes("zero " + packageJson().version + " (linux-x86_64)"), true);
 });

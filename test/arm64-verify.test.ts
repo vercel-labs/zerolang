@@ -1,5 +1,5 @@
 /**
- * Static verifier tests for Linux AArch64 (`linux-aarch64`).
+ * Static verifier tests for AArch64 leaves and Linux ELF images.
  *
  * Covers `verify-leaf` (decode, allowlist, cross-check, CFG, bounds proofs, loops, stack
  * discipline, callee-saved registers, direct calls, cross-range tail calls, and source
@@ -17,7 +17,7 @@ import { after, test } from "node:test";
 import type { RoutineContract } from "../src/catalog/schema.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
-import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { DARWIN_ARM64_PROFILE, LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
@@ -251,6 +251,111 @@ const HVC_0_BYTES = "020000d4 c0035fd6";
 const SMC_0_BYTES = "030000d4 c0035fd6";
 
 /* ---- 1. Decode, allowlist, cross-check, and CLI target/profile validation ---- */
+
+test("host-features limits Darwin to standalone leaves in the emulator", () => {
+  const result = runCli(["host-features", "--json"]);
+  assert.equal(result.status, 0);
+  const profiles = parseJsonOut(result.stdout).profiles as JsonRecord[];
+  assert.deepEqual(profiles.find((p) => p.target === "darwin-aarch64"), {
+    profile: "zerolang-leaf-darwin-arm64-v1",
+    target: "darwin-aarch64",
+    required_isa: "armv8-a",
+    scope: "leaf-only",
+    can_verify: true,
+    can_run: true,
+    runtime: "arm64-emulator",
+    missing_features: [],
+  });
+  assert.equal(profiles.find((p) => p.profile === LEAF_ARM64_PROFILE.id)?.can_run, true);
+});
+
+test("darwin-aarch64 verifies raw scalar leaves with the Apple register rules", () => {
+  const args = ["verify-leaf", "--target", "darwin-aarch64"];
+  const result = runCli([...args, "--hex", LENGTH_LEAF]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const body = parseJsonOut(result.stdout);
+  assert.equal(body.code, "verified");
+  assert.equal((body.leaf as JsonRecord).profile, "zerolang-leaf-darwin-arm64-v1");
+  assert.equal(body.scope, "leaf-only");
+  assert.equal(body.project_and_prove_supported, false);
+  assert.equal((body.oracle as JsonRecord).name, "builtin-arm64");
+  assert.equal((body.oracle as JsonRecord).checked, 2);
+  assert.equal(verifyLeaf(parseHexBytes(COUNT_NEWLINES_LEAF), DARWIN_ARM64_PROFILE).ok, true);
+
+  // Linux permits saving and restoring x29. Darwin leaves keep the frame pointer untouched.
+  assert.equal(runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", STP_LDP_FRAME_LEAF]).status, 0);
+  const writeW29 = "fd 03 01 2a c0 03 5f d6";
+  for (const hex of [STP_LDP_FRAME_LEAF, writeW29, X18_FORBIDDEN_LEAF, SVC_1_LEAF, NEON_V0_OK_LEAF]) {
+    const bad = runCli([...args, "--hex", hex]);
+    assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+    assert.equal(parseJsonOut(bad.stdout).code, "opcode-not-allowed");
+  }
+  const unsafe = runCli([...args, "--hex", UNGUARDED_LOAD_LEAF]);
+  assert.equal(unsafe.status, 1);
+  assert.equal(parseJsonOut(unsafe.stdout).ok, false);
+  const bytes = parseHexBytes(LENGTH_LEAF);
+  const mismatched = verifyLeaf(bytes, { ...LEAF_ARM64_PROFILE, target: "darwin-aarch64" });
+  assert.equal(mismatched.code, "profile-verify-only");
+  const withWaivers = verifyLeaf(bytes, DARWIN_ARM64_PROFILE, null, null, null, "bytes", []);
+  assert.equal(withWaivers.code, "profile-verify-only");
+  const oversize = verifyLeaf(bytes, { ...DARWIN_ARM64_PROFILE, maxLeafBytes: 4 });
+  assert.equal(oversize.code, "capacity-overflow");
+  assert.equal(oversize.scope, "leaf-only");
+  assert.equal(oversize.project_and_prove_supported, false);
+});
+
+test("darwin-aarch64 checks source locations and rejects incompatible inputs and projects", () => {
+  const file = join(makeScratch("zero-darwin-"), "leaf.hex");
+  const args = ["verify-leaf", "--target", "darwin-aarch64"];
+  writeFileSync(file, "0000: e0 03 01 aa\n0004: c0 03 5f d6\n");
+  assert.equal(runCli([...args, "--file", file, "--profile", "zerolang-leaf-darwin-arm64-v1"]).status, 0);
+  writeFileSync(file, "0000: e0 03 01 aa\n0004: f2 03 00 aa\n0008: c0 03 5f d6\n");
+  const bad = runCli([...args, "--file", file]);
+  assert.equal(bad.status, 1);
+  assert.equal(parseJsonOut(bad.stdout).offset, 4);
+  assert.equal((parseJsonOut(bad.stdout).source as JsonRecord).line, 2);
+  assert.match(String(parseJsonOut(bad.stdout).message), /x18/);
+  for (const flags of [["--profile", "zerolang-leaf-arm64-v1"], ["--profile"], ["--contract", file], ["--calls", file],
+    ["--calls"], ["--caller-va", "0"], ["--code-va=0"], ["--rodata-hex", "00", "--rodata-va", "0"]]) {
+    assert.equal(runCli([...args, "--hex", LENGTH_LEAF, ...flags]).status, 2);
+  }
+  assert.equal(runCli([...args, "--elf", file, "--symbol", "main"]).status, 2);
+  assert.equal(runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-darwin-arm64-v1",
+    "--hex", LENGTH_LEAF]).status, 2);
+  assert.equal(runCli(["create", join(makeScratch("zero-darwin-"), "project"), "--target", "darwin-aarch64",
+    "--range", "leaf_main:0:128", "--leaf", LENGTH_LEAF]).status, 2);
+});
+
+test("darwin-aarch64 runs only verified leaves in the emulator and checks Arm64 trace predictions", () => {
+  const target = ["--target", "darwin-aarch64"];
+  const run = runCli(["run-leaf", ...target, "--code-hex", COUNT_NEWLINES_LEAF.replace(/\s/g, ""),
+    "--stdin-hex", "610a620a", "--profile", "zerolang-leaf-darwin-arm64-v1"]);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const body = parseJsonOut(run.stdout);
+  assert.equal(body.verified, true);
+  assert.equal(body.resultDec, "2");
+  assert.deepEqual(body.syscalls, { declared: [] });
+  assert.deepEqual(body.isolation, {
+    seccomp: false, namespaces: false, required: false, root: false, fs: false, emulated: true,
+  });
+
+  const args = [...target, "--code-hex", LENGTH_LEAF.replace(/\s/g, ""), "--stdin-hex", "616263"];
+  const prediction = join(makeScratch("zero-darwin-"), "prediction.json");
+  writeFileSync(prediction, JSON.stringify([{ offset: 0, x1: "0x3" }, { offset: 4, x0: "0x4" }]));
+  const trace = runCli(["trace-leaf", ...args, "--predict", prediction]);
+  assert.equal(trace.status, 1, trace.stdout + trace.stderr);
+  assert.equal((parseJsonOut(trace.stdout).diff as JsonRecord).field, "x0");
+  assert.equal(parseJsonOut(trace.stdout).resultDec, "3");
+  const refused = runCli(["run-leaf", ...target, "--code-hex", STP_LDP_FRAME_LEAF.replace(/\s/g, "")]);
+  assert.equal(refused.status, 1);
+  assert.equal(parseJsonOut(refused.stdout).code, "opcode-not-allowed");
+  assert.equal(runCli(["run-leaf", ...args, "--profile", "zerolang-leaf-arm64-v1"]).status, 2);
+  for (const command of ["run-leaf", "trace-leaf"]) {
+    const bypass = runCli([command, ...args, "--unverified"]);
+    assert.equal(bypass.status, 2);
+    assert.match(bypass.stderr, /--unverified/);
+  }
+});
 
 test("verify-leaf --target linux-aarch64 verifies valid scalar and NEON leaves and reports oracle", () => {
   const scalar = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", LENGTH_LEAF]);

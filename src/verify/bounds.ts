@@ -5,7 +5,7 @@
  *
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archForLeaf, archGprIndex, archNormalizeReg, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   applyTailCallContract,
@@ -762,7 +762,7 @@ export function structureStates(
     }
   }
 
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
   if (discoveredJt.ok === false) {
     return discoveredJt.violation;
@@ -962,7 +962,7 @@ export function verifyStructure(
     stepInsn,
   );
   if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
-    const archS = archById(profile.target) ?? DEFAULT_ARCH;
+    const archS = archForLeaf(profile.target);
     let irStep: StepInsnFn;
     if (archS.id === "linux-aarch64") {
       const l = liftAndCheckArm64(insns);
@@ -1015,7 +1015,7 @@ function verifyStructureCore(
   const callTargets = solved.callTargets;
   const tailSet = solved.tailCallOffsets;
   const tailCallTargets = solved.tailCallTargets;
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   let maxStackBytes = 0;
   let branches = 0;
   let calls = 0;

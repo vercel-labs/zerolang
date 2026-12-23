@@ -12,6 +12,7 @@ import type { OperandWidth } from "./insn.ts";
 
 /** Closed set of supported Linux targets. */
 export type ArchId = "linux-x86_64" | "linux-aarch64";
+export type LeafTarget = ArchId | "darwin-aarch64";
 
 /** One raw syscall byte sequence scanned by the whole-image ELF policy. */
 export type SyscallPattern = {
@@ -423,6 +424,17 @@ export const AARCH64_ARCH: ArchDescriptor = {
 export const DEFAULT_ARCH_ID: ArchId = "linux-x86_64";
 export const DEFAULT_ARCH: ArchDescriptor = X86_64_ARCH;
 export const SUPPORTED_ARCHS: readonly ArchId[] = ["linux-x86_64", "linux-aarch64"];
+
+export function isLeafTarget(target: string): target is LeafTarget {
+  return target === "darwin-aarch64" || isSupportedArch(target);
+}
+
+/** Share A64 instruction semantics without enabling Linux image or guest handling on Darwin. */
+export function archForLeaf(target: LeafTarget): ArchDescriptor {
+  const arch = target === "darwin-aarch64" ? AARCH64_ARCH : archById(target);
+  if (arch === null) throw new Error("unsupported leaf target: " + target);
+  return arch;
+}
 
 export function isSupportedArch(target: string): target is ArchId {
   return target === "linux-x86_64" || target === "linux-aarch64";

@@ -140,7 +140,7 @@ export function rangeBoundsFor(target: string, abi: string): RangeBounds {
       return {
         ok: false,
         code: "profile-verify-only",
-        message: `profile ${abi} is verify-only and is not supported for projects, ELF binaries, or functional proving`,
+        message: `profile ${abi} does not support projects, ELF binaries, or functional proving`,
       };
     }
     const profile = profileForAbi(abi, arch);

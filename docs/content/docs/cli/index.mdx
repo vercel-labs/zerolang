@@ -37,7 +37,7 @@ on the built-in interpreter.
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
 | `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
 | `zero mcp` | | this page | Serves verify, prove, test, lint, `offset propose`, and `hex-index` tools over stdio |
-| `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
+| `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest or Arm64 emulator |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Verifies a static ELF64 program against its project, then runs it at the addresses its headers name |
 | `zero fuzz` | | [Fuzzing](/docs/cli/fuzzing) | Runs a whole program on generated input and maps every crash to its hex source line |
@@ -141,12 +141,13 @@ The report holds:
 | `profiles` | One row per ISA profile, with `profile`, `target`, `required_isa`, `scope`, `can_verify`, `can_run`, `runtime`, and `missing_features` |
 
 `can_verify` is true for every profile, because verification is static. `can_run` is true only when
-the host holds the features the profile needs and a guest can run the code. `scope` is `full` for
-every shipped profile, including `zerolang-avx512-v1`. `runtime` is `native-guest-exec`, `arm64-emulator`,
+the host holds the features the profile needs and a guest can run the code. For Linux profiles,
+`scope` is `full` and `runtime` is `native-guest-exec`, `arm64-emulator`,
 `unavailable-cpu`, or `missing-guest-exec`. For an x86-64 profile this host cannot run,
 `missing_features` names what it lacks, such as `avx512f`, or `linux-x86_64-host` on another
-platform. Both AArch64 profiles report `can_run: true` on every host, because the built-in emulator
-runs them.
+platform. All AArch64 profiles report `can_run: true` on every host because the built-in
+emulator runs them. For `darwin-aarch64`, `scope` is `leaf-only` and `runtime` is always
+`arm64-emulator`, including on Apple silicon.
 
 Without `--json`, the command prints the same facts as one line per profile.
 
@@ -233,7 +234,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--params` | `verify-wasm-leaf` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
-| `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
+| `--profile` | `verify-leaf`, `run-leaf`, `trace-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
 | `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |

@@ -27,7 +27,7 @@ import {
 } from "../catalog/schema.ts";
 import type { CallDiagnostic, Violation } from "./cfg.ts";
 import { checkTailCallContractCompat } from "./contract-check.ts";
-import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archForLeaf, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
@@ -691,7 +691,7 @@ function applyContractCall(
 ): CallTransferResult {
   const contract = target.contract;
   const label = isTailCall ? "tail call" : "call";
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
 
   if (contract.target !== profile.target) {
     return {
@@ -1400,7 +1400,7 @@ export function applyTailCallContract(
   profile: LeafProfile,
   callerContract: RoutineContract | null = null,
 ): CallTransferResult {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   for (const name of profile.calleeSaved) {
     const idx = archGprIndex(arch, name);
     const val = state.regs[idx] as RegVal;

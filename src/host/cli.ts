@@ -19,7 +19,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
-import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { AARCH64_ARCH, isLeafTarget } from "../arch/descriptor.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -84,13 +84,14 @@ const EXIT_FAIL: number = 1;
 const EXIT_USAGE: number = 2;
 
 const USAGE: readonly string[] = [
-  "  run-leaf   --code FILE | --code-hex HEX  [--target linux-x86_64|linux-aarch64] [--stdin FILE | --stdin-hex HEX]",
+  "  run-leaf   --code FILE | --code-hex HEX  [--target linux-x86_64|linux-aarch64|darwin-aarch64] [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
   "  Both verify the bytes first and refuse a leaf the verifier rejects.",
-  "  --unverified runs rejected bytes for lab work and says so in the report.",
-  "  A run needs unprivileged namespaces; --allow-no-namespaces is the lab opt-out for",
+  "  darwin-aarch64 runs verified leaves in the Arm64 emulator only.",
+  "  --unverified runs rejected bytes for lab work on Linux targets only.",
+  "  A native run needs unprivileged namespaces; --allow-no-namespaces is the lab opt-out for",
   "  a host that cannot provide them, and the report records which way it went.",
 ];
 
@@ -174,7 +175,7 @@ export type Options = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
-  /** Target Linux architecture (`linux-x86_64` or `linux-aarch64`), or empty when unspecified. */
+  /** Standalone leaf target, or empty when unspecified. */
   targetArch: string;
   /** Optional ISA profile ID (`--profile`), or empty when using target default. */
   profileId: string;
@@ -471,7 +472,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       if (steps === null) return { options: null, error: "predict-invalid", detail: value };
       options.predict = steps;
     } else if (flag === "--target") {
-      if (archById(value) === null) {
+      if (!isLeafTarget(value)) {
         return { options: null, error: "usage", detail: "unknown --target " + value };
       }
       options.targetArch = value;
@@ -573,7 +574,8 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
   if (options.predict !== null) {
-    const traceRegs = options.targetArch === AARCH64_ARCH.id ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
+    const arm64 = options.targetArch === AARCH64_ARCH.id || options.targetArch === "darwin-aarch64";
+    const traceRegs = arm64 ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
     diff = diffTrace(options.predict, run.trace, traceRegs);
   }
   const source: SourceContext | null =

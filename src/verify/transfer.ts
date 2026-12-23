@@ -7,7 +7,7 @@
  * proof about that register fail closed.
  */
 import type { RoutineContract } from "../catalog/schema.ts";
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archForLeaf, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
@@ -2274,7 +2274,7 @@ export function applyInsn(
   callerContract: RoutineContract | null = null,
   walkHints: WalkHintTable | null = null,
 ): Transition {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
 
   if (insn.opClass === "call") {
     const target = callTargets === null ? undefined : callTargets.get(insn.offset);
@@ -3080,7 +3080,7 @@ export function solveFlow(
     states.push(null);
   }
 
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   const initial: FlowState =
     entry === null
       ? {
@@ -3417,7 +3417,7 @@ function narrowFlow(
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
 ): FlowState[] {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   let current = widened;
   for (let round = 0; round < 2; round++) {
     // 1. Collect exact joined incoming states at every node under `current`.

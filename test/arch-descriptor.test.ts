@@ -14,12 +14,14 @@ import {
   SUPPORTED_ARCHS,
   X86_64_ARCH,
   archById,
+  archForLeaf,
   archGprIndex,
   archNormalizeReg,
   archRegName64,
   archWidthOfReg,
   fillTrapPadding,
   firstNonTrapOffset,
+  isLeafTarget,
   isSupportedArch,
   resolveArch,
   trapByteAt,
@@ -78,7 +80,10 @@ test("arch resolution accepts linux-x86_64 and linux-aarch64 and refuses unknown
   assert.equal(resolveArch(undefined), X86_64_ARCH);
   assert.equal(resolveArch(""), X86_64_ARCH);
 
-  for (const rejected of ["darwin-arm64", "darwin-x86_64", "windows-x86_64", "bogus"]) {
+  assert.equal(isLeafTarget("darwin-aarch64"), true);
+  assert.equal(archForLeaf("darwin-aarch64"), AARCH64_ARCH);
+  assert.equal(isLeafTarget("darwin-x86_64"), false);
+  for (const rejected of ["darwin-aarch64", "darwin-arm64", "darwin-x86_64", "windows-x86_64", "bogus"]) {
     assert.equal(isSupportedArch(rejected), false, rejected);
     assert.equal(archById(rejected), null, rejected);
     assert.equal(resolveArch(rejected), null, rejected);

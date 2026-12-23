@@ -13,7 +13,7 @@
  * No duplicate decoding: `makeIrStepInsnX64` / `makeIrStepInsnArm64` consume the lifted IR
  * already cross-checked by `liftAndCheckX64` / `liftAndCheckArm64`.
  */
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archForLeaf, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn, MemAccess, SubRegKind } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
@@ -600,7 +600,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
   ): Transition {
-    const arch = archById(profile.target) ?? DEFAULT_ARCH;
+    const arch = archForLeaf(profile.target);
     const lifted = byOffset.get(insn.offset);
     if (lifted === undefined) {
       return { ok: false, violation: bad("undecodable", insn, "IR lifting", `missing lifted IR at offset ${String(insn.offset)}`) };
@@ -1282,7 +1282,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
   ): Transition {
-    const arch = archById(profile.target) ?? DEFAULT_ARCH;
+    const arch = archForLeaf(profile.target);
     const lifted = byOffset.get(insn.offset);
     if (lifted === undefined) {
       return { ok: false, violation: bad("undecodable", insn, "IR lifting", `missing lifted ARM64 IR at offset ${String(insn.offset)}`) };
@@ -1325,7 +1325,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
             "stack-imbalance",
             insn,
             "callee-saved SIMD registers",
-            `${w} is callee-saved on linux-aarch64 and cannot be clobbered in profile ${profile.id}`,
+            `${w} is callee-saved on ${profile.target} and cannot be clobbered in profile ${profile.id}`,
           ),
         };
       }

@@ -150,6 +150,30 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 - Callee-saved registers (`rbx`, `rbp`, `r12` to `r15`) must be balanced on every return.
 - `rsp` must be balanced on every return; stack use is bounded by the profile.
 
+### macOS AArch64 standalone leaves
+
+`zero verify-leaf --target darwin-aarch64` checks a standalone scalar leaf supplied by
+`--hex` or `--file`. Its only profile is `zerolang-leaf-darwin-arm64-v1`. On entry,
+`x0` points to the read-only input and `x1` holds its byte length (0 through 4096).
+The leaf returns a signed 64-bit integer in `x0` through `ret` using `x30`.
+
+The profile uses the scalar AArch64 allowlist, a 256-byte code limit, a 64-byte
+stack limit, and no red zone. It forbids references to `x18` and `x29`, including
+their 32-bit views. This keeps the caller's frame chain intact without requiring
+the verifier to recognize new frame records.
+
+Verification reports include `"scope": "leaf-only"` and
+`"project_and_prove_supported": false`. A verified leaf exits 0. A rejected leaf
+exits 1. An incompatible profile, ELF input, call table, contract, address option,
+or read-only data option exits 2. This target has no project or Mach-O image support.
+
+`run-leaf` and `trace-leaf` verify the same profile before interpreting the bytes
+in the built-in Arm64 emulator. `--unverified` exits 2. The emulator exposes no
+system calls and starts no native guest. The report sets `isolation.emulated` to
+true, the five Linux isolation flags to false, and `syscalls.declared` to `[]`.
+In `zero host-features --json`, `scope` is `leaf-only`, `runtime` is `arm64-emulator`,
+and both `can_verify` and `can_run` are true on every host.
+
 ## 3. `intent.md`
 
 Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes
@@ -903,8 +927,9 @@ change, and nothing is assembled, rewritten, or relocated.
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
-`--target <id>` selects the Linux target architecture (`linux-x86_64` by default, or
-`linux-aarch64`). On non-arm64 or non-Linux hosts, `linux-aarch64` leaves and static `EM_AARCH64`
+`--target <id>` selects `linux-x86_64` by default, `linux-aarch64`, or `darwin-aarch64` for
+standalone leaves. Darwin leaves always run in the emulator. On non-arm64 or non-Linux
+hosts, `linux-aarch64` leaves and static `EM_AARCH64`
 ELF64 images execute in the built-in pure-TypeScript AArch64 emulator with the same JSON contract.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
 whole-program fields below. It verifies the image against a project first, with the same
@@ -918,13 +943,12 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 `run-elf` refuses before execution with `rss-limit-exceeded` naming the required byte count and
 `--rss-bytes`.
 
-- Both resolve the guest helper from the evaluator's own installation and fail closed when it is
-  missing. Neither looks in the working directory.
+- Native runs resolve the guest helper from the evaluator's own installation and fail closed
+  when it is missing. They never look in the working directory.
 - Both verify the bytes before they run them. A leaf the verifier rejects is refused with
   `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. An image the
   verifier rejects is refused with the report `verify-elf` prints for it, and no guest starts.
-  `--unverified` is the explicit escape for lab work on rejected bytes, and the report always says
-  which happened.
+  Linux targets accept `--unverified` for lab work on rejected bytes and report `verified: false`.
 - `--break-offset OFF` and `--watch-addr ADDR:LEN:RW` arm hardware slots, four in all. A fifth,
   an offset outside the executable bytes, or an address a watch window would straddle is refused
   with status 2, as `too-many-debug-slots`, `break-offset-outside-code`, or
@@ -956,10 +980,10 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
 | `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
 | `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
-| `isolation` | `seccomp` and `namespaces`: what the guest actually received |
+| `isolation` | The Linux isolation flags and, for `darwin-aarch64`, `emulated: true` |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
-| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags` on `linux-x86_64`, or `offset`, `x0` to `x7`, `sp`, and `nzcv` on `linux-aarch64`; `0` and `[]` when the run was not traced |
+| `steps`, `trace` | One entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags` on `linux-x86_64`, or `offset`, `x0` to `x7`, `sp`, and `nzcv` on either AArch64 target. Untraced runs report `0` and `[]`. |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
 | `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |

@@ -1,12 +1,12 @@
 /**
- * The AArch64 (Linux) leaf and NEON profiles: target, ABI, register naming, and
+ * The AArch64 leaf and NEON profiles: target, ABI, register naming, and
  * allowlist policy.
  *
  * Decoding and policy are separate. `decode-arm64.ts` reads fixed 4-byte A64 words and
  * reports structured facts; this module decides whether a profile accepts each decoded
  * instruction, including enforcing that the platform register `x18` is never used.
  */
-import { ARM64_DESC_CALLEE_SAVED_SIMD, type ArchId } from "../arch/descriptor.ts";
+import { ARM64_DESC_CALLEE_SAVED_SIMD } from "../arch/descriptor.ts";
 import { lookupArm64FormPolicy, profileAdmits } from "./isa-policy.ts";
 import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
@@ -185,7 +185,7 @@ export const ARM64_CALLER_SAVED: readonly string[] = [
 ];
 
 export type Arm64LeafProfile = LeafProfile & {
-  target: ArchId;
+  target: "linux-aarch64" | "darwin-aarch64";
   /** 32-bit little-endian trap-padding word (`brk #0`, 0xd4200000). */
   trapWord: number;
   trapBytes: readonly number[];
@@ -220,6 +220,15 @@ export const LEAF_ARM64_PROFILE: Arm64LeafProfile = {
   calleeSaved: ARM64_CALLEE_SAVED,
   calleeSavedSimd: ARM64_CALLEE_SAVED_SIMD,
   callerSaved: ARM64_CALLER_SAVED,
+};
+
+/** Apple reserves x18 and requires a valid frame chain. These leaves omit their own frame record. */
+export const DARWIN_ARM64_PROFILE: Arm64LeafProfile = {
+  ...LEAF_ARM64_PROFILE,
+  id: "zerolang-leaf-darwin-arm64-v1",
+  target: "darwin-aarch64",
+  abi: "zerolang-leaf-darwin-arm64-v1",
+  forbiddenRegs: ["x18", "x29"],
 };
 
 export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
@@ -316,8 +325,9 @@ function touchesForbiddenReg(insn: PolicyInsn, forbidden: readonly string[]): st
   return null;
 }
 
-function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  const forbidden = touchesForbiddenReg(insn, ARM64_FORBIDDEN_REGS);
+function arm64FormTableVerdict(profile: Arm64LeafProfile, insn: PolicyInsn): PolicyVerdict {
+  const profileId = profile.id;
+  const forbidden = touchesForbiddenReg(insn, profile.forbiddenRegs);
   if (forbidden !== null) {
     return {
       ok: false,
@@ -358,7 +368,9 @@ function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdi
       requiredProfile: null,
     };
   }
-  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
+  // Darwin shares scalar instruction forms, while the calling profiles remain separate.
+  const formProfile = profileId === DARWIN_ARM64_PROFILE.id ? LEAF_ARM64_PROFILE.id : profileId;
+  if (!profileAdmits(formProfile, entry.verifyProfileMin)) {
     return {
       ok: false,
       code: REFUSAL_CODE,
@@ -373,7 +385,7 @@ function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdi
  * The `zerolang-leaf-arm64-v1` allowlist policy: baseline A64 scalar leaves up to 256 B.
  */
 export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  return arm64FormTableVerdict("zerolang-leaf-arm64-v1", insn);
+  return arm64FormTableVerdict(LEAF_ARM64_PROFILE, insn);
 }
 
 /**
@@ -381,7 +393,7 @@ export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  * (NEON) and scalar floating-point instructions for bundles up to 4096 B.
  */
 export function arm64NeonProfileVerdict(insn: PolicyInsn): PolicyVerdict {
-  return arm64FormTableVerdict("zerolang-neon-arm64-v1", insn);
+  return arm64FormTableVerdict(NEON_ARM64_PROFILE, insn);
 }
 
 export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {
@@ -391,6 +403,7 @@ export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {
 }
 
 export function arm64ProfileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
+  if (profileId === DARWIN_ARM64_PROFILE.id) return arm64FormTableVerdict(DARWIN_ARM64_PROFILE, insn);
   if (profileId === LEAF_ARM64_PROFILE.id) return arm64LeafProfileVerdict(insn);
   if (profileId === NEON_ARM64_PROFILE.id) return arm64NeonProfileVerdict(insn);
   return {

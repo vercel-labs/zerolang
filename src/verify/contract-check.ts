@@ -24,7 +24,7 @@ import { clampAlign, MAX_ALIGN } from "./align.ts";
 import { profileAllowsVector } from "./isa-policy.ts";
 import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archForLeaf, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
@@ -453,7 +453,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
   }
 
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
   for (let i = 0; i < arch.gprCount; i++) {
     regs[i] = topVal();
@@ -653,7 +653,7 @@ export function checkContractRegisters(
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): Violation | null {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   for (const insn of insns) {
     if (insn.flagEffect !== "none" && contract.abi.preserves.indexOf("flags") >= 0) {
       return refuse(
@@ -757,7 +757,7 @@ function ptrWalkBounds(
  * because the span the contract declares is written over the value the caller passed.
  */
 function stateIntRanges(state: FlowState, contract: RoutineContract, profile: LeafProfile): IntRange[] {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   const ranges: IntRange[] = [];
   for (const param of contract.abi.params) {
     const entry = paramRange(param, profile);
@@ -843,7 +843,7 @@ export function checkReturnValue(
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   if (ret.kind === "f32" || ret.kind === "vec4f") {
     if (!profileAllowsVector(profile.id)) {
       return refuse(
@@ -1090,7 +1090,7 @@ export function checkTailCallContractCompat(
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   if (!callerAdmitsSideEffect(callerContract.memory.side_effect_class, calleeContract.memory.side_effect_class)) {
     return refuse(
       "capability-denied",

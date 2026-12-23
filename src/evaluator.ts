@@ -7,8 +7,8 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
-import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById, isLeafTarget } from "./arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch, profileForLeaf } from "./arch/dispatch.ts";
 import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
 import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
@@ -22,6 +22,7 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
+import { DARWIN_ARM64_PROFILE } from "./verify/isa-arm64.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
 import type { JumpTableContext } from "./verify/jump-tables.ts";
 import {
@@ -476,6 +477,12 @@ function verifyCommand(args: readonly string[]): number {
   if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>");
   }
+  const darwin = targetArg === DARWIN_ARM64_PROFILE.target;
+  if (darwin) {
+    const unsupported = unknownFlagMessage("verify-leaf --target darwin-aarch64", args);
+    if (unsupported !== null) return usageError(unsupported);
+    if (profileArg === null && args.includes("--profile")) return usageError("--profile requires a profile id");
+  }
 
   let resolvedSymbol: ResolvedElfSymbol | null = null;
   if (elfArg !== null) {
@@ -485,10 +492,6 @@ function verifyCommand(args: readonly string[]): number {
   }
 
   const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
-  if (isKnownTarget(target) === false) {
-    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
-  }
-
   if (isWasmTarget(target)) {
     const abi = profileArg ?? (defaultAbiForTarget(target) ?? "");
     const checked = validateWasmTargetAndAbi(target, abi);
@@ -553,29 +556,28 @@ function verifyCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const arch = archById(target) ?? DEFAULT_ARCH;
-  let profile: LeafProfile = defaultProfileForArch(arch);
-  if (profileArg !== null) {
+  if (!isLeafTarget(target)) {
+    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}, darwin-aarch64`);
+  }
+  const profile = profileForLeaf(target, profileArg);
+  if (profile === null) {
+    if (darwin) return usageError(`darwin-aarch64 requires profile "${DARWIN_ARM64_PROFILE.id}"`);
+    if (profileArg === null) return usageError(`no default profile for ${target}`);
+    if (profileArg === DARWIN_ARM64_PROFILE.id) return usageError(`profile "${profileArg}" belongs to target darwin-aarch64, not ${target}`);
     const wasmProfile = wasmProfileById(profileArg);
     if (wasmProfile !== null) {
       return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ${target}`);
     }
-    const resolved = profileByIdForArch(arch, profileArg);
-    if (resolved === null) {
-      for (const otherId of SUPPORTED_ARCHS) {
-        if (otherId === arch.id) continue;
-        const otherArch = archById(otherId);
-        if (otherArch !== null && profileByIdForArch(otherArch, profileArg) !== null) {
-          return usageError(`profile "${profileArg}" belongs to target ${otherId}, not ${target}`);
-        }
+    for (const otherId of SUPPORTED_ARCHS) {
+      if (otherId !== target && profileForLeaf(otherId, profileArg) !== null) {
+        return usageError(`profile "${profileArg}" belongs to target ${otherId}, not ${target}`);
       }
-      const known =
-        arch.id === "linux-aarch64"
-          ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
-      return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
-    profile = resolved;
+    const known =
+      target === "linux-aarch64"
+        ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
+        : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
+    return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
   }
 
   let bytesToVerify: readonly number[];

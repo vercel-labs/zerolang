@@ -12,7 +12,7 @@ import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 
 export type CpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8-a";
 
-export type ProfileScope = "full" | "verify-only";
+export type ProfileScope = "full" | "verify-only" | "leaf-only";
 
 export type FormPolicyEntry = {
   verifyProfileMin: string | null;
@@ -44,7 +44,7 @@ function x64ProfileRank(profileId: string): number {
 
 /** Returns the rank of an AArch64 profile in the capability hierarchy, or -1 if not AArch64. */
 function arm64ProfileRank(profileId: string): number {
-  if (profileId === "zerolang-leaf-arm64-v1") return 1;
+  if (profileId === "zerolang-leaf-arm64-v1" || profileId === "zerolang-leaf-darwin-arm64-v1") return 1;
   if (profileId === "zerolang-neon-arm64-v1") return 2;
   return -1;
 }
@@ -54,6 +54,7 @@ function arm64ProfileRank(profileId: string): number {
  * everything required by `calleeProfileId`.
  */
 export function profileAdmits(callerProfileId: string, calleeProfileId: string): boolean {
+  if (profileScope(callerProfileId) !== profileScope(calleeProfileId)) return false;
   const callerX64 = x64ProfileRank(callerProfileId);
   const calleeX64 = x64ProfileRank(calleeProfileId);
   if (callerX64 > 0 && calleeX64 > 0) {
@@ -98,9 +99,8 @@ export function profileAllowsKmask(profileId: string | null): boolean {
   return profileId === "zerolang-avx512-v1";
 }
 
-/** Scope of a profile: all shipped ISA profiles (including `zerolang-avx512-v1`) support full verification, projects, ELF, and proving. */
-export function profileScope(_profileId: string): ProfileScope {
-  return "full";
+export function profileScope(profileId: string): ProfileScope {
+  return profileId === "zerolang-leaf-darwin-arm64-v1" ? "leaf-only" : "full";
 }
 
 /** True when `profileId` is accepted for projects (`create`, `verify --project`, `verify-elf`). */
@@ -753,7 +753,7 @@ export function maxCpuLevel(a: CpuLevel, b: CpuLevel): CpuLevel {
 
 /** Minimum host CPU level implied by an ISA profile name. */
 export function minCpuLevelForProfile(profileId: string): CpuLevel {
-  if (profileId === "zerolang-leaf-arm64-v1" || profileId === "zerolang-neon-arm64-v1") {
+  if (arm64ProfileRank(profileId) > 0) {
     return "armv8-a";
   }
   if (profileId === "zerolang-sse4-v1") return "x86-64-v2";
@@ -768,7 +768,7 @@ export function minCpuLevelForProfile(profileId: string): CpuLevel {
  * `x86-64-v2`, `popcnt` -> `x86-64-v2`, and `tzcnt`/`lzcnt` -> `x86-64-v3`).
  */
 export function maxRequiredCpuLevel(insns: readonly DecodedInsn[], archId: string): CpuLevel {
-  if (archId === "linux-aarch64") {
+  if (archId === "linux-aarch64" || archId === "darwin-aarch64") {
     return "armv8-a";
   }
   let level: CpuLevel = "x86-64-v1";

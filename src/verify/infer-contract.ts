@@ -16,7 +16,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archForLeaf, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "../catalog/json.ts";
@@ -763,7 +763,7 @@ export function inferContract(
   options: InferContractOptions = {},
 ): InferContractResult {
   const profile: LeafProfile = options.profile ?? LEAF_PROFILE;
-  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch: ArchDescriptor = archForLeaf(profile.target);
   const callCtx = options.callCtx ?? null;
   const overrides = options.overrides ?? null;
 

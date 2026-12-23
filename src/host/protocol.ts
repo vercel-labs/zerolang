@@ -143,6 +143,8 @@ export type GuestAddresses = {
 };
 
 export type GuestIsolation = {
+  /** Darwin leaves run in the interpreter with no native guest process. */
+  emulated?: boolean;
   seccomp: boolean;
   /** True when the guest ran in its own user, mount, net, ipc, uts, and pid namespaces. */
   namespaces: boolean;

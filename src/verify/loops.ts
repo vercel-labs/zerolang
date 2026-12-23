@@ -8,7 +8,7 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archForLeaf, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
@@ -485,7 +485,7 @@ export function certifyLoops(
       }
     }
 
-    const arch = archById(profile.target) ?? DEFAULT_ARCH;
+    const arch = archForLeaf(profile.target);
     const firstLoop = headerLoops[0] as NaturalLoop;
     const backInsn = insns[firstLoop.back] as DecodedInsn;
     const candidates: string[] = [];

@@ -5,7 +5,7 @@
  * Unmodeled instructions (SSE/AVX/NEON/FP, syscalls, atomics) lift into the explicit `havoc`
  * tier, which the verifier accepts soundly.
  */
-import { archById, DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { archForLeaf } from "../arch/descriptor.ts";
 import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure, type StructureResult } from "./bounds.ts";
@@ -70,7 +70,7 @@ export function verifyLeafIr(
       exactCount: 0,
     };
   }
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch = archForLeaf(profile.target);
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, offset: decoded.offset, havocCount: 0, exactCount: 0 };

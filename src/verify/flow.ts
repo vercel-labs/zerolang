@@ -15,7 +15,7 @@ import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
-import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archForLeaf, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import { LEAF_PROFILE, REG8_NO_REX, regName, type LeafProfile } from "./isa-profile.ts";
@@ -258,7 +258,7 @@ export function leafFlow(
       offset: 0,
     };
   }
-  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  const arch: ArchDescriptor = archForLeaf(profile.target);
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, offset: decoded.offset };

@@ -88,6 +88,19 @@ zero run-elf --elf demo-arm64/app --project demo-arm64 --stdin-hex "616263"
 zero fuzz --project demo-arm64 --iterations 20 --seed 1
 ```
 
+For macOS on Apple silicon, verify, run, or trace a standalone scalar leaf. This
+example returns the input length, so the last two commands report `"resultDec":"3"`.
+
+```sh
+zero verify-leaf --target darwin-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
+zero run-leaf --target darwin-aarch64 --code-hex e00301aac0035fd6 --stdin-hex 616263
+zero trace-leaf --target darwin-aarch64 --code-hex e00301aac0035fd6 --stdin-hex 616263
+```
+
+The `zerolang-leaf-darwin-arm64-v1` profile requires verification and runs in the
+built-in AArch64 emulator on every host. Mach-O projects and native execution
+are unavailable for this target.
+
 For WebAssembly (`wasm32-*` and `wasm64-*`), author a `.wasm` module as hex, pack it, check it with
 `zero validate-wasm` and `zero verify-wasm-leaf`, and run, fuzz, or profile it on the built-in
 interpreter with `zero trace`, `zero fuzz --wasm`, and `zero profile --wasm`. Project commands
@@ -227,7 +240,7 @@ a source-built `guest-exec` runs arm64 guests natively. On every other host (or 
 absent), `zero` runs `linux-aarch64` leaves and static `EM_AARCH64` ELF64 images (including static
 PIE `ET_DYN`) on its built-in AArch64 emulator with the same JSON contract.
 
-- `zero run-leaf` verifies a leaf (`linux-x86_64` or `linux-aarch64`) and executes it against
+- `zero run-leaf` verifies a leaf (`linux-x86_64`, `linux-aarch64`, or `darwin-aarch64`) and executes it against
   `--stdin` or `--stdin-hex`.
 - `zero trace-leaf` records register values before every instruction and compares `--predict` traces
   to report the first divergent step or register.
