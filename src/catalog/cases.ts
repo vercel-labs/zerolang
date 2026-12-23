@@ -16,11 +16,19 @@ import type { ContractParam, ContractReturn, RoutineContract } from "./schema.ts
 
 export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
+export type CaseUnchecked = { kind: "unchecked" };
 export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
 export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
 
-export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | { kind: "null" } | CaseF32 | CaseVec4F;
+export type CaseReturnExpectation =
+  | CaseScalar
+  | CaseSpan
+  | { kind: "param"; param: string }
+  | { kind: "null" }
+  | CaseUnchecked
+  | CaseF32
+  | CaseVec4F;
 
 export type CatalogCase = {
   name: string;
@@ -236,6 +244,12 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     return { kind: "param", param };
   }
   const bytesKind = ret.kind === "f32" ? 4 : 16;
+  /* A case may state that a return is deliberately unchecked, which is how a miss case says
+   * its hit distance is not part of the contract. It is explicit, so silence can never mean
+   * "whatever the run produced". */
+  if (keys.length === 1 && keys[0] === "unchecked" && asBool(objGet(obj, "unchecked")) === true) {
+    return { kind: "unchecked" };
+  }
   /* A float return may name a tolerance, because a routine the contract calls approximate
    * cannot be compared byte for byte against a reference computed in exact arithmetic. */
   const allowed = ["bytes", "tolerance"];

@@ -142,6 +142,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   for (const r of contract.abi.returns) {
     const expected: CaseReturnExpectation | undefined = one.returns[r.name];
     if (expected === undefined) continue;
+    if (expected.kind === "unchecked") continue;
     if (expected.kind === "u64") {
       const split = splitU64(expected.dec);
       returns.push({ name: r.name, kind: "int", dec: expected.dec, lo: split.lo, hi: split.hi });
