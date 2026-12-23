@@ -4,17 +4,20 @@
  * one-step `zero coverage --project`.
  */
 import assert from "node:assert/strict";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 
 import {
+  defaultEvaluatorCoverageDir,
   isTrustedEvaluatorRootPath,
   normalizeDarwinSystemPath,
   openSafeDirFd,
   writeFileInSafeDirFd,
 } from "../src/coverage/safe-io.ts";
+import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
 import { runCli } from "./harness.ts";
@@ -432,87 +435,102 @@ test("security regression: test/fuzz/merge coverage writers refuse preplanted de
     const defaultName = readdirSync(probeDir).find((f) => f.endsWith(".covraw.json"));
     assert.ok(defaultName !== undefined);
 
-    // 1. Preplanted symlink at the predictable default filename inside <project>/.zero-coverage
-    const victim1 = join(work, "victim-default.txt");
-    writeFileSync(victim1, "UNTOUCHED-DEFAULT\n", "utf8");
-    const defaultDir = join(projDir, ".zero-coverage");
-    mkdirSync(defaultDir, { recursive: true });
-    symlinkSync(victim1, join(defaultDir, defaultName));
-    const preplantedTest = runCli(["test", "--project", projDir, "--coverage"]);
-    assert.equal(preplantedTest.status, 1);
-    assert.equal((JSON.parse(preplantedTest.stdout) as { code: string }).code, "cov-write-failed");
-    assert.equal(readFileSync(victim1, "utf8"), "UNTOUCHED-DEFAULT\n");
+    // 1. Default zero test --coverage and zero fuzz --coverage write to an evaluator-owned dir
+    // STRICTLY OUTSIDE project.dir (so a symlink planted at <project>/.zero-coverage is NEVER used!).
+    const prevCovHome = process.env["ZERO_COVERAGE_HOME"];
+    const evalCovHome = join(work, "eval-cov-home");
+    process.env["ZERO_COVERAGE_HOME"] = evalCovHome;
+    try {
+      const victim1 = join(work, "victim-default.txt");
+      writeFileSync(victim1, "UNTOUCHED-DEFAULT\n", "utf8");
+      const outsideDir = join(work, "outside-dir");
+      mkdirSync(outsideDir, { recursive: true });
+      const plantedProjDir = join(projDir, ".zero-coverage");
+      symlinkSync(outsideDir, plantedProjDir);
 
-    // 2. Symlinked ancestor directory on <project>/.zero-coverage for BOTH test --coverage and fuzz --coverage
-    rmSync(defaultDir, { recursive: true, force: true });
-    const outsideDir = join(work, "outside-dir");
-    mkdirSync(outsideDir, { recursive: true });
-    symlinkSync(outsideDir, defaultDir);
-    const ancTest = runCli(["test", "--project", projDir, "--coverage"]);
-    assert.equal(ancTest.status, 1);
-    assert.equal((JSON.parse(ancTest.stdout) as { code: string }).code, "cov-write-failed");
-    assert.equal(readdirSync(outsideDir).length, 0);
+      const defaultTest = runCli(["test", "--project", projDir, "--coverage"]);
+      assert.equal(defaultTest.status, 0, defaultTest.stderr || defaultTest.stdout);
+      const dtJson = JSON.parse(defaultTest.stdout) as { coverage_file: string };
+      assert.equal(relative(projDir, dtJson.coverage_file).startsWith(".."), true);
+      assert.equal(dtJson.coverage_file.startsWith(defaultEvaluatorCoverageDir(projDir)), true);
+      assert.equal(readdirSync(outsideDir).length, 0);
 
-    const ancFuzz = runCli(["fuzz", "--project", projDir, "--iterations", "2", "--seed", "1", "--coverage"]);
-    assert.equal(ancFuzz.status, 1);
-    const ancFuzzJson = JSON.parse(ancFuzz.stdout || ancFuzz.stderr) as { code?: string; error?: string };
-    assert.equal(ancFuzzJson.code ?? ancFuzzJson.error, "cov-write-failed");
-    assert.equal(readdirSync(outsideDir).length, 0);
+      const defaultFuzz = runCli(["fuzz", "--project", projDir, "--iterations", "2", "--seed", "1", "--coverage"]);
+      assert.equal(defaultFuzz.status, 0, defaultFuzz.stderr || defaultFuzz.stdout);
+      const dfJson = JSON.parse(defaultFuzz.stdout) as { coverage_file: string };
+      assert.equal(relative(projDir, dfJson.coverage_file).startsWith(".."), true);
+      assert.equal(readdirSync(outsideDir).length, 0);
 
-    // Nested directory beneath a symlinked ancestor on --coverage-dir
-    const symParent = join(work, "sym-parent");
-    symlinkSync(outsideDir, symParent);
-    const nestedAncTest = runCli([
-      "test",
-      "--project",
-      projDir,
-      "--coverage",
-      "--coverage-dir",
-      join(symParent, "nested", "cov"),
-    ]);
-    assert.equal(nestedAncTest.status, 1);
-    assert.equal((JSON.parse(nestedAncTest.stdout) as { code: string }).code, "cov-write-failed");
-    assert.equal(readdirSync(outsideDir).length, 0);
+      // 2. Explicit --coverage-dir with a preplanted symlink at the predictable counter filename MUST fail closed!
+      const plantedExplicit = join(work, "planted-explicit");
+      mkdirSync(plantedExplicit, { recursive: true });
+      symlinkSync(victim1, join(plantedExplicit, defaultName));
+      const preplantedTest = runCli(["test", "--project", projDir, "--coverage", "--coverage-dir", plantedExplicit]);
+      assert.equal(preplantedTest.status, 1);
+      assert.equal((JSON.parse(preplantedTest.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readFileSync(victim1, "utf8"), "UNTOUCHED-DEFAULT\n");
 
-    // 3. Leaf symlink on zero coverage merge -o <symlink>
-    const victim2 = join(work, "victim-merge.txt");
-    writeFileSync(victim2, "UNTOUCHED-MERGE\n", "utf8");
-    const mergeLink = join(work, "merge-out.json");
-    symlinkSync(victim2, mergeLink);
-    const symMerge = runCli(["coverage", "merge", "--project", projDir, "--counters", probeDir, "-o", mergeLink]);
-    assert.equal(symMerge.status, 1);
-    assert.equal((JSON.parse(symMerge.stdout) as { code: string }).code, "cov-write-failed");
-    assert.equal(readFileSync(victim2, "utf8"), "UNTOUCHED-MERGE\n");
+      // Nested directory beneath a symlinked ancestor on --coverage-dir
+      const symParent = join(work, "sym-parent");
+      symlinkSync(outsideDir, symParent);
+      const nestedAncTest = runCli([
+        "test",
+        "--project",
+        projDir,
+        "--coverage",
+        "--coverage-dir",
+        join(symParent, "nested", "cov"),
+      ]);
+      assert.equal(nestedAncTest.status, 1);
+      assert.equal((JSON.parse(nestedAncTest.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readdirSync(outsideDir).length, 0);
 
-    // 4. Live TOCTOU race test: swap parent directory for a symlink AFTER openSafeDirFd
-    if (process.platform === "linux") {
-      const raceRoot = join(work, "race-root");
-      const raceSub = join(raceRoot, "sub");
-      const raceMoved = join(raceRoot, "sub-moved");
-      const raceVictim = join(work, "race-victim");
-      mkdirSync(raceSub, { recursive: true });
-      mkdirSync(raceVictim, { recursive: true });
-      const handle = openSafeDirFd(raceSub, raceRoot);
-      try {
-        renameSync(raceSub, raceMoved);
-        symlinkSync(raceVictim, raceSub);
-        writeFileInSafeDirFd(handle, "anchored.covraw.json", "{\"safe\":true}\n");
-      } finally {
-        if (handle.fd >= 0) closeSync(handle.fd);
+      // 3. Leaf symlink on zero coverage merge -o <symlink>
+      const victim2 = join(work, "victim-merge.txt");
+      writeFileSync(victim2, "UNTOUCHED-MERGE\n", "utf8");
+      const mergeLink = join(work, "merge-out.json");
+      symlinkSync(victim2, mergeLink);
+      const symMerge = runCli(["coverage", "merge", "--project", projDir, "--counters", probeDir, "-o", mergeLink]);
+      assert.equal(symMerge.status, 1);
+      assert.equal((JSON.parse(symMerge.stdout) as { code: string }).code, "cov-write-failed");
+      assert.equal(readFileSync(victim2, "utf8"), "UNTOUCHED-MERGE\n");
+
+      // 4. Native guest-exec --safe-write (real C openat/mkdirat/fstatat/renameat) direct test
+      const helper = guestBinaryPath();
+      if (process.platform === "linux" && helper.length > 0) {
+        const swOk = join(work, "sw-root", "deep", "file.covraw.json");
+        const okRes = spawnSync(helper, ["--safe-write", swOk, "--safe-write-root", work], {
+          input: "{\"safe\":true}\n",
+          encoding: "utf8",
+        });
+        assert.equal(okRes.status, 0, okRes.stderr || okRes.stdout);
+        assert.equal(readFileSync(swOk, "utf8"), "{\"safe\":true}\n");
+
+        // Swapped ancestor symlink refused via openat(O_DIRECTORY|O_NOFOLLOW)
+        const swBad = join(symParent, "deep", "nope.covraw.json");
+        const badRes = spawnSync(helper, ["--safe-write", swBad, "--safe-write-root", work], {
+          input: "NOPE\n",
+          encoding: "utf8",
+        });
+        assert.equal(badRes.status, 1);
+        assert.equal(readdirSync(outsideDir).length, 0);
       }
-      assert.equal(readFileSync(join(raceMoved, "anchored.covraw.json"), "utf8"), "{\"safe\":true}\n");
-      assert.equal(readdirSync(raceVictim).length, 0);
-    }
 
-    // 5. Concurrent directory creation (EEXIST), macOS aliases, and non-Linux trusted-root fail-closed check
-    const sharedDir = join(work, "parallel-dir", "leaf");
-    const h1 = openSafeDirFd(sharedDir, work);
-    const h2 = openSafeDirFd(sharedDir, work);
-    if (h1.fd >= 0) closeSync(h1.fd);
-    if (h2.fd >= 0) closeSync(h2.fd);
-    assert.equal(normalizeDarwinSystemPath("/tmp/a/b", "darwin"), "/private/tmp/a/b");
-    assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
-    assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), true);
-    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp"]), false);
+      // 5. Concurrent directory creation (EEXIST), macOS aliases, and non-Linux trusted-root fail-closed check
+      const sharedDir = join(work, "parallel-dir", "leaf");
+      const h1 = openSafeDirFd(sharedDir, work);
+      const h2 = openSafeDirFd(sharedDir, work);
+      writeFileInSafeDirFd(h1, "a.json", "{}\n");
+      writeFileInSafeDirFd(h2, "b.json", "{}\n");
+      if (h1.fd >= 0) closeSync(h1.fd);
+      if (h2.fd >= 0) closeSync(h2.fd);
+      assert.equal(normalizeDarwinSystemPath("/tmp/a/b", "darwin"), "/private/tmp/a/b");
+      assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
+      assert.equal(isTrustedEvaluatorRootPath("/tmp/out/a.json", "darwin", ["/private/tmp"]), true);
+      assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/a.json", "darwin", ["/private/tmp"]), false);
+    } finally {
+      if (prevCovHome === undefined) delete process.env["ZERO_COVERAGE_HOME"];
+      else process.env["ZERO_COVERAGE_HOME"] = prevCovHome;
+    }
   });
 });

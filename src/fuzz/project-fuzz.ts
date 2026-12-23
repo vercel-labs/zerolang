@@ -39,6 +39,7 @@ import {
 } from "../host/guest-exec.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { defaultEvaluatorCoverageDir } from "../coverage/safe-io.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
@@ -626,11 +627,9 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     });
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
-      : join(project.dir, ".zero-coverage");
-    const rootBound =
-      options.coverageDir !== undefined && options.coverageDir !== null ? null : project.dir;
+      : defaultEvaluatorCoverageDir(project.dir);
     try {
-      coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
+      coverageFile = writeCovRawToDir(outDir, covRaw, null);
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       return { kind: "refusal", code: "cov-write-failed", detail: "cannot write coverage file in " + outDir + ": " + msg, status: 1 };

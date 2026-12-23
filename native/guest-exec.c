@@ -2477,11 +2477,235 @@ static int print_probe_features(void) {
 }
 #endif
 
+static int safe_write_all(int fd, const uint8_t *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, buf + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (n == 0) return -1;
+    off += (size_t)n;
+  }
+  return 0;
+}
+
+/* Open an absolute directory path one component at a time with O_DIRECTORY|O_NOFOLLOW
+ * relative to `start_fd` (which must be an open directory fd). When `create_missing` is
+ * non-zero, creates missing directories with mkdirat(0700) and immediately opens them
+ * with O_DIRECTORY|O_NOFOLLOW so no mutable path string is ever reused across calls. */
+static int walk_dir_nofollow(int start_fd, const char *rel_path, int create_missing, int *out_fd) {
+  int cur = dup(start_fd);
+  if (cur < 0) return -1;
+  const char *p = rel_path;
+  while (*p == '/') p++;
+  while (*p != '\0') {
+    const char *slash = strchr(p, '/');
+    size_t seg_len = slash != NULL ? (size_t)(slash - p) : strlen(p);
+    if (seg_len == 0) {
+      if (slash == NULL) break;
+      p = slash + 1;
+      continue;
+    }
+    if (seg_len >= 256 ||
+        (seg_len == 1 && p[0] == '.') ||
+        (seg_len == 2 && p[0] == '.' && p[1] == '.')) {
+      close(cur);
+      errno = EINVAL;
+      return -1;
+    }
+    char seg[256];
+    memcpy(seg, p, seg_len);
+    seg[seg_len] = '\0';
+
+    int next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT && create_missing) {
+      if (mkdirat(cur, seg, 0700) != 0 && errno != EEXIST) {
+        int saved = errno;
+        close(cur);
+        errno = saved;
+        return -1;
+      }
+      next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (next < 0) {
+      int saved = errno;
+      close(cur);
+      errno = saved;
+      return -1;
+    }
+    close(cur);
+    cur = next;
+    if (slash == NULL) break;
+    p = slash + 1;
+  }
+  *out_fd = cur;
+  return 0;
+}
+
+/* Descriptor-anchored atomic file writer: walks every parent component via
+ * openat(O_DIRECTORY|O_NOFOLLOW), optionally pins a --safe-write-root boundary fd,
+ * rejects symlink/directory leaves via fstatat(AT_SYMLINK_NOFOLLOW), stages stdin into
+ * openat(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW), and commits via renameat(). */
+static int run_safe_write(const char *target_path, const char *root_path) {
+  if (target_path == NULL || target_path[0] != '/') {
+    return fail(2, "cov-write-failed", "--safe-write requires an absolute target path");
+  }
+  const char *last_slash = strrchr(target_path, '/');
+  if (last_slash == NULL || last_slash[1] == '\0') {
+    return fail(2, "cov-write-failed", "--safe-write target must include a filename");
+  }
+  const char *leaf = last_slash + 1;
+  if (strlen(leaf) >= 256 || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0) {
+    return fail(2, "cov-write-failed", "invalid target filename");
+  }
+  size_t parent_len = (size_t)(last_slash - target_path);
+  char parent_buf[4096];
+  if (parent_len >= sizeof(parent_buf)) {
+    return fail(1, "cov-write-failed", "target parent path too long");
+  }
+  if (parent_len == 0) {
+    parent_buf[0] = '/';
+    parent_buf[1] = '\0';
+  } else {
+    memcpy(parent_buf, target_path, parent_len);
+    parent_buf[parent_len] = '\0';
+  }
+
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) {
+    return fail(1, "cov-write-failed", "cannot open root directory");
+  }
+
+  int dir_fd = -1;
+  if (root_path != NULL && root_path[0] != '\0') {
+    if (root_path[0] != '/') {
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(root_path);
+    while (root_len > 1 && root_path[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, root_path, root_len);
+    norm_root[root_len] = '\0';
+
+    if (strncmp(parent_buf, norm_root, root_len) != 0 ||
+        (parent_buf[root_len] != '\0' && parent_buf[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "target path escapes --safe-write-root");
+    }
+
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    const char *rel_tail = parent_buf + root_len;
+    if (walk_dir_nofollow(root_fd, rel_tail, 1, &dir_fd) != 0) {
+      close(root_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible ancestor inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, parent_buf, 1, &dir_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible ancestor directory");
+    }
+    close(slash_fd);
+  }
+
+  struct stat leaf_st;
+  if (fstatat(dir_fd, leaf, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (!S_ISREG(leaf_st.st_mode)) {
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or non-regular target file");
+    }
+  } else if (errno != ENOENT) {
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "cannot stat target file");
+  }
+
+  /* Create exclusive O_NOFOLLOW temp file relative to dir_fd. */
+  char tmp_name[128];
+  int tmp_fd = -1;
+  uint64_t seed = (uint64_t)getpid() ^ now_us();
+  for (unsigned attempt = 0; attempt < 32; attempt++) {
+    snprintf(tmp_name, sizeof(tmp_name), ".zero-sw-%ld-%llx-%u.tmp",
+             (long)getpid(), (unsigned long long)(seed + attempt), attempt);
+    tmp_fd = openat(dir_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (tmp_fd >= 0) break;
+    if (errno != EEXIST) {
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "cannot create temp file via openat");
+    }
+  }
+  if (tmp_fd < 0) {
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "cannot allocate unique temp file");
+  }
+
+  /* Stream stdin into tmp_fd with a 64 MiB cap. */
+  const size_t max_bytes = 64u * 1024u * 1024u;
+  size_t total = 0;
+  uint8_t io_buf[65536];
+  for (;;) {
+    ssize_t nr = read(0, io_buf, sizeof(io_buf));
+    if (nr < 0) {
+      if (errno == EINTR) continue;
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "failed reading stdin payload");
+    }
+    if (nr == 0) break;
+    if (total + (size_t)nr > max_bytes) {
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "payload exceeds 64 MiB limit");
+    }
+    if (safe_write_all(tmp_fd, io_buf, (size_t)nr) != 0) {
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "failed writing temp file");
+    }
+    total += (size_t)nr;
+  }
+  if (close(tmp_fd) != 0) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "failed closing temp file");
+  }
+
+  if (fstatat(dir_fd, leaf, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "refusing symlink or non-regular target file before renameat");
+  }
+
+  if (renameat(dir_fd, tmp_name, dir_fd, leaf) != 0) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "renameat failed");
+  }
+  close(dir_fd);
+  printf("{\"ok\":true}\n");
+  return 0;
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
+  const char *safe_write_target = NULL, *safe_write_root = NULL;
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
@@ -2518,6 +2742,8 @@ int main(int argc, char **argv) {
     }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
+    else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
@@ -2565,6 +2791,9 @@ int main(int argc, char **argv) {
   }
   if (probe_features) {
     return print_probe_features();
+  }
+  if (safe_write_target != NULL) {
+    return run_safe_write(safe_write_target, safe_write_root);
   }
   int flag_isa_level = ISA_LEVEL_V1;
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {

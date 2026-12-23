@@ -140,6 +140,7 @@ import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
 import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir } from "../coverage/safe-io.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
@@ -2528,11 +2529,10 @@ function testCommand(args: Args): number {
       emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
       return EXIT_REFUSED_HOST;
     }
-    const outDir = coverageDirFlag !== null ? coverageDirFlag : join(project.dir, ".zero-coverage");
-    const rootBound = coverageDirFlag !== null ? null : project.dir;
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
     let covPath: string;
     try {
-      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+      covPath = writeCovRawToDir(outDir, covRan.covraw, null);
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
