@@ -106,3 +106,94 @@ test("a vector case runs and its lane bytes are compared", () => {
   assert.equal(report.failed, 0, JSON.stringify(report.cases));
   assert.equal(report.skipped, 0);
 });
+
+/** mov eax, <imm32> ; movd xmm0, eax ; ret */
+function xmm0Constant(imm: number): number[] {
+  return [0xb8, imm & 0xff, (imm >>> 8) & 0xff, (imm >>> 16) & 0xff, (imm >>> 24) & 0xff, 0x66, 0x0f, 0x6e, 0xc0, 0xc3];
+}
+
+const F32_ONE = 0x3f800000;
+const F32_NAN = 0x7fc00000;
+const F32_INF = 0x7f800000;
+
+test("a NaN lane fails a tolerance comparison instead of passing it", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "nan",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_NAN), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(report.cases[0]?.detail ?? "", /NaN/i);
+});
+
+test("an infinite lane fails a tolerance comparison against a finite expectation", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "inf",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_INF), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+});
+
+test("a NaN lane in a vector return also fails", () => {
+  const contract = realContract("math/vec3_norm@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "nan_lane",
+          params: { v: { bytes: "0000803f000000000000000000000000" } },
+          returns: { unit: { bytes: "0000803f000000000000000000000000", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_norm", xmm0Constant(F32_NAN), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+});
+
+test("a value inside the tolerance still passes", () => {
+  const contract = realContract("math/vec3_dot@0.0.0");
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "one",
+          params: { a: { bytes: "00000000000000000000000000000000" }, b: { bytes: "00000000000000000000000000000000" } },
+          returns: { dot: { bytes: "0000803f", tolerance: 1e-6 } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const report = runPublicCases("math/vec3_dot", xmm0Constant(F32_ONE), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+  assert.equal(report.executed, 1);
+});

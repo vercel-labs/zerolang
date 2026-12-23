@@ -444,6 +444,13 @@ function registerValue(reply: RunReply, reg: string): string | null {
 
 /** Two 64-bit values are equal when their canonical hex forms are: no arithmetic, so a
  * value wider than a double keeps every bit. */
+/** True when two lanes agree within the named tolerance. Written so a NaN on either side is
+ * a mismatch, which `Math.abs(a - b) <= tolerance` would silently pass. */
+function withinTolerance(got: number, want: number, tolerance: number): boolean {
+  if (!Number.isFinite(got) || !Number.isFinite(want)) return got === want;
+  return Math.abs(got - want) <= tolerance;
+}
+
 /** One 32-bit float lane of a register's hex bytes, little-endian. */
 function f32At(hex: string, lane: number): number | null {
   const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
@@ -537,7 +544,13 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
         const got = f32At(reported, lane);
         const want = f32At(bytesToHex(expected.bytes), lane);
         if (got === null || want === null) return expected.name + " has an unreadable lane";
-        if (Math.abs(got - want) > expected.tolerance) {
+        /* A tolerance widens the comparison, it never excuses a value the case did not ask
+         * for: a NaN lane makes |a-b| > tol false, so the test is written as "not within" and
+         * a non-finite lane against a finite expectation is a mismatch before any arithmetic. */
+        if (Number.isFinite(want) && !Number.isFinite(got)) {
+          return expected.name + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want);
+        }
+        if (!withinTolerance(got, want, expected.tolerance)) {
           return expected.name + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want) + " within " + String(expected.tolerance);
         }
       }
