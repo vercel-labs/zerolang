@@ -1151,13 +1151,15 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
 Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
-`"wasm64-threads-v1"`, covering unshared `single-thread-atomics` modules only) additionally
-require eight closed-key fields — `concurrency_model` (`"single-thread-atomics"`),
-`shared_memory` (`false`), `atomics_count` (integer >= 0), `proof_scope`
-(`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
+`"wasm64-threads-v1"`) additionally require eight closed-key fields — `concurrency_model`
+(`"single-thread-atomics"` or `"interference-havoc"`), `shared_memory` (`false` under
+`"single-thread-atomics"`; boolean under `"interference-havoc"`), `atomics_count` (integer >= 0),
+`proof_scope` (`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
 `entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
 `host_memory_model_unverified` (`true`) — all bound into the proof cache key and forbidden on
-legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Phase 1 `prove` and
+legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Default `single-thread-atomics`
+proving and all `--mode side-channel` constant-time checks refuse shared-memory modules; opt-in
+`--concurrency-model interference-havoc` proves shared-memory trap-safety only.
 `--mode side-channel` (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`) certificates apply strictly
 to unshared linear-memory modules and unconditionally refuse shared-memory modules
 (`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`).

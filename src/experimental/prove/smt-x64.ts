@@ -75,6 +75,7 @@ export type VcEmitResult =
       wasmFuncIndex?: number;
       atomicsCount?: number;
       sharedMemory?: boolean;
+      concurrencyModel?: "single-thread-atomics" | "interference-havoc";
     }
   | {
       ok: false;
