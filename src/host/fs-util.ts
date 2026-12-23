@@ -31,7 +31,7 @@ export function removeTempDir(dir: string): void {
         message.indexOf("EPERM") >= 0 ||
         message.indexOf("EBUSY") >= 0 ||
         message.indexOf("ENOTEMPTY") >= 0;
-      if (!retryable || Date.now() >= deadline) {
+      if (!retryable || attempt === WIN_RETRY_MAX_ATTEMPTS - 1 || Date.now() >= deadline) {
         throw error;
       }
       const pauseUntil: number = Date.now() + WIN_RETRY_PAUSE_MS;

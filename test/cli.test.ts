@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { ROOT, packageJson, runCli } from "./harness.ts";
 import { buildGuest } from "../src/host/guest-exec.ts";
+import { wslGuestRefusal } from "../src/host/wsl.ts";
 import { ALL_COMMANDS, hostPlatform } from "../src/cli/commands.ts";
 
 test("--version --json reports the package version and target profile", () => {
@@ -206,16 +207,19 @@ test("refusals report on the stream and fields the failure-codes page documents"
 
   // An image the loader refuses is the status-1 exception the overview table names: one JSON line
   // on stderr, not a run report. The loader reads the image before the helper runs, so the helper
-  // has to exist for this path, and the test builds it the way the host tests do.
-  const built = buildGuest();
-  assert.equal(built.error, "", "building native/guest-exec.c failed: " + built.detail);
-  writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
-  const image = runCli(["run-elf", "--unverified", "--elf", join(dir, "bad.elf")]);
-  assert.equal(image.status, 1);
-  assert.equal(image.stdout, "");
-  const imageError = JSON.parse(image.stderr) as Record<string, unknown>;
-  assert.equal(imageError["error"], "elf-header-short");
-  assert.equal(Array.isArray(imageError["usage"]), true);
+  // has to exist for this path, and the test builds it the way the host tests do. On a Windows
+  // runner without a WSL2 distribution, skip only this helper-backed sub-check.
+  if (process.platform !== "win32" || wslGuestRefusal().error === "") {
+    const built = buildGuest();
+    assert.equal(built.error, "", "building native/guest-exec.c failed: " + built.detail);
+    writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
+    const image = runCli(["run-elf", "--unverified", "--elf", join(dir, "bad.elf")]);
+    assert.equal(image.status, 1);
+    assert.equal(image.stdout, "");
+    const imageError = JSON.parse(image.stderr) as Record<string, unknown>;
+    assert.equal(imageError["error"], "elf-header-short");
+    assert.equal(Array.isArray(imageError["usage"]), true);
+  }
 
   // The four lint-offsets problem codes and its success code are on the page.
   for (const code of ["offsets-match", "ruler-mismatch", "branch-target-mismatch", "label-unknown", "label-duplicate"]) {
