@@ -1,224 +1,188 @@
 /**
- * Shared fd-anchored, symlink-safe file and directory writer for all `zero coverage`
- * outputs (`.covraw.json` counters, merged counters, LCOV tracefiles, listing `.hex` files,
- * and JSON reports).
+ * Shared symlink-safe, descriptor-anchored file writer for `zero coverage` outputs.
  *
- * Guarantees:
- * - On Linux (`/proc/self/fd` available): walks every ancestor segment from `/` (or from
- *   `rootDir` when supplied) opening each directory with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`
- *   through `/proc/self/fd/<curFd>/<seg>`, creates missing directories via `/proc/self/fd/<curFd>/<seg>`
- *   (handling concurrent `EEXIST` and re-opening with `O_DIRECTORY | O_NOFOLLOW`), reads the
- *   display label directly from `readlinkSync("/proc/self/fd/<dirFd>")`, and performs leaf symlink
- *   rejection, temp-file creation (`O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`), atomic rename,
- *   and cleanup exclusively through `/proc/self/fd/<dirFd>/<name>`. Zero checked absolute paths
- *   are ever reused after validation.
- * - On platforms without `/proc/self/fd` (e.g. macOS): fails closed unless the target lies
- *   strictly inside a trusted evaluator-owned output root (`tmpdir()`, `~/.zerolang/coverage`,
- *   or `ZERO_COVERAGE_TRUSTED_DIR`), with every segment below that root verified symlink-free,
- *   owned by the current UID, non-group/world-writable, and `(dev, ino)`-pinned to an open
- *   `O_DIRECTORY | O_NOFOLLOW` directory descriptor.
+ * Security model (zero untrusted path-based fallback):
+ * - On Linux when the evaluator's own `guest-exec` binary is present, every write
+ *   delegates to `guest-exec --safe-write <absTarget> [--safe-write-root <absRoot>]`,
+ *   performing the entire ancestor walk, directory creation, leaf check, exclusive
+ *   temp-file creation, and atomic commit strictly via POSIX directory-descriptor
+ *   syscalls (`openat(O_DIRECTORY|O_NOFOLLOW)`, `mkdirat(0700)`, `fstatat(AT_SYMLINK_NOFOLLOW)`,
+ *   `openat(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW)`, `renameat`, `unlinkat`).
+ * - When `guest-exec` is NOT present (non-Linux hosts, or Linux hosts without a built
+ *   helper), writes NEVER fall back to path-based writes inside a project checkout or
+ *   shared directory (including bare `/tmp`). They FAIL CLOSED unless the target lies
+ *   strictly inside a private evaluator-owned `0700` directory outside any project tree
+ *   (`zerolang-coverage-<uid>`, `~/.zerolang/coverage`, `ZERO_COVERAGE_HOME`, or
+ *   `ZERO_COVERAGE_TRUSTED_DIR`), where the trusted root itself and every descendant are
+ *   verified owned by `process.getuid()` with zero group/world permissions (`(mode & 0o077) === 0`).
+ * - `defaultEvaluatorCoverageDir(projectDir)` places default `zero test --coverage` and
+ *   `zero fuzz --coverage` outputs in that private `0700` evaluator-owned directory
+ *   strictly outside the project checkout tree.
  */
-import { randomBytes } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
-  fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
-  readlinkSync,
-  realpathSync,
   renameSync,
   type Stats,
   unlinkSync,
   writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, parse, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+
+import { guestBinaryPath } from "../host/guest-exec.ts";
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
-const DIR_ROOT_OPEN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG;
-const DIR_OPEN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
-const EXCLUSIVE_WRITE_FLAGS: number =
+const TEMP_CREATE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 export type SafeDirHandle = {
-  /** Open `O_DIRECTORY | O_NOFOLLOW` descriptor pinning the directory inode (`-1` on Windows). */
+  /** -1 when writes go through `guest-exec --safe-write` or strict evaluator-owned root. */
   fd: number;
-  /** Canonical display path of the directory (never re-traversed on Linux). */
-  realPath: string;
+  displayPath: string;
+  rootBoundary: string | null;
 };
 
-/** Returns `lstatSync(path)` or `null` when `path` does not exist (never follows symlinks). */
-export function lstatOrNull(path: string): Stats | null {
+/**
+ * Normalizes macOS system root symlinks (`/tmp` -> `/private/tmp`, `/var` -> `/private/var`)
+ * purely lexically before validation so alias paths match canonical roots.
+ */
+export function normalizeDarwinSystemPath(absPath: string, platform: string = process.platform): string {
+  if (platform !== "darwin") return absPath;
+  if (absPath === "/tmp" || absPath.startsWith("/tmp/")) {
+    return "/private" + absPath;
+  }
+  if (absPath === "/var" || absPath.startsWith("/var/")) {
+    return "/private" + absPath;
+  }
+  return absPath;
+}
+
+function lstatOrNull(p: string): Stats | null {
   try {
-    return lstatSync(path);
+    return lstatSync(p);
   } catch {
     return null;
   }
 }
 
-/**
- * Normalizes macOS depth-1 system symlinks (`/tmp`, `/var`, `/etc`) to `/private/*` so
- * canonicalized roots and lexical paths agree on macOS without allowing user symlinks.
- */
-export function normalizeDarwinSystemPath(p: string, platform: string = process.platform): string {
-  if (platform !== "darwin") return p;
-  if (p === "/tmp" || p.startsWith("/tmp/")) return "/private" + p;
-  if (p === "/var" || p.startsWith("/var/")) return "/private" + p;
-  if (p === "/etc" || p.startsWith("/etc/")) return "/private" + p;
-  return p;
-}
-
 function isWithinRoot(candidate: string, root: string): boolean {
-  if (candidate === root) return true;
-  const prefix = root.endsWith(sep) ? root : root + sep;
-  return candidate.startsWith(prefix);
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
 }
 
-/** Returns the trusted evaluator-owned output roots allowed on non-Linux hosts without `/proc/self/fd`. */
-export function trustedEvaluatorOutputRoots(platform: string = process.platform): string[] {
+function currentUidLabel(): string {
+  return process.platform !== "win32" && typeof process.getuid === "function"
+    ? String(process.getuid())
+    : "user";
+}
+
+function defaultEvaluatorCoverageBase(platform: string = process.platform): string {
+  return normalizeDarwinSystemPath(
+    resolve(join(tmpdir(), "zerolang-coverage-" + currentUidLabel())),
+    platform,
+  );
+}
+
+/**
+ * Returns the private evaluator-owned roots permitted when `guest-exec` is absent.
+ * Deliberately excludes bare `tmpdir()` (`/tmp`) and `/` so untrusted project trees
+ * living under `/tmp` can never trigger path-based fallback writes.
+ */
+function getTrustedEvaluatorRoots(platform: string = process.platform): string[] {
+  const normTmp = normalizeDarwinSystemPath(resolve(tmpdir()), platform);
   const roots: string[] = [];
-  roots.push(normalizeDarwinSystemPath(resolve(tmpdir()), platform));
-  roots.push(normalizeDarwinSystemPath(resolve(join(homedir(), ".zerolang", "coverage")), platform));
+  const pushPrivate = (raw: string): void => {
+    if (raw.length === 0) return;
+    const norm = normalizeDarwinSystemPath(resolve(raw), platform);
+    if (norm === "/" || norm === normTmp) return;
+    if (roots.indexOf(norm) < 0) roots.push(norm);
+  };
+  pushPrivate(defaultEvaluatorCoverageBase(platform));
+  pushPrivate(join(homedir(), ".zerolang", "coverage"));
+  const covHome = process.env["ZERO_COVERAGE_HOME"];
+  if (covHome !== undefined && covHome.trim().length > 0) {
+    pushPrivate(covHome.trim());
+  }
   const extra = process.env["ZERO_COVERAGE_TRUSTED_DIR"];
   if (extra !== undefined && extra.trim().length > 0) {
-    roots.push(normalizeDarwinSystemPath(resolve(extra.trim()), platform));
+    pushPrivate(extra.trim());
   }
   return roots;
 }
 
 /**
- * Returns true when `candidatePath` lies strictly inside one of the trusted evaluator-owned
- * output roots (used to fail closed on platforms lacking Linux `/proc/self/fd` fd-anchoring).
+ * Returns an evaluator-owned `0700` coverage output directory strictly outside `projectDir`
+ * so default `zero test --coverage` and `zero fuzz --coverage` runs never write inside
+ * an untrusted project's writable tree.
  */
+export function defaultEvaluatorCoverageDir(projectDir: string): string {
+  const envHome = process.env["ZERO_COVERAGE_HOME"];
+  const normTmp = normalizeDarwinSystemPath(resolve(tmpdir()));
+  let baseRoot = defaultEvaluatorCoverageBase();
+  if (envHome !== undefined && envHome.trim().length > 0) {
+    const candidate = normalizeDarwinSystemPath(resolve(envHome.trim()));
+    if (candidate !== "/" && candidate !== normTmp) {
+      baseRoot = candidate;
+    }
+  }
+  const projectHash = createHash("sha256").update(resolve(projectDir), "utf8").digest("hex").slice(0, 16);
+  return normalizeDarwinSystemPath(join(baseRoot, projectHash));
+}
+
+/** Returns true when `absPath` is inside one of the private evaluator-owned output roots. */
 export function isTrustedEvaluatorRootPath(
-  candidatePath: string,
+  absPath: string,
   platform: string = process.platform,
-  roots: readonly string[] | null = null,
+  explicitRoots?: readonly string[],
 ): boolean {
-  const norm = normalizeDarwinSystemPath(resolve(candidatePath), platform);
-  const allowed = roots !== null ? roots : trustedEvaluatorOutputRoots(platform);
-  for (let i = 0; i < allowed.length; i++) {
-    const r = normalizeDarwinSystemPath(resolve(allowed[i] as string), platform);
-    if (isWithinRoot(norm, r)) return true;
+  const norm = normalizeDarwinSystemPath(resolve(absPath), platform);
+  const normTmp = normalizeDarwinSystemPath(resolve(tmpdir()), platform);
+  const roots = explicitRoots !== undefined ? explicitRoots : getTrustedEvaluatorRoots(platform);
+  for (let i = 0; i < roots.length; i++) {
+    const nr = normalizeDarwinSystemPath(resolve(roots[i] as string), platform);
+    if (nr === "/" || nr === normTmp) continue;
+    if (isWithinRoot(norm, nr)) return true;
   }
   return false;
 }
 
-function splitPathSegments(absPath: string): { rootPart: string; parts: string[] } {
-  const parsed = parse(absPath);
-  const rootPart = parsed.root;
-  const tail = absPath.slice(rootPart.length);
-  const parts: string[] = [];
-  if (tail.length > 0) {
-    const raw = tail.split(sep);
-    for (let i = 0; i < raw.length; i++) {
-      const seg = raw[i] as string;
-      if (seg.length > 0) parts.push(seg);
-    }
-  }
-  return { rootPart, parts };
-}
-
-function closeQuietly(fd: number): void {
-  if (fd < 0) return;
-  try {
-    closeSync(fd);
-  } catch {
-    // ignore close failure
-  }
-}
-
-/**
- * Walks `parts` step by step on Linux relative to `startFd` using `/proc/self/fd/<curFd>/<seg>`
- * with `O_DIRECTORY | O_NOFOLLOW`. Creates missing directories one segment at a time (handling
- * concurrent `EEXIST`) and immediately re-opens them with `O_DIRECTORY | O_NOFOLLOW`.
- */
-function walkLinuxDirFd(startFd: number, parts: readonly string[], createMissing: boolean): number {
-  let curFd = startFd;
-  try {
+function splitPathSegments(absPath: string): { rootPart: string; segments: string[] } {
+  if (absPath.startsWith("/")) {
+    const segs: string[] = [];
+    const parts = absPath.slice(1).split("/");
     for (let i = 0; i < parts.length; i++) {
-      const seg = parts[i] as string;
-      if (seg === "." || seg === ".." || seg.indexOf("/") >= 0 || seg.indexOf("\0") >= 0) {
-        throw new Error("unsafe path segment: " + seg);
-      }
-      const nextAt = "/proc/self/fd/" + String(curFd) + "/" + seg;
-      let nextFd = -1;
-      try {
-        nextFd = openSync(nextAt, DIR_OPEN_FLAGS);
-      } catch (err) {
-        const msg: string = (err as Error).message;
-        if (createMissing && msg.indexOf("ENOENT") >= 0) {
-          try {
-            mkdirSync(nextAt, 0o700);
-          } catch (mkErr) {
-            if ((mkErr as Error).message.indexOf("EEXIST") < 0) {
-              throw mkErr;
-            }
-          }
-          // Always re-open with O_DIRECTORY | O_NOFOLLOW so any symlink planted in the race fails closed.
-          nextFd = openSync(nextAt, DIR_OPEN_FLAGS);
-        } else if (msg.indexOf("ELOOP") >= 0 || msg.indexOf("ENOTDIR") >= 0) {
-          throw new Error("refusing symlink or non-directory ancestor segment '" + seg + "': " + msg);
-        } else {
-          throw err;
-        }
-      }
-      closeQuietly(curFd);
-      curFd = nextFd;
+      const s = parts[i] as string;
+      if (s.length > 0) segs.push(s);
     }
-    return curFd;
-  } catch (err) {
-    closeQuietly(curFd);
-    throw err;
+    return { rootPart: "/", segments: segs };
   }
+  const idx = absPath.indexOf(sep);
+  if (idx < 0) return { rootPart: absPath, segments: [] };
+  const rootPart = absPath.slice(0, idx + 1);
+  const segs: string[] = [];
+  const parts = absPath.slice(idx + 1).split(sep);
+  for (let i = 0; i < parts.length; i++) {
+    const s = parts[i] as string;
+    if (s.length > 0) segs.push(s);
+  }
+  return { rootPart, segments: segs };
 }
 
-/**
- * Walks every path segment of `dirPath`, opening each ancestor with `O_DIRECTORY | O_NOFOLLOW`
- * (anchored strictly to directory fds on Linux via `/proc/self/fd/<fd>/<seg>`, and failing
- * closed on non-Linux hosts outside trusted evaluator-owned output roots).
- */
-export function openSafeDirFd(dirPath: string, rootDir: string | null = null): SafeDirHandle {
-  const normDir = normalizeDarwinSystemPath(resolve(dirPath));
-
-  if (process.platform === "linux") {
-    if (rootDir !== null) {
-      const normRoot = normalizeDarwinSystemPath(resolve(rootDir));
-      if (!isWithinRoot(normDir, normRoot)) {
-        throw new Error("refusing output directory outside root: " + dirPath);
-      }
-      const rootSplit = splitPathSegments(normRoot);
-      const slashFd: number = openSync(rootSplit.rootPart, DIR_ROOT_OPEN_FLAGS);
-      const rootFd: number = walkLinuxDirFd(slashFd, rootSplit.parts, false);
-      const relTail: string =
-        normDir === normRoot
-          ? ""
-          : normDir.slice(normRoot.endsWith(sep) ? normRoot.length : normRoot.length + 1);
-      const relParts: string[] = [];
-      if (relTail.length > 0) {
-        const rawRel = relTail.split(sep);
-        for (let i = 0; i < rawRel.length; i++) {
-          const seg = rawRel[i] as string;
-          if (seg.length > 0) relParts.push(seg);
-        }
-      }
-      const finalFd: number = walkLinuxDirFd(rootFd, relParts, true);
-      const realPath: string = readlinkSync("/proc/self/fd/" + String(finalFd));
-      return { fd: finalFd, realPath };
-    }
-    const dirSplit = splitPathSegments(normDir);
-    const slashFd: number = openSync(dirSplit.rootPart, DIR_ROOT_OPEN_FLAGS);
-    const finalFd: number = walkLinuxDirFd(slashFd, dirSplit.parts, true);
-    const realPath: string = readlinkSync("/proc/self/fd/" + String(finalFd));
-    return { fd: finalFd, realPath };
+function validatePrivateEvaluatorDir(normDir: string, normRoot: string | null): void {
+  if (normRoot !== null) {
+    throw new Error(
+      "refusing path-based coverage write inside project root without descriptor-anchored guest-exec helper: " +
+        normDir,
+    );
   }
-
-  // Non-Linux hosts lack `/proc/self/fd` fd-relative openat/renameat in Node's `node:fs`.
-  // Fail closed unless writing strictly inside a trusted evaluator-owned output root.
-  const trustedRoots = trustedEvaluatorOutputRoots();
+  const trustedRoots = getTrustedEvaluatorRoots();
   let matchedTrustedRoot: string | null = null;
   for (let i = 0; i < trustedRoots.length; i++) {
     const tr = trustedRoots[i] as string;
@@ -229,147 +193,144 @@ export function openSafeDirFd(dirPath: string, rootDir: string | null = null): S
   }
   if (matchedTrustedRoot === null) {
     throw new Error(
-      "refusing coverage write outside trusted evaluator-owned output directory on platform without /proc/self/fd: " +
-        dirPath,
+      "refusing path-based coverage write outside evaluator-owned 0700 directory without descriptor-anchored guest-exec helper: " +
+        normDir,
     );
   }
 
-  let realRoot: string | null = null;
-  if (rootDir !== null) {
-    const normRoot: string = normalizeDarwinSystemPath(resolve(rootDir));
-    if (!isWithinRoot(normDir, normRoot)) {
-      throw new Error("refusing output directory outside root: " + dirPath);
-    }
-    const rootStat = lstatOrNull(normRoot);
-    if (rootStat === null || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      throw new Error("output root must be an existing real directory: " + rootDir);
-    }
-    realRoot = realpathSync(normRoot);
-  }
-
+  const myUid: number =
+    process.platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : -1;
   const split = splitPathSegments(normDir);
-  const myUid: number = typeof process.getuid === "function" ? process.getuid() : -1;
-  let cur: string = split.rootPart;
-  for (let i = 0; i < split.parts.length; i++) {
-    const seg = split.parts[i] as string;
-    cur = cur.endsWith(sep) ? cur + seg : cur + sep + seg;
+  let cur = split.rootPart;
+  for (let i = 0; i < split.segments.length; i++) {
+    const seg = split.segments[i] as string;
+    cur = cur === "/" ? "/" + seg : join(cur, seg);
+    const inPrivateRoot = isWithinRoot(cur, matchedTrustedRoot);
     const st = lstatOrNull(cur);
     if (st !== null) {
       if (st.isSymbolicLink() || !st.isDirectory()) {
         throw new Error("refusing symlink or non-directory ancestor: " + cur);
       }
-      if (myUid >= 0 && cur !== matchedTrustedRoot && isWithinRoot(cur, matchedTrustedRoot)) {
-        if (st.uid !== myUid || (st.mode & 0o022) !== 0) {
-          throw new Error("refusing shared or untrusted output directory ancestor: " + cur);
+      if (myUid >= 0 && inPrivateRoot) {
+        if (st.uid !== myUid || (st.mode & 0o077) !== 0) {
+          throw new Error("refusing shared or non-0700 evaluator output directory: " + cur);
         }
       }
     } else {
+      if (!inPrivateRoot) {
+        throw new Error("parent of evaluator output root does not exist: " + cur);
+      }
       try {
-        mkdirSync(cur, 0o700);
-      } catch (mkErr) {
-        if ((mkErr as Error).message.indexOf("EEXIST") < 0) {
-          throw mkErr;
+        mkdirSync(cur, { mode: 0o700 });
+      } catch (err) {
+        const msg: string = (err as Error).message;
+        if (!msg.includes("EEXIST")) {
+          throw new Error("cannot create evaluator output directory " + cur + ": " + msg);
         }
       }
       const created = lstatSync(cur);
       if (created.isSymbolicLink() || !created.isDirectory()) {
         throw new Error("refusing symlink or non-directory ancestor: " + cur);
       }
+      if (myUid >= 0 && (created.uid !== myUid || (created.mode & 0o077) !== 0)) {
+        throw new Error("refusing shared or non-0700 evaluator output directory: " + cur);
+      }
     }
   }
-
-  const realPath: string = realpathSync(normDir);
-  if (realRoot !== null && !isWithinRoot(realPath, realRoot)) {
-    throw new Error("resolved directory escapes output root: " + dirPath);
-  }
-  const fd: number = process.platform === "win32" ? -1 : openSync(realPath, DIR_OPEN_FLAGS);
-  return { fd, realPath };
 }
 
 /**
- * Validates and ensures `dirPath` is a safe symlink-free directory, returning its canonical path.
+ * Writes `content` to `targetPath` safely without following symlinks at the leaf or any
+ * ancestor directory.
+ *
+ * On Linux with `guest-exec` present, uses real C `openat(O_DIRECTORY|O_NOFOLLOW)` +
+ * `mkdirat(0700)` + `fstatat(AT_SYMLINK_NOFOLLOW)` + `openat(O_EXCL|O_NOFOLLOW)` +
+ * `renameat`. When `guest-exec` is absent (e.g. non-Linux or missing helper), fails
+ * closed on any project or untrusted directory and only permits writes inside a strictly
+ * `0700` evaluator-owned directory outside the project tree.
  */
-export function ensureSafeDirNoSymlink(dirPath: string, rootDir: string | null = null): string {
-  const handle = openSafeDirFd(dirPath, rootDir);
-  closeQuietly(handle.fd);
-  return handle.realPath;
-}
-
-/**
- * Writes UTF-8 `content` to `fileName` directly inside an already-pinned `SafeDirHandle`.
- * On Linux, every syscall operates exclusively through `/proc/self/fd/<dirFd>/<name>` so
- * zero ancestor path strings are ever re-traversed after `openSafeDirFd`.
- */
-export function writeFileInSafeDirFd(
-  dir: SafeDirHandle,
-  fileName: string,
+export function writeFileSafeNoFollow(
+  targetPath: string,
   content: string,
+  rootBoundary: string | null = null,
+  helperPathOverride?: string | null,
 ): string {
-  if (
-    fileName.length === 0 ||
-    fileName === "." ||
-    fileName === ".." ||
-    fileName.indexOf("/") >= 0 ||
-    fileName.indexOf("\\") >= 0 ||
-    fileName.indexOf("\0") >= 0
-  ) {
-    throw new Error("invalid output filename: " + fileName);
+  const absTarget = normalizeDarwinSystemPath(resolve(targetPath));
+  const absRoot = rootBoundary !== null ? normalizeDarwinSystemPath(resolve(rootBoundary)) : null;
+  if (absRoot !== null && !isWithinRoot(absTarget, absRoot)) {
+    throw new Error("output path escapes allowed root " + absRoot + ": " + absTarget);
+  }
+  const leaf = basename(absTarget);
+  if (leaf.length === 0 || leaf === "." || leaf === "..") {
+    throw new Error("invalid output filename: " + targetPath);
   }
 
-  const opBase =
-    process.platform === "linux" && dir.fd >= 0
-      ? "/proc/self/fd/" + String(dir.fd)
-      : dir.realPath;
-  const destAt = opBase + "/" + fileName;
-  const returnPath = join(dir.realPath, fileName);
-
-  if (process.platform !== "linux" && dir.fd >= 0) {
-    const fdStat = fstatSync(dir.fd);
-    const pathStat = lstatSync(dir.realPath);
-    if (pathStat.isSymbolicLink() || pathStat.dev !== fdStat.dev || pathStat.ino !== fdStat.ino) {
-      throw new Error("directory changed concurrently during write: " + dir.realPath);
+  // Primary path: real C openat(O_DIRECTORY|O_NOFOLLOW) + mkdirat + fstatat + openat(O_EXCL|O_NOFOLLOW) + renameat!
+  const helper =
+    helperPathOverride !== undefined
+      ? (helperPathOverride ?? "")
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
+  if (helper.length > 0) {
+    const args: string[] = ["--safe-write", absTarget];
+    if (absRoot !== null) {
+      args.push("--safe-write-root", absRoot);
     }
+    const res = spawnSync(helper, args, {
+      input: content,
+      encoding: "utf8",
+      maxBuffer: 65536,
+    });
+    if (res.error !== undefined) {
+      throw new Error("safe-write helper failed: " + res.error.message);
+    }
+    if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || "safe-write failed").trim();
+      throw new Error(detail);
+    }
+    return absTarget;
   }
 
-  const before = lstatOrNull(destAt);
-  if (before !== null && (before.isSymbolicLink() || !before.isFile())) {
-    throw new Error("refusing to overwrite symlink or non-regular file: " + returnPath);
-  }
+  // Helper absent: NEVER fall back to path-based writes in untrusted/project/shared directories!
+  const parentDir = dirname(absTarget);
+  validatePrivateEvaluatorDir(parentDir, absRoot);
 
-  const nonce = randomBytes(12).toString("hex");
-  const tmpName = "." + fileName + ".tmp-" + nonce;
-  const tmpAt = opBase + "/" + tmpName;
-  const buf = Buffer.from(content, "utf8");
+  const existing = lstatOrNull(absTarget);
+  if (existing !== null && (existing.isSymbolicLink() || existing.isDirectory())) {
+    throw new Error("refusing to overwrite symlink or directory at " + absTarget);
+  }
+  const tmpName = ".zero-cov-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp";
+  const tmpPath = join(parentDir, tmpName);
   let fd = -1;
   try {
-    fd = openSync(tmpAt, EXCLUSIVE_WRITE_FLAGS, 0o600);
+    fd = openSync(tmpPath, TEMP_CREATE_FLAGS, 0o600);
+    const buf = Buffer.from(content, "utf8");
     let written = 0;
     while (written < buf.length) {
       const n = writeSync(fd, buf, written, buf.length - written);
-      if (n <= 0) break;
+      if (n <= 0) throw new Error("short write to " + tmpPath);
       written += n;
     }
     closeSync(fd);
     fd = -1;
 
-    if (process.platform !== "linux" && dir.fd >= 0) {
-      const fdStat = fstatSync(dir.fd);
-      const pathStat = lstatSync(dir.realPath);
-      if (pathStat.isSymbolicLink() || pathStat.dev !== fdStat.dev || pathStat.ino !== fdStat.ino) {
-        throw new Error("directory changed concurrently before rename: " + dir.realPath);
+    const beforeRename = lstatOrNull(absTarget);
+    if (beforeRename !== null && (beforeRename.isSymbolicLink() || beforeRename.isDirectory())) {
+      throw new Error("refusing to overwrite symlink or directory at " + absTarget);
+    }
+    renameSync(tmpPath, absTarget);
+    return absTarget;
+  } catch (err) {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
       }
     }
-
-    const after = lstatOrNull(destAt);
-    if (after !== null && (after.isSymbolicLink() || !after.isFile())) {
-      throw new Error("refusing to overwrite symlink or non-regular file: " + returnPath);
-    }
-    renameSync(tmpAt, destAt);
-    return returnPath;
-  } catch (err) {
-    closeQuietly(fd);
     try {
-      if (lstatOrNull(tmpAt) !== null) unlinkSync(tmpAt);
+      unlinkSync(tmpPath);
     } catch {
       // ignore cleanup failure
     }
@@ -377,23 +338,65 @@ export function writeFileInSafeDirFd(
   }
 }
 
-/**
- * Safely writes UTF-8 `content` to `destPath` using an fd-anchored directory walk
- * (`O_DIRECTORY | O_NOFOLLOW`), refusing any symlink at the leaf or in any ancestor,
- * enforcing optional `rootDir` containment, and staging via `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`.
- */
-export function writeFileSafeNoFollow(
-  destPath: string,
-  content: string,
-  rootDir: string | null = null,
-): string {
-  const normDest = normalizeDarwinSystemPath(resolve(destPath));
-  const parentDir = dirname(normDest);
-  const fileName = basename(normDest);
-  const dirHandle = openSafeDirFd(parentDir, rootDir);
-  try {
-    return writeFileInSafeDirFd(dirHandle, fileName, content);
-  } finally {
-    closeQuietly(dirHandle.fd);
+/** Opens/validates a safe output directory handle for multi-file writers. */
+export function openSafeDirFd(
+  dir: string,
+  rootBoundary: string | null = null,
+  helperPathOverride?: string | null,
+): SafeDirHandle {
+  const normDir = normalizeDarwinSystemPath(resolve(dir));
+  const normRoot = rootBoundary !== null ? normalizeDarwinSystemPath(resolve(rootBoundary)) : null;
+  if (normRoot !== null && !isWithinRoot(normDir, normRoot)) {
+    throw new Error("output directory escapes allowed root " + normRoot + ": " + normDir);
   }
+  const helper =
+    helperPathOverride !== undefined
+      ? (helperPathOverride ?? "")
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
+  if (helper.length === 0) {
+    validatePrivateEvaluatorDir(normDir, normRoot);
+  }
+  return { fd: -1, displayPath: normDir, rootBoundary: normRoot };
+}
+
+/** Writes `filename` inside `handle` using `writeFileSafeNoFollow`. */
+export function writeFileInSafeDirFd(
+  handle: SafeDirHandle,
+  filename: string,
+  content: string,
+  helperPathOverride?: string | null,
+): string {
+  if (
+    filename.length === 0 ||
+    filename.includes("/") ||
+    filename.includes("\\") ||
+    filename === "." ||
+    filename === ".."
+  ) {
+    throw new Error("invalid filename for safe directory write: " + filename);
+  }
+  return writeFileSafeNoFollow(
+    join(handle.displayPath, filename),
+    content,
+    handle.rootBoundary,
+    helperPathOverride,
+  );
+}
+
+/**
+ * Creates a private `0700` scratch directory strictly inside the evaluator-owned coverage root
+ * for `projectDir`, so one-step `--fuzz` works even when `guest-exec` is absent.
+ */
+export function createEvaluatorScratchDir(projectDir: string, prefix: string = "fuzz-"): string {
+  const baseDir = defaultEvaluatorCoverageDir(projectDir);
+  validatePrivateEvaluatorDir(baseDir, null);
+  return mkdtempSync(join(baseDir, prefix));
+}
+
+/** Ensures a safe directory exists and returns its normalized path. */
+export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null = null): string {
+  const handle = openSafeDirFd(dir, rootBoundary);
+  return handle.displayPath;
 }
