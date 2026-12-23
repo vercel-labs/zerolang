@@ -16,6 +16,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "check:experimental": "node scripts/check-experimental-isolation.ts",
+    "check:foreign": "node scripts/check-foreign-isolation.ts",
     "build": "pnpm run build:guest && scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero",
     "build:guest": "node scripts/build-guest.ts",
     "postinstall": "node scripts/fix-scriptc-modes.mjs",
@@ -24,6 +25,10 @@
     "test:strict:run": "ZERO_BIN=dist/zero node --test test/*.test.ts test/experimental/*.test.ts",
     "test:strict": "pnpm run build && pnpm run test:strict:run",
     "test:parity": "node test/parity.ts && node test/parity-cli.ts",
+    "test:foreign:node": "node --test test/foreign/*.test.ts",
+    "test:foreign:strict": "ZERO_BIN=dist/zero node --test test/foreign/*.test.ts",
+    "test:foreign": "pnpm run check:foreign && pnpm run test:foreign:node && pnpm run test:foreign:strict",
+    "bench:hex": "node bench/hex-regression-check.ts",
     "test:prove:node": "ZERO_REQUIRE_Z3=1 node --test test/experimental/prove.test.ts test/experimental/prove-evidence.test.ts test/experimental/prove-lia-translate.test.ts test/experimental/prove-cache.test.ts test/experimental/prove-pool.test.ts test/experimental/prove-portfolio.test.ts test/experimental/prove-stability-gate.test.ts test/experimental/prove-report-schema.test.ts test/experimental/prove-wasm32.test.ts test/experimental/prove-arm64.test.ts test/experimental/prove-neon.test.ts test/experimental/prove-sse2.test.ts test/experimental/prove-avx512.test.ts test/experimental/prove-callee-div-soundness.test.ts test/experimental/prove-sec-sweep-1222.test.ts test/experimental/prove-vector-ct.test.ts test/experimental/side-channel.test.ts test/ir-transfer-proofs.test.ts test/experimental/prove-bindings-delta.test.ts test/experimental/prove-foralls-unroll.test.ts test/experimental/prove-0grep-slim-teddy-avx512.test.ts test/experimental/independent-proof-check.test.ts",
     "test:prove:strict": "ZERO_REQUIRE_Z3=1 ZERO_BIN=dist/zero node --test test/experimental/prove.test.ts test/experimental/prove-evidence.test.ts test/experimental/prove-lia-translate.test.ts test/experimental/prove-cache.test.ts test/experimental/prove-pool.test.ts test/experimental/prove-portfolio.test.ts test/experimental/prove-stability-gate.test.ts test/experimental/prove-report-schema.test.ts test/experimental/prove-wasm32.test.ts test/experimental/prove-arm64.test.ts test/experimental/prove-neon.test.ts test/experimental/prove-sse2.test.ts test/experimental/prove-avx512.test.ts test/experimental/prove-callee-div-soundness.test.ts test/experimental/prove-sec-sweep-1222.test.ts test/experimental/prove-vector-ct.test.ts test/experimental/side-channel.test.ts test/ir-transfer-proofs.test.ts test/experimental/prove-bindings-delta.test.ts test/experimental/prove-foralls-unroll.test.ts test/experimental/prove-0grep-slim-teddy-avx512.test.ts test/experimental/independent-proof-check.test.ts",
     "test:prove": "pnpm run test:prove:node && pnpm run test:prove:strict",
