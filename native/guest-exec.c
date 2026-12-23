@@ -3677,21 +3677,37 @@ int main(int argc, char **argv) {
    * with a private size- and inode-limited tmpfs when the namespace allows mounting so a
    * guest cannot consume host inodes even on hosts without Landlock. A caller may name a root
    * instead, which is how a host that cannot chroot is exercised. */
-  char root[] = "/tmp/zerolang-root-XXXXXX";
+  char root[2048];
   int made_root = 0;
   int root_tmpfs = 0;
   const char *root_dir = root_path;
-  if (root_dir == NULL && namespaces && mkdtemp(root) != NULL) {
-    chmod(root, 0755);
-    root_dir = root;
-    made_root = 1;
-    if (id_map_ok) {
-      char root_opts[128];
-      snprintf(root_opts, sizeof root_opts, "size=%llu,nr_inodes=%llu,mode=0755",
-               (unsigned long long)ROOT_QUOTA_BYTES,
-               (unsigned long long)ROOT_QUOTA_INODES);
-      if (mount("tmpfs", root_dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, root_opts) == 0) {
-        root_tmpfs = 1;
+  if (root_dir == NULL && namespaces) {
+    const char *tmp = getenv("TMPDIR");
+    int made = 0;
+    if (tmp != NULL && tmp[0] == '/') {
+      size_t len = strlen(tmp);
+      while (len > 1 && tmp[len - 1] == '/') len--;
+      if (len > 1 && len < sizeof root - 32) {
+        int n = snprintf(root, sizeof root, "%.*s/zerolang-root-XXXXXX", (int)len, tmp);
+        if (n > 0 && (size_t)n < sizeof root && mkdtemp(root) != NULL) made = 1;
+      }
+    }
+    if (!made) {
+      snprintf(root, sizeof root, "/tmp/zerolang-root-XXXXXX");
+      if (mkdtemp(root) != NULL) made = 1;
+    }
+    if (made) {
+      chmod(root, 0755);
+      root_dir = root;
+      made_root = 1;
+      if (id_map_ok) {
+        char root_opts[128];
+        snprintf(root_opts, sizeof root_opts, "size=%llu,nr_inodes=%llu,mode=0755",
+                 (unsigned long long)ROOT_QUOTA_BYTES,
+                 (unsigned long long)ROOT_QUOTA_INODES);
+        if (mount("tmpfs", root_dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, root_opts) == 0) {
+          root_tmpfs = 1;
+        }
       }
     }
   }

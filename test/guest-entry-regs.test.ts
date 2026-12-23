@@ -333,23 +333,37 @@ const CREATE_128_EMPTY_FILES = [
 ];
 
 test("sandbox root caps file creation and cleans up completely after openat+close", () => {
-  const beforeRoots = new Set(readdirSync("/tmp").filter((name) => name.startsWith("zerolang-root-")));
   const reply = runOrSkip(leaf(CREATE_128_EMPTY_FILES, { leafSyscalls: ["openat", "close"] }));
   if (reply === null) return;
-  const leaked = readdirSync("/tmp").filter((name) => name.startsWith("zerolang-root-") && !beforeRoots.has(name));
-  assert.deepEqual(leaked, [], `cleanup must remove the sandbox root even when files were created; leaked: ${leaked.join(", ")}`);
   assert.equal(reply.error, "");
   assert.equal(reply.run.outcome, "returned");
   const created = Number.parseInt(String(reply.run.result), 16);
   assert.ok(created < 64, `sandbox root must cap empty file creation below 64, got ${String(created)}`);
 
-  /* A host-backed --root directory (without a tmpfs mount) must not let openat(O_CREAT)
-   * populate host inodes when Landlock is absent. */
+  if (process.platform !== "linux") return;
+
+  /* Verify root cleanup in an isolated TMPDIR so concurrent guest runs never race, and verify
+   * that a host-backed --root directory (without a tmpfs mount) rejects openat(O_CREAT) when
+   * Landlock is absent. */
+  const privateTmp = mkdtempSync(join(tmpdir(), "zerolang-roottest-"));
   const hostRoot = mkdtempSync(join(tmpdir(), "zerolang-hostroot-"));
   const codeDir = mkdtempSync(join(tmpdir(), "zerolang-code-"));
   try {
     const codePath = join(codeDir, "create.bin");
     writeFileSync(codePath, Uint8Array.from(CREATE_128_EMPTY_FILES));
+
+    const isolated = spawnSync(
+      guestBinaryPath(),
+      ["--code", codePath, "--allow-syscalls", "openat,close"],
+      { encoding: "utf8", timeout: 15_000, env: { ...process.env, TMPDIR: privateTmp } },
+    );
+    assert.equal(isolated.status, 0, isolated.stdout + isolated.stderr);
+    assert.deepEqual(
+      readdirSync(privateTmp),
+      [],
+      "cleanup must remove the sandbox root even when files were created",
+    );
+
     const direct = spawnSync(
       guestBinaryPath(),
       ["--code", codePath, "--root", hostRoot, "--allow-syscalls", "openat,close"],
@@ -358,6 +372,7 @@ test("sandbox root caps file creation and cleans up completely after openat+clos
     assert.equal(direct.status, 0, direct.stdout + direct.stderr);
     assert.deepEqual(readdirSync(hostRoot), [], "guest must not create files in a host-backed root");
   } finally {
+    rmSync(privateTmp, { recursive: true, force: true });
     rmSync(hostRoot, { recursive: true, force: true });
     rmSync(codeDir, { recursive: true, force: true });
   }
