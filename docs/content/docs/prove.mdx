@@ -45,10 +45,10 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--target <id>` | `linux-x86_64` | Target architecture: `linux-x86_64`, `linux-aarch64`, `wasm32`, or `wasm64` |
-| `--hex <path>` | required unless `--dir` or `--wasm` | Instruction-framed `.hex` file (or raw hex for `wasm32` / `wasm64`) |
-| `--wasm <path>` | none | Binary `.wasm` module for `--target wasm32` or `--target wasm64` |
-| `--func <name\|index>` | required for `wasm32` / `wasm64` | Exported function name or function index in a WebAssembly module |
+| `--target <id>` | `linux-x86_64` | Target architecture: `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, or `wasm64-threads` |
+| `--hex <path>` | required unless `--dir` or `--wasm` | Instruction-framed `.hex` file (or raw hex for WebAssembly targets) |
+| `--wasm <path>` | none | Binary `.wasm` module for `wasm32`, `wasm64`, `wasm32-threads`, or `wasm64-threads` |
+| `--func <name\|index>` | required for WebAssembly | Exported function name or function index in a WebAssembly module |
 | `--offset <n\|0xhex>` | <Num>0</Num> | Byte start offset inside `--hex` on native targets |
 | `--length <n\|0xhex>` | end of image | Byte length of the routine slice inside `--hex` on native targets |
 | `--spec <path>` | required unless `--dir` | Path to a `zerolang-spec-v1` JSON file |
@@ -63,7 +63,8 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--callee <spec>` | none | Repeatable `<rel-off>:<hex>:<spec>[:<hints>][\|<nested>]` verified call-target summary on `linux-x86_64` (proves the callee and checks summary entailment, private stack bounds, and return-slot separation for all pointer parameters) |
 | `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` using the same syntax as `--callee` |
 | `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
-| `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, and `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64` |
+| `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64`, `wasm32-threads-ct-v1` on `wasm32-threads`, and `wasm64-threads-ct-v1` on `wasm64-threads` |
+| `--blocking-context <main\|worker>` | `main` | Threads lowering receipt & cache-key context (`main` or `worker`) |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
@@ -418,6 +419,8 @@ malformed:
 | `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | ARMv8.0-A NEON integer forms (`zerolang-neon-arm64-v1`, 128-bit lanes), no floating point | Supported | Supported (requires `--contract`, `secrets`, and `--ct-model aarch64-dit-v1`) |
 | `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm32-ct-v1` or `wasm32-ct-strict-v1`, no `--contract`) |
 | `wasm64` | `wasm64-v1` | Module decode (`decodeWasmModule`, Memory64) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1`, no `--contract`) |
+| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm32` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
+| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm64` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
 
 - **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
@@ -445,6 +448,18 @@ malformed:
   `i64.ctz`, and the same SIMD128 subset as `wasm32`. See
   [Memory64 (`wasm64-core`) example](/docs/wasm#memory64-wasm64-core-example) for a worked `wasm64`
   proof.
+
+- **`wasm32-threads` and `wasm64-threads` (unshared `single-thread-atomics` only):** lower all 67
+  `0xfe` atomic opcodes on **unshared** linear memory with 34/66-bit bounds checks, natural
+  alignment checks, exact narrow `cmpxchg` truncation, `notify -> 0`, and immediate symbolic trap
+  termination for reachable unshared `wait32`/`wait64`. Shared-memory modules are strictly refused
+  (`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`). Receipts emit
+  `lowering: "wasm32-threads-v1"` or `"wasm64-threads-v1"` and require eight concurrency
+  attestation fields (`concurrency_model: "single-thread-atomics"`, `shared_memory: false`,
+  `atomics_count`, `proof_scope: "post-instantiation-invocation"`, `blocking_context`,
+  `entry_abi_granted`, `ptr_align`, and `host_memory_model_unverified: true`), all bound into the
+  proof cache key. An unshared proof or CT certificate makes no claim about the same bytes in a
+  shared-memory module.
 
 ## Current limits
 

@@ -152,11 +152,10 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). Downstream consumers (`prove`, `side-channel`, and `coverage`) currently refuse
-  threads targets and shared/atomic modules fail-closed
-  (`target-not-implemented` / `cov-target-unsupported`); raw standalone `verify-wasm-leaf`
-  (`--hex` / `--file` without a module header and `hex-index --scope verify-wasm-leaf`) also
-  refuses threads profiles because raw bodies carry no memory/sharedness/import context.
+  or profile). `zero coverage` currently refuses threads targets fail-closed
+  (`cov-target-unsupported`); raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
+  module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
+  raw bodies carry no memory/sharedness/import context.
 - The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
   (`zero verify-wasm-leaf --wasm`), checking the profile's instruction allowlist, bounded `i32`
   and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
@@ -192,10 +191,16 @@ This build implements:
   instructions (with exact-natural-alignment lint, non-minimal `0xfe` LEB128 advisories, and
   atomic read/write search classification) when targeting threads while refusing them under
   legacy targets (scoped `verify-wasm-leaf` stays refused for threads).
-- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64`),
+- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64|wasm32-threads|wasm64-threads`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
-  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` constant-time models, 64-bit `(lo, hi)` taint
-  provenance, and `host_jit_erasure_unverified: true` receipts (`lowering: "wasm64-v1"`).
+  lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` / `wasm32-threads-ct-v1` /
+  `wasm64-threads-ct-v1` constant-time models, 64-bit `(lo, hi)` taint provenance, and
+  `host_jit_erasure_unverified: true` receipts (`lowering: "wasm32-v1"`, `"wasm64-v1"`,
+  `"wasm32-threads-v1"`, `"wasm64-threads-v1"`). Phase 1 `wasm32-threads` and `wasm64-threads`
+  proving and constant-time checks cover **unshared linear-memory (`single-thread-atomics`) modules
+  only** and unconditionally refuse shared-memory modules (`prove-shared-memory-unsupported` /
+  `ct-shared-memory-unsupported`); proofs or CT certificates on an unshared module make no claim
+  about the same bytes in a shared module.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,
