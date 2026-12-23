@@ -18,10 +18,13 @@
  *      cross-context (`main` vs `worker`) and cross-model isolation.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 import {
   WASM_THREADS_ATOMIC_LATENCY_ROWS,
@@ -143,7 +146,69 @@ test("legacy CT SHA-256 digests remain frozen bit-for-bit; new threads CT models
   assert.notEqual(transferTablesWasm32Sha256("wasm64-threads-ct-v1"), transferTablesWasm32Sha256("wasm64-ct-v1"));
 });
 
-test("SMT prover proves unshared atomics, narrow cmpxchg, unreachable wait; refutes buggy CAS, unaligned ptr, reachable wait; refuses shared memory", (t) => {
+test("solver-free prover checks: VC emission, shared-memory refusal, and closed-key v2 receipt validation", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-prove-threads-emit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const mod32 = makeWasmMod({
+    params: [I32],
+    results: [I32],
+    body: [0x20, 0, 0x41, 1, 0xfe, 0x1e, 0x02, 0x00, 0xfe, 0x03, 0x00],
+  });
+  const spec32Text = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "p", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: [
+      { op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u32", v: "65500" } },
+      { op: "eq", a: { op: "bitand", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u32", v: "3" } }, b: { op: "lit", sort: "u32", v: "0" } },
+    ],
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+  });
+  const wasmPath = join(dir, "emit32.wasm");
+  const specPath = join(dir, "emit32.spec.json");
+  writeFileSync(wasmPath, Buffer.from(mod32));
+  writeFileSync(specPath, spec32Text, "utf8");
+
+  const rEmit = runCli([
+    "--experimental=prove", "prove",
+    "--target", "wasm32-threads",
+    "--wasm", wasmPath,
+    "--func", "f",
+    "--spec", specPath,
+    "--solver", "none",
+    "--blocking-context", "worker",
+  ]);
+  assert.equal(rEmit.status, 0, rEmit.stdout + rEmit.stderr);
+  assert.equal(validateProveReportV2(rEmit.stdout).ok, true);
+  const rep = JSON.parse(rEmit.stdout) as Record<string, unknown>;
+  assert.equal(rep.lowering, "wasm32-threads-v1");
+  assert.equal(rep.atomics_count, 2);
+  assert.equal(rep.blocking_context, "worker");
+
+  // Closed-key negative controls: missing threads attestation or threads field on legacy lowering
+  const missing = { ...rep };
+  delete missing.host_memory_model_unverified;
+  assert.equal(validateProveReportV2(JSON.stringify(missing)).ok, false);
+
+  const legacyExtra = { ...rep, lowering: "wasm32-v1", target: "wasm32" };
+  assert.equal(validateProveReportV2(JSON.stringify(legacyExtra)).ok, false);
+
+  // Shared memory strictly refused without needing Z3
+  const sp32 = parseAndValidateSpec(spec32Text, null);
+  assert.equal(sp32.ok, true);
+  if (sp32.ok) {
+    const shared32 = makeWasmMod({ shared: true, params: [I32], results: [I32], body: [0x20, 0] });
+    const e32 = emitWasm32ThreadsProofVcs(shared32, "f", sp32.spec, null);
+    assert.equal(e32.ok, false);
+    if (!e32.ok) assert.equal(e32.code, "prove-shared-memory-unsupported");
+  }
+});
+
+test(
+  "SMT prover proves unshared atomics, narrow cmpxchg, unreachable wait; refutes buggy CAS, unaligned ptr, reachable wait; refuses shared memory",
+  { skip: !HAS_Z3 },
+  (t) => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-prove-threads-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 

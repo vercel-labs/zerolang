@@ -418,6 +418,40 @@
           "enum": [1, 2, 4, 8]
         },
         "host_memory_model_unverified": { "const": true }
+      },
+      "if": {
+        "properties": {
+          "lowering": {
+            "enum": ["wasm32-threads-v1", "wasm64-threads-v1"]
+          }
+        },
+        "required": ["lowering"]
+      },
+      "then": {
+        "required": [
+          "concurrency_model",
+          "shared_memory",
+          "atomics_count",
+          "proof_scope",
+          "blocking_context",
+          "entry_abi_granted",
+          "ptr_align",
+          "host_memory_model_unverified"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["concurrency_model"] },
+            { "required": ["shared_memory"] },
+            { "required": ["atomics_count"] },
+            { "required": ["proof_scope"] },
+            { "required": ["blocking_context"] },
+            { "required": ["entry_abi_granted"] },
+            { "required": ["ptr_align"] },
+            { "required": ["host_memory_model_unverified"] }
+          ]
+        }
       }
     },
     "side_channel_only_receipt": {
