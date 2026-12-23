@@ -9,10 +9,10 @@
     "proof/x86_64/proof.json": "sha256:b8d96951bd269cc950f6fbff25c2408a7ad6f383f1a3d37eb101b41a477e9aea",
     "spec.json": "sha256:c8e5a718cc9ae75fefa84166dcd6f7f1ebbf1b4308337101715f7c93b18739a4",
     "src/x86_64/count_codepoints.hex": "sha256:389813c5abf7cc35387f02f32ffe719c6ab6e8c74fe93ad22c17f9ae29e719c6",
-    "tests/public.json": "sha256:fe491a44ff667f6b0f04ab5a4b140c6006c6ac50222b3ae55c33b5ab2c93a1a6",
+    "tests/public.json": "sha256:1ecb950bc7f35ed408fe47559129f0f52eaf74c5be8ac2021906229c89f6bb87",
     "x86_64/convention.md": "sha256:f3ac956053a71070c3d708f38a08a6e4d0859646d9448e2339534a0067cc7697",
     "x86_64/proof-card.md": "sha256:9b1410a9b0795195848408b2a03991620e045baf844dfceab9d38d88d598ef02"
   },
   "bundle_digest": "sha256:41aecea0f3fa208b62111f7a2980136c3ea5fb989c5228f862257003b3451aca",
-  "tests_digest": "sha256:9dd12736da3332e27e382125638fd8b4404301c3c862b2f2fefd2ada7fd423b7"
+  "tests_digest": "sha256:0e96b95c80fdd8ab7a24bb112fc114a8b22ee9dd4fd3b82aaac7fcd9d16f67bf"
 }

@@ -121,11 +121,26 @@ test(
       const rawHex = codeHexRaw(b.dir, b.hex);
       const pub = JSON.parse(
         readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8"),
-      ) as { cases: { name: string; arg_hex?: string; buf_hex?: string; expected_rax: number }[] };
+      ) as {
+        schema?: string;
+        cases: {
+          name: string;
+          arg_hex?: string;
+          buf_hex?: string;
+          expected_rax?: number;
+          buffers?: Record<string, string>;
+          returns?: Record<string, number>;
+        }[];
+      };
       assert.ok(pub.cases.length >= 8, `${b.id} must have >= 8 public cases`);
 
       for (const tc of pub.cases) {
-        const inputHex = tc.buf_hex ?? tc.arg_hex ?? "";
+        /* The cases moved to a schema keyed by contract names: the bytes live in the one
+         * buffer the routine reads, and the expectation is its one integer return. */
+        const buffer = tc.buffers === undefined ? undefined : Object.values(tc.buffers)[0];
+        const inputHex = tc.buf_hex ?? tc.arg_hex ?? buffer ?? "";
+        const expected = tc.expected_rax ?? (tc.returns === undefined ? undefined : Object.values(tc.returns)[0]);
+        assert.ok(expected !== undefined, `${b.id}/${tc.name} states no expectation`);
         const res = runCli([
           "run-leaf",
           "--profile",
@@ -139,7 +154,7 @@ test(
         const rep = JSON.parse(res.stdout) as { ok: boolean; outcome: string; resultDec: string };
         assert.equal(rep.ok, true);
         assert.equal(rep.outcome, "returned");
-        assert.equal(Number(rep.resultDec), tc.expected_rax, `${b.id}/${tc.name}`);
+        assert.equal(Number(rep.resultDec), expected, `${b.id}/${tc.name}`);
       }
     }
 

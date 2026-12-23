@@ -1,54 +1,175 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "empty",
-      "arg_hex": "",
-      "expected_rax": 0
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
     },
     {
       "name": "single_dash",
-      "arg_hex": "2d",
-      "expected_rax": 0
+      "buffers": {
+        "arg": "2d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 0
+      }
     },
     {
       "name": "positional_word",
-      "arg_hex": "66696c65",
-      "expected_rax": 0
+      "buffers": {
+        "arg": "66696c65"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 0
+      }
     },
     {
       "name": "short_single",
-      "arg_hex": "2d61",
-      "expected_rax": 1
+      "buffers": {
+        "arg": "2d61"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": 1
+      }
     },
     {
       "name": "short_cluster",
-      "arg_hex": "2d6c6168",
-      "expected_rax": 1
+      "buffers": {
+        "arg": "2d6c6168"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 1
+      }
     },
     {
       "name": "short_with_dash_later",
-      "arg_hex": "2d612d",
-      "expected_rax": 1
+      "buffers": {
+        "arg": "2d612d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 1
+      }
     },
     {
       "name": "double_dash_sentinel",
-      "arg_hex": "2d2d",
-      "expected_rax": 2
+      "buffers": {
+        "arg": "2d2d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": 2
+      }
     },
     {
       "name": "long_option",
-      "arg_hex": "2d2d766572626f7365",
-      "expected_rax": 3
+      "buffers": {
+        "arg": "2d2d766572626f7365"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 3
+      }
     },
     {
       "name": "long_option_eq",
-      "arg_hex": "2d2d6f75743d78",
-      "expected_rax": 3
+      "buffers": {
+        "arg": "2d2d6f75743d78"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 3
+      }
     },
     {
       "name": "triple_dash",
-      "arg_hex": "2d2d2d",
-      "expected_rax": 3
+      "buffers": {
+        "arg": "2d2d2d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 3
+      }
     }
   ]
 }
