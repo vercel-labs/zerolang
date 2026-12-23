@@ -74,6 +74,9 @@ export type CatalogCase = {
    */
   pipeIn?: string;
   pipeOut?: string;
+  /** Give the routine its output pipe and discard what it writes, for a routine whose output is
+   *  larger than anything a case can state. The return is still checked. */
+  pipeOutSink?: boolean;
   /**
    * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
    * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
@@ -580,7 +583,8 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "same_process" &&
         key !== "syscalls" &&
         key !== "pipe_in" &&
-        key !== "pipe_out"
+        key !== "pipe_out" &&
+        key !== "pipe_out_sink"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
@@ -645,6 +649,13 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       if (decoded.ok === false) return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
       pipeOut = plainHex(decoded.bytes);
     }
+    const pipeOutSinkRaw = objGet(item, "pipe_out_sink");
+    let pipeOutSink = false;
+    if (pipeOutSinkRaw !== null) {
+      if (asBool(pipeOutSinkRaw) !== true) return refuse("case-pipe-out-sink", at + " pipe_out_sink must be true when named");
+      if (pipeOut !== undefined) return refuse("case-pipe-out-sink", at + " cannot both expect pipe bytes and discard them");
+      pipeOutSink = true;
+    }
     const sameProcessRaw = objGet(item, "same_process");
     let sameProcess = false;
     if (sameProcessRaw !== null) {
@@ -706,7 +717,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -716,7 +727,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink });
   }
   return { ok: true, value: { cases: out } };
 }
