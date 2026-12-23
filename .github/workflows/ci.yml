@@ -20,11 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     # Keep headroom beyond the ~20-minute build + test:node + test:strict:run + test:parity run.
     timeout-minutes: 30
-    env:
-      # Reuse compiled modules across spawned Node processes within this job only.
-      NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
     steps:
       - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
 
       - name: Install clang and lld
         run: |
@@ -241,6 +241,7 @@ jobs:
 
       - name: Run live Z3 + Bitwuzla proofs on ${{ matrix.runtime }} (fails if solvers missing)
         env:
+          ZERO_REQUIRE_Z3: "1"
           ZERO_REQUIRE_BITWUZLA: "1"
         run: pnpm run test:prove:${{ matrix.runtime }}
 
