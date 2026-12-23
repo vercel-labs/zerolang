@@ -26,6 +26,7 @@ export const BUS_ADRALN: number = 1;
 export type PageEntry = {
   data: Uint8Array;
   perms: number;
+  everWritable: boolean;
 };
 
 export type WatchSlotSpec = {
@@ -73,6 +74,12 @@ export class EmuMemory {
   public deadlineMs: number = 0;
   /** Set to true when a bulk page loop aborts due to `deadlineMs`. */
   public timedOut: boolean = false;
+  /** Page indices originally mapped as executable image code (`fileOffset !== null`). */
+  public readonly verifiedExecPages: Set<number> = new Set<number>();
+  /** Executable pages whose protections or mappings were modified at runtime (mprotect/munmap/mmap). */
+  public readonly taintedExecPages: Set<number> = new Set<number>();
+  /** Set to true when any executable image page is re-protected writable/unmapped/remapped or a writable page becomes executable. */
+  public execCodeTampered: boolean = false;
 
   constructor(maxBytes: number) {
     this.maxBytes = maxBytes;
@@ -92,6 +99,36 @@ export class EmuMemory {
       perms: permsLabel(perms),
       fileOffset,
     });
+    if ((perms & PERM_X) !== 0 && fileOffset !== null && size > 0) {
+      const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+      const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+      for (let i = 0; i < numPages; i++) {
+        this.verifiedExecPages.add(startPage + i);
+      }
+    }
+  }
+
+  /** Returns true when `addr` lies on an untainted executable page and no runtime code tampering occurred. */
+  public isVerifiedExecPageIntact(addr: number): boolean {
+    if (this.execCodeTampered) return false;
+    const idx: number = Math.floor(addr / EMU_PAGE_SIZE);
+    return !this.taintedExecPages.has(idx);
+  }
+
+  /** Reads the 4-byte little-endian instruction word at `addr` without mutating fault state, or `-1`. */
+  public peekInsnWord(addr: number): number {
+    if (addr < 0 || (addr & 3) !== 0) return -1;
+    const idx: number = Math.floor(addr / EMU_PAGE_SIZE);
+    const page = this.pages.get(idx);
+    if (page === undefined || page.data.length < EMU_PAGE_SIZE) return -1;
+    const off: number = addr & EMU_PAGE_MASK;
+    return (
+      ((page.data[off] as number) |
+        ((page.data[off + 1] as number) << 8) |
+        ((page.data[off + 2] as number) << 16) |
+        ((page.data[off + 3] as number) << 24)) >>>
+      0
+    );
   }
 
   public hasPage(pageIndex: number): boolean {
@@ -139,10 +176,15 @@ export class EmuMemory {
         return false;
       }
       const idx: number = startPage + i;
+      const isWritable = (perms & PERM_W) !== 0;
+      if (this.verifiedExecPages.has(idx)) {
+        this.taintedExecPages.add(idx);
+        this.execCodeTampered = true;
+      }
       const existing = this.pages.get(idx);
       if (existing === undefined) {
         const data: Uint8Array = perms === PERM_NONE ? new Uint8Array(0) : new Uint8Array(EMU_PAGE_SIZE);
-        this.pages.set(idx, { data, perms });
+        this.pages.set(idx, { data, perms, everWritable: isWritable });
         if (countTowardsRss && perms !== PERM_NONE) {
           this.mappedBytes += EMU_PAGE_SIZE;
         }
@@ -151,6 +193,7 @@ export class EmuMemory {
           existing.data = new Uint8Array(EMU_PAGE_SIZE);
           if (countTowardsRss) this.mappedBytes += EMU_PAGE_SIZE;
         }
+        if (isWritable) existing.everWritable = true;
         existing.perms = perms;
       }
     }
@@ -184,10 +227,25 @@ export class EmuMemory {
         this.timedOut = true;
         return false;
       }
-      const page = this.pages.get(startPage + i) as PageEntry;
+      const idx: number = startPage + i;
+      const page = this.pages.get(idx) as PageEntry;
       if (page.data.length === 0 && perms !== PERM_NONE) {
         page.data = new Uint8Array(EMU_PAGE_SIZE);
         this.mappedBytes += EMU_PAGE_SIZE;
+      }
+      const becomingWritable = (perms & PERM_W) !== 0;
+      const becomingExec = (perms & PERM_X) !== 0;
+      const wasExec = (page.perms & PERM_X) !== 0;
+      if (becomingWritable) {
+        page.everWritable = true;
+      }
+      if (
+        (this.verifiedExecPages.has(idx) && (becomingWritable || page.everWritable || this.taintedExecPages.has(idx))) ||
+        (wasExec && becomingWritable) ||
+        (becomingExec && page.everWritable)
+      ) {
+        this.taintedExecPages.add(idx);
+        this.execCodeTampered = true;
       }
       page.perms = perms;
     }
@@ -208,6 +266,10 @@ export class EmuMemory {
       }
       for (let i = 0; i < toDelete.length; i++) {
         const idx: number = toDelete[i] as number;
+        if (this.verifiedExecPages.has(idx)) {
+          this.taintedExecPages.add(idx);
+          this.execCodeTampered = true;
+        }
         const page = this.pages.get(idx);
         if (page !== undefined) {
           if (page.data.length > 0 && this.mappedBytes >= EMU_PAGE_SIZE) {
@@ -220,6 +282,10 @@ export class EmuMemory {
     }
     for (let i = 0; i < numPages; i++) {
       const idx: number = startPage + i;
+      if (this.verifiedExecPages.has(idx)) {
+        this.taintedExecPages.add(idx);
+        this.execCodeTampered = true;
+      }
       const page = this.pages.get(idx);
       if (page !== undefined) {
         if (page.data.length > 0 && this.mappedBytes >= EMU_PAGE_SIZE) {

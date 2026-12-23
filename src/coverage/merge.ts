@@ -33,17 +33,30 @@ export type MergeCovRawResult =
   | { ok: true; merged: CovRawFile; inputs_total: number; inputs_deduped: number }
   | { ok: false; code: string; message: string };
 
-function subjectsEqual(a: CoverageSubject, b: CoverageSubject): boolean {
+function subjectsCompatible(a: CoverageSubject, b: CoverageSubject): boolean {
   return (
     a.target === b.target &&
     a.image_sha256 === b.image_sha256 &&
-    a.slice_offset === b.slice_offset &&
-    a.slice_length === b.slice_length &&
     a.wasm_func_index === b.wasm_func_index &&
     a.map_digest === b.map_digest &&
     a.selector_mode === b.selector_mode &&
     a.exclusions_digest === b.exclusions_digest
   );
+}
+
+function widenSubject(a: CoverageSubject, b: CoverageSubject): CoverageSubject {
+  if (a.slice_offset === b.slice_offset && a.slice_length === b.slice_length) {
+    return a;
+  }
+  const start = a.slice_offset < b.slice_offset ? a.slice_offset : b.slice_offset;
+  const endA = a.slice_offset + a.slice_length;
+  const endB = b.slice_offset + b.slice_length;
+  const end = endA > endB ? endA : endB;
+  return {
+    ...a,
+    slice_offset: start,
+    slice_length: end - start,
+  };
 }
 
 function hasAnyOverlap(items: readonly string[], set: ReadonlySet<string>): boolean {
@@ -77,19 +90,20 @@ export function mergeCovRawFiles(
   const expectedTestsDigest = options.expectedTestsDigest ?? null;
 
   // Validate every input against optional seal policy, map, and subject compatibility.
-  const baseSubject = (files[0] as CovRawFile).subject;
+  let mergedSubject: CoverageSubject = (files[0] as CovRawFile).subject;
   let allDirect = true;
   let allSealedValid = true;
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i] as CovRawFile;
-    if (!subjectsEqual(baseSubject, f.subject)) {
+    if (!subjectsCompatible(mergedSubject, f.subject)) {
       return {
         ok: false,
         code: "cov-merge-incompatible",
         message: "counter file " + String(i) + " subject does not match first counter file",
       };
     }
+    mergedSubject = widenSubject(mergedSubject, f.subject);
     if (map !== null) {
       if (
         f.subject.target !== map.target ||
@@ -191,8 +205,6 @@ export function mergeCovRawFiles(
         message: "counter file " + f.run_id + " shares identical constituent lineage with conflicting payload " + existingForLineage,
       };
     }
-    // A verified single-constituent leaf whose content-addressed run_id is already absorbed
-    // inside a previously merged file is provably identical and deduplicates cleanly.
     if (f.constituent_run_ids.length === 1 && f.constituent_run_ids[0] === f.run_id && absorbedIds.has(f.run_id)) {
       deduped += 1;
       continue;
@@ -324,7 +336,7 @@ export function mergeCovRawFiles(
   const sealKey = allDirect && allSealedValid && evaluatorKey !== null ? evaluatorKey : null;
   const merged = buildCovRawFile({
     provenance,
-    subject: baseSubject,
+    subject: mergedSubject,
     manifest,
     entries,
     insns,

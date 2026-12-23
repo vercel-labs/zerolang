@@ -23,6 +23,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
@@ -65,6 +66,10 @@ export type FuzzOptions = {
    * bytes into a fresh read-only fixture file and substitutes `@FILE@` (or appends the path).
    */
   fuzzFile?: string | null;
+  /** Optional per-case coverage sink factory, invoked only on main iterations (never probes or shrinks). */
+  coverageFactory?: (() => Arm64CoverageSink | null) | null;
+  /** Optional callback after each main iteration finishes with its outcome string. */
+  onCaseComplete?: ((outcome: string) => void) | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -267,6 +272,7 @@ function runCase(
   input: readonly number[],
   tempFixtureDir: string | null,
   guestFilePath: string | null,
+  coverage: Arm64CoverageSink | null,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
@@ -287,6 +293,7 @@ function runCase(
     maxInput: options.maxInput,
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
+    coverage,
   });
   return { reply, argv };
 }
@@ -423,7 +430,11 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     /* The case loop. Each iteration advances the generator once, whatever the last case did. */
     for (let iteration = 1; iteration <= options.iterations; iteration++) {
       const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
-      const ran = runCase(options, input, tempFixtureDir, guestFilePath);
+      const covSink =
+        options.coverageFactory !== undefined && options.coverageFactory !== null
+          ? options.coverageFactory()
+          : null;
+      const ran = runCase(options, input, tempFixtureDir, guestFilePath, covSink);
       const reply: RunReply = ran.reply;
       if (reply.error !== "") {
         return {
@@ -436,6 +447,9 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       cases += 1;
       const found: Case = describe(reply, map);
       const outcome: string = found.run.outcome;
+      if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
+        options.onCaseComplete(outcome);
+      }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
       if (outcome !== "fault") {
@@ -456,7 +470,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       let chosenArgv: string[] = ran.argv;
       if (options.shrink && input.length > 0) {
         const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
-          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath);
+          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath, null);
           shrinkCases += 1;
           if (attempt.reply.error !== "") {
             return false;

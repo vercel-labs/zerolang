@@ -22,7 +22,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["read", ["project", "range", "flow"]],
   ["edit", ["project", "range", "offset", "expected", "new"]],
   ["write", ["project", "range", "leaf-hex", "leaf", "leaf-file", "intent-file", "tests-file"]],
-  ["test", ["project", "range", "scripts", "dir", "timeout-ms"]],
+  ["test", ["project", "range", "scripts", "dir", "timeout-ms", "coverage", "coverage-dir"]],
   ["revisions", ["project"]],
   ["receipt", ["project"]],
   ["rollback", ["project", "to"]],
