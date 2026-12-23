@@ -86,6 +86,7 @@ export {
 } from "./i64.ts";
 export {
   DEFAULT_LIMITS,
+  DEFAULT_MAX_VIRTUAL_WAIT_NS,
   VAL_EXTERNREF,
   VAL_F32,
   VAL_F64,
@@ -120,6 +121,7 @@ export {
   type HostTable,
   type ImportEntry,
   type InstantiateOptions,
+  type InterferenceOptions,
   type MemoryAccessEvent,
   type ReturnEvent,
   type RuntimeLimits,
