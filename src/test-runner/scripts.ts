@@ -13,11 +13,28 @@
  *   author test scripts never grade themselves.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { ensureSafeDirNoSymlink } from "../coverage/safe-io.ts";
+import {
+  isWithinRoot,
+  normalizeDarwinSystemPath,
+  pinSafeDirIdentity,
+  verifySafeDirIdentity,
+  writeFileSafeNoFollow,
+} from "../coverage/safe-io.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
 
@@ -733,6 +750,73 @@ export function runProjectTestScripts(
     }
   }
 
+  // Prepare and validate coverage output BEFORE probeOsSandbox:
+  // 1. Refuse any coverageDir overlapping an evaluator-key path or key parent dir.
+  // 2. Pin safeCovDir by open(O_DIRECTORY|O_NOFOLLOW) and record (dev, ino) to detect ancestor swaps.
+  // 3. Stage script coverage inside an evaluator-owned 0700 subdir of isolatedHome so bwrap NEVER
+  //    mounts any author-reachable directory read/write and probeOsSandbox audits the exact mount set.
+  let safeCovDir: string | null = null;
+  let covRootBound: string | null = null;
+  let covPinnedFd: number = -1;
+  let covPinnedDev: number = -1;
+  let covPinnedIno: number = -1;
+  let covStageDir: string | null = null;
+
+  const closePinnedCovFd = (): void => {
+    if (covPinnedFd >= 0) {
+      try {
+        closeSync(covPinnedFd);
+      } catch {
+        // ignore close failure
+      }
+      covPinnedFd = -1;
+    }
+  };
+
+  if (coverageDir !== null && coverageDir.trim().length > 0) {
+    try {
+      const normCov = normalizeDarwinSystemPath(resolve(coverageDir.trim()));
+      // Refuse if normCov contains, equals, or sits inside any evaluator-key path
+      // (or sits inside a dedicated `.zerolang`/`zerolang` evaluator key directory).
+      const allKeyPaths: string[] = [...existingKeyPaths, ...candidateKeyPaths];
+      for (let ki = 0; ki < allKeyPaths.length; ki++) {
+        const kp = normalizeDarwinSystemPath(resolve(allKeyPaths[ki] as string));
+        const kpDir = normalizeDarwinSystemPath(dirname(kp));
+        const kpDirName = basename(kpDir);
+        const dedicatedKeyDir = kpDirName === ".zerolang" || kpDirName === "zerolang";
+        if (
+          isWithinRoot(kp, normCov) ||
+          isWithinRoot(normCov, kp) ||
+          (dedicatedKeyDir && isWithinRoot(normCov, kpDir))
+        ) {
+          throw new Error("coverage directory overlaps evaluator key path: " + normCov);
+        }
+      }
+      covRootBound = isWithinRoot(normCov, rootReal) ? rootReal : null;
+      const pinned = pinSafeDirIdentity(normCov, covRootBound);
+      safeCovDir = pinned.path;
+      covPinnedFd = pinned.fd;
+      covPinnedDev = pinned.dev;
+      covPinnedIno = pinned.ino;
+      covStageDir = join(isolatedHome, "zero-cov-stage");
+      mkdirSync(covStageDir, { mode: 0o700 });
+    } catch (err) {
+      closePinnedCovFd();
+      rmSync(isolatedHome, { recursive: true, force: true });
+      return {
+        ok: false,
+        code: "cov-write-failed",
+        message: "cannot prepare coverage directory: " + (err instanceof Error ? err.message : String(err)),
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
+    }
+  }
+
   const nodeExec = resolveNodeExecutable();
   const sandbox = probeOsSandbox(
     zRoot,
@@ -744,6 +828,7 @@ export function runProjectTestScripts(
     nodeExec,
   );
   if (sandbox.kind === "none") {
+    closePinnedCovFd();
     rmSync(isolatedHome, { recursive: true, force: true });
     return {
       ok: false,
@@ -772,35 +857,48 @@ export function runProjectTestScripts(
   childEnv.ZEROLANG_TEST_TS = join(harnessDir, "index.ts");
   childEnv.ZEROLANG_CLI = join(zRoot, "src", "cli.ts");
   childEnv.ZEROLANG_ROOT = zRoot;
-  let safeCovDir: string | null = null;
-  if (coverageDir !== null && coverageDir.trim().length > 0) {
-    try {
-      safeCovDir = ensureSafeDirNoSymlink(coverageDir.trim(), null);
-      childEnv.ZERO_COVERAGE_DIR = safeCovDir;
-    } catch (err) {
-      rmSync(isolatedHome, { recursive: true, force: true });
-      return {
-        ok: false,
-        code: "cov-write-failed",
-        message: "cannot prepare coverage directory: " + (err instanceof Error ? err.message : String(err)),
-        mode: "scripts",
-        root: rootReal,
-        passed: 0,
-        failed: 0,
-        durationMs: Date.now() - startedAt,
-        suites: [],
-      };
-    }
+  if (covStageDir !== null) {
+    childEnv.ZERO_COVERAGE_DIR = covStageDir;
   }
+
+  const verifyPinnedCovDir = (): void => {
+    if (safeCovDir === null || covPinnedFd < 0) return;
+    verifySafeDirIdentity(safeCovDir, covRootBound, covPinnedDev, covPinnedIno);
+  };
+
+  const flushStagedCoverage = (): void => {
+    if (safeCovDir === null || covStageDir === null) return;
+    verifyPinnedCovDir();
+    const names = readdirSync(covStageDir).slice().sort();
+    for (let ni = 0; ni < names.length; ni++) {
+      const name = names[ni] as string;
+      if (!name.endsWith(".covraw.json")) continue;
+      const src = join(covStageDir, name);
+      const st = lstatSync(src);
+      if (st.isSymbolicLink() || !st.isFile() || st.size > 16 * 1024 * 1024) {
+        throw new Error("refusing unexpected staged coverage entry: " + name);
+      }
+      const text = readFileSync(src, "utf8");
+      writeFileSafeNoFollow(join(safeCovDir, name), text, covRootBound);
+      unlinkSync(src);
+    }
+  };
 
   const usePytest = hasPy && detectPytest(sandbox, childEnv, isolatedHome);
 
   const suites: ScriptSuiteOutcome[] = [];
   let passed = 0;
   let failed = 0;
+  let covError: string | null = null;
 
   try {
     for (let i = 0; i < found.length; i++) {
+      try {
+        verifyPinnedCovDir();
+      } catch (err) {
+        covError = err instanceof Error ? err.message : String(err);
+        break;
+      }
       const item = found[i] as { absPath: string; relPath: string; lang: "ts" | "py" };
       const t0 = Date.now();
       let cmd: string;
@@ -823,8 +921,9 @@ export function runProjectTestScripts(
       let spawnArgs = cmdArgs;
       if (sandbox.kind === "bwrap") {
         spawnCmd = "bwrap";
-        const extraBind: string[] = safeCovDir !== null ? ["--bind", safeCovDir, safeCovDir] : [];
-        spawnArgs = [...sandbox.bwrapPrefix, ...extraBind, "--", cmd, ...cmdArgs];
+        // bwrapPrefix ALREADY mounts isolatedHome (which contains covStageDir) and passed probeOsSandbox.
+        // Never bind safeCovDir directly into bwrap.
+        spawnArgs = [...sandbox.bwrapPrefix, "--", cmd, ...cmdArgs];
       } else if (sandbox.kind === "seatbelt") {
         spawnCmd = "/usr/bin/sandbox-exec";
         spawnArgs = ["-p", sandbox.seatbeltProfile, cmd, ...cmdArgs];
@@ -844,9 +943,30 @@ export function runProjectTestScripts(
         stdout: truncateCapture(res.stdout ?? ""),
         stderr: truncateCapture((res.stderr ?? "") + stderrExtra),
       });
+      try {
+        flushStagedCoverage();
+      } catch (err) {
+        covError = err instanceof Error ? err.message : String(err);
+        break;
+      }
     }
   } finally {
+    closePinnedCovFd();
     rmSync(isolatedHome, { recursive: true, force: true });
+  }
+
+  if (covError !== null) {
+    return {
+      ok: false,
+      code: "cov-write-failed",
+      message: "coverage directory tampered or unwritable: " + covError,
+      mode: "scripts",
+      root: rootReal,
+      passed,
+      failed,
+      durationMs: Date.now() - startedAt,
+      suites,
+    };
   }
 
   return {

@@ -420,5 +420,29 @@ test("security regression: wasm export names with newlines/control chars cannot 
     assert.equal(collideJson.summary.routines.covered, 1);
     assert.equal(collideJson.routines.length, 2);
     assert.notEqual(collideJson.routines[0]!.range_id, collideJson.routines[1]!.range_id);
+
+    // 3. Regression (PR #758): default `zero fuzz --project <wasm-project> --coverage` without
+    // --coverage-dir writes to the evaluator-owned coverage root outside the project tree
+    // (never <project>/.zero-coverage) so helperless hosts succeed cleanly!
+    const wasmProj = join(work, "wasm-fuzz-default-proj");
+    mkdirSync(join(wasmProj, "tests"), { recursive: true });
+    writeFileSync(join(wasmProj, "app"), wasmCollide);
+    writeFileSync(join(wasmProj, "intent.md"), "# wasm fuzz default dir test\n", "utf8");
+    writeFileSync(join(wasmProj, "tests", "public.json"), JSON.stringify({ cases: [] }), "utf8");
+    writeFileSync(
+      join(wasmProj, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [{ range_id: "fn0", file_offset: 0, capacity: 128, used_length: wasmCollide.length, allowed_edges: [] }],
+      }),
+      "utf8",
+    );
+    const fuzzDef = runCli(["fuzz", "--project", wasmProj, "--iterations", "3", "--seed", "1", "--coverage"]);
+    assert.equal(fuzzDef.status, 0, fuzzDef.stderr || fuzzDef.stdout);
+    const fuzzDefJson = JSON.parse(fuzzDef.stdout) as { coverage_file?: string };
+    assert.ok(typeof fuzzDefJson.coverage_file === "string" && fuzzDefJson.coverage_file.length > 0);
+    assert.equal(fuzzDefJson.coverage_file.startsWith(wasmProj + "/"), false);
   });
 });
