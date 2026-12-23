@@ -34,7 +34,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { guestBinaryPath } from "../host/guest-exec.ts";
 
@@ -72,9 +72,110 @@ function lstatOrNull(p: string): Stats | null {
   }
 }
 
-function isWithinRoot(candidate: string, root: string): boolean {
-  const rel = relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
+/** Returns true when `p` is absolute on POSIX or Windows (leading `/`, `\`, UNC `\\`, or `X:` drive prefix). */
+export function isAbsoluteOrDriveQualified(p: string): boolean {
+  if (p.length === 0) return false;
+  if (p[0] === "/" || p[0] === "\\") return true;
+  if (p.length >= 2 && p[1] === ":" && /^[A-Za-z]$/.test(p[0] as string)) return true;
+  return isAbsolute(p);
+}
+
+/** Extracts normalized volume/root prefix (`"c:"`, `"//host/share"`, `"/"`) or `""` when unrooted. */
+function pathVolumePrefix(p: string): string {
+  const norm = p.replace(/\\/g, "/");
+  if (norm.length >= 2 && norm[1] === ":" && /^[A-Za-z]$/.test(norm[0] as string)) {
+    return norm.slice(0, 2).toLowerCase();
+  }
+  if (norm.startsWith("//")) {
+    const rest = norm.slice(2);
+    const parts = rest.split("/");
+    if (parts.length >= 2 && (parts[0] as string).length > 0 && (parts[1] as string).length > 0) {
+      return "//" + (parts[0] as string).toLowerCase() + "/" + (parts[1] as string).toLowerCase();
+    }
+    return "//";
+  }
+  if (norm.startsWith("/")) return "/";
+  return "";
+}
+
+function isWindowsStylePath(p: string): boolean {
+  if (p.length >= 2 && p[1] === ":" && /^[A-Za-z]$/.test(p[0] as string)) return true;
+  if (p.startsWith("\\\\") || p.startsWith("//")) return true;
+  return false;
+}
+
+function normalizeForContainment(rawPath: string, platform: string): string {
+  if (isWindowsStylePath(rawPath)) {
+    const slashed = rawPath.replace(/\\/g, "/");
+    const vol = pathVolumePrefix(slashed);
+    const rest = slashed.slice(vol.length);
+    const parts = rest.split("/");
+    const stack: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i] as string;
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") {
+        if (stack.length > 0) stack.pop();
+        continue;
+      }
+      stack.push(seg);
+    }
+    return stack.length === 0 ? vol + "/" : vol + "/" + stack.join("/");
+  }
+  return normalizeDarwinSystemPath(resolve(rawPath), platform);
+}
+
+function isBareVolumeRoot(norm: string): boolean {
+  if (norm === "/" || norm === "\\") return true;
+  const vol = pathVolumePrefix(norm);
+  if (vol === "" || vol === "/") return norm === "/";
+  const trimmed = norm.replace(/\\/g, "/").replace(/\/+$/, "");
+  return trimmed.toLowerCase() === vol;
+}
+
+/**
+ * Returns true iff `candidate` is equal to or strictly inside `root` on the same
+ * filesystem volume/drive. Fails closed on cross-drive Windows paths (`D:\...` vs `C:\...`),
+ * UNC mismatches, drive-qualified `path.relative()` outputs, and `..` traversal segments.
+ */
+export function isWithinRoot(candidate: string, root: string): boolean {
+  if (candidate.length === 0 || root.length === 0) return false;
+  const winMode = isWindowsStylePath(candidate) || isWindowsStylePath(root);
+  const normC = winMode ? normalizeForContainment(candidate, "win32") : candidate.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  const normR = winMode ? normalizeForContainment(root, "win32") : root.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  const volC = pathVolumePrefix(normC);
+  const volR = pathVolumePrefix(normR);
+  if (volC === "" || volR === "" || volC !== volR) return false;
+
+  const cmpC = (winMode ? normC.toLowerCase() : normC).replace(/\/+$/, "") || volC;
+  const cmpR = (winMode ? normR.toLowerCase() : normR).replace(/\/+$/, "") || volR;
+  if (cmpC !== cmpR) {
+    const prefix = cmpR.endsWith("/") ? cmpR : cmpR + "/";
+    if (!cmpC.startsWith(prefix)) return false;
+    const tail = cmpC.slice(prefix.length);
+    if (isAbsoluteOrDriveQualified(tail)) return false;
+    const segs = tail.split("/");
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i] as string;
+      if (s === ".." || s === "." || s.includes(":")) return false;
+    }
+  }
+
+  // Cross-check native path.relative() when running on matching path style and reject absolute/drive-qualified results.
+  if (!winMode || process.platform === "win32") {
+    const rel = relative(root, candidate);
+    if (rel === "") return true;
+    if (
+      rel === ".." ||
+      rel.startsWith(".." + sep) ||
+      rel.startsWith("../") ||
+      rel.startsWith("..\\") ||
+      isAbsoluteOrDriveQualified(rel)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function currentUidLabel(): string {
@@ -142,12 +243,14 @@ export function isTrustedEvaluatorRootPath(
   platform: string = process.platform,
   explicitRoots?: readonly string[],
 ): boolean {
-  const norm = normalizeDarwinSystemPath(resolve(absPath), platform);
-  const normTmp = normalizeDarwinSystemPath(resolve(tmpdir()), platform);
+  const norm = normalizeForContainment(absPath, platform);
+  const normTmp = normalizeForContainment(tmpdir(), platform);
+  const cmpTmp = platform === "win32" ? normTmp.toLowerCase() : normTmp;
   const roots = explicitRoots !== undefined ? explicitRoots : getTrustedEvaluatorRoots(platform);
   for (let i = 0; i < roots.length; i++) {
-    const nr = normalizeDarwinSystemPath(resolve(roots[i] as string), platform);
-    if (nr === "/" || nr === normTmp) continue;
+    const nr = normalizeForContainment(roots[i] as string, platform);
+    const cmpNr = platform === "win32" ? nr.toLowerCase() : nr;
+    if (isBareVolumeRoot(nr) || cmpNr === cmpTmp) continue;
     if (isWithinRoot(norm, nr)) return true;
   }
   return false;

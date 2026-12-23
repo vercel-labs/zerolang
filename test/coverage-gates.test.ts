@@ -10,7 +10,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
+import {
+  isAbsoluteOrDriveQualified,
+  isTrustedEvaluatorRootPath,
+  isWithinRoot,
+  normalizeDarwinSystemPath,
+  openSafeDirFd,
+  writeFileInSafeDirFd,
+} from "../src/coverage/safe-io.ts";
 
 import {
   COVERAGE_EXCLUSIONS_POLICY_SCHEMA,
@@ -742,5 +749,84 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
       isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
       false,
     );
+
+    // 13. Windows cross-drive containment regression (D:\... vs C:\... must fail closed)
+    assert.equal(isAbsoluteOrDriveQualified("D:\\evil\\out.json"), true);
+    assert.equal(isWithinRoot("D:\\evil\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("\\\\evil\\share\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("C:\\Users\\eval\\cov\\sub\\out.json", "C:\\Users\\eval\\cov"), true);
+    assert.equal(isTrustedEvaluatorRootPath("D:\\evil\\out.json", "win32", ["C:\\Users\\eval\\cov"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("C:\\Users\\eval\\cov\\out.json", "win32", ["C:\\Users\\eval\\cov"]), true);
+
+    // 14. coverage export AND coverage show MUST enforce --exclusions-policy max_excluded_pct (fail closed!)
+    writeFileSync(
+      exclPath,
+      JSON.stringify({ schema: COVERAGE_EXCLUSIONS_SCHEMA, max_exclusions: 4, entries: [validEntry] }, null, 2),
+      "utf8",
+    );
+    const tightExportOut = join(work, "tight-export.info");
+    const tightExpRes = runCli([
+      "coverage",
+      "export",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--exclusions",
+      exclPath,
+      "--exclusions-policy",
+      tightPolPath,
+      "--format",
+      "lcov",
+      "-o",
+      tightExportOut,
+    ]);
+    assert.equal(tightExpRes.status, 1);
+    assert.equal((JSON.parse(tightExpRes.stdout) as { code: string }).code, "cov-exclusion-budget-exceeded");
+    assert.equal(existsSync(tightExportOut), false);
+
+    const tightShowRes = runCli([
+      "coverage",
+      "show",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--exclusions",
+      exclPath,
+      "--exclusions-policy",
+      tightPolPath,
+    ]);
+    assert.equal(tightShowRes.status, 1);
+    assert.equal((JSON.parse(tightShowRes.stdout) as { code: string }).code, "cov-exclusion-budget-exceeded");
+
+    // 15. gross.lines MUST NOT count a source line as covered when it contains both a covered
+    // instruction and an excluded (uncovered) instruction (while adjusted lines DOES count it covered)!
+    const mixedSrc = join(work, "mixed-line.hex");
+    // Put ALL instructions of the routine on a single hex line so line 1 contains both executed and excluded insns!
+    const allBytesHex = Array.from(loaded.project.app).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    writeFileSync(mixedSrc, "0000: " + allBytesHex + "\n", "utf8");
+    const mixedRep = runCli([
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--counters",
+      covDir,
+      "--exclusions",
+      exclPath,
+      "--source",
+      mixedSrc,
+      "--json",
+    ]);
+    assert.equal(mixedRep.status, 0, mixedRep.stderr || mixedRep.stdout);
+    const mixedJson = JSON.parse(mixedRep.stdout) as {
+      summary: { lines: { total: number; tested_only: number } };
+      gross: { lines: { total: number; tested_only: number } };
+    };
+    assert.equal(mixedJson.summary.lines.total, 1);
+    assert.equal(mixedJson.summary.lines.tested_only, 1);
+    assert.equal(mixedJson.gross.lines.total, 1);
+    assert.equal(mixedJson.gross.lines.tested_only, 0);
   });
 });
