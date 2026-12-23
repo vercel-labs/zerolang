@@ -16,8 +16,8 @@ import type { ContractParam, ContractReturn, RoutineContract } from "./schema.ts
 
 export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
-export type CaseF32 = { kind: "f32"; hex: string };
-export type CaseVec4F = { kind: "vec4f"; hex: string };
+export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
+export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
 
 export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | { kind: "null" } | CaseF32 | CaseVec4F;
@@ -236,12 +236,25 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     return { kind: "param", param };
   }
   const bytesKind = ret.kind === "f32" ? 4 : 16;
-  if (keys.length !== 1 || keys[0] !== "bytes") return null;
+  /* A float return may name a tolerance, because a routine the contract calls approximate
+   * cannot be compared byte for byte against a reference computed in exact arithmetic. */
+  const allowed = ["bytes", "tolerance"];
+  for (const key of keys) {
+    if (!allowed.includes(key)) return null;
+  }
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
   const bytes = hexBytes(hex);
   if (bytes === null || bytes.length !== bytesKind) return null;
-  return ret.kind === "f32" ? { kind: "f32", hex } : { kind: "vec4f", hex };
+  const toleranceRaw = objGet(obj, "tolerance");
+  let tolerance: number | undefined = undefined;
+  if (toleranceRaw !== null) {
+    const number = typeof toleranceRaw === "object" && toleranceRaw.kind === "num" ? (toleranceRaw as { value: number }).value : null;
+    if (number === null || !(number >= 0) || !Number.isFinite(number)) return null;
+    tolerance = number;
+  }
+  if (ret.kind === "f32") return { kind: "f32", hex, tolerance };
+  return { kind: "vec4f", hex, tolerance };
 }
 
 /** Parses one bundle's `tests/public.json` against its contract, refusing anything ambiguous. */
