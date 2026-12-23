@@ -5,11 +5,16 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import {
+  defaultEvaluatorCoverageDir,
+  isTrustedEvaluatorRootPath,
+  writeFileSafeNoFollow,
+} from "../src/coverage/safe-io.ts";
 import { guestBinaryPath } from "../src/host/guest-exec.ts";
 
 import {
@@ -728,6 +733,42 @@ test("security regression: zero coverage merge refuses leaf and ancestor symlink
         encoding: "utf8",
       });
       assert.equal(escRun.status, 1);
+    }
+
+    // 4. Fail-before/pass-after regression: when guest-exec is absent, NEVER fall back to path-based writes
+    // inside a project checkout or bare /tmp — ONLY private 0700 evaluator-owned roots are permitted!
+    assert.equal(isTrustedEvaluatorRootPath(join(projDir, "merged.covraw.json")), false);
+    assert.throws(
+      () => writeFileSafeNoFollow(join(projDir, "no-helper.covraw.json"), "{}\n", projDir, ""),
+      /refusing path-based coverage write/,
+    );
+    assert.throws(
+      () => writeFileSafeNoFollow(join(work, "bare-tmp.covraw.json"), "{}\n", null, ""),
+      /refusing path-based coverage write/,
+    );
+    // Private 0700 evaluator-owned dir outside project succeeds even without guest-exec; 0755 dir is refused!
+    const prevHome = process.env["ZERO_COVERAGE_HOME"];
+    const privHome = join(work, "private-eval-home");
+    const sharedHome = join(work, "shared-eval-home");
+    mkdirSync(sharedHome, { recursive: true });
+    chmodSync(sharedHome, 0o755);
+    try {
+      process.env["ZERO_COVERAGE_HOME"] = privHome;
+      const evalOut = join(defaultEvaluatorCoverageDir(projDir), "safe.covraw.json");
+      writeFileSafeNoFollow(evalOut, "{\"ok\":true}\n", null, "");
+      assert.equal(readFileSync(evalOut, "utf8"), "{\"ok\":true}\n");
+      if (process.platform !== "win32") {
+        assert.equal(statSync(privHome).mode & 0o077, 0);
+      }
+
+      process.env["ZERO_COVERAGE_HOME"] = sharedHome;
+      assert.throws(
+        () => writeFileSafeNoFollow(join(defaultEvaluatorCoverageDir(projDir), "bad.covraw.json"), "{}\n", null, ""),
+        /refusing shared or non-0700/,
+      );
+    } finally {
+      if (prevHome === undefined) delete process.env["ZERO_COVERAGE_HOME"];
+      else process.env["ZERO_COVERAGE_HOME"] = prevHome;
     }
   } finally {
     if (prevKey === undefined) delete process.env[KEY_PATH_ENV];
