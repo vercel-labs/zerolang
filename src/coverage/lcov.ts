@@ -10,21 +10,11 @@
  * and guarantees a `DA:` record for every `BRDA:` line.
  */
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  type Stats,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { closeSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import type { ValidatedExclusions } from "./exclusions.ts";
+import { openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow, type SafeDirHandle } from "./safe-io.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -38,9 +28,7 @@ import {
   type MappedRoutine,
 } from "./types.ts";
 
-const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const EXCLUSIVE_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
+export { writeFileSafeNoFollow };
 
 export type LcovEmitOptions = {
   listingDir: string;
@@ -75,6 +63,20 @@ export function sanitizeLcovTestName(name: string): string {
  * SHA-256 hash of the raw `range_id`, preventing collisions across distinct range IDs
  * (such as `foo` vs `foo.hex`, `core/foo` vs `core_foo`, or case variants).
  */
+/** Sanitizes an LCOV `FN`/`FNDA` routine name against control characters and commas. */
+export function sanitizeLcovFnName(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2c) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else {
+      out += raw[i] as string;
+    }
+  }
+  return out.length > 0 ? out : "unnamed";
+}
+
 export function sanitizeListingFilename(rangeId: string): string {
   const cleaned = rangeId.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
   const base = cleaned.length > 0 ? cleaned.slice(0, 64) : "routine";
@@ -84,89 +86,6 @@ export function sanitizeListingFilename(rangeId: string): string {
 
 function normalizePosixPath(p: string): string {
   return p.split("\\").join("/");
-}
-
-function lstatOrNull(path: string): Stats | null {
-  try {
-    return lstatSync(path);
-  } catch {
-    return null;
-  }
-}
-
-/** Ensures `dir` is a real non-symlink directory (creating it if absent). */
-function ensureSafeListingDir(dir: string): string {
-  const resolvedDir = resolve(dir);
-  const existing = lstatOrNull(resolvedDir);
-  if (existing !== null) {
-    if (existing.isSymbolicLink() || !existing.isDirectory()) {
-      throw new Error("listing directory must be a real directory, not a symlink or file: " + dir);
-    }
-  } else {
-    mkdirSync(resolvedDir, { recursive: true });
-    const created = lstatSync(resolvedDir);
-    if (created.isSymbolicLink() || !created.isDirectory()) {
-      throw new Error("listing directory must be a real directory: " + dir);
-    }
-  }
-  return resolvedDir;
-}
-
-/**
- * Writes `content` to `destPath` strictly inside `resolvedDir`, refusing any pre-existing
- * symlink (including broken symlinks) or non-regular file at `destPath` and creating the
- * staged file with `O_EXCL | O_NOFOLLOW`.
- */
-export function writeFileSafeNoFollow(destPath: string, content: string, resolvedDir: string | null): void {
-  const resolvedDest = resolve(destPath);
-  if (resolvedDir !== null) {
-    const prefix = resolvedDir.endsWith(sep) ? resolvedDir : resolvedDir + sep;
-    if (!resolvedDest.startsWith(prefix)) {
-      throw new Error("refusing to write outside listing directory: " + destPath);
-    }
-  }
-  const before = lstatOrNull(resolvedDest);
-  if (before !== null && (before.isSymbolicLink() || !before.isFile())) {
-    throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-  }
-
-  const nonce = createHash("sha256")
-    .update(resolvedDest + ":" + String(process.pid) + ":" + String(Date.now()) + ":" + String(content.length))
-    .digest("hex")
-    .slice(0, 12);
-  const tmpPath = resolvedDest + ".tmp-" + nonce;
-  const buf = Buffer.from(content, "utf8");
-  let fd = -1;
-  try {
-    fd = openSync(tmpPath, EXCLUSIVE_WRITE_FLAGS, 0o600);
-    let written = 0;
-    while (written < buf.length) {
-      const n = writeSync(fd, buf, written, buf.length - written);
-      if (n <= 0) break;
-      written += n;
-    }
-    closeSync(fd);
-    fd = -1;
-    const after = lstatOrNull(resolvedDest);
-    if (after !== null && (after.isSymbolicLink() || !after.isFile())) {
-      throw new Error("refusing to overwrite symlink or non-regular file: " + destPath);
-    }
-    renameSync(tmpPath, resolvedDest);
-  } catch (err) {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore close failure
-      }
-    }
-    try {
-      if (lstatOrNull(tmpPath) !== null) unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
 }
 
 /**
@@ -213,17 +132,27 @@ export function emitLcovTested(
   const selected: MappedRoutine[] = [];
   for (let i = 0; i < map.routines.length; i++) {
     const r = map.routines[i] as MappedRoutine;
-    if (scope === "all" || r.scope === "authored") {
-      selected.push(r);
+    if (scope !== "all" && r.scope !== "authored") continue;
+    // Match summary.ts: omit routines whose every executable instruction is excluded.
+    if (r.insns.length > 0 && excludedSet.size > 0) {
+      let allExcluded = true;
+      for (let j = 0; j < r.insns.length; j++) {
+        if (!excludedSet.has(r.insns[j]!.image_offset)) {
+          allExcluded = false;
+          break;
+        }
+      }
+      if (allExcluded) continue;
     }
+    selected.push(r);
   }
   selected.sort((a, b) =>
     a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
   );
 
-  let resolvedListingDir: string | null = null;
+  let listingHandle: SafeDirHandle | null = null;
   if (writeListings && selected.length > 0) {
-    resolvedListingDir = ensureSafeListingDir(options.listingDir);
+    listingHandle = openSafeDirFd(options.listingDir, null);
   }
 
   const out: string[] = [];
@@ -234,6 +163,7 @@ export function emitLcovTested(
   let totalBrf = 0;
   let totalBrh = 0;
 
+  try {
   for (let ri = 0; ri < selected.length; ri++) {
     const routine = selected[ri] as MappedRoutine;
     let sfPath: string;
@@ -253,13 +183,15 @@ export function emitLcovTested(
       }
       usedListingKeys.add(dedupeKey);
 
-      const diskPath = join(options.listingDir, fileName);
-      if (writeListings) {
+      let diskPath: string;
+      if (writeListings && listingHandle !== null) {
         const listingLines: string[] = [];
         for (let i = 0; i < routine.lines.length; i++) {
           listingLines.push((routine.lines[i] as MappedLine).text);
         }
-        writeFileSafeNoFollow(diskPath, listingLines.join("\n") + "\n", resolvedListingDir);
+        diskPath = writeFileInSafeDirFd(listingHandle, fileName, listingLines.join("\n") + "\n");
+      } else {
+        diskPath = join(options.listingDir, fileName);
       }
       listingFiles.push(diskPath);
       sfPath = normalizePosixPath(options.useRelativeSf === true ? diskPath : resolve(diskPath));
@@ -269,10 +201,11 @@ export function emitLcovTested(
     const entryHits =
       entryRec === undefined ? 0 : effectiveHits(entryRec.test_entries, entryRec.fuzz_entries);
 
+    const safeFnName = sanitizeLcovFnName(routine.range_id);
     out.push("TN:" + testName);
     out.push("SF:" + sfPath);
-    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + routine.range_id);
-    out.push("FNDA:" + String(entryHits) + "," + routine.range_id);
+    out.push("FN:" + String(routine.start_line) + "," + String(routine.end_line) + "," + safeFnName);
+    out.push("FNDA:" + String(entryHits) + "," + safeFnName);
     out.push("FNF:1");
     out.push("FNH:" + (entryHits > 0 ? "1" : "0"));
 
@@ -347,6 +280,15 @@ export function emitLcovTested(
     out.push("end_of_record");
     totalLf += lf;
     totalLh += lh;
+  }
+  } finally {
+    if (listingHandle !== null && listingHandle.fd >= 0) {
+      try {
+        closeSync(listingHandle.fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 
   return {

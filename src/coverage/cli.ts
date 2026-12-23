@@ -14,15 +14,12 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
@@ -43,9 +40,10 @@ import {
   type GateThresholds,
 } from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
-import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
+import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
+import { createEvaluatorScratchDir, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
 
@@ -267,8 +265,15 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let mergeRootBound: string | null = null;
+  if (projectDir !== null) {
+    const relMerge = relative(resolve(projectDir), resolve(outputPath));
+    if (relMerge === "" || (!relMerge.startsWith("..") && !relMerge.startsWith(sep))) {
+      mergeRootBound = projectDir;
+    }
+  }
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", mergeRootBound);
   } catch (err) {
     return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
   }
@@ -557,7 +562,12 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     parsedFiles.push(ranTests.covraw);
 
     if (wantFuzz) {
-      const scratchDir = mkdtempSync(join(tmpdir(), "zerolang-cov-fuzz-"));
+      let scratchDir: string;
+      try {
+        scratchDir = createEvaluatorScratchDir(project.dir, "fuzz-");
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot create evaluator fuzz scratch dir: " + (err as Error).message);
+      }
       try {
         const fuzzRes = runProjectFuzz({
           projectDir: project.dir,
@@ -583,32 +593,8 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     }
   }
 
-  const thresholds: GateThresholds = {
-    minBytesBp,
-    minInsnsBp,
-    minBranchesBp,
-    minRoutinesBp,
-    minLinesBp,
-    maxExcludedBp,
-  };
-  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
-
-  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
-  // Any active gate flag (--min* or --max-excluded) implies sealed-only inputs so unsealed or
-  // script-tier counters can never satisfy a CI gate.
-  const key = readEvaluatorKey();
-  const mergedRes = mergeCovRawFiles(parsedFiles, {
-    map: baseMap,
-    evaluatorKey: key,
-    requireSealed: requireSealed || gateActive,
-    allowScriptCounters,
-    expectedTestsDigest,
-  });
-  if (mergedRes.ok === false) {
-    return refuse(mergedRes.code, mergedRes.message);
-  }
-
-  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json).
+  // Load and validate exclusions (explicit --exclusions or auto-detected <project>/coverage-exclusions.json)
+  // BEFORE merging counters so policy-derived budget gates also imply full HMAC seal verification.
   let validatedExclusions: ValidatedExclusions | null = null;
   const defaultExclPath = join(project.dir, "coverage-exclusions.json");
   const effectiveExclPath =
@@ -624,6 +610,50 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       return refuse(exclRes.code, exclRes.message);
     }
     validatedExclusions = exclRes.exclusions;
+    if (validatedExclusions.policyMaxExcludedBp !== null) {
+      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
+        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
+      }
+      explicitMaxExcluded = true;
+    }
+  }
+
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
+  const effectiveRequireSealed =
+    requireSealed || gateActive || requirePassingTestsOnly || exclusionsPolicyPath !== null;
+
+  // Read the evaluator key AFTER collection so a freshly created key is visible to --require-sealed.
+  // Any active gate flag (--min*, --max-excluded, --exclusions-policy, --gate-require-passing-tests)
+  // implies full HMAC-verified sealed direct counters.
+  const key = readEvaluatorKey();
+  const mergedRes = mergeCovRawFiles(parsedFiles, {
+    map: baseMap,
+    evaluatorKey: key,
+    requireSealed: effectiveRequireSealed,
+    allowScriptCounters,
+    expectedTestsDigest,
+  });
+  if (mergedRes.ok === false) {
+    return refuse(mergedRes.code, mergedRes.message);
+  }
+
+  if (effectiveExclPath === null && mergedRes.merged.subject.exclusions_digest !== null) {
+    return refuse(
+      "cov-exclusion-drift",
+      "counters were sealed with exclusions_digest " +
+        mergedRes.merged.subject.exclusions_digest +
+        " but no coverage-exclusions.json was loaded",
+    );
+  }
+  if (validatedExclusions !== null) {
     if (
       mergedRes.merged.subject.exclusions_digest !== null &&
       mergedRes.merged.subject.exclusions_digest !== validatedExclusions.digest
@@ -636,15 +666,6 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     const execCheck = checkExcludedNotExecuted(validatedExclusions, mergedRes.merged, requirePassingTestsOnly);
     if (execCheck.ok === false) {
       return refuse(execCheck.code, execCheck.message);
-    }
-    if (validatedExclusions.policyMaxExcludedBp !== null) {
-      if (!explicitMaxExcluded || validatedExclusions.policyMaxExcludedBp < maxExcludedBp) {
-        maxExcludedBp = validatedExclusions.policyMaxExcludedBp;
-      }
-      explicitMaxExcluded = true;
-      if (mergedRes.merged.provenance !== "direct" || mergedRes.merged.seal === null) {
-        return refuse("cov-untrusted-evidence", "exclusions policy budget gate requires sealed direct coverage counters");
-      }
     }
   }
 
@@ -1037,8 +1058,13 @@ function runExportSubcommand(args: readonly string[]): number {
       requirePassingTestsOnly,
       exclusions: ctx.exclusions,
     });
+    let jsonRootBound: string | null = null;
+    const relJson = relative(resolve(projectDir), resolve(outputPath));
+    if (relJson === "" || (!relJson.startsWith("..") && !relJson.startsWith(sep))) {
+      jsonRootBound = projectDir;
+    }
     try {
-      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", jsonRootBound);
     } catch (err) {
       return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
     }

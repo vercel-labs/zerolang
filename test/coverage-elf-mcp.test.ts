@@ -5,12 +5,13 @@
  * (`zero_coverage_report` and `zero_coverage_show`).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { readFileSync } from "node:fs";
+import { ensureSafeDirNoSymlink, writeFileSafeNoFollow } from "../src/coverage/safe-io.ts";
+
 import { DEFAULT_LIMITS, ELF_DEFAULT_MAX_CODE, ELF_DEFAULT_MAX_INPUT, ELF_DEFAULT_STACK, isElfCoverageBackendAvailable, runElf } from "../src/host/guest-exec.ts";
 import { findTool, toolArgv } from "../src/mcp/tools.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -312,6 +313,38 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       mismatchFiles = [];
     }
     assert.equal(mismatchFiles.length, 0);
+
+    // 5. Security regression: JSON export, merge -o, and ensureSafeDirNoSymlink refuse symlinks via openat/renameat,
+    // and helper-absent writes fail closed on project/bare-tmp paths!
+    const outsideSecret = join(work, "outside-secret.txt");
+    writeFileSync(outsideSecret, "UNTOUCHED\n", "utf8");
+    const jsonLink = join(multiDir, "report-link.json");
+    symlinkSync(outsideSecret, jsonLink);
+    const symJsonExp = runCli([
+      "coverage",
+      "export",
+      "--project",
+      multiDir,
+      "--counters",
+      mCov,
+      "--format",
+      "json",
+      "-o",
+      jsonLink,
+    ]);
+    assert.equal(symJsonExp.status, 1);
+    assert.equal((JSON.parse(symJsonExp.stdout) as { code: string }).code, "cov-write-failed");
+    assert.equal(readFileSync(outsideSecret, "utf8"), "UNTOUCHED\n");
+
+    const symDirTarget = join(work, "sym-dir-target");
+    mkdirSync(symDirTarget, { recursive: true });
+    const symScriptDir = join(work, "sym-script-cov");
+    symlinkSync(symDirTarget, symScriptDir);
+    assert.throws(() => ensureSafeDirNoSymlink(symScriptDir, null));
+    assert.throws(
+      () => writeFileSafeNoFollow(join(multiDir, "no-helper.json"), "{}\n", multiDir, ""),
+      /refusing path-based coverage write/,
+    );
   });
 });
 
