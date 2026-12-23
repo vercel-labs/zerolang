@@ -1144,7 +1144,7 @@ export function coverageCommand(args: readonly string[]): number {
   const sub = args.length > 0 ? (args[0] as string) : "";
   if (sub === "" || sub === "--help" || sub === "-h") {
     return usageErr(
-      "usage: zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir>",
+      "usage (experimental): zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir>",
     );
   }
   if (sub === "merge") {

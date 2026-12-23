@@ -554,8 +554,16 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--calls");
     args.push(String(req.calls.length));
     for (const one of req.calls) {
+      const names = Object.keys(one);
+      /* A call with no registers is sent as the helper's empty row, `-`, which keeps the
+         defaults a first call gets. */
+      if (names.length === 0) {
+        args.push("--regs");
+        args.push("-");
+        continue;
+      }
       const pairs: string[] = [];
-      for (const name of Object.keys(one)) pairs.push(name + "=" + String(one[name]));
+      for (const name of names) pairs.push(name + "=" + String(one[name]));
       args.push("--regs");
       args.push(pairs.join(","));
     }
@@ -731,11 +739,18 @@ export function runGuest(req: GuestRequest): RunReply {
   }
   const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
   if (wantCov) {
-    if (archId !== DEFAULT_ARCH.id || !platformSupportsGuest() || binary === "" || process.arch !== "x64") {
+    if (!isNativeGuestCoverageBackend(archId, process.platform, process.arch, binary !== "")) {
       return {
         run: emptyRun(),
         error: "cov-backend-unavailable",
-        detail: "native leaf coverage collection is currently supported on linux-x86_64 hosts with guest-exec only (target " + archId + ")",
+        detail:
+          "native leaf coverage collection requires matching Linux x86_64 or aarch64 guest-exec (target " +
+          archId +
+          ", host " +
+          process.platform +
+          "/" +
+          process.arch +
+          ")",
         verified: false,
         verification: null,
       };
@@ -931,13 +946,26 @@ export function isArm64EmuBackend(targetArch: string): boolean {
   return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
 }
 
+/**
+ * Returns true when native Linux `guest-exec --coverage` can collect leaf coverage for
+ * `targetArch` on the specified host platform and CPU architecture.
+ */
+export function isNativeGuestCoverageBackend(
+  targetArch: string,
+  platform: string = process.platform,
+  hostArch: string = process.arch,
+  hasHelper: boolean = guestBinaryPath() !== "",
+): boolean {
+  if (platform !== "linux" || !hasHelper) return false;
+  if (targetArch === DEFAULT_ARCH.id && hostArch === "x64") return true;
+  if (targetArch === AARCH64_ARCH.id && hostArch === "arm64") return true;
+  return false;
+}
+
 /** Returns true when leaf coverage collection is available for `targetArch` on this host. */
 export function isLeafCoverageBackendAvailable(targetArch: string): boolean {
   if (isArm64EmuBackend(targetArch)) return true;
-  if (targetArch === DEFAULT_ARCH.id && platformSupportsGuest() && process.arch === "x64" && guestBinaryPath() !== "") {
-    return true;
-  }
-  return false;
+  return isNativeGuestCoverageBackend(targetArch);
 }
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;

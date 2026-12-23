@@ -1183,7 +1183,7 @@ notation.
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
 
-## 15. Machine-code coverage maps and raw counters (`zerolang-covmap-v1`, `zerolang-covraw-v1`)
+## 15. Machine-code coverage maps and raw counters (experimental, `zerolang-covmap-v1`, `zerolang-covraw-v1`)
 
 Coverage denominators come strictly from verified executable spans (`verifyElf`, `verifyLeaf`,
 or `verifyWasmModuleLeaf` across all defined functions in a WebAssembly module). Author
@@ -1207,10 +1207,10 @@ refused as `cov-empty-target`.
   tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
   `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
   `2^53 - 1` (`9007199254740991`).
-- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64`) single-steps
-  a leaf under `ptrace` with a deterministic step budget (default `1_000_000`, cap
-  `100_000_000`), recording compact `[offset, hits]` instruction counts and sorted
-  `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
+- `guest-exec --code FILE --coverage [--max-coverage-steps N]` (on Linux `x86_64` and native
+  Linux `aarch64`) single-steps a leaf under `ptrace` with a deterministic step budget (default
+  `1_000_000`, cap `100_000_000`), recording compact `[offset, hits]` instruction counts and
+  sorted `[from, to, hits]` transitions saturated at `2^53 - 1` (`9007199254740991`), and emits
   `"coverage": { "steps", "truncated", "saturated", "insns", "edges" }` in the JSON reply
   only when `--coverage` is requested. A step-budget stop reports `"outcome": "step-limit"`
   and `"truncated": true`, which `zero test --coverage` refuses as `cov-truncated`.

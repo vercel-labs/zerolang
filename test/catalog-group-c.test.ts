@@ -52,7 +52,7 @@ const GROUP_C_ROUTINES: readonly RoutineSpec[] = [
   { id: "sys/fstat", dir: "catalog/sys/fstat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
   { id: "sys/newfstatat", dir: "catalog/sys/newfstatat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
   { id: "sys/mmap", dir: "catalog/sys/mmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
-  { id: "sys/munmap", dir: "catalog/sys/munmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
+  { id: "sys/munmap", dir: "catalog/sys/munmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "arena/init", dir: "catalog/arena/init@0.0.0", mode: "self_verified", expectedBytes: 57, expectedCases: 5 },
   { id: "arena/alloc", dir: "catalog/arena/alloc@0.0.0", mode: "self_verified", expectedBytes: 56, expectedCases: 6 },
   { id: "arena/reset", dir: "catalog/arena/reset@0.0.0", mode: "self_verified", expectedBytes: 10, expectedCases: 2 },

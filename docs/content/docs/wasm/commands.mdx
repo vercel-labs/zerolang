@@ -82,7 +82,7 @@ disagreement between them is a refusal with `oracle.used: true` and the disagree
 ## `zero trace`
 
 ```sh
-zero trace (--wasm <path> | --hex "<bytes>") [--invoke <export>] [--arg <type:value>]… [--stdin <path> | --stdin-hex <bytes>] [--mem-write <offset:hex>]… [--source <path>] [--max-steps <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--stack-top <n>] [--break-offset <n>]… [--break-pc <func:pc>]… [--watch <addr:len:r|w|rw>]… [--mem-dump <offset:len>] [--no-memory-events] [--json]
+zero trace (--wasm <path> | --hex "<bytes>") [--invoke <export>] [--arg <type:value>]… [--stdin <path> | --stdin-hex <bytes>] [--mem-write <offset:hex>]… [--source <path>] [--max-steps <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--stack-top <n>] [--break-offset <n>]… [--break-pc <func:pc>]… [--watch <addr:len:r|w|rw>]… [--mem-dump <offset:len>] [--no-memory-events] [--workers <n>] [--thread-plan <path>] [--schedule round-robin|random] [--schedule-seed <n>] [--quantum <n>] [--ns-per-step <n>] [--detect-races] [--abort-on-trap] [--main-thread-no-wait] [--json]
 ```
 
 `trace` decodes, validates, instantiates, and runs the module in one process on the interpreter. The
@@ -110,6 +110,15 @@ that export with the `--arg` values in order.
 | `--watch <addr:len:mode>` | none | Stop on a read, write, or both at that linear-memory range |
 | `--mem-dump <offset:len>` | none | Add those linear-memory bytes to the report as `memDumpHex` |
 | `--no-memory-events` | off | Leave `memoryAccesses` empty |
+| `--workers <n>` | none | Run `n` cooperative threads on a shared-memory module |
+| `--thread-plan <path>` | none | JSON file defining per-thread entry exports and arguments for multi-thread execution |
+| `--schedule <policy>` | `round-robin` | Cooperative scheduler policy: `round-robin` or `random` |
+| `--schedule-seed <n>` | none | Deterministic 32-bit PRNG seed for `--schedule random` |
+| `--quantum <n>` | default quantum | Steps each thread executes before yielding to the scheduler |
+| `--ns-per-step <n>` | default step clock | Virtual nanoseconds advanced per step for `memory.atomic.wait32`/`wait64` timeouts |
+| `--detect-races` | off | Enable sparse shared-memory conflict linting during multi-thread execution |
+| `--abort-on-trap` | off | Stop every worker as soon as one worker traps |
+| `--main-thread-no-wait` | off | Enforce `[[CanBlock]] = false` on worker 0 so blocking `wait` traps |
 
 `--max-steps` bounds the recorded trace, not the run: a longer run keeps executing and reports
 `traceTruncated: true` with `steps` past `traceCount`. `--fuel`, `--timeout-ms`, and `--max-depth`

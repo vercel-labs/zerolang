@@ -661,6 +661,35 @@ function runV2Cases(
           break;
         }
         const plan = built.plan as CasePlan;
+        /* A vector parameter or a vector return cannot be set or read per call: the stub loads
+         * the vector registers once, before the first call. A case that asks for one is refused
+         * rather than run with that input silently dropped. */
+        for (const p of plan.params) {
+          if (p.kind === "vec") {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector parameter cannot be given per call";
+            break;
+          }
+        }
+        for (const e of plan.returns) {
+          if (broken !== "") break;
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && reg.startsWith("xmm")) {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector return cannot be read per call";
+            break;
+          }
+        }
+        /* One trace covers the whole run, so only the last call's other registers are
+         * observable. A step before the last may expect the value register and nothing else. */
+        if (broken === "" && index + 1 < planned.count) {
+          for (const e of plan.returns) {
+            const reg = plan.returnRegs[e.name];
+            if (reg !== undefined && reg !== "rax" && reg !== "x0") {
+              broken = "step " + String(index + 1) + ": case-same-process-register: only the last call can expect " + reg;
+              break;
+            }
+          }
+        }
+        if (broken !== "") break;
         plans.push(plan);
         const regs: Record<string, string> = {};
         for (const p of plan.params) {
@@ -693,7 +722,7 @@ function runV2Cases(
         unverified: true,
         requireNamespaces: true,
         targetArch,
-        calls,
+        calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
         rwInput: true,
@@ -711,7 +740,7 @@ function runV2Cases(
         report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
         continue;
       }
-      const results = reply.run.calls ?? [];
+      const results = reply.run.calls ?? (plans.length === 1 ? [reply.run.result] : []);
       if (results.length !== plans.length) {
         report.executed += 1;
         report.failed += 1;

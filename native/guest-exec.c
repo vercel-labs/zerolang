@@ -2170,9 +2170,19 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
         }
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
+          int expected_calls = g_calls > 1 ? g_calls : 1;
+          if (expected_calls > MAX_CALLS) expected_calls = MAX_CALLS;
+          if (st->calls_done >= expected_calls || st->calls_done >= MAX_CALLS) {
+            fault_from_stop(pid, SIGTRAP, &st->fault);
+            st->have_fault = 1;
+            st->offset_known = 1;
+            st->outcome = OUT_FAULT;
+            kill_and_reap(pid, st);
+            return;
+          }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
-          if (st->calls_done < MAX_CALLS) st->call_results[st->calls_done] = st->result;
+          st->call_results[st->calls_done] = st->result;
           st->calls_done += 1;
           /* A run that makes several calls re-enters the leaf here, in the same process and
            * with the same page table, so descriptor and futex state carries between calls. The
@@ -3311,7 +3321,11 @@ int main(int argc, char **argv) {
        * the same register named again in a later call is a different call, not a duplicate. */
       uint32_t row_mask = 0, row_relative = 0;
       uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
-      if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      /* A call of a routine that takes no parameters still needs a row, and `-` names an empty
+       * one: the defaults a first call gets, and nothing named. */
+      if (strcmp(v, "-") != 0) {
+        if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      }
 #if GUEST_SUPPORTS_ENTRY_REGS
       if (g_call_rows < MAX_CALLS) {
         for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];
@@ -3410,8 +3424,8 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
   if (elf_path != NULL && coverage) return fail(2, "cov-backend-unavailable", "--coverage currently needs --code");
   if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
-#if !defined(__x86_64__)
-  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is currently supported on linux-x86_64 only");
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");
 #endif
   if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
   if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;
@@ -3694,7 +3708,7 @@ int main(int argc, char **argv) {
   st.err_fd = err_pipe[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
   if (coverage) {
-    st.cov_insns = calloc((size_t)code_len, sizeof(uint64_t));
+    st.cov_insns = calloc(code_len > 0 ? (size_t)code_len : 1u, sizeof(uint64_t));
     st.cov_edges = calloc(COV_EDGE_BUCKETS, sizeof(cov_edge));
     if (st.cov_insns == NULL || st.cov_edges == NULL) {
       free(st.cov_insns);
@@ -3797,8 +3811,11 @@ int main(int argc, char **argv) {
   if (g_calls > 1) {
     /* One entry per call, in order, so a case can check what each call of a re-entrant run
      * returned rather than only the last one. */
+    int ncalls = st.calls_done;
+    if (ncalls < 0) ncalls = 0;
+    if (ncalls > MAX_CALLS) ncalls = MAX_CALLS;
     out_addf(&b, ",\"calls\":[");
-    for (int i = 0; i < st.calls_done; i++) {
+    for (int i = 0; i < ncalls; i++) {
       if (i != 0) out_addf(&b, ",");
       out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
     }

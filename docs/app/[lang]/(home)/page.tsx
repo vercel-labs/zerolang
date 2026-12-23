@@ -52,10 +52,10 @@ const repository = "https://github.com/vercel-labs/zerolang";
 const capabilities = [
   {
     area: "Static verifier",
-    commands: "verify, verify-leaf, verify-elf, audit, infer-contract, validate-wasm, verify-wasm-leaf",
+    commands: "verify, verify-leaf, verify-elf, symbols, audit, infer-contract, validate-wasm, verify-wasm-leaf",
     state: "Runs",
     detail:
-      "Dual in-process decoders for x86-64, AArch64, and WebAssembly, ISA profiles up to AVX-512 and NEON, reducible CFG and bounded loop proofs, constant jump tables, declared bounded recursion, direct call contracts (--calls), whole-image ELF64 verification (including x86-64 CET and AArch64 BTI/PAC), and reviewed exceptions.json audits.",
+      "Dual in-process decoders for x86-64, AArch64, and WebAssembly, ISA profiles up to AVX-512 and NEON (including SSE2 scalar double decoding under zerolang-simd-v1), ELF64 symbol inspection and verification, reducible CFG and bounded loop proofs, constant jump tables, declared bounded recursion, direct call contracts (--calls), whole-image ELF64 verification (including x86-64 CET and AArch64 BTI/PAC), and reviewed exceptions.json audits.",
   },
   {
     area: "Isolated guest & emulators",
@@ -81,9 +81,9 @@ const capabilities = [
   {
     area: "Routine catalog",
     commands: "catalog validate, verify, place",
-    state: "102 bundles (@0.0.0)",
+    state: "108 bundles (@0.0.0)",
     detail:
-      "Ships 102 SHA-256-sealed bundles across 10 domains (83 x86-64 and 19 AArch64, totaling 16,792 code bytes and 383 public cases) using code.hex as source. 98 verify statically without exception and 4 are pinned in catalog/exceptions.json.",
+      "Ships 108 SHA-256-sealed bundles across 12 domains (89 x86-64 and 19 AArch64, totaling 17,489 code bytes and 483 public cases) using code.hex as source. 104 verify statically without exception and 4 are pinned in catalog/exceptions.json.",
   },
   {
     area: "Prebuilt releases",
@@ -208,7 +208,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         <Head
           href={path("/docs/catalog")}
           lead="The hand-written sum_bytes executable is 254 bytes."
-          link="Browse the 102-routine catalog"
+          link="Browse the 108-routine catalog"
           title="Measured artifact size"
         >
           We measured ELF64 file sizes on Linux <code>x86_64</code>. Each
