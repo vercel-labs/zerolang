@@ -876,7 +876,7 @@ static int g_call_rows = 0;
 /* A case's own pipes: its routine reads fd 3 and writes fd 4. The parent primes the first with
  * these bytes and keeps the read end of the second, so what was written is reported back. */
 static const char *g_pipe_in_hex = NULL;
-static int g_pipe_in_eof = 0;
+static int g_pipe_in_none = 0;
 static int g_pipe_out_wanted = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -3365,8 +3365,8 @@ int main(int argc, char **argv) {
       rw_input = 1;
       continue;
     }
-    if (strcmp(a, "--pipe-in-eof") == 0) {
-      g_pipe_in_eof = 1;
+    if (strcmp(a, "--pipe-in-none") == 0) {
+      g_pipe_in_none = 1;
       continue;
     }
     if (strcmp(a, "--pipe-out") == 0) {
@@ -3775,7 +3775,7 @@ int main(int argc, char **argv) {
   int case_in[2] = {-1, -1};
   int case_out[2] = {-1, -1};
   int pipe_in_read = -1, pipe_out_write = -1;
-  if ((g_pipe_in_hex != NULL || g_pipe_in_eof != 0) && pipe(case_in) != 0) {
+  if ((g_pipe_in_hex != NULL || g_pipe_in_none != 0) && pipe(case_in) != 0) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "pipe for the case input");
   }
@@ -3798,13 +3798,11 @@ int main(int argc, char **argv) {
       written += (size_t)step;
     }
     pipe_in_read = case_in[0];
-    /* The write end stays open unless the case asked for end of file, so a case that supplies
-     * bytes without the flag does not silently turn into one that ends early. */
-    if (g_pipe_in_eof != 0) {
-      close(case_in[1]);
-      case_in[1] = -1;
-    }
-  } else if (g_pipe_in_eof != 0) {
+    /* The write end closes at once: the pipe holds exactly the bytes the case supplied and then
+     * reports end of file, so a case cannot leave the guest waiting on a pipe that never closes. */
+    close(case_in[1]);
+    case_in[1] = -1;
+  } else if (g_pipe_in_none != 0) {
     pipe_in_read = case_in[0];
     close(case_in[1]);
     case_in[1] = -1;
@@ -3859,8 +3857,10 @@ int main(int argc, char **argv) {
     dup2(err_pipe[1], 2);
     /* A case's pipes keep the descriptors the routine's contract names, three to read and four
      * to write. Only the ones the case asked for are placed. */
-    if (pipe_in_read >= 0 && dup2(pipe_in_read, 3) < 0) _exit(126);
-    if (pipe_out_write >= 0 && dup2(pipe_out_write, 4) < 0) _exit(126);
+    if (pipe_in_read >= 0 && pipe_in_read != 3 && dup2(pipe_in_read, 3) < 0) _exit(126);
+    if (case_in[1] >= 0 && case_in[1] != 3) close(case_in[1]);
+    if (pipe_out_write >= 0 && pipe_out_write != 4 && dup2(pipe_out_write, 4) < 0) _exit(126);
+    if (case_out[0] >= 0 && case_out[0] != 4) close(case_out[0]);
     syscall(SYS_close_range, 5u, ~0u, 0);
     guest_plan plan;
     memset(&plan, 0, sizeof plan);

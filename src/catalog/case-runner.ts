@@ -45,10 +45,8 @@ export type CasePlan = {
   syscalls?: readonly string[];
   /** True when the case's steps are calls of one process rather than separate runs. */
   sameProcess?: boolean;
-  /** The pipe the routine reads at fd 3, whether its write end is closed, and what it must
-   *  write to fd 4. */
+  /** The bytes the routine reads at fd 3, and what it must write to fd 4. */
   pipeIn?: string;
-  pipeInEof?: boolean;
   pipeOut?: string;
   target: string;
 };
@@ -328,7 +326,6 @@ function planStep(
       syscalls: one.syscalls,
       sameProcess: one.sameProcess === true,
       pipeIn: one.pipeIn,
-      pipeInEof: one.pipeInEof === true,
       pipeOut: one.pipeOut,
       target: contract.target,
     },

@@ -734,7 +734,6 @@ function runV2Cases(
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
         pipeIn: last.pipeIn,
-        pipeInEof: last.pipeInEof,
         pipeOut: last.pipeOut !== undefined,
         rwInput: true,
         dumpInput: last.post.length > 0,
@@ -842,7 +841,6 @@ function runV2Cases(
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
         pipeIn: plan.pipeIn,
-        pipeInEof: plan.pipeInEof,
         pipeOut: plan.pipeOut !== undefined,
         dumpInput: plan.post.length > 0 || many,
       });

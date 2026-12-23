@@ -7,7 +7,6 @@
         "read"
       ],
       "pipe_in": "68656c6c6f",
-      "pipe_in_eof": true,
       "buffers": {
         "buf": "0000000000000000"
       },
@@ -33,7 +32,6 @@
         "read"
       ],
       "pipe_in": "616263",
-      "pipe_in_eof": true,
       "buffers": {
         "buf": "00000000000000000000000000000000"
       },
@@ -59,7 +57,6 @@
         "read"
       ],
       "pipe_in": "",
-      "pipe_in_eof": true,
       "buffers": {
         "buf": "0000000000000000"
       },
@@ -85,7 +82,6 @@
         "read"
       ],
       "pipe_in": "7879",
-      "pipe_in_eof": true,
       "buffers": {
         "buf": ""
       },

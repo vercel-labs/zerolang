@@ -650,6 +650,27 @@ test("a pipe expectation is compared in one spelling, whatever case the case use
 // mov eax, 4 ; ret -- returns at once, writing nothing to the pipe
 const WRITE_NOTHING = [0xb8, 0x04, 0x00, 0x00, 0x00, 0xc3];
 
+test("a case cannot ask for a pipe that stays open", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "open_pipe",
+      syscalls: ["read"],
+      pipe_in: "deadbeef",
+      pipe_in_eof: false,
+      buffers: { buf: "0000" },
+      params: { fd: 3, buf: { buffer: "buf", offset: 0, len: 2 }, count: 2 },
+      returns: { bytes_read: 2 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/read@0.0.0"));
+  assert.equal(parsed.ok, false, "an open pipe is not a case form any more");
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-unknown-key", "the removed flag is refused by name");
+});
+
 test("a case that expects pipe bytes fails when the routine writes none", () => {
   const raw = parseJson(
     JSON.stringify(

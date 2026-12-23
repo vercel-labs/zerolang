@@ -449,12 +449,12 @@ test("a case pipe carries bytes in and reports what was written out", () => {
   assert.equal(reply.run.pipeOut, "00000000", "the pipe reports what the routine wrote");
 });
 
-test("a pipe whose write end is closed reads end of file", () => {
+test("a case's input pipe holds its bytes and then reports end of file", () => {
   const readLeaf = [
     0x48, 0x89, 0xfe, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x03, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00, 0x00, 0x0f,
     0x05, 0xc3,
   ];
-  const reply = runOrSkip(leaf(readLeaf, { leafSyscalls: ["read"], pipeIn: "deadbeef", pipeInEof: true, rwInput: true }));
+  const reply = runOrSkip(leaf(readLeaf, { leafSyscalls: ["read"], pipeIn: "deadbeef", rwInput: true }));
   if (reply === null) return;
   assert.equal(reply.run.result, "0x4", "the routine reads what the case put in the pipe");
 });
