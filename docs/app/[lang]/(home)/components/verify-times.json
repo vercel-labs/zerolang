@@ -1,9 +1,0 @@
-{
-  "medianMs": "1.40",
-  "runs": 50,
-  "refusals": [
-    "non-monotone-back-edge",
-    "opcode-not-allowed",
-    "illegal-memory-access"
-  ]
-}

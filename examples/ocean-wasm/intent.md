@@ -2,7 +2,9 @@
 
 ## Purpose
 
-Simulate a seamless 10-second looping open-ocean surface in hand-authored WebAssembly (`wasm32-browser` with fixed-width `v128` SIMD and zero host imports) paired with a minimal WebGPU draw pass (`ocean.wgsl` and `index.html`). Every byte of the WebAssembly module comes verbatim from `src/wasm32/ocean.hex` with no compiler, assembler, or code generator.
+Simulate the open ocean. Make the waves loop every 10 seconds with no visible jump.
+
+The simulation runs in WebAssembly (`wasm32-browser` with fixed-width `v128` SIMD and zero host imports) paired with a minimal WebGPU draw pass (`ocean.wgsl` and `index.html`). Every byte of the WebAssembly module comes verbatim from `src/wasm32/ocean.hex` with no compiler, assembler, or code generator.
 
 ## Users
 
