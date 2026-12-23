@@ -172,6 +172,8 @@ const STEPS: Step[] = [
   // CI --min gate pass and fail parity.
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min", "90", "--min-branches", "66.66"] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min-branches", "66.67"] },
+  // Cobertura XML export parity.
+  { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "cobertura", "-o", join(dir, "arm64-cobertura.xml")] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

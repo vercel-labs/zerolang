@@ -32,6 +32,7 @@ import {
   prepareCall,
   run,
   v128Val,
+  type DebugHooks,
   type RuntimeLimits,
   type TrapKind,
   type WasmModule,
@@ -84,6 +85,10 @@ export type WasmFuzzOptions = {
   maxFaults?: number;
   /** Optional aggregate JSON byte budget for the report (clamped to MAX_WASM_FUZZ_REPORT_BYTES). */
   maxReportBytes?: number;
+  /** Optional per-case DebugHooks factory for coverage collection (main iterations only, never shrinks). */
+  coverageHooksFactory?: (() => DebugHooks | null) | null;
+  /** Optional callback after each main iteration finishes with its outcome kind. */
+  onCaseComplete?: ((outcome: string) => void) | null;
 };
 
 export type WasmFuzzFault = {
@@ -342,8 +347,9 @@ function runOneFuzzCase(
   funcType: WasmFuncType,
   input: readonly number[],
   limits: Partial<RuntimeLimits>,
+  hooks: DebugHooks | null = null,
 ): SingleCaseOutcome {
-  const instRes = instantiateModule(mod, { limits, imports: null, hooks: null });
+  const instRes = instantiateModule(mod, { limits, imports: null, hooks });
   if (!instRes.ok) {
     if (instRes.trap !== null) {
       return { kind: "trapped", trap: instRes.trap, detail: instRes.detail, funcIndex: -1, pc: -1, byteOffset: 0 };
@@ -504,11 +510,22 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
 
   for (let iteration = 1; iteration <= iterations; iteration++) {
     const input = caseInput(iteration - 1, seeds, rng, maxInput);
-    const res = runOneFuzzCase(mod, exportName, funcType, input, limits);
+    const covHooks =
+      options.coverageHooksFactory !== undefined && options.coverageHooksFactory !== null
+        ? options.coverageHooksFactory()
+        : null;
+    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks);
     totalCases += 1;
 
     if (res.kind === "refusal") {
+      if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
+        options.onCaseComplete("refusal");
+      }
       return { kind: "refusal", code: res.code, detail: res.detail, status: 1 };
+    }
+
+    if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
+      options.onCaseComplete(res.kind);
     }
 
     if (res.kind === "out-of-fuel") {
