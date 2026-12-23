@@ -33,7 +33,9 @@ export const MAX_STRTAB_BYTES: number = 32 * 1024 * 1024;
 export const MAX_SYMBOL_NAME_BYTES: number = 4096;
 export const MAX_ELF_RELOCS: number = 524288;
 export const MAX_DYNAMIC_ENTRIES: number = 4096;
+export const MAX_RO_REGIONS: number = 64;
 export const ELF_PAGE_BYTES: number = 4096;
+const MAX_AMBIGUOUS_CANDIDATES = 16;
 
 const ELF_HEADER_BYTES = 64;
 const ET_EXEC = 2;
@@ -127,6 +129,7 @@ export type ParsedForeignElf = {
   symtabPresent: boolean;
   sourceTable: "symtab" | "dynsym" | "none";
   symbols: ElfSymbolEntry[];
+  symbolsByName: Map<string, ElfSymbolEntry[]>;
 };
 
 export type ForeignElfError = {
@@ -794,7 +797,9 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
 
   const loadSegments: LoadSegment[] = [];
   let dynFileOff: number | null = null;
+  let dynVaddr = 0;
   let dynFileSize = 0;
+  let dynMemSize = 0;
 
   for (let i = 0; i < phnum; i++) {
     const pos = phoff + i * 56;
@@ -812,7 +817,9 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
         return fail("elf-reloc-conflict", "multiple PT_DYNAMIC program headers are not supported");
       }
       dynFileOff = pOff;
+      dynVaddr = pVaddr;
       dynFileSize = pFilesz;
+      dynMemSize = pMemsz;
       continue;
     }
     if (pType !== PT_LOAD) continue;
@@ -910,11 +917,31 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     }
   }
 
-  // Closed dynamic relocation audit: PT_DYNAMIC is authoritative when present, cross-checked
-  // against allocated relocation sections so conflicts never pass silently.
+  // Closed dynamic relocation audit: PT_DYNAMIC is authoritative when present, resolved
+  // through the PT_LOAD virtual-address map (refusing any p_offset disagreement so a decoy
+  // dynamic table cannot hide real relocations), and cross-checked against allocated sections.
   const relocIntervals: ByteInterval[] = [];
   if (dynFileOff !== null) {
-    const dynRes = parseDynamicRelocTables(bytes, dynFileOff, dynFileSize);
+    if (dynFileSize === 0 || dynMemSize !== dynFileSize) {
+      return fail(
+        "elf-reloc-conflict",
+        "PT_DYNAMIC must have non-zero file-backed size matching p_memsz",
+      );
+    }
+    const mappedDynOff = vaRangeToFileOffset(loadSegments, dynVaddr, dynFileSize);
+    if (mappedDynOff === null) {
+      return fail(
+        "elf-reloc-conflict",
+        `PT_DYNAMIC virtual range [0x${dynVaddr.toString(16)}, +${String(dynFileSize)}) is not mapped by a PT_LOAD segment`,
+      );
+    }
+    if (mappedDynOff !== dynFileOff) {
+      return fail(
+        "elf-reloc-conflict",
+        `PT_DYNAMIC p_offset (0x${dynFileOff.toString(16)}) disagrees with PT_LOAD-mapped p_vaddr (0x${mappedDynOff.toString(16)})`,
+      );
+    }
+    const dynRes = parseDynamicRelocTables(bytes, mappedDynOff, dynFileSize);
     if (dynRes.ok === false) return dynRes;
     for (let i = 0; i < dynRes.tables.length; i++) {
       const tbl = dynRes.tables[i] as DynamicRelocTable;
@@ -946,18 +973,27 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       }
     }
   } else {
-    // No PT_DYNAMIC: still audit any SHF_ALLOC relocation sections (such as static-glibc .rela.iplt).
+    // No PT_DYNAMIC: still audit any SHF_ALLOC relocation sections (such as static-glibc .rela.iplt),
+    // verifying each section's sh_offset matches its PT_LOAD-mapped sh_addr.
     for (let i = 0; i < sections.length; i++) {
       const sec = sections[i] as SectionHeader;
       if ((sec.flags & SHF_ALLOC) === 0 || sec.size === 0) continue;
+      if (sec.type !== SHT_RELA && sec.type !== SHT_REL && sec.type !== SHT_RELR) continue;
+      const mappedSecOff = vaRangeToFileOffset(loadSegments, sec.addr, sec.size);
+      if (mappedSecOff === null || mappedSecOff !== sec.offset) {
+        return fail(
+          "elf-reloc-conflict",
+          `allocated relocation section at 0x${sec.addr.toString(16)} disagrees with PT_LOAD mapping`,
+        );
+      }
       if (sec.type === SHT_RELA) {
-        const err = parseRelOrRelaTable(bytes, sec.offset, sec.size, sec.entsize || 24, target, relocIntervals);
+        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, sec.entsize || 24, target, relocIntervals);
         if (err !== null) return err;
       } else if (sec.type === SHT_REL) {
-        const err = parseRelOrRelaTable(bytes, sec.offset, sec.size, sec.entsize || 16, target, relocIntervals);
+        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, sec.entsize || 16, target, relocIntervals);
         if (err !== null) return err;
       } else if (sec.type === SHT_RELR) {
-        const err = parseRelrTable(bytes, sec.offset, sec.size, relocIntervals);
+        const err = parseRelrTable(bytes, mappedSecOff, sec.size, relocIntervals);
         if (err !== null) return err;
       }
     }
@@ -1002,6 +1038,17 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     symbols = parsedSyms.symbols;
   }
 
+  const symbolsByName = new Map<string, ElfSymbolEntry[]>();
+  for (let i = 0; i < symbols.length; i++) {
+    const sym = symbols[i] as ElfSymbolEntry;
+    const bucket = symbolsByName.get(sym.name);
+    if (bucket !== undefined) {
+      bucket.push(sym);
+    } else {
+      symbolsByName.set(sym.name, [sym]);
+    }
+  }
+
   let execBytes = 0;
   for (let i = 0; i < loadSegments.length; i++) {
     const seg = loadSegments[i] as LoadSegment;
@@ -1026,7 +1073,53 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       symtabPresent: symtabIdx >= 0,
       sourceTable,
       symbols,
+      symbolsByName,
     },
+  };
+}
+
+export type ResolveElfExecutableRangeResult =
+  | { ok: true; fileOffset: number; bytes: Uint8Array }
+  | ForeignElfError;
+
+/**
+ * Translates a virtual address range `[vaddr, vaddr + size)` through the ELF `PT_LOAD`
+ * map, refusing ranges outside file-backed executable (`PF_R | PF_X`) segments or
+ * intersecting any dynamic relocation, and returns a zero-copy `Uint8Array` view.
+ */
+export function resolveElfExecutableRange(
+  bytes: Uint8Array,
+  elf: ParsedForeignElf,
+  vaddr: number,
+  size: number,
+): ResolveElfExecutableRangeResult {
+  if (!Number.isSafeInteger(vaddr) || vaddr < 0 || !Number.isSafeInteger(size) || size <= 0) {
+    return fail("elf-symbol-not-executable", `target virtual range [0x${Math.max(0, vaddr).toString(16)}, +${String(size)}) is invalid`);
+  }
+  const hi = addSafe(vaddr, size);
+  if (hi === null) {
+    return fail("elf-malformed", "target virtual address span overflows safe integer range");
+  }
+  const fileOffset = execSymbolFileOffset(elf.loadSegments, vaddr, size);
+  if (fileOffset === null) {
+    return fail(
+      "elf-symbol-not-executable",
+      `target virtual range [0x${vaddr.toString(16)}, 0x${hi.toString(16)}) is outside file-backed executable PT_LOAD segments`,
+    );
+  }
+  for (let i = 0; i < elf.relocIntervals.length; i++) {
+    const r = elf.relocIntervals[i] as ByteInterval;
+    if (intervalsOverlap(vaddr, hi, r.lo, r.hi)) {
+      return fail(
+        "elf-reloc-in-slice",
+        `target virtual range [0x${vaddr.toString(16)}, 0x${hi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
+      );
+    }
+  }
+  return {
+    ok: true,
+    fileOffset,
+    bytes: bytes.subarray(fileOffset, fileOffset + size),
   };
 }
 
@@ -1040,13 +1133,7 @@ export function resolveElfSymbol(
   symbolName: string,
   symbolVa: number | null = null,
 ): ResolveElfSymbolResult {
-  const matches: ElfSymbolEntry[] = [];
-  for (let i = 0; i < elf.symbols.length; i++) {
-    const sym = elf.symbols[i] as ElfSymbolEntry;
-    if (sym.name === symbolName) {
-      matches.push(sym);
-    }
-  }
+  const matches = elf.symbolsByName.get(symbolName) ?? [];
 
   if (matches.length === 0) {
     return {
@@ -1066,18 +1153,23 @@ export function resolveElfSymbol(
     }
   }
 
-  // Deduplicate identical-range aliases `(vaddr, size)` while preserving distinct candidates.
+  // Deduplicate identical-range aliases `(vaddr, size)` in O(k) using a Set key.
+  const seenRanges = new Set<string>();
   const distinct: ElfSymbolEntry[] = [];
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i] as ElfSymbolEntry;
     if (symbolVa !== null && m.vaddr !== symbolVa) continue;
-    const dup = distinct.some((d) => d.vaddr === m.vaddr && d.size === m.size);
-    if (!dup) distinct.push(m);
+    const key = String(m.vaddr) + ":" + String(m.size);
+    if (!seenRanges.has(key)) {
+      seenRanges.add(key);
+      distinct.push(m);
+    }
   }
 
   if (distinct.length === 0) {
     const candidateVas: string[] = [];
-    for (let i = 0; i < matches.length; i++) {
+    const limit = Math.min(matches.length, MAX_AMBIGUOUS_CANDIDATES);
+    for (let i = 0; i < limit; i++) {
       candidateVas.push("0x" + (matches[i] as ElfSymbolEntry).vaddr.toString(16));
     }
     return {
@@ -1090,7 +1182,8 @@ export function resolveElfSymbol(
 
   if (distinct.length > 1) {
     const candidateVas: string[] = [];
-    for (let i = 0; i < distinct.length; i++) {
+    const limit = Math.min(distinct.length, MAX_AMBIGUOUS_CANDIDATES);
+    for (let i = 0; i < limit; i++) {
       candidateVas.push("0x" + (distinct[i] as ElfSymbolEntry).vaddr.toString(16));
     }
     return {
@@ -1124,13 +1217,43 @@ export function resolveElfSymbol(
     }
   }
 
-  // Extract relocation-free read-only PT_LOAD segments (PF_R without PF_W or PF_X).
+  // Extract relocation-free read-only PT_LOAD segments (PF_R without PF_W or PF_X) as
+  // zero-copy Uint8Array views while refusing overlapping file ranges and bounding total
+  // extracted read-only bytes to the ELF file size so aliased mappings cannot amplify memory.
   const roRegions: RoDataRegion[] = [];
   const roRegionDigests: ForeignRoRegionDigest[] = [];
+  const roFileIntervals: ByteInterval[] = [];
+  let totalRoBytes = 0;
   for (let i = 0; i < elf.loadSegments.length; i++) {
     const seg = elf.loadSegments[i] as LoadSegment;
     if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || (seg.flags & PF_X) !== 0) continue;
     if (seg.fileSize <= 0) continue;
+    if (roRegions.length >= MAX_RO_REGIONS) {
+      return fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only PT_LOAD region limit`);
+    }
+    const fileLo = seg.fileOffset;
+    const fileHi = addSafe(seg.fileOffset, seg.fileSize);
+    if (fileHi === null || fileHi > bytes.length) {
+      return fail("elf-malformed", "read-only PT_LOAD segment extends past end of file");
+    }
+    for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
+      const prev = roFileIntervals[fIdx] as ByteInterval;
+      if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
+        return fail(
+          "elf-rodata-limit",
+          `read-only PT_LOAD segment file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only segment`,
+        );
+      }
+    }
+    totalRoBytes += seg.fileSize;
+    if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
+      return fail(
+        "elf-rodata-limit",
+        `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
+      );
+    }
+    roFileIntervals.push({ lo: fileLo, hi: fileHi });
+
     const roLo = seg.vaddr;
     const roHi = addSafe(seg.vaddr, seg.fileSize);
     if (roHi === null) continue;
@@ -1143,15 +1266,12 @@ export function resolveElfSymbol(
         );
       }
     }
-    const segBytes: number[] = [];
-    for (let k = 0; k < seg.fileSize; k++) {
-      segBytes.push(bytes[seg.fileOffset + k] as number);
-    }
-    roRegions.push({ va: seg.vaddr, bytes: segBytes });
+    const segView = bytes.subarray(seg.fileOffset, seg.fileOffset + seg.fileSize);
+    roRegions.push({ va: seg.vaddr, bytes: segView });
     roRegionDigests.push({
       va: seg.vaddr,
       size: seg.fileSize,
-      sha256: sha256BytesHex(segBytes),
+      sha256: sha256BytesHex(segView),
     });
   }
 

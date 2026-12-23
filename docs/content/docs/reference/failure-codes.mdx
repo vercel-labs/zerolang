@@ -193,7 +193,7 @@ caller runs with a contract attached.
 | `elf-phdr-unmapped` | <Num>1</Num> | No readable `PT_LOAD` segment covers the image's program header table |
 | `elf-wx-violation` | <Num>1</Num> | A `PT_LOAD` segment is both writable and executable |
 | `elf-symbol-not-found`, `elf-symbol-empty`, `elf-symbol-not-executable`, `elf-symbol-ambiguous`, `elf-symbol-ifunc` | <Num>1</Num> | A requested `--elf --symbol` is absent, zero-sized/undefined, outside executable file-backed segments, ambiguous without `--symbol-va`, or an `STT_GNU_IFUNC` resolver |
-| `elf-reloc-in-slice`, `elf-reloc-unsupported`, `elf-reloc-conflict` | <Num>1</Num> | A dynamic relocation intersects the selected symbol or read-only segment, uses an unsupported tag or type, or disagrees between `PT_DYNAMIC` and allocated relocation sections |
+| `elf-reloc-in-slice`, `elf-reloc-unsupported`, `elf-reloc-conflict`, `elf-rodata-limit` | <Num>1</Num> | A dynamic relocation intersects the selected symbol or read-only segment, uses an unsupported tag or type, disagrees between `PT_DYNAMIC` and `PT_LOAD`/relocation sections, or read-only `PT_LOAD` segments overlap in file range or exceed extraction limits |
 | `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
 | `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |

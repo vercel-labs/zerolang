@@ -16,6 +16,7 @@ import { test } from "node:test";
 import {
   intervalUnionBytes,
   parseForeignElf,
+  resolveElfExecutableRange,
   resolveElfSymbol,
 } from "../src/foreign/elf-symbols.ts";
 import { buildForeignSymbolSubject } from "../src/foreign/subject.ts";
@@ -631,4 +632,384 @@ test("parser and resolver fail closed on IFUNC, overlapping loads, W^X, stripped
     const symNoElf = runCli(["verify-leaf", "--hex", "c3", "--symbol", "leaf_sum"]);
     assert.equal(symNoElf.status, 2);
   });
+});
+
+test("security: PT_DYNAMIC p_offset vs PT_LOAD-mapped p_vaddr mismatch and unmapped PT_DYNAMIC fail closed", () => {
+  // Valid dynamic ELF with a real relocation at 0x3500 inside PT_LOAD [va 0x3000 -> file 0x3000]
+  const decoyDyn = buildSyntheticElf({
+    dynamicRelas: [{ offset: 0x1004, rType: 8 }],
+  });
+  // Locate the PT_DYNAMIC program header (p_type === 2) and point its p_offset to a zeroed
+  // decoy DT_NULL region at file offset 0x3500 while leaving p_vaddr at 0x3000.
+  const phoff = 64;
+  const phnum = decoyDyn[56]!;
+  let dynPhPos = -1;
+  for (let i = 0; i < phnum; i++) {
+    const pos = phoff + i * 56;
+    const pType = decoyDyn[pos]! | (decoyDyn[pos + 1]! << 8) | (decoyDyn[pos + 2]! << 16) | (decoyDyn[pos + 3]! << 24);
+    if (pType === 2) {
+      dynPhPos = pos;
+      break;
+    }
+  }
+  assert.notEqual(dynPhPos, -1, "PT_DYNAMIC program header must exist");
+
+  // Mutate p_offset to 0x3500 (decoy empty table) while p_vaddr remains 0x3000.
+  const mismatch = new Uint8Array(decoyDyn);
+  w64(mismatch, dynPhPos + 8, 0x3500);
+  const resMismatch = parseForeignElf(mismatch);
+  assert.equal(resMismatch.ok, false);
+  if (!resMismatch.ok) assert.equal(resMismatch.code, "elf-reloc-conflict");
+
+  // Mutate p_vaddr to an unmapped virtual address 0x9000.
+  const unmapped = new Uint8Array(decoyDyn);
+  w64(unmapped, dynPhPos + 16, 0x9000);
+  const resUnmapped = parseForeignElf(unmapped);
+  assert.equal(resUnmapped.ok, false);
+  if (!resUnmapped.ok) assert.equal(resUnmapped.code, "elf-reloc-conflict");
+});
+
+test("security: prove --elf --callee translates targets via PT_LOAD virtual mapping and refuses decoy raw file bytes", () => {
+  // Caller at VA 0x1000 (file 0x1000): `call +0x3ffb; ret` -> target VA 0x5000 (offset +0x4000)
+  const callerBytes = [0xe8, 0xfb, 0x3f, 0x00, 0x00, 0xc3];
+  // Real callee at VA 0x5000 mapped to file offset 0x2000: `xor eax, eax; ret`
+  const realCalleeBytes = [0x31, 0xc0, 0xc3];
+  // Decoy callee placed at RAW FILE OFFSET 0x5000 (callerFileOffset + 0x4000, unmapped!): `mov eax, 42; ret`
+  const decoyCalleeBytes = [0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3];
+
+  // Build ELF with two non-contiguous RX PT_LOAD segments:
+  //   seg 1: VA 0x1000 -> file 0x1000 (callerBytes)
+  //   seg 2: VA 0x5000 -> file 0x2000 (realCalleeBytes)
+  //   seg 3: R-only VA 0x3000 -> file 0x3000 (rodata)
+  //   raw file padding up to 0x6000 with decoyCalleeBytes planted at file offset 0x5000
+  const symName = Buffer.from("caller_fn", "utf8");
+  const strtab = new Uint8Array(1 + symName.length + 1);
+  strtab.set(symName, 1);
+  const symtab = new Uint8Array(48);
+  w32(symtab, 24, 1);
+  symtab[28] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+  w16(symtab, 30, 1);
+  w64(symtab, 32, 0x1000);
+  w64(symtab, 40, callerBytes.length);
+
+  const strtabOff = 0x5200;
+  const symtabOff = 0x5300;
+  const shoff = 0x5400;
+  const out = new Uint8Array(shoff + 4 * 64);
+
+  out[0] = 0x7f;
+  out[1] = 0x45;
+  out[2] = 0x4c;
+  out[3] = 0x46;
+  out[4] = 2;
+  out[5] = 1;
+  out[6] = 1;
+  w16(out, 16, 3); // ET_DYN
+  w16(out, 18, 62); // EM_X86_64
+  w32(out, 20, 1);
+  w64(out, 24, 0x1000);
+  w64(out, 32, 64);
+  w64(out, 40, shoff);
+  w16(out, 52, 64);
+  w16(out, 54, 56);
+  w16(out, 56, 3); // 3 PT_LOADs
+  w16(out, 58, 64);
+  w16(out, 60, 4);
+
+  const phdrs = [
+    { flags: 5, off: 0x1000, va: 0x1000, sz: callerBytes.length },
+    { flags: 5, off: 0x2000, va: 0x5000, sz: realCalleeBytes.length },
+    { flags: 4, off: 0x3000, va: 0x3000, sz: 16 },
+  ];
+  for (let i = 0; i < phdrs.length; i++) {
+    const p = phdrs[i]!;
+    const at = 64 + i * 56;
+    w32(out, at, 1);
+    w32(out, at + 4, p.flags);
+    w64(out, at + 8, p.off);
+    w64(out, at + 16, p.va);
+    w64(out, at + 24, p.va);
+    w64(out, at + 32, p.sz);
+    w64(out, at + 40, p.sz);
+    w64(out, at + 48, 0x1000);
+  }
+  for (let i = 0; i < callerBytes.length; i++) out[0x1000 + i] = callerBytes[i]!;
+  for (let i = 0; i < realCalleeBytes.length; i++) out[0x2000 + i] = realCalleeBytes[i]!;
+  // Plant decoy bytes at raw file offset 0x5000 (callerFileOffset + 0x4000).
+  for (let i = 0; i < decoyCalleeBytes.length; i++) out[0x5000 + i] = decoyCalleeBytes[i]!;
+  out.set(strtab, strtabOff);
+  out.set(symtab, symtabOff);
+
+  const shs = [
+    { type: 0, flags: 0, addr: 0, off: 0, size: 0, link: 0, ent: 0 },
+    { type: 1, flags: 6, addr: 0x1000, off: 0x1000, size: callerBytes.length, link: 0, ent: 0 },
+    { type: 3, flags: 0, addr: 0, off: strtabOff, size: strtab.length, link: 0, ent: 0 },
+    { type: 2, flags: 0, addr: 0, off: symtabOff, size: symtab.length, link: 2, ent: 24 },
+  ];
+  for (let i = 0; i < shs.length; i++) {
+    const s = shs[i]!;
+    const at = shoff + i * 64;
+    w32(out, at + 4, s.type);
+    w64(out, at + 8, s.flags);
+    w64(out, at + 16, s.addr);
+    w64(out, at + 24, s.off);
+    w64(out, at + 32, s.size);
+    w32(out, at + 40, s.link);
+    w64(out, at + 56, s.ent);
+  }
+
+  // Direct unit check on resolveElfExecutableRange: VA 0x3000 (rodata, non-exec) and 0x9000 (unmapped) fail closed.
+  const parsed = parseForeignElf(out);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const roRes = resolveElfExecutableRange(out, parsed.elf, 0x3000, 4);
+    assert.equal(roRes.ok, false);
+    if (!roRes.ok) assert.equal(roRes.code, "elf-symbol-not-executable");
+
+    const unmappedRes = resolveElfExecutableRange(out, parsed.elf, 0x9000, 4);
+    assert.equal(unmappedRes.ok, false);
+    if (!unmappedRes.ok) assert.equal(unmappedRes.code, "elf-symbol-not-executable");
+
+    const okRes = resolveElfExecutableRange(out, parsed.elf, 0x5000, realCalleeBytes.length);
+    assert.equal(okRes.ok, true);
+    if (okRes.ok) {
+      assert.equal(okRes.fileOffset, 0x2000);
+      assert.deepEqual([...okRes.bytes], realCalleeBytes);
+    }
+  }
+
+  withTempDir((dir) => {
+    const elfPath = join(dir, "split-exec.elf");
+    writeFileSync(elfPath, out);
+
+    const foldDef = {
+      name: "lf_count",
+      elem: "u8",
+      ptr: "buf",
+      count: "len",
+      init: { op: "lit", sort: "u64", v: 0 },
+      step: {
+        op: "add",
+        a: { op: "acc" },
+        b: {
+          op: "ite",
+          cond: { op: "eq", a: { op: "elem" }, b: { op: "lit", sort: "u8", v: 10 } },
+          then: { op: "lit", sort: "u64", v: 1 },
+          else: { op: "lit", sort: "u64", v: 0 },
+        },
+      },
+    };
+    const foldSpecPath = join(dir, "fold.spec.json");
+    writeFileSync(
+      foldSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        folds: [foldDef],
+        requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const hintsPath = join(dir, "fold.proof.json");
+    writeFileSync(
+      hintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { buf: "rdi", len: "rsi" },
+        ret_bindings: { r: "rax" },
+      }),
+      "utf8",
+    );
+    const decoyHexPath = join(dir, "decoy42.hex");
+    writeFileSync(decoyHexPath, "b8 2a 00 00 00 c3\n", "utf8");
+    const realHexPath = join(dir, "real_zero.hex");
+    writeFileSync(realHexPath, "31 c0 c3\n", "utf8");
+
+    // Negative 1: decoy bytes at raw file offset 0x5000 MUST be refused because VA 0x5000 maps to file 0x2000.
+    const badRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      elfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${decoyHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(badRes.status, 1);
+    const badJson = JSON.parse(badRes.stdout) as { ok: boolean; code: string };
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.code, "prove-callee-bytes-mismatch");
+
+    // Negative 2: target landing in non-executable rodata VA 0x3000 (offset +0x2000) MUST be refused.
+    const roTargetRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      elfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x2000:${realHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(roTargetRes.status, 1);
+    const roTargetJson = JSON.parse(roTargetRes.stdout) as { ok: boolean; code: string };
+    assert.equal(roTargetJson.ok, false);
+    assert.equal(roTargetJson.code, "prove-callee-bytes-mismatch");
+
+    // Positive: real callee bytes at mapped executable VA 0x5000 (file 0x2000) succeed end-to-end.
+    const goodRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      elfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${realHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(goodRes.status, 0, goodRes.stderr + goodRes.stdout);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(goodJson.ok, true);
+    assert.equal(goodJson.verdict, "EMITTED");
+  });
+});
+
+test("security: duplicate-symbol flood deduplicates in linear time with bounded candidates", () => {
+  const manySyms: TestSymSpec[] = [];
+  for (let i = 0; i < 4000; i++) {
+    manySyms.push({ name: "dup_flood", vaddr: 0x1000 + (i % 2000), size: 4 });
+  }
+  const elf = buildSyntheticElf({
+    codeBytes: new Array(2048).fill(0x90),
+    symbols: manySyms,
+  });
+  const parsed = parseForeignElf(elf);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const res = resolveElfSymbol(elf, parsed.elf, "dup_flood");
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.code, "elf-symbol-ambiguous");
+      assert.equal((res.candidates?.length ?? 0) <= 16, true);
+    }
+  }
+});
+
+test("security: aliased read-only PT_LOAD file ranges fail closed with elf-rodata-limit and valid regions use Uint8Array views", () => {
+  // First verify valid read-only regions are zero-copy Uint8Array views, not copied number arrays.
+  const validElf = buildSyntheticElf({});
+  const pv = parseForeignElf(validElf);
+  assert.equal(pv.ok, true);
+  if (pv.ok) {
+    const rv = resolveElfSymbol(validElf, pv.elf, "leaf_sum");
+    assert.equal(rv.ok, true);
+    if (rv.ok) {
+      assert.equal(rv.resolved.roRegions.length >= 1, true);
+      assert.equal(rv.resolved.roRegions[0]?.bytes instanceof Uint8Array, true);
+    }
+  }
+
+  // Construct an ELF with two non-overlapping-VA read-only PT_LOAD segments (VA 0x2000 and
+  // VA 0x9000) both aliasing the same file range [0x2000, 0x2008).
+  const base = buildSyntheticElf({});
+  // Append one extra PT_LOAD header by building directly with 2 aliased RO segments.
+  const symName = Buffer.from("leaf_sum", "utf8");
+  const strtab = new Uint8Array(1 + symName.length + 1);
+  strtab.set(symName, 1);
+  const symtab = new Uint8Array(48);
+  w32(symtab, 24, 1);
+  symtab[28] = (1 << 4) | 2;
+  w16(symtab, 30, 1);
+  w64(symtab, 32, 0x1000);
+  w64(symtab, 40, SUM_LEAF_X64.length);
+
+  const strtabOff = 0x3000;
+  const symtabOff = 0x3100;
+  const shoff = 0x3200;
+  const aliased = new Uint8Array(shoff + 4 * 64);
+  aliased.set(base.subarray(0, 64), 0);
+  w64(aliased, 40, shoff);
+  w16(aliased, 56, 3); // 1 RX + 2 aliased R PT_LOADs
+  w16(aliased, 60, 4);
+
+  const phdrs = [
+    { flags: 5, off: 0x1000, va: 0x1000, sz: SUM_LEAF_X64.length },
+    { flags: 4, off: 0x2000, va: 0x2000, sz: 64 },
+    { flags: 4, off: 0x2000, va: 0x9000, sz: 64 }, // aliases same file offset 0x2000!
+  ];
+  for (let i = 0; i < phdrs.length; i++) {
+    const p = phdrs[i]!;
+    const at = 64 + i * 56;
+    w32(aliased, at, 1);
+    w32(aliased, at + 4, p.flags);
+    w64(aliased, at + 8, p.off);
+    w64(aliased, at + 16, p.va);
+    w64(aliased, at + 24, p.va);
+    w64(aliased, at + 32, p.sz);
+    w64(aliased, at + 40, p.sz);
+    w64(aliased, at + 48, 0x1000);
+  }
+  for (let i = 0; i < SUM_LEAF_X64.length; i++) aliased[0x1000 + i] = SUM_LEAF_X64[i]!;
+  aliased.set(strtab, strtabOff);
+  aliased.set(symtab, symtabOff);
+  const shs = [
+    { type: 0, flags: 0, addr: 0, off: 0, size: 0, link: 0, ent: 0 },
+    { type: 1, flags: 6, addr: 0x1000, off: 0x1000, size: SUM_LEAF_X64.length, link: 0, ent: 0 },
+    { type: 3, flags: 0, addr: 0, off: strtabOff, size: strtab.length, link: 0, ent: 0 },
+    { type: 2, flags: 0, addr: 0, off: symtabOff, size: symtab.length, link: 2, ent: 24 },
+  ];
+  for (let i = 0; i < shs.length; i++) {
+    const s = shs[i]!;
+    const at = shoff + i * 64;
+    w32(aliased, at + 4, s.type);
+    w64(aliased, at + 8, s.flags);
+    w64(aliased, at + 16, s.addr);
+    w64(aliased, at + 24, s.off);
+    w64(aliased, at + 32, s.size);
+    w32(aliased, at + 40, s.link);
+    w64(aliased, at + 56, s.ent);
+  }
+
+  const pa = parseForeignElf(aliased);
+  assert.equal(pa.ok, true);
+  if (pa.ok) {
+    const ra = resolveElfSymbol(aliased, pa.elf, "leaf_sum");
+    assert.equal(ra.ok, false);
+    if (!ra.ok) assert.equal(ra.code, "elf-rodata-limit");
+  }
 });
