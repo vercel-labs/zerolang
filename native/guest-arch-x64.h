@@ -16,6 +16,8 @@
 #define GUEST_NSTEP_FIELDS 11
 #define GUEST_HW_SLOTS 4
 #define GUEST_HW_NEEDS_STEP_REARM 0
+#define GUEST_SUPPORTS_ENTRY_REGS 1
+#define GUEST_ENTRY_REG_COUNT 9
 
 typedef struct user_regs_struct guest_regs_t;
 
@@ -39,9 +41,17 @@ static const char *const STEP_NAMES[GUEST_NSTEP_FIELDS] = {"offset", "rax",  "rd
  * same input is identical every run.
  */
 static void *g_entry_code __attribute__((used));
-static void *g_entry_buf __attribute__((used));
 static void *g_entry_stack __attribute__((used));
-static uint64_t g_entry_len __attribute__((used));
+
+/*
+ * The leaf's entry registers, in the order GUEST_ENTRY_REG_NAMES names them. The child
+ * fills the table before it calls: rdi is the input buffer, rsi its length, and the rest
+ * zero, so an unmodified run sets exactly the registers it always did. A caller that names
+ * registers with `--regs` writes the same table, which is the only supported way to enter a
+ * routine whose ABI is not the one-buffer leaf ABI.
+ */
+static const char *const GUEST_ENTRY_REG_NAMES[GUEST_ENTRY_REG_COUNT] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "r10", "r11"};
+static uint64_t g_entry_regs[GUEST_ENTRY_REG_COUNT] __attribute__((used));
 
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
@@ -52,16 +62,16 @@ extern char guest_elf_trap[];
 __asm__(".text\n"
         ".globl guest_stub_entry\n"
         "guest_stub_entry:\n"
-        "  movq g_entry_buf(%rip), %rdi\n"
-        "  movq g_entry_len(%rip), %rsi\n"
+        "  movq g_entry_regs+0(%rip), %rdi\n"
+        "  movq g_entry_regs+8(%rip), %rsi\n"
+        "  movq g_entry_regs+16(%rip), %rdx\n"
+        "  movq g_entry_regs+24(%rip), %rcx\n"
+        "  movq g_entry_regs+32(%rip), %r8\n"
+        "  movq g_entry_regs+40(%rip), %r9\n"
+        "  movq g_entry_regs+48(%rip), %rax\n"
+        "  movq g_entry_regs+56(%rip), %r10\n"
+        "  movq g_entry_regs+64(%rip), %r11\n"
         "  movq g_entry_stack(%rip), %rsp\n"
-        "  xorl %eax, %eax\n"
-        "  xorl %ecx, %ecx\n"
-        "  xorl %edx, %edx\n"
-        "  xorl %r8d, %r8d\n"
-        "  xorl %r9d, %r9d\n"
-        "  xorl %r10d, %r10d\n"
-        "  xorl %r11d, %r11d\n"
         ".globl guest_trap_after_setup\n"
         "guest_trap_after_setup:\n"
         "  int3\n"

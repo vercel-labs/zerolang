@@ -12,7 +12,7 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -233,6 +233,24 @@ export type GuestRequest = {
   profileId?: string;
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /**
+   * Entry registers for a catalog case, in helper syntax: `rdi=0x2a,rsi=...`. The default
+   * run sets rdi to the input buffer and rsi to its length, so naming registers is how a
+   * routine whose contract is not the one-buffer leaf ABI is entered. `rsp` and `rip` are
+   * refused by the helper, and the flag is refused for an AArch64 target.
+   */
+  regs?: Readonly<Record<string, string>>;
+  /**
+   * Map the input region writable so a routine with a write parameter can store into it.
+   * The default read-only input is what every verifier receipt was written against, so
+   * this is explicit and never implied.
+   */
+  rwInput?: boolean;
+  /**
+   * Capture the input region after the run, which is how a case compares its post images.
+   * Only a leaf run may ask for it.
+   */
+  dumpInput?: boolean;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -244,6 +262,8 @@ export type RunReply = {
   verified: boolean;
   /** The verifier's report when it refused the bytes, otherwise null. */
   verification: VerifyResult | null;
+  /** The input region after the run when the request asked for it (`dumpInput`). */
+  inputAfter?: Uint8Array | null;
 };
 
 /* The module's own URL, fixed at build time. Reading it through a typed constant keeps
@@ -477,8 +497,26 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  if (req.regs !== undefined) {
+    const pairs: string[] = [];
+    for (const name of Object.keys(req.regs)) pairs.push(name + "=" + String(req.regs[name]));
+    args.push("--regs");
+    args.push(pairs.join(","));
+  }
+  if (req.rwInput === true) args.push("--rw-input");
+  if (req.dumpInput === true) {
+    args.push("--dump-input");
+    args.push(dumpInputPath(stdinPath));
+  }
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
+}
+
+/** Where the helper writes the input region back when a request asks for a dump. */
+export function dumpInputPath(stdinPath: string): string {
+  const cut = stdinPath.lastIndexOf("/");
+  const dir = cut < 0 ? "" : stdinPath.slice(0, cut);
+  return (dir === "" ? "" : dir + "/") + "input-after.bin";
 }
 
 function isNativeArm64Linux(): boolean {
@@ -610,9 +648,13 @@ export function runGuest(req: GuestRequest): RunReply {
     computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
+  let inputAfter: Uint8Array | null = null;
+  if (req.dumpInput === true && reply.error === "") {
+    inputAfter = new Uint8Array(readFileSync(dumpInputPath(stdinPath)));
+  }
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;
-  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null, inputAfter };
 }
 
 /**
