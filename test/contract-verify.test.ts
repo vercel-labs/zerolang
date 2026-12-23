@@ -528,6 +528,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   // decoding; their own profile verifies them (`zero catalog verify --dir`).
   { id: "utf8/validate", code: "capacity-overflow" },
   { id: "utf8/decode_one", code: "capacity-overflow" },
+  { id: "utf8/encode_one", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

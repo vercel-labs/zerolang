@@ -278,3 +278,20 @@ test("scoring regressions: negative-control timeout, target pass-rate regression
   assert.ok(rUnp.reasons.some((s) => s.includes("hidden-wrong-answers")));
   assert.ok(rUnp.reasons.some((s) => s.includes("unpaired-runs")));
 });
+
+test("live fx runner refuses missing --out-dir and any --out-dir inside the repository", () => {
+  const missingOut = spawnSync(process.execPath, [RUNNER, "--mode", "pilot", "--provider", "fx"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(missingOut.status, 2);
+
+  const insideRepo = spawnSync(
+    process.execPath,
+    [RUNNER, "--mode", "pilot", "--provider", "fx", "--out-dir", join(ROOT, ".zerolang-bench")],
+    { cwd: ROOT, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.equal(insideRepo.status, 2);
+  assert.ok(insideRepo.stderr.includes("outside the repository"));
+});

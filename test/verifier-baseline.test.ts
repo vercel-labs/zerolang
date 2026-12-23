@@ -271,13 +271,13 @@ function padElfToLoadEnd(buf: Buffer): Buffer {
   return maxEnd > buf.length ? Buffer.concat([buf, Buffer.alloc(maxEnd - buf.length)]) : buf;
 }
 
-test("baseline pins all 108 catalog bundles across validate, catalog verify, and verify-leaf", () => {
+test("baseline pins all 112 catalog bundles across validate, catalog verify, and verify-leaf", () => {
   assert.equal(BASELINE.schema, "zerolang-verifier-baseline-v1");
   const liveBundles: string[] = [];
   findBundleDirs(join(ROOT, "catalog"), "catalog", liveBundles);
   liveBundles.sort();
 
-  assert.equal(liveBundles.length, 108, "expected 108 catalog bundles in tree");
+  assert.equal(liveBundles.length, 112, "expected 112 catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, liveBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -319,7 +319,7 @@ test("baseline pins all 108 catalog bundles across validate, catalog verify, and
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 104);
+  assert.equal(catalogOk, 108);
   assert.equal(catalogRefused, 4);
 });
 
