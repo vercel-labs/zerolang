@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT } from "./harness.ts";
@@ -9,6 +11,7 @@ import {
   DEFAULT_LIMITS,
   dumpInputPath,
   guestArguments,
+  guestBinaryPath,
   runGuest,
   type GuestRequest,
 } from "../src/host/guest-exec.ts";
@@ -290,6 +293,89 @@ test("a traced run single-steps through every call", () => {
   if (both === null) return;
   assert.equal(both.error, "");
   assert.equal(both.run.trace?.length, oneCall * 2, "both calls are traced, not only the first");
+});
+
+/* Attempts to create 128 distinct empty files ("faa".."fhp") in the sandbox root via
+ * openat(AT_FDCWD, path, O_CREAT|O_WRONLY, 0600) + close(fd), returning the count created. */
+const CREATE_128_EMPTY_FILES = [
+  0x48, 0x83, 0xec, 0x10,                         // sub rsp, 16
+  0x45, 0x31, 0xc0,                               // xor r8d, r8d
+  0x45, 0x31, 0xc9,                               // xor r9d, r9d
+  0xc6, 0x04, 0x24, 0x66,                         // mov byte [rsp], 'f'
+  0xc6, 0x44, 0x24, 0x03, 0x00,                   // mov byte [rsp+3], 0
+  // loop:
+  0x44, 0x89, 0xc0,                               // mov eax, r8d
+  0xc1, 0xe8, 0x04,                               // shr eax, 4
+  0x04, 0x61,                                     // add al, 'a'
+  0x88, 0x44, 0x24, 0x01,                         // mov [rsp+1], al
+  0x44, 0x89, 0xc0,                               // mov eax, r8d
+  0x83, 0xe0, 0x0f,                               // and eax, 0x0f
+  0x04, 0x61,                                     // add al, 'a'
+  0x88, 0x44, 0x24, 0x02,                         // mov [rsp+2], al
+  0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff,       // mov rdi, -100 (AT_FDCWD)
+  0x48, 0x89, 0xe6,                               // mov rsi, rsp
+  0xba, 0x41, 0x00, 0x00, 0x00,                   // mov edx, 0x41 (O_CREAT|O_WRONLY)
+  0x41, 0xba, 0x80, 0x01, 0x00, 0x00,             // mov r10d, 0600
+  0xb8, 0x01, 0x01, 0x00, 0x00,                   // mov eax, 257 (SYS_openat)
+  0x0f, 0x05,                                     // syscall
+  0x48, 0x85, 0xc0,                               // test rax, rax
+  0x78, 0x0d,                                     // js +13
+  0x48, 0x89, 0xc7,                               // mov rdi, rax
+  0xb8, 0x03, 0x00, 0x00, 0x00,                   // mov eax, 3 (SYS_close)
+  0x0f, 0x05,                                     // syscall
+  0x41, 0xff, 0xc1,                               // inc r9d
+  0x41, 0xff, 0xc0,                               // inc r8d
+  0x41, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00,       // cmp r8d, 128
+  0x7c, 0xae,                                     // jl loop (-82)
+  0x4c, 0x89, 0xc8,                               // mov rax, r9
+  0x48, 0x83, 0xc4, 0x10,                         // add rsp, 16
+  0xc3,                                           // ret
+];
+
+test("sandbox root caps file creation and cleans up completely after openat+close", () => {
+  const reply = runOrSkip(leaf(CREATE_128_EMPTY_FILES, { leafSyscalls: ["openat", "close"] }));
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.outcome, "returned");
+  const created = Number.parseInt(String(reply.run.result), 16);
+  assert.ok(created < 64, `sandbox root must cap empty file creation below 64, got ${String(created)}`);
+
+  if (process.platform !== "linux") return;
+
+  /* Verify root cleanup in an isolated TMPDIR so concurrent guest runs never race, and verify
+   * that a host-backed --root directory (without a tmpfs mount) rejects openat(O_CREAT) when
+   * Landlock is absent. */
+  const privateTmp = mkdtempSync(join(tmpdir(), "zerolang-roottest-"));
+  const hostRoot = mkdtempSync(join(tmpdir(), "zerolang-hostroot-"));
+  const codeDir = mkdtempSync(join(tmpdir(), "zerolang-code-"));
+  try {
+    const codePath = join(codeDir, "create.bin");
+    writeFileSync(codePath, Uint8Array.from(CREATE_128_EMPTY_FILES));
+
+    const isolated = spawnSync(
+      guestBinaryPath(),
+      ["--code", codePath, "--allow-syscalls", "openat,close"],
+      { encoding: "utf8", timeout: 15_000, env: { ...process.env, TMPDIR: privateTmp } },
+    );
+    assert.equal(isolated.status, 0, isolated.stdout + isolated.stderr);
+    assert.deepEqual(
+      readdirSync(privateTmp),
+      [],
+      "cleanup must remove the sandbox root even when files were created",
+    );
+
+    const direct = spawnSync(
+      guestBinaryPath(),
+      ["--code", codePath, "--root", hostRoot, "--allow-syscalls", "openat,close"],
+      { encoding: "utf8", timeout: 15_000 },
+    );
+    assert.equal(direct.status, 0, direct.stdout + direct.stderr);
+    assert.deepEqual(readdirSync(hostRoot), [], "guest must not create files in a host-backed root");
+  } finally {
+    rmSync(privateTmp, { recursive: true, force: true });
+    rmSync(hostRoot, { recursive: true, force: true });
+    rmSync(codeDir, { recursive: true, force: true });
+  }
 });
 
 /* On call 2 (rdi == 2), locates guest_trap_on_return (`cc b8 e7 00`) starting from [rsp],
