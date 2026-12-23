@@ -127,6 +127,7 @@ import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
@@ -630,7 +631,31 @@ type RangeRefusal = {
   offset: number | null;
   bytesHex: string | null;
   violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
 };
+
+type RangeRefusalPayload = {
+  ok: false;
+  code: string;
+  message: string;
+  offset: number | null;
+  violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
+};
+
+function formatRangeRefusal(refusal: RangeRefusal): string {
+  const payload: RangeRefusalPayload = {
+    ok: false,
+    code: refusal.code,
+    message: refusal.message,
+    offset: refusal.offset,
+    violatedInvariant: refusal.violatedInvariant,
+  };
+  if (refusal.callDiagnostic !== undefined) {
+    payload.callDiagnostic = refusal.callDiagnostic;
+  }
+  return JSON.stringify(payload, null, 2);
+}
 
 /**
  * Trap padding: after `usedLength`, every byte up to `capacity` must match the target's
@@ -842,14 +867,18 @@ export function verifyRangesScoped(
       targets: placed.targets,
     });
     if (result.ok === false) {
+      const refusal: RangeRefusal = {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
+      if (result.callDiagnostic !== undefined) {
+        refusal.callDiagnostic = result.callDiagnostic;
+      }
       return {
-        refusal: {
-          code: result.code,
-          message: result.message,
-          offset: result.offset,
-          bytesHex: result.bytesHex,
-          violatedInvariant: result.violatedInvariant,
-        },
+        refusal,
         verifiedRanges,
       };
     }
@@ -1818,13 +1847,7 @@ function editCommand(args: Args): number {
     project.file.target,
   );
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2049,13 +2072,7 @@ function writeCommand(args: Args): number {
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
   const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2816,13 +2833,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
   if (refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(refusal));
     return EXIT_REJECTED;
   }
 
