@@ -23,17 +23,16 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  unlinkSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
+  flushStagedCoverageDir,
   isWithinRoot,
   normalizeDarwinSystemPath,
   pinSafeDirIdentity,
   verifySafeDirIdentity,
-  writeFileSafeNoFollow,
 } from "../coverage/safe-io.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
@@ -761,6 +760,9 @@ export function runProjectTestScripts(
   let covPinnedDev: number = -1;
   let covPinnedIno: number = -1;
   let covStageDir: string | null = null;
+  let stagePinnedFd: number = -1;
+  let stagePinnedDev: number = -1;
+  let stagePinnedIno: number = -1;
 
   const closePinnedCovFd = (): void => {
     if (covPinnedFd >= 0) {
@@ -770,6 +772,14 @@ export function runProjectTestScripts(
         // ignore close failure
       }
       covPinnedFd = -1;
+    }
+    if (stagePinnedFd >= 0) {
+      try {
+        closeSync(stagePinnedFd);
+      } catch {
+        // ignore close failure
+      }
+      stagePinnedFd = -1;
     }
   };
 
@@ -800,6 +810,11 @@ export function runProjectTestScripts(
       covPinnedIno = pinned.ino;
       covStageDir = join(isolatedHome, "zero-cov-stage");
       mkdirSync(covStageDir, { mode: 0o700 });
+      const stagePinned = pinSafeDirIdentity(covStageDir, isolatedHome);
+      covStageDir = stagePinned.path;
+      stagePinnedFd = stagePinned.fd;
+      stagePinnedDev = stagePinned.dev;
+      stagePinnedIno = stagePinned.ino;
     } catch (err) {
       closePinnedCovFd();
       rmSync(isolatedHome, { recursive: true, force: true });
@@ -859,29 +874,32 @@ export function runProjectTestScripts(
   childEnv.ZEROLANG_ROOT = zRoot;
   if (covStageDir !== null) {
     childEnv.ZERO_COVERAGE_DIR = covStageDir;
+    // Register our evaluator-owned 0700 staging dir so helper-absent hosts (e.g. macOS)
+    // accept script coverage writes into covStageDir without weakening host-side policy.
+    childEnv.ZERO_COVERAGE_TRUSTED_DIR = covStageDir;
   }
 
   const verifyPinnedCovDir = (): void => {
-    if (safeCovDir === null || covPinnedFd < 0) return;
-    verifySafeDirIdentity(safeCovDir, covRootBound, covPinnedDev, covPinnedIno);
+    if (safeCovDir !== null && covPinnedFd >= 0) {
+      verifySafeDirIdentity(safeCovDir, covRootBound, covPinnedDev, covPinnedIno);
+    }
+    if (covStageDir !== null && stagePinnedFd >= 0) {
+      verifySafeDirIdentity(covStageDir, isolatedHome, stagePinnedDev, stagePinnedIno);
+    }
   };
 
   const flushStagedCoverage = (): void => {
     if (safeCovDir === null || covStageDir === null) return;
-    verifyPinnedCovDir();
-    const names = readdirSync(covStageDir).slice().sort();
-    for (let ni = 0; ni < names.length; ni++) {
-      const name = names[ni] as string;
-      if (!name.endsWith(".covraw.json")) continue;
-      const src = join(covStageDir, name);
-      const st = lstatSync(src);
-      if (st.isSymbolicLink() || !st.isFile() || st.size > 16 * 1024 * 1024) {
-        throw new Error("refusing unexpected staged coverage entry: " + name);
-      }
-      const text = readFileSync(src, "utf8");
-      writeFileSafeNoFollow(join(safeCovDir, name), text, covRootBound);
-      unlinkSync(src);
-    }
+    flushStagedCoverageDir({
+      stageDir: covStageDir,
+      stageRoot: isolatedHome,
+      stageDev: stagePinnedDev,
+      stageIno: stagePinnedIno,
+      destDir: safeCovDir,
+      destRoot: covRootBound,
+      destDev: covPinnedDev,
+      destIno: covPinnedIno,
+    });
   };
 
   const usePytest = hasPy && detectPytest(sandbox, childEnv, isolatedHome);
