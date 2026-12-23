@@ -183,6 +183,10 @@ export type GuestRun = {
    * Present only when the run asked for more than one call.
    */
   calls?: string[] | null;
+  /** What the routine wrote to the pipe it was given at fd 4, as hex, when asked for it. */
+  pipeOut?: string | null;
+  /** Set when the routine wrote more than a case can capture, so the kept bytes are a prefix. */
+  pipeOutTruncated?: boolean | null;
   /** The same value read as a signed 64-bit integer. */
   resultDec: string;
   /** Process exit status: the guest's own, or 128 plus the signal that killed it. */

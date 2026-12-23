@@ -480,6 +480,38 @@ function sameValue(a: string | null, b: string): boolean {
   return left !== null && right !== null && left === right;
 }
 
+/** One byte past the expectation, so a write that goes on past it is visible. */
+function pipeOutCap(plan: CasePlan): number {
+  const expected = plan.pipeOut === undefined ? 0 : plan.pipeOut.length / 2;
+  return expected + 1;
+}
+
+/** How much of a mismatch message is worth printing: enough to recognise the bytes, never the
+ *  whole image. A bundle of mismatches must not become a wall of hex in the report. */
+const PIPE_PREFIX_BYTES = 16;
+
+/** A short, bounded description of some pipe bytes: how many there were, and the first few. */
+function describePipeBytes(hex: string): string {
+  const bytes = hex.length / 2;
+  if (bytes === 0) return "nothing";
+  const prefix = hex.slice(0, PIPE_PREFIX_BYTES * 2);
+  const more = bytes > PIPE_PREFIX_BYTES ? ", and " + String(bytes) + " bytes" : "";
+  return String(bytes) + (bytes === 1 ? " byte (" : " bytes (") + prefix + more + ")";
+}
+
+/** What the routine wrote to its pipe, against what the case says it must write. */
+function checkPipeOut(plan: CasePlan, reply: RunReply): string {
+  if (plan.pipeOut === undefined) return "";
+  if (reply.run.pipeOutTruncated === true) {
+    return "the routine wrote past the " + String(plan.pipeOut.length / 2) + " bytes the case expects";
+  }
+  const got = reply.run.pipeOut ?? "";
+  if (got === plan.pipeOut) return "";
+  /* The message names the sizes and the start of each side, so a case cannot make the report
+   * large however long its expectation is. */
+  return "the pipe holds " + describePipeBytes(got) + ", the case expects " + describePipeBytes(plan.pipeOut);
+}
+
 function comparePlan(plan: CasePlan, reply: RunReply): string {
   if (reply.run.outcome !== "returned") {
     const signal = reply.run.signalName === null ? "" : " (" + reply.run.signalName + ")";
@@ -725,6 +757,9 @@ function runV2Cases(
         calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
+        pipeIn: last.pipeIn,
+        pipeOut: last.pipeOut !== undefined,
+        pipeOutCap: pipeOutCap(last),
         rwInput: true,
         dumpInput: last.post.length > 0,
       });
@@ -738,6 +773,13 @@ function runV2Cases(
         report.executed += 1;
         report.failed += 1;
         report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+        continue;
+      }
+      const pipeMismatch = checkPipeOut(last, reply);
+      if (pipeMismatch !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: pipeMismatch });
         continue;
       }
       const results = reply.run.calls ?? (plans.length === 1 ? [reply.run.result] : []);
@@ -823,6 +865,9 @@ function runV2Cases(
         rwInput: plan.buffers.some((b) => b.writable) || many,
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
+        pipeIn: plan.pipeIn,
+        pipeOut: plan.pipeOut !== undefined,
+        pipeOutCap: pipeOutCap(plan),
         dumpInput: plan.post.length > 0 || many,
       });
       if (reply.error !== "") {
@@ -838,6 +883,11 @@ function runV2Cases(
         break;
       }
       ran += 1;
+      const pipeMismatch = checkPipeOut(plan, reply);
+      if (pipeMismatch !== "") {
+        failure = prefix + pipeMismatch;
+        break;
+      }
       const mismatch = comparePlan(plan, reply);
       if (mismatch !== "") {
         failure = prefix + mismatch;

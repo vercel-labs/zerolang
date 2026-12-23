@@ -241,6 +241,15 @@ export type GuestRequest = {
    * state carries between them, which is what a case that closes or shares a descriptor needs.
    */
   calls?: readonly Readonly<Record<string, string>>[];
+  /** Bytes the parent puts in the pipe the routine reads at fd 3, as hex. The pipe closes after
+   *  them, so the routine sees exactly these bytes and then end of file. An empty string is a
+   *  pipe that is empty and already closed. */
+  pipeIn?: string;
+  /** Keep the read end of the pipe the routine writes at fd 4, and report what it wrote. */
+  pipeOut?: boolean;
+  /** How much of it to keep: one byte past what the case expects, so a longer write is visible
+   *  without letting a case make the reply large. */
+  pipeOutCap?: number;
   /**
    * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
    * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
@@ -568,6 +577,17 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
       args.push("--regs");
       args.push(pairs.join(","));
     }
+  }
+  if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
+    args.push("--pipe-in");
+    args.push(req.pipeIn);
+  } else if (req.pipeIn !== undefined) {
+    args.push("--pipe-in-none");
+  }
+  if (req.pipeOut === true) args.push("--pipe-out");
+  if (req.pipeOut === true && req.pipeOutCap !== undefined) {
+    args.push("--pipe-out-cap");
+    args.push(String(req.pipeOutCap));
   }
   if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
     args.push("--allow-syscalls");

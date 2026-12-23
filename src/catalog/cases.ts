@@ -67,6 +67,14 @@ export type CatalogCase = {
    */
   sameProcess?: boolean;
   /**
+   * The bytes the case puts in the pipe its routine reads at fd 3, and what the routine must
+   * write to fd 4. The input pipe holds exactly these bytes and then reports end of file, so no
+   * case can leave the guest waiting on a pipe that never closes. An empty string is a pipe that
+   * is empty and already closed.
+   */
+  pipeIn?: string;
+  pipeOut?: string;
+  /**
    * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
    * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
    * what the routine needs and not a way to widen the isolation.
@@ -524,6 +532,13 @@ function bufferBytes(bufferSizes: ReadonlyMap<string, number>): number {
   return total;
 }
 
+/** Bytes as plain lowercase hex, the one spelling the helper and the comparisons agree on. */
+function plainHex(bytes: readonly number[]): string {
+  let out = "";
+  for (const byte of bytes) out += (byte < 16 ? "0" : "") + byte.toString(16);
+  return out;
+}
+
 export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResult {
   const root = asObj(raw);
   if (root === null) return refuse("cases-not-object", "cases file must be a JSON object");
@@ -563,7 +578,9 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "post_tolerance" &&
         key !== "steps" &&
         key !== "same_process" &&
-        key !== "syscalls"
+        key !== "syscalls" &&
+        key !== "pipe_in" &&
+        key !== "pipe_out"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
@@ -614,6 +631,20 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     }
 
     const coverage = asBool(objGet(item, "coverage")) === true;
+    const pipeInRaw = asString(objGet(item, "pipe_in"));
+    let pipeIn: string | undefined = undefined;
+    if (pipeInRaw !== null) {
+      const decoded = decodeHex(pipeInRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      if (decoded.ok === false) return refuse("case-pipe-in", at + " pipe_in must be hex bytes");
+      pipeIn = plainHex(decoded.bytes);
+    }
+    const pipeOutRaw = asString(objGet(item, "pipe_out"));
+    let pipeOut: string | undefined = undefined;
+    if (pipeOutRaw !== null) {
+      const decoded = decodeHex(pipeOutRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      if (decoded.ok === false) return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
+      pipeOut = plainHex(decoded.bytes);
+    }
     const sameProcessRaw = objGet(item, "same_process");
     let sameProcess = false;
     if (sameProcessRaw !== null) {
@@ -675,7 +706,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -685,7 +716,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut });
   }
   return { ok: true, value: { cases: out } };
 }
