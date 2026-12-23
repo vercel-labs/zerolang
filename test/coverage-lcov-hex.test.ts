@@ -10,8 +10,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { buildCovRawFile } from "../src/coverage/covraw.ts";
 import { emitLcovTested, sanitizeLcovFnName, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
-import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow } from "../src/coverage/safe-io.ts";
+import {
+  isAbsoluteOrDriveQualified,
+  isTrustedEvaluatorRootPath,
+  isWithinRoot,
+  normalizeDarwinSystemPath,
+  openSafeDirFd,
+  writeFileInSafeDirFd,
+  writeFileSafeNoFollow,
+} from "../src/coverage/safe-io.ts";
 import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -388,6 +397,19 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
       isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
       false,
     );
+    // Windows cross-drive, UNC, bare volume root, and traversal containment regressions (must all fail closed!)
+    assert.equal(isAbsoluteOrDriveQualified("D:\\evil\\out.json"), true);
+    assert.equal(isAbsoluteOrDriveQualified("\\\\evil\\share\\out.json"), true);
+    assert.equal(isWithinRoot("D:\\evil\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("\\\\evil\\share\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("C:\\Users\\eval\\cov2\\out.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("C:\\Users\\eval\\cov\\..\\escape.json", "C:\\Users\\eval\\cov"), false);
+    assert.equal(isWithinRoot("C:\\Users\\eval\\cov\\sub\\out.json", "C:\\Users\\eval\\cov"), true);
+    assert.equal(isWithinRoot("c:\\users\\eval\\cov\\sub\\out.json", "C:\\Users\\eval\\cov"), true);
+    assert.equal(isTrustedEvaluatorRootPath("D:\\evil\\out.json", "win32", ["C:\\Users\\eval\\cov"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("\\\\evil\\share\\out.json", "win32", ["C:\\Users\\eval\\cov"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("C:\\any\\out.json", "win32", ["C:\\"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("C:\\Users\\eval\\cov\\out.json", "win32", ["C:\\Users\\eval\\cov"]), true);
     // Helper-absent writes inside a project checkout or bare /tmp MUST fail closed!
     assert.throws(
       () => writeFileSafeNoFollow(join(projDir, "lcov.info"), "TN:tested\n", projDir, ""),
@@ -400,6 +422,49 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     // LCOV FN/FNDA name sanitizer strips newlines, control chars, and commas against record injection
     assert.equal(sanitizeLcovFnName("evil\nDA:1,999,x").includes("\n"), false);
     assert.equal(sanitizeLcovFnName("evil\nDA:1,999,x").includes(","), false);
+    // LCOV SF path rejects control characters (newline injection)
+    const leafMapRes = buildLeafCoverageMap([0x31, 0xc0, 0xc3], "linux-x86_64", "r0");
+    assert.equal(leafMapRes.ok, true);
+    if (leafMapRes.ok) {
+      const dummyCov = buildCovRawFile({
+        provenance: "direct",
+        subject: {
+          target: "linux-x86_64",
+          image_sha256: leafMapRes.map.image_sha256,
+          slice_offset: 0,
+          slice_length: 3,
+          wasm_func_index: null,
+          map_digest: leafMapRes.map.map_digest,
+          selector_mode: "distinct-arcs",
+          exclusions_digest: null,
+        },
+        manifest: {
+          tests_digest: null,
+          expected_cases: 0,
+          completed_cases: 0,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: true,
+          complete: true,
+          truncated: false,
+          saturated: false,
+          tool_version: "0.0.0",
+          backend: "test",
+        },
+        entries: [],
+        insns: [],
+        branches: [],
+        evaluatorKey: null,
+      });
+      assert.throws(
+        () =>
+          emitLcovTested(leafMapRes.map, dummyCov, {
+            listingDir: join(work, "bad\nDA:1,999"),
+            writeListings: false,
+          }),
+        /refusing control characters in LCOV SF path/,
+      );
+    }
   });
 });
 
