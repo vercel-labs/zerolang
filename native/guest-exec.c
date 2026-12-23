@@ -343,6 +343,51 @@ static const syscall_name SYSCALL_NAMES[] = {
 
 /* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
 static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_sigreturn"};
+
+/* The syscalls a catalog case may add to a leaf's set. Every one of them acts on memory or on
+ * a descriptor the case itself opened, so a leaf that declares them still reaches no path the
+ * fixture directory does not serve. Anything else, exec or fork above all, is refused by name:
+ * a case cannot widen its own reach, only name what this list already holds. */
+static const char *const LEAF_CASE_SYSCALLS[] = {
+    "read",     "write",   "exit_group", "rt_sigreturn", "mmap",   "munmap", "mprotect",
+    "close",    "fstat",   "newfstatat", "getdents64",   "getcwd", "lseek",  "open",
+    "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3",
+};
+
+/* True when a name may be added to a leaf's set for a catalog case. */
+static int leaf_case_syscall_allowed(const char *name) {
+  for (size_t i = 0; i < sizeof LEAF_CASE_SYSCALLS / sizeof LEAF_CASE_SYSCALLS[0]; i++)
+    if (strcmp(LEAF_CASE_SYSCALLS[i], name) == 0) return 1;
+  return 0;
+}
+
+/* Refuses the first name in a list that a leaf case may not declare. */
+static int check_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  int seen = 0;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    seen = 1;
+    if (!leaf_case_syscall_allowed(token)) {
+      snprintf(bad, bad_size, "%s is not a syscall a leaf case may declare", token);
+      return -1;
+    }
+  }
+  if (!seen) {
+    snprintf(bad, bad_size, "the declared list is empty");
+    return -1;
+  }
+  return 0;
+}
 /* The whole-program default: what a static C program needs to start, read a directory,
  * write, and exit. The startup part was measured on a statically linked glibc program,
  * which reaches readlinkat, brk, arch_prctl, set_tid_address, set_robust_list, rseq,
@@ -491,6 +536,26 @@ static void build_filter(int allow_path_meta) {
 }
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
+/* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
+ * needs exit_group, and the base set is what every leaf run has always had. */
+static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  g_declared_count = 0;
+  for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
+    if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    if (add_declared(token, bad, bad_size) != 0) return -1;
+  }
+  build_filter(1);
+  return 0;
+}
+
 static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   g_declared_count = 0;
   if (spec == NULL) spec = "elf-static";
@@ -3260,8 +3325,16 @@ int main(int argc, char **argv) {
   if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
   if (round_up_page(stack_bytes, &stack_bytes) != 0) return fail(2, "usage", "--stack-bytes");
   char bad_syscall[128] = {0};
-  if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0)
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (check_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "leaf-syscall", bad_syscall);
+  }
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (declare_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "unknown-syscall", bad_syscall);
+  } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
+  }
   if (elf_path == NULL) {
     /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
      * image holds every named buffer, so two 4 KiB spans already exceed the leaf's 4 KiB
