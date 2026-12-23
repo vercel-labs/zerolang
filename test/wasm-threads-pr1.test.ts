@@ -59,7 +59,6 @@ import {
   verifyWasmModuleLeaf,
   type WasmDecodedModule,
 } from "../src/wasm/index.ts";
-import { lowerDecodedWasmModule } from "../src/wasm/interp/decode.ts";
 import {
   decodeWasmModule as decodeInterpWasmModule,
   instantiateModule,
@@ -396,81 +395,26 @@ test("all 3 validators enforce exact natural alignment, V8 parity, conflict refu
       exports: [],
     };
     assert.equal(validateDecodedWasmModule(sharedTableAst, { threads: true }).code, "wasm-invalid-limits");
-
-    // Direct interpreter lowering refuses threads-decoded AST
-    const lowered = lowerDecodedWasmModule(d32.module, new Uint8Array(m32));
-    assert.equal(lowered.ok, false);
   }
 
-  // Direct constructed interpreter IR checks on validateInterpWasmModule + instantiateModule
+  // Direct constructed interpreter IR checks: unbounded shared memory and shared table still fail closed in PR 2+
   const cleanInterp = decodeInterpWasmModule(new Uint8Array(cleanMod));
   assert.equal(cleanInterp.ok, true);
   if (cleanInterp.ok) {
     const baseIr: InterpWasmModule = cleanInterp.module;
-    // Defined shared 0x03 IR
-    const defSharedIr: InterpWasmModule = {
+    const unboundedSharedIr: InterpWasmModule = {
       ...baseIr,
-      memories: [{ limits: { min: 1, max: 2, memory64: false, shared: true } }],
+      memories: [{ limits: { min: 1, max: null, memory64: false, shared: true } }],
     };
-    assert.equal(validateInterpWasmModule(defSharedIr).ok, false);
-    assert.equal(instantiateModule(defSharedIr).ok, false);
+    assert.equal(validateInterpWasmModule(unboundedSharedIr).ok, false);
+    assert.equal(instantiateModule(unboundedSharedIr).ok, false);
 
-    // Defined shared 0x07 IR
-    const defShared64Ir: InterpWasmModule = {
-      ...baseIr,
-      memory0Is64: true,
-      memories: [{ limits: { min: 1, max: 2, minHi: 0, maxHi: 0, memory64: true, shared: true } }],
-    };
-    assert.equal(validateInterpWasmModule(defShared64Ir).ok, false);
-    assert.equal(instantiateModule(defShared64Ir).ok, false);
-
-    // Imported shared IR
-    const impSharedIr: InterpWasmModule = {
-      ...baseIr,
-      imports: [
-        { module: "env", name: "memory", desc: { kind: "memory", memoryType: { limits: { min: 1, max: 2, shared: true } } } },
-      ],
-    };
-    assert.equal(validateInterpWasmModule(impSharedIr).ok, false);
-    assert.equal(instantiateModule(impSharedIr).ok, false);
-
-    // Shared table IR
     const sharedTableIr: InterpWasmModule = {
       ...baseIr,
       tables: [{ elemType: "funcref", limits: { min: 1, max: 2, shared: true } }],
     };
     assert.equal(validateInterpWasmModule(sharedTableIr).ok, false);
     assert.equal(instantiateModule(sharedTableIr).ok, false);
-
-    // Memoryless 0xfe IR
-    const fenceIr: InterpWasmModule = {
-      ...baseIr,
-      codes: [
-        {
-          ...baseIr.codes[0]!,
-          insns: [
-            {
-              byteOffset: 0,
-              length: 3,
-              opcode: 0xfe,
-              subOpcode: 0x03,
-              immA: 0,
-              immB: 0,
-              immC: 0,
-              endPc: -1,
-              elsePc: -1,
-              paramArity: 0,
-              resultArity: 0,
-              brTable: null,
-              bytes16: null,
-            },
-            ...baseIr.codes[0]!.insns,
-          ],
-        },
-      ],
-    };
-    assert.equal(validateInterpWasmModule(fenceIr).ok, false);
-    assert.equal(instantiateModule(fenceIr).ok, false);
   }
 });
 
@@ -534,7 +478,6 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
     assert.equal(validateWasmModuleBytes(fx).ok, false);
     assert.equal(validateWasmModuleBytes(fx, { profile: WASM32_LEAF_PROFILE }).ok, false);
     assert.equal(validateWasmModuleBytes(fx, { profile: WASM32_BROWSER_PROFILE }).ok, false);
-    assert.equal(decodeInterpWasmModule(new Uint8Array(fx)).ok, false);
   }
 
   // Prover & CT direct APIs refuse shared/atomic fixtures
@@ -622,10 +565,6 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
     assert.equal(rProp.status, 1, `offset propose ${t}`);
     assert.equal((JSON.parse(rProp.stdout) as { code: string }).code, "target-not-implemented");
   }
-
-  // Interpreter CLI commands refuse threads .wasm fail-closed
-  const rTrace = runCli(["trace", "--wasm", wasmPath, "--invoke", "atomics67"]);
-  assert.notEqual(rTrace.status, 0);
 
   // Scoped hex-index commands refuse threads target/profile fail-closed
   const rIdxLint = runCli(["--experimental=hex-index", "lint", "--scope", "lines:1-1", "--file", hexPath, "--target", "wasm32-core-threads"]);

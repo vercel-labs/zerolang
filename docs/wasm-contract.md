@@ -152,17 +152,21 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). Downstream consumers (`verify-wasm-leaf`, built-in interpreter, hex tools,
-  `hex-index`, `prove`, `side-channel`, and `coverage`) currently refuse threads targets and
-  shared/atomic modules fail-closed (`target-not-implemented` / `cov-target-unsupported`).
+  or profile). Downstream consumers (`verify-wasm-leaf`, hex tools, `hex-index`, `prove`,
+  `side-channel`, and `coverage`) currently refuse threads targets and shared/atomic modules
+  fail-closed (`target-not-implemented` / `cov-target-unsupported`).
 - The static verifier for `wasm32-*` and `wasm64-*` functions (`zero verify-wasm-leaf`), checking
   the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
   reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
   (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
   preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
   `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
-- The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
-  wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.
+- The TypeScript interpreter, which steps `wasm32`, `wasm64` (Memory64), and WebAssembly Threads
+  (`0x03`/`0x07` shared linear memory and all 67 `0xfe` atomic opcodes in single-thread mode,
+  with exact alignment -> bounds -> sharedness trap checking, bidirectional import sharedness
+  checks, deterministic wall-clock-independent virtual `wait` budgets, and a seeded shared-memory
+  interference injector) with fuel, wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory`
+  ceiling), and call-depth limits.
   `zero trace` reports every step, the call graph, memory events, and the machine at the stop,
   and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset to
   a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
