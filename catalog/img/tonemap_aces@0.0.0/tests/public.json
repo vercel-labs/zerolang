@@ -2,9 +2,10 @@
   "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "black",
+      "name": "deep_shadow",
       "buffers": {
-        "consts": "d7a32040d7a32040d7a32040000000008fc2f53c8fc2f53c8fc2f53c000000001f851b401f851b401f851b40000000003d0a173f3d0a173f3d0a173f00000000295c0f3e295c0f3e295c0f3e0000803f0000803f0000803f0000803f00000000"
+        "consts": "d7a32040d7a32040d7a32040000000008fc2f53c8fc2f53c8fc2f53c000000001f851b401f851b401f851b40000000003d0a173f3d0a173f3d0a173f00000000295c0f3e295c0f3e295c0f3e0000803f0000803f0000803f0000803f00000000",
+        "linear_rgb": "6f12033b6f12033b6f12033b00000000"
       },
       "params": {
         "consts": {
@@ -13,12 +14,12 @@
           "len": 64
         },
         "linear_rgb": {
-          "bytes": "00000000000000000000000000000000"
+          "bytes": "6f12033b6f12033b6f12033b00000000"
         }
       },
       "returns": {
         "mapped_rgb": {
-          "bytes": "00000000000000000000000000000000",
+          "bytes": "b40a023ab40a023ab40a023a00000000",
           "tolerance": 0.0001
         }
       }

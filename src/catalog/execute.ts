@@ -572,16 +572,27 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
       const offset = bufferOffset(post.buffer);
       if (offset === null) return "the case posts a buffer the plan does not hold";
       if (plan.postTolerance !== undefined) {
-        const gotHex = bytesToHex(Array.from(after.slice(offset, offset + post.bytes.length)));
-        for (let lane = 0; lane < post.bytes.length / 4; lane++) {
-          const got = f32At(gotHex, lane);
-          const want = f32At(bytesToHex(post.bytes), lane);
-          if (got === null || want === null) return post.buffer + " has an unreadable lane";
+        /* One linear pass over the two images as typed arrays. Reading lanes through hex
+         * strings rebuilt the whole image per lane, which is quadratic work in the verifier
+         * process, outside anything the guest's limits bound. */
+        const length = post.bytes.length;
+        if (length % 4 !== 0) return post.buffer + " post image is not a whole number of 32-bit lanes";
+        const gotBytes = Uint8Array.from(after.slice(offset, offset + length));
+        if (gotBytes.length !== length) return post.buffer + " was not reported in full by the run";
+        const wantBytes = Uint8Array.from(post.bytes);
+        const gotLanes = new DataView(gotBytes.buffer, gotBytes.byteOffset, length);
+        const wantLanes = new DataView(wantBytes.buffer, wantBytes.byteOffset, length);
+        for (let at = 0; at < length; at += 4) {
+          const got = gotLanes.getFloat32(at, true);
+          const want = wantLanes.getFloat32(at, true);
           if (Number.isFinite(want) && !Number.isFinite(got)) {
-            return post.buffer + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want);
+            return post.buffer + " lane " + String(at / 4) + " is " + String(got) + ", the case expects " + String(want);
           }
           if (!withinTolerance(got, want, plan.postTolerance)) {
-            return post.buffer + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want) + " within " + String(plan.postTolerance);
+            return (
+              post.buffer + " lane " + String(at / 4) + " is " + String(got) +
+              ", the case expects " + String(want) + " within " + String(plan.postTolerance)
+            );
           }
         }
         continue;

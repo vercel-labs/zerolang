@@ -398,6 +398,17 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
       postTolerance = number;
     }
+    if (postTolerance !== undefined) {
+      /* A tolerant image is read as 32-bit lanes, so a partial lane would leave trailing bytes
+       * that no comparison covers. Sizes are already bounded by MAX_BUFFER_BYTES, since a post
+       * image must keep its buffer's length. */
+      for (const key of Object.keys(post)) {
+        const bytes = hexBytes(post[key] as string);
+        if (bytes === null || bytes.length % 4 !== 0) {
+          return refuse("case-post-tolerance-width", at + " post image for " + key + " is not a whole number of 32-bit lanes");
+        }
+      }
+    }
     out.push({ name, buffers, params, returns, post, postTolerance, coverage: asBool(objGet(item, "coverage")) === true });
   }
   return { ok: true, value: { cases: out } };
