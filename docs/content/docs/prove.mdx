@@ -419,8 +419,8 @@ malformed:
 | `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | ARMv8.0-A NEON integer forms (`zerolang-neon-arm64-v1`, 128-bit lanes), no floating point | Supported | Supported (requires `--contract`, `secrets`, and `--ct-model aarch64-dit-v1`) |
 | `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm32-ct-v1` or `wasm32-ct-strict-v1`, no `--contract`) |
 | `wasm64` | `wasm64-v1` | Module decode (`decodeWasmModule`, Memory64) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1`, no `--contract`) |
-| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm32` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
-| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`, **unshared memory only**) | All 67 `0xfe` atomic opcodes (`single-thread-atomics`) + `wasm64` subset; shared memory refused (`prove-shared-memory-unsupported`) | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory refused `ct-shared-memory-unsupported`) |
+| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`) | All 67 `0xfe` atomic opcodes + `wasm32` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
+| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`) | All 67 `0xfe` atomic opcodes + `wasm64` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
 
 - **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
@@ -449,17 +449,27 @@ malformed:
   [Memory64 (`wasm64-core`) example](/docs/wasm#memory64-wasm64-core-example) for a worked `wasm64`
   proof.
 
-- **`wasm32-threads` and `wasm64-threads` (unshared `single-thread-atomics` only):** lower all 67
-  `0xfe` atomic opcodes on **unshared** linear memory with 34/66-bit bounds checks, natural
-  alignment checks, exact narrow `cmpxchg` truncation, `notify -> 0`, and immediate symbolic trap
-  termination for reachable unshared `wait32`/`wait64`. Shared-memory modules are strictly refused
-  (`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`). Receipts emit
-  `lowering: "wasm32-threads-v1"` or `"wasm64-threads-v1"` and require eight concurrency
-  attestation fields (`concurrency_model: "single-thread-atomics"`, `shared_memory: false`,
-  `atomics_count`, `proof_scope: "post-instantiation-invocation"`, `blocking_context`,
-  `entry_abi_granted`, `ptr_align`, and `host_memory_model_unverified: true`), all bound into the
-  proof cache key. An unshared proof or CT certificate makes no claim about the same bytes in a
-  shared-memory module.
+- **`wasm32-threads` and `wasm64-threads`:** lower all 67 `0xfe` atomic opcodes with 34/66-bit
+  bounds checks, natural alignment checks, and exact narrow `cmpxchg` truncation.
+  - Default **`--concurrency-model single-thread-atomics`** covers **unshared** linear memory only
+    (`notify -> 0`, immediate symbolic trap termination for reachable unshared `wait32`/`wait64`;
+    shared-memory modules are strictly refused with `prove-shared-memory-unsupported`).
+  - Opt-in **`--concurrency-model interference-havoc`** proves **shared-memory trap-safety only**
+    under full-observation havoc (fresh unconstrained memory array before every dynamic read,
+    recursive rejection of memory reads across `requires`, `ensures`, `lets`, `folds`, loop
+    `invariants`/`ranking`, `mem_unchanged_all`, `frame_outside`, and `secrets.erase.memory` via
+    `prove-shared-mem-clause-unsupported`, `--blocking-context worker` required for `wait32`/`wait64`
+    via `prove-wait-requires-worker-context`, proven finite non-negative wait timeouts via
+    `prove-unbounded-atomic-wait`, abstract `notify` in `[0, count]` and `wait` in `[0, 2]`, and
+    every havoc `SAT` downgraded to `UNKNOWN` / `prove-havoc-inconclusive` unless
+    interference-injector replay reproduces a concrete trap).
+  - Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
+    (`ct-shared-memory-unsupported`). Receipts emit `lowering: "wasm32-threads-v1"` or
+    `"wasm64-threads-v1"` and require eight concurrency attestation fields (`concurrency_model`,
+    `shared_memory`, `atomics_count`, `proof_scope: "post-instantiation-invocation"`,
+    `blocking_context`, `entry_abi_granted`, `ptr_align`, and `host_memory_model_unverified: true`),
+    all bound into the proof cache key. An unshared proof or CT certificate makes no claim about the
+    same bytes in a shared-memory module.
 
 ## Current limits
 

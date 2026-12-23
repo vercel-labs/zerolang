@@ -287,11 +287,15 @@ bounds without assuming leaf ABI preconditions (`assumptions.entryAbiGranted: fa
 `race_freedom: "not-checked"`), and `trace` executes the atomic RMW and returns `0`. Unprofiled
 `zero validate-wasm --wasm atomic_inc.wasm` refuses `0x03` with `wasm-invalid-limits`.
 
-> **Unshared-only scope for `prove` and `--mode side-channel`:** `zero --experimental=prove prove`
-> on `--target wasm32-threads` and `--target wasm64-threads` (`wasm32-threads-ct-v1` /
-> `wasm64-threads-ct-v1`) verifies **unshared linear-memory (`single-thread-atomics`) modules only**
-> and unconditionally refuses shared-memory modules (`prove-shared-memory-unsupported` /
-> `ct-shared-memory-unsupported`). An unshared proof or constant-time certificate makes no claim
+> **Scope for `prove` and `--mode side-channel`:** By default (`--concurrency-model
+> single-thread-atomics`), `zero --experimental=prove prove` on `--target wasm32-threads` and
+> `--target wasm64-threads` verifies **unshared linear-memory modules only** and refuses
+> shared-memory modules (`prove-shared-memory-unsupported`). Opt-in `--concurrency-model
+> interference-havoc` proves **shared-memory trap-safety only** (no memory-reading spec clauses,
+> `--blocking-context worker` required for `wait32`/`wait64`, havoc `SAT` reported as `UNKNOWN`
+> unless replay confirms a concrete trap). Constant-time checking (`wasm32-threads-ct-v1` /
+> `wasm64-threads-ct-v1`) unconditionally refuses shared-memory modules
+> (`ct-shared-memory-unsupported`). An unshared proof or constant-time certificate makes no claim
 > about the same bytes instantiated with shared memory.
 
 ## Targets and profiles

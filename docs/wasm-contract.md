@@ -196,11 +196,20 @@ This build implements:
   lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` / `wasm32-threads-ct-v1` /
   `wasm64-threads-ct-v1` constant-time models, 64-bit `(lo, hi)` taint provenance, and
   `host_jit_erasure_unverified: true` receipts (`lowering: "wasm32-v1"`, `"wasm64-v1"`,
-  `"wasm32-threads-v1"`, `"wasm64-threads-v1"`). Phase 1 `wasm32-threads` and `wasm64-threads`
-  proving and constant-time checks cover **unshared linear-memory (`single-thread-atomics`) modules
-  only** and unconditionally refuse shared-memory modules (`prove-shared-memory-unsupported` /
-  `ct-shared-memory-unsupported`); proofs or CT certificates on an unshared module make no claim
-  about the same bytes in a shared module.
+  `"wasm32-threads-v1"`, `"wasm64-threads-v1"`). By default (`--concurrency-model
+  single-thread-atomics`), `wasm32-threads` and `wasm64-threads` proving covers **unshared
+  linear-memory modules only** and refuses shared-memory modules
+  (`prove-shared-memory-unsupported`). Passing `--concurrency-model interference-havoc` enables
+  shared-memory full-observation trap-safety proving (`proof_scope:
+  "post-instantiation-invocation"`, replacing linear memory with a fresh unconstrained array before
+  every dynamic read, recursively rejecting memory reads across `requires`/`ensures`/`lets`/`folds`/
+  invariants/ranking/`mem_unchanged_all`/`frame_outside`/`secrets.erase.memory` via
+  `prove-shared-mem-clause-unsupported`, refusing `wait32`/`wait64` without `--blocking-context
+  worker` via `prove-wait-requires-worker-context`, refusing negative/unproven wait timeouts via
+  `prove-unbounded-atomic-wait`, and downgrading havoc `SAT` to `UNKNOWN` /
+  `prove-havoc-inconclusive` unless interference-injector replay reproduces a concrete trap).
+  Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
+  (`ct-shared-memory-unsupported`).
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,
