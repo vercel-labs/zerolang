@@ -14,15 +14,12 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { MAX_JSON_CHARS } from "../catalog/json.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
@@ -44,9 +41,10 @@ import {
   type GateThresholds,
 } from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
-import { emitLcovTested, writeFileSafeNoFollow, type LcovEmitResult } from "./lcov.ts";
+import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap, buildWasmCoverageMap } from "./map.ts";
 import { mergeCovRawFiles } from "./merge.ts";
+import { createEvaluatorScratchDir, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
 import { runWasmCasesWithCoverage } from "./wasm-collect.ts";
 import type { CoverageMap, CoverageScope, CovRawFile } from "./types.ts";
@@ -269,8 +267,15 @@ function runMergeSubcommand(args: readonly string[]): number {
     return refuse(mergedRes.code, mergedRes.message);
   }
 
+  let mergeRootBound: string | null = null;
+  if (projectDir !== null) {
+    const relMerge = relative(resolve(projectDir), resolve(outputPath));
+    if (relMerge === "" || (!relMerge.startsWith("..") && !relMerge.startsWith(sep))) {
+      mergeRootBound = projectDir;
+    }
+  }
   try {
-    writeFileSync(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", "utf8");
+    writeFileSafeNoFollow(outputPath, serializeCovRawFile(mergedRes.merged) + "\n", mergeRootBound);
   } catch (err) {
     return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
   }
@@ -559,7 +564,12 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     parsedFiles.push(ranTests.covraw);
 
     if (wantFuzz) {
-      const scratchDir = mkdtempSync(join(tmpdir(), "zerolang-cov-fuzz-"));
+      let scratchDir: string;
+      try {
+        scratchDir = createEvaluatorScratchDir(project.dir, "fuzz-");
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot create evaluator fuzz scratch dir: " + (err as Error).message);
+      }
       try {
         const fuzzRes = runProjectFuzz({
           projectDir: project.dir,
@@ -1054,8 +1064,13 @@ function runExportSubcommand(args: readonly string[]): number {
       requirePassingTestsOnly,
       exclusions: ctx.exclusions,
     });
+    let jsonRootBound: string | null = null;
+    const relJson = relative(resolve(projectDir), resolve(outputPath));
+    if (relJson === "" || (!relJson.startsWith("..") && !relJson.startsWith(sep))) {
+      jsonRootBound = projectDir;
+    }
     try {
-      writeFileSync(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", "utf8");
+      writeFileSafeNoFollow(outputPath, JSON.stringify(summaryReport, null, 2) + "\n", jsonRootBound);
     } catch (err) {
       return refuse("cov-write-failed", "cannot write " + outputPath + ": " + (err as Error).message);
     }
