@@ -859,6 +859,11 @@ function runV2Cases(
         break;
       }
       ran += 1;
+      const pipeMismatch = checkPipeOut(plan, reply);
+      if (pipeMismatch !== "") {
+        failure = prefix + pipeMismatch;
+        break;
+      }
       const mismatch = comparePlan(plan, reply);
       if (mismatch !== "") {
         failure = prefix + mismatch;

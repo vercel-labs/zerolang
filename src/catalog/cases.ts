@@ -531,6 +531,13 @@ function bufferBytes(bufferSizes: ReadonlyMap<string, number>): number {
   return total;
 }
 
+/** Bytes as plain lowercase hex, the one spelling the helper and the comparisons agree on. */
+function plainHex(bytes: readonly number[]): string {
+  let out = "";
+  for (const byte of bytes) out += (byte < 16 ? "0" : "") + byte.toString(16);
+  return out;
+}
+
 export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResult {
   const root = asObj(raw);
   if (root === null) return refuse("cases-not-object", "cases file must be a JSON object");
@@ -625,17 +632,21 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
 
     const coverage = asBool(objGet(item, "coverage")) === true;
     const pipeInRaw = asString(objGet(item, "pipe_in"));
-    if (pipeInRaw !== null && decodeHex(pipeInRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache).ok === false) {
-      return refuse("case-pipe-in", at + " pipe_in must be hex bytes");
+    let pipeIn: string | undefined = undefined;
+    if (pipeInRaw !== null) {
+      const decoded = decodeHex(pipeInRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      if (decoded.ok === false) return refuse("case-pipe-in", at + " pipe_in must be hex bytes");
+      pipeIn = plainHex(decoded.bytes);
     }
     const pipeInEofRaw = asBool(objGet(item, "pipe_in_eof"));
     const pipeOutRaw = asString(objGet(item, "pipe_out"));
-    if (pipeOutRaw !== null && decodeHex(pipeOutRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache).ok === false) {
-      return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
+    let pipeOut: string | undefined = undefined;
+    if (pipeOutRaw !== null) {
+      const decoded = decodeHex(pipeOutRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      if (decoded.ok === false) return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
+      pipeOut = plainHex(decoded.bytes);
     }
-    const pipeIn = pipeInRaw === null ? undefined : pipeInRaw;
     const pipeInEof = pipeInEofRaw === true;
-    const pipeOut = pipeOutRaw === null ? undefined : pipeOutRaw;
     const sameProcessRaw = objGet(item, "same_process");
     let sameProcess = false;
     if (sameProcessRaw !== null) {

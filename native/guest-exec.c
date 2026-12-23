@@ -3798,8 +3798,12 @@ int main(int argc, char **argv) {
       written += (size_t)step;
     }
     pipe_in_read = case_in[0];
-    close(case_in[1]);
-    case_in[1] = -1;
+    /* The write end stays open unless the case asked for end of file, so a case that supplies
+     * bytes without the flag does not silently turn into one that ends early. */
+    if (g_pipe_in_eof != 0) {
+      close(case_in[1]);
+      case_in[1] = -1;
+    }
   } else if (g_pipe_in_eof != 0) {
     pipe_in_read = case_in[0];
     close(case_in[1]);
@@ -3936,6 +3940,10 @@ int main(int argc, char **argv) {
   if (case_in[0] >= 0) {
     close(case_in[0]);
     case_in[0] = -1;
+  }
+  if (case_in[1] >= 0) {
+    close(case_in[1]);
+    case_in[1] = -1;
   }
   if (case_out[1] >= 0) {
     close(case_out[1]);
