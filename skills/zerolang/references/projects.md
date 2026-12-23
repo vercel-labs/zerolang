@@ -56,6 +56,10 @@ zero edit --project demo --range leaf_main --offset 13 --expected "48 01 c8" --n
 zero verify --project demo [--source leaf.hex] [--cet optional|required] [--require-guard-gaps] [--full]
 zero verify-elf --elf demo/app --project demo [--layout envelope|standalone]
 
+# Inspect and verify individual function symbols in any ELF64 binary
+zero symbols --elf path/to/binary [--match <substring>]
+zero verify-leaf --elf path/to/binary --symbol <name> [--symbol-va <va>]
+
 # Audit exceptions.json (zerolang-exceptions-v1) and inline @unsafe source markers
 zero audit --project demo [--source leaf.hex] [--fuzz-report fuzz.json]
 
@@ -63,4 +67,8 @@ zero audit --project demo [--source leaf.hex] [--fuzz-report fuzz.json]
 zero revisions --project demo
 zero receipt --project demo
 zero rollback --project demo --to <sha256-digest>
+
+# Stdio servers (LSP for hex editors, MCP for verify/prove/test/lint/offset/hex-index tools)
+zero lsp [--target linux-x86_64|linux-aarch64]
+zero mcp
 ```
