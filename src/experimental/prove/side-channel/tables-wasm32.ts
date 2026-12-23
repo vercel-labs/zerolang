@@ -10,7 +10,8 @@ import type { LatencyVerdict } from "./types.ts";
 
 export type Wasm32CtModelId = "wasm32-ct-v1" | "wasm32-ct-strict-v1";
 export type Wasm64CtModelId = "wasm64-ct-v1" | "wasm64-ct-strict-v1";
-export type WasmCtModelId = Wasm32CtModelId | Wasm64CtModelId;
+export type WasmThreadsCtModelId = "wasm32-threads-ct-v1" | "wasm64-threads-ct-v1";
+export type WasmCtModelId = Wasm32CtModelId | Wasm64CtModelId | WasmThreadsCtModelId;
 
 export type Wasm32LatencyRow = {
   mnemonic: string;
@@ -215,14 +216,93 @@ export const WASM32_LATENCY_TABLE: readonly Wasm32LatencyRow[] = [
   { mnemonic: "i64x2.shr_u", ct: "fixed_public_ctrl", ctStrict: "fixed_public_ctrl" },
 ];
 
+/**
+ * All 67 WebAssembly Threads & Atomics (`0xfe`) opcodes, classified as `"variable"` under
+ * `wasm32-threads-ct-v1` and `wasm64-threads-ct-v1` (kept strictly separate from
+ * `WASM32_LATENCY_TABLE` so all four legacy CT table SHA-256 digests remain frozen).
+ */
+export const WASM_THREADS_ATOMIC_LATENCY_ROWS: readonly Wasm32LatencyRow[] = [
+  { mnemonic: "memory.atomic.notify", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "memory.atomic.wait32", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "memory.atomic.wait64", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "atomic.fence", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.load", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.load", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.load8_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.load16_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.load8_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.load16_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.load32_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.store", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.store", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.store8", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.store16", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.store8", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.store16", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.store32", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.add", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.add", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.add_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.add_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.add_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.add_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.add_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.sub", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.sub", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.sub_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.sub_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.sub_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.sub_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.sub_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.and", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.and", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.and_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.and_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.and_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.and_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.and_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.or", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.or", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.or_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.or_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.or_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.or_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.or_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.xor", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.xor", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.xor_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.xor_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.xor_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.xor_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.xor_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.xchg", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.xchg", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.xchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.xchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.xchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.xchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.xchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw.cmpxchg", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw.cmpxchg", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw8.cmpxchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i32.atomic.rmw16.cmpxchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw8.cmpxchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw16.cmpxchg_u", ct: "variable", ctStrict: "variable" },
+  { mnemonic: "i64.atomic.rmw32.cmpxchg_u", ct: "variable", ctStrict: "variable" },
+];
+
+function isWasmThreadsCtModel(model: WasmCtModelId): boolean {
+  return model === "wasm32-threads-ct-v1" || model === "wasm64-threads-ct-v1";
+}
+
 function verdictForWasmModel(r: Wasm32LatencyRow, model: WasmCtModelId): LatencyVerdict {
   switch (model) {
     case "wasm32-ct-v1":
+    case "wasm64-ct-v1":
+    case "wasm32-threads-ct-v1":
+    case "wasm64-threads-ct-v1":
       return r.ct;
     case "wasm32-ct-strict-v1":
-      return r.ctStrict;
-    case "wasm64-ct-v1":
-      return r.ct;
     case "wasm64-ct-strict-v1":
       return r.ctStrict;
   }
@@ -235,19 +315,28 @@ export function lookupWasm32Latency(mnemonic: string, model: WasmCtModelId): Lat
       return verdictForWasmModel(r, model);
     }
   }
+  if (isWasmThreadsCtModel(model)) {
+    for (let i = 0; i < WASM_THREADS_ATOMIC_LATENCY_ROWS.length; i++) {
+      const r = WASM_THREADS_ATOMIC_LATENCY_ROWS[i] as Wasm32LatencyRow;
+      if (r.mnemonic === mnemonic) {
+        return verdictForWasmModel(r, model);
+      }
+    }
+  }
   return null;
 }
 
 export function assumedCpuFeatureForWasm32Model(model: WasmCtModelId): string {
   switch (model) {
     case "wasm32-ct-v1":
-      return "wasm_host_constant_time_lowering";
-    case "wasm32-ct-strict-v1":
-      return "wasm_host_constant_time_lowering_no_select";
     case "wasm64-ct-v1":
       return "wasm_host_constant_time_lowering";
+    case "wasm32-ct-strict-v1":
     case "wasm64-ct-strict-v1":
       return "wasm_host_constant_time_lowering_no_select";
+    case "wasm32-threads-ct-v1":
+    case "wasm64-threads-ct-v1":
+      return "wasm_host_constant_time_lowering_threads_unshared";
   }
 }
 
@@ -262,14 +351,25 @@ export function latencyTableWasm32Sha256(model: WasmCtModelId): string {
     const v = verdictForWasmModel(r, model);
     lines.push(r.mnemonic + ":" + v);
   }
+  if (isWasmThreadsCtModel(model)) {
+    for (let i = 0; i < WASM_THREADS_ATOMIC_LATENCY_ROWS.length; i++) {
+      const r = WASM_THREADS_ATOMIC_LATENCY_ROWS[i] as Wasm32LatencyRow;
+      const v = verdictForWasmModel(r, model);
+      lines.push(r.mnemonic + ":" + v);
+    }
+  }
   return sha256Text(lines.join("\n"));
 }
 
 export function transferTablesWasm32Sha256(model: WasmCtModelId = "wasm32-ct-v1"): string {
   const tag =
-    model === "wasm64-ct-v1" || model === "wasm64-ct-strict-v1"
-      ? "transfer-tables-wasm64-v1"
-      : "transfer-tables-wasm32-v1";
+    model === "wasm64-threads-ct-v1"
+      ? "transfer-tables-wasm64-threads-v1"
+      : model === "wasm32-threads-ct-v1"
+        ? "transfer-tables-wasm32-threads-v1"
+        : model === "wasm64-ct-v1" || model === "wasm64-ct-strict-v1"
+          ? "transfer-tables-wasm64-v1"
+          : "transfer-tables-wasm32-v1";
   return sha256Text(
     [
       tag,
