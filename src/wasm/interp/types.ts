@@ -109,6 +109,7 @@ export type TrapKind =
   | "uninitialized-element"
   | "unaligned-atomic-access"
   | "atomic-wait-on-unshared-memory"
+  | "atomic-wait-on-main-thread"
   | "host-trap";
 
 export type StopReason =
@@ -322,11 +323,29 @@ export type ImportEntry = {
   table: HostTable | null;
 };
 
+export type RaceAccessKind =
+  | "plain-read"
+  | "plain-write"
+  | "atomic-read"
+  | "atomic-write"
+  | "atomic-rmw"
+  | "atomic-cas-ok"
+  | "atomic-cas-fail"
+  | "atomic-fence";
+
+export type SchedulerWaitBridge = {
+  mainThreadNoWait: boolean;
+  notifyWaiters: (ea: number, count: number) => number;
+  enqueueWait: (ea: number, width: 4 | 8, timeoutLo: number, timeoutHi: number) => string | null;
+};
+
 export type InstantiateOptions = {
   limits: Partial<RuntimeLimits> | null;
   imports: ImportEntry[] | null;
   hooks: DebugHooks | null;
   interference?: InterferenceOptions | null;
+  /** When true, do not synchronously execute `mod.startFunc` inside `instantiateModule` (used by `WasmScheduler`). */
+  deferStart?: boolean;
 };
 
 export type StepResult =

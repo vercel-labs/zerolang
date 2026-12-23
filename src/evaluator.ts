@@ -51,12 +51,15 @@ import {
   DEFAULT_TRACE_MAX_STEPS,
   DEFAULT_TRACE_STACK_TOP,
   MAX_TRACE_MAX_STEPS,
+  parseThreadPlanJson,
   parseWasmTypedArg,
   traceWasmModule,
+  traceWasmThreadsModule,
   type WasmTraceMemoryWrite,
   type WasmTracePcBreak,
   type WasmTraceWatchSpec,
 } from "./wasm/trace.ts";
+import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
@@ -894,6 +897,15 @@ function traceWasmCommand(args: readonly string[]): number {
   const breakOffsets: number[] = [];
   const breakPcs: WasmTracePcBreak[] = [];
   const watchpoints: WasmTraceWatchSpec[] = [];
+  let workersCount: number | null = null;
+  let threadPlanPath: string | null = null;
+  let schedule: SchedulePolicy = "round-robin";
+  let scheduleSeed: number | undefined = undefined;
+  let quantum: number | undefined = undefined;
+  let nsPerStep: number | undefined = undefined;
+  let detectRaces = false;
+  let abortOnTrap = false;
+  let mainThreadNoWait = false;
 
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] as string;
@@ -906,6 +918,48 @@ function traceWasmCommand(args: readonly string[]): number {
       continue;
     } else if (flag === "--no-memory-events") {
       recordMemoryEvents = false;
+    } else if (flag === "--workers") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --workers requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1 || n > HARD_MAX_THREADS) {
+        return usageError(`trace: --workers must be between 1 and ${String(HARD_MAX_THREADS)}`);
+      }
+      workersCount = n;
+    } else if (flag === "--thread-plan") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --thread-plan requires a JSON file path");
+      threadPlanPath = v;
+    } else if (flag === "--schedule") {
+      const v = takeVal();
+      if (v !== "round-robin" && v !== "random") {
+        return usageError('trace: --schedule must be "round-robin" or "random"');
+      }
+      schedule = v;
+    } else if (flag === "--schedule-seed") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --schedule-seed requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --schedule-seed "${v}"`);
+      scheduleSeed = n >>> 0;
+    } else if (flag === "--quantum") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --quantum requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --quantum "${v}"`);
+      quantum = n;
+    } else if (flag === "--ns-per-step") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --ns-per-step requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --ns-per-step "${v}"`);
+      nsPerStep = n;
+    } else if (flag === "--detect-races") {
+      detectRaces = true;
+    } else if (flag === "--abort-on-trap") {
+      abortOnTrap = true;
+    } else if (flag === "--main-thread-no-wait") {
+      mainThreadNoWait = true;
     } else if (flag === "--wasm") {
       const v = takeVal();
       if (v === null) return usageError("trace: --wasm requires a path");
@@ -1107,6 +1161,38 @@ function traceWasmCommand(args: readonly string[]): number {
       return usageError(`cannot parse --source ${sourcePath}: ${mapped.error.message}`);
     }
     sourceMap = mapped.map;
+  }
+
+  if (threadPlanPath !== null || (workersCount !== null && workersCount > 1) || detectRaces || mainThreadNoWait || abortOnTrap) {
+    let parsedPlan: ThreadPlanEntry[] | undefined = undefined;
+    if (threadPlanPath !== null) {
+      const planRead = readRegularTextFileBounded(threadPlanPath, MAX_CONTRACT_BYTES);
+      if (planRead.ok === false) {
+        return usageError(planRead.kind === "too-large" ? `${threadPlanPath} exceeds size cap` : planRead.detail);
+      }
+      const planRes = parseThreadPlanJson(planRead.text);
+      if (!planRes.ok) return usageError(`trace: ${planRes.message}`);
+      parsedPlan = planRes.plan;
+    }
+    const multiReport = traceWasmThreadsModule(rawBytes, {
+      workers: workersCount ?? (parsedPlan === undefined ? 1 : undefined),
+      threadPlan: parsedPlan,
+      exportName,
+      args: argValues,
+      memoryWrites,
+      schedule,
+      scheduleSeed,
+      quantum,
+      nsPerStep,
+      fuel,
+      maxMemoryBytes,
+      abortOnTrap,
+      mainThreadNoWait,
+      detectRaces,
+      memDump,
+    });
+    process.stdout.write(JSON.stringify(multiReport, null, 2) + "\n");
+    return multiReport.ok && multiReport.status === "completed" ? EXIT_OK : EXIT_REJECTED;
   }
 
   const report = traceWasmModule(rawBytes, {
