@@ -13,7 +13,9 @@ import type { ContractParam, RoutineContract } from "./schema.ts";
 
 export type PlannedRegister = { name: string; kind: "int"; reg: string; lo: number; hi: number };
 export type PlannedSpan = { name: string; kind: "span"; reg: string; offset: number; len: number };
-export type PlannedParam = PlannedRegister | PlannedSpan;
+/** A float or four-float parameter, which the ABI passes in a vector register. */
+export type PlannedVector = { name: string; kind: "vec"; reg: string; bytes: number[] };
+export type PlannedParam = PlannedRegister | PlannedSpan | PlannedVector;
 
 export type PlannedBuffer = { name: string; offset: number; bytes: number[]; writable: boolean };
 
@@ -32,6 +34,8 @@ export type CasePlan = {
   returns: PlannedExpectation[];
   /** The contract register each named return is read from. */
   returnRegs: Record<string, string>;
+  /** Initial vector registers, by name, each padded to the 16-byte register width. */
+  vecs: Record<string, number[]>;
   post: { buffer: string; bytes: number[] }[];
   target: string;
 };
@@ -104,6 +108,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   }
 
   const params: PlannedParam[] = [];
+  const vecs: Record<string, number[]> = {};
   for (const p of contract.abi.params) {
     const arg = one.params[p.name] as CaseParamArg;
     if (arg.kind === "u64") {
@@ -117,7 +122,19 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
       params.push({ name: p.name, kind: "span", reg: p.reg, offset: buffer.offset + arg.offset, len: arg.len });
       continue;
     }
-    return { ok: false, code: "case-unsupported", message: `parameter ${p.name} is ${arg.kind}, which the backends do not marshal yet` };
+    if (arg.kind === "f32" || arg.kind === "vec4f") {
+      const bytes = bytesOf(arg.hex);
+      if (bytes === null) return { ok: false, code: "case-param-hex", message: `parameter ${p.name} is not hexadecimal` };
+      const width = p.kind === "f32" ? 4 : 16;
+      if (bytes.length !== width) {
+        return { ok: false, code: "case-param-width", message: `parameter ${p.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
+      }
+      while (bytes.length < 16) bytes.push(0);
+      vecs[p.reg] = bytes;
+      params.push({ name: p.name, kind: "vec", reg: p.reg, bytes });
+      continue;
+    }
+    return { ok: false, code: "case-unsupported", message: `parameter ${p.name} is not a shape the backends marshal` };
   }
 
   const returns: PlannedExpectation[] = [];
@@ -148,7 +165,12 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     }
     const bytes = bytesOf(expected.hex);
     if (bytes === null) return { ok: false, code: "case-return-hex", message: `return ${r.name} is not hexadecimal` };
+    const width = expected.kind === "f32" ? 4 : 16;
+    if (bytes.length !== width) {
+      return { ok: false, code: "case-return-width", message: `return ${r.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
+    }
     returns.push({ name: r.name, kind: expected.kind, bytes });
+    returnRegs[r.name] = r.reg;
   }
 
   const post: { buffer: string; bytes: number[] }[] = [];
@@ -166,7 +188,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
   while (image.length % imageAlign !== 0) image.push(0);
 
-  return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, post, target: contract.target } };
+  return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, vecs, post, target: contract.target } };
 }
 
 /** Reads the 64-bit value a register holds, low and high words. */

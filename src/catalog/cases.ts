@@ -11,7 +11,7 @@
  * its buffer, an unaligned span, an integer above its declared range, a post image for a
  * read-only span, and duplicate names are all refusals, never warnings.
  */
-import { asArr, asObj, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "./json.ts";
+import { asArr, asObj, asBool, asSafeInt, asString, objGet, type JsonObject, type JsonValue } from "./json.ts";
 import type { ContractParam, ContractReturn, RoutineContract } from "./schema.ts";
 
 export type CaseScalar = { kind: "u64"; dec: string };
@@ -28,6 +28,8 @@ export type CatalogCase = {
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, string>;
+  /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
+  coverage: boolean;
 };
 
 export type ParsedCases = { cases: readonly CatalogCase[] };
@@ -269,7 +271,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const item = asObj(list[i] as JsonValue);
     if (item === null) return refuse("case-object", at + " must be an object");
     for (const key of item.keys) {
-      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post") {
+      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post" && key !== "coverage") {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
     }
@@ -312,9 +314,13 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     if (returnsRaw !== null) {
       const rObj = asObj(returnsRaw);
       if (rObj === null) return refuse("case-returns", at + " returns must be an object");
+      const coverage = asBool(objGet(item, "coverage"));
       for (const r of contract.abi.returns) {
         const valueRaw = objGet(rObj, r.name);
-        if (valueRaw === null) return refuse("case-missing-return", at + " is missing return " + r.name);
+        if (valueRaw === null) {
+          if (coverage === true) continue;
+          return refuse("case-missing-return", at + " is missing return " + r.name);
+        }
         const parsed = parseReturnExpectation(valueRaw, r, buffers);
         if (parsed === null) return refuse("case-return-value", at + " has an invalid expectation for return " + r.name);
         returns[r.name] = parsed;
@@ -345,7 +351,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
     }
 
-    out.push({ name, buffers, params, returns, post });
+    out.push({ name, buffers, params, returns, post, coverage: asBool(objGet(item, "coverage")) === true });
   }
   return { ok: true, value: { cases: out } };
 }

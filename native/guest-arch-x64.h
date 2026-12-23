@@ -53,6 +53,22 @@ static void *g_entry_stack __attribute__((used));
 static const char *const GUEST_ENTRY_REG_NAMES[GUEST_ENTRY_REG_COUNT] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "r10", "r11"};
 static uint64_t g_entry_regs[GUEST_ENTRY_REG_COUNT] __attribute__((used));
 
+/*
+ * The leaf's vector registers. A catalog routine may take a float or a four-float vector in
+ * an xmm register, so `--vecs` fills this table and the stub loads it before the call; the
+ * stub stores the same registers back after the call, and the parent reads them, which is
+ * how a vector return reaches the caller. The table is 16 bytes per register in the order
+ * xmm0 to xmm15, low lane first.
+ */
+#define GUEST_ENTRY_VEC_COUNT 16
+static uint8_t g_entry_vecs[GUEST_ENTRY_VEC_COUNT][16] __attribute__((used)) __attribute__((aligned(16)));
+static uint8_t g_ret_vecs[GUEST_ENTRY_VEC_COUNT][16] __attribute__((used)) __attribute__((aligned(16)));
+static int g_entry_vecs_given __attribute__((used));
+/* Set when the parent asked for the registers after the call. Kept apart from the flag that
+ * loads them, so a readback alone reports what the guest left there rather than a table the
+ * stub never wrote. */
+static int g_store_vecs __attribute__((used));
+
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
 extern char guest_trap_on_return[];
@@ -71,11 +87,49 @@ __asm__(".text\n"
         "  movq g_entry_regs+48(%rip), %rax\n"
         "  movq g_entry_regs+56(%rip), %r10\n"
         "  movq g_entry_regs+64(%rip), %r11\n"
+        "  cmpl $0, g_entry_vecs_given(%rip)\n"
+        "  je 1f\n"
+        "  movdqu g_entry_vecs+0(%rip), %xmm0\n"
+        "  movdqu g_entry_vecs+16(%rip), %xmm1\n"
+        "  movdqu g_entry_vecs+32(%rip), %xmm2\n"
+        "  movdqu g_entry_vecs+48(%rip), %xmm3\n"
+        "  movdqu g_entry_vecs+64(%rip), %xmm4\n"
+        "  movdqu g_entry_vecs+80(%rip), %xmm5\n"
+        "  movdqu g_entry_vecs+96(%rip), %xmm6\n"
+        "  movdqu g_entry_vecs+112(%rip), %xmm7\n"
+        "  movdqu g_entry_vecs+128(%rip), %xmm8\n"
+        "  movdqu g_entry_vecs+144(%rip), %xmm9\n"
+        "  movdqu g_entry_vecs+160(%rip), %xmm10\n"
+        "  movdqu g_entry_vecs+176(%rip), %xmm11\n"
+        "  movdqu g_entry_vecs+192(%rip), %xmm12\n"
+        "  movdqu g_entry_vecs+208(%rip), %xmm13\n"
+        "  movdqu g_entry_vecs+224(%rip), %xmm14\n"
+        "  movdqu g_entry_vecs+240(%rip), %xmm15\n"
+        "1:\n"
         "  movq g_entry_stack(%rip), %rsp\n"
         ".globl guest_trap_after_setup\n"
         "guest_trap_after_setup:\n"
         "  int3\n"
         "  callq *g_entry_code(%rip)\n"
+        "  cmpl $0, g_store_vecs(%rip)\n"
+        "  je 2f\n"
+        "  movdqu %xmm0, g_ret_vecs+0(%rip)\n"
+        "  movdqu %xmm1, g_ret_vecs+16(%rip)\n"
+        "  movdqu %xmm2, g_ret_vecs+32(%rip)\n"
+        "  movdqu %xmm3, g_ret_vecs+48(%rip)\n"
+        "  movdqu %xmm4, g_ret_vecs+64(%rip)\n"
+        "  movdqu %xmm5, g_ret_vecs+80(%rip)\n"
+        "  movdqu %xmm6, g_ret_vecs+96(%rip)\n"
+        "  movdqu %xmm7, g_ret_vecs+112(%rip)\n"
+        "  movdqu %xmm8, g_ret_vecs+128(%rip)\n"
+        "  movdqu %xmm9, g_ret_vecs+144(%rip)\n"
+        "  movdqu %xmm10, g_ret_vecs+160(%rip)\n"
+        "  movdqu %xmm11, g_ret_vecs+176(%rip)\n"
+        "  movdqu %xmm12, g_ret_vecs+192(%rip)\n"
+        "  movdqu %xmm13, g_ret_vecs+208(%rip)\n"
+        "  movdqu %xmm14, g_ret_vecs+224(%rip)\n"
+        "  movdqu %xmm15, g_ret_vecs+240(%rip)\n"
+        "2:\n"
         ".globl guest_trap_on_return\n"
         "guest_trap_on_return:\n"
         "  int3\n"

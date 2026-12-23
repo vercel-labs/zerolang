@@ -84,7 +84,7 @@ test("the case image is padded so an aligned pointer stays aligned", () => {
   assert.equal(planned.plan.image.length % 16, 0, "the right-aligned base would be misaligned");
 });
 
-test("an unsupported case is reported as skipped, never as a silent zero", () => {
+test("a vector case runs and its lane bytes are compared", () => {
   const contract = realContract("math/vec3_dot@0.0.0");
   const raw = parseJson(
     JSON.stringify(
@@ -99,9 +99,10 @@ test("an unsupported case is reported as skipped, never as a silent zero", () =>
   );
   assert.equal(raw.ok, true);
   if (!raw.ok) return;
-  const report = runPublicCases("math/vec3_dot", RETURN_42, raw.value, "linux-x86_64", contract);
-  assert.equal(report.executed, 0);
-  assert.equal(report.failed, 0);
-  assert.equal(report.skipped, 1, "an unexecutable case must be counted as skipped");
-  assert.match(report.cases[0]?.detail ?? "", /case-unsupported/);
+  const bytes = [0x0f, 0x28, 0xc1, 0xc3]; // movaps xmm0, xmm1 ; ret
+  const report = runPublicCases("math/vec3_dot", bytes, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.executed, 1, JSON.stringify(report.cases));
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+  assert.equal(report.skipped, 0);
 });
