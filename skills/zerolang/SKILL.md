@@ -46,6 +46,16 @@ zero coverage export --project demo --counters cov --format lcov --listing-dir l
 - `wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` run on the built-in WebAssembly interpreter on every host.
 - Every command refuses flags it does not read with exit code `2` before running anything.
 
+## MCP server
+
+When connected to `zero mcp` (`{ "mcpServers": { "zero": { "command": "zero", "args": ["mcp"] } } }`),
+prefer its seven read-only tools over shell parsing for structured JSON reports:
+`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`,
+`zero_hex_index_search`, and `zero_hex_index_slice`. Arguments use snake_case names with closed
+schemas (`additionalProperties: false`), `zero_test` runs declarative `tests/public.json` cases
+only (no `--scripts`), and mutating commands (`new`, `create`, `edit`, `write`, `rollback`, `pack`,
+`fmt`) stay on the CLI.
+
 ## Reference files
 
 Locate this skill directory with `zero skills path zerolang`, then read only the topic needed:
@@ -54,6 +64,6 @@ Locate this skill directory with `zero skills path zerolang`, then read only the
 - [references/errors.md](references/errors.md): reading refusal JSON (`code`, `offset`, `violatedInvariant`, `source`), fixes, and common mistakes.
 - [references/projects.md](references/projects.md): project layout, templates, `write` vs `edit` vs `offset propose`, `observe --flow`, `verify`, `symbols`, `audit`, `exceptions.json`, `rollback`.
 - [references/catalog.md](references/catalog.md): `code.hex` bundles, `validate`, `verify`, `place`, `call rel32`, `--calls`, `infer-contract`, ELF symbol checks.
-- [references/testing-and-fuzz.md](references/testing-and-fuzz.md): `tests/public.json`, `test --scripts`, `run-leaf`, `trace-leaf --predict`, `run-elf`, `fuzz`, `profile`, experimental `coverage`, and opt-in `--experimental` flags.
+- [references/testing-and-fuzz.md](references/testing-and-fuzz.md): `tests/public.json`, `test --scripts`, `run-leaf`, `trace-leaf --predict`, `run-elf`, `fuzz`, `profile`, `zero mcp` tools and safety limits, experimental `coverage`, and opt-in `--experimental` flags.
 
 Docs: https://zerolang.ai/docs
