@@ -395,6 +395,7 @@ export function runWasmPublicCases(
       continue;
     }
     const inst = instRes.instance;
+    remainingFuel = Math.max(0, remainingFuel - Math.max(0, inst.fuelConsumed));
     const mem0 = inst.memories[0];
     let writeErr: string | null = null;
     for (let p = 0; p < tc.memWrites.length; p++) {
@@ -416,18 +417,20 @@ export function runWasmPublicCases(
 
     let stepErr: string | null = null;
     let budgetTripped = false;
-    let prevFuel = inst.fuelConsumed;
     for (let s = 0; s < tc.steps.length; s++) {
-      if (remainingFuel <= 0 || Date.now() >= suiteDeadlineMs) {
-        stepErr = "suite time or fuel budget exhausted";
+      const stepWallMs = suiteDeadlineMs - Date.now();
+      if (remainingFuel <= 0 || stepWallMs <= 0) {
+        stepErr = stepWallMs <= 0 ? "suite wall-clock budget exhausted" : "suite instruction fuel budget exhausted";
         budgetTripped = true;
         break;
       }
+      // `prepareCallByIndex` resets `inst.fuelConsumed = 0` and reloads `inst.limits.fuel`
+      // and `inst.limits.timeoutMs` on every `callExport`, so refresh both before each step.
+      inst.limits.fuel = remainingFuel;
+      inst.limits.timeoutMs = stepWallMs;
       const step = tc.steps[s]!;
       const callRes = callExport(inst, contract.export, step.args);
-      const deltaFuel = Math.max(0, inst.fuelConsumed - prevFuel);
-      prevFuel = inst.fuelConsumed;
-      remainingFuel = Math.max(0, remainingFuel - deltaFuel);
+      remainingFuel = Math.max(0, remainingFuel - Math.max(0, inst.fuelConsumed));
       if (callRes.status === "stopped" && (callRes.reason === "timeout" || callRes.reason === "out-of-fuel")) {
         stepErr = `step ${String(s)} aborted suite on ${callRes.reason}`;
         budgetTripped = true;
