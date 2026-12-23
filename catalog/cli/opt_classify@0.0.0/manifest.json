@@ -9,10 +9,10 @@
     "proof/x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca",
     "spec.json": "sha256:2c6b7fa5cddd0e48656a7311bb9d512339d2bc8c52b8326a2494e3cd145bb227",
     "src/x86_64/opt_classify.hex": "sha256:8df674f698e7504a7d9e1e5e7ad909246c45e534abb33a7712974767e13f647b",
-    "tests/public.json": "sha256:5646ec9eaea8296b76d0a1a449ad5ef658f3d005fc72fdbf2054ae06d9f0bc8f",
+    "tests/public.json": "sha256:e9d1ad4dfa021eb4bbdcd414cc8e9ea3b8dbc92b9456cba55ce553cb4e608a0d",
     "x86_64/convention.md": "sha256:0d9dc2577431fe0763e2b9e15a6d33d92ab910f333a4aafaa6eefd2f1346d6a0",
     "x86_64/proof-card.md": "sha256:4d139d80d3c5d3228cc02b5a365fc48c0833af3a2e64da384bc4a744fd8610c6"
   },
   "bundle_digest": "sha256:b3ec186d05a32ff1c14ef7ba6e3dcbc24e5fcc1c341db658196c45c0f62c493b",
-  "tests_digest": "sha256:d27b8e35a59dd424e4506010fc0d9b1a63efa03fd9a8ae7bd3ca72cdc642afc8"
+  "tests_digest": "sha256:07e3b4cbd844a6386811eebe41841f3190a958d18bf7f5e2d74d33f5adccc88b"
 }
