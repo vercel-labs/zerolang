@@ -10,5 +10,6 @@
     "x86_64/convention.md": "sha256:bc351108be524c7c96508fdf07ebc5d0a6284e29aff2c59904df712172eb5c85",
     "x86_64/proof-card.md": "sha256:771b5f5fdfd5346555e7ca2a4187cb698b84ebf3c30a79f255e8e238f891034d"
   },
-  "bundle_digest": "sha256:5d52a2a6bd428caf33a80cc25ce8fa57687ededab64708032a9dab7e7459e4b3"
+  "bundle_digest": "sha256:d556ca975a7bdeaef91f507b4af590b6bb0cba20c9b45b5fd89c7ea74b1ced81",
+  "tests_digest": "sha256:b5e79e350d0b33d8a4dcfb1c37515c981e23f06e412ed54665af0da6a61deb40"
 }
