@@ -5,11 +5,11 @@
   "files": {
     "contract.json": "sha256:01b0594bc6d39d8e437cbab4dc0ff3cb7a484851a355ae018ded3ed15480549b",
     "intent.md": "sha256:dc3c463cde89319c385872ce8087698c15d061024bce2cf876d55f96ef782ad0",
-    "tests/public.json": "sha256:44c91571eb02154aaced76056b45fd299d7560de2998e5918249c7f4a56399eb",
+    "tests/public.json": "sha256:8224626c1aa341b50bc8a6999955d2cfd4e43037546fb1f93b60d0ca6617dbb0",
     "x86_64/code.hex": "sha256:59b492cab07e92e3d60fa5fc3a9fbfad33e85458f1bcf96961ac736179f10947",
     "x86_64/convention.md": "sha256:abdb0155f9eafd1b2c3d5969cd14911b3ee89a9320f7ec372149be8ab6ecb943",
     "x86_64/proof-card.md": "sha256:492770c9f3d31796fe593faf30859ecfb9a7de5d40cca05756d29c241a23bd08"
   },
   "bundle_digest": "sha256:5990cbb6ff621301d4b06f817cf6fff9c099789997819451e95b37b58bcdbd27",
-  "tests_digest": "sha256:9f1e035bac12dcfeb8d01961f9acc6c300a3253a50e72af3e6532fd4b8499a33"
+  "tests_digest": "sha256:948496434bb25eb932d5ffba7af9f97696993ebe78a4862c6ab8a06c501adf23"
 }
