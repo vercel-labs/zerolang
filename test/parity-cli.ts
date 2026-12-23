@@ -34,7 +34,7 @@ type Step = { args: (dir: string) => string[] };
 
 const STEPS: Step[] = [
   { args: (dir) => ["create", dir, "--range", "leaf_sum:4096:64", "--leaf", LEAF] },
-  { args: (dir) => ["pack", "--file", "test/fixtures/arm64/macho-return.hex", "--out", join(dir, "return.macho")] },
+  { args: (dir) => ["pack", "--file", "test/fixtures/macho/return.hex", "--out", join(dir, "return.macho")] },
   { args: (dir) => ["verify-macho", "--macho", join(dir, "return.macho")] },
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["observe", "--project", dir, "--range", "leaf_sum"] },

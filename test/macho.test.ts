@@ -57,7 +57,7 @@ test("Darwin projects bind the startup, slot and leaf to the revision", (t) => {
   }
   // A well-formed executable with a different startup must never reach the launcher.
   const greeting = join(dir, "hello");
-  check(["pack", "--file", "test/fixtures/arm64/macho-hello.hex", "--out", greeting]);
+  check(["pack", "--file", "test/fixtures/macho/hello.hex", "--out", greeting]);
   assert.equal(check(["verify-macho", "--macho", greeting]).text.size, 32);
   writeFileSync(app, readFileSync(greeting));
   assert.equal(check(["run-macho", ...project], 1).code, "macho-envelope");
@@ -92,7 +92,7 @@ test("native Darwin execution matches emulation and never signs the working app"
   check(["receipt", ...project]);
 });
 
-const fixture = join(ROOT, "test/fixtures/arm64/macho-return.hex");
+const fixture = join(ROOT, "test/fixtures/macho/return.hex");
 const packed = packHexWithGaps(readFileSync(fixture, "utf8"));
 assert.ok(packed.ok);
 const image = packed.buffer;

@@ -460,6 +460,7 @@ test("create --template refuses a name it does not have and ranges passed beside
     "elf64-pie-neon-arm64",
     "elf64-pie-bti-arm64",
     "elf64-pie-neon-bti-arm64",
+    "macho64-pie",
   ]);
 
   const both = runCli(["create", fresh(), "--template", "elf64-pie", "--range", "leaf_a:0:64"]);
