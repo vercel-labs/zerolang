@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x09",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "lead_count",
+              "index": {
+                "op": "reg",
+                "name": "rdx",
+                "sort": "u64"
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdx",
+          "sort": "u64"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "buf_hex": "",
+      "expected_rax": -1
+    },
+    {
+      "name": "ascii_A",
+      "buf_hex": "41",
+      "expected_rax": 521
+    },
+    {
+      "name": "ascii_nul",
+      "buf_hex": "00",
+      "expected_rax": 1
+    },
+    {
+      "name": "two_byte_e_acute",
+      "buf_hex": "c3a9",
+      "expected_rax": 1866
+    },
+    {
+      "name": "three_byte_euro",
+      "buf_hex": "e282ac",
+      "expected_rax": 66915
+    },
+    {
+      "name": "four_byte_emoji",
+      "buf_hex": "f09f9880",
+      "expected_rax": 1028100
+    },
+    {
+      "name": "max_u10ffff",
+      "buf_hex": "f48fbfbf",
+      "expected_rax": 8912892
+    },
+    {
+      "name": "truncated_2byte",
+      "buf_hex": "c3",
+      "expected_rax": -1
+    },
+    {
+      "name": "overlong_e0_9f_bf",
+      "buf_hex": "e09fbf",
+      "expected_rax": -1
+    },
+    {
+      "name": "surrogate_ed_a0_80",
+      "buf_hex": "eda080",
+      "expected_rax": -1
+    },
+    {
+      "name": "above_max_f4_90_80_80",
+      "buf_hex": "f4908080",
+      "expected_rax": -1
+    },
+    {
+      "name": "stray_continuation",
+      "buf_hex": "80",
+      "expected_rax": -1
+    }
+  ]
+}

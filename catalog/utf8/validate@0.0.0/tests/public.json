@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "name": "empty_valid",
+      "buf_hex": "",
+      "expected_rax": 0
+    },
+    {
+      "name": "ascii_valid",
+      "buf_hex": "48656c6c6f20576f726c64",
+      "expected_rax": 0
+    },
+    {
+      "name": "multibyte_valid_1_2_3_4",
+      "buf_hex": "41c3a9e282acf09f9880",
+      "expected_rax": 0
+    },
+    {
+      "name": "max_codepoint_u10ffff",
+      "buf_hex": "f48fbfbf",
+      "expected_rax": 0
+    },
+    {
+      "name": "min_3byte_u0800",
+      "buf_hex": "e0a080",
+      "expected_rax": 0
+    },
+    {
+      "name": "max_before_surrogate_ud7ff",
+      "buf_hex": "ed9fbf",
+      "expected_rax": 0
+    },
+    {
+      "name": "min_4byte_u10000",
+      "buf_hex": "f0908080",
+      "expected_rax": 0
+    },
+    {
+      "name": "invalid_overlong_c0_80",
+      "buf_hex": "c080",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_overlong_e0_9f_bf",
+      "buf_hex": "e09fbf",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_surrogate_ed_a0_80",
+      "buf_hex": "eda080",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_overlong_f0_8f_bf_bf",
+      "buf_hex": "f08fbfbf",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_above_max_f4_90_80_80",
+      "buf_hex": "f4908080",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_stray_continuation",
+      "buf_hex": "80",
+      "expected_rax": -1
+    },
+    {
+      "name": "invalid_truncated_3byte",
+      "buf_hex": "e282",
+      "expected_rax": -1
+    }
+  ]
+}

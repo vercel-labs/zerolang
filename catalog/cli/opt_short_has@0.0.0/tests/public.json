@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "arg_hex": "",
+      "flag": 97,
+      "expected_rax": 0
+    },
+    {
+      "name": "single_dash",
+      "arg_hex": "2d",
+      "flag": 45,
+      "expected_rax": 0
+    },
+    {
+      "name": "positional_contains_flag",
+      "arg_hex": "616263",
+      "flag": 97,
+      "expected_rax": 0
+    },
+    {
+      "name": "long_option_rejected",
+      "arg_hex": "2d2d616c6c",
+      "flag": 97,
+      "expected_rax": 0
+    },
+    {
+      "name": "double_dash_rejected",
+      "arg_hex": "2d2d",
+      "flag": 45,
+      "expected_rax": 0
+    },
+    {
+      "name": "short_single_hit",
+      "arg_hex": "2d76",
+      "flag": 118,
+      "expected_rax": 1
+    },
+    {
+      "name": "short_single_miss",
+      "arg_hex": "2d76",
+      "flag": 97,
+      "expected_rax": 0
+    },
+    {
+      "name": "short_cluster_first",
+      "arg_hex": "2d6c6168",
+      "flag": 108,
+      "expected_rax": 1
+    },
+    {
+      "name": "short_cluster_middle",
+      "arg_hex": "2d6c6168",
+      "flag": 97,
+      "expected_rax": 1
+    },
+    {
+      "name": "short_cluster_last",
+      "arg_hex": "2d6c6168",
+      "flag": 104,
+      "expected_rax": 1
+    },
+    {
+      "name": "short_cluster_miss",
+      "arg_hex": "2d6c6168",
+      "flag": 122,
+      "expected_rax": 0
+    }
+  ]
+}

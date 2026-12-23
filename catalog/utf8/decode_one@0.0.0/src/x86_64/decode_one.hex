@@ -1,0 +1,100 @@
+0000: 48 85 f6              ; test rsi, rsi
+0003: 0f 84 30 01 00 00     ; jz fail
+0009: 0f b6 07              ; movzx eax, byte [rdi]
+000c: 80 f8 7f              ; cmp al, 0x7f
+000f: 77 07                 ; ja multi
+0011: c1 e0 03              ; shl eax, 3
+0014: 83 c8 01              ; or eax, 1
+0017: c3                    ; ret
+0018: 80 f8 c2              ; multi: cmp al, 0xc2
+001b: 0f 82 18 01 00 00     ; jb fail
+0021: 80 f8 df              ; cmp al, 0xdf
+0024: 77 32                 ; ja try3
+0026: 48 83 fe 02           ; cmp rsi, 2
+002a: 0f 82 09 01 00 00     ; jb fail
+0030: 0f b6 4f 01           ; movzx ecx, byte [rdi+1]
+0034: 80 f9 80              ; cmp cl, 0x80
+0037: 0f 82 fc 00 00 00     ; jb fail
+003d: 80 f9 bf              ; cmp cl, 0xbf
+0040: 0f 87 f3 00 00 00     ; ja fail
+0046: 83 e0 1f              ; and eax, 0x1f
+0049: c1 e0 06              ; shl eax, 6
+004c: 83 e1 3f              ; and ecx, 0x3f
+004f: 09 c8                 ; or eax, ecx
+0051: c1 e0 03              ; shl eax, 3
+0054: 83 c8 02              ; or eax, 2
+0057: c3                    ; ret
+0058: 80 f8 ef              ; try3: cmp al, 0xef
+005b: 77 6c                 ; ja try4
+005d: 48 83 fe 03           ; cmp rsi, 3
+0061: 0f 82 d2 00 00 00     ; jb fail
+0067: 0f b6 4f 01           ; movzx ecx, byte [rdi+1]
+006b: 0f b6 57 02           ; movzx edx, byte [rdi+2]
+006f: 80 f9 80              ; cmp cl, 0x80
+0072: 0f 82 c1 00 00 00     ; jb fail
+0078: 80 f9 bf              ; cmp cl, 0xbf
+007b: 0f 87 b8 00 00 00     ; ja fail
+0081: 80 fa 80              ; cmp dl, 0x80
+0084: 0f 82 af 00 00 00     ; jb fail
+008a: 80 fa bf              ; cmp dl, 0xbf
+008d: 0f 87 a6 00 00 00     ; ja fail
+0093: 80 f8 e0              ; cmp al, 0xe0
+0096: 75 09                 ; jne chk_ed
+0098: 80 f9 a0              ; cmp cl, 0xa0
+009b: 0f 82 98 00 00 00     ; jb fail
+00a1: 80 f8 ed              ; chk_ed: cmp al, 0xed
+00a4: 75 09                 ; jne pack3
+00a6: 80 f9 9f              ; cmp cl, 0x9f
+00a9: 0f 87 8a 00 00 00     ; ja fail
+00af: 83 e0 0f              ; pack3: and eax, 0x0f
+00b2: c1 e0 0c              ; shl eax, 12
+00b5: 83 e1 3f              ; and ecx, 0x3f
+00b8: c1 e1 06              ; shl ecx, 6
+00bb: 09 c8                 ; or eax, ecx
+00bd: 83 e2 3f              ; and edx, 0x3f
+00c0: 09 d0                 ; or eax, edx
+00c2: c1 e0 03              ; shl eax, 3
+00c5: 83 c8 03              ; or eax, 3
+00c8: c3                    ; ret
+00c9: 80 f8 f4              ; try4: cmp al, 0xf4
+00cc: 77 6b                 ; ja fail
+00ce: 48 83 fe 04           ; cmp rsi, 4
+00d2: 72 65                 ; jb fail
+00d4: 0f b6 4f 01           ; movzx ecx, byte [rdi+1]
+00d8: 0f b6 57 02           ; movzx edx, byte [rdi+2]
+00dc: 44 0f b6 47 03        ; movzx r8d, byte [rdi+3]
+00e1: 80 f9 80              ; cmp cl, 0x80
+00e4: 72 53                 ; jb fail
+00e6: 80 f9 bf              ; cmp cl, 0xbf
+00e9: 77 4e                 ; ja fail
+00eb: 80 fa 80              ; cmp dl, 0x80
+00ee: 72 49                 ; jb fail
+00f0: 80 fa bf              ; cmp dl, 0xbf
+00f3: 77 44                 ; ja fail
+00f5: 41 80 f8 80           ; cmp r8b, 0x80
+00f9: 72 3e                 ; jb fail
+00fb: 41 80 f8 bf           ; cmp r8b, 0xbf
+00ff: 77 38                 ; ja fail
+0101: 80 f8 f0              ; cmp al, 0xf0
+0104: 75 05                 ; jne chk_f4
+0106: 80 f9 90              ; cmp cl, 0x90
+0109: 72 2e                 ; jb fail
+010b: 80 f8 f4              ; chk_f4: cmp al, 0xf4
+010e: 75 05                 ; jne pack4
+0110: 80 f9 8f              ; cmp cl, 0x8f
+0113: 77 24                 ; ja fail
+0115: 83 e0 07              ; pack4: and eax, 0x07
+0118: c1 e0 12              ; shl eax, 18
+011b: 83 e1 3f              ; and ecx, 0x3f
+011e: c1 e1 0c              ; shl ecx, 12
+0121: 09 c8                 ; or eax, ecx
+0123: 83 e2 3f              ; and edx, 0x3f
+0126: c1 e2 06              ; shl edx, 6
+0129: 09 d0                 ; or eax, edx
+012b: 41 83 e0 3f           ; and r8d, 0x3f
+012f: 44 09 c0              ; or eax, r8d
+0132: c1 e0 03              ; shl eax, 3
+0135: 83 c8 04              ; or eax, 4
+0138: c3                    ; ret
+0139: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+0140: c3                    ; ret
