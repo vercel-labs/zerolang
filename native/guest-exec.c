@@ -816,6 +816,15 @@ static int g_rw_input = 0;
  * the mapping then fails rather than moving: a case that holds pointers into its own image
  * cannot have them silently point somewhere else. */
 static uint64_t g_input_addr = 0;
+/* A re-entrant run makes several calls into the same process, so descriptor and futex state
+ * carries between them. Each call names its own entry registers; a call with none reuses the
+ * previous set, which is what a case that only changes one value wants. */
+#define MAX_CALLS 64
+static int g_calls = 1;
+static uint64_t g_call_regs[MAX_CALLS][GUEST_ENTRY_REG_COUNT];
+static uint32_t g_call_mask[MAX_CALLS];
+static uint32_t g_call_relative[MAX_CALLS];
+static int g_call_rows = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -1803,6 +1812,9 @@ typedef struct {
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
+  /* Each call a re-entrant run made, in order, and how many there were. */
+  int calls_done;
+  uint64_t call_results[MAX_CALLS];
   int have_vectors;
   uint8_t vectors[16][16];
   fault_rec fault;
@@ -2158,6 +2170,38 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          if (st->calls_done < MAX_CALLS) st->call_results[st->calls_done] = st->result;
+          st->calls_done += 1;
+          /* A run that makes several calls re-enters the leaf here, in the same process and
+           * with the same page table, so descriptor and futex state carries between calls. The
+           * registers are the next call's, the stack starts over, and control resumes at the
+           * call instruction the stub's trap precedes. */
+          if (!program && g_calls > 1 && st->calls_done < g_calls) {
+            int row = st->calls_done < g_call_rows ? st->calls_done : g_call_rows - 1;
+            if (row < 0) row = 0;
+            int placed = 1;
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              if ((g_call_mask[row] & (1u << (unsigned)i)) == 0) continue;
+              uint64_t value = g_call_regs[row][i];
+              if ((g_call_relative[row] & (1u << (unsigned)i)) != 0) value += g_share_snap.input_base;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
+            if (!placed) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap(pid, st);
+              return;
+            }
+            guest_set_sp(&regs, g_share_snap.stack_top);
+            guest_set_pc(&regs, guest_stub_after_trap(guest_trap_after_setup));
+            if (guest_set_regs(pid, &regs) != 0) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap(pid, st);
+              return;
+            }
+            prev_rip = guest_reg_pc(&regs);
+            ptrace(PTRACE_CONT, pid, NULL, NULL);
+            continue;
+          }
 #if GUEST_SUPPORTS_ENTRY_REGS
           if (g_read_vecs) {
             if (read_vecs(pid, st->vectors) != 0) {
@@ -3222,6 +3266,12 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+    else if (strcmp(a, "--calls") == 0) {
+      char *end = NULL;
+      unsigned long parsed = strtoul(v, &end, 10);
+      if (end == NULL || *end != '\0' || parsed == 0 || parsed > MAX_CALLS) return fail(2, "calls", v);
+      g_calls = (int)parsed;
+    }
     else if (strcmp(a, "--input-addr") == 0) {
       char *end = NULL;
       unsigned long long parsed = strtoull(v, &end, 0);
@@ -3242,7 +3292,22 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--regs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       const char *reg_code = "usage";
-      if (parse_entry_regs(v, &entry_regs_mask, &entry_regs_relative, entry_reg_values, &reg_code) != 0) return fail(2, reg_code, v);
+      /* One row per --regs: the calls of a re-entrant run each name their own registers, and
+       * the same register named again in a later call is a different call, not a duplicate. */
+      uint32_t row_mask = 0, row_relative = 0;
+      uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
+      if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      if (g_call_rows < MAX_CALLS) {
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];
+        g_call_mask[g_call_rows] = row_mask;
+        g_call_relative[g_call_rows] = row_relative;
+        g_call_rows += 1;
+      }
+      entry_regs_mask |= row_mask;
+      entry_regs_relative |= row_relative;
+      for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+        if ((row_mask & (1u << (unsigned)i)) != 0) entry_reg_values[i] = row_values[i];
+      }
 #else
       return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
 #endif
@@ -3292,6 +3357,8 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
 #if GUEST_SUPPORTS_ENTRY_REGS
   if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
+  if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
   if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
 #endif
   g_dump_input_path = dump_input_path;
@@ -3700,6 +3767,16 @@ int main(int argc, char **argv) {
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (g_calls > 1) {
+    /* One entry per call, in order, so a case can check what each call of a re-entrant run
+     * returned rather than only the last one. */
+    out_addf(&b, ",\"calls\":[");
+    for (int i = 0; i < st.calls_done; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
+    }
+    out_addf(&b, "]");
+  }
   out_addf(&b, ",\"exit\":%d", st.exit_code);
   if (st.have_vectors) {
     out_addf(&b, ",\"vectors\":[");

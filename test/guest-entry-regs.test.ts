@@ -184,3 +184,20 @@ test("a leaf case cannot declare a syscall outside the set it is allowed", () =>
   assert.notEqual(refused.error, "", "the run is refused before the guest starts");
   assert.match(refused.error + refused.detail, /leaf-syscall|execve/);
 });
+
+// mov eax, 3 (close) ; mov edi, 1 ; syscall ; ret
+const CLOSE_STDOUT = [0xb8, 0x03, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+test("a re-entrant run keeps descriptor state between its calls", () => {
+  const once = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"] }));
+  if (once === null) return;
+  assert.equal(once.run.result, "0x0", "the first close of the pipe succeeds");
+
+  const twice = runOrSkip(
+    leaf(CLOSE_STDOUT, { leafSyscalls: ["close"], calls: [{ rdi: "1" }, { rdi: "1" }] }),
+  );
+  if (twice === null) return;
+  assert.equal(twice.error, "");
+  assert.deepEqual(twice.run.calls, ["0x0", "0xfffffffffffffff7"], "the second close sees the descriptor gone");
+});
+
