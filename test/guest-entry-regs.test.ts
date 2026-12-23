@@ -158,3 +158,29 @@ test("a readback without entry vectors still reports what the guest left", () =>
   assert.equal(reply.run.vectors?.length, 16);
   assert.match(reply.run.vectors?.[0] ?? "", /^[0-9a-f]{32}$/);
 });
+
+// mov eax, 9 (mmap) with a 4 KiB anonymous mapping requested, then ret.
+const MMAP_4K = [
+  0xb8, 0x09, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x10, 0x00, 0x00,
+  0xba, 0x03, 0x00, 0x00, 0x00, 0x41, 0xba, 0x22, 0x00, 0x00, 0x00, 0x49,
+  0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05, 0xc3,
+];
+
+test("a leaf stays sealed unless the case names a syscall it may use", () => {
+  const sealed = runOrSkip(leaf(MMAP_4K));
+  if (sealed === null) return;
+  assert.equal(sealed.run.outcome, "seccomp", "a leaf that names nothing cannot map memory");
+
+  const allowed = runOrSkip(leaf(MMAP_4K, { leafSyscalls: ["mmap"] }));
+  if (allowed === null) return;
+  assert.equal(allowed.error, "");
+  assert.equal(allowed.run.outcome, "returned");
+  assert.notEqual(allowed.run.result, "0x0");
+});
+
+test("a leaf case cannot declare a syscall outside the set it is allowed", () => {
+  const refused = runOrSkip(leaf(MMAP_4K, { leafSyscalls: ["execve"] }));
+  if (refused === null) return;
+  assert.notEqual(refused.error, "", "the run is refused before the guest starts");
+  assert.match(refused.error + refused.detail, /leaf-syscall|execve/);
+});

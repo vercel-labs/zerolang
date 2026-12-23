@@ -236,6 +236,12 @@ export type GuestRequest = {
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
   maxInput?: number;
   /**
+   * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
+   * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
+   * a name outside the set a case may declare.
+   */
+  leafSyscalls?: readonly string[];
+  /**
    * Pin where the input lands, for a case whose own bytes point into the image. The helper
    * fails the run rather than moving the mapping, so the pointers cannot go stale.
    */
@@ -538,6 +544,10 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.inputAddr !== undefined) {
     args.push("--input-addr");
     args.push("0x" + req.inputAddr.toString(16));
+  }
+  if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
+    args.push("--allow-syscalls");
+    args.push(req.leafSyscalls.join(","));
   }
   if (req.regs !== undefined) {
     const pairs: string[] = [];

@@ -41,6 +41,8 @@ export type CasePlan = {
   postTolerance?: number;
   /** Set when the image holds pointers into itself, so the run must land where the case says. */
   inputAddr?: number;
+  /** Syscalls the case lets its leaf call, beyond the leaf's own set. */
+  syscalls?: readonly string[];
   target: string;
 };
 
@@ -302,6 +304,7 @@ function planStep(
       post,
       postTolerance: step.postTolerance,
       inputAddr: layout.pinned ? INPUT_PIN : undefined,
+      syscalls: one.syscalls,
       target: contract.target,
     },
   };

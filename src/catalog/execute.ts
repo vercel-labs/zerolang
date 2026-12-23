@@ -690,6 +690,7 @@ function runV2Cases(
         readVecs: needsVecs,
         rwInput: plan.buffers.some((b) => b.writable) || many,
         inputAddr: plan.inputAddr,
+        leafSyscalls: plan.syscalls,
         dumpInput: plan.post.length > 0 || many,
       });
       if (reply.error !== "") {

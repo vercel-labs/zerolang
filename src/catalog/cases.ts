@@ -61,6 +61,12 @@ export type CatalogCase = {
   /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
   coverage: boolean;
   /**
+   * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
+   * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
+   * what the routine needs and not a way to widen the isolation.
+   */
+  syscalls?: readonly string[];
+  /**
    * Several calls in a row, each made against the image the one before it left behind.
    * Present only when the case names steps; a single-call case keeps the fields above.
    */
@@ -495,7 +501,8 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "post" &&
         key !== "coverage" &&
         key !== "post_tolerance" &&
-        key !== "steps"
+        key !== "steps" &&
+        key !== "syscalls"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
@@ -541,6 +548,19 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     }
 
     const coverage = asBool(objGet(item, "coverage")) === true;
+    const syscallsRaw = objGet(item, "syscalls");
+    let syscalls: string[] | undefined = undefined;
+    if (syscallsRaw !== null) {
+      const list = asArr(syscallsRaw);
+      if (list === null || list.length === 0) return refuse("case-syscalls", at + " syscalls must be a non-empty list");
+      const names: string[] = [];
+      for (const entry of list) {
+        const name = asString(entry);
+        if (name === null || name.trim().length === 0) return refuse("case-syscalls", at + " syscalls must be names");
+        names.push(name);
+      }
+      syscalls = names;
+    }
     const stepsRaw = objGet(item, "steps");
     if (stepsRaw !== null) {
       if (objGet(item, "params") !== null || objGet(item, "returns") !== null || objGet(item, "post") !== null) {
@@ -571,12 +591,12 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       if (plannedBytes > MAX_PLANNED_BYTES) {
         return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls });
       continue;
     }
     const single = parseStep(item, at, contract, buffers, writableSpan, coverage);
     if (!single.ok) return refuse(single.code, single.message);
-    out.push({ name, buffers, ...single.step, coverage });
+    out.push({ name, buffers, ...single.step, coverage, syscalls });
   }
   return { ok: true, value: { cases: out } };
 }
