@@ -66,8 +66,10 @@ test("zero pack --executable sets executable permission bits on the output binar
   const res = runCli(["pack", "--file", hexPath, "--out", outPath, "--executable"]);
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.equal(json(res).executable, true);
-  const mode = statSync(outPath).mode & 0o777;
-  assert.equal((mode & 0o111) !== 0, true, "output must have executable bits set");
+  if (process.platform !== "win32") {
+    const mode = statSync(outPath).mode & 0o777;
+    assert.equal((mode & 0o111) !== 0, true, "output must have executable bits set");
+  }
 });
 
 test("zero pack fails closed on bad hex, backward rulers, missing flags, unreadable input, and symlink output", () => {
