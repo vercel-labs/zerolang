@@ -4,8 +4,9 @@ Catalog bundles live under `catalog/<domain>/<name>@<version>/` (108 bundles acr
 `arena`, `cli`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`, and
 `utf8`, totaling 17,489 code bytes and 483 public cases across 89 x86-64 and 19 AArch64 bundles,
 including 18 `sys-arm64` syscall wrappers and AArch64 NEON `catalog/img/row_dirty_mask64@0.0.0`).
-`<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles such as `cli/` and
-`utf8/`) is the machine-code source (no `code.bin`). Manifests seal test files under `tests_digest`
+`<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles such as `cli/`,
+`utf8/`, and `wasm/bounded_wait32`) is the machine-code source (no `code.bin`). WebAssembly catalog
+routines use `zerolang-wasm-contract-v1` and verify through `validate-wasm` and `verify-wasm-leaf`. Manifests seal test files under `tests_digest`
 separately from `bundle_digest`, and 73 bundles execute contract-driven `zerolang-catalog-cases-v2`
 public cases (entry integer and `xmm` vector registers, writable buffers, post-image checks,
 multi-step stateful sequences, and bounded syscalls).

@@ -3843,7 +3843,7 @@ function execPrefixFE(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): FeO
       return {
         kind: "trap",
         trap: "atomic-wait-on-main-thread",
-        detail: "atomic wait is disallowed on the main thread (tid 0)",
+        detail: "blocking atomic wait is disallowed on the main thread (tid 0, [[CanBlock]] = false): declare the module worker-only or run waits on a worker thread",
       };
     }
     readAtomicLe(mem.bytes, acc.ea, width, ATOMIC_OLD_OUT);

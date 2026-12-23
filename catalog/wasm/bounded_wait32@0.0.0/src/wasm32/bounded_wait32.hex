@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 09                                                 ; type section, 9 bytes
+000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; 1 type: (i32, i32, i32, i32) -> (i32)
+0013: 02 10                                                 ; import section, 16 bytes
+0015: 01 03 65 6e 76 06 6d 65 6d 6f 72 79 02 03 01 01       ; import env.memory shared min=1 max=1
+0025: 03 02                                                 ; function section, 2 bytes
+0027: 01 00                                                 ; 1 function, type 0
+0029: 07 12                                                 ; export section, 18 bytes
+002b: 01 0e 62 6f 75 6e 64 65 64 5f 77 61 69 74 33 32 00 00 ; export "bounded_wait32" -> func 0
+003d: 0a 74                                                 ; code section, 116 bytes
+003f: 01 72                                                 ; 1 body, 114 bytes
+0041: 00                                                    ; 0 locals
+0042: 20 00 41 fc ff 03 4b                                  ; addr >u 65532
+0049: 04 40 41 7f 0f 0b                                     ; if out of bounds return -1
+004f: 20 00 41 03 71 41 00 47                               ; (addr & 3) != 0
+0057: 04 40 41 7f 0f 0b                                     ; if misaligned return -1
+005d: 20 02 41 80 94 eb dc 03 4b                            ; timeout_ns >u 1000000000
+0066: 04 40 41 80 94 eb dc 03 21 02 0b                      ; clamp timeout_ns to 1000000000
+0071: 20 00 fe 10 02 00                                     ; i32.atomic.load [addr]
+0077: 20 01 47                                              ; != expected
+007a: 04 40 41 01 0f 0b                                     ; if changed return 1
+0080: 20 03 45                                              ; max_retries == 0
+0083: 04 40 41 00 0f 0b                                     ; if 0 return 0
+0089: 03 40                                                 ; retry: loop
+008b: 20 00 20 01 20 02 ad                                  ; addr, expected, i64.extend_i32_u(timeout_ns)
+0092: fe 01 02 00 1a                                        ; memory.atomic.wait32, drop
+0097: 20 00 fe 10 02 00                                     ; i32.atomic.load [addr]
+009d: 20 01 47                                              ; != expected
+00a0: 04 40 41 01 0f 0b                                     ; if changed return 1
+00a6: 20 03 41 01 6b 22 03                                  ; max_retries -= 1
+00ad: 0d 00                                                 ; br_if retry
+00af: 0b                                                    ; end loop
+00b0: 41 00 0b                                              ; return 0, end

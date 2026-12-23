@@ -175,7 +175,7 @@ ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mo
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
 | `--assume-leaf-abi` | off | Threads module mode: opt in to `(ptr, len)` leaf ABI preconditions on the single entry export |
 | `--ptr-align <1\|2\|4\|8>` | `1` | Threads module mode (requires `--assume-leaf-abi` when `> 1`): assumed alignment of entry parameter 0 (`ptr`) |
-| `--worker-only` | off | `wasm*-browser-threads` module mode: allow bounded `memory.atomic.wait32`/`wait64` (browser main thread has `[[CanBlock]] = false`) |
+| `--worker-only` | off | `wasm*-browser-threads` module mode: declare the module worker-only (`[[CanBlock]] = true`) to allow bounded `memory.atomic.wait32`/`wait64` (blocking waits trap on the browser main thread) |
 | `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
 | `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |

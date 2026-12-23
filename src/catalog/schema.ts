@@ -1320,7 +1320,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   };
 }
 
-const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32", "wasm64"];
 const ANATOMY_FILE_RE = /^[a-z0-9][a-z0-9._-]*$/;
 
 function isSafeAnatomySegment(seg: string): boolean {
@@ -1371,7 +1371,7 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
       return true;
     }
     if (dir === "data") return true;
-    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && file === "proof.json") return true;
+    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && (file === "proof.json" || file === "convention.md" || file === "proof-card.md")) return true;
     return false;
   }
   if (parts.length === 3) {
