@@ -23,6 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
 import { manifestCodeHexRelPath } from "../../src/catalog/schema.ts";
@@ -247,6 +248,85 @@ export function hiddenOracleVectors(taskId: string): OracleVector[] {
   return [];
 }
 
+export function isHostUnavailableError(errorCode: string): boolean {
+  return (
+    errorCode === "guest-exec-missing" ||
+    errorCode === "host-unavailable" ||
+    errorCode === "guest-build" ||
+    errorCode === "guest-spawn" ||
+    errorCode === "cov-backend-unavailable" ||
+    errorCode === "missing-helper" ||
+    errorCode === "helper-missing"
+  );
+}
+
+export type ParsedFxUsage = {
+  valid: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  discoveryTokens: number;
+  attempts: number;
+};
+
+export function parseFxSessionUsage(exitCode: number, stdout: string): ParsedFxUsage {
+  if (exitCode !== 0) {
+    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1 };
+  }
+  try {
+    const parsed = JSON.parse(stdout) as {
+      usage?: { input_tokens?: unknown; output_tokens?: unknown };
+      tool_calls?: { name?: string; arguments?: Record<string, unknown>; result?: { bytes?: number } }[];
+    };
+    const inTok = parsed?.usage?.input_tokens;
+    const outTok = parsed?.usage?.output_tokens;
+    const validNums =
+      typeof inTok === "number" &&
+      Number.isFinite(inTok) &&
+      inTok >= 0 &&
+      typeof outTok === "number" &&
+      Number.isFinite(outTok) &&
+      outTok >= 0 &&
+      inTok + outTok > 0;
+    let discoveryTokens = 0;
+    let verifyCalls = 0;
+    const calls = Array.isArray(parsed?.tool_calls) ? parsed.tool_calls : [];
+    for (let i = 0; i < calls.length; i++) {
+      const tc = calls[i];
+      const p = String(tc?.arguments?.["path"] ?? "");
+      const cmd = String(tc?.arguments?.["command"] ?? "");
+      if (p.includes("catalog") || p.includes("index-")) {
+        discoveryTokens += Math.ceil((tc?.result?.bytes ?? 0) / 4);
+      }
+      if (cmd.includes("verify-leaf") || cmd.includes("verify --project")) {
+        verifyCalls += 1;
+      }
+    }
+    return {
+      valid: validNums,
+      inputTokens: validNums ? (inTok as number) : 0,
+      outputTokens: validNums ? (outTok as number) : 0,
+      discoveryTokens,
+      attempts: Math.max(1, verifyCalls),
+    };
+  } catch {
+    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1 };
+  }
+}
+
+export function isCapExceeded(
+  timedOut: boolean,
+  wallMs: number,
+  usage: ParsedFxUsage,
+  caps: EvalCaps,
+): boolean {
+  return (
+    timedOut ||
+    wallMs > caps.max_wall_ms ||
+    usage.attempts > caps.max_attempts ||
+    (usage.valid && usage.inputTokens + usage.outputTokens > caps.max_total_tokens)
+  );
+}
+
 function evaluateLeafOnOracle(
   task: ManifestTask,
   codeBytes: readonly number[],
@@ -269,7 +349,7 @@ function evaluateLeafOnOracle(
       profileId: task.profile,
     });
     if (reply.error !== "") {
-      if (reply.error === "host-unavailable" || reply.error === "missing-helper" || reply.error === "helper-missing") {
+      if (isHostUnavailableError(reply.error)) {
         return { passed, failed, total: vectors.length, hostUnavailable: true };
       }
       failed += 1;
@@ -584,37 +664,15 @@ async function runSingleLiveSession(
   writeFileSync(join(workDir, "fx.json"), fxRes.stdout, "utf8");
   writeFileSync(join(workDir, "fx.err"), fxRes.stderr, "utf8");
 
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let discoveryTokens = 0;
-  let attempts = 1;
-  try {
-    const parsed = JSON.parse(fxRes.stdout) as {
-      usage?: { input_tokens?: number; output_tokens?: number };
-      tool_calls?: { name?: string; arguments?: Record<string, unknown>; result?: { bytes?: number } }[];
-    };
-    inputTokens = parsed.usage?.input_tokens ?? 0;
-    outputTokens = parsed.usage?.output_tokens ?? 0;
-    const calls = parsed.tool_calls ?? [];
-    let verifyCalls = 0;
-    for (let i = 0; i < calls.length; i++) {
-      const tc = calls[i];
-      const p = String(tc?.arguments?.["path"] ?? "");
-      const cmd = String(tc?.arguments?.["command"] ?? "");
-      if (p.includes("catalog") || p.includes("index-")) {
-        discoveryTokens += Math.ceil((tc?.result?.bytes ?? 0) / 4);
-      }
-      if (cmd.includes("verify-leaf") || cmd.includes("verify --project")) {
-        verifyCalls += 1;
-      }
-    }
-    attempts = Math.max(1, verifyCalls);
-  } catch {
-    // Parse failure falls through to failed status.
-  }
+  const usage = parseFxSessionUsage(fxRes.exitCode, fxRes.stdout);
+  const inputTokens = usage.inputTokens;
+  const outputTokens = usage.outputTokens;
+  const discoveryTokens = usage.discoveryTokens;
+  const attempts = usage.attempts;
+  const capHit = isCapExceeded(fxRes.timedOut, fxRes.wallMs, usage, caps);
 
   const leafPath = join(workDir, "leaf.hex");
-  let status: RunStatus = fxRes.timedOut ? "cap_hit" : "failed";
+  let status: RunStatus = capHit ? "cap_hit" : "failed";
   let hiddenWrong = 0;
   let authoredBytes = 0;
   let linkedCatalogBytes = 0;
@@ -644,10 +702,16 @@ async function runSingleLiveSession(
         if (oracle.hostUnavailable) {
           status = "host_unavailable";
         } else if (oracle.failed === 0 && oracle.passed === oracle.total && oracle.total > 0) {
-          status = "green";
-          executedCatalogBytes = linkedCatalogBytes;
+          if (capHit) {
+            status = "cap_hit";
+          } else if (!usage.valid) {
+            status = "failed";
+          } else {
+            status = "green";
+            executedCatalogBytes = linkedCatalogBytes;
+          }
         } else {
-          status = "failed";
+          status = capHit ? "cap_hit" : "failed";
           hiddenWrong = oracle.failed;
         }
       }
@@ -861,13 +925,14 @@ async function main(): Promise<void> {
       );
       process.exit(2);
     }
-    mkdirSync(outDir, { recursive: true });
+    const resolvedOutDir = resolve(outDir);
+    mkdirSync(resolvedOutDir, { recursive: true });
     const reps = repsOverride !== null && Number.isFinite(repsOverride) && repsOverride > 0
       ? repsOverride
       : manifest.preregistered_controls.pilot_runs_per_cell;
     const stockIndex = buildEphemeralCatalogIndex(false);
     const candIndex = buildEphemeralCatalogIndex(true);
-    const assets = setupIsolatedAssets(outDir, stockIndex, candIndex);
+    const assets = setupIsolatedAssets(resolvedOutDir, stockIndex, candIndex);
     const cfg = gateConfigFrom(manifest);
 
     if (mode === "aa") {
@@ -887,7 +952,7 @@ async function main(): Promise<void> {
           model,
           effort,
           manifest.caps,
-          outDir as string,
+          resolvedOutDir,
           assets,
           stockIndex,
         ),
@@ -896,8 +961,8 @@ async function main(): Promise<void> {
       const right = records.filter((r) => r.run_id.startsWith("aa-R-"));
       const scorecard = scorePairedComparison(left, right, cfg, "aa");
       const out = { mode, provider, model, effort, reps, live_agent_status: "measured", scorecard };
-      writeFileSync(join(outDir, "run.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-      writeFileSync(join(outDir, "scorecard.json"), JSON.stringify(out, null, 2) + "\n", "utf8");
+      writeFileSync(join(resolvedOutDir, "run.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      writeFileSync(join(resolvedOutDir, "scorecard.json"), JSON.stringify(out, null, 2) + "\n", "utf8");
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       process.exit(scorecard.ok ? 0 : 1);
     }
@@ -925,7 +990,7 @@ async function main(): Promise<void> {
         model,
         effort,
         manifest.caps,
-        outDir as string,
+        resolvedOutDir,
         assets,
         j.arm === "candidate_catalog" ? candIndex : stockIndex,
       ),
@@ -949,8 +1014,8 @@ async function main(): Promise<void> {
       candidate_vs_no_catalog: bVsA,
       candidate_vs_stock_catalog: bVsS,
     };
-    writeFileSync(join(outDir, "run.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-    writeFileSync(join(outDir, "scorecard.json"), JSON.stringify(out, null, 2) + "\n", "utf8");
+    writeFileSync(join(resolvedOutDir, "run.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    writeFileSync(join(resolvedOutDir, "scorecard.json"), JSON.stringify(out, null, 2) + "\n", "utf8");
     process.stdout.write(JSON.stringify(out, null, 2) + "\n");
     process.exit(0);
   }
@@ -965,4 +1030,6 @@ async function main(): Promise<void> {
   process.exit(2);
 }
 
-void main();
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main();
+}

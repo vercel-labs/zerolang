@@ -5,6 +5,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  isCapExceeded,
+  isHostUnavailableError,
+  parseFxSessionUsage,
+} from "../bench/catalog-stdlib/runner.ts";
+import {
   formatSpeedMultiplier,
   scorePairedComparison,
   type EvalRunRecord,
@@ -294,4 +299,40 @@ test("live fx runner refuses missing --out-dir and any --out-dir inside the repo
   );
   assert.equal(insideRepo.status, 2);
   assert.ok(insideRepo.stderr.includes("outside the repository"));
+});
+
+test("live fx runner fails closed on malformed usage, enforces token/attempt caps, and recognizes guest-exec-missing", () => {
+  // 1. Malformed JSON, missing usage, zero tokens, or non-zero exit code -> usage.valid === false (cannot be green).
+  assert.equal(parseFxSessionUsage(0, "not-json").valid, false);
+  assert.equal(parseFxSessionUsage(0, JSON.stringify({})).valid, false);
+  assert.equal(parseFxSessionUsage(0, JSON.stringify({ usage: { input_tokens: 0, output_tokens: 0 } })).valid, false);
+  assert.equal(parseFxSessionUsage(1, JSON.stringify({ usage: { input_tokens: 1000, output_tokens: 200 } })).valid, false);
+
+  const okUsage = parseFxSessionUsage(
+    0,
+    JSON.stringify({
+      usage: { input_tokens: 12000, output_tokens: 1500 },
+      tool_calls: [{ arguments: { command: "zero verify-leaf --file leaf.hex" } }],
+    }),
+  );
+  assert.equal(okUsage.valid, true);
+  assert.equal(okUsage.inputTokens, 12000);
+  assert.equal(okUsage.outputTokens, 1500);
+  assert.equal(okUsage.attempts, 1);
+
+  // 2. Preregistered token, attempt, and wall-clock caps fail closed as cap_hit.
+  const caps = { max_attempts: 3, max_total_tokens: 500_000, max_wall_ms: 300_000 };
+  assert.equal(isCapExceeded(false, 10_000, okUsage, caps), false);
+  assert.equal(isCapExceeded(true, 10_000, okUsage, caps), true);
+  assert.equal(isCapExceeded(false, 300_001, okUsage, caps), true);
+  assert.equal(
+    isCapExceeded(false, 10_000, { ...okUsage, inputTokens: 499_000, outputTokens: 2000 }, caps),
+    true,
+  );
+  assert.equal(isCapExceeded(false, 10_000, { ...okUsage, attempts: 4 }, caps), true);
+
+  // 3. guest-exec-missing maps to hostUnavailable rather than hidden wrong answers.
+  assert.equal(isHostUnavailableError("guest-exec-missing"), true);
+  assert.equal(isHostUnavailableError("host-unavailable"), true);
+  assert.equal(isHostUnavailableError("unverified"), false);
 });
