@@ -9,7 +9,23 @@ import { join } from "node:path";
 
 import { readProjectExceptions } from "../src/audit/exceptions.ts";
 import { loadAndValidateExclusions } from "../src/coverage/exclusions.ts";
+import type { CoverageMap } from "../src/coverage/types.ts";
 import { runProjectFuzz } from "../src/fuzz/project-fuzz.ts";
+import { runCli } from "./harness.ts";
+
+function emptyCoverageMap(): CoverageMap {
+  return {
+    schema: "zerolang-coverage-map-v1",
+    target: "linux-x86_64",
+    project: "test",
+    image_sha256: "sha256:" + "0".repeat(64),
+    map_digest: "sha256:" + "0".repeat(64),
+    selector_mode: "distinct-arcs",
+    routines: [],
+    insn_by_offset: new Map(),
+    branch_by_offset: new Map(),
+  };
+}
 
 test("readProjectExceptions refuses a symlinked exceptions.json", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-sym-exc-"));
@@ -32,9 +48,9 @@ test("loadAndValidateExclusions refuses a symlinked exclusions file", () => {
   try {
     const target = join(dir, "real.json");
     const link = join(dir, "excl.json");
-    writeFileSync(target, '{"schema":"zerolang-coverage-exclusions-v1","exclusions":[]}');
+    writeFileSync(target, '{"schema":"zerolang-coverage-exclusions-v1","entries":[]}');
     symlinkSync(target, link);
-    const res = loadAndValidateExclusions(link, []);
+    const res = loadAndValidateExclusions(link, emptyCoverageMap());
     assert.equal(res.ok, false);
     if (res.ok === false) {
       assert.equal(res.code, "cov-exclusions-invalid");
@@ -72,8 +88,6 @@ test("runProjectFuzz refuses a symlinked tests/fuzz.json", () => {
       timeoutMs: 1000,
       cpuMs: 500,
       rssBytes: 16 * 1024 * 1024,
-      stdoutCap: 4096,
-      stderrCap: 4096,
       requireNamespaces: true,
     });
     assert.equal(res.kind, "refusal");
@@ -81,6 +95,26 @@ test("runProjectFuzz refuses a symlinked tests/fuzz.json", () => {
       assert.equal(res.code, "fuzz-config-invalid");
       assert.match(res.detail, /symbolic link/);
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fuzz refuses a symlinked --stdin-seed file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-sym-seed-"));
+  try {
+    const elf = join(dir, "dummy.elf");
+    const target = join(dir, "real.bin");
+    const link = join(dir, "seed.bin");
+    writeFileSync(elf, "not-an-elf");
+    writeFileSync(target, "abc");
+    symlinkSync(target, link);
+    const res = runCli(["fuzz", "--elf", elf, "--stdin-seed", link]);
+    assert.equal(res.status, 2);
+    const err = JSON.parse(res.stderr) as Record<string, unknown>;
+    assert.equal(err["ok"], false);
+    assert.equal(err["error"], "stdin-unreadable");
+    assert.match(String(err["detail"]), /not a regular file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
