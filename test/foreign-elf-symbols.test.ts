@@ -449,13 +449,63 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       ok: boolean;
       verdict: string;
       target: string;
-      elf_symbol: { symbol: string; verification_subject_digest: string };
+      subject: { image_sha256: string; slice_offset: number; slice_length: number };
+      elf_symbol: { symbol: string; vaddr: number; file_offset: number; verification_subject_digest: string };
     };
     assert.equal(proveJson.ok, true);
     assert.equal(proveJson.verdict, "EMITTED");
     assert.equal(proveJson.target, "linux-aarch64");
     assert.equal(proveJson.elf_symbol.symbol, "ret42");
     assert.match(proveJson.elf_symbol.verification_subject_digest, /^sha256:[0-9a-f]{64}$/);
+    // Regression: proof subject.slice_offset MUST be the ELF file offset (not vaddr), matching the hashed ELF bytes!
+    assert.equal(proveJson.subject.slice_offset, proveJson.elf_symbol.file_offset);
+    assert.equal(proveJson.subject.slice_length, RET42_ARM64.length);
+    assert.deepEqual(
+      Array.from(armElf.subarray(proveJson.subject.slice_offset, proveJson.subject.slice_offset + proveJson.subject.slice_length)),
+      RET42_ARM64,
+    );
+
+    // Explicit vaddr !== file_offset regression (ET_EXEC with codeVa = 0x401000, fileOffset = 0x1000)
+    const highVaElf = buildSyntheticElf({
+      elfType: 2,
+      machine: 183,
+      codeVa: 0x401000,
+      codeBytes: RET42_ARM64,
+      symbols: [{ name: "ret42_hi", vaddr: 0x401000, size: RET42_ARM64.length }],
+    });
+    const highVaPath = join(dir, "arm64-highva.elf");
+    writeFileSync(highVaPath, highVaElf);
+    const highVaProve = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      highVaPath,
+      "--symbol",
+      "ret42_hi",
+      "--spec",
+      specPath,
+      "--solver",
+      "none",
+    ]);
+    assert.equal(highVaProve.status, 0, highVaProve.stderr + highVaProve.stdout);
+    const highVaJson = JSON.parse(highVaProve.stdout) as {
+      ok: boolean;
+      subject: { slice_offset: number; slice_length: number };
+      elf_symbol: { vaddr: number; file_offset: number };
+    };
+    assert.equal(highVaJson.ok, true);
+    assert.equal(highVaJson.elf_symbol.vaddr, 0x401000);
+    assert.notEqual(highVaJson.elf_symbol.vaddr, highVaJson.elf_symbol.file_offset);
+    assert.equal(highVaJson.subject.slice_offset, highVaJson.elf_symbol.file_offset);
+    assert.deepEqual(
+      Array.from(
+        highVaElf.subarray(
+          highVaJson.subject.slice_offset,
+          highVaJson.subject.slice_offset + highVaJson.subject.slice_length,
+        ),
+      ),
+      RET42_ARM64,
+    );
   });
 });
 

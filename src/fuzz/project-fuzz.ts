@@ -8,7 +8,7 @@
  * (`wasm32`), and measures how many reviewed exceptions in `exceptions.json` were hit
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
@@ -64,7 +64,8 @@ const MAX_FUZZ_ARGV = 64;
 const MAX_FUZZ_ARG_BYTES = 4096;
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+const BASE_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+const REGULAR_READ_FLAGS: number = BASE_READ_FLAGS | O_NOFOLLOW_FLAG;
 
 export type ProjectFuzzConfig = {
   seed: number;
@@ -138,17 +139,37 @@ function defaultConfig(): ProjectFuzzConfig {
   };
 }
 
-function readFuzzConfig(
+export function readFuzzConfig(
   projectDir: string,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
 ): { ok: true; config: ProjectFuzzConfig } | { ok: false; code: string; detail: string } {
   const path = join(projectDir, "tests", "fuzz.json");
   if (!existsSync(path)) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, code: "fuzz-config-invalid", detail: "tests/fuzz.json must be a regular file, not a symlink" };
+      }
+    } catch {
+      // absent
+    }
     return { ok: true, config: defaultConfig() };
+  }
+  if (noFollowFlag === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, code: "fuzz-config-invalid", detail: "tests/fuzz.json must be a regular file, not a symlink" };
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return { ok: false, code: "fuzz-config-invalid", detail: "cannot open tests/fuzz.json: " + detail };
+    }
   }
   let text: string;
   let fd = -1;
+  const openFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? REGULAR_READ_FLAGS : BASE_READ_FLAGS | noFollowFlag;
   try {
-    fd = openSync(path, REGULAR_READ_FLAGS);
+    fd = openSync(path, openFlags);
   } catch (error) {
     return { ok: false, code: "fuzz-config-invalid", detail: "cannot open tests/fuzz.json: " + (error as Error).message };
   }

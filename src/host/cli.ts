@@ -17,7 +17,7 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
@@ -261,7 +261,7 @@ function printError(code: string, detail: string, status: number): number {
   return status;
 }
 
-type BoundedSeedRead =
+export type BoundedSeedRead =
   | { ok: true; bytes: number[] }
   | { ok: false; kind: "unreadable" | "non-regular" }
   | { ok: false; kind: "too-large"; size: number };
@@ -340,10 +340,25 @@ function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRe
  * Opens a seed file without following symlinks or blocking on special files, refuses any
  * non-regular file, and reads at most `maxBytes + 1` bytes.
  */
-function readRegularFileBounded(path: string, maxBytes: number): BoundedSeedRead {
+export function readRegularFileBounded(
+  path: string,
+  maxBytes: number,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): BoundedSeedRead {
+  if (noFollowFlag === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, kind: "unreadable" };
+      }
+    } catch {
+      return { ok: false, kind: "unreadable" };
+    }
+  }
   let fd = -1;
+  const openFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? SEED_OPEN_FLAGS : BOUNDED_OPEN_FLAGS | noFollowFlag;
   try {
-    fd = openSync(path, SEED_OPEN_FLAGS);
+    fd = openSync(path, openFlags);
   } catch {
     return { ok: false, kind: "unreadable" };
   }

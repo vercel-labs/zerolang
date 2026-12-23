@@ -22,7 +22,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -34,6 +33,7 @@ import {
   pinSafeDirIdentity,
   verifySafeDirIdentity,
 } from "../coverage/safe-io.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
 
@@ -491,7 +491,7 @@ function probeOsSandbox(
           return { kind: "bwrap", bwrapPrefix: prefix, seatbeltProfile: "" };
         }
       } finally {
-        rmSync(probeDir, { recursive: true, force: true });
+        removeDirRecursiveWithRetry(probeDir);
       }
     }
   } else if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
@@ -669,7 +669,7 @@ export function runProjectTestScripts(
       seatbeltDenyPaths.push(keyReal);
     }
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -691,7 +691,7 @@ export function runProjectTestScripts(
       candidateKeyPaths.push(keyReal);
     }
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -717,7 +717,7 @@ export function runProjectTestScripts(
     // project root, and a project root that is or contains such a home would let an author
     // script plant a receipt key at `<home>/.zerolang/key`.
     if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "test-script-unsafe",
@@ -810,14 +810,14 @@ export function runProjectTestScripts(
       covPinnedIno = pinned.ino;
       covStageDir = join(isolatedHome, "zero-cov-stage");
       mkdirSync(covStageDir, { mode: 0o700 });
-      const stagePinned = pinSafeDirIdentity(covStageDir, isolatedHome);
+      const stagePinned = pinSafeDirIdentity(covStageDir, null, { extraTrustedRoot: isolatedHome });
       covStageDir = stagePinned.path;
       stagePinnedFd = stagePinned.fd;
       stagePinnedDev = stagePinned.dev;
       stagePinnedIno = stagePinned.ino;
     } catch (err) {
       closePinnedCovFd();
-      rmSync(isolatedHome, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(isolatedHome);
       return {
         ok: false,
         code: "cov-write-failed",
@@ -844,7 +844,7 @@ export function runProjectTestScripts(
   );
   if (sandbox.kind === "none") {
     closePinnedCovFd();
-    rmSync(isolatedHome, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(isolatedHome);
     return {
       ok: false,
       code: "test-script-unsafe",
@@ -884,7 +884,9 @@ export function runProjectTestScripts(
       verifySafeDirIdentity(safeCovDir, covRootBound, covPinnedDev, covPinnedIno);
     }
     if (covStageDir !== null && stagePinnedFd >= 0) {
-      verifySafeDirIdentity(covStageDir, isolatedHome, stagePinnedDev, stagePinnedIno);
+      verifySafeDirIdentity(covStageDir, null, stagePinnedDev, stagePinnedIno, {
+        extraTrustedRoot: isolatedHome,
+      });
     }
   };
 
@@ -892,7 +894,8 @@ export function runProjectTestScripts(
     if (safeCovDir === null || covStageDir === null) return;
     flushStagedCoverageDir({
       stageDir: covStageDir,
-      stageRoot: isolatedHome,
+      stageRoot: null,
+      stageExtraTrustedRoot: isolatedHome,
       stageDev: stagePinnedDev,
       stageIno: stagePinnedIno,
       destDir: safeCovDir,
@@ -970,7 +973,7 @@ export function runProjectTestScripts(
     }
   } finally {
     closePinnedCovFd();
-    rmSync(isolatedHome, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(isolatedHome);
   }
 
   if (covError !== null) {

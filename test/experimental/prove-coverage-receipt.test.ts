@@ -5,9 +5,10 @@
  * across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
  */
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -513,6 +514,78 @@ test("live zero --experimental=prove prove --solver none emits valid v2 receipt 
     assert.equal(parsed.solver_trusted, false);
     assert.equal(parsed.seal, null);
   } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("security regression: FIFO or workspace-planted z3 on PATH never hangs or gets attested", () => {
+  if (process.platform === "win32") return;
+  const work = mkdtempSync(join(tmpdir(), "zerolang-prove-fifo-"));
+  const prevPath = process.env["PATH"];
+  const prevCfg = process.env[SOLVER_CONFIG_ENV];
+  const prevWs = process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
+  try {
+    delete process.env[SOLVER_CONFIG_ENV];
+
+    // 1. FIFO named z3 inside a workspace-controlled directory AND in an outside PATH dir
+    const wsDir = join(work, "workspace-proj");
+    const wsBin = join(wsDir, "bin");
+    const fifoDir = join(work, "fifo-bin");
+    const symDir = join(work, "sym-bin");
+    const realDir = join(work, "real-bin");
+    mkdirSync(wsBin, { recursive: true });
+    mkdirSync(fifoDir, { recursive: true });
+    mkdirSync(symDir, { recursive: true });
+    mkdirSync(realDir, { recursive: true });
+
+    const wsFifo = join(wsBin, "z3");
+    const outFifo = join(fifoDir, "z3");
+    const mk1 = spawnSync("mkfifo", [wsFifo], { encoding: "utf8" });
+    const mk2 = spawnSync("mkfifo", [outFifo], { encoding: "utf8" });
+    assert.equal(mk1.status, 0, mk1.stderr);
+    assert.equal(mk2.status, 0, mk2.stderr);
+
+    // Direct hashBinaryFileSha256 and loadTrustedSolverConfig on a FIFO MUST refuse immediately without hanging!
+    assert.equal(hashBinaryFileSha256(outFifo).ok, false);
+    assert.equal(loadTrustedSolverConfig(outFifo).ok, false);
+
+    // Real regular executable z3 outside workspace, plus a symlink pointing to it
+    const realZ3 = join(realDir, "z3");
+    writeFileSync(realZ3, "#!/bin/sh\necho Z3 version 4.13.0\n", "utf8");
+    chmodSync(realZ3, 0o755);
+    const realHash = hashBinaryFileSha256(realZ3);
+    assert.equal(realHash.ok, true);
+    if (!realHash.ok) throw new Error("unreachable");
+    const symZ3 = join(symDir, "z3");
+    symlinkSync(realZ3, symZ3);
+
+    // Also plant a regular executable z3 inside the workspace dir — must be skipped!
+    const wsRealZ3 = join(wsDir, "z3");
+    writeFileSync(wsRealZ3, "#!/bin/sh\necho EVIL\n", "utf8");
+    chmodSync(wsRealZ3, 0o755);
+
+    process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = wsDir;
+
+    // Case A: ONLY workspace FIFO, workspace regular file, outside FIFO, and symlink on PATH -> none accepted!
+    process.env["PATH"] = [wsBin, wsDir, fifoDir, symDir].join(delimiter);
+    const noneAtt = attestSolverBinary("z3");
+    assert.equal(noneAtt.trusted, false);
+    assert.equal(noneAtt.path, null);
+    assert.equal(noneAtt.sha256, null);
+
+    // Case B: Workspace + FIFO + symlink precede real non-workspace regular executable -> skips all bad entries, hashes realZ3!
+    process.env["PATH"] = [wsBin, wsDir, fifoDir, symDir, realDir].join(delimiter);
+    const okAtt = attestSolverBinary("z3");
+    assert.equal(okAtt.trusted, false);
+    assert.equal(okAtt.path, realZ3);
+    assert.equal(okAtt.sha256, realHash.sha256);
+  } finally {
+    if (prevPath === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = prevPath;
+    if (prevCfg === undefined) delete process.env[SOLVER_CONFIG_ENV];
+    else process.env[SOLVER_CONFIG_ENV] = prevCfg;
+    if (prevWs === undefined) delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
+    else process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = prevWs;
     rmSync(work, { recursive: true, force: true });
   }
 });

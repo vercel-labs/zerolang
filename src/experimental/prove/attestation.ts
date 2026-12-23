@@ -14,15 +14,17 @@
  * - Evaluator HMAC-SHA256 `seal` using `src/receipt/key.ts`.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
+import { isWithinRoot } from "../../coverage/safe-io.ts";
 import { openEvaluatorKey } from "../../receipt/key.ts";
 import type { DeclassifiedEntry, SideChannelReceipt } from "./side-channel/types.ts";
 
 export const SOLVER_CONFIG_ENV = "ZEROLANG_SOLVER_CONFIG";
+const MCP_WORKSPACE_DIR_ENV = "ZEROLANG_MCP_WORKSPACE_DIR";
 const MAX_SOLVER_CONFIG_BYTES = 64 * 1024;
 const MAX_SOLVER_BIN_BYTES = 256 * 1024 * 1024;
 
@@ -117,7 +119,21 @@ export type ProofSealPayload = {
 };
 
 const READ_NOFOLLOW_FLAGS: number =
-  process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
+  process.platform === "win32"
+    ? constants.O_RDONLY
+    : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const READ_NONBLOCK_FLAGS: number =
+  process.platform === "win32"
+    ? constants.O_RDONLY
+    : constants.O_RDONLY | constants.O_NONBLOCK;
+
+function safeRealpath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
 
 function isSha256Hex(s: string): boolean {
   return /^sha256:[0-9a-f]{64}$/.test(s);
@@ -226,19 +242,10 @@ export function buildEntryWitnessPathCoverage(input: {
   };
 }
 
-/** Hashes a regular binary file via bounded streaming reads on the opened descriptor. */
-export function hashBinaryFileSha256(
+function hashOpenedRegularFileFd(
+  fd: number,
   absPath: string,
-): { ok: true; sha256: string; safeMode: boolean } | { ok: false; message: string } {
-  if (!isAbsolute(absPath)) {
-    return { ok: false, message: "solver binary path must be absolute: " + absPath };
-  }
-  let fd = -1;
-  try {
-    fd = openSync(absPath, constants.O_RDONLY);
-  } catch (err) {
-    return { ok: false, message: "cannot open solver binary " + absPath + ": " + (err as Error).message };
-  }
+): { ok: true; sha256: string; safeMode: boolean; isExec: boolean } | { ok: false; message: string } {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) {
@@ -249,6 +256,7 @@ export function hashBinaryFileSha256(
       return { ok: false, message: "solver binary size out of bounds: " + String(size) };
     }
     const safeMode = process.platform === "win32" ? true : (st.mode & 0o022) === 0;
+    const isExec = process.platform === "win32" ? true : (st.mode & 0o111) !== 0;
     const hash = createHash("sha256");
     const chunk = Buffer.alloc(64 * 1024);
     let total = 0;
@@ -258,9 +266,37 @@ export function hashBinaryFileSha256(
       total += n;
       hash.update(chunk.subarray(0, n));
     }
-    return { ok: true, sha256: "sha256:" + hash.digest("hex"), safeMode };
+    return { ok: true, sha256: "sha256:" + hash.digest("hex"), safeMode, isExec };
   } catch (err) {
     return { ok: false, message: "cannot read solver binary " + absPath + ": " + (err as Error).message };
+  }
+}
+
+/** Hashes a regular binary file via non-blocking bounded streaming reads on the opened descriptor. */
+export function hashBinaryFileSha256(
+  absPath: string,
+): { ok: true; sha256: string; safeMode: boolean } | { ok: false; message: string } {
+  if (!isAbsolute(absPath)) {
+    return { ok: false, message: "solver binary path must be absolute: " + absPath };
+  }
+  try {
+    const lst = lstatSync(absPath);
+    if (!lst.isFile() && !lst.isSymbolicLink()) {
+      return { ok: false, message: "solver path is not a regular file: " + absPath };
+    }
+  } catch (err) {
+    return { ok: false, message: "cannot stat solver binary " + absPath + ": " + (err as Error).message };
+  }
+  let fd = -1;
+  try {
+    fd = openSync(absPath, READ_NONBLOCK_FLAGS);
+  } catch (err) {
+    return { ok: false, message: "cannot open solver binary " + absPath + ": " + (err as Error).message };
+  }
+  try {
+    const res = hashOpenedRegularFileFd(fd, absPath);
+    if (res.ok === false) return res;
+    return { ok: true, sha256: res.sha256, safeMode: res.safeMode };
   } finally {
     try {
       closeSync(fd);
@@ -285,6 +321,21 @@ export function loadTrustedSolverConfig(
       : envVal !== undefined && envVal.trim().length > 0
         ? envVal.trim()
         : join(homedir(), ".zerolang", "solvers.json");
+
+  try {
+    const preLst = lstatSync(cfgPath);
+    if (!preLst.isFile()) {
+      return { ok: false, message: "trusted solver config is not a regular file: " + cfgPath };
+    }
+  } catch {
+    if (explicitPath !== undefined && explicitPath !== null) {
+      return { ok: false, message: "trusted solver config not readable: " + cfgPath };
+    }
+    if (envVal !== undefined && envVal.trim().length > 0) {
+      return { ok: false, message: "ZEROLANG_SOLVER_CONFIG not readable: " + cfgPath };
+    }
+    return { ok: true, config: null };
+  }
 
   let fd = -1;
   try {
@@ -371,19 +422,76 @@ export function loadTrustedSolverConfig(
   };
 }
 
-function findOnPath(binName: string): string | null {
-  const pathEnv = process.env["PATH"] ?? "";
+function isWorkspaceControlledDir(
+  dirAbs: string,
+  dirReal: string,
+  cwdAbs: string,
+  cwdReal: string,
+  exclAbs: string | null,
+  exclReal: string | null,
+): boolean {
+  if (isWithinRoot(dirAbs, cwdAbs) || isWithinRoot(dirReal, cwdReal)) return true;
+  if (exclAbs !== null && isWithinRoot(dirAbs, exclAbs)) return true;
+  if (exclReal !== null && isWithinRoot(dirReal, exclReal)) return true;
+  return false;
+}
+
+/**
+ * Safely locates and hashes an unpinned solver candidate on `PATH`.
+ *
+ * Security invariants:
+ * - Filters out relative entries and any `PATH` directory inside `process.cwd()` or
+ *   `ZEROLANG_MCP_WORKSPACE_DIR` BEFORE touching any candidate path.
+ * - Uses `lstatSync` first and accepts ONLY regular files (rejecting FIFOs, devices,
+ *   sockets, directories, and symlinks).
+ * - Opens once with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verifies `fstatSync(fd).isFile()`
+ *   and executable permissions, and hashes that exact descriptor with zero TOCTOU or blocking.
+ */
+function findAndHashOnPath(binName: string): { path: string; sha256: string } | null {
+  const pathEnv = process.env["PATH"] ?? process.env["Path"] ?? "";
+  if (pathEnv.length === 0) return null;
+  const isWin = process.platform === "win32";
+  const fileName = isWin ? binName + ".exe" : binName;
+
+  const cwdAbs = resolve(process.cwd());
+  const cwdReal = safeRealpath(cwdAbs);
+  const exclRaw = process.env[MCP_WORKSPACE_DIR_ENV] ?? null;
+  const exclAbs = exclRaw !== null && exclRaw.length > 0 ? resolve(exclRaw) : null;
+  const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
+
   const dirs = pathEnv.split(delimiter);
   for (let i = 0; i < dirs.length; i++) {
-    const d = dirs[i] as string;
+    let d = (dirs[i] as string).trim();
+    if (isWin && d.startsWith('"') && d.endsWith('"') && d.length >= 2) {
+      d = d.slice(1, d.length - 1).trim();
+    }
     if (d.length === 0 || !isAbsolute(d)) continue;
-    const candidate = join(d, binName);
+    const dAbs = resolve(d);
+    const dReal = safeRealpath(dAbs);
+    if (isWorkspaceControlledDir(dAbs, dReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
+      continue;
+    }
+
+    const candidate = join(dAbs, fileName);
+    try {
+      const lst = lstatSync(candidate);
+      if (!lst.isFile()) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const candReal = safeRealpath(candidate);
+    if (isWorkspaceControlledDir(candidate, candReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
+      continue;
+    }
+
     let fd = -1;
     try {
-      fd = openSync(candidate, constants.O_RDONLY);
-      const st = fstatSync(fd);
-      if (st.isFile() && (st.mode & 0o111) !== 0) {
-        return candidate;
+      fd = openSync(candidate, READ_NOFOLLOW_FLAGS);
+      const hashed = hashOpenedRegularFileFd(fd, candidate);
+      if (hashed.ok === true && hashed.isExec) {
+        return { path: candidate, sha256: hashed.sha256 };
       }
     } catch {
       // try next PATH entry
@@ -441,15 +549,11 @@ export function resolveAttestedSolverExecutable(
     return { command: pin.path, path: pin.path, sha256: hashed.sha256, trusted: true, error: null };
   }
 
-  const found = findOnPath(solver);
+  const found = findAndHashOnPath(solver);
   if (found === null) {
     return { command: solver, path: null, sha256: null, trusted: false, error: null };
   }
-  const hashed = hashBinaryFileSha256(found);
-  if (hashed.ok === false) {
-    return { command: solver, path: found, sha256: null, trusted: false, error: hashed.message };
-  }
-  return { command: solver, path: found, sha256: hashed.sha256, trusted: false, error: null };
+  return { command: solver, path: found.path, sha256: found.sha256, trusted: false, error: null };
 }
 
 /**

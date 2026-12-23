@@ -1755,7 +1755,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   if (resolvedElfSymbol !== null) {
     routineBytes = resolvedElfSymbol.codeBytes;
     imageBytes = [];
-    sliceOffset = resolvedElfSymbol.vaddr;
+    sliceOffset = resolvedElfSymbol.fileOffset;
     linkedImageSha256 = resolvedElfSymbol.elfSha256;
   } else if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {

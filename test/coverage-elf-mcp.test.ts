@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  defaultEvaluatorCoverageDir,
   ensureSafeDirNoSymlink,
   flushStagedCoverageDir,
   isAbsoluteOrDriveQualified,
@@ -521,17 +522,43 @@ test("multi-range cases, ZERO_COVERAGE_DIR script tier, and read-only MCP covera
       closeSync(pinDest.fd);
     }
 
-    // 7d. Helper-absent (macOS) staging dir trust via ZERO_COVERAGE_TRUSTED_DIR
-    const macStage = join(work, "mac-stage-0700");
+    // 7d. Helper-absent (macOS) staging dir preparation, pin, write, verify, and flush!
+    const macHome = mkdtempSync(join(tmpdir(), "zerolang-test-home-mac-"));
+    const macStage = join(macHome, "zero-cov-stage");
     mkdirSync(macStage, { mode: 0o700 });
+    const macDest = defaultEvaluatorCoverageDir(join(work, "mac-proj"));
     const prevTrusted = process.env["ZERO_COVERAGE_TRUSTED_DIR"];
     process.env["ZERO_COVERAGE_TRUSTED_DIR"] = macStage;
+    const macPinStage = pinSafeDirIdentity(macStage, null, {
+      helperPathOverride: "",
+      extraTrustedRoot: macHome,
+    });
+    const macPinDest = pinSafeDirIdentity(macDest, null, { helperPathOverride: "" });
     try {
       const writtenMac = writeFileSafeNoFollow(join(macStage, "ok.covraw.json"), "{\"mac\":1}\n", null, "");
       assert.equal(readFileSync(writtenMac, "utf8"), "{\"mac\":1}\n");
+      flushStagedCoverageDir({
+        stageDir: macPinStage.path,
+        stageRoot: null,
+        stageExtraTrustedRoot: macHome,
+        stageDev: macPinStage.dev,
+        stageIno: macPinStage.ino,
+        destDir: macPinDest.path,
+        destRoot: null,
+        destDev: macPinDest.dev,
+        destIno: macPinDest.ino,
+        helperPathOverride: "",
+      });
+      assert.equal(readFileSync(join(macDest, "ok.covraw.json"), "utf8"), "{\"mac\":1}\n");
+      // Project-root boundary STILL fails closed on helperless hosts!
+      assert.throws(() => pinSafeDirIdentity(macStage, macHome, { helperPathOverride: "" }));
     } finally {
+      closeSync(macPinStage.fd);
+      closeSync(macPinDest.fd);
       if (prevTrusted === undefined) delete process.env["ZERO_COVERAGE_TRUSTED_DIR"];
       else process.env["ZERO_COVERAGE_TRUSTED_DIR"] = prevTrusted;
+      rmSync(macHome, { recursive: true, force: true });
+      rmSync(macDest, { recursive: true, force: true });
     }
   });
 });

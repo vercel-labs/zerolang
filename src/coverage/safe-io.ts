@@ -285,14 +285,21 @@ function splitPathSegments(absPath: string): { rootPart: string; segments: strin
   return { rootPart, segments: segs };
 }
 
-function validatePrivateEvaluatorDir(normDir: string, normRoot: string | null): void {
+function validatePrivateEvaluatorDir(
+  normDir: string,
+  normRoot: string | null,
+  extraTrustedRoot: string | null = null,
+): void {
   if (normRoot !== null) {
     throw new Error(
       "refusing path-based coverage write inside project root without descriptor-anchored guest-exec helper: " +
         normDir,
     );
   }
-  const trustedRoots = getTrustedEvaluatorRoots();
+  const trustedRoots: string[] = [...getTrustedEvaluatorRoots()];
+  if (extraTrustedRoot !== null && extraTrustedRoot.length > 0) {
+    trustedRoots.push(normalizeDarwinSystemPath(resolve(extraTrustedRoot)));
+  }
   let matchedTrustedRoot: string | null = null;
   for (let i = 0; i < trustedRoots.length; i++) {
     const tr = trustedRoots[i] as string;
@@ -506,6 +513,11 @@ export function createEvaluatorScratchDir(projectDir: string, prefix: string = "
   return mkdtempSync(join(baseDir, prefix));
 }
 
+export type SafeDirOptions = {
+  helperPathOverride?: string | null;
+  extraTrustedRoot?: string | null;
+};
+
 /**
  * Ensures `dir` exists without following symlinks, opens it with `O_DIRECTORY | O_NOFOLLOW`,
  * and returns its open descriptor plus `(dev, ino)` identity for subsequent swap checks.
@@ -513,8 +525,9 @@ export function createEvaluatorScratchDir(projectDir: string, prefix: string = "
 export function pinSafeDirIdentity(
   dir: string,
   rootBoundary: string | null = null,
+  options?: SafeDirOptions,
 ): { path: string; fd: number; dev: number; ino: number } {
-  const safePath = ensureSafeDirNoSymlink(dir, rootBoundary);
+  const safePath = ensureSafeDirNoSymlink(dir, rootBoundary, options);
   const fd = openSync(safePath, DIR_PIN_FLAGS);
   try {
     const st = fstatSync(fd);
@@ -541,8 +554,9 @@ export function verifySafeDirIdentity(
   rootBoundary: string | null,
   expectedDev: number,
   expectedIno: number,
+  options?: SafeDirOptions,
 ): void {
-  ensureSafeDirNoSymlink(safePath, rootBoundary);
+  ensureSafeDirNoSymlink(safePath, rootBoundary, options);
   const fd = openSync(safePath, DIR_PIN_FLAGS);
   try {
     const st = fstatSync(fd);
@@ -565,6 +579,7 @@ export function verifySafeDirIdentity(
 export function flushStagedCoverageDir(opts: {
   stageDir: string;
   stageRoot: string | null;
+  stageExtraTrustedRoot?: string | null;
   stageDev: number;
   stageIno: number;
   destDir: string;
@@ -613,13 +628,18 @@ export function flushStagedCoverageDir(opts: {
 
   // Non-Linux / helper-absent fallback: re-verify pinned (dev, ino), ownership, and private 0700 mode
   // on both stageDir and destDir before touching any entry.
-  verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
-  verifySafeDirIdentity(normDest, normDestRoot, opts.destDev, opts.destIno);
+  const stageVerifyOpts: SafeDirOptions = {
+    helperPathOverride: helper,
+    extraTrustedRoot: opts.stageExtraTrustedRoot ?? null,
+  };
+  const destVerifyOpts: SafeDirOptions = { helperPathOverride: helper };
+  verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
+  verifySafeDirIdentity(normDest, normDestRoot, opts.destDev, opts.destIno, destVerifyOpts);
   const names = readdirSync(normStage).slice().sort();
   for (let i = 0; i < names.length; i++) {
     const name = names[i] as string;
     if (!name.endsWith(".covraw.json")) continue;
-    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
+    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
     const srcPath = join(normStage, name);
     const preSt: Stats = lstatSync(srcPath);
     if (!preSt.isFile()) {
@@ -649,22 +669,39 @@ export function flushStagedCoverageDir(opts: {
       closeSync(fd);
     }
     writeFileSafeNoFollow(join(normDest, name), text, normDestRoot, helper);
-    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno);
+    verifySafeDirIdentity(normStage, opts.stageRoot, opts.stageDev, opts.stageIno, stageVerifyOpts);
     unlinkSync(srcPath);
   }
 }
 
 /** Ensures a safe directory exists via `guest-exec --safe-mkdir` on Linux or strict 0700 root validation. */
-export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null = null): string {
+export function ensureSafeDirNoSymlink(
+  dir: string,
+  rootBoundary: string | null = null,
+  options?: SafeDirOptions,
+): string {
   const normDir = normalizeDarwinSystemPath(resolve(dir));
   const normRoot = rootBoundary !== null ? normalizeDarwinSystemPath(resolve(rootBoundary)) : null;
+  const normExtraTrusted =
+    options?.extraTrustedRoot !== undefined && options.extraTrustedRoot !== null && options.extraTrustedRoot.length > 0
+      ? normalizeDarwinSystemPath(resolve(options.extraTrustedRoot))
+      : null;
   if (normRoot !== null && !isWithinRoot(normDir, normRoot)) {
     throw new Error("output directory escapes allowed root " + normRoot + ": " + normDir);
   }
-  const helper = process.platform === "linux" ? guestBinaryPath() : "";
+  if (normExtraTrusted !== null && !isWithinRoot(normDir, normExtraTrusted)) {
+    throw new Error("output directory escapes allowed root " + normExtraTrusted + ": " + normDir);
+  }
+  const helper =
+    options?.helperPathOverride !== undefined
+      ? (options.helperPathOverride ?? "")
+      : process.platform === "linux"
+        ? guestBinaryPath()
+        : "";
   if (helper.length > 0) {
     const args: string[] = ["--safe-mkdir", normDir];
-    if (normRoot !== null) args.push("--safe-write-root", normRoot);
+    const helperRoot = normRoot ?? normExtraTrusted;
+    if (helperRoot !== null) args.push("--safe-write-root", helperRoot);
     const res = spawnSync(helper, args, { encoding: "utf8", maxBuffer: 65536, timeout: HELPER_TIMEOUT_MS });
     if (res.error !== undefined) throw new Error("safe-mkdir helper failed: " + res.error.message);
     if (res.status !== 0) {
@@ -672,6 +709,6 @@ export function ensureSafeDirNoSymlink(dir: string, rootBoundary: string | null 
     }
     return normDir;
   }
-  validatePrivateEvaluatorDir(normDir, normRoot);
+  validatePrivateEvaluatorDir(normDir, normRoot, normExtraTrusted);
   return normDir;
 }
