@@ -1295,8 +1295,9 @@ const FUZZ_USAGE: readonly string[] = [
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
   "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
   "  own path when the host gives the run no root, and argv carries that path.",
-  "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
-  "  the host could not run.",
+  "  Exit status is 0 when no case faulted and more than half of cases completed cleanly,",
+  "  1 when a case faulted or too few cases completed target execution, 2 when the command",
+  "  or the host could not run.",
 ];
 
 /** The fuzzer's own defaults: what a case may spend, and how many cases a run makes. */
