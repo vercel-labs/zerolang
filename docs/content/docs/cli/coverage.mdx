@@ -49,6 +49,23 @@ genhtml --branch-coverage tested.info -o html-report/
 | `zero coverage merge` | Merges `zerolang-covraw-v1` files or directories, preserving separate test and fuzz counts and rejecting conflicting lineage (`cov-merge-conflict`) |
 | `zero coverage --project <dir>` | One-step shorthand that runs verified leaf test cases (plus optional `--fuzz`) and prints a coverage report |
 
+## CI Gates and Exclusions
+
+`zero coverage report` and one-step `zero coverage --project <dir>` accept threshold gates
+evaluated with exact integer basis-point arithmetic:
+
+- `--min <pct>` / `--min-bytes <pct>`: minimum executable byte coverage
+- `--min-insns <pct>`: minimum executable instruction coverage
+- `--min-branches <pct>`: minimum branch arm coverage (taken + fallthrough)
+- `--min-routines <pct>`: minimum routine entry coverage
+- `--min-lines <pct>`: minimum executable hex line coverage
+- `--gate-require-passing-tests`: count only passing `test_hits`, excluding `fuzz_hits`
+- `--max-excluded <pct>`: maximum excluded share of gross executable bytes (defaults to `0` on CI gates)
+- `--exclusions <path>` and `--exclusions-policy <path>`: validate byte- and CFG-pinned
+  `coverage-exclusions.json` (`zerolang-coverage-exclusions-v1`, at most 64 bytes per span,
+  failing closed on `cov-exclusion-drift`, `cov-exclusion-executed`, or
+  `cov-exclusion-policy-mismatch`)
+
 ## Current backend support
 
 - `linux-aarch64` leaves and static ELF64 images collect counters on the built-in AArch64 emulator

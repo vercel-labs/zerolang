@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import type { ValidatedExclusions } from "./exclusions.ts";
 import { openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow, type SafeDirHandle } from "./safe-io.ts";
 import {
   saturatingAdd,
@@ -39,6 +40,7 @@ export type LcovEmitOptions = {
   writeListings?: boolean;
   /** When true, emits `SF:` paths relative to cwd when not using an existing `--source` path. */
   useRelativeSf?: boolean;
+  exclusions?: ValidatedExclusions | null;
 };
 
 export type LcovEmitResult = {
@@ -99,6 +101,10 @@ export function emitLcovTested(
   const scope: CoverageScope = options.scope ?? "authored";
   const requirePassingTestsOnly = options.requirePassingTestsOnly ?? false;
   const writeListings = options.writeListings ?? true;
+  const excludedSet: ReadonlySet<number> =
+    options.exclusions !== undefined && options.exclusions !== null
+      ? options.exclusions.excludedInsnOffsets
+      : new Set<number>();
 
   const entryByRange = new Map<string, CovRawEntryCount>();
   const insnHitsByOffset = new Map<number, CovRawInsnCount>();
@@ -124,13 +130,22 @@ export function emitLcovTested(
     return saturatingAdd(testHits, fuzzHits).value;
   };
 
-  // Select in-scope routines and sort deterministically by range_id then file_offset.
   const selected: MappedRoutine[] = [];
   for (let i = 0; i < map.routines.length; i++) {
     const r = map.routines[i] as MappedRoutine;
-    if (scope === "all" || r.scope === "authored") {
-      selected.push(r);
+    if (scope !== "all" && r.scope !== "authored") continue;
+    // Match summary.ts: omit routines whose every executable instruction is excluded.
+    if (r.insns.length > 0 && excludedSet.size > 0) {
+      let allExcluded = true;
+      for (let j = 0; j < r.insns.length; j++) {
+        if (!excludedSet.has(r.insns[j]!.image_offset)) {
+          allExcluded = false;
+          break;
+        }
+      }
+      if (allExcluded) continue;
     }
+    selected.push(r);
   }
   selected.sort((a, b) =>
     a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : a.file_offset - b.file_offset,
@@ -215,6 +230,7 @@ export function emitLcovTested(
     let brh = 0;
     for (let i = 0; i < sortedBranches.length; i++) {
       const br = sortedBranches[i] as MappedBranch;
+      if (excludedSet.has(br.image_offset)) continue;
       const insnRec = insnHitsByOffset.get(br.image_offset);
       const insnHits = insnRec === undefined ? 0 : effectiveHits(insnRec.test_hits, insnRec.fuzz_hits);
       for (let k = 0; k < br.arms.length; k++) {
@@ -223,8 +239,6 @@ export function emitLcovTested(
         const armHits = armRec === undefined ? 0 : effectiveHits(armRec.test_hits, armRec.fuzz_hits);
         brf += 1;
         if (armHits > 0) brh += 1;
-        // Per geninfo(1): '-' when the branch instruction was never reached, '0' when reached
-        // and not taken, and N >= 1 when taken N times.
         const takenText = insnHits === 0 && armHits === 0 ? "-" : String(armHits);
         out.push(
           "BRDA:" +
@@ -248,16 +262,20 @@ export function emitLcovTested(
     for (let i = 0; i < routine.lines.length; i++) {
       const line = routine.lines[i] as MappedLine;
       if (!line.executable || line.insn_offsets.length === 0) continue;
-      lf += 1;
       let lineHits = -1;
+      let nonExcl = 0;
       for (let j = 0; j < line.insn_offsets.length; j++) {
         const off = line.insn_offsets[j] as number;
+        if (excludedSet.has(off)) continue;
+        nonExcl += 1;
         const rec = insnHitsByOffset.get(off);
         const h = rec === undefined ? 0 : effectiveHits(rec.test_hits, rec.fuzz_hits);
         if (lineHits < 0 || h < lineHits) {
           lineHits = h;
         }
       }
+      if (nonExcl === 0) continue;
+      lf += 1;
       const finalHits = lineHits < 0 ? 0 : lineHits;
       if (finalHits > 0) lh += 1;
       out.push("DA:" + String(line.line) + "," + String(finalHits));

@@ -1183,10 +1183,14 @@ refused as `cov-empty-target`.
   content-addressed `<run_id_prefix>.covraw.json` files. When the target runs on an engine
   whose coverage backend is not yet available, the command exits 2 with
   `cov-backend-unavailable`.
-- `zero coverage report --project <dir> --counters <file-or-dir>... [--scope authored|all] [--format json|summary] [--gate-require-passing-tests]`
+- `zero coverage report --project <dir> --counters <file-or-dir>... [--scope authored|all] [--format json|summary] [--gate-require-passing-tests] [--min <pct>] [--min-bytes <pct>] [--min-insns <pct>] [--min-branches <pct>] [--min-routines <pct>] [--min-lines <pct>] [--max-excluded <pct>] [--exclusions <path>] [--exclusions-policy <path>]`
   (and the one-step shorthand `zero coverage --project <dir>`) merges verified counters,
-  checks `tests_digest` against the project's live test suite, and emits `zerolang-coverage-v1`
-  JSON or a summary table.
+  checks `tests_digest` against the project's live test suite, evaluates CI gates using exact
+  integer basis-point math (`covered * 10000 >= thresholdBp * total`, failing closed on
+  `cov-below-min`, `cov-empty-metric`, or `cov-exclusion-budget-exceeded` while still emitting
+  the report), and validates optional byte- and CFG-pinned `coverage-exclusions.json`
+  (`zerolang-coverage-exclusions-v1`, max 64 bytes per span, `max_exclusions <= 256`, failing
+  closed on `cov-exclusion-drift`, `cov-exclusion-executed`, or `cov-exclusion-policy-mismatch`).
 - `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
   renders an annotated hex listing marking uncovered executable lines with `#####`,
   non-executable lines with `-`, and inline branch taken/fallthrough counts.
