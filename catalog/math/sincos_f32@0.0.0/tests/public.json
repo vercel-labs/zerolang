@@ -1,34 +1,135 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "zero",
-      "rad": 0.0,
-      "sin": 0.0,
-      "cos": 1.0
+      "buffers": {
+        "consts": "83f9223f0000c93f22aafd390000803fabaa2abe8988083c010d50b900000000000000bfabaa2a3d610bb6ba010dd03700000000000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "rad": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "sin": {
+          "bytes": "00000000",
+          "tolerance": 1e-05
+        },
+        "cos": {
+          "bytes": "0000803f",
+          "tolerance": 1e-05
+        }
+      }
     },
     {
       "name": "half_pi",
-      "rad": 1.5707963,
-      "sin": 0.9999999999999997,
-      "cos": 2.6794896585028633e-08
+      "buffers": {
+        "consts": "83f9223f0000c93f22aafd390000803fabaa2abe8988083c010d50b900000000000000bfabaa2a3d610bb6ba010dd03700000000000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "rad": {
+          "bytes": "da0fc93f"
+        }
+      },
+      "returns": {
+        "sin": {
+          "bytes": "0000803f",
+          "tolerance": 1e-05
+        },
+        "cos": {
+          "bytes": "9a2ae632",
+          "tolerance": 1e-05
+        }
+      }
     },
     {
       "name": "pi",
-      "rad": 3.1415927,
-      "sin": -4.641020666628482e-08,
-      "cos": -0.9999999999999989
+      "buffers": {
+        "consts": "83f9223f0000c93f22aafd390000803fabaa2abe8988083c010d50b900000000000000bfabaa2a3d610bb6ba010dd03700000000000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "rad": {
+          "bytes": "db0f4940"
+        }
+      },
+      "returns": {
+        "sin": {
+          "bytes": "905447b3",
+          "tolerance": 1e-05
+        },
+        "cos": {
+          "bytes": "000080bf",
+          "tolerance": 1e-05
+        }
+      }
     },
     {
       "name": "neg_one",
-      "rad": -1.0,
-      "sin": -0.8414709848078965,
-      "cos": 0.5403023058681398
+      "buffers": {
+        "consts": "83f9223f0000c93f22aafd390000803fabaa2abe8988083c010d50b900000000000000bfabaa2a3d610bb6ba010dd03700000000000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "rad": {
+          "bytes": "000080bf"
+        }
+      },
+      "returns": {
+        "sin": {
+          "bytes": "a46a57bf",
+          "tolerance": 1e-05
+        },
+        "cos": {
+          "bytes": "40510a3f",
+          "tolerance": 1e-05
+        }
+      }
     },
     {
       "name": "large_100",
-      "rad": 100.0,
-      "sin": -0.5063656411097588,
-      "cos": 0.8623188722876839
+      "buffers": {
+        "consts": "83f9223f0000c93f22aafd390000803fabaa2abe8988083c010d50b900000000000000bfabaa2a3d610bb6ba010dd03700000000000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "rad": {
+          "bytes": "0000c842"
+        }
+      },
+      "returns": {
+        "sin": {
+          "bytes": "2ea101bf",
+          "tolerance": 1e-05
+        },
+        "cos": {
+          "bytes": "eec05c3f",
+          "tolerance": 1e-05
+        }
+      }
     }
   ]
 }

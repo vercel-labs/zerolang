@@ -343,7 +343,6 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
 
   // Group 2: Branches, Exception Generation, System
   { group: "branch:cond", label: "bc.cond (bit 4 = 1)", word: 0x54000010, code: "opcode-not-allowed" },
-  { group: "branch:reg", label: "br x0 (indirect jump)", word: 0xd61f0000, code: "opcode-not-allowed" },
   { group: "branch:reg", label: "blr x0 (indirect call)", word: 0xd63f0000, code: "opcode-not-allowed" },
   { group: "branch:reg", label: "eret (privileged)", word: 0xd69f03e0, code: "opcode-not-allowed" },
   { group: "branch:exc", label: "brk #0 trap padding", word: ARM64_TRAP_WORD, code: "opcode-not-allowed" },
@@ -557,6 +556,7 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     0xd4000001, // svc #0
     0x10000080, // adr x0, +0x10
     0xb0000001, // adrp x1, +0x1000
+    0xd61f0000, // br x0
     0xd65f0200, // ret x16
     0xd65f03e0, // ret xzr
     0xd503203f, // yield

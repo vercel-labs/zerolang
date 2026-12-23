@@ -392,7 +392,7 @@ function findOnPath(binName: string): string | null {
  * permissions, returns `command: pin.path` and `trusted: true` so the solver process runs
  * the exact pinned binary rather than an arbitrary binary on `PATH`.
  */
-export function resolveSolverExecutable(
+export function resolveAttestedSolverExecutable(
   solver: "z3" | "bitwuzla",
   explicitConfigPath?: string | null,
 ): ResolvedSolverExec {
@@ -455,7 +455,7 @@ export function attestSolverBinary(
   const effectiveSecondary: "z3" | "bitwuzla" | null =
     solver === "portfolio" ? "bitwuzla" : secondarySolver;
 
-  const pAtt = resolveSolverExecutable(primary, explicitConfigPath);
+  const pAtt = resolveAttestedSolverExecutable(primary, explicitConfigPath);
   if (effectiveSecondary === null) {
     return {
       path: pAtt.path,
@@ -467,7 +467,7 @@ export function attestSolverBinary(
     };
   }
 
-  const sAtt = resolveSolverExecutable(effectiveSecondary, explicitConfigPath);
+  const sAtt = resolveAttestedSolverExecutable(effectiveSecondary, explicitConfigPath);
   const bothTrusted = pAtt.trusted && sAtt.trusted;
   const combinedErr = pAtt.error !== null ? pAtt.error : sAtt.error;
   return {

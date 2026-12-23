@@ -45,17 +45,21 @@ import {
   type WasmValue,
   type WatchKind,
 } from "./wasm/interp/index.ts";
+import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
 import {
   DEFAULT_TRACE_MAX_STEPS,
   DEFAULT_TRACE_STACK_TOP,
   MAX_TRACE_MAX_STEPS,
+  parseThreadPlanJson,
   parseWasmTypedArg,
   traceWasmModule,
+  traceWasmThreadsModule,
   type WasmTraceMemoryWrite,
   type WasmTracePcBreak,
   type WasmTraceWatchSpec,
 } from "./wasm/trace.ts";
+import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
@@ -70,7 +74,7 @@ import {
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.15.0";
+const VERSION: string = "0.16.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -844,9 +848,6 @@ function catalogCommand(args: readonly string[]): number {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
-  if (sub === "place") {
-    return catalogPlaceCommand(args.slice(1));
-  }
   if (sub !== "validate") {
     return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
   }
@@ -896,6 +897,15 @@ function traceWasmCommand(args: readonly string[]): number {
   const breakOffsets: number[] = [];
   const breakPcs: WasmTracePcBreak[] = [];
   const watchpoints: WasmTraceWatchSpec[] = [];
+  let workersCount: number | null = null;
+  let threadPlanPath: string | null = null;
+  let schedule: SchedulePolicy = "round-robin";
+  let scheduleSeed: number | undefined = undefined;
+  let quantum: number | undefined = undefined;
+  let nsPerStep: number | undefined = undefined;
+  let detectRaces = false;
+  let abortOnTrap = false;
+  let mainThreadNoWait = false;
 
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] as string;
@@ -908,6 +918,48 @@ function traceWasmCommand(args: readonly string[]): number {
       continue;
     } else if (flag === "--no-memory-events") {
       recordMemoryEvents = false;
+    } else if (flag === "--workers") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --workers requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1 || n > HARD_MAX_THREADS) {
+        return usageError(`trace: --workers must be between 1 and ${String(HARD_MAX_THREADS)}`);
+      }
+      workersCount = n;
+    } else if (flag === "--thread-plan") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --thread-plan requires a JSON file path");
+      threadPlanPath = v;
+    } else if (flag === "--schedule") {
+      const v = takeVal();
+      if (v !== "round-robin" && v !== "random") {
+        return usageError('trace: --schedule must be "round-robin" or "random"');
+      }
+      schedule = v;
+    } else if (flag === "--schedule-seed") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --schedule-seed requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --schedule-seed "${v}"`);
+      scheduleSeed = n >>> 0;
+    } else if (flag === "--quantum") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --quantum requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --quantum "${v}"`);
+      quantum = n;
+    } else if (flag === "--ns-per-step") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --ns-per-step requires an integer >= 1");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --ns-per-step "${v}"`);
+      nsPerStep = n;
+    } else if (flag === "--detect-races") {
+      detectRaces = true;
+    } else if (flag === "--abort-on-trap") {
+      abortOnTrap = true;
+    } else if (flag === "--main-thread-no-wait") {
+      mainThreadNoWait = true;
     } else if (flag === "--wasm") {
       const v = takeVal();
       if (v === null) return usageError("trace: --wasm requires a path");
@@ -1111,6 +1163,47 @@ function traceWasmCommand(args: readonly string[]): number {
     sourceMap = mapped.map;
   }
 
+  if (threadPlanPath !== null || workersCount !== null || detectRaces || mainThreadNoWait || abortOnTrap) {
+    let parsedPlan: ThreadPlanEntry[] | undefined = undefined;
+    if (threadPlanPath !== null) {
+      const planRead = readRegularTextFileBounded(threadPlanPath, MAX_CONTRACT_BYTES);
+      if (planRead.ok === false) {
+        return usageError(planRead.kind === "too-large" ? `${threadPlanPath} exceeds size cap` : planRead.detail);
+      }
+      const planRes = parseThreadPlanJson(planRead.text);
+      if (!planRes.ok) return usageError(`trace: ${planRes.message}`);
+      parsedPlan = planRes.plan;
+    }
+    const multiReport = traceWasmThreadsModule(rawBytes, {
+      workers: workersCount ?? (parsedPlan === undefined ? 1 : undefined),
+      threadPlan: parsedPlan,
+      exportName,
+      args: argValues,
+      memoryWrites,
+      schedule,
+      scheduleSeed,
+      quantum,
+      nsPerStep,
+      fuel,
+      timeoutMs,
+      maxMemoryBytes,
+      abortOnTrap,
+      mainThreadNoWait,
+      detectRaces,
+      memDump,
+    });
+    process.stdout.write(JSON.stringify(multiReport, null, 2) + "\n");
+    if (!multiReport.ok || multiReport.status !== "completed") {
+      return EXIT_REJECTED;
+    }
+    for (let i = 0; i < multiReport.workers.length; i++) {
+      if (multiReport.workers[i]!.status !== "returned") {
+        return EXIT_REJECTED;
+      }
+    }
+    return EXIT_OK;
+  }
+
   const report = traceWasmModule(rawBytes, {
     exportName,
     args: argValues,
@@ -1258,6 +1351,17 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const paramsArg = flagValue(args, "--params");
   const resultsArg = flagValue(args, "--results");
   const memPagesArg = flagValue(args, "--memory-pages");
+  const assumeLeafAbi = args.includes("--assume-leaf-abi");
+  const workerOnly = args.includes("--worker-only");
+  const ptrAlignArg = flagValue(args, "--ptr-align");
+  let ptrAlign: 1 | 2 | 4 | 8 = 1;
+  if (ptrAlignArg !== null) {
+    if (ptrAlignArg === "1") ptrAlign = 1;
+    else if (ptrAlignArg === "2") ptrAlign = 2;
+    else if (ptrAlignArg === "4") ptrAlign = 4;
+    else if (ptrAlignArg === "8") ptrAlign = 8;
+    else return usageError(`--ptr-align must be 1, 2, 4, or 8, got "${ptrAlignArg}"`);
+  }
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1310,7 +1414,14 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    const result = verifyWasmModuleLeaf(bytes, {
+      profile,
+      funcSelector: funcArg,
+      memorySubRegions,
+      assumeLeafAbi,
+      ptrAlign,
+      workerOnly,
+    });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -1708,6 +1819,15 @@ export function runEvaluator(argv: readonly string[]): number {
   if (command === "--help" || command === "-h" || command === "help") {
     process.stdout.write((wantsJson ? helpReport() : USAGE) + "\n");
     return EXIT_OK;
+  }
+
+  const flagOwner: string = command === "catalog" && args.length > 1 ? "catalog " + (args[1] as string) : command;
+  if (flagOwner === "catalog place") {
+    return catalogPlaceCommand(args.slice(2));
+  }
+  const unknownFlag: string | null = unknownFlagMessage(flagOwner, args.slice(1));
+  if (unknownFlag !== null) {
+    return usageError(unknownFlag);
   }
 
   if (command === "verify") {

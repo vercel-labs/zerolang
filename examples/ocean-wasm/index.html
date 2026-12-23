@@ -346,6 +346,14 @@ async function start() {
   let goodStreak = 0;
   let emaDt = TARGET_FRAME_MS;
   const whPatch = new Float32Array(2);
+  const flagsPatch = new Float32Array(1);
+  const CAM_OFFSETS = [0x4859c0, 0x4859d0, 0x4859e0];
+
+  function cameraOffsetForFlags(f) {
+    if (f & 4) return CAM_OFFSETS[2];
+    if (f & 2) return CAM_OFFSETS[1];
+    return CAM_OFFSETS[0];
+  }
 
   function fitAspectDims(rawW, rawH, maxDim) {
     const rw = Math.max(1, rawW);
@@ -413,6 +421,18 @@ async function start() {
       window.__ocean.width = renderW;
       window.__ocean.height = renderH;
       window.__ocean.size = renderW;
+    }
+  }
+
+  // Redraw once with updated camera and flags uniforms when the camera changes while paused,
+  // reusing already-uploaded wave textures and keeping simulation time unchanged.
+  function redrawAtNewCamera() {
+    device.queue.writeBuffer(uBuf, 16, memBytes, cameraOffsetForFlags(flags), 16);
+    flagsPatch[0] = flags;
+    device.queue.writeBuffer(uBuf, 40, flagsPatch);
+    encodeAndSubmitPass();
+    if (window.__ocean) {
+      window.__ocean.flags = flags;
     }
   }
 
@@ -744,10 +764,19 @@ async function start() {
   ro.observe(stage);
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "1") flags = 0;
-    else if (e.key === "2") flags = 2;
-    else if (e.key === "3") flags = 4;
-    else if (e.key === " ") {
+    let nextFlags = -1;
+    if (e.key === "1") nextFlags = 0;
+    else if (e.key === "2") nextFlags = 2;
+    else if (e.key === "3") nextFlags = 4;
+    if (nextFlags !== -1) {
+      if (nextFlags !== flags) {
+        flags = nextFlags;
+        if (window.__ocean) window.__ocean.flags = flags;
+        if (paused && wavesUploaded) redrawAtNewCamera();
+      }
+      return;
+    }
+    if (e.key === " ") {
       e.preventDefault();
       if (!paused) {
         elapsedAtPause = (performance.now() - t0) % LOOP_MS;

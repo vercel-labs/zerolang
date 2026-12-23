@@ -11,7 +11,9 @@
  * a byte offset of the image through the region table the helper reports, and the offset is
  * turned into a line of the hex source by the byte map. Nothing here decodes an
  * instruction. A run that ends any other way (a clean exit, a refused syscall, a limit) is
- * counted in `outcomes` and is not a crash.
+ * counted in `outcomes` and is not a crash. Fuzzing still fails closed when no case or at
+ * most half of cases complete target execution cleanly (`exited` or `returned`), so a binary
+ * killed by seccomp or sandbox setup never reports `ok: true`.
  *
  * Crashes are deduplicated by the fault they reach: the signal, the class, and the image
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
@@ -103,10 +105,19 @@ export type FuzzFault = {
 /** One outcome and how many cases ended in it. */
 export type FuzzOutcomeCount = { outcome: string; cases: number };
 
-/** The whole report. `ok` is true only when no case faulted. */
+/** Final verdict derived from the case-loop outcomes and deduplicated faults. */
+export type FuzzVerdict = {
+  ok: boolean;
+  code: string;
+  message: string | null;
+};
+
+/** The whole report. `ok` is true only when no case faulted and more than half of cases completed cleanly. */
 export type FuzzReport = {
   ok: boolean;
   code: string;
+  /** Diagnostic explaining why the run failed closed without crashing, when applicable. */
+  message?: string;
   mode: string;
   file: string;
   source: string | null;
@@ -292,6 +303,114 @@ function runCase(
   return { reply, argv };
 }
 
+/** Format sorted outcome counts as `name=count, ...` for diagnostics. */
+function formatOutcomeSummary(outcomes: readonly FuzzOutcomeCount[]): string {
+  let out = "";
+  for (let i = 0; i < outcomes.length; i++) {
+    const entry = outcomes[i] as FuzzOutcomeCount;
+    if (i > 0) out += ", ";
+    out += entry.outcome + "=" + String(entry.cases);
+  }
+  return out;
+}
+
+/**
+ * Decide the final fuzz verdict from the case-loop outcomes and deduplicated faults.
+ *
+ * Fuzz fails closed when any case faulted (`crash`), when zero cases completed target
+ * execution cleanly (`fuzz-no-execution`), or when at most half of cases completed target
+ * execution cleanly (`fuzz-insufficient-runs`).
+ */
+export function evaluateFuzzVerdict(
+  outcomes: readonly FuzzOutcomeCount[],
+  faultCount: number,
+): FuzzVerdict {
+  if (faultCount > 0) {
+    return { ok: false, code: "crash", message: null };
+  }
+  let total = 0;
+  let completed = 0;
+  let seccomp = 0;
+  let setup = 0;
+  for (let i = 0; i < outcomes.length; i++) {
+    const entry = outcomes[i] as FuzzOutcomeCount;
+    total += entry.cases;
+    if (entry.outcome === "exited" || entry.outcome === "returned") {
+      completed += entry.cases;
+    } else if (entry.outcome === "seccomp") {
+      seccomp += entry.cases;
+    } else if (entry.outcome === "setup") {
+      setup += entry.cases;
+    }
+  }
+  if (total === 0) {
+    return {
+      ok: false,
+      code: "fuzz-no-execution",
+      message: "no fuzz cases executed",
+    };
+  }
+  const summary = formatOutcomeSummary(outcomes);
+  if (completed === 0) {
+    const sandboxKills = seccomp + setup;
+    let message: string;
+    if (seccomp === total) {
+      message =
+        "all " +
+        String(total) +
+        " of " +
+        String(total) +
+        " cases were killed by seccomp before completing (" +
+        summary +
+        "). Pass --allow-syscalls to permit the binary's required syscalls";
+    } else if (sandboxKills === total) {
+      message =
+        "all " +
+        String(total) +
+        " of " +
+        String(total) +
+        " cases ended in seccomp or sandbox setup failure (" +
+        summary +
+        ")";
+    } else if (seccomp > 0) {
+      message =
+        "0 of " +
+        String(total) +
+        " cases completed target execution (" +
+        summary +
+        "). Pass --allow-syscalls if the binary requires additional syscalls";
+    } else {
+      message =
+        "0 of " +
+        String(total) +
+        " cases completed target execution (" +
+        summary +
+        ")";
+    }
+    return { ok: false, code: "fuzz-no-execution", message };
+  }
+  if (completed * 2 <= total) {
+    const hint =
+      seccomp > 0
+        ? ". Pass --allow-syscalls if the binary requires additional syscalls"
+        : "";
+    return {
+      ok: false,
+      code: "fuzz-insufficient-runs",
+      message:
+        "only " +
+        String(completed) +
+        " of " +
+        String(total) +
+        " cases completed target execution, requiring more than half (" +
+        summary +
+        ")" +
+        hint,
+    };
+  }
+  return { ok: true, code: "fuzzed", message: null };
+}
+
 export function runFuzz(options: FuzzOptions): FuzzResult {
   const map: ByteSourceMap | null = options.sourceMap;
   const rng: Rng = createRng(options.seed);
@@ -414,9 +533,10 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
   });
   outcomes.sort((a: FuzzOutcomeCount, b: FuzzOutcomeCount) => (a.outcome < b.outcome ? -1 : a.outcome > b.outcome ? 1 : 0));
 
+  const verdict: FuzzVerdict = evaluateFuzzVerdict(outcomes, faults.length);
   const report: FuzzReport = {
-    ok: faults.length === 0,
-    code: faults.length === 0 ? "fuzzed" : "crash",
+    ok: verdict.ok,
+    code: verdict.code,
     mode: "elf",
     file: options.elfPath,
     source: options.sourcePath,
@@ -431,5 +551,8 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     faults,
     verified: false,
   };
+  if (verdict.message !== null) {
+    report.message = verdict.message;
+  }
   return { kind: "report", report };
 }

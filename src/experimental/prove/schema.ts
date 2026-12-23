@@ -5,6 +5,7 @@
  * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
  * oversized inputs fail closed and compile statically under `scriptc --strict`.
  */
+import { CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
 import {
   MAX_JSON_CHARS,
   asArr,
@@ -1625,11 +1626,18 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
-  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1" && lowering !== "wasm64-v1") {
+  if (
+    lowering !== "x64-ir-v1" &&
+    lowering !== "arm64-v1" &&
+    lowering !== "wasm32-v1" &&
+    lowering !== "wasm64-v1" &&
+    lowering !== "wasm32-threads-v1" &&
+    lowering !== "wasm64-threads-v1"
+  ) {
     return {
       ok: false,
       code: "receipt-invalid",
-      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', 'wasm32-v1', or 'wasm64-v1'`,
+      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', 'wasm32-v1', 'wasm64-v1', 'wasm32-threads-v1', or 'wasm64-threads-v1'`,
     };
   }
   const rawIrSchema = objGet(root, "ir_schema");
@@ -1641,7 +1649,14 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
       message: `proof receipt v2 with lowering 'x64-ir-v1' requires ir_schema 'zerolang-ir-x64-v1'`,
     };
   }
-  if ((lowering === "arm64-v1" || lowering === "wasm32-v1" || lowering === "wasm64-v1") && irSchema !== null) {
+  if (
+    (lowering === "arm64-v1" ||
+      lowering === "wasm32-v1" ||
+      lowering === "wasm64-v1" ||
+      lowering === "wasm32-threads-v1" ||
+      lowering === "wasm64-threads-v1") &&
+    irSchema !== null
+  ) {
     return {
       ok: false,
       code: "receipt-invalid",
@@ -1705,6 +1720,25 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "path_coverage",
   "seal",
   "experimental",
+  "concurrency_model",
+  "shared_memory",
+  "atomics_count",
+  "proof_scope",
+  "blocking_context",
+  "entry_abi_granted",
+  "ptr_align",
+  "host_memory_model_unverified",
+];
+
+const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
+  "concurrency_model",
+  "shared_memory",
+  "atomics_count",
+  "proof_scope",
+  "blocking_context",
+  "entry_abi_granted",
+  "ptr_align",
+  "host_memory_model_unverified",
 ];
 
 function isSha256Digest(s: string | null): boolean {
@@ -1750,15 +1784,7 @@ const VALID_QUERY_ROLES = new Set<string>([
   "callee_entailment",
 ]);
 
-const VALID_CT_MODELS = new Set<string>([
-  "x86_64-doitm-v1",
-  "x86_64-no-mul-v1",
-  "aarch64-dit-v1",
-  "wasm32-ct-v1",
-  "wasm32-ct-strict-v1",
-  "wasm64-ct-v1",
-  "wasm64-ct-strict-v1",
-]);
+const VALID_CT_MODELS = new Set<string>(CT_MODEL_IDS);
 
 /**
  * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
@@ -1804,7 +1830,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (okVal === null || verdict === null || code === null || code.length === 0 || profile === null || profile.length === 0) {
     return { ok: false, code: "receipt-invalid", message: "missing required boolean/string report fields" };
   }
-  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32" && target !== "wasm64") {
+  if (target === null || !isProofTarget(target)) {
     return { ok: false, code: "receipt-invalid", message: `invalid target '${String(target)}'` };
   }
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
@@ -2197,6 +2223,56 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
         if (!isNonNegInt(objGet(ao, "image_offset"), 0) || !isNonNegInt(objGet(ao, "arm"), 0)) {
           return { ok: false, code: "receipt-invalid", message: `path_coverage.${entry.label}[${String(i)}] requires non-negative integer image_offset and arm` };
         }
+      }
+    }
+  }
+
+  const isThreadsLowering = base.lowering === "wasm32-threads-v1" || base.lowering === "wasm64-threads-v1";
+  if (isThreadsLowering) {
+    const cm = asString(objGet(root, "concurrency_model"));
+    const sm = asBool(objGet(root, "shared_memory"));
+    const ac = objGet(root, "atomics_count");
+    const ps = asString(objGet(root, "proof_scope"));
+    const bc = asString(objGet(root, "blocking_context"));
+    const ea = asBool(objGet(root, "entry_abi_granted"));
+    const pa = objGet(root, "ptr_align");
+    const hm = asBool(objGet(root, "host_memory_model_unverified"));
+    if (cm !== "single-thread-atomics" && cm !== "interference-havoc") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `threads lowering requires concurrency_model 'single-thread-atomics' or 'interference-havoc', got '${String(cm)}'`,
+      };
+    }
+    if (sm === null) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean shared_memory" };
+    }
+    if (cm === "single-thread-atomics" && sm !== false) {
+      return { ok: false, code: "receipt-invalid", message: "single-thread-atomics lowering requires shared_memory: false" };
+    }
+    if (!isNonNegInt(ac, 0)) {
+      return { ok: false, code: "receipt-invalid", message: "atomics_count must be an integer >= 0" };
+    }
+    if (ps !== "post-instantiation-invocation") {
+      return { ok: false, code: "receipt-invalid", message: `threads lowering requires proof_scope 'post-instantiation-invocation', got '${String(ps)}'` };
+    }
+    if (bc !== "main" && bc !== "worker") {
+      return { ok: false, code: "receipt-invalid", message: `threads lowering requires blocking_context 'main' or 'worker', got '${String(bc)}'` };
+    }
+    if (ea === null) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean entry_abi_granted" };
+    }
+    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8)) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8}" };
+    }
+    if (hm !== true) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
+    }
+  } else {
+    for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {
+      const k = THREADS_ONLY_RECEIPT_KEYS[i] as string;
+      if (objGet(root, k) !== null) {
+        return { ok: false, code: "receipt-invalid", message: `field '${k}' is only allowed on wasm*-threads-v1 lowerings` };
       }
     }
   }

@@ -1,0 +1,13 @@
+0000: 31 c0                 ; xor eax, eax
+0002: 48 85 f6              ; test rsi, rsi
+0005: 74 1f                 ; jz done
+0007: 31 d2                 ; xor edx, edx
+0009: 0f b6 0c 17           ; loop: movzx ecx, byte [rdi+rdx]
+000d: 81 e1 c0 00 00 00     ; and ecx, 0xc0
+0013: 81 f9 80 00 00 00     ; cmp ecx, 0x80
+0019: 74 03                 ; je next
+001b: 48 ff c0              ; inc rax
+001e: 48 ff c2              ; next: inc rdx
+0021: 48 39 f2              ; cmp rdx, rsi
+0024: 72 e3                 ; jb loop
+0026: c3                    ; done: ret

@@ -94,6 +94,7 @@ export type ExceptionCoverage = {
 export type ProjectFuzzReport = {
   ok: boolean;
   code: string;
+  message?: string;
   project: string;
   target: string;
   mode: "elf" | "wasm-interp";
@@ -800,6 +801,9 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
           exception_coverage: coverage,
           fuzz: fuzzRes.report,
         };
+  if (fuzzRes.report.message !== undefined) {
+    report.message = fuzzRes.report.message;
+  }
 
   return {
     kind: "report",

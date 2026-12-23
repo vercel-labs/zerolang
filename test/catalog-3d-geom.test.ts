@@ -163,8 +163,49 @@ def ray_aabb_ref(orig, inv_dir, bmin, bmax, tmax):
 
 # --- 1. geom/ray_aabb ---
 p_aabb, addr_aabb = load_bin("geom/ray_aabb@0.0.0")
-pub_aabb = json.load(open(os.path.join(root, "catalog/geom/ray_aabb@0.0.0/tests/public.json")))
-for c in pub_aabb["cases"]:
+
+def _floats(raw_hex):
+    raw = bytes.fromhex(raw_hex)
+    return list(struct.unpack("<" + str(len(raw) // 4) + "f", raw))
+
+def _case(c):
+    """A case in the shape the oracles below read, whichever schema its file uses."""
+    if not isinstance(c.get("params"), dict):
+        return c
+    if not any(isinstance(v, dict) and ("bytes" in v or "buffer" in v) for v in c["params"].values()):
+        return c
+    out = {"name": c["name"], "tmax": None}
+    bufs = c.get("buffers") or {}
+    for name, image in bufs.items():
+        vals = _floats(image)
+        if name == "ray" and len(vals) == 12:
+            out["origin"], out["dir"], out["inv_dir"] = vals[0:4], vals[4:8], vals[8:12]
+        elif name == "aabb" and len(vals) == 8:
+            out["bmin"], out["bmax"] = vals[0:4], vals[4:8]
+        elif name == "tri" and len(vals) == 12:
+            out["v0"], out["e1"], out["e2"] = vals[0:4], vals[4:8], vals[8:12]
+    for name, p in (c.get("params") or {}).items():
+        if isinstance(p, dict) and "bytes" in p:
+            vals = _floats(p["bytes"])
+            out[name] = vals[0] if len(vals) == 1 else vals
+    for name, r in (c.get("returns") or {}).items():
+        if not isinstance(r, dict):
+            out["expected_" + name] = r
+            continue
+        if "bytes" in r:
+            vals = _floats(r["bytes"])
+            out["expected_" + name] = vals[0] if len(vals) == 1 else vals
+        elif name == "hit":
+            out["expected_hit"] = r
+    if "expected_signed_dist" in out:
+        out["expected"] = out["expected_signed_dist"]
+    return out
+
+def load_cases(rel):
+    path = os.path.join(root, "catalog", rel, "tests", "public.json")
+    return [_case(c) for c in json.load(open(path))["cases"]]
+
+for c in load_cases("geom/ray_aabb@0.0.0"):
     orig = [f32(x) for x in c["origin"]]
     d = [f32(x) for x in c["dir"]]
     inv = [f32(1.0/x) if x != 0.0 else (float("inf") if math.copysign(1.0, x) > 0 else float("-inf")) for x in d]
@@ -256,8 +297,7 @@ def ray_tri_ref(orig, d, v0, e1, e2, tmax):
     return 1, (t, u, v, 0.0)
 
 p_tri, addr_tri = load_bin("geom/ray_tri@0.0.0")
-pub_tri = json.load(open(os.path.join(root, "catalog/geom/ray_tri@0.0.0/tests/public.json")))
-for c in pub_tri["cases"]:
+for c in load_cases("geom/ray_tri@0.0.0"):
     pr, ar = make_f32_buf(c["origin"] + c["dir"] + [0,0,0,0])
     pt, at = make_f32_buf(c["v0"] + c["e1"] + c["e2"])
     hit, out0 = call_geom(addr_tri, ar, at, (c["tmax"], 0, 0, 0))
@@ -324,8 +364,7 @@ def sdf_box_ref(p, b, r):
     return f32(f32(outside + inside) - r)
 
 p_sdf, addr_sdf = load_bin("geom/sdf_round_box@0.0.0")
-pub_sdf = json.load(open(os.path.join(root, "catalog/geom/sdf_round_box@0.0.0/tests/public.json")))
-for c in pub_sdf["cases"]:
+for c in load_cases("geom/sdf_round_box@0.0.0"):
     _, out0 = call_geom(addr_sdf, 0, 0, c["p"], c["half_extents"], (c["radius"], 0, 0, 0))
     assert ulp_diff(out0[0], f32(c["expected"])) <= 2, (c["name"], out0[0], c["expected"])
     assert out0[1:] == (0.0, 0.0, 0.0)

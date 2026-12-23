@@ -395,8 +395,12 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
       return setIllegal(cpu, pc);
     }
 
-    // Unconditional branch (register): BR / BLR / RET
+    // Unconditional branch (register): BR / BLR / RET / RETAA / RETAB
     if (((word & 0xfe000000) >>> 0) === 0xd6000000) {
+      if (word === 0xd65f0bff || word === 0xd65f0fff) {
+        cpu.setPc(cpu.getRegAddr(30, false));
+        return STEP_OK;
+      }
       const opc: number = (word >>> 21) & 0xf;
       const op2: number = (word >>> 16) & 0x1f;
       const op3: number = (word >>> 10) & 0x3f;

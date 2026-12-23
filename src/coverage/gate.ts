@@ -120,6 +120,28 @@ export function evaluateCoverageGate(
   const active = hasAnyMinThreshold(thresholds) || explicitMaxExcluded;
   const failures: GateFailure[] = [];
 
+  if (active && report.truncated) {
+    failures.push({
+      metric: "completeness",
+      code: "cov-truncated",
+      actual_covered: 0,
+      actual_total: 1,
+      actual_pct: 0,
+      required_pct: 100,
+      message: "cannot pass coverage gate on truncated counters",
+    });
+  } else if (active && !report.complete) {
+    failures.push({
+      metric: "completeness",
+      code: "cov-incomplete",
+      actual_covered: 0,
+      actual_total: 1,
+      actual_pct: 0,
+      required_pct: 100,
+      message: "cannot pass coverage gate on incomplete counters",
+    });
+  }
+
   if (active) {
     const grossBytes = report.gross.bytes.total;
     const excludedBytes = report.excluded.bytes;

@@ -27,8 +27,8 @@ zero validate-wasm (--wasm <path> | --hex "<bytes>" | --file <path>) [--target <
 | `--wasm <path>` | none | The module as a `.wasm` file |
 | `--hex <bytes>` | none | The whole module as hex bytes |
 | `--file <path>` | none | A framed hex source holding the module |
-| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`, with its default profile |
-| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` or `zerolang-wasm64-leaf-v1` |
+| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, or `wasm64-browser-threads`, with its default profile |
+| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1`, `zerolang-wasm64-leaf-v1`, or `zerolang-wasm32-threads-v1` |
 | `--require-padded` | off | Every section length and function `body_size` must be a 5-byte padded LEB128 |
 | `--no-simd` | off | Refuse `v128` instructions |
 
@@ -143,23 +143,30 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--calls <path>]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
 profile, bounded `i32` and `i64` loops, direct and indirect calls against a call table, reference
-types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
-(`wasm32-wasi`), `memory.grow`, overflow-free address arithmetic, and entry-only leaf ABI
-preconditions. It fails closed on a fact it cannot prove.
+types, 32-bit and 64-bit memory sub-regions (`read`, `read_write`, and `atomic_only`), active data
+segments, WASI memory effects (`wasm32-wasi`), `memory.grow`, overflow-free address arithmetic,
+2-pass atomic alignment (`alignMod`), unshared/browser/timeout `wait` checks, and entry-only leaf
+ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mode is accepted
+(raw `--hex`/`--file` bodies are refused as `target-not-implemented`), `grantEntryAbi` defaults to
+`false` unless `--assume-leaf-abi` is supplied, and the report emits `assumptions` and
+`race_freedom: "not-checked"`. It fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
-| `--file <path>` | none | One function body as a framed hex source, and no module around it |
-| `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
-| `--target <id>` | `wasm32-core` | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser` |
-| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name (such as `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, or `zerolang-wasm64-browser-v1`) |
+| `--wasm <path>` | none | A module, and every function in it unless `--func` names one (required for threads targets) |
+| `--file <path>` | none | One function body as a framed hex source, and no module around it (non-threads only) |
+| `--hex <bytes>` | none | One function body as hex bytes, and no module around it (non-threads only) |
+| `--target <id>` | `wasm32-core` | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, or `wasm64-browser-threads` |
+| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name (such as `zerolang-wasm64-leaf-v1`, `zerolang-wasm32-threads-v1`, or `zerolang-wasm64-browser-threads-v1`) |
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
+| `--assume-leaf-abi` | off | Threads module mode: opt in to `(ptr, len)` leaf ABI preconditions on the single entry export |
+| `--ptr-align <1\|2\|4\|8>` | `1` | Threads module mode (requires `--assume-leaf-abi` when `> 1`): assumed alignment of entry parameter 0 (`ptr`) |
+| `--worker-only` | off | `wasm*-browser-threads` module mode: allow bounded `memory.atomic.wait32`/`wait64` (browser main thread has `[[CanBlock]] = false`) |
 | `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
 | `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |

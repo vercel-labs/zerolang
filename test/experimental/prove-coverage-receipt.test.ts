@@ -18,7 +18,7 @@ import {
   computeProofReceiptSeal,
   hashBinaryFileSha256,
   loadTrustedSolverConfig,
-  resolveSolverExecutable,
+  resolveAttestedSolverExecutable,
   routineOnlyPathCoverage,
   verifyProofReceiptSeal,
   type ProofSealPayload,
@@ -255,7 +255,7 @@ test("evaluator-owned solver config pins absolute path and sha256 while bare PAT
     assert.equal(attOk.trusted, true);
     assert.equal(attOk.sha256, hashed.sha256);
     assert.equal(attOk.error, null);
-    const resolvedExec = resolveSolverExecutable("z3", cfgPath);
+    const resolvedExec = resolveAttestedSolverExecutable("z3", cfgPath);
     assert.equal(resolvedExec.trusted, true);
     assert.equal(resolvedExec.command, fakeSolver);
 

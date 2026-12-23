@@ -10,6 +10,7 @@
  *
  * Nothing in this module links an external WebAssembly engine or modifies the `.wasm` bytes.
  */
+import { asArr, asObj, asString, objGet, parseJson } from "../catalog/json.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
@@ -48,6 +49,7 @@ import {
   prepareCall,
   readMemory,
   run,
+  runCooperativeThreads,
   v128Val,
   valTypeName,
   type BreakpointHit,
@@ -55,10 +57,15 @@ import {
   type DebugHooks,
   type FrameSnapshot,
   type MemoryAccessEvent,
+  type RaceLintReport,
   type ReturnEvent,
   type RuntimeLimits,
+  type SchedulePolicy,
+  type SchedulerStatus,
   type StepTraceEvent,
+  type ThreadPlanEntry,
   type TrapKind,
+  type VirtualClock96,
   type WatchKind,
   type WatchpointHit,
   type WasmModule,
@@ -354,7 +361,7 @@ function resolveTraceMnemonic(
     if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
       const slice: number[] = [];
       for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, requireEnd: false });
+      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
       if (dec.ok && dec.insns.length > 0) {
         mnem = dec.insns[0]!.mnemonic;
       }
@@ -852,4 +859,198 @@ export function traceWasmModule(
   }
 
   return failReport("stopped", "stopped", "execution stopped unexpectedly", { exportName, state: stateReport });
+}
+
+// ---------------------------------------------------------------------------
+// Cooperative multi-thread trace (`zero trace --wasm --workers N | --thread-plan`)
+// ---------------------------------------------------------------------------
+
+export type WasmThreadsTraceOptions = {
+  workers?: number;
+  threadPlan?: readonly ThreadPlanEntry[];
+  exportName?: string | null;
+  args?: readonly WasmValue[];
+  memoryWrites?: readonly WasmTraceMemoryWrite[];
+  schedule?: SchedulePolicy;
+  scheduleSeed?: number;
+  quantum?: number;
+  nsPerStep?: number;
+  fuel?: number;
+  timeoutMs?: number;
+  maxMemoryBytes?: number;
+  abortOnTrap?: boolean;
+  mainThreadNoWait?: boolean;
+  detectRaces?: boolean;
+  maxRaceShadowBytes?: number;
+  memDump?: { offset: number; len: number } | null;
+};
+
+export type WasmThreadsTraceWorkerReport = {
+  tid: number;
+  exportName: string;
+  status: string;
+  steps: number;
+  values: SerializedWasmValue[];
+  trap: TrapKind | null;
+  trapDetail: string | null;
+};
+
+export type WasmThreadsTraceReport =
+  | {
+      ok: true;
+      mode: "cooperative-threads";
+      status: SchedulerStatus;
+      totalSteps: number;
+      virtualClockNs: VirtualClock96;
+      workers: WasmThreadsTraceWorkerReport[];
+      raceLint: RaceLintReport | null;
+      memDumpHex: string | null;
+      scheduleTrace: number[];
+    }
+  | {
+      ok: false;
+      mode: "cooperative-threads";
+      code: string;
+      message: string;
+    };
+
+export function parseThreadPlanJson(
+  text: string,
+): { ok: true; plan: ThreadPlanEntry[] } | { ok: false; message: string } {
+  const parsed = parseJson(text);
+  if (!parsed.ok) {
+    return { ok: false, message: `invalid --thread-plan JSON: ${parsed.message}` };
+  }
+  const arr = asArr(parsed.value);
+  if (arr === null) {
+    return { ok: false, message: "--thread-plan must be a JSON array of { export, args? } entries" };
+  }
+  const out: ThreadPlanEntry[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const obj = asObj(arr[i] ?? null);
+    if (obj === null) {
+      return { ok: false, message: `--thread-plan[${String(i)}] must be an object` };
+    }
+    const expVal = asString(objGet(obj, "export"));
+    if (expVal === null || expVal.length === 0) {
+      return { ok: false, message: `--thread-plan[${String(i)}].export must be a non-empty string` };
+    }
+    const argsVal = objGet(obj, "args");
+    const args: WasmValue[] = [];
+    if (argsVal !== null) {
+      const argsArr = asArr(argsVal);
+      if (argsArr === null) {
+        return { ok: false, message: `--thread-plan[${String(i)}].args must be an array of typed arg strings` };
+      }
+      for (let j = 0; j < argsArr.length; j++) {
+        const a = asString(argsArr[j] ?? null);
+        if (a === null) {
+          return { ok: false, message: `--thread-plan[${String(i)}].args[${String(j)}] must be a string like "i32:0"` };
+        }
+        const v = parseWasmTypedArg(a);
+        if (v === null) {
+          return { ok: false, message: `--thread-plan[${String(i)}].args[${String(j)}] invalid typed arg "${a}"` };
+        }
+        args.push(v);
+      }
+    }
+    out.push({ tid: i, exportName: expVal, args });
+  }
+  return { ok: true, plan: out };
+}
+
+export function traceWasmThreadsModule(
+  rawBytes: Uint8Array,
+  options: WasmThreadsTraceOptions = {},
+): WasmThreadsTraceReport {
+  const dec = decodeWasmModule(rawBytes);
+  if (!dec.ok) {
+    return {
+      ok: false,
+      mode: "cooperative-threads",
+      code: "wasm-decode-error",
+      message: `${dec.error} (at offset ${String(dec.offset)})`,
+    };
+  }
+  const mod = dec.module;
+
+  let defaultExport = options.exportName ?? null;
+  if ((defaultExport === null || defaultExport === "") && options.threadPlan === undefined) {
+    defaultExport = resolveDefaultExport(mod.exports);
+    if (defaultExport === null) {
+      return {
+        ok: false,
+        mode: "cooperative-threads",
+        code: "no-export",
+        message: "module has no default exported function; pass --invoke <name> or --thread-plan",
+      };
+    }
+  }
+
+  const res = runCooperativeThreads(mod, {
+    workers: options.workers,
+    threadPlan: options.threadPlan,
+    exportName: defaultExport ?? "",
+    defaultArgs: options.args,
+    initialWrites: options.memoryWrites,
+    schedule: options.schedule,
+    scheduleSeed: options.scheduleSeed,
+    quantum: options.quantum,
+    nsPerStep: options.nsPerStep,
+    aggregateFuel: options.fuel,
+    timeoutMs: options.timeoutMs,
+    maxMemoryBytes: options.maxMemoryBytes,
+    abortOnTrap: options.abortOnTrap,
+    mainThreadNoWait: options.mainThreadNoWait,
+    detectRaces: options.detectRaces,
+    maxRaceShadowBytes: options.maxRaceShadowBytes,
+  });
+  if (!res.ok) {
+    return { ok: false, mode: "cooperative-threads", code: res.code, message: res.message };
+  }
+
+  let memDumpHex: string | null = null;
+  if (options.memDump !== undefined && options.memDump !== null) {
+    const off = options.memDump.offset;
+    const len = options.memDump.len;
+    const mem = res.sharedMemory.bytes;
+    if (off >= 0 && off + len <= mem.length) {
+      let hex = "";
+      for (let i = 0; i < len; i++) {
+        const b = mem[off + i] as number;
+        hex += (b < 16 ? "0" : "") + b.toString(16);
+      }
+      memDumpHex = hex;
+    }
+  }
+
+  const workers: WasmThreadsTraceWorkerReport[] = [];
+  for (let i = 0; i < res.workers.length; i++) {
+    const w = res.workers[i]!;
+    const vals: SerializedWasmValue[] = [];
+    for (let j = 0; j < w.values.length; j++) {
+      vals.push(serializeWasmValue(w.values[j] as WasmValue));
+    }
+    workers.push({
+      tid: w.tid,
+      exportName: w.exportName,
+      status: w.status,
+      steps: w.steps,
+      values: vals,
+      trap: w.trap,
+      trapDetail: w.trapDetail,
+    });
+  }
+
+  return {
+    ok: true,
+    mode: "cooperative-threads",
+    status: res.status,
+    totalSteps: res.totalSteps,
+    virtualClockNs: res.virtualClockNs,
+    workers,
+    raceLint: res.raceLint,
+    memDumpHex,
+    scheduleTrace: res.scheduleTrace,
+  };
 }

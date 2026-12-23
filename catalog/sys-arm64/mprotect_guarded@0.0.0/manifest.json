@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/mprotect_guarded",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:0792b6baaab38ea5d75de2d83d66574284d59df3e234714823b8826822ede433",
+    "aarch64/convention.md": "sha256:10fb3179f33525e61a4df37fff893bfbd00bccc08afd49be3c4ba6184fb65cb7",
+    "aarch64/proof-card.md": "sha256:d88ce5227be488e33622ed2f1b5e34983185af6397569cf7a4ab7d186e8b408d",
+    "contract.json": "sha256:b0c13d724830ab7e22d61942db21d289b6b15ae6cc7a4e7a7f2edadeddf183d7",
+    "intent.md": "sha256:c56f84e05fc94d23a494a307c137632f2a16737f7a9ee8c00c29d48501991f10",
+    "tests/public.json": "sha256:c41b9cea4116b4b920816f5df9ef44c80d79873f8801769d3072885ee6754e73"
+  },
+  "bundle_digest": "sha256:5552be7cd671e58ea5d6f57a024869a96025fefed998494a088db80774345099",
+  "tests_digest": "sha256:2da4d5c1bc836419c7c72620955638737fbee23db8a899a57340077ca485ccc0"
+}

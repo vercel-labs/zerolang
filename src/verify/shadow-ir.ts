@@ -80,6 +80,14 @@ export function verifyLeafIr(
     const insn = decoded.insns[i]!;
     const v = profileVerdictForArch(arch, profile.id, insn);
     if (v.ok === false) {
+      const deferArm64JumpTable =
+        arch.id === "linux-aarch64" &&
+        jumpTableCtx !== null &&
+        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+          (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
+      if (deferArm64JumpTable) {
+        continue;
+      }
       return { ok: false, code: v.code, message: v.message, offset: insn.offset, havocCount: 0, exactCount: 0 };
     }
   }
