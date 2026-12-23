@@ -36,6 +36,7 @@ import {
   runElf,
   runGuest,
   type ForeignRunLeafContext,
+  type ForeignU64Arg,
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
@@ -113,6 +114,47 @@ const USAGE: readonly string[] = [
 
 /** The slots a request names, which one command line flag adds to. */
 type DebugSlots = { breakOffsets: number[]; watchpoints: Watchpoint[] };
+
+/** Parses a lossless unsigned 64-bit integer in decimal or `0x` hex across `[0, 2^64 - 1]` without BigInt. */
+function parseU64Arg(text: string): ForeignU64Arg | null {
+  if (text.length === 0) return null;
+  const isHex = text.startsWith("0x") || text.startsWith("0X");
+  const digits = isHex ? text.slice(2) : text;
+  if (digits.length === 0) return null;
+  let w0 = 0;
+  let w1 = 0;
+  let w2 = 0;
+  let w3 = 0;
+  const base = isHex ? 16 : 10;
+  for (let i = 0; i < digits.length; i++) {
+    const c = digits.charCodeAt(i);
+    let d = -1;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (isHex && c >= 97 && c <= 102) d = c - 87;
+    else if (isHex && c >= 65 && c <= 70) d = c - 55;
+    if (d < 0) return null;
+    let acc = w0 * base + d;
+    w0 = acc & 0xffff;
+    let carry = acc >>> 16;
+    acc = w1 * base + carry;
+    w1 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w2 * base + carry;
+    w2 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w3 * base + carry;
+    w3 = acc & 0xffff;
+    carry = acc >>> 16;
+    if (carry !== 0) return null;
+  }
+  const lo = ((w1 << 16) | w0) >>> 0;
+  const hi = ((w3 << 16) | w2) >>> 0;
+  const hex =
+    hi !== 0
+      ? "0x" + hi.toString(16) + lo.toString(16).padStart(8, "0")
+      : "0x" + lo.toString(16);
+  return { lo, hi, hex };
+}
 
 /** A number a caller wrote: decimal, or hexadecimal with a `0x` prefix, or null. */
 function parseNumber(text: string): number | null {
@@ -462,7 +504,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   let signatureArg: string | null = null;
   let callerStackBytesArg = 0;
   let callerStackBytesGiven = false;
-  let u64Arg: number | undefined = undefined;
+  let u64Arg: ForeignU64Arg | undefined = undefined;
   let codeFlagGiven = false;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -513,8 +555,8 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       callerStackBytesArg = parsedCs;
       callerStackBytesGiven = true;
     } else if (flag === "--u64-arg") {
-      const parsedU64 = parseNumber(value);
-      if (parsedU64 === null || !Number.isSafeInteger(parsedU64)) {
+      const parsedU64 = parseU64Arg(value);
+      if (parsedU64 === null) {
         return { options: null, error: "usage", detail: "invalid --u64-arg " + value };
       }
       u64Arg = parsedU64;
@@ -724,16 +766,28 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
-    const body: Record<string, unknown> = {
-      ok: false,
-      error: "unverified",
-      code: verdict === null ? "unverified" : verdict.code,
-      message: verdict === null ? reply.detail : verdict.message,
-    };
+    const code = verdict === null ? "unverified" : verdict.code;
+    const message = verdict === null ? reply.detail : verdict.message;
     if (options.foreign !== null) {
-      body.elf_symbol = options.foreign.provenance;
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+          elf_symbol: options.foreign.provenance,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+        }) + "\n",
+      );
     }
-    process.stdout.write(JSON.stringify(body) + "\n");
     return EXIT_FAIL;
   }
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);

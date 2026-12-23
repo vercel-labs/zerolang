@@ -81,11 +81,16 @@ export type EmuForeignRoRegion = {
   bytes: Uint8Array;
 };
 
+export type EmuU64Arg = {
+  lo: number;
+  hi: number;
+};
+
 export type EmuForeignLeafOptions = {
   abiId: "aapcs64" | "go-internal" | "go-abi0";
   signatureId: "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64" | "u64-to-u64";
   callerStackBytes: number;
-  u64Arg?: number;
+  u64Arg?: EmuU64Arg;
   codeVa: number;
   roRegions: readonly EmuForeignRoRegion[];
 };
@@ -350,22 +355,26 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     const reserve = Math.ceil((prefix + foreign.callerStackBytes) / 16) * 16;
     entrySp = STACK_BASE + LEAF_STACK_SIZE - reserve;
     if (foreign.abiId === "go-abi0") {
-      const writeU64Slot = (addr: number, val: number): void => {
+      const writeU64PairSlot = (addr: number, lo: number, hi: number): void => {
         const tmp = new Uint8Array(8);
-        const lo = val >>> 0;
-        const hi = Math.floor(val / 0x100000000) >>> 0;
-        tmp[0] = lo & 0xff;
-        tmp[1] = (lo >>> 8) & 0xff;
-        tmp[2] = (lo >>> 16) & 0xff;
-        tmp[3] = (lo >>> 24) & 0xff;
-        tmp[4] = hi & 0xff;
-        tmp[5] = (hi >>> 8) & 0xff;
-        tmp[6] = (hi >>> 16) & 0xff;
-        tmp[7] = (hi >>> 24) & 0xff;
+        const uLo = lo >>> 0;
+        const uHi = hi >>> 0;
+        tmp[0] = uLo & 0xff;
+        tmp[1] = (uLo >>> 8) & 0xff;
+        tmp[2] = (uLo >>> 16) & 0xff;
+        tmp[3] = (uLo >>> 24) & 0xff;
+        tmp[4] = uHi & 0xff;
+        tmp[5] = (uHi >>> 8) & 0xff;
+        tmp[6] = (uHi >>> 16) & 0xff;
+        tmp[7] = (uHi >>> 24) & 0xff;
         mem.loadBytes(addr, tmp, 0, 8);
       };
+      const writeU64Slot = (addr: number, val: number): void => {
+        writeU64PairSlot(addr, val >>> 0, Math.floor(val / 0x100000000) >>> 0);
+      };
       if (foreign.signatureId === "u64-to-u64") {
-        writeU64Slot(entrySp + 8, foreign.u64Arg ?? 0);
+        const arg = foreign.u64Arg;
+        writeU64PairSlot(entrySp + 8, arg !== undefined ? arg.lo : 0, arg !== undefined ? arg.hi : 0);
         abi0RetOff = 16;
       } else if (foreign.signatureId === "bytes-slice-to-u64") {
         writeU64Slot(entrySp + 8, inputAddr);
@@ -378,7 +387,9 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         abi0RetOff = 24;
       }
     } else if (foreign.signatureId === "u64-to-u64") {
-      cpu.setRegAddr(0, foreign.u64Arg ?? 0, false);
+      const arg = foreign.u64Arg;
+      cpu.xLo[0] = arg !== undefined ? arg.lo >>> 0 : 0;
+      cpu.xHi[0] = arg !== undefined ? arg.hi >>> 0 : 0;
     } else if (foreign.signatureId === "bytes-slice-to-u64") {
       cpu.setRegAddr(0, inputAddr, false);
       cpu.setRegAddr(1, opts.stdin.length, false);

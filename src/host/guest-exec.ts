@@ -202,12 +202,18 @@ export function debugRefusal(
   };
 }
 
+export type ForeignU64Arg = {
+  lo: number;
+  hi: number;
+  hex: string;
+};
+
 export type ForeignRunLeafContext = {
   resolvedSymbol: ResolvedElfSymbol;
   abiId: ForeignAbiId;
   signatureId: ForeignSignatureId;
   callerStackBytes: number;
-  u64Arg?: number;
+  u64Arg?: ForeignU64Arg;
   abiCtx: ForeignAbiVerifyContext;
   subject: ForeignSymbolSubject;
   provenance: ElfSymbolProvenance;
@@ -600,15 +606,17 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   }
   if (req.foreign !== undefined) {
     const f = req.foreign;
-    if (f.abiId !== "zerolang-leaf-v1") {
-      args.push("--foreign-abi", f.abiId);
-      args.push("--foreign-sig", f.signatureId);
-      if (f.callerStackBytes > 0) {
-        args.push("--caller-stack-bytes", String(f.callerStackBytes));
-      }
-      if (f.u64Arg !== undefined) {
-        args.push("--u64-arg", "0x" + f.u64Arg.toString(16));
-      }
+    const nativeAbi =
+      f.abiId === "zerolang-leaf-v1"
+        ? (f.resolvedSymbol.target === "linux-aarch64" ? "aapcs64" : "sysv")
+        : f.abiId;
+    args.push("--foreign-abi", nativeAbi);
+    args.push("--foreign-sig", f.signatureId);
+    if (f.callerStackBytes > 0) {
+      args.push("--caller-stack-bytes", String(f.callerStackBytes));
+    }
+    if (f.u64Arg !== undefined) {
+      args.push("--u64-arg", f.u64Arg.hex);
     }
     args.push("--code-va", "0x" + f.resolvedSymbol.vaddr.toString(16));
     if (req.foreignRoFiles !== undefined) {
@@ -829,7 +837,7 @@ export function runGuest(req: GuestRequest): RunReply {
               | "go-abi0",
             signatureId: req.foreign.signatureId,
             callerStackBytes: req.foreign.callerStackBytes,
-            u64Arg: req.foreign.u64Arg,
+            u64Arg: req.foreign.u64Arg !== undefined ? { lo: req.foreign.u64Arg.lo, hi: req.foreign.u64Arg.hi } : undefined,
             codeVa: req.foreign.resolvedSymbol.vaddr,
             roRegions: req.foreign.resolvedSymbol.roRegions.map((reg) => ({
               va: reg.va,

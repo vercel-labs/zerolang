@@ -282,6 +282,54 @@ test("foreign run-leaf / trace-leaf (x86-64 native): sysv, go-internal, go-abi0,
     assert.equal(jU64.ok, true);
     assert.equal(jU64.verified, true);
     assert.equal(jU64.resultDec, "42");
+
+    // Review regression 1 (PRRT_kwDOSejWrM7ITCP0): explicit `--abi zerolang-leaf-v1 --signature u64-to-u64 --u64-arg 35`
+    // must forward the integer argument instead of the input buffer pointer.
+    const rLeafAbiU64 = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", u64Elf,
+      "--symbol", "add_seven",
+      "--abi", "zerolang-leaf-v1",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "35",
+    ]);
+    assert.equal(rLeafAbiU64.status, 0, rLeafAbiU64.stderr || rLeafAbiU64.stdout);
+    assert.equal(JSON.parse(rLeafAbiU64.stdout).resultDec, "42");
+
+    // Review regression 2 (PRRT_kwDOSejWrM7ITCP6): full unsigned 64-bit `--u64-arg` values above
+    // `Number.MAX_SAFE_INTEGER` (both hex and decimal) execute without precision loss, and >= 2^64 is refused.
+    const rHighHex = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", u64Elf,
+      "--symbol", "add_seven",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "0xfffffffffffffff0",
+    ]);
+    assert.equal(rHighHex.status, 0, rHighHex.stderr || rHighHex.stdout);
+    assert.equal(JSON.parse(rHighHex.stdout).result, "0xfffffffffffffff7");
+
+    const rHighDec = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", u64Elf,
+      "--symbol", "add_seven",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "18446744073709551600",
+    ]);
+    assert.equal(rHighDec.status, 0, rHighDec.stderr || rHighDec.stdout);
+    assert.equal(JSON.parse(rHighDec.stdout).result, "0xfffffffffffffff7");
+
+    const rOverflow = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", u64Elf,
+      "--symbol", "add_seven",
+      "--signature", "u64-to-u64",
+      "--u64-arg", "18446744073709551616",
+    ]);
+    assert.equal(rOverflow.status, 2);
   });
 });
 
@@ -451,6 +499,20 @@ test("foreign run-leaf (AArch64): Go ABIInternal, Go ABI0, and RODATA write faul
     ]);
     assert.equal(rArm0.status, 0, rArm0.stderr || rArm0.stdout);
     assert.equal(JSON.parse(rArm0.stdout).resultDec, "42");
+
+    // Full 64-bit `--u64-arg` above `Number.MAX_SAFE_INTEGER` on AArch64 emulator too:
+    const rArmHigh = runCli([
+      "run-leaf",
+      "--allow-no-namespaces",
+      "--elf", abi0ArmElf,
+      "--symbol", "pkg.ArmAbi0Add13",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--u64-arg", "0xdeadbeefcafebabe",
+    ]);
+    assert.equal(rArmHigh.status, 0, rArmHigh.stderr || rArmHigh.stdout);
+    assert.equal(JSON.parse(rArmHigh.stdout).result, "0xdeadbeefcafebacb");
 
     // 3. AArch64 RODATA write under --unverified (`adrp x1, +0x1000; add x1, x1, #0x40; str x0, [x1]; ret`) faults in `rodata`!
     //    codeVa = 0x1000, roVa = 0x2040 -> adrp imm = +1 page (0xb0000001: immlo=1 -> bit 29 = 1 -> 0xb0000001).
