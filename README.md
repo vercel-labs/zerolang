@@ -309,6 +309,26 @@ Validate any bundle with `zero catalog validate --dir catalog/core/find_byte@0.0
 it against its contract with `zero catalog verify --dir catalog/core/find_byte@0.0.0 --json`, and
 pin it into a project range with `zero catalog place`.
 
+## MCP server
+
+`zero mcp` exposes seven read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`,
+`zero_offset_propose`, `zero_hex_index_search`, and `zero_hex_index_slice`) over stdio using
+newline-delimited JSON-RPC 2.0:
+
+```json
+{
+  "mcpServers": {
+    "zero": {
+      "command": "zero",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+See the [MCP server reference](https://zerolang.ai/docs/cli/mcp) for schemas, output limits, and
+safety boundaries.
+
 ## Safety
 
 zerolang executes machine code written by an author. Run untrusted candidates only inside a
