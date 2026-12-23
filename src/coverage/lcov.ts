@@ -159,6 +159,7 @@ export function emitLcovTested(
   const out: string[] = [];
   const listingFiles: string[] = [];
   const usedListingKeys = new Set<string>();
+  const nextBlockBySfLine = new Map<string, number>();
   let totalLf = 0;
   let totalLh = 0;
   let totalBrf = 0;
@@ -231,6 +232,9 @@ export function emitLcovTested(
     for (let i = 0; i < sortedBranches.length; i++) {
       const br = sortedBranches[i] as MappedBranch;
       if (excludedSet.has(br.image_offset)) continue;
+      const blockKey = sfPath + "\0" + String(br.line);
+      const blockId = nextBlockBySfLine.get(blockKey) ?? 0;
+      nextBlockBySfLine.set(blockKey, blockId + 1);
       const insnRec = insnHitsByOffset.get(br.image_offset);
       const insnHits = insnRec === undefined ? 0 : effectiveHits(insnRec.test_hits, insnRec.fuzz_hits);
       for (let k = 0; k < br.arms.length; k++) {
@@ -244,7 +248,7 @@ export function emitLcovTested(
           "BRDA:" +
             String(br.line) +
             "," +
-            String(br.line_block_id) +
+            String(blockId) +
             "," +
             String(arm) +
             "," +

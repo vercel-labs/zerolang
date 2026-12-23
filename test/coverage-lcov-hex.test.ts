@@ -464,6 +464,44 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
           }),
         /refusing control characters in LCOV SF path/,
       );
+
+      // Multi-range shared --source line regression (PR #791): two ranges whose branch sites share
+      // the same SF path and hex line number MUST get distinct gapless BRDA block IDs (0 and 1),
+      // never colliding on block 0!
+      const sharedHex = join(work, "shared-line.hex");
+      writeFileSync(sharedHex, "0000: 48 85 f6 74 02 31 c0 c3 48 85 f6 74 02 31 c0 c3\n", "utf8");
+      const r1 = buildLeafCoverageMap([0x48, 0x85, 0xf6, 0x74, 0x02, 0x31, 0xc0, 0xc3], "linux-x86_64", "rng_a");
+      const r2 = buildLeafCoverageMap([0x48, 0x85, 0xf6, 0x74, 0x02, 0x31, 0xc0, 0xc3], "linux-x86_64", "rng_b");
+      assert.equal(r1.ok && r2.ok, true);
+      if (r1.ok && r2.ok) {
+        const routA = r1.map.routines[0]!;
+        const routB = r2.map.routines[0]!;
+        for (const ln of routA.lines) {
+          ln.file = sharedHex;
+          ln.line = 1;
+        }
+        for (const br of routA.branches) br.line = 1;
+        for (const ln of routB.lines) {
+          ln.file = sharedHex;
+          ln.line = 1;
+        }
+        for (const br of routB.branches) {
+          br.line = 1;
+          br.image_offset += 8;
+        }
+        const sharedMap = {
+          ...r1.map,
+          routines: [routA, routB],
+        };
+        const sharedLcov = emitLcovTested(sharedMap, dummyCov, {
+          listingDir: join(work, "unused-listings"),
+          writeListings: false,
+        });
+        const brdaLines = sharedLcov.text.split("\n").filter((l) => l.startsWith("BRDA:1,"));
+        // Range A gets block 0 (arms 0,1) and Range B gets block 1 (arms 0,1) — zero collisions!
+        assert.equal(brdaLines.filter((l) => l.startsWith("BRDA:1,0,")).length, 2, sharedLcov.text);
+        assert.equal(brdaLines.filter((l) => l.startsWith("BRDA:1,1,")).length, 2, sharedLcov.text);
+      }
     }
   });
 });
