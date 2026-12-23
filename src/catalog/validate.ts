@@ -16,6 +16,7 @@ const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
   MANIFEST_SCHEMA_V2,
+  manifestCodeHexRelPath,
   validateContract,
   validateManifest,
   type BundleManifest,
@@ -676,23 +677,9 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   const contract = contractChecked.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
-  let codeHexRelPath: string | null = null;
-  if (sealedPaths.indexOf(arch.codeHexFile) >= 0) {
-    codeHexRelPath = arch.codeHexFile;
-  } else if (isV2) {
-    const archDir = arch.id === "linux-aarch64" ? "aarch64" : "x86_64";
-    const srcPrefix = "src/" + archDir + "/";
-    const hexFiles: string[] = [];
-    for (let i = 0; i < sealedPaths.length; i++) {
-      const p = sealedPaths[i] as string;
-      if (p.startsWith(srcPrefix) && p.endsWith(".hex") && !p.endsWith(".rodata.hex")) {
-        hexFiles.push(p);
-      }
-    }
-    if (hexFiles.length === 1) {
-      codeHexRelPath = hexFiles[0] as string;
-    }
-  }
+  const codeHexRelPath = isV2 || sealedPaths.indexOf(arch.codeHexFile) >= 0
+    ? manifestCodeHexRelPath(sealedPaths, arch)
+    : null;
   if (codeHexRelPath === null) {
     return {
       ok: false,
