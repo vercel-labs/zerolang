@@ -1,0 +1,631 @@
+/**
+ * Trusted proof receipt attestation helpers for `zerolang-proof-receipt-v2`.
+ *
+ * Adds:
+ * - `subject`: `{ image_sha256, slice_offset, slice_length, wasm_func_index, fragment_exits }`
+ *   uniformly across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
+ * - `path_coverage`: `{ mode: "routine-only" | "entry-witness", feasible_insns, feasible_arms,
+ *   infeasible_arms, unknown_arms }` — never grants per-arm credit from cutpoint over-approximation
+ *   or weakened SAT queries, and never marks an arm infeasible without an unweakened UNSAT proof.
+ * - Evaluator-owned solver binary verification (`ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`)
+ *   with `solver_binary_sha256` and `solver_trusted`. Both primary and secondary solvers (under
+ *   portfolio or crosscheck) must be pinned and executed directly from their verified absolute paths;
+ *   bare `PATH` lookups always report `solver_trusted: false`.
+ * - Evaluator HMAC-SHA256 `seal` using `src/receipt/key.ts`.
+ */
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
+
+import { asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
+import { openEvaluatorKey } from "../../receipt/key.ts";
+import type { DeclassifiedEntry, SideChannelReceipt } from "./side-channel/types.ts";
+
+export const SOLVER_CONFIG_ENV = "ZEROLANG_SOLVER_CONFIG";
+const MAX_SOLVER_CONFIG_BYTES = 64 * 1024;
+const MAX_SOLVER_BIN_BYTES = 256 * 1024 * 1024;
+
+export type ProofSubject = {
+  image_sha256: string;
+  slice_offset: number;
+  slice_length: number;
+  wasm_func_index: number | null;
+  fragment_exits: readonly number[];
+};
+
+export type ProofPathArm = {
+  image_offset: number;
+  arm: number;
+};
+
+export type ProofPathCoverageMode = "routine-only" | "entry-witness";
+
+export type ProofPathCoverage = {
+  mode: ProofPathCoverageMode;
+  feasible_insns: readonly number[];
+  feasible_arms: readonly ProofPathArm[];
+  infeasible_arms: readonly ProofPathArm[];
+  unknown_arms: readonly ProofPathArm[];
+};
+
+export type TrustedSolverPin = {
+  path: string;
+  sha256: string;
+};
+
+export type TrustedSolverConfig = {
+  z3: TrustedSolverPin | null;
+  bitwuzla: TrustedSolverPin | null;
+};
+
+export type ResolvedSolverExec = {
+  /** Executable passed to spawn/spawnSync: verified pinned absolute path when trusted, else bare name. */
+  command: string;
+  path: string | null;
+  sha256: string | null;
+  trusted: boolean;
+  error: string | null;
+};
+
+export type SolverBinaryAttestation = {
+  path: string | null;
+  sha256: string | null;
+  secondaryPath: string | null;
+  secondarySha256: string | null;
+  trusted: boolean;
+  error: string | null;
+};
+
+export type ProofThreadsSealFields = {
+  concurrency_model: string;
+  shared_memory: boolean;
+  atomics_count: number;
+  proof_scope: string;
+  blocking_context: string;
+  entry_abi_granted: boolean;
+  ptr_align: number;
+  host_memory_model_unverified: boolean;
+};
+
+export type ProofSealPayload = {
+  schema: string;
+  lowering: string;
+  ir_schema: string | null;
+  ok: boolean;
+  verdict: string;
+  target: string;
+  proof_mode: string;
+  profile: string;
+  code_sha256: string;
+  rodata_sha256: string | null;
+  contract_sha256: string | null;
+  spec_sha256: string;
+  hints_sha256: string | null;
+  vc_set_sha256: string;
+  solved_query_set_sha256: string | null;
+  solver: string;
+  solver_version: string | null;
+  solver_mode: string;
+  solver_binary_sha256: string | null;
+  solver_trusted: boolean;
+  rlimit: number | null;
+  side_channel: SideChannelReceipt;
+  subject: ProofSubject;
+  path_coverage: ProofPathCoverage;
+  threads?: ProofThreadsSealFields | null;
+};
+
+const READ_NOFOLLOW_FLAGS: number =
+  process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
+
+function isSha256Hex(s: string): boolean {
+  return /^sha256:[0-9a-f]{64}$/.test(s);
+}
+
+/** Builds a canonical `ProofSubject` for a proved routine across all four targets. */
+export function buildProofSubject(input: {
+  codeSha256: string;
+  linkedImageSha256: string | null;
+  sliceOffset: number;
+  sliceLength: number;
+  wasmFuncIndex: number | null;
+  fragmentExits: readonly number[];
+}): ProofSubject {
+  const exits: number[] = [];
+  for (let i = 0; i < input.fragmentExits.length; i++) {
+    exits.push(input.fragmentExits[i] as number);
+  }
+  exits.sort((a, b) => a - b);
+  return {
+    image_sha256: input.linkedImageSha256 !== null ? input.linkedImageSha256 : input.codeSha256,
+    slice_offset: input.sliceOffset,
+    slice_length: input.sliceLength,
+    wasm_func_index: input.wasmFuncIndex,
+    fragment_exits: exits,
+  };
+}
+
+/** Default routine-level path coverage (never claims per-arm credit from cutpoint SAT). */
+export function routineOnlyPathCoverage(): ProofPathCoverage {
+  return {
+    mode: "routine-only",
+    feasible_insns: [],
+    feasible_arms: [],
+    infeasible_arms: [],
+    unknown_arms: [],
+  };
+}
+
+/**
+ * Constructs an `entry-witness` path coverage attestation from strictly verified
+ * entry-reachable witnesses (never cutpoint over-approximation or weakened SAT) and
+ * unweakened UNSAT infeasibility proofs.
+ */
+export function buildEntryWitnessPathCoverage(input: {
+  feasibleInsns: readonly number[];
+  feasibleArms: readonly ProofPathArm[];
+  infeasibleArms: readonly ProofPathArm[];
+  unknownArms: readonly ProofPathArm[];
+}): ProofPathCoverage {
+  const insnSet = new Set<number>();
+  for (let i = 0; i < input.feasibleInsns.length; i++) {
+    insnSet.add(input.feasibleInsns[i] as number);
+  }
+  const feasible_insns: number[] = [];
+  insnSet.forEach((v) => feasible_insns.push(v));
+  feasible_insns.sort((a, b) => a - b);
+
+  const dedupeArms = (arms: readonly ProofPathArm[]): ProofPathArm[] => {
+    const seen = new Set<string>();
+    const out: ProofPathArm[] = [];
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i] as ProofPathArm;
+      const k = String(a.image_offset) + ":" + String(a.arm);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ image_offset: a.image_offset, arm: a.arm });
+    }
+    out.sort((x, y) => (x.image_offset !== y.image_offset ? x.image_offset - y.image_offset : x.arm - y.arm));
+    return out;
+  };
+
+  const feasible_arms = dedupeArms(input.feasibleArms);
+  const feasKeys = new Set<string>();
+  for (let i = 0; i < feasible_arms.length; i++) {
+    const a = feasible_arms[i] as ProofPathArm;
+    feasKeys.add(String(a.image_offset) + ":" + String(a.arm));
+  }
+  const rawInfeas = dedupeArms(input.infeasibleArms);
+  const infeasible_arms: ProofPathArm[] = [];
+  const infeasKeys = new Set<string>();
+  for (let i = 0; i < rawInfeas.length; i++) {
+    const a = rawInfeas[i] as ProofPathArm;
+    const k = String(a.image_offset) + ":" + String(a.arm);
+    if (!feasKeys.has(k)) {
+      infeasible_arms.push(a);
+      infeasKeys.add(k);
+    }
+  }
+  const rawUnk = dedupeArms(input.unknownArms);
+  const unknown_arms: ProofPathArm[] = [];
+  for (let i = 0; i < rawUnk.length; i++) {
+    const a = rawUnk[i] as ProofPathArm;
+    const k = String(a.image_offset) + ":" + String(a.arm);
+    if (!feasKeys.has(k) && !infeasKeys.has(k)) {
+      unknown_arms.push(a);
+    }
+  }
+
+  return {
+    mode: "entry-witness",
+    feasible_insns,
+    feasible_arms,
+    infeasible_arms,
+    unknown_arms,
+  };
+}
+
+/** Hashes a regular binary file via bounded streaming reads on the opened descriptor. */
+export function hashBinaryFileSha256(
+  absPath: string,
+): { ok: true; sha256: string; safeMode: boolean } | { ok: false; message: string } {
+  if (!isAbsolute(absPath)) {
+    return { ok: false, message: "solver binary path must be absolute: " + absPath };
+  }
+  let fd = -1;
+  try {
+    fd = openSync(absPath, constants.O_RDONLY);
+  } catch (err) {
+    return { ok: false, message: "cannot open solver binary " + absPath + ": " + (err as Error).message };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, message: "solver path is not a regular file: " + absPath };
+    }
+    const size = Number(st.size);
+    if (size <= 0 || size > MAX_SOLVER_BIN_BYTES) {
+      return { ok: false, message: "solver binary size out of bounds: " + String(size) };
+    }
+    const safeMode = process.platform === "win32" ? true : (st.mode & 0o022) === 0;
+    const hash = createHash("sha256");
+    const chunk = Buffer.alloc(64 * 1024);
+    let total = 0;
+    while (total < size) {
+      const n = readSync(fd, chunk, 0, chunk.length, null);
+      if (n <= 0) break;
+      total += n;
+      hash.update(chunk.subarray(0, n));
+    }
+    return { ok: true, sha256: "sha256:" + hash.digest("hex"), safeMode };
+  } catch (err) {
+    return { ok: false, message: "cannot read solver binary " + absPath + ": " + (err as Error).message };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close failure
+    }
+  }
+}
+
+/**
+ * Loads evaluator-owned trusted solver configuration from `ZEROLANG_SOLVER_CONFIG`
+ * or `~/.zerolang/solvers.json`. Refuses symlinks, non-regular files, and on POSIX
+ * files owned by another user or writable by group/others.
+ */
+export function loadTrustedSolverConfig(
+  explicitPath?: string | null,
+): { ok: true; config: TrustedSolverConfig | null } | { ok: false; message: string } {
+  const envVal = process.env[SOLVER_CONFIG_ENV];
+  const cfgPath =
+    explicitPath !== undefined && explicitPath !== null && explicitPath.length > 0
+      ? explicitPath
+      : envVal !== undefined && envVal.trim().length > 0
+        ? envVal.trim()
+        : join(homedir(), ".zerolang", "solvers.json");
+
+  let fd = -1;
+  try {
+    fd = openSync(cfgPath, READ_NOFOLLOW_FLAGS);
+  } catch {
+    if (explicitPath !== undefined && explicitPath !== null) {
+      return { ok: false, message: "trusted solver config not readable: " + cfgPath };
+    }
+    if (envVal !== undefined && envVal.trim().length > 0) {
+      return { ok: false, message: "ZEROLANG_SOLVER_CONFIG not readable: " + cfgPath };
+    }
+    return { ok: true, config: null };
+  }
+  let text = "";
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, message: "trusted solver config is not a regular file: " + cfgPath };
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      const myUid = process.getuid();
+      if (st.uid !== myUid || (st.mode & 0o022) !== 0) {
+        return {
+          ok: false,
+          message: "refusing group/world-writable or foreign-owned solver config: " + cfgPath,
+        };
+      }
+    }
+    const size = Number(st.size);
+    if (size > MAX_SOLVER_CONFIG_BYTES) {
+      return { ok: false, message: "trusted solver config exceeds 64 KiB cap" };
+    }
+    const buf = Buffer.alloc(size);
+    let off = 0;
+    while (off < size) {
+      const n = readSync(fd, buf, off, size - off, null);
+      if (n <= 0) break;
+      off += n;
+    }
+    text = buf.subarray(0, off).toString("utf8");
+  } catch (err) {
+    return { ok: false, message: "failed reading solver config: " + (err as Error).message };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore
+    }
+  }
+
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
+    return { ok: false, message: "solver config is not valid JSON: " + parsed.message };
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return { ok: false, message: "solver config root must be a JSON object" };
+  }
+
+  const parsePin = (key: "z3" | "bitwuzla"): { ok: true; pin: TrustedSolverPin | null } | { ok: false; message: string } => {
+    const raw = objGet(root, key);
+    if (raw === null || raw.kind === "null") return { ok: true, pin: null };
+    const obj = asObj(raw);
+    if (obj === null) return { ok: false, message: "solver config." + key + " must be an object" };
+    const p = asString(objGet(obj, "path"));
+    const h = asString(objGet(obj, "sha256"));
+    if (p === null || !isAbsolute(p)) {
+      return { ok: false, message: "solver config." + key + ".path must be an absolute path" };
+    }
+    if (h === null || !isSha256Hex(h)) {
+      return { ok: false, message: "solver config." + key + ".sha256 must be sha256:<64 hex>" };
+    }
+    return { ok: true, pin: { path: p, sha256: h } };
+  };
+
+  const z3Pin = parsePin("z3");
+  if (z3Pin.ok === false) return z3Pin;
+  const bwPin = parsePin("bitwuzla");
+  if (bwPin.ok === false) return bwPin;
+
+  return {
+    ok: true,
+    config: { z3: z3Pin.pin, bitwuzla: bwPin.pin },
+  };
+}
+
+function findOnPath(binName: string): string | null {
+  const pathEnv = process.env["PATH"] ?? "";
+  const dirs = pathEnv.split(delimiter);
+  for (let i = 0; i < dirs.length; i++) {
+    const d = dirs[i] as string;
+    if (d.length === 0 || !isAbsolute(d)) continue;
+    const candidate = join(d, binName);
+    let fd = -1;
+    try {
+      fd = openSync(candidate, constants.O_RDONLY);
+      const st = fstatSync(fd);
+      if (st.isFile() && (st.mode & 0o111) !== 0) {
+        return candidate;
+      }
+    } catch {
+      // try next PATH entry
+    } finally {
+      if (fd >= 0) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the exact executable command to spawn for a single solver (`z3` or `bitwuzla`).
+ * When pinned in evaluator-owned config with matching `sha256` and non-group/world-writable
+ * permissions, returns `command: pin.path` and `trusted: true` so the solver process runs
+ * the exact pinned binary rather than an arbitrary binary on `PATH`.
+ */
+export function resolveAttestedSolverExecutable(
+  solver: "z3" | "bitwuzla",
+  explicitConfigPath?: string | null,
+): ResolvedSolverExec {
+  const cfgRes = loadTrustedSolverConfig(explicitConfigPath);
+  if (cfgRes.ok === false) {
+    return { command: solver, path: null, sha256: null, trusted: false, error: cfgRes.message };
+  }
+  const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
+  if (pin !== null) {
+    const hashed = hashBinaryFileSha256(pin.path);
+    if (hashed.ok === false) {
+      return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
+    }
+    if (!hashed.safeMode) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: hashed.sha256,
+        trusted: false,
+        error: "refusing group/world-writable pinned solver binary: " + pin.path,
+      };
+    }
+    if (hashed.sha256 !== pin.sha256) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: hashed.sha256,
+        trusted: false,
+        error: "solver binary digest mismatch against evaluator config",
+      };
+    }
+    return { command: pin.path, path: pin.path, sha256: hashed.sha256, trusted: true, error: null };
+  }
+
+  const found = findOnPath(solver);
+  if (found === null) {
+    return { command: solver, path: null, sha256: null, trusted: false, error: null };
+  }
+  const hashed = hashBinaryFileSha256(found);
+  if (hashed.ok === false) {
+    return { command: solver, path: found, sha256: null, trusted: false, error: hashed.message };
+  }
+  return { command: solver, path: found, sha256: hashed.sha256, trusted: false, error: null };
+}
+
+/**
+ * Attests all participating solver binaries. For `"portfolio"` or when `secondarySolver` is
+ * non-null (e.g. `--crosscheck-solver`), BOTH primary and secondary binaries must be pinned
+ * in evaluator-owned configuration and match their SHA-256 digests for `trusted: true`.
+ */
+export function attestSolverBinary(
+  solver: "none" | "z3" | "bitwuzla" | "portfolio",
+  explicitConfigPath?: string | null,
+  secondarySolver: "z3" | "bitwuzla" | null = null,
+): SolverBinaryAttestation {
+  if (solver === "none") {
+    return { path: null, sha256: null, secondaryPath: null, secondarySha256: null, trusted: false, error: null };
+  }
+  const primary: "z3" | "bitwuzla" = solver === "bitwuzla" ? "bitwuzla" : "z3";
+  const effectiveSecondary: "z3" | "bitwuzla" | null =
+    solver === "portfolio" ? "bitwuzla" : secondarySolver;
+
+  const pAtt = resolveAttestedSolverExecutable(primary, explicitConfigPath);
+  if (effectiveSecondary === null) {
+    return {
+      path: pAtt.path,
+      sha256: pAtt.sha256,
+      secondaryPath: null,
+      secondarySha256: null,
+      trusted: pAtt.trusted,
+      error: pAtt.error,
+    };
+  }
+
+  const sAtt = resolveAttestedSolverExecutable(effectiveSecondary, explicitConfigPath);
+  const bothTrusted = pAtt.trusted && sAtt.trusted;
+  const combinedErr = pAtt.error !== null ? pAtt.error : sAtt.error;
+  return {
+    path: pAtt.path,
+    sha256: pAtt.sha256,
+    secondaryPath: sAtt.path,
+    secondarySha256: sAtt.sha256,
+    trusted: bothTrusted,
+    error: combinedErr,
+  };
+}
+
+function canonicalDeclassifiedJson(entries: readonly DeclassifiedEntry[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    parts.push('{"target":' + JSON.stringify(e.target) + ',"reason":' + JSON.stringify(e.reason) + "}");
+  }
+  return "[" + parts.join(",") + "]";
+}
+
+function canonicalSideChannelJson(sc: SideChannelReceipt): string {
+  const parts: string[] = [];
+  parts.push('"checked":' + (sc.checked ? "true" : "false"));
+  if (sc.ok !== undefined) parts.push('"ok":' + (sc.ok ? "true" : "false"));
+  if (sc.skipped_by_mode !== undefined) parts.push('"skipped_by_mode":' + (sc.skipped_by_mode ? "true" : "false"));
+  if (sc.model !== undefined) parts.push('"model":' + JSON.stringify(sc.model));
+  if (sc.assumed_cpu_feature !== undefined) parts.push('"assumed_cpu_feature":' + JSON.stringify(sc.assumed_cpu_feature));
+  if (sc.doitm_list_revision !== undefined) {
+    parts.push('"doitm_list_revision":' + (sc.doitm_list_revision === null ? "null" : JSON.stringify(sc.doitm_list_revision)));
+  }
+  if (sc.cpu_timing_mode_attested !== undefined) {
+    parts.push('"cpu_timing_mode_attested":' + (sc.cpu_timing_mode_attested ? "true" : "false"));
+  }
+  if (sc.host_jit_erasure_unverified !== undefined) {
+    parts.push('"host_jit_erasure_unverified":' + (sc.host_jit_erasure_unverified ? "true" : "false"));
+  }
+  if (sc.latency_table_sha256 !== undefined) parts.push('"latency_table_sha256":' + JSON.stringify(sc.latency_table_sha256));
+  if (sc.transfer_tables_sha256 !== undefined) parts.push('"transfer_tables_sha256":' + JSON.stringify(sc.transfer_tables_sha256));
+  if (sc.constant_time !== undefined) parts.push('"constant_time":' + (sc.constant_time ? "true" : "false"));
+  if (sc.secret_erasure !== undefined) parts.push('"secret_erasure":' + JSON.stringify(sc.secret_erasure));
+  if (sc.declassified !== undefined) parts.push('"declassified":' + canonicalDeclassifiedJson(sc.declassified));
+  if (sc.erased_regs_checked !== undefined) parts.push('"erased_regs_checked":' + String(sc.erased_regs_checked));
+  if (sc.erased_stack_bytes !== undefined) parts.push('"erased_stack_bytes":' + String(sc.erased_stack_bytes));
+  if (sc.erased_memory_spans !== undefined) parts.push('"erased_memory_spans":' + String(sc.erased_memory_spans));
+  return "{" + parts.join(",") + "}";
+}
+
+function canonicalThreadsJson(t: ProofThreadsSealFields): string {
+  return (
+    "{" +
+    '"concurrency_model":' + JSON.stringify(t.concurrency_model) + "," +
+    '"shared_memory":' + (t.shared_memory ? "true" : "false") + "," +
+    '"atomics_count":' + String(t.atomics_count) + "," +
+    '"proof_scope":' + JSON.stringify(t.proof_scope) + "," +
+    '"blocking_context":' + JSON.stringify(t.blocking_context) + "," +
+    '"entry_abi_granted":' + (t.entry_abi_granted ? "true" : "false") + "," +
+    '"ptr_align":' + String(t.ptr_align) + "," +
+    '"host_memory_model_unverified":' + (t.host_memory_model_unverified ? "true" : "false") +
+    "}"
+  );
+}
+
+function canonicalSealInput(p: ProofSealPayload): string {
+  const q = (s: string): string => JSON.stringify(s);
+  const qn = (s: string | null): string => (s === null ? "null" : JSON.stringify(s));
+  const armsJson = (arms: readonly ProofPathArm[]): string =>
+    "[" +
+    arms.map((a) => '{"image_offset":' + String(a.image_offset) + ',"arm":' + String(a.arm) + "}").join(",") +
+    "]";
+  const sub = p.subject;
+  const pc = p.path_coverage;
+  const threadsPart =
+    p.threads !== undefined && p.threads !== null
+      ? ',"threads":' + canonicalThreadsJson(p.threads)
+      : "";
+  return (
+    "{" +
+    '"schema":' + q(p.schema) + "," +
+    '"lowering":' + q(p.lowering) + "," +
+    '"ir_schema":' + qn(p.ir_schema) + "," +
+    '"ok":' + (p.ok ? "true" : "false") + "," +
+    '"verdict":' + q(p.verdict) + "," +
+    '"target":' + q(p.target) + "," +
+    '"proof_mode":' + q(p.proof_mode) + "," +
+    '"profile":' + q(p.profile) + "," +
+    '"code_sha256":' + q(p.code_sha256) + "," +
+    '"rodata_sha256":' + qn(p.rodata_sha256) + "," +
+    '"contract_sha256":' + qn(p.contract_sha256) + "," +
+    '"spec_sha256":' + q(p.spec_sha256) + "," +
+    '"hints_sha256":' + qn(p.hints_sha256) + "," +
+    '"vc_set_sha256":' + q(p.vc_set_sha256) + "," +
+    '"solved_query_set_sha256":' + qn(p.solved_query_set_sha256) + "," +
+    '"solver":' + q(p.solver) + "," +
+    '"solver_version":' + qn(p.solver_version) + "," +
+    '"solver_mode":' + q(p.solver_mode) + "," +
+    '"solver_binary_sha256":' + qn(p.solver_binary_sha256) + "," +
+    '"solver_trusted":' + (p.solver_trusted ? "true" : "false") + "," +
+    '"rlimit":' + (p.rlimit === null ? "null" : String(p.rlimit)) + "," +
+    '"side_channel":' + canonicalSideChannelJson(p.side_channel) + "," +
+    '"subject":{"image_sha256":' + q(sub.image_sha256) +
+      ',"slice_offset":' + String(sub.slice_offset) +
+      ',"slice_length":' + String(sub.slice_length) +
+      ',"wasm_func_index":' + (sub.wasm_func_index === null ? "null" : String(sub.wasm_func_index)) +
+      ',"fragment_exits":[' + sub.fragment_exits.map((x) => String(x)).join(",") + "]}," +
+    '"path_coverage":{"mode":' + q(pc.mode) +
+      ',"feasible_insns":[' + pc.feasible_insns.map((x) => String(x)).join(",") + "]" +
+      ',"feasible_arms":' + armsJson(pc.feasible_arms) +
+      ',"infeasible_arms":' + armsJson(pc.infeasible_arms) +
+      ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
+    threadsPart +
+    "}"
+  );
+}
+
+/** Computes an evaluator HMAC-SHA256 seal (`hmac-sha256:<64 hex>`) for a proof receipt. */
+export function computeProofReceiptSeal(payload: ProofSealPayload, evaluatorKey: string): string {
+  const mac = createHmac("sha256", evaluatorKey)
+    .update("zerolang-proof-receipt-v2\n")
+    .update(canonicalSealInput(payload), "utf8")
+    .digest("hex");
+  return "hmac-sha256:" + mac;
+}
+
+/** Constant-time verification of a proof receipt's evaluator HMAC-SHA256 seal. */
+export function verifyProofReceiptSeal(
+  payload: ProofSealPayload,
+  seal: string | null,
+  evaluatorKey: string | null,
+): boolean {
+  if (seal === null || evaluatorKey === null) return false;
+  if (payload.side_channel === undefined || payload.side_channel === null) return false;
+  if (typeof payload.side_channel.checked !== "boolean") return false;
+  if (!/^hmac-sha256:[0-9a-f]{64}$/.test(seal)) return false;
+  const expected = computeProofReceiptSeal(payload, evaluatorKey);
+  const a = Buffer.from(seal, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/** Signs a proof receipt using the local evaluator key when available (returns `null` if unavailable). */
+export function trySealProofReceipt(payload: ProofSealPayload): string | null {
+  const keyRes = openEvaluatorKey();
+  if (keyRes.ok === false) return null;
+  return computeProofReceiptSeal(payload, keyRes.key);
+}

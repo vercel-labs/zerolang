@@ -3,6 +3,29 @@
  */
 export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
 export {
+  SOLVER_CONFIG_ENV,
+  attestSolverBinary,
+  buildEntryWitnessPathCoverage,
+  buildProofSubject,
+  computeProofReceiptSeal,
+  hashBinaryFileSha256,
+  loadTrustedSolverConfig,
+  resolveAttestedSolverExecutable,
+  routineOnlyPathCoverage,
+  trySealProofReceipt,
+  verifyProofReceiptSeal,
+  type ProofPathArm,
+  type ProofPathCoverage,
+  type ProofPathCoverageMode,
+  type ProofSealPayload,
+  type ProofSubject,
+  type ProofThreadsSealFields,
+  type ResolvedSolverExec,
+  type SolverBinaryAttestation,
+  type TrustedSolverConfig,
+  type TrustedSolverPin,
+} from "./attestation.ts";
+export {
   clearProofCache,
   computeProofCacheKey,
   defaultProveCacheDir,

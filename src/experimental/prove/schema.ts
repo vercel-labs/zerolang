@@ -1705,6 +1705,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "solver",
   "solver_version",
   "solver_mode",
+  "solver_binary_sha256",
+  "solver_trusted",
   "secondary_solver",
   "secondary_solver_version",
   "crosscheck",
@@ -1714,6 +1716,9 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "vcs",
   "solved_queries",
   "side_channel",
+  "subject",
+  "path_coverage",
+  "seal",
   "experimental",
   "concurrency_model",
   "shared_memory",
@@ -2132,6 +2137,92 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
         asString(objGet(aObj, "value")) === null
       ) {
         return { ok: false, code: "receipt-invalid", message: `counterexample.assignments[${String(i)}] requires string name, sort, value` };
+      }
+    }
+  }
+
+  const solverBinSha = objGet(root, "solver_binary_sha256");
+  if (solverBinSha !== null && !isNullableSha256(solverBinSha)) {
+    return { ok: false, code: "receipt-invalid", message: "solver_binary_sha256 must be sha256:<64 hex> or null" };
+  }
+  const solverTrustedVal = objGet(root, "solver_trusted");
+  if (solverTrustedVal !== null && asBool(solverTrustedVal) === null) {
+    return { ok: false, code: "receipt-invalid", message: "solver_trusted must be a boolean" };
+  }
+  const sealVal = objGet(root, "seal");
+  if (sealVal !== null && sealVal.kind !== "null") {
+    if (sealVal.kind !== "str" || !/^hmac-sha256:[0-9a-f]{64}$/.test(sealVal.value)) {
+      return { ok: false, code: "receipt-invalid", message: "seal must be hmac-sha256:<64 hex> or null" };
+    }
+  }
+  const subjVal = objGet(root, "subject");
+  if (subjVal !== null) {
+    const subObj = asObj(subjVal);
+    if (subObj === null) return { ok: false, code: "receipt-invalid", message: "subject must be an object" };
+    const badSub = checkAllowedKeys(
+      subObj,
+      ["image_sha256", "slice_offset", "slice_length", "wasm_func_index", "fragment_exits"],
+      "subject",
+    );
+    if (badSub !== null) return { ok: false, code: "receipt-invalid", message: badSub };
+    const sImg = asString(objGet(subObj, "image_sha256"));
+    const sOff = objGet(subObj, "slice_offset");
+    const sLen = objGet(subObj, "slice_length");
+    const sWasm = objGet(subObj, "wasm_func_index");
+    const sExits = asArr(objGet(subObj, "fragment_exits"));
+    if (!isSha256Digest(sImg) || !isNonNegInt(sOff, 0) || !isNonNegInt(sLen, 1) || !isNullableNonNegInt(sWasm) || sExits === null) {
+      return { ok: false, code: "receipt-invalid", message: "subject has invalid or missing fields" };
+    }
+    for (let i = 0; i < sExits.length; i++) {
+      const ev = sExits[i] ?? null;
+      if (ev === null || ev.kind !== "num" || !Number.isSafeInteger(ev.value)) {
+        return { ok: false, code: "receipt-invalid", message: `subject.fragment_exits[${String(i)}] must be an integer` };
+      }
+    }
+  }
+  const pcVal = objGet(root, "path_coverage");
+  if (pcVal !== null) {
+    const pcObj = asObj(pcVal);
+    if (pcObj === null) return { ok: false, code: "receipt-invalid", message: "path_coverage must be an object" };
+    const badPc = checkAllowedKeys(
+      pcObj,
+      ["mode", "feasible_insns", "feasible_arms", "infeasible_arms", "unknown_arms"],
+      "path_coverage",
+    );
+    if (badPc !== null) return { ok: false, code: "receipt-invalid", message: badPc };
+    const pcMode = asString(objGet(pcObj, "mode"));
+    if (pcMode !== "routine-only" && pcMode !== "entry-witness") {
+      return { ok: false, code: "receipt-invalid", message: "path_coverage.mode must be 'routine-only' or 'entry-witness'" };
+    }
+    const fInsns = asArr(objGet(pcObj, "feasible_insns"));
+    const fArms = asArr(objGet(pcObj, "feasible_arms"));
+    const iArms = asArr(objGet(pcObj, "infeasible_arms"));
+    const uArms = asArr(objGet(pcObj, "unknown_arms"));
+    if (fInsns === null || fArms === null || iArms === null || uArms === null) {
+      return { ok: false, code: "receipt-invalid", message: "path_coverage requires array fields feasible_insns, feasible_arms, infeasible_arms, unknown_arms" };
+    }
+    for (let i = 0; i < fInsns.length; i++) {
+      if (!isNonNegInt(fInsns[i] ?? null, 0)) {
+        return { ok: false, code: "receipt-invalid", message: `path_coverage.feasible_insns[${String(i)}] must be a non-negative integer` };
+      }
+    }
+    const armLists: readonly { label: string; arr: readonly JsonValue[] }[] = [
+      { label: "feasible_arms", arr: fArms },
+      { label: "infeasible_arms", arr: iArms },
+      { label: "unknown_arms", arr: uArms },
+    ];
+    for (let li = 0; li < armLists.length; li++) {
+      const entry = armLists[li]!;
+      for (let i = 0; i < entry.arr.length; i++) {
+        const ao = asObj(entry.arr[i] ?? null);
+        if (ao === null) {
+          return { ok: false, code: "receipt-invalid", message: `path_coverage.${entry.label}[${String(i)}] must be an object` };
+        }
+        const badAo = checkAllowedKeys(ao, ["image_offset", "arm"], `path_coverage.${entry.label}[${String(i)}]`);
+        if (badAo !== null) return { ok: false, code: "receipt-invalid", message: badAo };
+        if (!isNonNegInt(objGet(ao, "image_offset"), 0) || !isNonNegInt(objGet(ao, "arm"), 0)) {
+          return { ok: false, code: "receipt-invalid", message: `path_coverage.${entry.label}[${String(i)}] requires non-negative integer image_offset and arm` };
+        }
       }
     }
   }

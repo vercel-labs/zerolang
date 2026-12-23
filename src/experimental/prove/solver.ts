@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { resolveAttestedSolverExecutable } from "./attestation.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -686,6 +687,12 @@ export function resolveSolverExecutable(
   bin: ActiveSolver,
   opts?: ResolveSolverExecOptions,
 ): string | null {
+  if (opts === undefined) {
+    const attested = resolveAttestedSolverExecutable(bin);
+    if (attested.trusted && attested.path !== null) {
+      return attested.path;
+    }
+  }
   const platform = opts?.platform ?? process.platform;
   const isWin = platform === "win32";
   const pathEnv = opts?.pathEnv ?? process.env["PATH"] ?? process.env["Path"] ?? "";
