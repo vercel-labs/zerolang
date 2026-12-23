@@ -714,7 +714,7 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
     assert.equal((JSON.parse(jsonAncRes.stdout) as { code: string }).code, "cov-write-failed");
     assert.equal(existsSync(join(jsonOutside, "sub")), false);
 
-    // 12. Live TOCTOU race test + macOS /tmp and /var alias normalization
+    // 12. Swapped-ancestor symlink refusal via real C openat(O_DIRECTORY|O_NOFOLLOW) + macOS /tmp and /var alias normalization
     if (process.platform === "linux") {
       const raceSub = join(work, "gate-race-sub");
       const raceMoved = join(work, "gate-race-moved");
@@ -725,16 +725,22 @@ test("hardened byte- and CFG-pinned coverage-exclusions.json supports gross+adju
       try {
         renameSync(raceSub, raceMoved);
         symlinkSync(raceVictim, raceSub);
-        writeFileInSafeDirFd(handle, "anchored.json", "{\"ok\":true}\n");
+        assert.throws(() => writeFileInSafeDirFd(handle, "anchored.json", "{\"ok\":true}\n"));
       } finally {
         if (handle.fd >= 0) closeSync(handle.fd);
       }
-      assert.equal(readFileSync(join(raceMoved, "anchored.json"), "utf8"), "{\"ok\":true}\n");
       assert.equal(readdirSync(raceVictim).length, 0);
     }
     assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
     assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
-    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), true);
-    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp"]), false);
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), false);
+    assert.equal(
+      isTrustedEvaluatorRootPath("/tmp/zerolang-coverage-1000/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+      true,
+    );
+    assert.equal(
+      isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+      false,
+    );
   });
 });

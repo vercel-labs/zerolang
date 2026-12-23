@@ -71,6 +71,8 @@ export type Arm64CoverageSink = {
   onEntry: (offset: number) => void;
   onInsn: (offset: number) => void;
   onBranch: (offset: number, taken: boolean) => void;
+  /** Optional notification invoked when runtime mprotect/self-modification taints an executable page. */
+  onCodeTampered?: () => void;
 };
 
 export type EmuLeafOptions = {
@@ -864,17 +866,38 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
         }
       }
 
+      const preWord: number = cov !== null ? mem.peekInsnWord(pc) : -1;
       const st: number = stepCpu(cpu, mem);
       totalSteps += 1;
       if (cov !== null && (st === STEP_OK || st === STEP_SVC)) {
         const execOff: number | null = elfOffsetOf(mem.regions, pc);
         if (execOff !== null) {
-          cov.onInsn(execOff);
-          if (cpu.lastBranchDecision >= 0) {
-            cov.onBranch(execOff, cpu.lastBranchDecision === 1);
+          let bytesMatchOriginal = false;
+          if (
+            mem.isVerifiedExecPageIntact(pc) &&
+            preWord >= 0 &&
+            execOff >= 0 &&
+            execOff + 4 <= opts.elf.length
+          ) {
+            const origWord: number =
+              (((opts.elf[execOff] as number) |
+                ((opts.elf[execOff + 1] as number) << 8) |
+                ((opts.elf[execOff + 2] as number) << 16) |
+                ((opts.elf[execOff + 3] as number) << 24)) >>>
+                0);
+            bytesMatchOriginal = preWord === origWord;
+          }
+          if (!bytesMatchOriginal) {
+            mem.execCodeTampered = true;
+            if (cov.onCodeTampered !== undefined) cov.onCodeTampered();
+          } else {
+            cov.onInsn(execOff);
+            if (cpu.lastBranchDecision >= 0) {
+              cov.onBranch(execOff, cpu.lastBranchDecision === 1);
+            }
           }
         }
-        if (cpu.lastCallTarget >= 0) {
+        if (cpu.lastCallTarget >= 0 && mem.isVerifiedExecPageIntact(cpu.lastCallTarget)) {
           const callOff: number | null = elfOffsetOf(mem.regions, cpu.lastCallTarget);
           if (callOff !== null) {
             cov.onEntry(callOff);
@@ -1073,5 +1096,14 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
     wallUs: Math.max(0, nowUs() - startUs),
   };
 
+  if (cov !== null && mem.execCodeTampered) {
+    if (cov.onCodeTampered !== undefined) cov.onCodeTampered();
+    return {
+      run,
+      error: "cov-code-modified",
+      detail: "refusing coverage after runtime modification or mprotect re-protection of executable pages",
+      verified: false,
+    };
+  }
   return { run, error: "", detail: "", verified: false };
 }

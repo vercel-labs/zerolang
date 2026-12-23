@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { emitLcovTested, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
-import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd } from "../src/coverage/safe-io.ts";
+import { emitLcovTested, sanitizeLcovFnName, sanitizeLcovTestName, sanitizeListingFilename } from "../src/coverage/lcov.ts";
+import { isTrustedEvaluatorRootPath, normalizeDarwinSystemPath, openSafeDirFd, writeFileInSafeDirFd, writeFileSafeNoFollow } from "../src/coverage/safe-io.ts";
 import { buildLeafCoverageMap } from "../src/coverage/map.ts";
 import { isLeafCoverageBackendAvailable } from "../src/host/guest-exec.ts";
 import { KEY_PATH_ENV } from "../src/receipt/key.ts";
@@ -359,7 +359,7 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo")));
     assert.ok(mInfoText.includes(sanitizeListingFilename("foo.hex")));
 
-    // 9. Live TOCTOU race test + macOS /tmp and /var alias normalization
+    // 9. Swapped-ancestor symlink refusal via real C openat(O_DIRECTORY|O_NOFOLLOW) + macOS /tmp and /var alias normalization
     if (process.platform === "linux") {
       const raceSub = join(work, "lcov-race-sub");
       const raceMoved = join(work, "lcov-race-moved");
@@ -370,17 +370,36 @@ test("zero coverage export --format lcov round-trips cleanly through lcov and ge
       try {
         renameSync(raceSub, raceMoved);
         symlinkSync(raceVictim, raceSub);
-        writeFileInSafeDirFd(handle, "anchored.hex", "0000: c3\n");
+        assert.throws(() => writeFileInSafeDirFd(handle, "anchored.hex", "0000: c3\n"));
       } finally {
         if (handle.fd >= 0) closeSync(handle.fd);
       }
-      assert.equal(readFileSync(join(raceMoved, "anchored.hex"), "utf8"), "0000: c3\n");
       assert.equal(readdirSync(raceVictim).length, 0);
     }
     assert.equal(normalizeDarwinSystemPath("/tmp/listings", "darwin"), "/private/tmp/listings");
     assert.equal(normalizeDarwinSystemPath("/var/folders/x", "darwin"), "/private/var/folders/x");
-    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), true);
-    assert.equal(isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp"]), false);
+    // Bare /tmp is never a trusted fallback root; only private 0700 evaluator-owned roots qualify!
+    assert.equal(isTrustedEvaluatorRootPath("/tmp/listings", "darwin", ["/private/tmp"]), false);
+    assert.equal(
+      isTrustedEvaluatorRootPath("/tmp/zerolang-coverage-1000/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+      true,
+    );
+    assert.equal(
+      isTrustedEvaluatorRootPath("/Users/dev/untrusted-repo/listings", "darwin", ["/private/tmp/zerolang-coverage-1000"]),
+      false,
+    );
+    // Helper-absent writes inside a project checkout or bare /tmp MUST fail closed!
+    assert.throws(
+      () => writeFileSafeNoFollow(join(projDir, "lcov.info"), "TN:tested\n", projDir, ""),
+      /refusing path-based coverage write/,
+    );
+    assert.throws(
+      () => writeFileSafeNoFollow(join(work, "bare-tmp.info"), "TN:tested\n", null, ""),
+      /refusing path-based coverage write/,
+    );
+    // LCOV FN/FNDA name sanitizer strips newlines, control chars, and commas against record injection
+    assert.equal(sanitizeLcovFnName("evil\nDA:1,999,x").includes("\n"), false);
+    assert.equal(sanitizeLcovFnName("evil\nDA:1,999,x").includes(","), false);
   });
 });
 
