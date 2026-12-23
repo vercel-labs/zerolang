@@ -555,8 +555,16 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--calls");
     args.push(String(req.calls.length));
     for (const one of req.calls) {
+      const names = Object.keys(one);
+      /* A call with no registers is sent as the helper's empty row, `-`, which keeps the
+         defaults a first call gets. */
+      if (names.length === 0) {
+        args.push("--regs");
+        args.push("-");
+        continue;
+      }
       const pairs: string[] = [];
-      for (const name of Object.keys(one)) pairs.push(name + "=" + String(one[name]));
+      for (const name of names) pairs.push(name + "=" + String(one[name]));
       args.push("--regs");
       args.push(pairs.join(","));
     }
@@ -948,8 +956,14 @@ export function isNativeGuestCoverageBackend(
   platform: string = process.platform,
   hostArch: string = process.arch,
   hasHelper: boolean = guestBinaryPath() !== "",
+  wslReady: boolean = platform === "win32" && wslGuestRefusal().error === "",
 ): boolean {
-  if (platform !== "linux" || !hasHelper) return false;
+  /* The helper is a Linux program. On Windows it runs under WSL, where it is the same binary
+   * with the same coverage counters, so a working WSL helper is a supported backend and the
+   * request must reach the launcher rather than be refused here. Both the helper and the WSL
+   * probe have to be there: either one alone is a host that cannot run it. */
+  const linux = platform === "linux" ? hasHelper : platform === "win32" ? hasHelper && wslReady : false;
+  if (!linux) return false;
   if (targetArch === DEFAULT_ARCH.id && hostArch === "x64") return true;
   if (targetArch === AARCH64_ARCH.id && hostArch === "arm64") return true;
   return false;

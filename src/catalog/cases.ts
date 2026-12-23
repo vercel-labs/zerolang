@@ -61,6 +61,12 @@ export type CatalogCase = {
   /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
   coverage: boolean;
   /**
+   * Run the case's steps as calls of one process, so descriptor, pipe and futex state carries
+   * between them. Only a case with steps may ask for this, and only its last step may post an
+   * image, because the image is compared once, after the last call.
+   */
+  sameProcess?: boolean;
+  /**
    * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
    * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
    * what the routine needs and not a way to widen the isolation.
@@ -556,6 +562,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "coverage" &&
         key !== "post_tolerance" &&
         key !== "steps" &&
+        key !== "same_process" &&
         key !== "syscalls"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
@@ -607,6 +614,13 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     }
 
     const coverage = asBool(objGet(item, "coverage")) === true;
+    const sameProcessRaw = objGet(item, "same_process");
+    let sameProcess = false;
+    if (sameProcessRaw !== null) {
+      const flag = asBool(sameProcessRaw);
+      if (flag !== true) return refuse("case-same-process", at + " same_process must be true when named");
+      sameProcess = true;
+    }
     const syscallsRaw = objGet(item, "syscalls");
     let syscalls: string[] | undefined = undefined;
     if (syscallsRaw !== null) {
@@ -651,7 +665,17 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         if (!parsedStep.ok) return refuse(parsedStep.code, parsedStep.message);
         steps.push(parsedStep.step);
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls });
+      if (sameProcess) {
+        /* One image is compared after the run, so a post image belongs to the last step only.
+         * A step before it that posts would be checked against the final bytes, which is not
+         * what it wrote. */
+        for (let j = 0; j < steps.length - 1; j++) {
+          if (Object.keys((steps[j] as CatalogStep).post).length !== 0) {
+            return refuse("case-same-process-post", at + " step " + String(j + 1) + " posts an image in a run with one image");
+          }
+        }
+      }
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -660,6 +684,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     }
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
+    if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
     out.push({ name, buffers, ...single.step, coverage, syscalls });
   }
   return { ok: true, value: { cases: out } };

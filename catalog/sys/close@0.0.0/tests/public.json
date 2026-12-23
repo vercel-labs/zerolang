@@ -14,6 +14,31 @@
       }
     },
     {
+      "name": "close_double_close_ebadf",
+      "syscalls": [
+        "close"
+      ],
+      "same_process": true,
+      "steps": [
+        {
+          "params": {
+            "fd": 1
+          },
+          "returns": {
+            "status": 0
+          }
+        },
+        {
+          "params": {
+            "fd": 1
+          },
+          "returns": {
+            "status": -9
+          }
+        }
+      ]
+    },
+    {
       "name": "close_bad_fd_ebadf",
       "syscalls": [
         "close"
