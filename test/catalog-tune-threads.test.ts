@@ -243,6 +243,24 @@ test("resealed wasm bundles fail closed on pure-bypass writes, ABI mismatch, mem
       assert.equal(tight.ok, false);
       assert.equal(tight.code, "case-failed");
       assert.equal(tight.report.executed, 1, "suite must stop immediately on first budget exhaustion, not run all 4 cases");
+
+      // Multi-step aggregate fuel accounting: enough fuel for step 0 (~60 insns) + step 1 (~60 insns),
+      // but not all 5 steps of case 0 -> must charge every step and stop on out-of-fuel within case 0.
+      const midStep = runWasmPublicCases(
+        BUNDLE_DIR,
+        BUNDLE_DIR,
+        new Set<string>(["tests/public.json"]),
+        wcRes.value,
+        bytes,
+        { maxSuiteFuel: 130 },
+      );
+      assert.equal(midStep.ok, false);
+      assert.equal(midStep.code, "case-failed");
+      assert.equal(midStep.report.executed, 1, "multi-step fuel budget must stop on case 0 without reloading stale limits");
+      assert.ok(
+        midStep.message.includes("out-of-fuel") || midStep.message.includes("fuel budget"),
+        `expected fuel exhaustion message, got: ${midStep.message}`,
+      );
     }
   }
 
