@@ -239,7 +239,9 @@
                 "wasm32-ct-v1",
                 "wasm32-ct-strict-v1",
                 "wasm64-ct-v1",
-                "wasm64-ct-strict-v1"
+                "wasm64-ct-strict-v1",
+                "wasm32-threads-ct-v1",
+                "wasm64-threads-ct-v1"
               ]
             },
             "assumed_cpu_feature": { "type": "string" },
@@ -306,7 +308,7 @@
         "schema": { "const": "zerolang-proof-receipt-v2" },
         "lowering": {
           "type": "string",
-          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1", "wasm64-v1"]
+          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1", "wasm64-v1", "wasm32-threads-v1", "wasm64-threads-v1"]
         },
         "ir_schema": {
           "oneOf": [
@@ -330,7 +332,7 @@
         },
         "target": {
           "type": "string",
-          "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64"]
+          "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64", "wasm32-threads", "wasm64-threads"]
         },
         "code": { "type": "string", "minLength": 1 },
         "proof_mode": {
@@ -401,7 +403,21 @@
           "items": { "$ref": "#/$defs/solved_query_record" }
         },
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
-        "experimental": { "const": "prove" }
+        "experimental": { "const": "prove" },
+        "concurrency_model": { "const": "single-thread-atomics" },
+        "shared_memory": { "const": false },
+        "atomics_count": { "type": "integer", "minimum": 0 },
+        "proof_scope": { "const": "post-instantiation-invocation" },
+        "blocking_context": {
+          "type": "string",
+          "enum": ["main", "worker"]
+        },
+        "entry_abi_granted": { "type": "boolean" },
+        "ptr_align": {
+          "type": "integer",
+          "enum": [1, 2, 4, 8]
+        },
+        "host_memory_model_unverified": { "const": true }
       }
     },
     "side_channel_only_receipt": {

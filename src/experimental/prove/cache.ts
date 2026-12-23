@@ -28,6 +28,7 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import type { ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
 import {
   computeQuerySetDigest,
@@ -54,7 +55,7 @@ export type ProofCacheCalleeRef = {
 };
 
 export type ProofCacheKeyInputs = {
-  target: "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64";
+  target: ProofTarget;
   profileId: string;
   proofMode: "full" | "functional" | "side-channel";
   smtOnly?: boolean;
@@ -80,6 +81,14 @@ export type ProofCacheKeyInputs = {
   crosscheckEnabled: boolean;
   timeoutMs: number;
   rlimit?: number | null;
+  concurrencyModel?: string | null;
+  sharedMemory?: boolean | null;
+  atomicsCount?: number | null;
+  proofScope?: string | null;
+  blockingContext?: "main" | "worker" | null;
+  entryAbiGranted?: boolean | null;
+  ptrAlign?: 1 | 2 | 4 | 8 | null;
+  hostMemoryModelUnverified?: boolean | null;
   semanticsVersion?: string;
   proverVersion?: string;
   checkerVersion?: string;
@@ -212,6 +221,18 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     vc_set_sha256: inputs.vcSetSha256,
     lowering: inputs.lowering,
     ir_schema: inputs.irSchema,
+    ...(inputs.concurrencyModel !== undefined && inputs.concurrencyModel !== null
+      ? {
+          concurrency_model: inputs.concurrencyModel,
+          shared_memory: inputs.sharedMemory === true,
+          atomics_count: inputs.atomicsCount ?? 0,
+          proof_scope: inputs.proofScope ?? null,
+          blocking_context: inputs.blockingContext ?? null,
+          entry_abi_granted: inputs.entryAbiGranted === true,
+          ptr_align: inputs.ptrAlign ?? 1,
+          host_memory_model_unverified: inputs.hostMemoryModelUnverified === true,
+        }
+      : {}),
     solver_mode: inputs.solverMode,
     primary_solver: inputs.primarySolver,
     primary_solver_version: inputs.primarySolverVersion,

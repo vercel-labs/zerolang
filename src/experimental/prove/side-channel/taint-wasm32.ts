@@ -44,6 +44,7 @@ import {
   type Wasm32CtModelId,
   type Wasm64CtModelId,
   type WasmCtModelId,
+  type WasmThreadsCtModelId,
 } from "./tables-wasm32.ts";
 import type {
   DeclassifiedEntry,
@@ -254,6 +255,13 @@ type WasmCfg = {
 };
 
 function opStackArity(mnemonic: string): { pops: number; pushes: number } | null {
+  if (mnemonic === "atomic.fence") return { pops: 0, pushes: 0 };
+  if (mnemonic === "memory.atomic.notify") return { pops: 2, pushes: 1 };
+  if (mnemonic === "memory.atomic.wait32" || mnemonic === "memory.atomic.wait64") return { pops: 3, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.load") >= 0) return { pops: 1, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.store") >= 0) return { pops: 2, pushes: 0 };
+  if (mnemonic.indexOf(".cmpxchg") >= 0) return { pops: 3, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.rmw") >= 0) return { pops: 2, pushes: 1 };
   switch (mnemonic) {
     case "nop":
     case "block":
@@ -498,10 +506,10 @@ function isStoreMnemonic(m: string): boolean {
 }
 
 function storeWidthBytes(m: string): number {
-  if (m === "i32.store8" || m === "i64.store8") return 1;
-  if (m === "i32.store16" || m === "i64.store16") return 2;
-  if (m === "i32.store" || m === "f32.store" || m === "i64.store32") return 4;
-  if (m === "i64.store" || m === "f64.store") return 8;
+  if (m === "i32.store8" || m === "i64.store8" || m === "i32.atomic.store8" || m === "i64.atomic.store8" || m.indexOf(".atomic.rmw8.") >= 0) return 1;
+  if (m === "i32.store16" || m === "i64.store16" || m === "i32.atomic.store16" || m === "i64.atomic.store16" || m.indexOf(".atomic.rmw16.") >= 0) return 2;
+  if (m === "i32.store" || m === "f32.store" || m === "i64.store32" || m === "i32.atomic.store" || m === "i64.atomic.store32" || m.indexOf(".atomic.rmw32.") >= 0 || m.startsWith("i32.atomic.rmw.")) return 4;
+  if (m === "i64.store" || m === "f64.store" || m === "i64.atomic.store" || m.startsWith("i64.atomic.rmw.")) return 8;
   if (m === "v128.store") return 16;
   return 0;
 }
@@ -1038,6 +1046,100 @@ function stepWasmInsn(
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
+  // WebAssembly Threads & Atomics (0xfe) on unshared memory
+  if (ins.opcode === 0xfe) {
+    const sub = ins.subOpcode;
+    if (sub === 0x03) {
+      // atomic.fence: stack-neutral barrier
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub === 0x00) {
+      // memory.atomic.notify: [addr, count] -> [i32]
+      const cnt = popSlot(next);
+      const addr = popSlot(next);
+      if (cnt === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic notify '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (enforceCt && latency === "variable" && (cnt.taint !== 0 || next.memTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency '${m}' operates on secret count or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (!pushSlot(next, 0, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub === 0x01 || sub === 0x02) {
+      // memory.atomic.wait32 / wait64: [addr, expected, timeout] -> [i32]
+      const timeout = popSlot(next);
+      const exp = popSlot(next);
+      const addr = popSlot(next);
+      if (timeout === null || exp === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic wait '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (enforceCt && latency === "variable" && (timeout.taint !== 0 || exp.taint !== 0 || next.memTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency '${m}' depends on secret operand or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (!pushSlot(next, 0, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub !== null && sub >= 0x1e && sub <= 0x4e) {
+      // Atomic RMW (0x1e..0x47) and cmpxchg (0x48..0x4e)
+      const isCmpxchg = sub >= 0x48;
+      const val = popSlot(next);
+      const exp = isCmpxchg ? popSlot(next) : null;
+      const addr = popSlot(next);
+      if (val === null || addr === null || (isCmpxchg && exp === null)) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      }
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      const expTaint = exp !== null ? exp.taint : 0;
+      const oldMemTaint = next.memTaint;
+      // Implicit old-memory taint (`oldMemTaint`) or any secret explicit operand fails variable-latency CT!
+      if (enforceCt && latency === "variable" && (val.taint !== 0 || expTaint !== 0 || oldMemTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency atomic '${m}' depends on secret operand or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (val.taint !== 0) {
+        next.memTaint = 1;
+        next.wroteSecretMem = 1;
+        if (ins.imm.kind !== "memarg") {
+          return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `atomic '${m}' missing memarg immediate at offset 0x${ins.offset.toString(16)}`);
+        }
+        if (!isMemory64 && ins.imm.offsetHi !== 0) {
+          return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `64-bit memarg offset is disallowed in wasm32 side-channel verifier at offset 0x${ins.offset.toString(16)}`);
+        }
+        const width = storeWidthBytes(m);
+        if (
+          !isAuthorizedSecretStore(
+            addr.provKind,
+            addr.provParam,
+            addr.provOffLo,
+            addr.provOffHi,
+            ins.imm.offset,
+            ins.imm.offsetHi,
+            width,
+            isMemory64,
+            spec,
+            secrets,
+            fixedPtrBases,
+          )
+        ) {
+          next.unauthorizedSecretWrite = 1;
+        }
+      }
+      if (!pushSlot(next, oldMemTaint, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    // Atomic loads (0x10..0x16) and stores (0x17..0x1d) fall through to isLoadMnemonic / isStoreMnemonic below.
+  }
+
   // Memory loads and stores
   if (isLoadMnemonic(m)) {
     const addr = popSlot(next);
@@ -1243,7 +1345,7 @@ export function verifySideChannelWasm32(
   hints: ProofHints | null,
   model: Wasm32CtModelId = "wasm32-ct-v1",
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, false);
 }
 
 export function verifySideChannelWasm64(
@@ -1253,7 +1355,27 @@ export function verifySideChannelWasm64(
   hints: ProofHints | null,
   model: Wasm64CtModelId = "wasm64-ct-v1",
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, false);
+}
+
+export function verifySideChannelWasm32Threads(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: WasmThreadsCtModelId = "wasm32-threads-ct-v1",
+): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, true);
+}
+
+export function verifySideChannelWasm64Threads(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: WasmThreadsCtModelId = "wasm64-threads-ct-v1",
+): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, true);
 }
 
 function verifySideChannelWasmImpl(
@@ -1263,8 +1385,11 @@ function verifySideChannelWasmImpl(
   hints: ProofHints | null,
   model: WasmCtModelId,
   isMemory64: boolean,
+  allowThreads: boolean,
 ): SideChannelResult {
-  const targetName = isMemory64 ? "wasm64" : "wasm32";
+  const targetName = allowThreads
+    ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
+    : (isMemory64 ? "wasm64" : "wasm32");
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
     return fail("prove-no-secrets-declared", null, "spec", "secrets", "spec.json has no secrets block");
@@ -1272,7 +1397,7 @@ function verifySideChannelWasmImpl(
   if (hints !== null && hints.target !== targetName) {
     return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `${targetName} side-channel verifier requires hints.target '${targetName}', got '${hints.target}'`);
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: false });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
   if (!decoded.ok) {
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }
@@ -1282,6 +1407,15 @@ function verifySideChannelWasmImpl(
   for (let i = 0; i < mod.imports.length; i++) {
     const im = mod.imports[i] as (typeof mod.imports)[number];
     if (im.desc.kind === "memory") {
+      if (im.desc.memoryType.limits.shared === true) {
+        return fail(
+          "ct-shared-memory-unsupported",
+          null,
+          "constant-time",
+          "shared-memory",
+          "side-channel verification unconditionally refuses shared linear memory modules",
+        );
+      }
       if (!hasMemory0) { hasMemory0 = true; mem0Is64 = im.desc.memoryType.limits.memory64 === true; }
       if (!isMemory64 && im.desc.memoryType.limits.memory64 === true) {
         return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not supported by the wasm32 side-channel verifier");
@@ -1290,6 +1424,15 @@ function verifySideChannelWasmImpl(
   }
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as (typeof mod.memories)[number]).limits;
+    if (lim.shared === true) {
+      return fail(
+        "ct-shared-memory-unsupported",
+        null,
+        "constant-time",
+        "shared-memory",
+        "side-channel verification unconditionally refuses shared linear memory modules",
+      );
+    }
     if (!hasMemory0) { hasMemory0 = true; mem0Is64 = lim.memory64 === true; }
     if (!isMemory64 && lim.memory64 === true) {
       return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not supported by the wasm32 side-channel verifier");

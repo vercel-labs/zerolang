@@ -1150,6 +1150,18 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
 - `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
+Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
+`"wasm64-threads-v1"`, covering unshared `single-thread-atomics` modules only) additionally
+require eight closed-key fields — `concurrency_model` (`"single-thread-atomics"`),
+`shared_memory` (`false`), `atomics_count` (integer >= 0), `proof_scope`
+(`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
+`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
+`host_memory_model_unverified` (`true`) — all bound into the proof cache key and forbidden on
+legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Phase 1 `prove` and
+`--mode side-channel` (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`) certificates apply strictly
+to unshared linear-memory modules and unconditionally refuse shared-memory modules
+(`prove-shared-memory-unsupported` / `ct-shared-memory-unsupported`).
+
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is
 reported and fails the range, and a range whose every violation is covered reports

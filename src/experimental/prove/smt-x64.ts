@@ -73,6 +73,8 @@ export type VcEmitResult =
       lowering?: string;
       irSchema?: string | null;
       wasmFuncIndex?: number;
+      atomicsCount?: number;
+      sharedMemory?: boolean;
     }
   | {
       ok: false;
