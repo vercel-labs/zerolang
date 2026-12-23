@@ -4,7 +4,7 @@
 
 import type { ProofTarget } from "../../arch/targets.ts";
 
-export type HexIndexArchId = ProofTarget;
+export type HexIndexArchId = ProofTarget | "wasm32-threads" | "wasm64-threads";
 
 export type RoutineSpan = {
   startLine: number;
