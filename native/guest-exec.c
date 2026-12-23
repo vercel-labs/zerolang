@@ -873,6 +873,11 @@ static uint32_t g_call_mask[MAX_CALLS];
 static uint32_t g_call_relative[MAX_CALLS];
 static int g_call_rows = 0;
 #endif
+/* A case's own pipes: its routine reads fd 3 and writes fd 4. The parent primes the first with
+ * these bytes and keeps the read end of the second, so what was written is reported back. */
+static const char *g_pipe_in_hex = NULL;
+static int g_pipe_in_eof = 0;
+static int g_pipe_out_wanted = 0;
 /* Set when the caller asked for the vector registers the stub stored after the call. */
 #if GUEST_SUPPORTS_ENTRY_REGS
 static int g_read_vecs = 0;
@@ -1918,6 +1923,9 @@ typedef struct {
   /* Each call a re-entrant run made, in order, and how many there were. */
   int calls_done;
   uint64_t call_results[MAX_CALLS];
+  uint8_t pipe_out[4096];
+  size_t pipe_out_len;
+  int have_pipe_out;
   int have_vectors;
   uint8_t vectors[16][16];
   fault_rec fault;
@@ -3357,6 +3365,14 @@ int main(int argc, char **argv) {
       rw_input = 1;
       continue;
     }
+    if (strcmp(a, "--pipe-in-eof") == 0) {
+      g_pipe_in_eof = 1;
+      continue;
+    }
+    if (strcmp(a, "--pipe-out") == 0) {
+      g_pipe_out_wanted = 1;
+      continue;
+    }
     if (strcmp(a, "--read-vecs") == 0) {
 #if GUEST_SUPPORTS_ENTRY_REGS
       g_read_vecs = 1;
@@ -3391,6 +3407,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--code") == 0) code_path = v;
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
+    else if (strcmp(a, "--pipe-in") == 0) g_pipe_in_hex = v;
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
     else if (strcmp(a, "--calls") == 0) {
       char *end = NULL;
@@ -3754,6 +3771,48 @@ int main(int argc, char **argv) {
     output_staged = 1;
   }
 
+  /* The pipes a case's routine uses: it reads fd 3 and writes fd 4. */
+  int case_in[2] = {-1, -1};
+  int case_out[2] = {-1, -1};
+  int pipe_in_read = -1, pipe_out_write = -1;
+  if ((g_pipe_in_hex != NULL || g_pipe_in_eof != 0) && pipe(case_in) != 0) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "setup", "pipe for the case input");
+  }
+  if (g_pipe_in_hex != NULL) {
+    size_t hex_len = strlen(g_pipe_in_hex);
+    if (hex_len % 2 != 0 || hex_len / 2 > 4096) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "pipe-in", "the pipe content must be whole hex bytes, at most 4096");
+    }
+    size_t count = hex_len / 2;
+    uint8_t bytes[4096];
+    for (size_t i = 0; i < count; i++) {
+      char pair[3] = {g_pipe_in_hex[i * 2], g_pipe_in_hex[i * 2 + 1], 0};
+      bytes[i] = (uint8_t)strtoul(pair, NULL, 16);
+    }
+    size_t written = 0;
+    while (written < count) {
+      ssize_t step = write(case_in[1], bytes + written, count - written);
+      if (step <= 0) break;
+      written += (size_t)step;
+    }
+    pipe_in_read = case_in[0];
+    close(case_in[1]);
+    case_in[1] = -1;
+  } else if (g_pipe_in_eof != 0) {
+    pipe_in_read = case_in[0];
+    close(case_in[1]);
+    case_in[1] = -1;
+  }
+  if (g_pipe_out_wanted != 0) {
+    if (pipe(case_out) != 0) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "pipe for the case output");
+    }
+    pipe_out_write = case_out[1];
+  }
+
   int out_pipe[2], err_pipe[2];
   /* The child holds the write end of `live`; the helper keeps the read end for as long as it
    * lives. A write that nobody can read means the helper is gone. */
@@ -3794,7 +3853,11 @@ int main(int argc, char **argv) {
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
-    syscall(SYS_close_range, 3u, ~0u, 0);
+    /* A case's pipes keep the descriptors the routine's contract names, three to read and four
+     * to write. Only the ones the case asked for are placed. */
+    if (pipe_in_read >= 0 && dup2(pipe_in_read, 3) < 0) _exit(126);
+    if (pipe_out_write >= 0 && dup2(pipe_out_write, 4) < 0) _exit(126);
+    syscall(SYS_close_range, 5u, ~0u, 0);
     guest_plan plan;
     memset(&plan, 0, sizeof plan);
     plan.code = code;
@@ -3859,6 +3922,25 @@ int main(int argc, char **argv) {
   if (!st.reaped) kill_and_reap(pid, &st);
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
+  if (case_out[0] >= 0) {
+    if (fcntl(case_out[0], F_SETFL, O_NONBLOCK) == 0) {
+      ssize_t got = read(case_out[0], st.pipe_out, sizeof st.pipe_out);
+      if (got > 0) {
+        st.pipe_out_len = (size_t)got;
+        st.have_pipe_out = 1;
+      }
+    }
+    close(case_out[0]);
+    case_out[0] = -1;
+  }
+  if (case_in[0] >= 0) {
+    close(case_in[0]);
+    case_in[0] = -1;
+  }
+  if (case_out[1] >= 0) {
+    close(case_out[1]);
+    case_out[1] = -1;
+  }
 
   /* The child left before the first guest instruction because it had no file system
    * boundary. The run did not happen, and the reply says why, the same way a host without
@@ -3938,6 +4020,11 @@ int main(int argc, char **argv) {
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (st.have_pipe_out) {
+    out_addf(&b, ",\"pipeOut\":\"");
+    for (size_t i = 0; i < st.pipe_out_len; i++) out_addf(&b, "%02x", st.pipe_out[i]);
+    out_addf(&b, "\"");
+  }
   if (g_calls > 1) {
     /* One entry per call, in order, so a case can check what each call of a re-entrant run
      * returned rather than only the last one. */

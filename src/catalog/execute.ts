@@ -480,6 +480,14 @@ function sameValue(a: string | null, b: string): boolean {
   return left !== null && right !== null && left === right;
 }
 
+/** What the routine wrote to its pipe, against what the case says it must write. */
+function checkPipeOut(plan: CasePlan, reply: RunReply): string {
+  if (plan.pipeOut === undefined) return "";
+  const got = reply.run.pipeOut ?? "";
+  if (got === plan.pipeOut) return "";
+  return "the pipe holds " + (got === "" ? "nothing" : got) + ", the case expects " + plan.pipeOut;
+}
+
 function comparePlan(plan: CasePlan, reply: RunReply): string {
   if (reply.run.outcome !== "returned") {
     const signal = reply.run.signalName === null ? "" : " (" + reply.run.signalName + ")";
@@ -725,6 +733,9 @@ function runV2Cases(
         calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
+        pipeIn: last.pipeIn,
+        pipeInEof: last.pipeInEof,
+        pipeOut: last.pipeOut !== undefined,
         rwInput: true,
         dumpInput: last.post.length > 0,
       });
@@ -738,6 +749,13 @@ function runV2Cases(
         report.executed += 1;
         report.failed += 1;
         report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+        continue;
+      }
+      const pipeMismatch = checkPipeOut(last, reply);
+      if (pipeMismatch !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: pipeMismatch });
         continue;
       }
       const results = reply.run.calls ?? (plans.length === 1 ? [reply.run.result] : []);
@@ -823,6 +841,9 @@ function runV2Cases(
         rwInput: plan.buffers.some((b) => b.writable) || many,
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
+        pipeIn: plan.pipeIn,
+        pipeInEof: plan.pipeInEof,
+        pipeOut: plan.pipeOut !== undefined,
         dumpInput: plan.post.length > 0 || many,
       });
       if (reply.error !== "") {

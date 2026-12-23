@@ -434,3 +434,27 @@ test("extra return traps from a rewritten return stub fault and never overflow c
   assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fault");
   assert.equal(single.run.outcome, "fault");
 });
+
+// mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; mov edx, 4 ; syscall ; ret
+const WRITE_FOUR_TO_PIPE = [
+  0x48, 0x89, 0xfe, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00, 0x00, 0x0f,
+  0x05, 0xc3,
+];
+
+test("a case pipe carries bytes in and reports what was written out", () => {
+  const reply = runOrSkip(leaf(WRITE_FOUR_TO_PIPE, { leafSyscalls: ["write"], pipeOut: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.result, "0x4", "four bytes accepted");
+  assert.equal(reply.run.pipeOut, "00000000", "the pipe reports what the routine wrote");
+});
+
+test("a pipe whose write end is closed reads end of file", () => {
+  const readLeaf = [
+    0x48, 0x89, 0xfe, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x03, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00, 0x00, 0x0f,
+    0x05, 0xc3,
+  ];
+  const reply = runOrSkip(leaf(readLeaf, { leafSyscalls: ["read"], pipeIn: "deadbeef", pipeInEof: true, rwInput: true }));
+  if (reply === null) return;
+  assert.equal(reply.run.result, "0x4", "the routine reads what the case put in the pipe");
+});

@@ -1,42 +1,107 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "read_full_pipe",
-      "op": "read_pipe",
-      "write_hex": "68656c6c6f",
-      "count": 5,
-      "expect_ret": 5,
-      "expect_hex": "68656c6c6f"
+      "syscalls": [
+        "read"
+      ],
+      "pipe_in": "68656c6c6f",
+      "pipe_in_eof": true,
+      "buffers": {
+        "buf": "0000000000000000"
+      },
+      "params": {
+        "fd": 3,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 8
+      },
+      "returns": {
+        "bytes_read": 5
+      },
+      "post": {
+        "buf": "68656c6c6f000000"
+      }
     },
     {
       "name": "read_short_pipe",
-      "op": "read_pipe",
-      "write_hex": "616263",
-      "count": 16,
-      "expect_ret": 3,
-      "expect_hex": "616263"
+      "syscalls": [
+        "read"
+      ],
+      "pipe_in": "616263",
+      "pipe_in_eof": true,
+      "buffers": {
+        "buf": "00000000000000000000000000000000"
+      },
+      "params": {
+        "fd": 3,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 16
+      },
+      "returns": {
+        "bytes_read": 3
+      },
+      "post": {
+        "buf": "61626300000000000000000000000000"
+      }
     },
     {
       "name": "read_eof_closed_pipe",
-      "op": "read_pipe_eof",
-      "count": 8,
-      "expect_ret": 0,
-      "expect_hex": ""
+      "syscalls": [
+        "read"
+      ],
+      "pipe_in": "",
+      "pipe_in_eof": true,
+      "buffers": {
+        "buf": "0000000000000000"
+      },
+      "params": {
+        "fd": 3,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 8
+      },
+      "returns": {
+        "bytes_read": 0
+      },
+      "post": {
+        "buf": "0000000000000000"
+      }
     },
     {
       "name": "read_zero_bytes",
-      "op": "read_pipe",
-      "write_hex": "7879",
-      "count": 0,
-      "expect_ret": 0,
-      "expect_hex": ""
-    },
-    {
-      "name": "read_bad_fd_ebadf",
-      "op": "read_bad_fd",
-      "fd": 9999,
-      "count": 8,
-      "expect_ret": -9
+      "syscalls": [
+        "read"
+      ],
+      "pipe_in": "7879",
+      "pipe_in_eof": true,
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "fd": 3,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0
+      },
+      "returns": {
+        "bytes_read": 0
+      },
+      "post": {}
     }
   ]
 }

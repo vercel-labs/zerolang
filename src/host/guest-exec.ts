@@ -241,6 +241,12 @@ export type GuestRequest = {
    * state carries between them, which is what a case that closes or shares a descriptor needs.
    */
   calls?: readonly Readonly<Record<string, string>>[];
+  /** Bytes the parent puts in the pipe the routine reads at fd 3, as hex. */
+  pipeIn?: string;
+  /** Close the write end of that pipe, so the routine sees end of file. */
+  pipeInEof?: boolean;
+  /** Keep the read end of the pipe the routine writes at fd 4, and report what it wrote. */
+  pipeOut?: boolean;
   /**
    * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
    * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
@@ -569,6 +575,12 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
       args.push(pairs.join(","));
     }
   }
+  if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
+    args.push("--pipe-in");
+    args.push(req.pipeIn);
+  }
+  if (req.pipeInEof === true) args.push("--pipe-in-eof");
+  if (req.pipeOut === true) args.push("--pipe-out");
   if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
     args.push("--allow-syscalls");
     args.push(req.leafSyscalls.join(","));
