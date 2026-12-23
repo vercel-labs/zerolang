@@ -399,6 +399,22 @@ type DynamicRelocTable = {
   entsize: number;
 };
 
+type RelocWork = {
+  entries: number;
+};
+
+function hasOverlappingIntervals(intervals: readonly ByteInterval[]): boolean {
+  if (intervals.length < 2) return false;
+  const sorted: ByteInterval[] = intervals.slice();
+  sorted.sort((a, b) => (a.lo !== b.lo ? a.lo - b.lo : a.hi - b.hi));
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1] as ByteInterval;
+    const cur = sorted[i] as ByteInterval;
+    if (cur.lo < prev.hi) return true;
+  }
+  return false;
+}
+
 function parseRelOrRelaTable(
   bytes: Uint8Array,
   fileOff: number,
@@ -406,6 +422,7 @@ function parseRelOrRelaTable(
   entSize: number,
   target: ForeignTargetId,
   out: ByteInterval[],
+  work: RelocWork,
 ): ForeignElfError | null {
   if (tableSize === 0) return null;
   if (tableSize % entSize !== 0) {
@@ -416,9 +433,10 @@ function parseRelOrRelaTable(
     return fail("elf-malformed", "relocation table extends past end of file");
   }
   const count = tableSize / entSize;
-  if (out.length + count > MAX_ELF_RELOCS) {
+  if (work.entries + count > MAX_ELF_RELOCS || out.length + count > MAX_ELF_RELOCS) {
     return fail("elf-reloc-unsupported", `relocation count exceeds ${String(MAX_ELF_RELOCS)} cap`);
   }
+  work.entries += count;
   for (let i = 0; i < count; i++) {
     const pos = fileOff + i * entSize;
     const rOffset = readU64Safe(bytes, pos);
@@ -445,6 +463,7 @@ function parseRelrTable(
   fileOff: number,
   tableSize: number,
   out: ByteInterval[],
+  work: RelocWork,
 ): ForeignElfError | null {
   if (tableSize === 0) return null;
   if (tableSize % 8 !== 0) {
@@ -455,6 +474,9 @@ function parseRelrTable(
     return fail("elf-malformed", "RELR table extends past end of file");
   }
   const count = tableSize / 8;
+  if (work.entries + count > MAX_ELF_RELOCS) {
+    return fail("elf-reloc-unsupported", `relocation count exceeds ${String(MAX_ELF_RELOCS)} cap`);
+  }
   let where: number | null = null;
   for (let i = 0; i < count; i++) {
     const pos = fileOff + i * 8;
@@ -469,15 +491,17 @@ function parseRelrTable(
       if (addrHi === null) {
         return fail("elf-malformed", "RELR target interval overflows safe integer range");
       }
-      if (out.length >= MAX_ELF_RELOCS) {
+      if (work.entries >= MAX_ELF_RELOCS || out.length >= MAX_ELF_RELOCS) {
         return fail("elf-reloc-unsupported", `relocation count exceeds ${String(MAX_ELF_RELOCS)} cap`);
       }
+      work.entries += 1;
       out.push({ lo: addr, hi: addrHi });
       where = addrHi;
     } else {
       if (where === null) {
         return fail("elf-malformed", "RELR bitmap entry appeared before any base address");
       }
+      let emitted = 0;
       for (let bit = 1; bit < 64; bit++) {
         const isSet = bit < 32 ? ((lo >>> bit) & 1) !== 0 : ((hiWord >>> (bit - 32)) & 1) !== 0;
         if (isSet) {
@@ -486,11 +510,19 @@ function parseRelrTable(
           if (slot === null || slotHi === null) {
             return fail("elf-malformed", "RELR bitmap target overflows safe integer range");
           }
-          if (out.length >= MAX_ELF_RELOCS) {
+          if (work.entries >= MAX_ELF_RELOCS || out.length >= MAX_ELF_RELOCS) {
             return fail("elf-reloc-unsupported", `relocation count exceeds ${String(MAX_ELF_RELOCS)} cap`);
           }
+          work.entries += 1;
+          emitted += 1;
           out.push({ lo: slot, hi: slotHi });
         }
+      }
+      if (emitted === 0) {
+        if (work.entries >= MAX_ELF_RELOCS) {
+          return fail("elf-reloc-unsupported", `relocation count exceeds ${String(MAX_ELF_RELOCS)} cap`);
+        }
+        work.entries += 1;
       }
       const nextWhere = addSafe(where, 63 * 8);
       if (nextWhere === null) {
@@ -944,6 +976,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   // through the PT_LOAD virtual-address map (refusing any p_offset disagreement so a decoy
   // dynamic table cannot hide real relocations), and cross-checked against allocated sections.
   const relocIntervals: ByteInterval[] = [];
+  const relocWork: RelocWork = { entries: 0 };
   if (dynFileOff !== null) {
     if (dynFileSize === 0 || dynMemSize !== dynFileSize) {
       return fail(
@@ -966,27 +999,54 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     }
     const dynRes = parseDynamicRelocTables(bytes, mappedDynOff, dynFileSize);
     if (dynRes.ok === false) return dynRes;
+    const dynTableVaIntervals: ByteInterval[] = [];
+    const dynTableFileIntervals: ByteInterval[] = [];
+    const dynTableFileOffs: number[] = [];
     for (let i = 0; i < dynRes.tables.length; i++) {
       const tbl = dynRes.tables[i] as DynamicRelocTable;
       const tblOff = vaRangeToFileOffset(loadSegments, tbl.va, tbl.size);
       if (tblOff === null) {
         return fail("elf-malformed", `dynamic relocation table at 0x${tbl.va.toString(16)} is not mapped by a PT_LOAD segment`);
       }
+      const vaHi = addSafe(tbl.va, tbl.size);
+      const fileHi = addSafe(tblOff, tbl.size);
+      if (vaHi === null || fileHi === null) {
+        return fail("elf-malformed", "dynamic relocation table range overflows safe integer range");
+      }
+      dynTableVaIntervals.push({ lo: tbl.va, hi: vaHi });
+      dynTableFileIntervals.push({ lo: tblOff, hi: fileHi });
+      dynTableFileOffs.push(tblOff);
+    }
+    if (hasOverlappingIntervals(dynTableVaIntervals) || hasOverlappingIntervals(dynTableFileIntervals)) {
+      return fail("elf-reloc-conflict", "PT_DYNAMIC relocation tables overlap");
+    }
+    for (let i = 0; i < dynRes.tables.length; i++) {
+      const tbl = dynRes.tables[i] as DynamicRelocTable;
+      const tblOff = dynTableFileOffs[i] as number;
       const err =
         tbl.kind === "relr"
-          ? parseRelrTable(bytes, tblOff, tbl.size, relocIntervals)
-          : parseRelOrRelaTable(bytes, tblOff, tbl.size, tbl.entsize, target, relocIntervals);
+          ? parseRelrTable(bytes, tblOff, tbl.size, relocIntervals, relocWork)
+          : parseRelOrRelaTable(bytes, tblOff, tbl.size, tbl.entsize, target, relocIntervals, relocWork);
       if (err !== null) return err;
     }
 
-    // Cross-check SHF_ALLOC relocation sections against PT_DYNAMIC tables.
+    // Cross-check SHF_ALLOC relocation sections against PT_DYNAMIC tables and reject overlaps.
+    const allocRelocVaIntervals: ByteInterval[] = [];
+    const allocRelocFileIntervals: ByteInterval[] = [];
     for (let i = 0; i < sections.length; i++) {
       const sec = sections[i] as SectionHeader;
       if ((sec.flags & SHF_ALLOC) === 0 || sec.size === 0) continue;
       if (sec.type !== SHT_RELA && sec.type !== SHT_REL && sec.type !== SHT_RELR) continue;
+      const secVaHi = addSafe(sec.addr, sec.size);
+      const secFileHi = addSafe(sec.offset, sec.size);
+      if (secVaHi === null || secFileHi === null) {
+        return fail("elf-malformed", "allocated relocation section range overflows safe integer range");
+      }
+      allocRelocVaIntervals.push({ lo: sec.addr, hi: secVaHi });
+      allocRelocFileIntervals.push({ lo: sec.offset, hi: secFileHi });
       const expectedKind = sec.type === SHT_RELA ? "rela" : sec.type === SHT_REL ? "rel" : "relr";
       const covered = dynRes.tables.some(
-        (t) => t.kind === expectedKind && sec.addr >= t.va && sec.addr + sec.size <= t.va + t.size,
+        (t) => t.kind === expectedKind && sec.addr >= t.va && secVaHi <= t.va + t.size,
       );
       if (!covered) {
         return fail(
@@ -995,9 +1055,15 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
         );
       }
     }
+    if (hasOverlappingIntervals(allocRelocVaIntervals) || hasOverlappingIntervals(allocRelocFileIntervals)) {
+      return fail("elf-reloc-conflict", "allocated relocation sections overlap");
+    }
   } else {
     // No PT_DYNAMIC: still audit any SHF_ALLOC relocation sections (such as static-glibc .rela.iplt),
-    // verifying each section's sh_offset matches its PT_LOAD-mapped sh_addr.
+    // verifying each section's sh_offset matches its PT_LOAD-mapped sh_addr and rejecting overlaps.
+    const allocRelocSecs: { sec: SectionHeader; fileOff: number }[] = [];
+    const allocRelocVaIntervals: ByteInterval[] = [];
+    const allocRelocFileIntervals: ByteInterval[] = [];
     for (let i = 0; i < sections.length; i++) {
       const sec = sections[i] as SectionHeader;
       if ((sec.flags & SHF_ALLOC) === 0 || sec.size === 0) continue;
@@ -1009,14 +1075,42 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
           `allocated relocation section at 0x${sec.addr.toString(16)} disagrees with PT_LOAD mapping`,
         );
       }
+      const secVaHi = addSafe(sec.addr, sec.size);
+      const secFileHi = addSafe(mappedSecOff, sec.size);
+      if (secVaHi === null || secFileHi === null) {
+        return fail("elf-malformed", "allocated relocation section range overflows safe integer range");
+      }
+      allocRelocVaIntervals.push({ lo: sec.addr, hi: secVaHi });
+      allocRelocFileIntervals.push({ lo: mappedSecOff, hi: secFileHi });
+      allocRelocSecs.push({ sec, fileOff: mappedSecOff });
+    }
+    if (hasOverlappingIntervals(allocRelocVaIntervals) || hasOverlappingIntervals(allocRelocFileIntervals)) {
+      return fail("elf-reloc-conflict", "allocated relocation sections overlap");
+    }
+    for (let i = 0; i < allocRelocSecs.length; i++) {
+      const item = allocRelocSecs[i] as { sec: SectionHeader; fileOff: number };
+      const sec = item.sec;
+      const mappedSecOff = item.fileOff;
       if (sec.type === SHT_RELA) {
-        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, sec.entsize || 24, target, relocIntervals);
+        const entSize = sec.entsize === 0 ? 24 : sec.entsize;
+        if (entSize !== 24) {
+          return fail("elf-reloc-unsupported", `unsupported SHT_RELA sh_entsize ${String(entSize)}, expected 24`);
+        }
+        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, 24, target, relocIntervals, relocWork);
         if (err !== null) return err;
       } else if (sec.type === SHT_REL) {
-        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, sec.entsize || 16, target, relocIntervals);
+        const entSize = sec.entsize === 0 ? 16 : sec.entsize;
+        if (entSize !== 16) {
+          return fail("elf-reloc-unsupported", `unsupported SHT_REL sh_entsize ${String(entSize)}, expected 16`);
+        }
+        const err = parseRelOrRelaTable(bytes, mappedSecOff, sec.size, 16, target, relocIntervals, relocWork);
         if (err !== null) return err;
       } else if (sec.type === SHT_RELR) {
-        const err = parseRelrTable(bytes, mappedSecOff, sec.size, relocIntervals);
+        const entSize = sec.entsize === 0 ? 8 : sec.entsize;
+        if (entSize !== 8) {
+          return fail("elf-reloc-unsupported", `unsupported SHT_RELR sh_entsize ${String(entSize)}, expected 8`);
+        }
+        const err = parseRelrTable(bytes, mappedSecOff, sec.size, relocIntervals, relocWork);
         if (err !== null) return err;
       }
     }
