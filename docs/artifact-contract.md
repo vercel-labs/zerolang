@@ -758,6 +758,18 @@ Statically accepted bytes are still treated as hostile.
   stderr sizes, and wall clock.
 - The guest runs the public cases, the evaluator's hidden differential cases, and all
   prior unaffected regression cases.
+- A catalog case enters its routine through the helper's case mode. `--regs` sets the
+  leaf's entry registers, listing `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, `rax`, `r10`, and
+  `r11`; a register the list omits keeps the default (the input buffer in `rdi`, its length
+  in `rsi`, zero in the rest). `rsp` and `rip` are refused, as is any name the stub does not
+  load. `--rw-input` maps the input region writable so a routine with a write parameter can
+  store into it, and the default stays read-only. `--dump-input FILE` writes the input
+  region back after the run, read by the tracer at the return trap, so a case compares its
+  post images. All three are refused for whole-program runs, and `--regs` is refused on an
+  AArch64 helper. The built-in AArch64 emulator has no case mode, so a request that names
+  any of the three is refused with `case-mode-unsupported` instead of being dropped. A run
+  that faults, traps, or times out returns its structured verdict with no post image:
+  `inputAfter` is absent because the guest never reached its return trap.
 - A failure returns structured JSON: `range_id`, `offset`, `instruction_bytes`,
   `violated_invariant`, the minimized failing input, expected versus actual output,
   and, when a predicted trace was supplied, the first divergent instruction offset with
