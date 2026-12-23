@@ -759,3 +759,48 @@ test("a pipe mismatch names sizes and prefixes, never the whole image", () => {
   assert.match(detail, /the pipe holds 4 bytes \(00000000\), the case expects 4096 bytes \(abab/);
   assert.ok(detail.length < 200, `the message is ${String(detail.length)} characters`);
 });
+
+test("a sink case gives the pipe and checks only the return", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "sink",
+      syscalls: ["write"],
+      pipe_out_sink: true,
+      buffers: { buf: "00000000" },
+      params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+      returns: { bytes_written: 4 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/write@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  const single = parsed.value.cases[0];
+  assert.ok(single !== undefined);
+  if (single === undefined) return;
+  assert.equal(single.pipeOutSink, true);
+  assert.equal(single.pipeOut, undefined, "a sink case states no pipe bytes");
+});
+
+test("a case cannot both expect pipe bytes and discard them", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "both",
+      syscalls: ["write"],
+      pipe_out: "00000000",
+      pipe_out_sink: true,
+      buffers: { buf: "00000000" },
+      params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+      returns: { bytes_written: 4 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/write@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-pipe-out-sink");
+});
