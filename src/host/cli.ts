@@ -50,11 +50,12 @@ import {
   DEFAULT_WASM_FUZZ_SHOW,
   runWasmFuzz,
 } from "../wasm/fuzz.ts";
+import { parseHexSource } from "../verify/parse-hex.ts";
 import {
   lineAtOffset,
   MAX_GAP_FILL,
-  measureHexWithGaps,
-  parseHexWithGaps,
+  measureParsedHexWithGaps,
+  parseHexWithGapsFromSource,
   type ByteSourceMap,
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -1517,7 +1518,11 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     if (text === null) {
       return fuzzRefusal("source-unreadable", options.sourcePath, 0);
     }
-    const measured = measureHexWithGaps(text, MAX_GAP_FILL);
+    const parsedSource = parseHexSource(text);
+    if (parsedSource.ok === false) {
+      return fuzzRefusal(parsedSource.error.code, parsedSource.error.message, parsedSource.error.line);
+    }
+    const measured = measureParsedHexWithGaps(parsedSource.source, MAX_GAP_FILL);
     if (measured.ok === false) {
       return fuzzRefusal(measured.error.code, measured.error.message, measured.error.line);
     }
@@ -1531,7 +1536,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         0,
       );
     }
-    const parsed = parseHexWithGaps(text, options.sourcePath, options.elf.length);
+    const parsed = parseHexWithGapsFromSource(parsedSource.source, options.sourcePath, options.elf.length);
     if (parsed.ok === false) {
       return fuzzRefusal(parsed.error.code, parsed.error.message, parsed.error.line);
     }

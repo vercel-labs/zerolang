@@ -37,6 +37,7 @@ import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
+  digestBuffer,
   digestBytes,
   digestText,
   sealReceipt,
@@ -131,7 +132,7 @@ import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
-import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
@@ -3223,7 +3224,7 @@ function writePackFile(outPath: string, buffer: Buffer, executable: boolean): Pa
 /**
  * `zero pack`: writes exact raw bytes from an authored `.hex` file to `--out`.
  *
- * Strips comments and fills skipped ruler offsets with `0x00` bytes via `parseHexWithGaps`.
+ * Strips comments and fills skipped ruler offsets with `0x00` bytes via `packHexWithGaps`.
  * Never assembles, relocates, or synthesizes any instruction byte.
  */
 function packCommand(args: Args): number {
@@ -3243,35 +3244,18 @@ function packCommand(args: Args): number {
       file + " is " + String(input.size) + " bytes, past the " + String(PACK_FILE_MAX_BYTES) + "-byte pack input bound",
     );
   }
-  const text = input.text;
-  const rawParsed = parseHexInput(text);
-  if (rawParsed.ok === false) {
+  const packed = packHexWithGaps(input.text);
+  if (packed.ok === false) {
     emit(JSON.stringify({
       ok: false,
-      code: rawParsed.error.code,
-      message: rawParsed.error.message,
-      line: rawParsed.error.line,
+      code: packed.error.code,
+      message: packed.error.message,
+      line: packed.error.line,
       file,
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const parsed = parseHexWithGaps(text, file);
-  if (parsed.ok === false) {
-    emit(JSON.stringify({
-      ok: false,
-      code: parsed.error.code,
-      message: parsed.error.message,
-      line: parsed.error.line,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
-  const bytes = parsed.map.bytes;
-  const buffer = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    buffer[i] = bytes[i] as number;
-  }
-  const written = writePackFile(outPath, buffer, executable);
+  const written = writePackFile(outPath, packed.buffer, executable);
   if (written.ok === false) {
     return refuse(written.code, written.message);
   }
@@ -3280,9 +3264,9 @@ function packCommand(args: Args): number {
     code: "packed",
     file,
     out: outPath,
-    bytes: bytes.length,
-    gaps: bytes.length - rawParsed.bytes.length,
-    sha256: digestBytes(bytes),
+    bytes: packed.buffer.length,
+    gaps: packed.gaps,
+    sha256: digestBuffer(packed.buffer),
     executable,
   }, null, 2));
   return EXIT_OK;
