@@ -84,7 +84,19 @@ const MAX_BUFFER_BYTES = 65_536;
  * bound the work a case file can ask the verifier to hold, whatever the input cap says. */
 const MAX_STEPS = 64;
 const MAX_PLANNED_BYTES = 8 << 20;
+const MAX_DECODE_BYTES = 1 << 20;
+const MAX_DECODE_CHARS = 4 << 20;
 const U64_MAX_DEC = "18446744073709551615";
+
+type DecodeBudget = {
+  chars: number;
+  bytes: number;
+  exhausted: boolean;
+};
+
+type HexDecodeResult =
+  | { ok: true; bytes: number[] }
+  | { ok: false; code: "hex" | "large" | "budget" };
 
 function refuse(code: string, message: string): CasesResult {
   return { ok: false, code, message };
@@ -94,23 +106,52 @@ function sortedKeys(obj: JsonObject): string[] {
   return [...obj.keys].sort();
 }
 
-function hexBytes(text: string): number[] | null {
-  const clean = text.trim();
-  if (clean.length === 0) return [];
-  let out = "";
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean.charAt(i);
-    if (ch === " " || ch === "\n" || ch === "\t" || ch === "\r" || ch === "_") continue;
-    out += ch;
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
+function decodeHex(
+  text: string,
+  budget: DecodeBudget,
+  maxBytes: number,
+  cache: Map<string, number[]>,
+): HexDecodeResult {
+  const cached = cache.get(text);
+  if (cached !== undefined) {
+    if (cached.length > maxBytes) return { ok: false, code: "large" };
+    return { ok: true, bytes: cached };
   }
-  if ((out.length & 1) !== 0) return null;
+  if (budget.chars + text.length > MAX_DECODE_CHARS) {
+    budget.exhausted = true;
+    return { ok: false, code: "budget" };
+  }
+  budget.chars += text.length;
   const bytes: number[] = [];
-  for (let i = 0; i < out.length; i += 2) {
-    const pair = out.slice(i, i + 2);
-    if (!/^[0-9a-fA-F]{2}$/.test(pair)) return null;
-    bytes.push(Number.parseInt(pair, 16));
+  let hi = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 32 || ch === 10 || ch === 9 || ch === 13 || ch === 95) continue;
+    const nib = hexNibble(ch);
+    if (nib < 0) return { ok: false, code: "hex" };
+    if (hi < 0) {
+      hi = nib;
+    } else {
+      if (bytes.length >= maxBytes) return { ok: false, code: "large" };
+      if (budget.bytes + 1 > MAX_DECODE_BYTES) {
+        budget.exhausted = true;
+        return { ok: false, code: "budget" };
+      }
+      budget.bytes += 1;
+      bytes.push((hi << 4) | nib);
+      hi = -1;
+    }
   }
-  return bytes;
+  if (hi >= 0) return { ok: false, code: "hex" };
+  cache.set(text, bytes);
+  return { ok: true, bytes };
 }
 
 function stripZeros(dec: string): string {
@@ -208,16 +249,6 @@ function returnByName(contract: RoutineContract, name: string): ContractReturn |
   return null;
 }
 
-/** Byte length of a buffer spec, whichever shape it takes. */
-function specSize(spec: BufferSpec): number {
-  return typeof spec === "string" ? hexBytes(spec)?.length ?? -1 : spec.size;
-}
-
-/** A post or buffer spec as bytes when it is simply hex, which is the usual case. */
-function specHex(spec: BufferSpec): number[] | null {
-  return typeof spec === "string" ? hexBytes(spec) : null;
-}
-
 /**
  * Reads the 8-byte word form: a size plus the words themselves, each a number or a pointer
  * into the image written as `<buffer>+<offset>`.
@@ -258,7 +289,13 @@ function parseWords(raw: JsonValue): BufferSpec | null {
   return { size, words };
 }
 
-function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<string, BufferSpec>): CaseParamArg | null {
+function parseParamArg(
+  raw: JsonValue,
+  param: ContractParam,
+  bufferSizes: ReadonlyMap<string, number>,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
+): CaseParamArg | null {
   if (param.kind === "int") {
     const dec = scalarDec(raw);
     return dec === null ? null : { kind: "u64", dec };
@@ -281,10 +318,8 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));
     if (buffer === null || offset === null || offset < 0) return null;
-    const spec = buffers[buffer];
-    if (spec === undefined) return null;
-    const size = specSize(spec);
-    if (size < 0) return null;
+    const size = bufferSizes.get(buffer);
+    if (size === undefined || size < 0) return null;
     const span = param.span_bytes;
     const declared = span.op === "const" ? span.value : -1;
     const lenRaw = objGet(obj, "len");
@@ -297,12 +332,18 @@ function parseParamArg(raw: JsonValue, param: ContractParam, buffers: Record<str
   if (keys.length !== 1 || keys[0] !== "bytes") return null;
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
-  const bytes = hexBytes(hex);
-  if (bytes === null || bytes.length !== bytesKind) return null;
+  const decoded = decodeHex(hex, budget, bytesKind, hexCache);
+  if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
   return param.kind === "f32" ? { kind: "f32", hex: hex.trim() } : { kind: "vec4f", hex: hex.trim() };
 }
 
-function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Record<string, BufferSpec>): CaseReturnExpectation | null {
+function parseReturnExpectation(
+  raw: JsonValue,
+  ret: ContractReturn,
+  bufferSizes: ReadonlyMap<string, number>,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
+): CaseReturnExpectation | null {
   if (ret.kind === "int") {
     if (raw.kind === "num" && raw.value < 0) {
       if (!ret.signed) return null;
@@ -324,10 +365,8 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     const buffer = asString(objGet(obj, "buffer"));
     const offset = asSafeInt(objGet(obj, "offset"));
     if (buffer === null || offset === null || offset < 0) return null;
-    const spec = buffers[buffer];
-    if (spec === undefined) return null;
-    const size = specSize(spec);
-    if (size < 0 || offset > size) return null;
+    const size = bufferSizes.get(buffer);
+    if (size === undefined || size < 0 || offset > size) return null;
     return { kind: "span", buffer, offset, len: 0 };
   }
   if (ret.kind === "ptr_alias") {
@@ -351,8 +390,8 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
   }
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
-  const bytes = hexBytes(hex);
-  if (bytes === null || bytes.length !== bytesKind) return null;
+  const decoded = decodeHex(hex, budget, bytesKind, hexCache);
+  if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
   const toleranceRaw = objGet(obj, "tolerance");
   let tolerance: number | undefined = undefined;
   if (toleranceRaw !== null) {
@@ -370,9 +409,11 @@ function parseStep(
   item: JsonObject,
   at: string,
   contract: RoutineContract,
-  buffers: Record<string, BufferSpec>,
+  bufferSizes: ReadonlyMap<string, number>,
   writableSpan: boolean,
   coverage: boolean,
+  budget: DecodeBudget,
+  hexCache: Map<string, number[]>,
 ): { ok: true; step: CatalogStep } | { ok: false; code: string; message: string } {
   const bad = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
   const paramsRaw = asObj(objGet(item, "params"));
@@ -381,7 +422,8 @@ function parseStep(
   for (const p of contract.abi.params) {
     const valueRaw = objGet(paramsRaw, p.name);
     if (valueRaw === null) return bad("case-missing-param", at + " is missing parameter " + p.name);
-    const parsed = parseParamArg(valueRaw, p, buffers);
+    const parsed = parseParamArg(valueRaw, p, bufferSizes, budget, hexCache);
+    if (budget.exhausted) return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
     if (parsed === null) return bad("case-param-value", at + " has an invalid value for parameter " + p.name);
     params[p.name] = parsed;
   }
@@ -400,7 +442,8 @@ function parseStep(
         if (coverage === true) continue;
         return bad("case-missing-return", at + " is missing return " + r.name);
       }
-      const parsed = parseReturnExpectation(valueRaw, r, buffers);
+      const parsed = parseReturnExpectation(valueRaw, r, bufferSizes, budget, hexCache);
+      if (budget.exhausted) return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
       if (parsed === null) return bad("case-return-value", at + " has an invalid expectation for return " + r.name);
       returns[r.name] = parsed;
     }
@@ -416,18 +459,27 @@ function parseStep(
     if (pObj === null) return bad("case-post", at + " post must be an object");
     for (const key of pObj.keys) {
       const value = objGet(pObj, key) as JsonValue;
-      const declared = buffers[key];
-      if (declared === undefined) return bad("case-post-buffer", at + " post names undeclared buffer " + key);
+      const declaredSize = bufferSizes.get(key);
+      if (declaredSize === undefined) return bad("case-post-buffer", at + " post names undeclared buffer " + key);
       const image = asString(value);
       let spec: BufferSpec | null = image;
+      let specBytes = -1;
       if (image !== null) {
-        if (hexBytes(image) === null) return bad("case-post-hex", at + " post image for " + key + " is not hexadecimal");
+        const decoded = decodeHex(image, budget, MAX_BUFFER_BYTES, hexCache);
+        if (!decoded.ok) {
+          if (decoded.code === "budget") return bad("cases-decode-budget", "the cases exceed the hex decode work budget");
+          if (decoded.code === "large") return bad("case-post-length", at + " post image for " + key + " must keep the buffer length");
+          return bad("case-post-hex", at + " post image for " + key + " is not hexadecimal");
+        }
+        specBytes = decoded.bytes.length;
       } else {
-        spec = parseWords(value);
-        if (spec === null) return bad("case-post-image", at + " post image for " + key + " is neither hex nor 8-byte words");
+        const words = parseWords(value);
+        if (words === null) return bad("case-post-image", at + " post image for " + key + " is neither hex nor 8-byte words");
+        spec = words;
+        specBytes = typeof words === "string" ? -1 : words.size;
       }
       if (spec === null) return bad("case-post-image", at + " post image for " + key + " is missing");
-      if (specSize(declared) !== specSize(spec)) {
+      if (declaredSize !== specBytes) {
         return bad("case-post-length", at + " post image for " + key + " must keep the buffer length");
       }
       if (!writableSpan) return bad("case-post-readonly", at + " has a post image but no parameter is writable");
@@ -450,7 +502,7 @@ function parseStep(
      * that no comparison covers. Sizes are already bounded by MAX_BUFFER_BYTES, since a post
      * image must keep its buffer's length. */
     for (const key of Object.keys(post)) {
-      const size = specSize(post[key] as BufferSpec);
+      const size = bufferSizes.get(key) ?? -1;
       if (size < 0 || size % 4 !== 0) {
         return bad("case-post-tolerance-width", at + " post image for " + key + " is not a whole number of 32-bit lanes");
       }
@@ -460,9 +512,9 @@ function parseStep(
 }
 
 /** The bytes a case's buffers occupy before any step is planned. */
-function bufferBytes(buffers: Record<string, BufferSpec>): number {
+function bufferBytes(bufferSizes: ReadonlyMap<string, number>): number {
   let total = 0;
-  for (const name of Object.keys(buffers)) total += Math.max(0, specSize(buffers[name] as BufferSpec));
+  for (const size of bufferSizes.values()) total += Math.max(0, size);
   return total;
 }
 
@@ -487,6 +539,8 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
 
   const seen = new Set<string>();
   const out: CatalogCase[] = [];
+  const hexCache = new Map<string, number[]>();
+  const decodeBudget: DecodeBudget = { chars: 0, bytes: 0, exhausted: false };
   let plannedBytes = 0;
   for (let i = 0; i < list.length; i++) {
     const at = "cases[" + String(i) + "]";
@@ -513,6 +567,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     seen.add(name);
 
     const buffers: Record<string, BufferSpec> = {};
+    const bufferSizes = new Map<string, number>();
     const buffersRaw = objGet(item, "buffers");
     if (buffersRaw !== null) {
       const b = asObj(buffersRaw);
@@ -521,15 +576,20 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         const value = objGet(b, key) as JsonValue;
         const image = asString(value);
         if (image !== null) {
-          const bytes = hexBytes(image);
-          if (bytes === null) return refuse("case-buffer-hex", at + " buffer " + key + " is not hexadecimal");
-          if (bytes.length > MAX_BUFFER_BYTES) return refuse("case-buffer-large", at + " buffer " + key + " exceeds " + String(MAX_BUFFER_BYTES));
+          const decoded = decodeHex(image, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+          if (!decoded.ok) {
+            if (decoded.code === "budget") return refuse("cases-decode-budget", "the cases exceed the hex decode work budget");
+            if (decoded.code === "large") return refuse("case-buffer-large", at + " buffer " + key + " exceeds " + String(MAX_BUFFER_BYTES));
+            return refuse("case-buffer-hex", at + " buffer " + key + " is not hexadecimal");
+          }
           buffers[key] = image;
+          bufferSizes.set(key, decoded.bytes.length);
           continue;
         }
         const words = parseWords(value);
         if (words === null) return refuse("case-buffer-words", at + " buffer " + key + " is neither hex nor 8-byte words");
         buffers[key] = words;
+        bufferSizes.set(key, typeof words === "string" ? 0 : words.size);
       }
       /* A pointer word names a buffer, so the check waits until every buffer is known. */
       for (const key of Object.keys(buffers)) {
@@ -537,9 +597,8 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         if (typeof spec === "string") continue;
         for (const word of spec.words) {
           if (typeof word === "number") continue;
-          const target = buffers[word.buffer];
-          if (target === undefined) return refuse("case-buffer-pointer", at + " points buffer " + key + " at undeclared buffer " + word.buffer);
-          const size = specSize(target);
+          const size = bufferSizes.get(word.buffer);
+          if (size === undefined) return refuse("case-buffer-pointer", at + " points buffer " + key + " at undeclared buffer " + word.buffer);
           if (size < 0 || word.offset > size) {
             return refuse("case-buffer-pointer", at + " points buffer " + key + " past the end of " + word.buffer);
           }
@@ -561,6 +620,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
       syscalls = names;
     }
+    const caseBufBytes = bufferBytes(bufferSizes);
     const stepsRaw = objGet(item, "steps");
     if (stepsRaw !== null) {
       if (objGet(item, "params") !== null || objGet(item, "returns") !== null || objGet(item, "post") !== null) {
@@ -572,6 +632,12 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       if (stepList.length > MAX_STEPS) {
         return refuse("case-steps-too-many", at + " names " + String(stepList.length) + " steps, more than the " + String(MAX_STEPS) + " a case may have");
       }
+      /* A file may ask for a bounded amount of planned work: every step plans the case's
+       * buffers again, so buffers times steps is what the verifier would hold. */
+      plannedBytes += caseBufBytes * stepList.length;
+      if (plannedBytes > MAX_PLANNED_BYTES) {
+        return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
+      }
       const steps: CatalogStep[] = [];
       for (let j = 0; j < stepList.length; j++) {
         const stepObj = asObj(stepList[j] as JsonValue);
@@ -581,20 +647,18 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
             return refuse("case-step-unknown-key", at + " step " + String(j) + " has unknown key " + key);
           }
         }
-        const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, buffers, writableSpan, coverage);
+        const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
         if (!parsedStep.ok) return refuse(parsedStep.code, parsedStep.message);
         steps.push(parsedStep.step);
-      }
-      /* A file may ask for a bounded amount of planned work: every step plans the case's
-       * buffers again, so buffers times steps is what the verifier would hold. */
-      plannedBytes += bufferBytes(buffers) * steps.length;
-      if (plannedBytes > MAX_PLANNED_BYTES) {
-        return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
       }
       out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls });
       continue;
     }
-    const single = parseStep(item, at, contract, buffers, writableSpan, coverage);
+    plannedBytes += caseBufBytes;
+    if (plannedBytes > MAX_PLANNED_BYTES) {
+      return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
+    }
+    const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     out.push({ name, buffers, ...single.step, coverage, syscalls });
   }

@@ -88,7 +88,13 @@ function isWritable(param: ContractParam): boolean {
  * yields one plan per step, all over the same buffer layout, so the image a step leaves
  * behind is the image the next step reads.
  */
-type CaseLayout = { buffers: PlannedBuffer[]; image: number[]; pinned: boolean; base: number };
+type CaseLayout = {
+  buffers: PlannedBuffer[];
+  bufferByName: Map<string, PlannedBuffer>;
+  image: number[];
+  pinned: boolean;
+  base: number;
+};
 
 /** One step's worth of expectations, as the planner reads them. */
 type PlannedStep = {
@@ -111,7 +117,7 @@ function inputBaseFor(pin: number, length: number): number {
 /** A word as a 64-bit value: a literal, or the address of a buffer plus an offset. */
 function wordValue(word: BufferWord, layout: CaseLayout): number | null {
   if (typeof word === "number") return Number.isSafeInteger(word) && word >= 0 ? word : null;
-  const target = layout.buffers.find((b) => b.name === word.buffer);
+  const target = layout.bufferByName.get(word.buffer);
   if (target === undefined) return null;
   return layout.base + target.offset + word.offset;
 }
@@ -170,7 +176,15 @@ function planLayout(
   for (const step of steps) {
     for (const name of Object.keys(step.post)) if (wordForm(step.post[name] as BufferSpec)) pinned = true;
   }
-  const layout: CaseLayout = { buffers, image, pinned, base: pinned ? inputBaseFor(INPUT_PIN, image.length) : 0 };
+  const bufferByName = new Map<string, PlannedBuffer>();
+  for (const b of buffers) bufferByName.set(b.name, b);
+  const layout: CaseLayout = {
+    buffers,
+    bufferByName,
+    image,
+    pinned,
+    base: pinned ? inputBaseFor(INPUT_PIN, image.length) : 0,
+  };
 
   if (pinned) {
     for (const buffer of buffers) {
