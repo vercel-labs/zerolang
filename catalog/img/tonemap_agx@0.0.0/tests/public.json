@@ -1,6 +1,49 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "mid_gray", "rgb": [0.18, 0.18, 0.18, 0.0] },
-    { "name": "bright_red", "rgb": [8.0, 0.1, 0.05, 0.0] }
+    {
+      "name": "mid_gray",
+      "buffers": {
+        "consts": "b5ac573f60602d3d17922d3d00000000cca1a03d52e3603fcca1a03d000000001040a23dda21a23d840f613f000000005533993f5eaa58bdc8f858bd000000002cbfc8bd9071933f01cbc8bd000000001cd0cabd29accabd6256933f000000003baa3840abaaaa3ecdcc4c3e2549123effe6db2e38954741103e783d0000803f000078415c8f20c214aeff41a8c6dbc0bf0edc3eb3eaf33d240b18bb00000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "linear_rgb": {
+          "bytes": "ec51383eec51383eec51383e00000000"
+        }
+      },
+      "returns": {
+        "mapped_rgb": {
+          "bytes": "554cfe3e5555fe3ee555fe3e00000000",
+          "tolerance": 0.0001
+        }
+      }
+    },
+    {
+      "name": "bright_red",
+      "buffers": {
+        "consts": "b5ac573f60602d3d17922d3d00000000cca1a03d52e3603fcca1a03d000000001040a23dda21a23d840f613f000000005533993f5eaa58bdc8f858bd000000002cbfc8bd9071933f01cbc8bd000000001cd0cabd29accabd6256933f000000003baa3840abaaaa3ecdcc4c3e2549123effe6db2e38954741103e783d0000803f000078415c8f20c214aeff41a8c6dbc0bf0edc3eb3eaf33d240b18bb00000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 64
+        },
+        "linear_rgb": {
+          "bytes": "00000041cdcccc3dcdcc4c3d00000000"
+        }
+      },
+      "returns": {
+        "mapped_rgb": {
+          "bytes": "0000803fd432233fd5d21d3f00000000",
+          "tolerance": 0.0001
+        }
+      }
+    }
   ]
 }

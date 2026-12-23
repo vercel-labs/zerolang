@@ -36,6 +36,8 @@ export type CatalogCase = {
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, string>;
+  /** When set, every post image is compared as 32-bit float lanes within this tolerance. */
+  postTolerance?: number;
   /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
   coverage: boolean;
 };
@@ -298,7 +300,15 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const item = asObj(list[i] as JsonValue);
     if (item === null) return refuse("case-object", at + " must be an object");
     for (const key of item.keys) {
-      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post" && key !== "coverage") {
+      if (
+        key !== "name" &&
+        key !== "buffers" &&
+        key !== "params" &&
+        key !== "returns" &&
+        key !== "post" &&
+        key !== "coverage" &&
+        key !== "post_tolerance"
+      ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
     }
@@ -378,7 +388,28 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
     }
 
-    out.push({ name, buffers, params, returns, post, coverage: asBool(objGet(item, "coverage")) === true });
+    const toleranceRaw = objGet(item, "post_tolerance");
+    let postTolerance: number | undefined = undefined;
+    if (toleranceRaw !== null) {
+      const number =
+        typeof toleranceRaw === "object" && toleranceRaw.kind === "num" ? (toleranceRaw as { value: number }).value : null;
+      if (number === null || !(number >= 0) || !Number.isFinite(number)) {
+        return refuse("case-post-tolerance", at + " post_tolerance must be a non-negative number");
+      }
+      postTolerance = number;
+    }
+    if (postTolerance !== undefined) {
+      /* A tolerant image is read as 32-bit lanes, so a partial lane would leave trailing bytes
+       * that no comparison covers. Sizes are already bounded by MAX_BUFFER_BYTES, since a post
+       * image must keep its buffer's length. */
+      for (const key of Object.keys(post)) {
+        const bytes = hexBytes(post[key] as string);
+        if (bytes === null || bytes.length % 4 !== 0) {
+          return refuse("case-post-tolerance-width", at + " post image for " + key + " is not a whole number of 32-bit lanes");
+        }
+      }
+    }
+    out.push({ name, buffers, params, returns, post, postTolerance, coverage: asBool(objGet(item, "coverage")) === true });
   }
   return { ok: true, value: { cases: out } };
 }
