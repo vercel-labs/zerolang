@@ -3,7 +3,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -93,7 +93,7 @@ test("runProjectFuzz refuses a symlinked tests/fuzz.json", () => {
     assert.equal(res.kind, "refusal");
     if (res.kind === "refusal") {
       assert.equal(res.code, "fuzz-config-invalid");
-      assert.match(res.detail, /symbolic link/);
+      assert.match(res.detail, /cannot open tests\/fuzz\.json:.*(symbolic link|ELOOP)/i);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -114,7 +114,8 @@ test("fuzz refuses a symlinked --stdin-seed file", () => {
     const err = JSON.parse(res.stderr) as Record<string, unknown>;
     assert.equal(err["ok"], false);
     assert.equal(err["error"], "stdin-unreadable");
-    assert.match(String(err["detail"]), /not a regular file/);
+    const hasNoFollow = (constants.O_NOFOLLOW ?? 0) !== 0;
+    assert.equal(err["detail"], hasNoFollow ? link : link + " is not a regular file");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
