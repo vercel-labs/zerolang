@@ -85,6 +85,7 @@ export type ExceptionCoverage = {
 export type ProjectFuzzReport = {
   ok: boolean;
   code: string;
+  message?: string;
   project: string;
   target: string;
   mode: "elf" | "wasm-interp";
@@ -549,18 +550,22 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     requireNamespaces,
   );
 
+  const projectReport: ProjectFuzzReport = {
+    ok: fuzzRes.report.ok,
+    code: fuzzRes.report.code,
+    project: project.dir,
+    target: project.file.target,
+    mode: "elf",
+    derived_syscalls: derivedSyscalls,
+    allow_syscalls: chosenSyscalls,
+    exception_coverage: coverage,
+    fuzz: fuzzRes.report,
+  };
+  if (fuzzRes.report.message !== undefined) {
+    projectReport.message = fuzzRes.report.message;
+  }
   return {
     kind: "report",
-    report: {
-      ok: fuzzRes.report.ok,
-      code: fuzzRes.report.code,
-      project: project.dir,
-      target: project.file.target,
-      mode: "elf",
-      derived_syscalls: derivedSyscalls,
-      allow_syscalls: chosenSyscalls,
-      exception_coverage: coverage,
-      fuzz: fuzzRes.report,
-    },
+    report: projectReport,
   };
 }
