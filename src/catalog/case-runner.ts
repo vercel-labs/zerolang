@@ -86,65 +86,54 @@ function isWritable(param: ContractParam): boolean {
  * yields one plan per step, all over the same buffer layout, so the image a step leaves
  * behind is the image the next step reads.
  */
-export function planCaseSteps(
-  one: CatalogCase,
-  contract: RoutineContract,
-): { ok: true; plans: CasePlan[] } | { ok: false; code: string; message: string } {
-  if (one.steps === undefined) {
-    const planned = planCase(one, contract);
-    if (!planned.ok) return planned;
-    return { ok: true, plans: [planned.plan] };
-  }
-  const plans: CasePlan[] = [];
-  for (const step of one.steps) {
-    const planned = planCase(
-      {
-        name: one.name,
-        buffers: one.buffers,
-        params: step.params,
-        returns: step.returns,
-        post: step.post,
-        postTolerance: step.postTolerance,
-        coverage: one.coverage,
-      },
-      contract,
-    );
-    if (!planned.ok) return planned;
-    plans.push(planned.plan);
-  }
-  return { ok: true, plans };
-}
+type CaseLayout = { buffers: PlannedBuffer[]; image: number[]; pinned: boolean; base: number };
 
+/** One step's worth of expectations, as the planner reads them. */
+type PlannedStep = {
+  params: Record<string, CaseParamArg>;
+  returns: Record<string, CaseReturnExpectation>;
+  post: Record<string, BufferSpec>;
+  postTolerance?: number;
+};
 
 /** Where a pinned run places its image, matching the helper's right-aligned mapping. */
 const PAGE_BYTES = 4096;
 /* A hole in a leaf run's address space, well clear of the code, stack and input defaults. */
 const INPUT_PIN = 0x2000_0000_0000;
+
 function inputBaseFor(pin: number, length: number): number {
   const pages = length === 0 ? 0 : Math.ceil(length / PAGE_BYTES) * PAGE_BYTES;
   return pin + PAGE_BYTES + pages - length;
 }
 
-/** True when any buffer or post image in the case holds a pointer into the image. */
-function needsInputAddress(one: CatalogCase): boolean {
-  const hasWords = (spec: BufferSpec): boolean => typeof spec !== "string";
-  for (const name of Object.keys(one.buffers)) if (hasWords(one.buffers[name] as BufferSpec)) return true;
-  for (const name of Object.keys(one.post)) if (hasWords(one.post[name] as BufferSpec)) return true;
-  return false;
+/** A word as a 64-bit value: a literal, or the address of a buffer plus an offset. */
+function wordValue(word: BufferWord, layout: CaseLayout): number | null {
+  if (typeof word === "number") return Number.isSafeInteger(word) && word >= 0 ? word : null;
+  const target = layout.buffers.find((b) => b.name === word.buffer);
+  if (target === undefined) return null;
+  return layout.base + target.offset + word.offset;
 }
 
-export function planCase(one: CatalogCase, contract: RoutineContract): PlanResult {
-  const byName = new Map<string, ContractParam>();
-  for (const p of contract.abi.params) byName.set(p.name, p);
-
+/**
+ * The image and buffer offsets for a whole case, shared by every step it makes. One layout for
+ * the case is what keeps a pointer a step stored true for the steps after it, and gives every
+ * step's parameters the alignment the offsets were chosen for.
+ */
+function planLayout(
+  one: CatalogCase,
+  contract: RoutineContract,
+  steps: readonly PlannedStep[],
+): { ok: true; layout: CaseLayout } | { ok: false; code: string; message: string } {
   const bufferNames = Object.keys(one.buffers);
   const alignFor = new Map<string, number>();
-  for (const p of contract.abi.params) {
-    const arg = one.params[p.name];
-    if (arg === undefined || arg.kind !== "span") continue;
-    const current = alignFor.get(arg.buffer) ?? BUFFER_ALIGN;
-    const own = p.kind === "ptr" || p.kind === "struct_ptr" ? p.align : 1;
-    alignFor.set(arg.buffer, Math.max(current, own, BUFFER_ALIGN));
+  for (const step of steps) {
+    for (const p of contract.abi.params) {
+      const arg = step.params[p.name];
+      if (arg === undefined || arg.kind !== "span") continue;
+      const current = alignFor.get(arg.buffer) ?? BUFFER_ALIGN;
+      const own = p.kind === "ptr" || p.kind === "struct_ptr" ? p.align : 1;
+      alignFor.set(arg.buffer, Math.max(current, own, BUFFER_ALIGN));
+    }
   }
 
   const buffers: PlannedBuffer[] = [];
@@ -157,17 +146,59 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     while (image.length < offset) image.push(0);
     for (const byte of bytes) image.push(byte);
     let writable = false;
-    for (const p of contract.abi.params) {
-      const arg = one.params[p.name];
-      if (arg !== undefined && arg.kind === "span" && arg.buffer === name && isWritable(p)) writable = true;
+    for (const step of steps) {
+      for (const p of contract.abi.params) {
+        const arg = step.params[p.name];
+        if (arg !== undefined && arg.kind === "span" && arg.buffer === name && isWritable(p)) writable = true;
+      }
     }
     buffers.push({ name, offset, bytes, writable });
   }
 
+  /* The guest right-aligns this image against the top of its input region, so the base moves
+   * with the image length: a length that is not a multiple of the strictest alignment would
+   * hand an aligned routine a misaligned pointer even though every declared offset is aligned.
+   * Padding at the end keeps the base aligned and changes no buffer's bytes. */
+  let imageAlign = BUFFER_ALIGN;
+  for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
+  while (image.length % imageAlign !== 0) image.push(0);
+
+  const wordForm = (spec: BufferSpec): boolean => typeof spec !== "string";
+  let pinned = bufferNames.some((name) => wordForm(one.buffers[name] as BufferSpec));
+  for (const step of steps) {
+    for (const name of Object.keys(step.post)) if (wordForm(step.post[name] as BufferSpec)) pinned = true;
+  }
+  const layout: CaseLayout = { buffers, image, pinned, base: pinned ? inputBaseFor(INPUT_PIN, image.length) : 0 };
+
+  if (pinned) {
+    for (const buffer of buffers) {
+      const spec = one.buffers[buffer.name] as BufferSpec;
+      if (typeof spec === "string") continue;
+      for (let i = 0; i < spec.words.length; i++) {
+        const value = wordValue(spec.words[i] as BufferWord, layout);
+        if (value === null) {
+          return { ok: false, code: "case-buffer-word", message: `buffer ${buffer.name} has a word that is not a number or a pointer` };
+        }
+        const at = buffer.offset + i * 8;
+        for (let k = 0; k < 8; k++) image[at + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
+        for (let k = 0; k < 8; k++) buffer.bytes[i * 8 + k] = image[at + k] as number;
+      }
+    }
+  }
+  return { ok: true, layout };
+}
+
+/** One step planned against the case's layout. */
+function planStep(
+  one: CatalogCase,
+  step: PlannedStep,
+  layout: CaseLayout,
+  contract: RoutineContract,
+): PlanResult {
   const params: PlannedParam[] = [];
   const vecs: Record<string, number[]> = {};
   for (const p of contract.abi.params) {
-    const arg = one.params[p.name] as CaseParamArg;
+    const arg = step.params[p.name] as CaseParamArg;
     if (arg.kind === "u64") {
       const split = splitU64(arg.dec);
       params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
@@ -179,7 +210,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
       continue;
     }
     if (arg.kind === "span") {
-      const buffer = buffers.find((b) => b.name === arg.buffer);
+      const buffer = layout.buffers.find((b) => b.name === arg.buffer);
       if (buffer === undefined) return { ok: false, code: "case-missing-buffer", message: `parameter ${p.name} points at an undeclared buffer` };
       params.push({ name: p.name, kind: "span", reg: p.reg, offset: buffer.offset + arg.offset, len: arg.len });
       continue;
@@ -202,7 +233,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   const returns: PlannedExpectation[] = [];
   const returnRegs: Record<string, string> = {};
   for (const r of contract.abi.returns) {
-    const expected: CaseReturnExpectation | undefined = one.returns[r.name];
+    const expected: CaseReturnExpectation | undefined = step.returns[r.name];
     if (expected === undefined) continue;
     if (expected.kind === "unchecked") continue;
     if (expected.kind === "u64") {
@@ -237,53 +268,24 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   }
 
   const post: { buffer: string; bytes: number[] }[] = [];
-  for (const name of Object.keys(one.post)) {
-    const spec = one.post[name] as BufferSpec;
+  for (const name of Object.keys(step.post)) {
+    const spec = step.post[name] as BufferSpec;
     if (typeof spec === "string") {
       const bytes = bytesOf(spec);
       if (bytes === null) return { ok: false, code: "case-post-hex", message: `post image for ${name} is not hexadecimal` };
       post.push({ buffer: name, bytes });
       continue;
     }
-    post.push({ buffer: name, bytes: new Array<number>(spec.size).fill(0) });
-  }
-
-  /* The guest right-aligns this image against the top of its input region, so the base moves
-   * with the image length: a length that is not a multiple of the strictest alignment would
-   * hand an aligned routine a misaligned pointer even though every declared offset is aligned.
-   * Padding at the end keeps the base aligned and changes no buffer's bytes. */
-  let imageAlign = BUFFER_ALIGN;
-  for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
-  while (image.length % imageAlign !== 0) image.push(0);
-
-  /* A word buffer or a word post image holds pointers into the image, so the run pins where
-   * the input lands. The helper right-aligns the image in its run, which fixes the base once
-   * the length is known: base = pin + page + pages * page - length. */
-  const pinned = needsInputAddress(one);
-  const base = pinned ? inputBaseFor(INPUT_PIN, image.length) : 0;
-  if (pinned) {
-    for (const entry of post) {
-      const spec = one.post[entry.buffer] as BufferSpec;
-      if (typeof spec === "string") continue;
-      for (let i = 0; i < spec.words.length; i++) {
-        const word = spec.words[i] as BufferWord;
-        const value =
-          typeof word === "number" ? word : base + (buffers.find((b) => b.name === word.buffer)?.offset ?? 0) + word.offset;
-        for (let k = 0; k < 8; k++) entry.bytes[i * 8 + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
+    {
+      const bytes = new Array<number>(spec.size).fill(0);
+      if (layout.pinned) {
+        for (let i = 0; i < spec.words.length; i++) {
+          const value = wordValue(spec.words[i] as BufferWord, layout);
+          if (value === null) return { ok: false, code: "case-post-word", message: `post image for ${name} has a word that is not a number or a pointer` };
+          for (let k = 0; k < 8; k++) bytes[i * 8 + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
+        }
       }
-    }
-    for (const buffer of buffers) {
-      const spec = one.buffers[buffer.name] as BufferSpec;
-      if (typeof spec === "string") continue;
-      for (let i = 0; i < spec.words.length; i++) {
-        const word = spec.words[i] as BufferWord;
-        const value =
-          typeof word === "number" ? word : base + (buffers.find((b) => b.name === word.buffer)?.offset ?? 0) + word.offset;
-        const at = buffer.offset + i * 8;
-        for (let k = 0; k < 8; k++) image[at + k] = Number((BigInt(value) >> BigInt(k * 8)) & BigInt(255));
-        buffer.bytes[i * 8 + 0] = image[at + 0] as number;
-        for (let k = 0; k < 8; k++) buffer.bytes[i * 8 + k] = image[at + k] as number;
-      }
+      post.push({ buffer: name, bytes });
     }
   }
 
@@ -291,16 +293,62 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     ok: true,
     plan: {
       name: one.name,
-      image,
-      buffers,
+      image: layout.image,
+      buffers: layout.buffers,
       params,
       returns,
       returnRegs,
       vecs,
       post,
-      postTolerance: one.postTolerance,
-      inputAddr: pinned ? INPUT_PIN : undefined,
+      postTolerance: step.postTolerance,
+      inputAddr: layout.pinned ? INPUT_PIN : undefined,
       target: contract.target,
+    },
+  };
+}
+
+/**
+ * Plans one case against its contract. Buffers are laid out in declaration order, each
+ * aligned to the strictest alignment any parameter pointing into it declares. A parameter
+ * shape the backends cannot marshal yet is refused as `case-unsupported`, never skipped.
+ */
+export function planCase(one: CatalogCase, contract: RoutineContract): PlanResult {
+  const layout = planLayout(one, contract, [one]);
+  if (!layout.ok) return layout;
+  return planStep(one, one, layout.layout, contract);
+}
+
+/**
+ * Every call a case makes, in order. A single-call case yields one plan; a case with steps
+ * yields one plan per step, all over the same buffer layout, so the image a step leaves
+ * behind is the image the next step reads and the pinned address never moves.
+ */
+export type PlannedCase = {
+  ok: true;
+  count: number;
+  planAt: (index: number) => PlanResult;
+};
+
+export function planCaseSteps(
+  one: CatalogCase,
+  contract: RoutineContract,
+): PlannedCase | { ok: false; code: string; message: string } {
+  if (one.steps === undefined) {
+    return { ok: true, count: 1, planAt: () => planCase(one, contract) };
+  }
+  const layout = planLayout(one, contract, one.steps);
+  if (!layout.ok) return layout;
+  const shared = layout.layout;
+  const steps = one.steps;
+  /* Steps are planned when asked for, never all at once: a case may hold many steps over a
+   * large buffer, and planning them together would copy that buffer's post image per step. */
+  return {
+    ok: true,
+    count: steps.length,
+    planAt: (index: number) => {
+      const step = steps[index];
+      if (step === undefined) return { ok: false, code: "case-step-missing", message: `step ${String(index)} does not exist` };
+      return planStep(one, step, shared, contract);
     },
   };
 }

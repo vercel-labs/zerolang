@@ -74,6 +74,10 @@ export type CasesResult = { ok: true; value: ParsedCases } | { ok: false; code: 
 export const CASES_SCHEMA_V2 = "zerolang-catalog-cases-v2";
 const MAX_CASES = 4096;
 const MAX_BUFFER_BYTES = 65_536;
+/* Steps per case, and the planned images a whole file may ask for: buffers times steps. Both
+ * bound the work a case file can ask the verifier to hold, whatever the input cap says. */
+const MAX_STEPS = 64;
+const MAX_PLANNED_BYTES = 8 << 20;
 const U64_MAX_DEC = "18446744073709551615";
 
 function refuse(code: string, message: string): CasesResult {
@@ -224,7 +228,11 @@ function parseWords(raw: JsonValue): BufferSpec | null {
   const words: BufferWord[] = [];
   for (const entry of list) {
     if (typeof entry === "object" && entry !== null && "kind" in entry && entry.kind === "num") {
-      words.push((entry as { value: number }).value);
+      /* A word is a 64-bit value, so a fraction or a value outside the safe integer range is
+       * refused here rather than reaching the planner, where it would throw mid-run. */
+      const value = (entry as { value: number }).value;
+      if (!Number.isSafeInteger(value) || value < 0) return null;
+      words.push(value);
       continue;
     }
     const text = asString(entry);
@@ -445,6 +453,13 @@ function parseStep(
   return { ok: true, step: { params, returns, post, postTolerance } };
 }
 
+/** The bytes a case's buffers occupy before any step is planned. */
+function bufferBytes(buffers: Record<string, BufferSpec>): number {
+  let total = 0;
+  for (const name of Object.keys(buffers)) total += Math.max(0, specSize(buffers[name] as BufferSpec));
+  return total;
+}
+
 export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResult {
   const root = asObj(raw);
   if (root === null) return refuse("cases-not-object", "cases file must be a JSON object");
@@ -466,6 +481,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
 
   const seen = new Set<string>();
   const out: CatalogCase[] = [];
+  let plannedBytes = 0;
   for (let i = 0; i < list.length; i++) {
     const at = "cases[" + String(i) + "]";
     const item = asObj(list[i] as JsonValue);
@@ -533,6 +549,9 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       const stepList = asArr(stepsRaw);
       if (stepList === null) return refuse("case-steps", at + " steps must be an array");
       if (stepList.length === 0) return refuse("case-steps-empty", at + " names no steps");
+      if (stepList.length > MAX_STEPS) {
+        return refuse("case-steps-too-many", at + " names " + String(stepList.length) + " steps, more than the " + String(MAX_STEPS) + " a case may have");
+      }
       const steps: CatalogStep[] = [];
       for (let j = 0; j < stepList.length; j++) {
         const stepObj = asObj(stepList[j] as JsonValue);
@@ -545,6 +564,12 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, buffers, writableSpan, coverage);
         if (!parsedStep.ok) return refuse(parsedStep.code, parsedStep.message);
         steps.push(parsedStep.step);
+      }
+      /* A file may ask for a bounded amount of planned work: every step plans the case's
+       * buffers again, so buffers times steps is what the verifier would hold. */
+      plannedBytes += bufferBytes(buffers) * steps.length;
+      if (plannedBytes > MAX_PLANNED_BYTES) {
+        return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
       }
       out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps });
       continue;

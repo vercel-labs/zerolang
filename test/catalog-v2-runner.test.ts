@@ -7,7 +7,7 @@ import { ROOT } from "./harness.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { CASES_SCHEMA_V2, parseCases } from "../src/catalog/cases.ts";
-import { planCase } from "../src/catalog/case-runner.ts";
+import { planCase, planCaseSteps, type CasePlan } from "../src/catalog/case-runner.ts";
 import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -368,4 +368,123 @@ test("a word buffer that points at a buffer the case does not declare is refused
     },
   ]);
   assert.notEqual(message, "");
+});
+
+test("every step of a case shares one pinned address and one set of offsets", () => {
+  /* Only the first step posts a word image, and the second passes a different buffer to the
+   * same parameter. One layout for the case keeps the pin and the offsets the same for both. */
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_steps",
+          /* The word form appears in the first step's post only, so a step planned on its own
+           * would forget the pin even though the shared image now holds a pointer. */
+          buffers: { region: "00".repeat(64), header: "00".repeat(8), other: "00".repeat(16) },
+          steps: [
+            {
+              params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { header: { size: 8, words: ["region+0"] } },
+            },
+            {
+              params: { dst: { buffer: "other", offset: 0, len: 16 }, byte: 2, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { other: "02" + "00".repeat(15) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, true, result.ok ? "" : result.message);
+  if (!result.ok) return;
+  const one = result.value.cases[0];
+  assert.ok(one !== undefined);
+  if (one === undefined) return;
+  const plans = planCaseSteps(one, realContract("core/memset@0.0.0"));
+  assert.equal(plans.ok, true, plans.ok ? "" : plans.message);
+  if (!plans.ok) return;
+  assert.equal(plans.count, 2);
+  const builtFirst = plans.planAt(0);
+  const builtSecond = plans.planAt(1);
+  assert.equal(builtFirst.ok, true);
+  assert.equal(builtSecond.ok, true);
+  if (!builtFirst.ok || !builtSecond.ok) return;
+  const first = builtFirst.plan;
+  const second = builtSecond.plan;
+  assert.notEqual(first.inputAddr, undefined, "the case is pinned");
+  assert.equal(second.inputAddr, first.inputAddr, "the second step keeps the same pinned address");
+  assert.deepEqual(
+    second.buffers.map((b) => `${b.name}@${String(b.offset)}`),
+    first.buffers.map((b) => `${b.name}@${String(b.offset)}`),
+    "every step uses the same buffer offsets",
+  );
+});
+
+test("a fractional word in a buffer is refused instead of thrown", () => {
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "fraction",
+          buffers: { header: { size: 8, words: [1.5] } },
+          params: { dst: { buffer: "header", offset: 0, len: 8 }, byte: 1, len: 1 },
+          returns: { dst_out: { param: "dst" } },
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /neither hex nor 8-byte words/);
+});
+
+test("a case with more steps than the cap is refused", () => {
+  const steps = [];
+  for (let i = 0; i < 65; i++) {
+    steps.push({
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+      post: { dst: "01" },
+    });
+  }
+  const parsed = parseJson(JSON.stringify(casesFile([{ name: "too_many", buffers: { dst: "00" }, steps }])));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /steps, more than the 64 a case may have/);
+});
+
+test("a file that asks for more planned bytes than the cap is refused", () => {
+  /* Sixty-four steps over a 64 KiB buffer is four megabytes per case, so a few cases pass the
+   * eight-megabyte budget the file may hold. */
+  const big = "00".repeat(65_536);
+  const steps = [];
+  for (let i = 0; i < 48; i++) {
+    steps.push({
+      params: { dst: { buffer: "dst", offset: 0, len: 1 }, byte: 1, len: 1 },
+      returns: { dst_out: { param: "dst" } },
+    });
+  }
+  const cases = [
+    { name: "wide_one", buffers: { dst: big }, steps },
+    { name: "wide_two", buffers: { dst: big }, steps },
+    { name: "wide_three", buffers: { dst: big }, steps },
+  ];
+  const parsed = parseJson(JSON.stringify(casesFile(cases)));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /planned bytes/);
 });

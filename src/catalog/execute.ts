@@ -638,14 +638,19 @@ function runV2Cases(
       report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: planned.code + ": " + planned.message });
       continue;
     }
-    const many = planned.plans.length > 1;
+    const many = planned.count > 1;
     /* A case with steps carries its state between calls: each call reads the image the one
      * before it left behind, and every step is checked against its own expectations. */
     let image: Uint8Array | null = null;
     let failure = "";
     let ran = 0;
-    for (let stepIndex = 0; stepIndex < planned.plans.length; stepIndex++) {
-      const plan = planned.plans[stepIndex] as CasePlan;
+    for (let stepIndex = 0; stepIndex < planned.count; stepIndex++) {
+      const built = planned.planAt(stepIndex);
+      if (!built.ok) {
+        failure = many ? "step " + String(stepIndex + 1) + ": " + built.code + ": " + built.message : built.code + ": " + built.message;
+        break;
+      }
+      const plan = built.plan as CasePlan;
       const prefix = many ? "step " + String(stepIndex + 1) + ": " : "";
       const regs: Record<string, string> = {};
       for (const p of plan.params) {
@@ -706,7 +711,7 @@ function runV2Cases(
         break;
       }
       image = reply.inputAfter ?? null;
-      if (many && stepIndex + 1 < planned.plans.length && image === null) {
+      if (many && stepIndex + 1 < planned.count && image === null) {
         failure = prefix + "the run did not report the image it left behind";
         break;
       }
