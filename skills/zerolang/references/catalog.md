@@ -1,9 +1,14 @@
 # Routine catalog and contracts
 
-Catalog bundles live under `catalog/<domain>/<name>@<version>/` (102 bundles across 10 domains:
-`arena`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`, 83 x86-64 and
-19 AArch64 including 18 `sys-arm64` syscall wrappers and AArch64 NEON
-`catalog/img/row_dirty_mask64@0.0.0`). `<arch>/code.hex` is the machine-code source (no `code.bin`).
+Catalog bundles live under `catalog/<domain>/<name>@<version>/` (108 bundles across 12 domains:
+`arena`, `cli`, `core`, `geom`, `img`, `math`, `rast`, `rng`, `shade`, `sys`, `sys-arm64`, and
+`utf8`, totaling 17,489 code bytes and 483 public cases across 89 x86-64 and 19 AArch64 bundles,
+including 18 `sys-arm64` syscall wrappers and AArch64 NEON `catalog/img/row_dirty_mask64@0.0.0`).
+`<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles such as `cli/` and
+`utf8/`) is the machine-code source (no `code.bin`). Manifests seal test files under `tests_digest`
+separately from `bundle_digest`, and 73 bundles execute contract-driven `zerolang-catalog-cases-v2`
+public cases (entry integer and `xmm` vector registers, writable buffers, post-image checks,
+multi-step stateful sequences, and bounded syscalls).
 
 ## Validate, verify, and place
 
@@ -43,9 +48,17 @@ zero write --project app --range caller --leaf-hex "ba 0a 00 00 00 e8 36 00 00 0
 zero verify --project app
 ```
 
-## Standalone call tables and contract inference
+## Standalone call tables, ELF symbols, and contract inference
 
 ```sh
 zero verify-leaf --file caller.hex --calls calls.json --caller-va 0x1000
 zero infer-contract --file leaf.hex [--target <id>] [--profile <id>] [--id domain/name]
+zero symbols --elf path/to/binary [--match <substring>]
+zero verify-leaf --elf path/to/binary --symbol <name> [--symbol-va <va>] [--profile <id>]
+zero infer-contract --elf path/to/binary --symbol <name> [--symbol-va <va>] [--profile <id>]
 ```
+
+- `zero symbols` lists `STT_FUNC` and `STT_GNU_IFUNC` symbols in a `linux-x86_64` or
+  `linux-aarch64` ELF64 binary and audits `PT_LOAD` page mapping and `PT_DYNAMIC` relocations.
+- `--elf` with `--symbol` extracts one relocation-free function symbol (auto-detecting the target
+  architecture) and attaches an `elf_symbol` provenance object with `verification_subject_digest`.

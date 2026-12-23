@@ -451,20 +451,17 @@ the contract's memory and register obligations.
 
 ### Which cases run
 
-The guest leaf ABI hands a routine one read-only buffer in `rdi`, its length in `rsi`, and zero in
-`rax`, `rcx`, `rdx`, and `r8` to `r11`. A case runs when the bundle declares exactly that shape and
-the case's fields map onto it, so the mapping is per bundle and explicit:
+Bundles whose `tests/public.json` uses `"schema": "zerolang-catalog-cases-v2"` run directly from
+their `contract.json` layout in the isolated guest. The v2 runner packs every named buffer into one
+input image, sets entry integer and `xmm` vector registers, maps writable buffers and dumps post
+images for comparison, carries modified images across multi-step cases, maps fixed self-referential
+input addresses when declared, and permits bounded per-case syscalls for syscall bundles.
 
-- `core/strlen` runs every case: the buffer is `buf_hex`, the offset is `buf_offset`, and the length
-  register takes `max_len`.
-- `core/parse_i64_dec`, `core/parse_u64_dec`, and `core/parse_u64_hex` run every case: the buffer is
-  `input_hex`, the length register takes the buffer's length, and `rax`, `rcx`, and `rdx` are compared
-  from the run's last traced step.
-
-Every other bundle reports its cases under `skipped` with the reason: a writable buffer, a second
-pointer, a nonzero value in another register, or a file descriptor the guest does not have. A skipped
-case is never counted as a pass. A case that disagrees with its expectation is a refusal:
-`ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
+Legacy v1 `tests/public.json` bundles run only when an explicit leaf-ABI adapter maps their fields
+onto one read-only buffer in `rdi` and its length in `rsi` (`core/strlen`, `core/parse_i64_dec`,
+`core/parse_u64_dec`, and `core/parse_u64_hex`), and report other v1 cases under `skipped` with the
+reason. A skipped case is never counted as a pass. A case that disagrees with its expectation is a
+refusal: `ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
 
 A host that cannot run the helper at all runs no case and says so in `cases.host`. The static
 verdict stands on its own.
