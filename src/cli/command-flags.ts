@@ -9,7 +9,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["audit", ["project", "source", "range", "fuzz-report"]],
   ["verify-leaf", ["hex", "file", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va"]],
   ["infer-contract", ["hex", "file", "target", "profile", "id", "overrides", "calls", "caller-va"]],
-  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file"]],
+  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only"]],
   ["verify-elf", ["elf", "project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd"]],
   ["catalog validate", ["dir", "contract"]],
