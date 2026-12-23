@@ -6587,28 +6587,28 @@ function buildSingleScalarQuantQfParts(
         if (kept.length > 0) lines.push("(assert " + (kept.length === 1 ? (kept[0] as string) : "(and " + kept.join(" ") + ")") + ")");
       }
       const omitSelectsInTail = isSplit && target.laneAddr === null && usesSk && hasGoalForall && bsfSym !== null;
-      const droppedTailSyms = new Set<string>();
+      const wideVecSyms = new Set<string>();
+      if (omitSelectsInTail) {
+        for (let h = 0; h < headerDecls.length; h++) {
+          const hd = headerDecls[h] as string;
+          const mW = hd.match(/^\(declare-const (t_\d+) \(_ BitVec (?:128|256|512)\)\)$/);
+          if (mW !== null) wideVecSyms.add(mW[1] as string);
+        }
+      }
+      const droppedVecMemSyms = new Set<string>();
       for (let i = 0; i < activeDefs.length; i++) {
         const ad = activeDefs[i] as string;
         if (ad.startsWith("(= ")) {
           const sp = ad.indexOf(" ", 3);
           const sym = sp > 3 ? ad.slice(3, sp) : "";
           if (omitSelectsInTail && sym !== "" && sym !== bsfSym) {
-            let dropIt = ad.indexOf("(select ") >= 0;
-            if (
-              !dropIt &&
-              droppedTailSyms.size > 0 &&
-              ad.indexOf("(bvadd ") < 0 &&
-              ad.indexOf("(bvsub ") < 0 &&
-              ad.indexOf("(ite tb_") < 0 &&
-              ad.indexOf("zero_extend") < 0 &&
-              ad.indexOf("#x00000000)") < 0 &&
-              ad.indexOf("#x0000000000000000)") < 0
-            ) {
-              const toks = ad.slice(sp + 1).match(/\btb?_\d+\b/g);
+            const rhs = ad.slice(sp + 1);
+            let dropIt = rhs.indexOf("(select ") >= 0;
+            if (!dropIt && droppedVecMemSyms.size > 0 && rhs.indexOf("zero_extend") < 0) {
+              const toks = rhs.match(/\btb?_\d+\b/g);
               if (toks !== null) {
                 for (let ti = 0; ti < toks.length; ti++) {
-                  if (droppedTailSyms.has(toks[ti] as string)) {
+                  if (droppedVecMemSyms.has(toks[ti] as string)) {
                     dropIt = true;
                     break;
                   }
@@ -6616,7 +6616,10 @@ function buildSingleScalarQuantQfParts(
               }
             }
             if (dropIt) {
-              droppedTailSyms.add(sym);
+              // Only propagate through wide vector temps (128/256/512-bit); once a scalar
+              // bitmask (e.g. `t_7` from `vpcmpeqb`/`vpmovmskb`) is severed from memory,
+              // keep every downstream scalar defining assertion (such as `(= t_8 (bvand t_7 t_7))`).
+              if (wideVecSyms.has(sym)) droppedVecMemSyms.add(sym);
               continue;
             }
           }
