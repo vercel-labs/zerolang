@@ -2764,14 +2764,32 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const thenCases = pendingCases.filter((pc) => pc.iteExistsTag?.goalKey === ig.goalKey && pc.iteExistsTag.branch === "then");
     const elseCases = pendingCases.filter((pc) => pc.iteExistsTag?.goalKey === ig.goalKey && pc.iteExistsTag.branch === "else");
     if (thenCases.length > 0 && elseCases.length > 0) {
-      const thenProvedKeys = new Set<string>(thenCases.map((pc) => pc.goalCanonKey));
-      const elseProvedKeys = new Set<string>(elseCases.map((pc) => pc.goalCanonKey));
-      const elseCanonKey = sexprKey(canonOrig(ig.elseExpr));
-      const allThenOk = thenCjs.every((tc) => {
+      const matchesCaseCj = (tc: SExpr, cases: readonly PendingCase[]): boolean => {
+        const tcRawKey = sexprKey(tc);
         const tck = sexprKey(canonOrig(tc));
-        return thenProvedKeys.has(tck) || thenCases.some((pc) => pc.goalKey === sexprKey(tc));
-      });
-      if (allThenOk && (elseProvedKeys.has(elseCanonKey) || elseCases.some((pc) => pc.goalKey === sexprKey(ig.elseExpr)))) {
+        if (provedGoalKeys.has(tcRawKey) || provedGoalKeys.has(tck)) return true;
+        if (cases.some((pc) => pc.goalCanonKey === tck || pc.goalKey === tcRawKey)) return true;
+        const fa = parseForallExpr(tc);
+        if (fa !== null && fa.vars.length === 1) {
+          for (let ci = 0; ci < cases.length; ci++) {
+            const pc = cases[ci] as PendingCase;
+            if (pc.skolems.length !== 1) continue;
+            const sk = pc.skolems[0] as { name: string; sort: string };
+            if (sk.sort !== fa.varSorts[0]) continue;
+            const skSortEnv = new Map<string, SortSig>(origSortEnv);
+            skSortEnv.set(sk.name, { paramSorts: [], retSort: sk.sort });
+            const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sk.name }]]);
+            const instBody = substSexprVars(fa.body, skSubst, new Set<string>());
+            const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+            if (canonShared.budget.exceeded) return false;
+            if (sexprEquals(instCanon, pc.goalCanonExpr)) return true;
+          }
+        }
+        return false;
+      };
+      const elseCjs: SExpr[] = [];
+      flattenAndConjuncts(ig.elseExpr, elseCjs);
+      if (thenCjs.every((tc) => matchesCaseCj(tc, thenCases)) && elseCjs.every((ec) => matchesCaseCj(ec, elseCases))) {
         provedGoalKeys.add(ig.goalKey);
         for (let k = 0; k < thenCases.length; k++) (thenCases[k] as PendingCase).discharged = true;
         for (let k = 0; k < elseCases.length; k++) (elseCases[k] as PendingCase).discharged = true;
@@ -3134,6 +3152,43 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
         if (canonShared.budget.exceeded) return false;
         if (sexprEquals(instCanon, sg.canonExpr)) return true;
+      }
+    }
+
+    // (a') Sound `ite` goal case-split: `(ite C T E)` holds iff every conjunct of `T` holds under `C`
+    //      and every conjunct of `E` holds under `(not C)`.
+    if (isList(req) && req.items.length === 4 && isAtom(req.items[0], "ite")) {
+      const cExpr = req.items[1] as SExpr;
+      const tExpr = req.items[2] as SExpr;
+      const eExpr = req.items[3] as SExpr;
+      const notC: SExpr = { kind: "list", items: [{ kind: "atom", text: "not" }, cExpr] };
+      const tCjs: SExpr[] = [];
+      const eCjs: SExpr[] = [];
+      flattenAndConjuncts(tExpr, tCjs);
+      flattenAndConjuncts(eExpr, eCjs);
+      const wrapImpExpr = (ant: SExpr, cons: SExpr): SExpr => {
+        const cFa = parseForallExpr(cons);
+        if (cFa !== null && cFa.vars.length === 1) {
+          const antFree = new Set<string>();
+          collectFreeSymbols(ant, new Set<string>(), antFree);
+          if (!antFree.has(cFa.vars[0] as string)) {
+            return {
+              kind: "list",
+              items: [
+                { kind: "atom", text: "forall" },
+                (cons as { kind: "list"; items: SExpr[] }).items[1] as SExpr,
+                { kind: "list", items: [{ kind: "atom", text: "=>" }, ant, cFa.body] },
+              ],
+            };
+          }
+        }
+        return { kind: "list", items: [{ kind: "atom", text: "=>" }, ant, cons] };
+      };
+      if (
+        tCjs.every((tc) => isConjunctProved(wrapImpExpr(cExpr, tc))) &&
+        eCjs.every((ec) => isConjunctProved(wrapImpExpr(notC, ec)))
+      ) {
+        return true;
       }
     }
 

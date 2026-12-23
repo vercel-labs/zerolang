@@ -50,11 +50,12 @@ import {
   DEFAULT_WASM_FUZZ_SHOW,
   runWasmFuzz,
 } from "../wasm/fuzz.ts";
+import { parseHexSource } from "../verify/parse-hex.ts";
 import {
   lineAtOffset,
   MAX_GAP_FILL,
-  measureHexWithGaps,
-  parseHexWithGaps,
+  measureParsedHexWithGaps,
+  parseHexWithGapsFromSource,
   type ByteSourceMap,
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -1160,12 +1161,18 @@ function projectFuzzCommand(args: readonly string[]): number {
   let cpuMs: number | null = null;
   let rssBytes: number | null = null;
   let exportName: string | null = null;
+  let wantCoverage = false;
+  let coverageDir: string | null = null;
 
   for (let i = 1; i < args.length; i++) {
     const flag = args[i] as string;
     if (flag === "--json") continue;
     if (flag === "--allow-no-namespaces") {
       requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--coverage") {
+      wantCoverage = true;
       continue;
     }
     const value = args[i + 1];
@@ -1221,6 +1228,9 @@ function projectFuzzCommand(args: readonly string[]): number {
         return EXIT_USAGE;
       }
       rssBytes = n;
+    } else if (flag === "--coverage-dir") {
+      coverageDir = value;
+      wantCoverage = true;
     } else {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -1242,6 +1252,8 @@ function projectFuzzCommand(args: readonly string[]): number {
     cpuMs,
     rssBytes,
     exportName,
+    coverage: wantCoverage,
+    coverageDir,
   });
   if (result.kind === "refusal") {
     if (result.status === EXIT_USAGE) {
@@ -1295,8 +1307,9 @@ const FUZZ_USAGE: readonly string[] = [
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
   "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
   "  own path when the host gives the run no root, and argv carries that path.",
-  "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
-  "  the host could not run.",
+  "  Exit status is 0 when no case faulted and more than half of cases completed cleanly,",
+  "  1 when a case faulted or too few cases completed target execution, 2 when the command",
+  "  or the host could not run.",
 ];
 
 /** The fuzzer's own defaults: what a case may spend, and how many cases a run makes. */
@@ -1516,7 +1529,11 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     if (text === null) {
       return fuzzRefusal("source-unreadable", options.sourcePath, 0);
     }
-    const measured = measureHexWithGaps(text, MAX_GAP_FILL);
+    const parsedSource = parseHexSource(text);
+    if (parsedSource.ok === false) {
+      return fuzzRefusal(parsedSource.error.code, parsedSource.error.message, parsedSource.error.line);
+    }
+    const measured = measureParsedHexWithGaps(parsedSource.source, MAX_GAP_FILL);
     if (measured.ok === false) {
       return fuzzRefusal(measured.error.code, measured.error.message, measured.error.line);
     }
@@ -1530,7 +1547,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         0,
       );
     }
-    const parsed = parseHexWithGaps(text, options.sourcePath, options.elf.length);
+    const parsed = parseHexWithGapsFromSource(parsedSource.source, options.sourcePath, options.elf.length);
     if (parsed.ok === false) {
       return fuzzRefusal(parsed.error.code, parsed.error.message, parsed.error.line);
     }

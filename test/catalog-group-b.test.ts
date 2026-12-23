@@ -315,6 +315,74 @@ tramp_fn = ctypes.CFUNCTYPE(None, ctypes.POINTER(ctypes.c_uint64), ctypes.c_void
 )
 
 loaded = {}
+
+def _num(v):
+    if isinstance(v, dict) and "u64" in v:
+        s = v["u64"]
+        return int(s, 16) if s.lower().startswith("0x") else int(s)
+    return v
+
+def _hex(v):
+    n = _num(v)
+    return format(n, "016x") if isinstance(n, int) and n >= 0 else None
+
+def unpack(c):
+    if "buffers" not in c:
+        return c
+    out = {"name": c["name"]}
+    bufs = c.get("buffers") or {}
+    params = c.get("params") or {}
+    for b, h in bufs.items():
+        out[b + "_hex"] = h
+    for name, p in params.items():
+        if isinstance(p, dict) and "buffer" in p:
+            out[name + "_hex"] = bufs[p["buffer"]]
+            out[name + "_offset"] = p.get("offset", 0)
+            out[name + "_len"] = p.get("len", 0)
+        else:
+            value = _num(p)
+            out[name] = value
+            out[name + "_hex"] = _hex(p)
+    for name, r in (c.get("returns") or {}).items():
+        if isinstance(r, dict) and ("null" in r or "buffer" in r or "param" in r):
+            if "param" in r:
+                out["return_same_as_dst"] = True
+            continue
+        value = _num(r)
+        out["expected_" + name] = value
+        out["expected_" + name + "_hex"] = _hex(r)
+    for b, h in (c.get("post") or {}).items():
+        out["expected_" + b + "_hex"] = h
+    return out
+
+def _alias(o):
+    if "buf_hex" in o and "input_hex" not in o:
+        o["input_hex"] = o["buf_hex"]
+    for key in ("val", "hash", "adler", "crc", "len", "index", "equal", "written"):
+        if "expected_" + key in o:
+            o.setdefault("expected_rax", o["expected_" + key])
+    for key in ("status", "consumed"):
+        if "expected_" + key in o:
+            o.setdefault("expected_rdx" if key == "status" else "expected_rcx", o["expected_" + key])
+    if "expected_rax" in o and "expected_rax_hex" not in o:
+        o["expected_rax_hex"] = format(o["expected_rax"], "016x") if o["expected_rax"] >= 0 else None
+    if "expected_val_hex" in o:
+        o.setdefault("expected_rax_hex", o["expected_val_hex"])
+    if "expected_hash_hex" in o:
+        o.setdefault("expected_rax_hex", o["expected_hash_hex"])
+    if "seed_hex" not in o and isinstance(o.get("seed"), int):
+        o["seed_hex"] = format(o["seed"], "016x")
+    if "arr_hex" in o and "input_u64_hex" not in o:
+        raw = bytes.fromhex(o["arr_hex"])
+        o["input_u64_hex"] = [raw[i:i+8][::-1].hex() for i in range(0, len(raw), 8)]
+    if "expected_dst_hex" in o and "expected_out_hex" not in o:
+        written = o.get("expected_written")
+        o["expected_out_hex"] = o["expected_dst_hex"][: 2 * written] if isinstance(written, int) else o["expected_dst_hex"]
+    if "expected_arr_hex" in o and "expected_u64_hex" not in o:
+        raw = bytes.fromhex(o["expected_arr_hex"])
+        o["expected_u64_hex"] = [raw[i:i+8][::-1].hex() for i in range(0, len(raw), 8)]
+    return o
+
 def load_routine(name):
     if name in loaded:
         return loaded[name]
@@ -328,7 +396,7 @@ def load_routine(name):
     m = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     m.write(code)
     addr = ctypes.addressof(ctypes.c_char.from_buffer(m))
-    loaded[name] = (m, addr, contract["abi"]["preserves"], pub["cases"])
+    loaded[name] = (m, addr, contract["abi"]["preserves"], [_alias(unpack(c)) for c in pub["cases"]])
     return loaded[name]
 
 def call_routine(name, rdi=0, rsi=0, rdx=0):

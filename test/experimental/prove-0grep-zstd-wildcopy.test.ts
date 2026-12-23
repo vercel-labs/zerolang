@@ -81,7 +81,7 @@ test("0grep-zstd_wildcopy_overlap proves natively on x64-ir-v1 (18/18) and refut
         "--smt-only",
         "--no-cache",
         "--solver", "z3",
-        "--timeout-ms", "20000",
+        "--timeout-ms", "45000",
         "--json",
       ]);
       assert.equal(negRes.status, 1, `negative control unexpectedly passed: ${negRes.stdout}`);

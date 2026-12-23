@@ -6,6 +6,7 @@
  * Uses `src/catalog/json.ts` (strict duplicate-key rejection, zero `JSON.parse`).
  */
 
+import { isProofTarget, type ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints } from "./schema.ts";
@@ -14,7 +15,7 @@ import type { RoutineSpec, SpecExpr, SpecSort, U65 } from "./types.ts";
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
 
-export type ProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64";
+export type { ProofTarget };
 
 export type RegBinding = {
   param: string;
@@ -388,7 +389,7 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
     if (target === "linux-aarch64" && !isValidArm64Flag(expr.name)) {
       return `flag '${expr.name}' is not a valid linux-aarch64 NZCV flag (expected n, z, c, v, nf, zf, cf, vf)`;
     }
-    if (target === "wasm32" || target === "wasm64") {
+    if (target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads") {
       return `flag '${expr.name}' is not valid for target ${target}`;
     }
     return null;
@@ -432,7 +433,10 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
         const check = validateX64LocForSort(expr.name, expr.sort, false);
         if (!check.ok) return check.message;
       }
-    } else if ((target === "wasm32" || target === "wasm64") && expr.op === "entry_reg") {
+    } else if (
+      (target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads") &&
+      expr.op === "entry_reg"
+    ) {
       return `entry_reg is not valid for target ${target}`;
     }
     return null;
@@ -598,8 +602,12 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     return { ok: false, code: "hints-schema-mismatch", message: `proof hints schema must be '${HINTS_SCHEMA}'` };
   }
   const targetRaw = asString(objGet(root, "target"));
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
-    return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'" };
+  if (targetRaw === null || !isProofTarget(targetRaw)) {
+    return {
+      ok: false,
+      code: "hints-unsupported-target",
+      message: "proof hints target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', 'wasm64', 'wasm32-threads', or 'wasm64-threads'",
+    };
   }
   const target: ProofTarget = targetRaw;
 
@@ -651,17 +659,20 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           break;
         }
       }
+      const isWasmHintTarget =
+        target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+      const isWasm64HintTarget = target === "wasm64" || target === "wasm64-threads";
       const validLoc =
         rval !== null &&
-        (target === "wasm32" || target === "wasm64"
-          ? isValidWasmLocal(rval) || isValidWasmHexAddr(rval, target === "wasm64")
+        (isWasmHintTarget
+          ? isValidWasmLocal(rval) || isValidWasmHexAddr(rval, isWasm64HintTarget)
           : target === "linux-aarch64"
             ? isValidArm64Reg(rval)
             : isValidX64Reg(rval) || (parsed.minus === null && parseExtendedParamLoc(rval) !== null));
       if (!validLoc || rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }
-      if (target === "wasm32" || target === "wasm64") {
+      if (isWasmHintTarget) {
         const key = rval.startsWith("0x")
           ? "addr:" + rval.toLowerCase()
           : rval.startsWith("local")
@@ -870,9 +881,11 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           break;
         }
       }
+      const isWasmRetTarget =
+        target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
       const validRet =
         lval !== null &&
-        (target === "wasm32" || target === "wasm64"
+        (isWasmRetTarget
           ? isValidWasmLocal(lval)
           : target === "linux-aarch64"
             ? isValidArm64Reg(lval) || isValidArm64Flag(lval)
@@ -881,7 +894,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid ${target} result binding` };
       }
       let locKey: string;
-      if (target === "wasm32" || target === "wasm64") {
+      if (isWasmRetTarget) {
         locKey = lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval;
       } else if (target === "linux-aarch64") {
         const cf = canonicalArm64Flag(lval);

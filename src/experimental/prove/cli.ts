@@ -13,10 +13,15 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
+import {
+  CT_MODEL_IDS,
+  isCtModelId,
+  isProofTarget,
+  type ProofTarget,
+} from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
-import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
@@ -24,7 +29,12 @@ import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../v
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
-import { WASM32_SIMD_PROFILE, WASM64_BROWSER_PROFILE } from "../../wasm/targets.ts";
+import {
+  WASM32_SIMD_PROFILE,
+  WASM32_THREADS_PROFILE,
+  WASM64_BROWSER_PROFILE,
+  WASM64_THREADS_PROFILE,
+} from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
@@ -42,12 +52,14 @@ import {
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type ProofTarget } from "./hints.ts";
+import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm32Threads,
   verifySideChannelWasm64,
+  verifySideChannelWasm64Threads,
   verifySideChannelX64,
   type Arm64CtModelId,
   type CtModelId,
@@ -56,9 +68,16 @@ import {
   type SideChannelSuccess,
   type Wasm32CtModelId,
   type Wasm64CtModelId,
+  type WasmThreadsCtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs, emitWasm64ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
+import {
+  emitWasm32ProofVcs,
+  emitWasm32ThreadsProofVcs,
+  emitWasm64ProofVcs,
+  emitWasm64ThreadsProofVcs,
+  resolveWasmFuncBody,
+} from "./smt-wasm32.ts";
 import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
@@ -922,10 +941,15 @@ function parseOptionalTargetFlag(
 ): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
   const raw = flagValue(flags, "target");
   if (raw === null) return { ok: true, target: null };
-  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32" || raw === "wasm64") {
+  if (isProofTarget(raw)) {
     return { ok: true, target: raw };
   }
-  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'") };
+  return {
+    ok: false,
+    result: usageError(
+      "--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', 'wasm64', 'wasm32-threads', or 'wasm64-threads'",
+    ),
+  };
 }
 
 function loadSpecFromFlags(
@@ -1176,6 +1200,17 @@ function readBoundedBytes(path: string, label: string): { ok: true; bytes: numbe
   }
 }
 
+type ThreadsReceiptFields = {
+  concurrency_model: "single-thread-atomics";
+  shared_memory: boolean;
+  atomics_count: number;
+  proof_scope: "post-instantiation-invocation";
+  blocking_context: "main" | "worker";
+  entry_abi_granted: boolean;
+  ptr_align: 1 | 2 | 4 | 8;
+  host_memory_model_unverified: true;
+};
+
 type PreparedProve =
   | { kind: "done"; result: ExperimentalResult }
   | {
@@ -1183,6 +1218,7 @@ type PreparedProve =
       target: ProofTarget;
       lowering: string;
       irSchema: string | null;
+      threadsReceipt: ThreadsReceiptFields | null;
       proofMode: "full" | "functional" | "side-channel";
       smtOnlyGate: boolean;
       hasSecrets: boolean;
@@ -1272,11 +1308,21 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const cacheEnabled = !noCacheFlag;
 
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
-    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'"));
+  if (!isProofTarget(targetRaw)) {
+    return donePrep(
+      usageError(
+        "--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', 'wasm64', 'wasm32-threads', or 'wasm64-threads'",
+      ),
+    );
   }
   const target: ProofTarget = targetRaw;
-  const isWasmTarget = target === "wasm32" || target === "wasm64";
+  const isWasmThreadsTarget = target === "wasm32-threads" || target === "wasm64-threads";
+  const isWasmTarget = target === "wasm32" || target === "wasm64" || isWasmThreadsTarget;
+  const blockingContextRaw = flagValue(flags, "blocking-context") ?? "main";
+  if (blockingContextRaw !== "main" && blockingContextRaw !== "worker") {
+    return donePrep(usageError("--blocking-context must be 'main' or 'worker'"));
+  }
+  const blockingContext: "main" | "worker" = blockingContextRaw;
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -1304,7 +1350,17 @@ function prepareProve(args: readonly string[]): PreparedProve {
       hintsPath: flagValue(flags, "hints"),
       arch:
         flagValue(flags, "arch") ??
-        (target === "wasm64" ? "wasm64" : target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
+        (target === "wasm64-threads"
+          ? "wasm64-threads"
+          : target === "wasm32-threads"
+            ? "wasm32-threads"
+            : target === "wasm64"
+              ? "wasm64"
+              : target === "wasm32"
+                ? "wasm32"
+                : target === "linux-aarch64"
+                  ? "aarch64"
+                  : null),
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
@@ -1551,28 +1607,26 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const defaultCtModel: CtModelId =
-    target === "wasm64"
-      ? "wasm64-ct-v1"
-      : target === "wasm32"
-        ? "wasm32-ct-v1"
-        : target === "linux-aarch64"
-          ? "aarch64-dit-v1"
-          : "x86_64-doitm-v1";
+    target === "wasm64-threads"
+      ? "wasm64-threads-ct-v1"
+      : target === "wasm32-threads"
+        ? "wasm32-threads-ct-v1"
+        : target === "wasm64"
+          ? "wasm64-ct-v1"
+          : target === "wasm32"
+            ? "wasm32-ct-v1"
+            : target === "linux-aarch64"
+              ? "aarch64-dit-v1"
+              : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
-  if (
-    ctModelRaw !== "x86_64-doitm-v1" &&
-    ctModelRaw !== "x86_64-no-mul-v1" &&
-    ctModelRaw !== "aarch64-dit-v1" &&
-    ctModelRaw !== "wasm32-ct-v1" &&
-    ctModelRaw !== "wasm32-ct-strict-v1" &&
-    ctModelRaw !== "wasm64-ct-v1" &&
-    ctModelRaw !== "wasm64-ct-strict-v1"
-  ) {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1, aarch64-dit-v1, wasm32-ct-v1, wasm32-ct-strict-v1, wasm64-ct-v1, wasm64-ct-strict-v1"));
+  if (!isCtModelId(ctModelRaw)) {
+    return donePrep(usageError("--ct-model must be one of " + CT_MODEL_IDS.join(", ")));
   }
   const ctModel: CtModelId = ctModelRaw;
   const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
   const isWasm64Model = ctModel === "wasm64-ct-v1" || ctModel === "wasm64-ct-strict-v1";
+  const isWasm32ThreadsModel = ctModel === "wasm32-threads-ct-v1";
+  const isWasm64ThreadsModel = ctModel === "wasm64-threads-ct-v1";
   if (target === "wasm32" && !isWasm32Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
   }
@@ -1584,6 +1638,18 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
   if (target !== "wasm64" && isWasm64Model) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64`));
+  }
+  if (target === "wasm32-threads" && !isWasm32ThreadsModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32-threads (use wasm32-threads-ct-v1)`));
+  }
+  if (target !== "wasm32-threads" && isWasm32ThreadsModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32-threads`));
+  }
+  if (target === "wasm64-threads" && !isWasm64ThreadsModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm64-threads (use wasm64-threads-ct-v1)`));
+  }
+  if (target !== "wasm64-threads" && isWasm64ThreadsModel) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64-threads`));
   }
   if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
     return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
@@ -1610,7 +1676,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32" && targetRaw !== "wasm64") {
+    if (!isProofTarget(targetRaw)) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -1641,66 +1707,86 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let sideChannelOk: SideChannelSuccess | null = null;
   if (isWasmTarget) {
     if (hasSecrets && proofMode !== "functional") {
-      const isWasm64 = target === "wasm64";
-      const wasmLeafProfile = isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE;
-      const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
-      let resolvedWasmSelector: string | number = funcSelector as string;
-      if (decWasm.ok) {
-        const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
-        if (!resFunc.ok) {
+      const isWasm64 = target === "wasm64" || target === "wasm64-threads";
+      const wasmLeafProfile = isWasmThreadsTarget
+        ? (isWasm64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE)
+        : (isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE);
+      if (!isWasmThreadsTarget) {
+        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
+        let resolvedWasmSelector: string | number = funcSelector as string;
+        if (decWasm.ok) {
+          const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
+          if (!resFunc.ok) {
+            return donePrep(
+              jsonOut(
+                EXIT_REFUSED,
+                JSON.stringify({
+                  ok: false,
+                  verdict: "ERROR",
+                  code: "prove-func-not-found",
+                  proof_mode: proofMode,
+                  profile: wasmLeafProfile.id,
+                  message: resFunc.message,
+                }),
+              ),
+            );
+          }
+          resolvedWasmSelector = resFunc.funcIndex;
+        }
+        const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
+          profile: wasmLeafProfile,
+          funcSelector: resolvedWasmSelector,
+        });
+        if (!wasmLeafCheck.ok) {
           return donePrep(
             jsonOut(
               EXIT_REFUSED,
               JSON.stringify({
                 ok: false,
-                verdict: "ERROR",
-                code: "prove-func-not-found",
-                proof_mode: proofMode,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: wasmLeafCheck.code,
                 profile: wasmLeafProfile.id,
-                message: resFunc.message,
+                offset: wasmLeafCheck.offset,
+                bytes_hex: wasmLeafCheck.bytesHex,
+                violated_invariant: wasmLeafCheck.violatedInvariant,
+                message: wasmLeafCheck.message,
               }),
             ),
           );
         }
-        resolvedWasmSelector = resFunc.funcIndex;
       }
-      const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
-        profile: wasmLeafProfile,
-        funcSelector: resolvedWasmSelector,
-      });
-      if (!wasmLeafCheck.ok) {
-        return donePrep(
-          jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "VERIFY_FAILED",
-              code: "prove-verify-failed",
-              verify_code: wasmLeafCheck.code,
-              profile: wasmLeafProfile.id,
-              offset: wasmLeafCheck.offset,
-              bytes_hex: wasmLeafCheck.bytesHex,
-              violated_invariant: wasmLeafCheck.violatedInvariant,
-              message: wasmLeafCheck.message,
-            }),
-          ),
-        );
-      }
-      const scRes = isWasm64
-        ? verifySideChannelWasm64(
-            routineBytes,
-            funcSelector as string,
-            parsedSpec.spec,
-            hints,
-            ctModel as Wasm64CtModelId,
-          )
-        : verifySideChannelWasm32(
-            routineBytes,
-            funcSelector as string,
-            parsedSpec.spec,
-            hints,
-            ctModel as Wasm32CtModelId,
-          );
+      const scRes = isWasmThreadsTarget
+        ? (isWasm64
+            ? verifySideChannelWasm64Threads(
+                routineBytes,
+                funcSelector as string,
+                parsedSpec.spec,
+                hints,
+                ctModel as WasmThreadsCtModelId,
+              )
+            : verifySideChannelWasm32Threads(
+                routineBytes,
+                funcSelector as string,
+                parsedSpec.spec,
+                hints,
+                ctModel as WasmThreadsCtModelId,
+              ))
+        : isWasm64
+          ? verifySideChannelWasm64(
+              routineBytes,
+              funcSelector as string,
+              parsedSpec.spec,
+              hints,
+              ctModel as Wasm64CtModelId,
+            )
+          : verifySideChannelWasm32(
+              routineBytes,
+              funcSelector as string,
+              parsedSpec.spec,
+              hints,
+              ctModel as Wasm32CtModelId,
+            );
       if (!scRes.ok) {
         return donePrep(
           jsonOut(
@@ -1917,7 +2003,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           ),
         );
       }
-      const decCheck = decodeLeaf(routineBytes);
+      const decCheck = decodeReachableX64(routineBytes);
       if (!decCheck.ok) {
         return donePrep(
           jsonOut(
@@ -2156,11 +2242,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const emitted =
-    target === "wasm64"
-      ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
-      : target === "wasm32"
-        ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
-        : target === "linux-aarch64"
+    target === "wasm64-threads"
+      ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      : target === "wasm32-threads"
+        ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        : target === "wasm64"
+          ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+          : target === "wasm32"
+            ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+            : target === "linux-aarch64"
           ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits)
           : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
@@ -2197,13 +2287,29 @@ function prepareProve(args: readonly string[]): PreparedProve {
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const lowering =
-    target === "wasm64"
-      ? "wasm64-v1"
-      : target === "wasm32"
-        ? "wasm32-v1"
-        : target === "linux-aarch64"
-          ? (emitted.lowering ?? "arm64-v1")
-          : (emitted.lowering ?? "x64-ir-v1");
+    target === "wasm64-threads"
+      ? "wasm64-threads-v1"
+      : target === "wasm32-threads"
+        ? "wasm32-threads-v1"
+        : target === "wasm64"
+          ? "wasm64-v1"
+          : target === "wasm32"
+            ? "wasm32-v1"
+            : target === "linux-aarch64"
+              ? (emitted.lowering ?? "arm64-v1")
+              : (emitted.lowering ?? "x64-ir-v1");
+  const threadsReceipt: ThreadsReceiptFields | null = isWasmThreadsTarget
+    ? {
+        concurrency_model: "single-thread-atomics",
+        shared_memory: emitted.sharedMemory === true,
+        atomics_count: emitted.atomicsCount ?? 0,
+        proof_scope: "post-instantiation-invocation",
+        blocking_context: blockingContext,
+        entry_abi_granted: false,
+        ptr_align: 1,
+        host_memory_model_unverified: true,
+      }
+    : null;
   const irSchema =
     isWasmTarget
       ? null
@@ -2260,6 +2366,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           vcs: vcSummary,
           solved_queries: [] as SolvedQueryRecord[],
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
+          ...(threadsReceipt !== null ? threadsReceipt : {}),
         }),
       ),
     );
@@ -2308,6 +2415,14 @@ function prepareProve(args: readonly string[]): PreparedProve {
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
+    concurrencyModel: threadsReceipt !== null ? threadsReceipt.concurrency_model : null,
+    sharedMemory: threadsReceipt !== null ? threadsReceipt.shared_memory : null,
+    atomicsCount: threadsReceipt !== null ? threadsReceipt.atomics_count : null,
+    proofScope: threadsReceipt !== null ? threadsReceipt.proof_scope : null,
+    blockingContext: threadsReceipt !== null ? threadsReceipt.blocking_context : null,
+    entryAbiGranted: threadsReceipt !== null ? threadsReceipt.entry_abi_granted : null,
+    ptrAlign: threadsReceipt !== null ? threadsReceipt.ptr_align : null,
+    hostMemoryModelUnverified: threadsReceipt !== null ? threadsReceipt.host_memory_model_unverified : null,
   });
 
   if (cacheEnabled) {
@@ -2358,6 +2473,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             vcs: cached.vcs,
             solved_queries: cached.solved_queries,
             side_channel: buildSideChannelReceipt("proved"),
+            ...(threadsReceipt !== null ? threadsReceipt : {}),
           }),
         ),
       );
@@ -2369,6 +2485,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     target,
     lowering,
     irSchema,
+    threadsReceipt,
     proofMode,
     smtOnlyGate,
     hasSecrets,
@@ -2506,6 +2623,7 @@ function formatProveBatch(
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),
+      ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
     }),
   );
 }

@@ -182,6 +182,27 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.equal(ph, 4096);
     assert.equal(pw, 1638);
     assert.ok(Math.abs(pw / ph - 2000 / 5000) < 0.01, "2000x5000 clamped to 4096 preserves 0.4:1 aspect");
+
+    // Regression: paused camera changes (keys 1/2/3) patch camera+flags uniforms from Wasm constant pool
+    // and redraw once without recomputing the wave field.
+    const camOffMatch = /const CAM_OFFSETS = \[[^\]]+\];[\s\S]*?function cameraOffsetForFlags\(f\)\s*\{[\s\S]*?\n  \}/.exec(html);
+    assert.ok(camOffMatch, "cameraOffsetForFlags helper present in index.html");
+    const cameraOffsetForFlags = new Function(`"use strict"; ${camOffMatch[0]}; return cameraOffsetForFlags;`)() as (
+      f: number,
+    ) => number;
+    for (const flag of [0, 2, 4, 6]) {
+      exp.step_frame(1080, 1080, 3500, flag);
+      const packedCam = new Uint8Array(exp.memory.buffer, 0x485100 + 16, 16).slice();
+      const poolCam = new Uint8Array(exp.memory.buffer, cameraOffsetForFlags(flag), 16);
+      assert.deepEqual(poolCam, packedCam, `camera pool bytes match step_frame uniforms for flags=${flag}`);
+    }
+    const redrawCamMatch = /function redrawAtNewCamera\(\)\s*\{[\s\S]*?\n  \}/.exec(html);
+    assert.ok(redrawCamMatch, "redrawAtNewCamera helper present in index.html");
+    assert.ok(redrawCamMatch[0].includes("writeBuffer(uBuf, 16, memBytes"), "patches camera uniform at offset 16");
+    assert.ok(redrawCamMatch[0].includes("writeBuffer(uBuf, 40, flagsPatch)"), "patches flags uniform at offset 40");
+    assert.ok(redrawCamMatch[0].includes("encodeAndSubmitPass()"), "submits one render pass");
+    assert.ok(!redrawCamMatch[0].includes("step_frame"), "does not recompute wave field in Wasm");
+    assert.ok(html.includes("if (paused && wavesUploaded) redrawAtNewCamera()"), "redraws once on paused camera change");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -153,6 +153,15 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
   { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
   { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
+  // Coverage CLI usage, empty-directory merge refusal, and AArch64 report parity.
+  { args: () => ["coverage"] },
+  { args: () => ["coverage", "merge"] },
+  { args: () => ["coverage", "report"] },
+  { args: (dir) => ["coverage", "merge", "--project", dir, "--counters", join(dir, "missing.covraw.json"), "-o", join(dir, "out.covraw.json")] },
+  { args: (dir) => ["new", join(dir, "arm64-cov"), "--template", "elf64-pie-arm64", "--leaf", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
+  { args: (dir) => ["test", "--project", join(dir, "arm64-cov"), "--coverage", "--coverage-dir", join(dir, "arm64-cov-out")] },
+  { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "json"] },
+  { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "summary"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

@@ -4,6 +4,7 @@
 export {
   runArm64ElfEmu,
   runArm64LeafEmu,
+  type Arm64CoverageSink,
   type EmuElfOptions,
   type EmuLeafOptions,
   type EmuLimits,

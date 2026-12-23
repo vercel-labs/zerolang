@@ -105,10 +105,10 @@ repository assembles, synthesizes, relocates, or rewrites instructions.
 | Property | Current value |
 | --- | --- |
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
-| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser` |
-| Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64) |
+| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads` |
+| Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64), `zerolang-wasm32-threads-v1` / `zerolang-wasm64-threads-v1` (wasm threads) |
 | CLI commands | 33 stable commands (`--version`, `--help`, `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `mcp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
-| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, wasm32, and wasm64, with functional and side-channel proofs) |
+| Experimental commands | Opt-in via `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, wasm32, wasm64, and unshared wasm32-threads / wasm64-threads, with functional and side-channel proofs) |
 | Catalog bundles | 102 across 10 domains (83 x86-64, 19 AArch64, totaling 16,792 code bytes and 383 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
@@ -132,9 +132,10 @@ verification history:
   `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`,
   `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, and `elf64-pie-neon-bti-arm64` ship with pinned
   startup envelopes.
-- **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, and
-  `wasm64-browser` modules, specified in `docs/wasm-contract.md` and described in
-  [WebAssembly modules](https://zerolang.ai/docs/wasm).
+- **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`,
+  `wasm64-browser`, and the four opt-in WebAssembly Threads targets (`wasm32-core-threads`,
+  `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads`), specified in
+  `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
   capacities (project images are bounded by `MAX_IMAGE_BYTES = 1,048,576`). Unused bytes inside a
   range hold trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64, `0x00` on
@@ -181,7 +182,9 @@ The verifier fails closed on any fact it cannot prove:
   `zerolang-avx512-v1`. AArch64 ships `zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1` (with
   platform register `x18` always refused). WebAssembly ships `zerolang-wasm32-leaf-v1`,
   `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1`,
-  `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, and `zerolang-wasm64-browser-v1`.
+  `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, `zerolang-wasm64-browser-v1`,
+  `zerolang-wasm32-threads-v1`, `zerolang-wasm32-browser-threads-v1`,
+  `zerolang-wasm64-threads-v1`, and `zerolang-wasm64-browser-threads-v1`.
 - **CFG, loop, memory, and call proofs:** builds a reducible CFG with dominators, runs forward
   abstract interpretation preserving branch length guards, certifies bounded loop termination,
   checks constant jump tables, verifies declared bounded recursion, enforces stack and callee-saved
@@ -252,15 +255,17 @@ Two opt-in experimental features ship behind `--experimental=<name>` (or `ZERO_E
 Experimental commands may change or be removed without a major release:
 
 - `--experimental=hex-index`: read-only `zero index`, `zero search`, and `zero slice` over `.hex`
-  files across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`, plus `--scope` filtering on
-  check commands. See `docs/experimental/hex-index.md`.
+  files across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and
+  `wasm64-threads`, plus `--scope` filtering on check commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
   functional-correctness proving (`zero prove`) for `linux-x86_64` (scalar, SSE2, AVX2 + BMI1 +
   `bzhi` + `popcnt`, and AVX-512 EVEX integer + opmask, including verified `--callee` and
   `--callee-tail` call summaries), `linux-aarch64` (scalar and ARMv8.0-A NEON integer, including
-  `--smt-only` loop and memory-bounds proofs), `wasm32` (Core, Bulk, and SIMD128), and `wasm64`
-  (Memory64 Core, Bulk, and SIMD128) routines, with constant-time and secret-erasure proofs across
-  scalar and SIMD code on all four targets. Proofs emit frozen `zerolang-proof-receipt-v2` reports,
+  `--smt-only` loop and memory-bounds proofs), `wasm32` (Core, Bulk, and SIMD128), `wasm64`
+  (Memory64 Core, Bulk, and SIMD128), and `wasm32-threads` / `wasm64-threads` (all 67 `0xfe`
+  atomic opcodes on unshared linear memory only; shared memory is unconditionally refused), with
+  constant-time and secret-erasure proofs across all six targets. Proofs emit frozen
+  `zerolang-proof-receipt-v2` reports,
   run on a solver pool behind `--jobs`, support deterministic `--rlimit` step limits and the
   stability regression gate (`pnpm run test:prove:stability`), and cache solved results outside the
   repository. See `docs/experimental/prove.md`.
