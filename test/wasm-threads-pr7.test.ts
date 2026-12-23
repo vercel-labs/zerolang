@@ -908,3 +908,90 @@ test("25. Security Review regressions: post-notify plain write race detected & -
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("26 & 27. Independent security-check regressions: initial shared memory OOM -> clean memory-cap JSON & 4 MiB fill shadow RSS bounded", () => {
+  // 26) Huge shared memory import (min=65536 pages = 4 GiB) under --max-memory 4294967296 must NEVER
+  //     throw an uncaught RangeError; on hosts without 4 GiB free it must emit clean `memory-cap` JSON!
+  const hugeModBytes = makeSharedMod({
+    imported: true,
+    shared: true,
+    minPages: 65536,
+    maxPages: 65536,
+    funcs: [{ name: "main", params: [], results: [I32], body: [0x41, 0] }],
+  });
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-threads-pr7-oom-"));
+  try {
+    const hugePath = join(dir, "huge.wasm");
+    writeFileSync(hugePath, hugeModBytes);
+    const cliHuge = runCli([
+      "trace", "--wasm", hugePath, "--workers", "1", "--max-memory", "4294967296", "--json",
+    ]);
+    // Must ALWAYS emit valid JSON (never crash with uncaught RangeError & empty stdout!)
+    const parsed = JSON.parse(cliHuge.stdout) as { ok: boolean; code?: string; status?: string };
+    if (cliHuge.status !== 0) {
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.code, "memory-cap");
+    } else {
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.status, "completed");
+    }
+
+    // Also test deterministic allocation failure via simulated OOM (replacing global Uint8Array temporarily
+    // would be intrusive; instead verify `min = 65536` against default 16 MiB cap ALWAYS returns `memory-cap`!)
+    const cliDefaultCap = runCli(["trace", "--wasm", hugePath, "--workers", "1", "--json"]);
+    assert.equal(cliDefaultCap.status, 1);
+    const parsedCap = JSON.parse(cliDefaultCap.stdout) as { ok: boolean; code: string };
+    assert.equal(parsedCap.ok, false);
+    assert.equal(parsedCap.code, "memory-cap");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 27) `memory.fill(0, 1, 4 MiB)` with `--workers 1 --detect-races`:
+  //     Paged flat typed-array shadow layout bounds real RSS near the 64 MiB cap (not ~950 MiB!)
+  //     and accurately reports `status: "incomplete"` with `shadowBytesUsed <= maxShadowBytes`.
+  const FOUR_MIB = 4 * 1024 * 1024;
+  const fill4MiBBytes = makeSharedMod({
+    imported: true,
+    shared: true,
+    minPages: 64, // 4 MiB
+    maxPages: 64,
+    funcs: [
+      {
+        name: "fill4m",
+        params: [],
+        results: [I32],
+        body: [
+          0x41, 0, 0x41, 1, 0x41, ...sleb(FOUR_MIB), 0xfc, 0x0b, 0x00, // memory.fill(0, 1, 4 MiB)
+          0x41, 0, 0x2d, 0x00, 0x00, // i32.load8_u([0]) -> 1
+        ],
+      },
+    ],
+  });
+  const rssBefore = process.memoryUsage().rss;
+  const fillRes = runCooperativeThreads(decodeOrFail(fill4MiBBytes), {
+    workers: 1,
+    exportName: "fill4m",
+    aggregateFuel: 10_000_000,
+    maxMemoryBytes: 16 * 1024 * 1024,
+    detectRaces: true,
+  });
+  const rssAfter = process.memoryUsage().rss;
+  const rssDeltaBytes = rssAfter - rssBefore;
+  assert.equal(fillRes.ok, true);
+  if (fillRes.ok) {
+    assert.equal(fillRes.status, "completed");
+    assert.equal(fillRes.workers[0]?.values[0]?.a, 1);
+    assert.notEqual(fillRes.raceLint, null);
+    assert.equal(fillRes.raceLint?.status, "incomplete", "4 MiB fill exceeds 64 MiB shadow cap and must report incomplete");
+    assert.ok(
+      (fillRes.raceLint?.shadowBytesUsed ?? 0) <= (fillRes.raceLint?.maxShadowBytes ?? 0),
+      "accounted shadow bytes must never exceed maxShadowBytes",
+    );
+    // Real RSS growth must stay tightly bounded (well below 160 MiB; old per-byte layout blew up to ~950 MiB!).
+    assert.ok(
+      rssDeltaBytes < 160 * 1024 * 1024,
+      `expected bounded RSS growth (<160 MiB), measured ${String(Math.round(rssDeltaBytes / (1024 * 1024)))} MiB`,
+    );
+  }
+});

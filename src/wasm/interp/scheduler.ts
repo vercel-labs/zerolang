@@ -222,6 +222,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   let memImportMod = "";
   let memImportName = "";
   let memMinPages = 0;
+  let memMinPagesHi = 0;
   let memMaxPages: number | null = null;
   let memMaxPagesHi = 0;
   let memIs64 = false;
@@ -234,6 +235,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       memImportMod = imp.module;
       memImportName = imp.name;
       memMinPages = imp.desc.memoryType.limits.min;
+      memMinPagesHi = imp.desc.memoryType.limits.minHi ?? 0;
       memMaxPages = imp.desc.memoryType.limits.max;
       memMaxPagesHi = imp.desc.memoryType.limits.maxHi ?? 0;
       memIs64 = imp.desc.memoryType.limits.memory64 === true;
@@ -253,7 +255,8 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     options.maxMemoryBytes !== undefined
       ? Math.min(options.maxMemoryBytes, WASM_HARD_MAX_MEMORY_BYTES)
       : DEFAULT_LIMITS.maxMemoryBytes;
-  if (memMinPages * WASM_PAGE_BYTES > maxMemoryBytes) {
+  const initialByteLen = memMinPages * WASM_PAGE_BYTES;
+  if (memMinPagesHi !== 0 || initialByteLen > maxMemoryBytes) {
     return {
       ok: false,
       code: "memory-cap",
@@ -261,8 +264,19 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     };
   }
 
+  let sharedBytes: Uint8Array;
+  try {
+    sharedBytes = new Uint8Array(initialByteLen);
+  } catch {
+    return {
+      ok: false,
+      code: "memory-cap",
+      message: `initial shared memory allocation failed (${String(memMinPages)} pages, ${String(initialByteLen)} bytes)`,
+    };
+  }
+
   const sharedMem: HostMemory = {
-    bytes: new Uint8Array(memMinPages * WASM_PAGE_BYTES),
+    bytes: sharedBytes,
     maxPages: memMaxPages,
     maxPagesHi: memMaxPagesHi,
     isMemory64: memIs64,
