@@ -210,13 +210,35 @@ test("0grep-single_lit_prefilter_avx512 proves natively on x64-ir-v1 and refutes
     "--fragment-exit", "-0x10", "--fragment-exit", "-0x231b6",
     "--smt-only",
     "--solver", hasZ3 ? "z3" : "none",
+    "--jobs", "4",
     "--timeout-ms", "60000",
+    "--no-cache",
   ]);
   assert.equal(res.status, 0, `0grep-single_lit_prefilter_avx512 failed: ${res.stdout} ${res.stderr}`);
-  const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string };
+  const j = JSON.parse(res.stdout) as {
+    ok: boolean;
+    verdict: string;
+    schema: string;
+    vcs: Array<{ name: string; status: string; reduction_status: string; solved_query_digests: string[] }>;
+  };
   assert.equal(j.ok, true);
   assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
+  if (hasZ3) {
+    assert.equal(j.vcs.length, 23);
+    for (const vc of j.vcs) {
+      if (vc.name === "vc_non_vacuity") {
+        assert.equal(vc.status, "sat");
+      } else {
+        assert.equal(vc.status, "unsat", `${vc.name} expected unsat`);
+        assert.equal(vc.reduction_status, "checked", `${vc.name} expected checked reduction`);
+      }
+    }
+    const deadRet = j.vcs.find((v) => v.name === "vc_loop_30_6_ret");
+    const deadInv = j.vcs.find((v) => v.name === "vc_loop_30_7_inv_30");
+    assert.equal(deadRet?.solved_query_digests.length, 2, "dead path vc_loop_30_6_ret should discharge via 2-part checked BV contradiction");
+    assert.equal(deadInv?.solved_query_digests.length, 2, "dead path vc_loop_30_7_inv_30 should discharge via 2-part checked BV contradiction");
+  }
 
   if (hasZ3) {
     const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-slp-avx512-neg-"));
