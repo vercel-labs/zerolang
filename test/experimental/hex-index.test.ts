@@ -862,6 +862,69 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
   assert.equal(syntaxScope.status, 2);
 });
 
+test("scoped verify-wasm-leaf keeps the ABI grant, refuses a flag it does not read, and names it on early refusals", () => {
+  const scoped = (...args: string[]) => runCli(["--experimental=hex-index", "verify-wasm-leaf", ...args]);
+
+  // A body read at `len` passes only through the grant, and the scoped report names it.
+  const granted = scoped("--hex", "00 20 01 2d 00 00 0b", "--target", "wasm32-browser", "--memory-pages", "1", "--scope", "0x0..0x4", "--json");
+  assert.equal(granted.status, 0, granted.stdout + granted.stderr);
+  const grantedBody = JSON.parse(granted.stdout) as {
+    abiGrant: { applied: boolean; maxInputBytes: number | null; functions: unknown };
+    scope: { fullCheckRan: boolean };
+  };
+  assert.equal(grantedBody.scope.fullCheckRan, true);
+  assert.equal(grantedBody.abiGrant.applied, true);
+  assert.equal(grantedBody.abiGrant.maxInputBytes, 4096);
+  assert.deepEqual(grantedBody.abiGrant.functions, [
+    { funcIndex: null, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] },
+  ]);
+
+  // The scoped form honors --no-abi-grant the same way the unscoped one does.
+  const refused = scoped("--hex", "00 20 01 2d 00 00 0b", "--target", "wasm32-browser", "--memory-pages", "1", "--no-abi-grant", "--scope", "0x0..0x4", "--json");
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  const refusedBody = JSON.parse(refused.stdout) as { code: string; abiGrant: unknown };
+  assert.equal(refusedBody.code, "memory-out-of-bounds");
+  assert.deepEqual(refusedBody.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+
+  // --file is a body mode too, so the scoped report names no function index.
+  const fromFile = scoped("--file", "test/fixtures/wasm/ptr-len-read.hex", "--target", "wasm32-browser", "--memory-pages", "1", "--scope", "0x0..0x4", "--json");
+  assert.equal(fromFile.status, 0, fromFile.stdout + fromFile.stderr);
+  assert.deepEqual((JSON.parse(fromFile.stdout) as { abiGrant: { functions: unknown } }).abiGrant.functions, [
+    { funcIndex: null, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] },
+  ]);
+
+  // wasm64 body mode: same grant, same refusal.
+  const granted64 = scoped("--hex", "00 20 01 29 03 00 0b", "--target", "wasm64-core", "--scope", "0x0..0x2", "--json");
+  assert.equal(granted64.status, 0, granted64.stdout + granted64.stderr);
+  assert.equal((JSON.parse(granted64.stdout) as { abiGrant: { applied: boolean } }).abiGrant.applied, true);
+  const refused64 = scoped("--hex", "00 20 01 29 03 00 0b", "--target", "wasm64-core", "--no-abi-grant", "--scope", "0x0..0x2", "--json");
+  assert.equal(refused64.status, 1, refused64.stdout + refused64.stderr);
+  assert.deepEqual((JSON.parse(refused64.stdout) as { abiGrant: unknown }).abiGrant, {
+    applied: false,
+    maxInputBytes: null,
+    functions: [],
+  });
+
+  // A typo the command does not read exits 2 scoped, exactly as it does unscoped.
+  const typo = scoped("--hex", "00 20 01 2d 00 00 0b", "--target", "wasm32-browser", "--scope", "0x0..0x4", "--no-abi-grants");
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /verify-wasm-leaf has no flag --no-abi-grants/);
+
+  // Early exit-1 refusals carry the empty grant too: malformed hex and an unresolved scope.
+  const badHex = scoped("--hex", "zz", "--scope", "0x0..0x1", "--json");
+  assert.equal(badHex.status, 1);
+  assert.deepEqual((JSON.parse(badHex.stdout) as { abiGrant: unknown }).abiGrant, {
+    applied: false,
+    maxInputBytes: null,
+    functions: [],
+  });
+  const badScope = scoped("--wasm", "examples/ocean-wasm/ocean.wasm", "--target", "wasm32-core", "--scope", "missing_export");
+  assert.equal(badScope.status, 1);
+  const badScopeBody = JSON.parse(badScope.stdout) as { code: string; abiGrant: unknown };
+  assert.equal(badScopeBody.code, "scope-not-found");
+  assert.deepEqual(badScopeBody.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+});
+
 // ---------------------------------------------------------------------------
 // 6. 0grep-size (~367k tokens) scaling & navigation measurement
 // ---------------------------------------------------------------------------

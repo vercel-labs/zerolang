@@ -850,6 +850,7 @@ export function buildScopedVerifyWasmLeafPayload(
       message: result.message,
       profile: result.profile,
       target: result.target,
+      abiGrant: result.abiGrant,
       scope: {
         ...makeScopeMeta(scope, false),
         failureInScope: false,
@@ -868,6 +869,7 @@ export function buildScopedVerifyWasmLeafPayload(
     bytesHex: result.bytesHex,
     violatedInvariant: result.violatedInvariant,
     disagreements: result.disagreements,
+    abiGrant: result.abiGrant,
     scope: {
       ...makeScopeMeta(scope, !inScope),
       failureInScope: inScope,

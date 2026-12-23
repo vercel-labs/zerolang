@@ -287,7 +287,10 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
   source (`--file`), checking the instruction allowlist, bounded `i32` and `i64` loops, direct and
   indirect calls, reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI
   memory effects (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf
-  ABI preconditions. A whole module read as a body is refused, so a module goes in with `--wasm`.
+  ABI preconditions. The report names the `(ptr, len)` precondition it assumed in `abiGrant` (callers
+  must supply a span `[ptr, ptr + len)` that does not wrap and lies wholly inside linear memory), and
+  `--no-abi-grant` refuses it. A whole module read as a body is refused, so a module goes in with
+  `--wasm`.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index` (`index`,
   `search`, `slice`, `--scope`) read and check a WebAssembly hex source when `--target` names a
   `wasm32-*` or `wasm64-*` target.

@@ -276,7 +276,7 @@ export const USAGE = [
   "                                          validate a WebAssembly Core + SIMD module",
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
   "                                          step and trace a .wasm module on the built-in interpreter",
-  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
+  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>] [--no-abi-grant]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
   "                                          merge zerolang-covraw-v1 counter files with lineage checking",

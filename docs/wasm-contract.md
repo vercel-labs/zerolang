@@ -138,6 +138,17 @@ offset C-1      : closing 0x0b (end) opcode
 - Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
 - `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build. See section 6.
 
+### Entry leaf ABI precondition
+
+A `.wasm` module has no record of its caller's contract, so the verifier states the one contract it assumes instead of inferring it.
+
+- When a verified entry function's first two parameters are the memory address type (`i32` on `wasm32-*`, `i64` on `wasm64-*`), the verifier assumes them to be a `(ptr, len)` pair: parameter `0` is the start of a caller-supplied span, parameter `1` is its length with `0 <= len <= profile.maxInputBytes` (`4096`), and `ptr + len` does not wrap the address width. Every other parameter and local starts unbounded.
+- The grant bounds `len`, not the span. A proof that relies on it holds only for a caller that supplies a span `[ptr, ptr + len)` lying wholly inside linear memory. `len <= maxInputBytes` alone does not make the span valid, so the caller contract is part of what the report names.
+- Which functions receive the precondition depends on the memory address type. On `wasm32-*`, every defined function that no other function calls (neither directly nor as a resolved indirect target) receives it, so a module can have several granted entry points and several exports. On `wasm64-*`, exactly one function receives it: the one named by `--func`, or the module's single export when no selector is given, and only when nothing calls it, no table references it, and it is not `start`. On both widths a helper that a verified function calls never receives it.
+- The report always names the assumption. `abiGrant.applied` is `true` only when at least one verified entry point received the precondition, `abiGrant.maxInputBytes` is the ceiling it assumed (`null` when nothing was granted), and `abiGrant.functions` lists each entry point with the parameters granted (`params[].index` and `params[].role`, `ptr` or `len`). `funcIndex` is the function's index in a module, and `null` for both body modes: `--hex` and `--file` verify a bare function body with no module around it, so there is no index to name.
+- `zero verify-wasm-leaf --no-abi-grant` refuses the precondition: every parameter starts unbounded, a read or write at an address only the precondition would bound fails with `memory-out-of-bounds`, and the report prints `"abiGrant": { "applied": false, "maxInputBytes": null, "functions": [] }`. A leaf that proves its own bound in code (for example by masking the length) verifies under this flag.
+- A refusal that ends the run before verification (a module past the profile byte cap, malformed hex, or a `--scope` selector that does not resolve) prints the same empty `abiGrant`, so every exit-1 JSON report carries the field. Exit-2 usage errors print no report.
+
 ## 6. Current implementation status
 
 This build implements:
@@ -159,7 +170,8 @@ This build implements:
   the profile's instruction allowlist, bounded `i32` and `i64` loops, direct and indirect calls,
   reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI memory effects
   (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf ABI
-  preconditions. Hand-authored padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
+  preconditions that every report names in `abiGrant` and `--no-abi-grant` turns off. Hand-authored
+  padded-slot templates ship for `wasm32-core`, `wasm32-core-simd`,
   `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-core-simd`, and `wasm64-browser`.
 - The TypeScript interpreter, which steps `wasm32` and `wasm64` (Memory64) modules with fuel,
   wall-clock, memory (64 MiB default, 4 GiB hard `--max-memory` ceiling), and call-depth limits.

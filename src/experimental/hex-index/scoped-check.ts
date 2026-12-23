@@ -22,6 +22,7 @@ import { checkArm64Offsets, lintArm64Source } from "../../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../../catalog/json.ts";
 import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../../catalog/place.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { unknownFlagMessage } from "../../cli/command-flags.ts";
 import { sourceForOffset } from "../../host/source-json.ts";
 import { lintSource } from "../../lint/lint.ts";
 import { checkOffsets } from "../../lint/offsets.ts";
@@ -886,6 +887,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const paramsArg = findFlagValue(args, "--params");
   const resultsArg = findFlagValue(args, "--results");
   const memPagesArg = findFlagValue(args, "--memory-pages");
+  const noAbiGrant = hasFlagToken(args, "--no-abi-grant");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -935,6 +937,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
             message: `module (${String(read.size)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
             profile: profile.id,
             target: profile.target,
+            abiGrant: { applied: false, maxInputBytes: null, functions: [] },
           }),
         );
       }
@@ -945,9 +948,17 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     const resolvedScope = resolveScopeForWasmBinary(scopeSpec, bytes, isWasm64);
     if (resolvedScope.ok === false) {
       if (resolvedScope.code === "scope-unsupported") return usageResult(resolvedScope.message);
-      return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
+      return jsonResult(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: resolvedScope.code,
+          message: resolvedScope.message,
+          abiGrant: { applied: false, maxInputBytes: null, functions: [] },
+        }),
+      );
     }
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions, grantLeafAbiBounds: !noAbiGrant });
     return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
   }
 
@@ -967,6 +978,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
         code: parsed.error.code,
         message: parsed.error.message,
         line: parsed.error.line,
+        abiGrant: { applied: false, maxInputBytes: null, functions: [] },
       }),
     );
   }
@@ -1000,10 +1012,18 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
 
   const resolvedScope = resolveScopeForHexSource(scopeSpec, text, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null);
   if (resolvedScope.ok === false) {
-    return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: resolvedScope.code,
+        message: resolvedScope.message,
+        abiGrant: { applied: false, maxInputBytes: null, functions: [] },
+      }),
+    );
   }
 
-  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext });
+  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext, grantLeafAbiBounds: !noAbiGrant });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 
@@ -1126,6 +1146,10 @@ export function interceptScopedCheck(
   }
   if (hasFlagToken(args, "--scope") === false) {
     return null;
+  }
+  const unknownFlag = unknownFlagMessage(command, args, ["scope"]);
+  if (unknownFlag !== null) {
+    return usageResult(unknownFlag);
   }
   const scopeRaw = findFlagValue(args, "--scope");
   if (scopeRaw === null) {

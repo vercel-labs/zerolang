@@ -13,6 +13,7 @@ import {
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
+  WASM64_LEAF_PROFILE,
   WASM_TEMPLATES,
   checkWasmCallGraphAcyclic,
   materializeWasmTemplate,
@@ -1608,4 +1609,337 @@ test("table.size models [min, max] conservatively when table can grow via start,
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("leaf (ptr, len) ABI grant is reported in the facts and can be refused so the bytes prove their own bounds", () => {
+  // Loads one byte at address `len`: only the granted `0 <= len <= maxInputBytes` makes it safe.
+  const loadAtLen = [0x00, 0x20, 0x01, 0x2d, 0x00, 0x00, 0x0b];
+  // The same read with the length masked to `0..7`: the bytes prove the bound themselves.
+  const maskedLoadAtLen = [0x00, 0x20, 0x01, 0x41, 0x07, 0x71, 0x2d, 0x00, 0x00, 0x0b];
+  const browser = { profile: WASM32_BROWSER_PROFILE, memoryPages: 1 };
+
+  // Positive: the default run names the assumption instead of applying it silently.
+  const granted = verifyWasmLeaf(loadAtLen, browser);
+  assert.equal(granted.ok, true, granted.message);
+  assert.deepEqual(granted.abiGrant, {
+    applied: true,
+    maxInputBytes: WASM32_BROWSER_PROFILE.maxInputBytes,
+    functions: [{ funcIndex: null, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] }],
+  });
+
+  // Negative: with the grant off, an address only the grant would bound is refused.
+  const refused = verifyWasmLeaf(loadAtLen, { ...browser, grantLeafAbiBounds: false });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "memory-out-of-bounds");
+  assert.deepEqual(refused.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+
+  // Positive: the masked length verifies with the grant off, and the report says nothing was granted.
+  const selfBounded = verifyWasmLeaf(maskedLoadAtLen, { ...browser, grantLeafAbiBounds: false });
+  assert.equal(selfBounded.ok, true, selfBounded.message);
+  assert.equal(selfBounded.abiGrant.applied, false);
+  assert.equal(selfBounded.abiGrant.maxInputBytes, null);
+
+  // Negative: a single-parameter signature never receives the grant, so no report claims one.
+  const oneParam = verifyWasmLeaf([0x00, 0x20, 0x00, 0x41, 0x07, 0x71, 0x2d, 0x00, 0x00, 0x0b], {
+    ...browser,
+    signature: { params: ["i32"], results: ["i32"] },
+  });
+  assert.equal(oneParam.ok, true, oneParam.message);
+  assert.deepEqual(oneParam.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+  const oneParamBlind = verifyWasmLeaf([0x00, 0x20, 0x00, 0x2d, 0x00, 0x00, 0x0b], {
+    ...browser,
+    signature: { params: ["i32"], results: ["i32"] },
+  });
+  assert.equal(oneParamBlind.code, "memory-out-of-bounds");
+
+  // Module form: the grant is reported for the entry point that received it, and only that one.
+  const ptrLenModule = wasm(
+    sec(1, [0x01, ...funcType([I32, I32], [I32])]),
+    sec(3, [0x01, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x01]),
+    sec(7, [0x01, 0x01, 0x66, 0x00, 0x00]),
+    sec(10, [0x01, ...codeBody([], [0x20, 0x01, 0x2d, 0x00, 0x00])]),
+  );
+  const moduleGranted = verifyWasmModuleLeaf(ptrLenModule, { profile: WASM32_BROWSER_PROFILE });
+  assert.equal(moduleGranted.ok, true, moduleGranted.message);
+  assert.deepEqual(moduleGranted.abiGrant, {
+    applied: true,
+    maxInputBytes: WASM32_BROWSER_PROFILE.maxInputBytes,
+    functions: [{ funcIndex: 0, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] }],
+  });
+  const moduleRefused = verifyWasmModuleLeaf(ptrLenModule, {
+    profile: WASM32_BROWSER_PROFILE,
+    grantLeafAbiBounds: false,
+  });
+  assert.equal(moduleRefused.ok, false);
+  assert.equal(moduleRefused.code, "memory-out-of-bounds");
+  assert.equal(moduleRefused.abiGrant.applied, false);
+});
+
+test("zero verify-wasm-leaf reports the leaf ABI grant and --no-abi-grant refuses what only the grant bounds", () => {
+  const blind = "00 20 01 2d 00 00 0b";
+  const masked = "00 20 01 41 07 71 2d 00 00 0b";
+  const args = ["--target", "wasm32-browser", "--memory-pages", "1", "--memory-subregions", "buf:0:8192:read", "--json"];
+
+  const granted = runCli(["verify-wasm-leaf", "--hex", blind, ...args]);
+  assert.equal(granted.status, 0, granted.stdout + granted.stderr);
+  const grantedBody = JSON.parse(granted.stdout) as { ok: boolean; abiGrant: { applied: boolean; maxInputBytes: number | null; functions: unknown } };
+  assert.equal(grantedBody.ok, true);
+  assert.equal(grantedBody.abiGrant.applied, true);
+  assert.equal(grantedBody.abiGrant.maxInputBytes, 4096);
+  assert.deepEqual(grantedBody.abiGrant.functions, [
+    { funcIndex: null, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] },
+  ]);
+
+  const refused = runCli(["verify-wasm-leaf", "--hex", blind, "--no-abi-grant", ...args]);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  const refusedBody = JSON.parse(refused.stdout) as { ok: boolean; code: string; abiGrant: { applied: boolean; functions: unknown } };
+  assert.equal(refusedBody.ok, false);
+  assert.equal(refusedBody.code, "memory-out-of-bounds");
+  assert.equal(refusedBody.abiGrant.applied, false);
+  assert.deepEqual(refusedBody.abiGrant.functions, []);
+
+  const maskedOk = runCli(["verify-wasm-leaf", "--hex", masked, "--no-abi-grant", ...args]);
+  assert.equal(maskedOk.status, 0, maskedOk.stdout + maskedOk.stderr);
+  assert.equal((JSON.parse(maskedOk.stdout) as { abiGrant: { applied: boolean } }).abiGrant.applied, false);
+
+  // Module form through the CLI: same module, same two answers.
+  const dir = fresh();
+  try {
+    const wasmPath = join(dir, "ptrlen.wasm");
+    writeFileSync(
+      wasmPath,
+      Buffer.from(
+        wasm(
+          sec(1, [0x01, ...funcType([I32, I32], [I32])]),
+          sec(3, [0x01, 0x00]),
+          sec(5, [0x01, 0x01, 0x01, 0x01]),
+          sec(7, [0x01, 0x01, 0x66, 0x00, 0x00]),
+          sec(10, [0x01, ...codeBody([], [0x20, 0x01, 0x2d, 0x00, 0x00])]),
+        ),
+      ),
+    );
+    const modGranted = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-browser", "--json"]);
+    assert.equal(modGranted.status, 0, modGranted.stdout + modGranted.stderr);
+    const modBody = JSON.parse(modGranted.stdout) as { abiGrant: { applied: boolean; functions: { funcIndex: number }[] } };
+    assert.equal(modBody.abiGrant.applied, true);
+    assert.deepEqual(modBody.abiGrant.functions.map((fn) => fn.funcIndex), [0]);
+
+    const modRefused = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-browser", "--no-abi-grant", "--json"]);
+    assert.equal(modRefused.status, 1, modRefused.stdout + modRefused.stderr);
+    assert.equal((JSON.parse(modRefused.stdout) as { code: string }).code, "memory-out-of-bounds");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // A flag the command does not read is still a usage error.
+  const typo = runCli(["verify-wasm-leaf", "--hex", blind, "--no-abi-grants"]);
+  assert.equal(typo.status, 2);
+
+  // The scoped form refuses the same typo instead of silently running the check.
+  const scopedTypo = runCli([
+    "--experimental=hex-index",
+    "verify-wasm-leaf",
+    "--hex",
+    blind,
+    "--scope",
+    "0x0..0x4",
+    "--no-abi-grants",
+  ]);
+  assert.equal(scopedTypo.status, 2);
+  assert.match(scopedTypo.stderr, /verify-wasm-leaf has no flag --no-abi-grants/);
+});
+
+test("--file bodies report funcIndex null for the grant, refuse it with --no-abi-grant, and pass when self-bounded", () => {
+  const target = ["--target", "wasm32-browser", "--memory-pages", "1", "--json"];
+
+  const granted = runCli(["verify-wasm-leaf", "--file", "test/fixtures/wasm/ptr-len-read.hex", ...target]);
+  assert.equal(granted.status, 0, granted.stdout + granted.stderr);
+  const grantedBody = JSON.parse(granted.stdout) as {
+    abiGrant: { applied: boolean; maxInputBytes: number | null; functions: unknown };
+  };
+  assert.equal(grantedBody.abiGrant.applied, true);
+  assert.equal(grantedBody.abiGrant.maxInputBytes, 4096);
+  // A body has no module around it, so the grant names no index.
+  assert.deepEqual(grantedBody.abiGrant.functions, [
+    { funcIndex: null, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] },
+  ]);
+
+  const refused = runCli(["verify-wasm-leaf", "--file", "test/fixtures/wasm/ptr-len-read.hex", "--no-abi-grant", ...target]);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  const refusedBody = JSON.parse(refused.stdout) as { code: string; abiGrant: unknown };
+  assert.equal(refusedBody.code, "memory-out-of-bounds");
+  assert.deepEqual(refusedBody.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+
+  const selfBounded = runCli([
+    "verify-wasm-leaf",
+    "--file",
+    "test/fixtures/wasm/ptr-len-read-masked.hex",
+    "--no-abi-grant",
+    ...target,
+  ]);
+  assert.equal(selfBounded.status, 0, selfBounded.stdout + selfBounded.stderr);
+  assert.equal((JSON.parse(selfBounded.stdout) as { abiGrant: { applied: boolean } }).abiGrant.applied, false);
+});
+
+test("--func names the wasm32 or wasm64 entry that receives the grant, and a second export gets none", () => {
+  const I64 = 0x7e;
+  // wasm32: two uncalled exports, so both are entry points and both receive the grant.
+  const twoExports32 = wasm(
+    sec(1, [0x01, ...funcType([I32, I32], [I32])]),
+    sec(3, [0x02, 0x00, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x01]),
+    sec(7, [0x02, 0x01, 0x61, 0x00, 0x00, 0x01, 0x62, 0x00, 0x01]),
+    sec(10, [
+      0x02,
+      ...codeBody([], [0x20, 0x01, 0x2d, 0x00, 0x00]),
+      ...codeBody([], [0x20, 0x01, 0x41, 0x07, 0x71, 0x2d, 0x00, 0x00]),
+    ]),
+  );
+  const both = verifyWasmModuleLeaf(twoExports32, { profile: WASM32_BROWSER_PROFILE });
+  assert.equal(both.ok, true, both.message);
+  assert.deepEqual(both.abiGrant.functions.map((fn) => fn.funcIndex), [0, 1]);
+
+  const onlyA = verifyWasmModuleLeaf(twoExports32, { profile: WASM32_BROWSER_PROFILE, funcSelector: "a" });
+  assert.equal(onlyA.ok, true, onlyA.message);
+  assert.deepEqual(onlyA.abiGrant.functions.map((fn) => fn.funcIndex), [0]);
+
+  const onlyB = verifyWasmModuleLeaf(twoExports32, { profile: WASM32_BROWSER_PROFILE, funcSelector: "b" });
+  assert.equal(onlyB.ok, true, onlyB.message);
+  assert.deepEqual(onlyB.abiGrant.functions.map((fn) => fn.funcIndex), [1]);
+
+  // wasm32 blind entry without the grant: the read is refused, and nothing is claimed as granted.
+  const blindNoGrant = verifyWasmModuleLeaf(twoExports32, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "a",
+    grantLeafAbiBounds: false,
+  });
+  assert.equal(blindNoGrant.ok, false);
+  assert.equal(blindNoGrant.code, "memory-out-of-bounds");
+  assert.deepEqual(blindNoGrant.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+
+  // wasm64: two exports and no selector -> no entry point is chosen, so no grant is applied
+  // and the blind `i64.load` at `len` is refused.
+  const twoExports64 = wasm(
+    sec(1, [0x01, ...funcType([I64, I64], [I64])]),
+    sec(3, [0x02, 0x00, 0x00]),
+    sec(5, [0x01, 0x05, 0x01, 0x01]),
+    sec(7, [0x02, 0x01, 0x61, 0x00, 0x00, 0x01, 0x62, 0x00, 0x01]),
+    sec(10, [
+      0x02,
+      ...codeBody([], [0x20, 0x01, 0x29, 0x03, 0x00]),
+      ...codeBody([], [0x20, 0x01, 0x42, 0x07, 0x83, 0x29, 0x03, 0x00]),
+    ]),
+  );
+  const noSelector64 = verifyWasmModuleLeaf(twoExports64, { profile: WASM64_LEAF_PROFILE });
+  assert.equal(noSelector64.ok, false);
+  assert.equal(noSelector64.code, "memory-out-of-bounds");
+  assert.deepEqual(noSelector64.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
+
+  // wasm64: `--func a` is the single entry point, so only it receives the grant.
+  const selected64 = verifyWasmModuleLeaf(twoExports64, { profile: WASM64_LEAF_PROFILE, funcSelector: "a" });
+  assert.equal(selected64.ok, true, selected64.message);
+  assert.deepEqual(selected64.abiGrant, {
+    applied: true,
+    maxInputBytes: WASM64_LEAF_PROFILE.maxInputBytes,
+    functions: [{ funcIndex: 0, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] }],
+  });
+
+  const selected64NoGrant = verifyWasmModuleLeaf(twoExports64, {
+    profile: WASM64_LEAF_PROFILE,
+    funcSelector: "a",
+    grantLeafAbiBounds: false,
+  });
+  assert.equal(selected64NoGrant.ok, false);
+  assert.equal(selected64NoGrant.code, "memory-out-of-bounds");
+
+  // wasm64 self-bounded: masking the length proves the bound, so the module passes without a grant.
+  const selfBounded64 = verifyWasmModuleLeaf(twoExports64, {
+    profile: WASM64_LEAF_PROFILE,
+    funcSelector: "b",
+    grantLeafAbiBounds: false,
+  });
+  assert.equal(selfBounded64.ok, true, selfBounded64.message);
+  assert.equal(selfBounded64.abiGrant.applied, false);
+
+  // CLI: the same selection through --wasm and --func.
+  const dir = fresh();
+  try {
+    const wasm64Path = join(dir, "two-exports-64.wasm");
+    writeFileSync(wasm64Path, Buffer.from(twoExports64));
+    const cliSelected = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      wasm64Path,
+      "--target",
+      "wasm64-core",
+      "--func",
+      "a",
+      "--json",
+    ]);
+    assert.equal(cliSelected.status, 0, cliSelected.stdout + cliSelected.stderr);
+    const cliBody = JSON.parse(cliSelected.stdout) as { abiGrant: { applied: boolean; functions: { funcIndex: number }[] } };
+    assert.equal(cliBody.abiGrant.applied, true);
+    assert.deepEqual(cliBody.abiGrant.functions.map((fn) => fn.funcIndex), [0]);
+
+    const cliNoSelector = runCli(["verify-wasm-leaf", "--wasm", wasm64Path, "--target", "wasm64-core", "--json"]);
+    assert.equal(cliNoSelector.status, 1, cliNoSelector.stdout + cliNoSelector.stderr);
+    assert.equal((JSON.parse(cliNoSelector.stdout) as { code: string }).code, "memory-out-of-bounds");
+
+    const cliRefused = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      wasm64Path,
+      "--target",
+      "wasm64-core",
+      "--func",
+      "a",
+      "--no-abi-grant",
+      "--json",
+    ]);
+    assert.equal(cliRefused.status, 1, cliRefused.stdout + cliRefused.stderr);
+    assert.deepEqual((JSON.parse(cliRefused.stdout) as { abiGrant: unknown }).abiGrant, {
+      applied: false,
+      maxInputBytes: null,
+      functions: [],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a function refused before its first pass records no grant, while earlier grants survive", () => {
+  const overCap = WASM32_BROWSER_PROFILE.maxLocals + 1;
+  const module = wasm(
+    sec(1, [0x01, ...funcType([I32, I32], [I32])]),
+    sec(3, [0x02, 0x00, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x01]),
+    sec(7, [0x02, 0x01, 0x61, 0x00, 0x00, 0x01, 0x62, 0x00, 0x01]),
+    sec(10, [
+      0x02,
+      ...codeBody([], [0x20, 0x01]),
+      ...codeBody([[overCap, I32]], [0x20, 0x01]),
+    ]),
+  );
+  const refused = verifyWasmModuleLeaf(module, { profile: WASM32_BROWSER_PROFILE });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "wasm-locals-limit");
+  // Function 0 initialized the granted bounds before function 1 was refused; function 1 never did.
+  assert.deepEqual(refused.abiGrant, {
+    applied: true,
+    maxInputBytes: WASM32_BROWSER_PROFILE.maxInputBytes,
+    functions: [{ funcIndex: 0, params: [{ index: 0, role: "ptr" }, { index: 1, role: "len" }] }],
+  });
+
+  // A module whose only entry is refused before the first pass claims nothing.
+  const single = wasm(
+    sec(1, [0x01, ...funcType([I32, I32], [I32])]),
+    sec(3, [0x01, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x01]),
+    sec(7, [0x01, 0x01, 0x61, 0x00, 0x00]),
+    sec(10, [0x01, ...codeBody([[overCap, I32]], [0x20, 0x01])]),
+  );
+  const none = verifyWasmModuleLeaf(single, { profile: WASM32_BROWSER_PROFILE });
+  assert.equal(none.ok, false);
+  assert.deepEqual(none.abiGrant, { applied: false, maxInputBytes: null, functions: [] });
 });

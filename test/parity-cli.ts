@@ -6,7 +6,7 @@
  * that could differ is the tool itself. The directory name is normalized out.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -157,7 +157,24 @@ const STEPS: Step[] = [
   { args: () => ["coverage"] },
   { args: () => ["coverage", "merge"] },
   { args: (dir) => ["coverage", "merge", "--project", dir, "--counters", join(dir, "missing.covraw.json"), "-o", join(dir, "out.covraw.json")] },
+  // Memory64 module --func ABI grant parity (unscoped and scoped, default and --no-abi-grant).
+  { args: (dir) => ["verify-wasm-leaf", "--wasm", join(dir, "two-exports-64.wasm"), "--target", "wasm64-core", "--func", "a", "--json"] },
+  { args: (dir) => ["verify-wasm-leaf", "--wasm", join(dir, "two-exports-64.wasm"), "--target", "wasm64-core", "--func", "a", "--no-abi-grant", "--json"] },
+  { args: (dir) => ["verify-wasm-leaf", "--wasm", join(dir, "two-exports-64.wasm"), "--target", "wasm64-core", "--func", "b", "--no-abi-grant", "--json"] },
+  { args: (dir) => ["--experimental=hex-index", "verify-wasm-leaf", "--wasm", join(dir, "two-exports-64.wasm"), "--target", "wasm64-core", "--func", "a", "--scope", "a", "--json"] },
+  { args: (dir) => ["--experimental=hex-index", "verify-wasm-leaf", "--wasm", join(dir, "two-exports-64.wasm"), "--target", "wasm64-core", "--func", "a", "--scope", "a", "--no-abi-grant", "--json"] },
 ];
+
+const TWO_EXPORTS_WASM64: Uint8Array = Uint8Array.from([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x07, 0x01, 0x60, 0x02, 0x7e, 0x7e, 0x01, 0x7e,
+  0x03, 0x03, 0x02, 0x00, 0x00,
+  0x05, 0x04, 0x01, 0x05, 0x01, 0x01,
+  0x07, 0x09, 0x02, 0x01, 0x61, 0x00, 0x00, 0x01, 0x62, 0x00, 0x01,
+  0x0a, 0x14, 0x02,
+  0x07, 0x00, 0x20, 0x01, 0x29, 0x03, 0x00, 0x0b,
+  0x0a, 0x00, 0x20, 0x01, 0x42, 0x07, 0x83, 0x29, 0x03, 0x00, 0x0b,
+]);
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
 
@@ -172,6 +189,7 @@ function run(command: { file: string; prefix: string[] }, args: string[]): { sta
 
 function transcript(command: { file: string; prefix: string[] }): Transcript[] {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-parity-"));
+  writeFileSync(join(dir, "two-exports-64.wasm"), TWO_EXPORTS_WASM64);
   const out: Transcript[] = [];
   for (const step of STEPS) {
     const result = run(command, step.args(dir));

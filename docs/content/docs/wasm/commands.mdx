@@ -143,7 +143,7 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--calls <path>] [--no-abi-grant]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
@@ -164,6 +164,7 @@ preconditions. It fails closed on a fact it cannot prove.
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
 | `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |
 | `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
+| `--no-abi-grant` | off | Do not grant the entry leaf `(ptr, len <= maxInputBytes)` precondition, so every parameter starts unbounded |
 
 `--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
 and have no header, sections, or exports, which is how a leaf written before any module around it is
@@ -193,11 +194,52 @@ the allowlist has. The report names the function, its profile, and the facts the
     "memoryBytes": 65536
   },
   "oracle": { "used": true, "name": "builtin-wasm32", "checked": 4 },
+  "abiGrant": {
+    "applied": true,
+    "maxInputBytes": 4096,
+    "functions": [
+      {
+        "funcIndex": 0,
+        "params": [
+          { "index": 0, "role": "ptr" },
+          { "index": 1, "role": "len" }
+        ]
+      }
+    ]
+  },
   "disagreements": []
 }
 ```
 
 A refusal adds `offset`, `bytesHex`, and the invariant it could not prove in `violatedInvariant`.
+
+`abiGrant` is the one thing the proof did not read from the bytes. A module carries no record of its
+caller's contract, so when a verified entry function's first two parameters are the address type
+(`i32` on `wasm32-*`, `i64` on `wasm64-*`) the verifier assumes a `(ptr, len)` pair with
+`0 <= len <= profile.maxInputBytes` (`4096`) and no wrap in `ptr + len`. The grant bounds `len`, not
+the span: a proof that relies on it holds only for a caller that supplies `[ptr, ptr + len)` wholly
+inside linear memory. Eligibility depends on the memory address type. On `wasm32-*` every defined
+function no other function calls (neither directly nor as a resolved indirect target) receives it,
+so a module can have several granted entry points. On `wasm64-*` exactly one function receives it:
+the one `--func` names, or the module's single export when no selector is given, and only when
+nothing calls it, no table references it, and it is not `start`. A helper a verified function calls
+never receives it. The report names every entry point that got it and the parameters it covered; `"applied": false` with `"maxInputBytes": null` and an empty
+`functions` array means nothing was assumed. `funcIndex` is `null` for both `--hex` and `--file`,
+because a bare function body has no module index. `--no-abi-grant` refuses the assumption: every
+parameter starts unbounded, a read at an address only the assumption would bound fails with
+`memory-out-of-bounds`, and a leaf that masks its own length still verifies:
+
+```sh
+zero verify-wasm-leaf --target wasm32-browser --hex "00 20 01 2d 00 00 0b" --no-abi-grant --json
+```
+
+```json
+{ "ok": false, "code": "memory-out-of-bounds", "abiGrant": { "applied": false, "maxInputBytes": null, "functions": [] } }
+```
+
+A refusal that ends the run before verification (a module past the profile byte cap, malformed hex, or
+a `--scope` selector that does not resolve) prints the same empty `abiGrant`, so every exit-1 JSON
+report carries the field. Exit-2 usage errors print no report.
 
 The call table `--calls` takes is one JSON object:
 
