@@ -221,3 +221,14 @@ test("the AArch64 emulator refuses a multi-call run instead of running one call"
   assert.equal(reply.error, "case-mode-unsupported");
   assert.match(reply.detail, /multi-call/);
 });
+
+test("a later call does not inherit registers the case never named", () => {
+  /* The second call names only rdi. If registers carried over, rsi would still hold the first
+   * call's value; instead it is the input length, the same default a first call gets. */
+  const reply = runOrSkip(
+    leaf([0x48, 0x89, 0xf0, 0xc3], { calls: [{ rdi: "1", rsi: "0x1234" }, { rdi: "1" }] }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.deepEqual(reply.run.calls, ["0x1234", "0x8"], "the second call sees the default length, not the first call's value");
+});

@@ -2183,6 +2183,13 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             int row = st->calls_done < g_call_rows ? st->calls_done : g_call_rows - 1;
             if (row < 0) row = 0;
             int placed = 1;
+            /* Every call starts from the same default entry state a first call gets, with the
+             * input in rdi and its length in rsi, rather than from whatever the previous call
+             * left in the registers: a case states what a call receives, and nothing else. */
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              uint64_t value = i == 0 ? g_share_snap.input_base : i == 1 ? g_share_snap.input_len : 0;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
             for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
               if ((g_call_mask[row] & (1u << (unsigned)i)) == 0) continue;
               uint64_t value = g_call_regs[row][i];
