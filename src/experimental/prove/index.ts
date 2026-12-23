@@ -2,7 +2,48 @@
  * Barrel exports for the experimental `prove` feature (Steps L1 & L2).
  */
 export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
+export {
+  clearProofCache,
+  computeProofCacheKey,
+  defaultProveCacheDir,
+  evictLruCacheEntries,
+  isCacheableProofOutcome,
+  PROVE_CACHE_CHECKER_VERSION,
+  PROVE_CACHE_DEFAULT_MAX_BYTES,
+  PROVE_CACHE_DEFAULT_MAX_MB,
+  PROVE_CACHE_MAX_ENTRY_BYTES,
+  PROVE_CACHE_PROVER_VERSION,
+  PROVE_CACHE_SCHEMA,
+  PROVE_CACHE_SEMANTICS_VERSION,
+  readProofCacheEntry,
+  writeProofCacheEntry,
+  type CacheWriteResult,
+  type CachedProofRecord,
+  type CachedVcReport,
+  type ClearProofCacheResult,
+  type ProofCacheCalleeRef,
+  type ProofCacheKeyInputs,
+  type ProofCacheReceipt,
+} from "./cache.ts";
+export {
+  buildCounterexampleQuery,
+  extractUnweakenedCounterexample,
+  extractUnweakenedCounterexampleAsync,
+  isSoundStrengtheningOf,
+  normalizeSmtLiteral,
+  parseGetValueOutput,
+  type CounterexampleQueryPlan,
+  type ExtractCounterexampleOptions,
+  type ProofCounterexample,
+  type ProofCounterexampleSource,
+  type ProofCounterexampleValue,
+} from "./counterexample.ts";
 export { PROVE_FEATURE } from "./cli.ts";
+export {
+  isPersistentZ3Safe,
+  PersistentZ3Pool,
+  type PersistentZ3PoolStats,
+} from "./z3-pool.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
 export {
@@ -28,7 +69,9 @@ export {
   parseU65String,
   u65FromSafeInt,
   u65Zero,
+  validateProveReportV2,
   type ProofReceiptValidationResult,
+  type ProveReportV2ValidationResult,
 } from "./schema.ts";
 export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {
@@ -68,21 +111,28 @@ export {
   tryCheckedLowerQfBvToQfAuflia,
   tryLowerQfBvToQfAuflia,
 } from "./lia-translate.ts";
-export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+export { emitWasm32ProofVcs, emitWasm64ProofVcs } from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
+  clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
   createVcDeadline,
   crosscheckSolversSideBySide,
   elapsedBudgetMs,
   isBitwuzlaEligible,
+  MAX_SOLVER_RLIMIT,
+  MIN_SOLVER_RLIMIT,
+  parseBitwuzlaStatsOutput,
+  parseZ3StatsOutput,
   raceSolversSideBySide,
   remainingBudgetMs,
   resolveSolver,
+  resolveSolverExecutable,
   resolveSolverPlan,
   runSmt2,
   sha256Smt,
+  solverSpawnEnv,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
   solveVcWithEvidence,
@@ -93,6 +143,7 @@ export {
   type AsyncSolverHandle,
   type BatchVcOutcome,
   type CrosscheckSummary,
+  type ParsedSolverStats,
   type QueryRunner,
   type RaceOutcome,
   type ReductionStatus,
@@ -111,15 +162,34 @@ export {
   type VcSolveResult,
 } from "./solver.ts";
 export {
+  ARM64_LATENCY_TABLE,
+  WASM32_LATENCY_TABLE,
   X64_LATENCY_TABLE,
+  arm64ConditionFlagsMask,
+  assumedCpuFeatureForArm64Model,
   assumedCpuFeatureForModel,
+  assumedCpuFeatureForWasm32Model,
   conditionFlagsMask,
+  latencyTableArm64Sha256,
   latencyTableSha256,
+  latencyTableWasm32Sha256,
+  lookupArm64Latency,
+  lookupWasm32Latency,
   lookupX64FlagSpec,
   lookupX64ImplicitSpec,
   lookupX64Latency,
+  transferTablesArm64Sha256,
   transferTablesSha256,
+  transferTablesWasm32Sha256,
+  verifySideChannelArm64,
+  verifySideChannelWasm32,
+  verifySideChannelWasm64,
+  type Wasm64CtModelId,
+  type WasmCtModelId,
   verifySideChannelX64,
+  type Arm64CtModelId,
+  type Arm64LatencyRow,
+  type CalleeSideChannelSummary,
   type CtModelId,
   type DeclassifiedEntry,
   type FlagSpec,
@@ -127,11 +197,14 @@ export {
   type LatencyRow,
   type LatencyVerdict,
   type SecretErasureStatus,
+  type SideChannelCallOptions,
   type SideChannelReceipt,
   type SideChannelResult,
   type SideChannelSuccess,
   type SideChannelViolation,
   type Tier2EraseObligation,
+  type Wasm32CtModelId,
+  type Wasm32LatencyRow,
 } from "./side-channel/index.ts";
 export {
   DEFAULT_QUANTIFIER_CAP,

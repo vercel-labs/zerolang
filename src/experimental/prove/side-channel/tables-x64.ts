@@ -27,6 +27,8 @@ import {
   type LatencyVerdict,
 } from "./types.ts";
 
+export const X64_DOITM_LIST_REVISION: string = "2024-03";
+
 export type LatencyRow = {
   opClass: string;
   opName: string;
@@ -65,6 +67,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "test", opName: "test", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "cdq", opName: "cdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "cdq", opName: "cqo", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cdq", opName: "cwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "flags", opName: "clc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "flags", opName: "stc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "setcc", opName: "setcc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -91,8 +94,13 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   // Exchange, BMI, bitscan, popcnt, misc scalar
   { opClass: "xchg", opName: "xchg", countForm: "reg", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "xchg", opName: "xchg", countForm: "mem", doitm: "variable", noMul: "variable" },
+  { opClass: "bmi", opName: "andn", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "bmi", opName: "bextr", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bmi", opName: "bzhi", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bmi", opName: "shlx", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "bmi", opName: "blsr", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "bmi", opName: "blsmsk", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "bmi", opName: "blsi", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "popcnt", opName: "popcnt", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsf", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "bitscan", opName: "bsr", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -115,6 +123,9 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_mov", opName: "movsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_mov", opName: "movhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movhlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movlhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movmskps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "pand", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "pandn", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitwise", opName: "por", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -133,8 +144,18 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_arith", opName: "psubw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "psubd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "psubq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddusb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddusw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubusb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubusw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "pminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "pmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "psadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_arith", opName: "pmullw", countForm: "any", doitm: "fixed_all", noMul: "variable" },
   { opClass: "sse_arith", opName: "pmuludq", countForm: "any", doitm: "fixed_all", noMul: "variable" },
@@ -147,6 +168,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_arith", opName: "sqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "rcpss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "rsqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rcpps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rsqrtps", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "minss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "maxss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "addps", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -181,19 +204,41 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_cmp", opName: "comiss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cmp", opName: "cmpss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cmp", opName: "cmpps", countForm: "any", doitm: "variable", noMul: "variable" },
-  { opClass: "sse_shift", opName: "psllw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "pslld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psllq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psrld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psrlq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psraw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psrad", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "pslldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "sse_shift", opName: "psrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  // SSE2 integer shifts split by countForm: immediate shifts are fixed_all, while register/memory
+  // count forms require a public shift count (fixed_public_ctrl).
+  { opClass: "sse_shift", opName: "psllw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "sse_shift", opName: "pslldq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrldq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "pshufd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pshuflw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pshufhw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "pshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "shufps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpckhbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -202,6 +247,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_shuffle", opName: "punpckhdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_pack", opName: "packsswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -216,18 +262,108 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "avx_bitwise", opName: "vpor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_bitwise", opName: "vpxor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_arith", opName: "vpaddb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_arith", opName: "vpaddq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_arith", opName: "vpsubb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddusb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddusw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubusb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubusw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_arith", opName: "vpminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminuw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminud", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxuw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxud", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxsb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxsw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmullw", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "avx_arith", opName: "vpmulld", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "avx_arith", opName: "vpmuludq", countForm: "any", doitm: "fixed_all", noMul: "variable" },
   { opClass: "avx_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaddubsw", countForm: "any", doitm: "fixed_all", noMul: "variable" },
   { opClass: "avx_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpeqw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpeqd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpeqq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_cmp", opName: "vpcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "avx_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
-  { opClass: "avx_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpgtw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpgtd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpgtq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vptest", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  // AVX2 shifts split by countForm: immediate counts are fixed_all; reg/mem counts require public control.
+  { opClass: "avx_shift", opName: "vpsllw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsllw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpslld", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpslld", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpslld", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsllq", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllq", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrlw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrld", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrld", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrld", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrlq", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlq", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsraw", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsraw", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsraw", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrad", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrad", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrad", countForm: "mem", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpslldq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrldq", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsllvd", countForm: "reg", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllvd", countForm: "mem", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllvq", countForm: "reg", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsllvq", countForm: "mem", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlvd", countForm: "reg", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlvd", countForm: "mem", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlvq", countForm: "reg", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsrlvq", countForm: "mem", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsravd", countForm: "reg", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
+  { opClass: "avx_shift", opName: "vpsravd", countForm: "mem", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
   { opClass: "avx_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpshufd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpshuflw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpshufhw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpalignr", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpcklbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpckhbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpcklwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpckhwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpckldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpckhdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpcklqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpunpckhqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpacksswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpackuswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpackssdw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpackusdw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpermq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpermd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vperm2i128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vinserti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_bitmask", opName: "vpmovmskb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_broadcast", opName: "vpbroadcastw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vbroadcasti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -237,6 +373,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_mov", opName: "vmovdqu8", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqu32", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqu64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vpmovzxwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_bitwise", opName: "vpandnd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -251,14 +388,19 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_arith", opName: "vpminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpmulld", countForm: "any", doitm: "fixed_all", noMul: "variable" },
   { opClass: "evex_cmp", opName: "vpcmpb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vptestmd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestmq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vptestnmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsrld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpslld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsllvd", countForm: "any", doitm: "fixed_all", noMul: "fixed_public_ctrl" },
   { opClass: "evex_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -286,12 +428,20 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "kmask", opName: "kxorw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kxord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kxorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxnorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "knotq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftlb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kshiftld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kshiftlq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftrb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftrw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kshiftrd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kshiftrq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "kmask", opName: "kortestb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -327,6 +477,10 @@ export function lookupX64Latency(insn: DecodedInsn, model: CtModelId): LatencyVe
 
 export function assumedCpuFeatureForModel(model: CtModelId): string {
   return model === "x86_64-doitm-v1" ? "IA32_UARCH_MISC_CTL.DOITM" : "none_fixed_scalar_no_mul";
+}
+
+export function doitmListRevisionForModel(model: CtModelId): string | null {
+  return model === "x86_64-doitm-v1" ? X64_DOITM_LIST_REVISION : null;
 }
 
 /** Exact x86-64 status flags read by a decoded condition mnemonic, or FLAG_BIT_ALL when condition is null. */
@@ -480,13 +634,18 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "sse_cvt" || cls === "sse_shift" || cls === "sse_shuffle" ||
     cls === "sse_pack" || cls === "sse_bitmask" ||
     cls === "avx_mov" || cls === "avx_bitwise" || cls === "avx_arith" ||
-    cls === "avx_cmp" || cls === "avx_shift" || cls === "avx_shuffle" ||
+    cls === "avx_shift" || cls === "avx_shuffle" ||
     cls === "avx_bitmask" || cls === "avx_broadcast" || cls === "avx_extract" ||
     cls === "avx_vzero" ||
     cls === "evex_mov" || cls === "evex_bitwise" || cls === "evex_arith" ||
     cls === "evex_cmp" || cls === "evex_shift" || cls === "evex_shuffle" ||
     cls === "evex_broadcast" || cls === "evex_movmask"
   ) {
+    return FLAGS_NONE;
+  }
+
+  if (cls === "avx_cmp") {
+    if (op === "vptest") return FLAGS_ARITH_ALL;
     return FLAGS_NONE;
   }
 
@@ -549,6 +708,15 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     };
   }
   if (op === "bzhi") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF,
+      undefinedMask: FLAG_BIT_PF | FLAG_BIT_AF,
+      preservedMask: 0,
+    };
+  }
+  if (op === "shlx") return FLAGS_NONE;
+  if (op === "blsr" || op === "blsmsk" || op === "blsi" || op === "andn") {
     return {
       readMask: 0,
       definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF,
@@ -671,6 +839,14 @@ export function lookupX64ImplicitSpec(insn: DecodedInsn): ImplicitOpSpec | null 
     }
   }
 
+  if (op === "cwd") {
+    return {
+      implicitReads: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+      implicitWrites: [{ reg: "rdx", lanes: LANE_LOW16, clearsUpper32: false }],
+      readsExplicitRm: false,
+      clearsUpperVec0To15: false,
+    };
+  }
   if (op === "cdq") {
     return {
       implicitReads: [{ reg: "rax", lanes: LANE_LOW32, clearsUpper32: false }],
@@ -713,6 +889,8 @@ function sha256Text(s: string): string {
 
 export function latencyTableSha256(model: CtModelId): string {
   const lines: string[] = ["model:" + model];
+  const rev = doitmListRevisionForModel(model);
+  if (rev !== null) lines.push("doitm_list_revision:" + rev);
   for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
     const r = X64_LATENCY_TABLE[i] as LatencyRow;
     const v = model === "x86_64-doitm-v1" ? r.doitm : r.noMul;

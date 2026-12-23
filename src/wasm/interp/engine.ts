@@ -150,6 +150,7 @@ import {
   VAL_I32,
   VAL_I64,
   VAL_V128,
+  WASM_HARD_MAX_MEMORY_BYTES,
   WASM_MAX_PAGES,
   WASM_PAGE_BYTES,
   type BreakpointHit,
@@ -173,7 +174,78 @@ import {
 type RuntimeMemory = {
   bytes: Uint8Array;
   maxPages: number | null;
+  maxPagesHi?: number | null;
+  isMemory64?: boolean;
 };
+
+function effectiveMemoryCap(limits: RuntimeLimits): number {
+  if (limits.maxMemoryBytes <= 0) return 0;
+  return limits.maxMemoryBytes > WASM_HARD_MAX_MEMORY_BYTES
+    ? WASM_HARD_MAX_MEMORY_BYTES
+    : limits.maxMemoryBytes;
+}
+
+function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  const ah = aHi >>> 0;
+  const bh = bHi >>> 0;
+  if (ah !== bh) return ah > bh;
+  return (aLo >>> 0) > (bLo >>> 0);
+}
+
+/**
+ * Computes an exact non-wrapping effective linear memory address in unbounded integer arithmetic.
+ * Returns `-1` if `addr + offset` overflows 64 bits or `ea + width > bytesLen`.
+ */
+function effectiveAddr(
+  isMem64: boolean,
+  addrLo: number,
+  addrHi: number,
+  offLo: number,
+  offHi: number,
+  width: number,
+  bytesLen: number,
+): number {
+  if (width > bytesLen) return -1;
+  if (!isMem64) {
+    const ea = (addrLo >>> 0) + (offLo >>> 0);
+    return ea <= bytesLen - width ? ea : -1;
+  }
+  const loSum = (addrLo >>> 0) + (offLo >>> 0);
+  const carry0 = loSum >= 0x100000000 ? 1 : 0;
+  const eaLo = loSum >>> 0;
+  const hiSum = (addrHi >>> 0) + (offHi >>> 0) + carry0;
+  if (hiSum >= 0x100000000) return -1;
+  if (hiSum > 1) return -1;
+  const ea = hiSum * 0x100000000 + eaLo;
+  return ea <= bytesLen - width ? ea : -1;
+}
+
+/**
+ * Validates a bulk linear-memory range `[base, base + len)` in unbounded integer arithmetic.
+ * Fails (returns `null`) even when `len === 0` if `base > bytesLen`, matching the Wasm spec.
+ */
+function checkBulkRange(
+  isMem64: boolean,
+  baseLo: number,
+  baseHi: number,
+  lenLo: number,
+  lenHi: number,
+  bytesLen: number,
+): { base: number; len: number } | null {
+  if (!isMem64) {
+    const base = baseLo >>> 0;
+    const len = lenLo >>> 0;
+    if (base > bytesLen || len > bytesLen - base) return null;
+    return { base, len };
+  }
+  const bh = baseHi >>> 0;
+  const lh = lenHi >>> 0;
+  if (bh > 1 || lh > 1) return null;
+  const base = bh * 0x100000000 + (baseLo >>> 0);
+  const len = lh * 0x100000000 + (lenLo >>> 0);
+  if (base > bytesLen || len > bytesLen - base) return null;
+  return { base, len };
+}
 
 type RuntimeGlobal = HostGlobal;
 
@@ -437,23 +509,40 @@ export function instantiateModule(
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} is not a memory`, trap: null };
       }
       const memLim = imp.desc.memoryType.limits;
+      const wantIs64 = memLim.memory64 === true;
+      const gotIs64 = provided.memory.isMemory64 === true;
+      if (wantIs64 !== gotIs64) {
+        return {
+          ok: false,
+          error: "import-mismatch",
+          detail: `${imp.module}.${imp.name} memory address type mismatch`,
+          trap: null,
+        };
+      }
       if (provided.memory.bytes.length % WASM_PAGE_BYTES !== 0) {
         return { ok: false, error: "import-mismatch", detail: "imported memory byte length is not page-aligned", trap: null };
       }
       const pages = Math.floor(provided.memory.bytes.length / WASM_PAGE_BYTES);
-      if (pages < memLim.min) {
+      const minHi = (memLim.minHi ?? 0) >>> 0;
+      if (minHi > 0 || pages < memLim.min) {
         return { ok: false, error: "import-mismatch", detail: `imported memory too small`, trap: null };
       }
       if (memLim.max !== null) {
-        if (provided.memory.maxPages === null || provided.memory.maxPages > memLim.max) {
+        if (provided.memory.maxPages === null) {
+          return { ok: false, error: "import-mismatch", detail: `imported memory max exceeds limit`, trap: null };
+        }
+        const gotMaxHi = (provided.memory.maxPagesHi ?? 0) >>> 0;
+        const wantMaxHi = (memLim.maxHi ?? 0) >>> 0;
+        if (u64Gt(provided.memory.maxPages >>> 0, gotMaxHi, memLim.max >>> 0, wantMaxHi)) {
           return { ok: false, error: "import-mismatch", detail: `imported memory max exceeds limit`, trap: null };
         }
       }
-      if (provided.memory.bytes.length > limits.maxMemoryBytes) {
+      const effCap = effectiveMemoryCap(limits);
+      if (provided.memory.bytes.length > effCap) {
         return {
           ok: false,
           error: "memory-cap",
-          detail: `imported memory (${provided.memory.bytes.length} bytes) exceeds cap (${limits.maxMemoryBytes} bytes)`,
+          detail: `imported memory (${provided.memory.bytes.length} bytes) exceeds cap (${effCap} bytes)`,
           trap: null,
         };
       }
@@ -566,19 +655,46 @@ export function instantiateModule(
     funcTypes.push(moduleTypes[tIdx] as NumericFuncType);
   }
 
-  // 2. Allocate locally defined memories under maxMemoryBytes cap.
+  // 2. Allocate locally defined memories under effective maxMemoryBytes cap (hard-capped at 4 GiB).
+  const effCap = effectiveMemoryCap(limits);
+  const capPages = Math.floor(effCap / WASM_PAGE_BYTES);
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as WasmModule["memories"][number]).limits;
-    const byteLen = lim.min * WASM_PAGE_BYTES;
-    if (byteLen > limits.maxMemoryBytes) {
+    const minHi = (lim.minHi ?? 0) >>> 0;
+    if (minHi > 0 || lim.min > capPages) {
       return {
         ok: false,
         error: "memory-cap",
-        detail: `initial memory (${byteLen} bytes) exceeds cap (${limits.maxMemoryBytes} bytes)`,
+        detail: `initial memory (${String(lim.min)} pages, hi=${String(minHi)}) exceeds cap (${String(effCap)} bytes)`,
         trap: null,
       };
     }
-    memories.push({ bytes: new Uint8Array(byteLen), maxPages: lim.max });
+    const byteLen = lim.min * WASM_PAGE_BYTES;
+    if (byteLen > effCap) {
+      return {
+        ok: false,
+        error: "memory-cap",
+        detail: `initial memory (${byteLen} bytes) exceeds cap (${effCap} bytes)`,
+        trap: null,
+      };
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(byteLen);
+    } catch {
+      return {
+        ok: false,
+        error: "memory-cap",
+        detail: `failed to allocate initial memory (${byteLen} bytes)`,
+        trap: null,
+      };
+    }
+    memories.push({
+      bytes,
+      maxPages: lim.max,
+      maxPagesHi: lim.max !== null ? ((lim.maxHi ?? 0) >>> 0) : null,
+      isMemory64: lim.memory64 === true,
+    });
   }
 
   // 3. Allocate locally defined tables.
@@ -700,16 +816,21 @@ export function instantiateModule(
     if (offVal === null) {
       return { ok: false, error: "invalid-data", detail: `invalid data offset expression`, trap: null };
     }
-    const offset = offVal.a >>> 0;
-    if (offset + seg.bytes.length > mem.bytes.length) {
+    const isMem64 = mem.isMemory64 === true;
+    const offLo = offVal.a >>> 0;
+    const offHi = isMem64 ? (offVal.b >>> 0) : 0;
+    const checked = checkBulkRange(isMem64, offLo, offHi, seg.bytes.length, 0, mem.bytes.length);
+    if (checked === null) {
       return {
         ok: false,
         error: "trap",
-        detail: `active data segment ${i} out of bounds (${offset} + ${seg.bytes.length} > ${mem.bytes.length})`,
+        detail: `active data segment ${i} out of bounds (hi=${String(offHi)}, lo=${String(offLo)}, len=${seg.bytes.length} > ${mem.bytes.length})`,
         trap: "out-of-bounds-memory-access",
       };
     }
-    mem.bytes.set(seg.bytes, offset);
+    if (seg.bytes.length > 0) {
+      mem.bytes.set(seg.bytes, checked.base);
+    }
     dataSegments[i] = null;
   }
 
@@ -808,7 +929,9 @@ export function addWatchpoint(
 ): number {
   const id = inst.nextWatchpointId;
   inst.nextWatchpointId += 1;
-  inst.watchpoints.push({ id, memIndex, addr: addr >>> 0, len: len >>> 0, kind, enabled: true });
+  const safeAddr = Number.isSafeInteger(addr) && addr >= 0 ? addr : 0;
+  const safeLen = Number.isSafeInteger(len) && len >= 0 ? len : 0;
+  inst.watchpoints.push({ id, memIndex, addr: safeAddr, len: safeLen, kind, enabled: true });
   return id;
 }
 
@@ -839,10 +962,11 @@ export function resetTimeout(inst: WasmInstance, timeoutMs: number): void {
 export function readMemory(inst: WasmInstance, memIndex: number, offset: number, length: number): Uint8Array | null {
   const mem = inst.memories[memIndex];
   if (mem === undefined) return null;
-  const off = offset >>> 0;
-  const len = length >>> 0;
-  if (off + len > mem.bytes.length) return null;
-  return mem.bytes.slice(off, off + len);
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) {
+    return null;
+  }
+  if (offset > mem.bytes.length || length > mem.bytes.length - offset) return null;
+  return mem.bytes.slice(offset, offset + length);
 }
 
 export function readGlobal(inst: WasmInstance, globalIndex: number): WasmValue | null {
@@ -1718,16 +1842,19 @@ export function step(inst: WasmInstance): StepResult {
     // Scalar memory loads, stores, size, grow
     const mem = inst.memories[0] as RuntimeMemory;
     const bytes = mem.bytes;
+    const isMem64 = mem.isMemory64 === true;
     if (op <= 0x35) {
       // Loads
       const sIdx = inst.sp - 1;
-      const ea = (inst.valA[sIdx] as number) + (insn.immA >>> 0);
       let width = 4;
       if (op === 0x2c || op === 0x2d || op === 0x30 || op === 0x31) width = 1;
       else if (op === 0x2e || op === 0x2f || op === 0x32 || op === 0x33) width = 2;
       else if (op === 0x29 || op === 0x2b) width = 8;
-      if (ea + width > bytes.length) {
-        return makeTrap(inst, frame, insn, "out-of-bounds-memory-access", `load at ${ea}..${ea + width} out of bounds (${bytes.length})`);
+      const addrLo = inst.valA[sIdx] as number;
+      const addrHi = isMem64 ? (inst.valB[sIdx] as number) : 0;
+      const ea = effectiveAddr(isMem64, addrLo, addrHi, insn.immA, insn.immC, width, bytes.length);
+      if (ea < 0) {
+        return makeTrap(inst, frame, insn, "out-of-bounds-memory-access", `load out of bounds (${bytes.length})`);
       }
       switch (op) {
         case 0x28: // i32.load
@@ -1817,15 +1944,17 @@ export function step(inst: WasmInstance): StepResult {
       // Stores
       const valSlot = inst.sp - 1;
       const addrSlot = inst.sp - 2;
-      const ea = (inst.valA[addrSlot] as number) + (insn.immA >>> 0);
       const vLo = inst.valA[valSlot] as number;
       const vHi = inst.valB[valSlot] as number;
       let width = 4;
       if (op === 0x3a || op === 0x3c) width = 1;
       else if (op === 0x3b || op === 0x3d) width = 2;
       else if (op === 0x37 || op === 0x39) width = 8;
-      if (ea + width > bytes.length) {
-        return makeTrap(inst, frame, insn, "out-of-bounds-memory-access", `store at ${ea}..${ea + width} out of bounds (${bytes.length})`);
+      const addrLo = inst.valA[addrSlot] as number;
+      const addrHi = isMem64 ? (inst.valB[addrSlot] as number) : 0;
+      const ea = effectiveAddr(isMem64, addrLo, addrHi, insn.immA, insn.immC, width, bytes.length);
+      if (ea < 0) {
+        return makeTrap(inst, frame, insn, "out-of-bounds-memory-access", `store out of bounds (${bytes.length})`);
       }
       inst.sp = addrSlot;
       if (width === 1) {
@@ -1842,26 +1971,52 @@ export function step(inst: WasmInstance): StepResult {
     } else if (op === 0x3f) {
       // memory.size
       const pages = Math.floor(bytes.length / WASM_PAGE_BYTES);
-      if (!pushVal(inst, VAL_I32, pages, 0, 0, 0)) {
+      const pLo = pages >>> 0;
+      const pHi = isMem64 ? (Math.floor(pages / 0x100000000) >>> 0) : 0;
+      if (!pushVal(inst, isMem64 ? VAL_I64 : VAL_I32, pLo, pHi, 0, 0)) {
         return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
       }
     } else if (op === 0x40) {
       // memory.grow
       const sIdx = inst.sp - 1;
-      const delta = inst.valA[sIdx] as number;
+      const deltaLo = (inst.valA[sIdx] as number) >>> 0;
+      const deltaHi = isMem64 ? ((inst.valB[sIdx] as number) >>> 0) : 0;
       const oldPages = Math.floor(bytes.length / WASM_PAGE_BYTES);
-      const newPages = oldPages + delta;
-      const newBytesLen = newPages * WASM_PAGE_BYTES;
-      const maxPages = mem.maxPages !== null ? mem.maxPages : WASM_MAX_PAGES;
-      if (newPages > maxPages || newPages > WASM_MAX_PAGES || newBytesLen > inst.limits.maxMemoryBytes) {
-        inst.valA[sIdx] = 0xffffffff; // -1
+      const effCap = effectiveMemoryCap(inst.limits);
+      const capPages = Math.floor(effCap / WASM_PAGE_BYTES);
+      const newPages = oldPages + deltaLo;
+      const maxLimExceeded =
+        mem.maxPages !== null &&
+        ((mem.maxPagesHi ?? 0) === 0 ? newPages > mem.maxPages : false);
+      const failed =
+        deltaHi > 0 ||
+        newPages > capPages ||
+        (!isMem64 && newPages > WASM_MAX_PAGES) ||
+        maxLimExceeded ||
+        newPages * WASM_PAGE_BYTES > effCap;
+      if (failed) {
+        inst.valTag[sIdx] = isMem64 ? VAL_I64 : VAL_I32;
+        inst.valA[sIdx] = 0xffffffff;
+        inst.valB[sIdx] = isMem64 ? 0xffffffff : 0;
       } else {
-        if (delta > 0) {
-          const grown = new Uint8Array(newBytesLen);
-          grown.set(bytes, 0);
-          mem.bytes = grown;
+        let allocOk = true;
+        if (deltaLo > 0) {
+          try {
+            const grown = new Uint8Array(newPages * WASM_PAGE_BYTES);
+            grown.set(bytes, 0);
+            mem.bytes = grown;
+          } catch {
+            allocOk = false;
+          }
         }
-        inst.valA[sIdx] = oldPages >>> 0;
+        inst.valTag[sIdx] = isMem64 ? VAL_I64 : VAL_I32;
+        if (allocOk) {
+          inst.valA[sIdx] = oldPages >>> 0;
+          inst.valB[sIdx] = isMem64 ? (Math.floor(oldPages / 0x100000000) >>> 0) : 0;
+        } else {
+          inst.valA[sIdx] = 0xffffffff;
+          inst.valB[sIdx] = isMem64 ? 0xffffffff : 0;
+        }
       }
     }
     frame.pc += 1;
@@ -2676,18 +2831,25 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
   }
 
   if (sub === 8) {
-    // memory.init: keep [d, s, n] on the stack and update in-place per chunk so fuel/timeout
-    // stops are cleanly resumable without ever popping operands mid-instruction.
-    let rem = valA[inst.sp - 1] as number;
-    let curS = valA[inst.sp - 2] as number;
-    let curD = valA[inst.sp - 3] as number;
+    // memory.init: (d: addrType, s: i32, n: i32) -> (). Keep [d, s, n] on stack and update
+    // both limbs in-place per chunk so fuel/timeout stops are cleanly resumable.
     const mem = inst.memories[insn.immB] as RuntimeMemory;
+    const isMem64 = mem.isMemory64 === true;
+    const nLo = (valA[inst.sp - 1] as number) >>> 0;
+    const sLo = (valA[inst.sp - 2] as number) >>> 0;
+    const dLo = (valA[inst.sp - 3] as number) >>> 0;
+    const dHi = isMem64 ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
     const seg = inst.dataSegments[insn.immA];
     const segLen = seg !== null && seg !== undefined ? seg.length : 0;
-    if (curS + rem > segLen || curD + rem > mem.bytes.length) {
+    const sRange = checkBulkRange(false, sLo, 0, nLo, 0, segLen);
+    const dRange = checkBulkRange(isMem64, dLo, dHi, nLo, 0, mem.bytes.length);
+    if (sRange === null || dRange === null) {
       inst.sp -= 3;
       return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
     }
+    let curD = dRange.base;
+    let curS = sRange.base;
+    let rem = sRange.len;
     if (rem > 0 && seg !== null && seg !== undefined) {
       while (rem > 0) {
         const next = nextBulkChunkSize(inst, rem);
@@ -2701,6 +2863,7 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
         curS += chunk;
         rem -= chunk;
         valA[inst.sp - 3] = curD >>> 0;
+        valB[inst.sp - 3] = isMem64 ? (Math.floor(curD / 0x100000000) >>> 0) : 0;
         valA[inst.sp - 2] = curS >>> 0;
         valA[inst.sp - 1] = rem >>> 0;
       }
@@ -2718,17 +2881,28 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
   }
 
   if (sub === 10) {
-    // memory.copy: keep [d, s, n] on the stack and update in-place per chunk (both forward
-    // and backward overlapping directions remain exact on refuel/timeout resume).
-    let rem = valA[inst.sp - 1] as number;
-    let curS = valA[inst.sp - 2] as number;
-    let curD = valA[inst.sp - 3] as number;
+    // memory.copy: (d: addrType, s: addrType, n: addrType) -> (). Keep [d, s, n] on stack
+    // and update both limbs in-place per chunk (forward and backward overlapping).
     const dstMem = inst.memories[insn.immA] as RuntimeMemory;
     const srcMem = inst.memories[insn.immB] as RuntimeMemory;
-    if (curS + rem > srcMem.bytes.length || curD + rem > dstMem.bytes.length) {
+    const dst64 = dstMem.isMemory64 === true;
+    const src64 = srcMem.isMemory64 === true;
+    const n64 = dst64 || src64;
+    const nLo = (valA[inst.sp - 1] as number) >>> 0;
+    const nHi = n64 ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    const sLo = (valA[inst.sp - 2] as number) >>> 0;
+    const sHi = src64 ? ((valB[inst.sp - 2] as number) >>> 0) : 0;
+    const dLo = (valA[inst.sp - 3] as number) >>> 0;
+    const dHi = dst64 ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
+    const sRange = checkBulkRange(src64, sLo, sHi, nLo, nHi, srcMem.bytes.length);
+    const dRange = checkBulkRange(dst64, dLo, dHi, nLo, nHi, dstMem.bytes.length);
+    if (sRange === null || dRange === null) {
       inst.sp -= 3;
       return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.copy out of bounds" };
     }
+    let curD = dRange.base;
+    let curS = sRange.base;
+    let rem = dRange.len;
     if (rem > 0) {
       const backward = dstMem === srcMem && curD > curS && curD < curS + rem;
       while (rem > 0) {
@@ -2745,6 +2919,7 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
           noteMemoryAccess(inst, insn.immA, curD + startIdx, chunk, true, frame, insn);
           rem -= chunk;
           valA[inst.sp - 1] = rem >>> 0;
+          valB[inst.sp - 1] = n64 ? (Math.floor(rem / 0x100000000) >>> 0) : 0;
         } else {
           for (let k = 0; k < chunk; k++) {
             dstMem.bytes[curD + k] = srcMem.bytes[curS + k] as number;
@@ -2755,8 +2930,11 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
           curS += chunk;
           rem -= chunk;
           valA[inst.sp - 3] = curD >>> 0;
+          valB[inst.sp - 3] = dst64 ? (Math.floor(curD / 0x100000000) >>> 0) : 0;
           valA[inst.sp - 2] = curS >>> 0;
+          valB[inst.sp - 2] = src64 ? (Math.floor(curS / 0x100000000) >>> 0) : 0;
           valA[inst.sp - 1] = rem >>> 0;
+          valB[inst.sp - 1] = n64 ? (Math.floor(rem / 0x100000000) >>> 0) : 0;
         }
       }
       inst.sp -= 3;
@@ -2767,15 +2945,22 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
   }
 
   if (sub === 11) {
-    // memory.fill: keep [d, v, n] on the stack and update [d, n] in-place per chunk.
-    let rem = valA[inst.sp - 1] as number;
-    const v = (valA[inst.sp - 2] as number) & 0xff;
-    let curD = valA[inst.sp - 3] as number;
+    // memory.fill: (d: addrType, val: i32, n: addrType) -> (). Keep [d, v, n] on stack and
+    // update both limbs of [d, n] in-place per chunk.
     const mem = inst.memories[insn.immA] as RuntimeMemory;
-    if (curD + rem > mem.bytes.length) {
+    const isMem64 = mem.isMemory64 === true;
+    const nLo = (valA[inst.sp - 1] as number) >>> 0;
+    const nHi = isMem64 ? ((valB[inst.sp - 1] as number) >>> 0) : 0;
+    const v = (valA[inst.sp - 2] as number) & 0xff;
+    const dLo = (valA[inst.sp - 3] as number) >>> 0;
+    const dHi = isMem64 ? ((valB[inst.sp - 3] as number) >>> 0) : 0;
+    const dRange = checkBulkRange(isMem64, dLo, dHi, nLo, nHi, mem.bytes.length);
+    if (dRange === null) {
       inst.sp -= 3;
       return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.fill out of bounds" };
     }
+    let curD = dRange.base;
+    let rem = dRange.len;
     if (rem > 0) {
       while (rem > 0) {
         const next = nextBulkChunkSize(inst, rem);
@@ -2786,7 +2971,9 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
         curD += chunk;
         rem -= chunk;
         valA[inst.sp - 3] = curD >>> 0;
+        valB[inst.sp - 3] = isMem64 ? (Math.floor(curD / 0x100000000) >>> 0) : 0;
         valA[inst.sp - 1] = rem >>> 0;
+        valB[inst.sp - 1] = isMem64 ? (Math.floor(rem / 0x100000000) >>> 0) : 0;
       }
       inst.sp -= 3;
       return checkBulkEndTimeout(inst);
@@ -3009,13 +3196,22 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
   if ((sub >= 0 && sub <= 11) || (sub >= 84 && sub <= 93)) {
     const mem = inst.memories[0] as RuntimeMemory;
     const bytes = mem.bytes;
+    const isMem64 = mem.isMemory64 === true;
 
     if (sub === 11) {
       // v128.store
       const vSlot = inst.sp - 1;
       const addrSlot = inst.sp - 2;
-      const ea = (valA[addrSlot] as number) + (insn.immA >>> 0);
-      if (ea + 16 > bytes.length) {
+      const ea = effectiveAddr(
+        isMem64,
+        valA[addrSlot] as number,
+        isMem64 ? (valB[addrSlot] as number) : 0,
+        insn.immA,
+        insn.immC,
+        16,
+        bytes.length,
+      );
+      if (ea < 0) {
         return { trap: "out-of-bounds-memory-access", detail: "v128.store out of bounds" };
       }
       writeU32Le(bytes, ea, valA[vSlot] as number);
@@ -3031,10 +3227,18 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
       // v128.store{8,16,32,64}_lane
       const vSlot = inst.sp - 1;
       const addrSlot = inst.sp - 2;
-      const ea = (valA[addrSlot] as number) + (insn.immA >>> 0);
       const lane = insn.paramArity;
       const width = sub === 88 ? 1 : sub === 89 ? 2 : sub === 90 ? 4 : 8;
-      if (ea + width > bytes.length) {
+      const ea = effectiveAddr(
+        isMem64,
+        valA[addrSlot] as number,
+        isMem64 ? (valB[addrSlot] as number) : 0,
+        insn.immA,
+        insn.immC,
+        width,
+        bytes.length,
+      );
+      if (ea < 0) {
         return { trap: "out-of-bounds-memory-access", detail: "v128.store_lane out of bounds" };
       }
       loadVA(valA[vSlot] as number, valB[vSlot] as number, valC[vSlot] as number, valD[vSlot] as number);
@@ -3057,10 +3261,18 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
       // v128.load{8,16,32,64}_lane
       const vSlot = inst.sp - 1;
       const addrSlot = inst.sp - 2;
-      const ea = (valA[addrSlot] as number) + (insn.immA >>> 0);
       const lane = insn.paramArity;
       const width = sub === 84 ? 1 : sub === 85 ? 2 : sub === 86 ? 4 : 8;
-      if (ea + width > bytes.length) {
+      const ea = effectiveAddr(
+        isMem64,
+        valA[addrSlot] as number,
+        isMem64 ? (valB[addrSlot] as number) : 0,
+        insn.immA,
+        insn.immC,
+        width,
+        bytes.length,
+      );
+      if (ea < 0) {
         return { trap: "out-of-bounds-memory-access", detail: "v128.load_lane out of bounds" };
       }
       VR_U32[0] = valA[vSlot] as number;
@@ -3089,13 +3301,21 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
 
     // Remaining SIMD loads (0..10, 92, 93)
     const sIdx = inst.sp - 1;
-    const ea = (valA[sIdx] as number) + (insn.immA >>> 0);
     let width = 16;
     if (sub === 7) width = 1;
     else if (sub === 8) width = 2;
     else if (sub === 9 || sub === 92) width = 4;
     else if ((sub >= 1 && sub <= 6) || sub === 10 || sub === 93) width = 8;
-    if (ea + width > bytes.length) {
+    const ea = effectiveAddr(
+      isMem64,
+      valA[sIdx] as number,
+      isMem64 ? (valB[sIdx] as number) : 0,
+      insn.immA,
+      insn.immC,
+      width,
+      bytes.length,
+    );
+    if (ea < 0) {
       return { trap: "out-of-bounds-memory-access", detail: `v128.load(${sub}) out of bounds` };
     }
 

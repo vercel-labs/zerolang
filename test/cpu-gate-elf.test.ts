@@ -208,21 +208,30 @@ test("verifyElf enforces ISA policy sweep, refuses pshufb in v1 ELF, refuses v4/
   assert.equal(pshufbRep.ok, false);
   assert.equal(pshufbRep.code, "elf-isa-note-missing");
 
-  // 4. ELF containing AVX-512 kmask (`c5 f4 47 c9 c3`) or EVEX (`62 f1 fd 48 6f 07 c3`) MUST be refused!
+  // 4. ELF containing AVX-512 kmask (`c5 f4 47 c9 c3`) without x86-64-v4 note / gate MUST be refused!
   const kmaskImg = buildTemplateImage("elf64-pie-simd", "c5 f4 47 c9 c3");
   const kmaskRep = verifyElf(kmaskImg.image, {
     ranges: [{ range_id: "leaf_main", file_offset: kmaskImg.offset, capacity: kmaskImg.capacity, used_length: 5, allowed_edges: [] }],
   });
   assert.equal(kmaskRep.ok, false);
-  assert.equal(kmaskRep.code, "elf-isa-profile-violation");
+  assert.equal(kmaskRep.code, "elf-isa-note-missing");
 
-  // 5. ELF verified with zerolang-avx512-v1 MUST be refused with profile-verify-only!
-  const v4ProfRep = verifyElf(simdOk.image, {
-    ranges: [{ range_id: "leaf_main", file_offset: simdOk.offset, capacity: simdOk.capacity, used_length: 8, allowed_edges: [] }],
+  // 5. ELF containing AVX-512 EVEX (`62 f1 7d 48 ef c0 c3`) under elf64-pie-avx512 (x86-64-v4 note + pinned CPUID/XGETBV(0xe6) gate) MUST pass,
+  // while an AVX2-only gate (`elf64-pie-avx2`) MUST be refused!
+  const v4Ok = buildTemplateImage("elf64-pie-avx512", "62 f1 7d 48 ef c0 c5 f8 77 48 89 f0 c3");
+  const v4OkRep = verifyElf(v4Ok.image, {
+    ranges: [{ range_id: "leaf_main", file_offset: v4Ok.offset, capacity: v4Ok.capacity, used_length: 13, allowed_edges: [] }],
     profile: AVX512_PROFILE,
   });
-  assert.equal(v4ProfRep.ok, false);
-  assert.equal(v4ProfRep.code, "profile-verify-only");
+  assert.equal(v4OkRep.ok, true, `${v4OkRep.code}: ${v4OkRep.message}`);
+
+  const v4OnV3 = buildTemplateImage("elf64-pie-avx2", "62 f1 7d 48 ef c0 c5 f8 77 48 89 f0 c3");
+  const v4OnV3Rep = verifyElf(v4OnV3.image, {
+    ranges: [{ range_id: "leaf_main", file_offset: v4OnV3.offset, capacity: v4OnV3.capacity, used_length: 13, allowed_edges: [] }],
+    profile: AVX512_PROFILE,
+  });
+  assert.equal(v4OnV3Rep.ok, false);
+  assert.equal(v4OnV3Rep.code, "elf-isa-note-missing");
 
   // 6. Non-RIP-relative movaps (`0f 28 07 c3`) at an unaligned code address (0x1104) MUST be accepted,
   // while a misaligned RIP-relative movaps (`0f 28 05 00 00 00 00 c3` -> target VA 0x1104 + 7 = 0x110b)
@@ -273,10 +282,12 @@ test("CLI: zero host-features --json, zero project-abi, zero new --template elf6
     assert.equal(updJson.previous_abi, "zerolang-leaf-v1");
     assert.equal(updJson.abi, "zerolang-simd-v1");
 
-    const badAvx512 = runCli(["project-abi", "--project", rawDir, "--abi", "zerolang-avx512-v1", "--json"]);
-    assert.equal(badAvx512.status, 1);
-    const badAvx512Json = JSON.parse(badAvx512.stdout) as { ok: boolean; code: string };
-    assert.equal(badAvx512Json.code, "profile-verify-only");
+    const updAvx512 = runCli(["project-abi", "--project", rawDir, "--abi", "zerolang-avx512-v1", "--json"]);
+    assert.equal(updAvx512.status, 0, updAvx512.stdout + updAvx512.stderr);
+    const updAvx512Json = JSON.parse(updAvx512.stdout) as { ok: boolean; code: string; abi: string };
+    assert.equal(updAvx512Json.ok, true);
+    assert.equal(updAvx512Json.code, "project-abi-updated");
+    assert.equal(updAvx512Json.abi, "zerolang-avx512-v1");
 
     // 3. zero new --template elf64-pie-simd creates a valid verified project and refuses project-abi
     const simdDir = join(tmp, "simd-elf-proj");

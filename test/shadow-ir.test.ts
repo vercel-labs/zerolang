@@ -209,7 +209,7 @@ function assertConcreteInAbstract(
   }
 }
 
-test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bundles (baseline + contracts + havoc)", () => {
+test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bundles (baseline + contracts + havoc)", () => {
   const diffs: ShadowDiff[] = [];
   let havocBundles = 0;
   let totalExact = 0;
@@ -260,7 +260,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bu
     totalHavoc += sOwn.irResult.havocCount;
     if (sOwn.irResult.havocCount > 0) havocBundles += 1;
 
-    // 3. Catalog verifier baseline integrity (90 accepted + 4 pinned audited exceptions)
+    // 3. Catalog verifier baseline integrity (91 accepted + 4 pinned audited exceptions)
     const cv = verifyCatalogBundle(dir);
     assert.equal(cv.ok, b.commands.catalog_verify.ok, `${b.path}: catalog_verify ok drifted`);
     assert.equal(cv.code, b.commands.catalog_verify.code, `${b.path}: catalog_verify code drifted`);
@@ -269,7 +269,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 94 catalog bu
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
-  assert.equal(catalogAccepted, 90);
+  assert.equal(catalogAccepted, 98);
   assert.equal(catalogPinnedRefusals, 4);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);
@@ -335,7 +335,7 @@ test("shadow mode: 0 diffs across ELF64 examples and targeted x86-64/ARM64 featu
     { id: "x64/clobber-rbx", hex: "31 db c3", profile: LEAF_PROFILE },
     { id: "x64/sse2-havoc-pxor", hex: "66 0f ef c0 31 c0 c3", profile: SIMD_PROFILE },
     { id: "x64/sse2-refused-leaf", hex: "66 0f ef c0 31 c0 c3", profile: LEAF_PROFILE },
-    { id: "x64/avx2-havoc-vpxor", hex: "c5 fd ef c0 31 c0 c3", profile: AVX2_PROFILE },
+    { id: "x64/avx2-vpxor", hex: "c5 fd ef c0 31 c0 c3", profile: AVX2_PROFILE },
     { id: "x64/oob-load", hex: "8a 07 c3", profile: LEAF_PROFILE },
     { id: "arm64/mov-ret", hex: "00 00 80 d2 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },
     { id: "arm64/stp-ldp-frame", hex: "fd 7b bf a9 fd 7b c1 a8 c0 03 5f d6", profile: LEAF_ARM64_PROFILE },

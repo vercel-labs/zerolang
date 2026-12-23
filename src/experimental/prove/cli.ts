@@ -10,36 +10,68 @@
  */
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
+import {
+  CT_MODEL_IDS,
+  isCtModelId,
+  isProofTarget,
+  type ProofTarget,
+} from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
-import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
+import { WASM32_SIMD_PROFILE, WASM64_BROWSER_PROFILE } from "../../wasm/targets.ts";
+import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
+import {
+  clearProofCache,
+  computeProofCacheKey,
+  defaultProveCacheDir,
+  PROVE_CACHE_DEFAULT_MAX_MB,
+  PROVE_CACHE_SCHEMA,
+  readProofCacheEntry,
+  writeProofCacheEntry,
+  type CachedProofRecord,
+  type CachedVcReport,
+  type ProofCacheReceipt,
+} from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
+import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
+  verifySideChannelArm64,
+  verifySideChannelWasm32,
+  verifySideChannelWasm64,
   verifySideChannelX64,
+  type Arm64CtModelId,
   type CtModelId,
   type SecretErasureStatus,
   type SideChannelReceipt,
   type SideChannelSuccess,
+  type Wasm32CtModelId,
+  type Wasm64CtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64ProofVcs } from "./smt-arm64.ts";
-import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
-import { emitX64ProofVcs } from "./smt-x64.ts";
+import { emitWasm32ProofVcs, emitWasm64ProofVcs, resolveWasmFuncBody } from "./smt-wasm32.ts";
+import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
 import {
+  clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  MAX_SOLVER_RLIMIT,
+  MIN_SOLVER_RLIMIT,
   resolveSolverPlan,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
@@ -53,7 +85,7 @@ import {
   type VcSolveInput,
 } from "./solver.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA } from "./types.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -93,6 +125,688 @@ function flagValue(flags: readonly Flag[], name: string): string | null {
     if (f.name === name) return f.value;
   }
   return null;
+}
+
+function flagValues(flags: readonly Flag[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i] as Flag;
+    if (f.name === name && f.value !== null) out.push(f.value);
+  }
+  return out;
+}
+
+function parseSignedOffsetStr(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  let neg = false;
+  let body = s;
+  if (body.startsWith("-")) {
+    neg = true;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+  let val: number;
+  if (body.startsWith("0x") || body.startsWith("0X")) {
+    const hex = body.slice(2);
+    if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    val = parseInt(hex, 16);
+  } else {
+    if (!/^\d+$/.test(body)) return null;
+    val = Number(body);
+  }
+  if (!Number.isSafeInteger(val)) return null;
+  return neg ? -val : val;
+}
+
+function isPureElemStepExpr(e: SpecExpr): boolean {
+  switch (e.op) {
+    case "elem":
+    case "lit":
+      return true;
+    case "bitnot":
+    case "not":
+    case "zext":
+    case "trunc":
+      return isPureElemStepExpr(e.x);
+    case "bin":
+      if (e.binOp === "udiv" || e.binOp === "urem") return false;
+      return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
+    case "cmp":
+      return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
+    case "and":
+    case "or": {
+      for (let i = 0; i < e.args.length; i++) {
+        if (!isPureElemStepExpr(e.args[i] as SpecExpr)) return false;
+      }
+      return true;
+    }
+    case "ite":
+      return isPureElemStepExpr(e.cond) && isPureElemStepExpr(e.thenExpr) && isPureElemStepExpr(e.elseExpr);
+    default:
+      return false;
+  }
+}
+
+function isAdditiveByteCountFold(f: SpecFold): boolean {
+  if (f.elem !== "u8" || f.sort !== "u64") return false;
+  if (f.ptr2 !== undefined && f.ptr2 !== null) return false;
+  if (f.init.op !== "lit" || f.init.sort !== "u64" || f.init.value.hi !== 0 || f.init.value.lo !== 0) return false;
+  if (f.step.op !== "bin" || f.step.binOp !== "add") return false;
+  if (f.step.a.op === "acc") return isPureElemStepExpr(f.step.b);
+  if (f.step.b.op === "acc") return isPureElemStepExpr(f.step.a);
+  return false;
+}
+
+function sameFoldStep(a: SpecFold, b: SpecFold): boolean {
+  return JSON.stringify(a.step) === JSON.stringify(b.step) && a.elem === b.elem && a.sort === b.sort;
+}
+
+const SYSV_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+
+function resolveParamRegBinding(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  paramName: string,
+): { ok: true; reg: string; minusReg: string | null } | { ok: false; message: string } {
+  const idx = spec.params.findIndex((p) => p.name === paramName);
+  if (idx < 0) return { ok: false, message: `parameter '${paramName}' not found in spec` };
+  const p = spec.params[idx] as SpecParam;
+  const sort: SpecSort = p.kind === "ptr" ? "u64" : p.sort;
+  if (hints !== null) {
+    for (let i = 0; i < hints.regBindings.length; i++) {
+      const rb = hints.regBindings[i] as (typeof hints.regBindings)[number];
+      if (rb.param === paramName) return { ok: true, reg: rb.reg, minusReg: rb.minusReg ?? null };
+    }
+  }
+  if (p.abiReg !== undefined) {
+    const sub = subRegForSort(p.abiReg, sort);
+    return sub !== null ? { ok: true, reg: sub, minusReg: null } : { ok: true, reg: p.abiReg, minusReg: null };
+  }
+  if (idx < SYSV_ARG_REGS.length) {
+    const base = SYSV_ARG_REGS[idx] as string;
+    const sub = subRegForSort(base, sort);
+    return sub !== null ? { ok: true, reg: sub, minusReg: null } : { ok: true, reg: base, minusReg: null };
+  }
+  return { ok: false, message: `parameter '${paramName}' has no x86-64 register binding` };
+}
+
+function calleeParamToCallerExpr(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  paramName: string,
+  usePreVars: boolean,
+): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
+  const cp = calleeSpec.params.find((p) => p.name === paramName);
+  if (cp === undefined) return { ok: false, message: `callee parameter '${paramName}' not found in spec` };
+  const bRes = resolveParamRegBinding(calleeSpec, calleeHints, paramName);
+  if (!bRes.ok) return bRes;
+  const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
+  if (bRes.minusReg !== null) {
+    if (sort !== "u64") {
+      return { ok: false, message: `callee parameter '${paramName}' minus_reg requires u64 sort` };
+    }
+    if (!usePreVars) {
+      return {
+        ok: true,
+        expr: {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "reg", name: bRes.reg, sort: "u64" },
+          b: { op: "reg", name: bRes.minusReg, sort: "u64" },
+        },
+      };
+    }
+    const base = canonicalX64RegBase(bRes.reg);
+    const minusBase = canonicalX64RegBase(bRes.minusReg);
+    if (base === null || minusBase === null || base !== bRes.reg || minusBase !== bRes.minusReg) {
+      return { ok: false, message: `callee parameter '${paramName}' minus_reg requires 64-bit GPRs` };
+    }
+    return {
+      ok: true,
+      expr: {
+        op: "bin",
+        binOp: "sub",
+        a: { op: "var", name: "__pre_" + base },
+        b: { op: "var", name: "__pre_" + minusBase },
+      },
+    };
+  }
+  if (!usePreVars) {
+    return { ok: true, expr: { op: "reg", name: bRes.reg, sort } };
+  }
+  const base = canonicalX64RegBase(bRes.reg);
+  if (base === null) {
+    return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' has no 64-bit base` };
+  }
+  const expectedSub = subRegForSort(base, sort);
+  if (expectedSub !== bRes.reg) {
+    return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' is unsupported in pre-call snapshot` };
+  }
+  const preVar: SpecExpr = { op: "var", name: "__pre_" + base };
+  if (sort === "u64") return { ok: true, expr: preVar };
+  return { ok: true, expr: { op: "trunc", target: sort, x: preVar } };
+}
+
+function substCalleeParamsForCaller(
+  expr: SpecExpr,
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  usePreVars: boolean,
+): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
+  switch (expr.op) {
+    case "lit":
+      return { ok: true, expr };
+    case "param":
+      return calleeParamToCallerExpr(calleeSpec, calleeHints, expr.name, usePreVars);
+    case "bin": {
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      if (!a.ok) return a;
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "bin", binOp: expr.binOp, a: a.expr, b: b.expr } };
+    }
+    case "bitnot": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "bitnot", x: x.expr } };
+    }
+    case "zext": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } };
+    }
+    case "trunc": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "trunc", target: expr.target, x: x.expr } };
+    }
+    case "cmp": {
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      if (!a.ok) return a;
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "cmp", cmpOp: expr.cmpOp, a: a.expr, b: b.expr } };
+    }
+    case "and":
+    case "or": {
+      const args: SpecExpr[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const sub = substCalleeParamsForCaller(expr.args[i] as SpecExpr, calleeSpec, calleeHints, usePreVars);
+        if (!sub.ok) return sub;
+        args.push(sub.expr);
+      }
+      return { ok: true, expr: { op: expr.op, args } };
+    }
+    case "not": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "not", x: x.expr } };
+    }
+    case "ite": {
+      const cond = substCalleeParamsForCaller(expr.cond, calleeSpec, calleeHints, usePreVars);
+      if (!cond.ok) return cond;
+      const thenExpr = substCalleeParamsForCaller(expr.thenExpr, calleeSpec, calleeHints, usePreVars);
+      if (!thenExpr.ok) return thenExpr;
+      const elseExpr = substCalleeParamsForCaller(expr.elseExpr, calleeSpec, calleeHints, usePreVars);
+      if (!elseExpr.ok) return elseExpr;
+      return { ok: true, expr: { op: "ite", cond: cond.expr, thenExpr: thenExpr.expr, elseExpr: elseExpr.expr } };
+    }
+    default:
+      return { ok: false, message: `unsupported expression '${expr.op}' in callee frame_outside bound` };
+  }
+}
+
+function buildCalleeScalarBoundObligations(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+): { ok: true; obligations: SpecExpr[] } | { ok: false; code: string; message: string } {
+  const obligations: SpecExpr[] = [];
+  for (let i = 0; i < calleeSpec.params.length; i++) {
+    const cp = calleeSpec.params[i] as SpecParam;
+    if (cp.kind !== "int" || (cp.min === null && cp.max === null)) continue;
+    const exprRes = calleeParamToCallerExpr(calleeSpec, calleeHints, cp.name, false);
+    if (!exprRes.ok) return { ok: false, code: "prove-callee-binding-mismatch", message: exprRes.message };
+    const regExpr = exprRes.expr;
+    if (cp.min !== null) {
+      obligations.push({ op: "cmp", cmpOp: "uge", a: regExpr, b: { op: "lit", sort: cp.sort, raw: "", value: cp.min, boolValue: false } });
+    }
+    if (cp.max !== null) {
+      obligations.push({ op: "cmp", cmpOp: "ule", a: regExpr, b: { op: "lit", sort: cp.sort, raw: "", value: cp.max, boolValue: false } });
+    }
+  }
+  return { ok: true, obligations };
+}
+
+/**
+ * Recursively prove a callee routine from `--callee` / `--callee-tail` and derive a sound
+ * call-site summary strictly from the proved callee's own spec and decoded bytes.
+ */
+function proveVerifiedCallee(
+  callerSpec: RoutineSpec,
+  callerHints: ProofHints | null,
+  imageBytes: readonly number[],
+  callerStart: number,
+  rawArg: string,
+  tailCall: boolean,
+  solverChoice: SolverChoice,
+  timeoutMs: number,
+  depth: number,
+  evidenceSink: SolvedQueryRecord[],
+): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
+  if (depth > 4) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: "callee verification nesting exceeded max depth 4" })),
+    };
+  }
+  const chain = rawArg.split("|");
+  const headParts = (chain[0] as string).split(":");
+  if (headParts.length < 3 || headParts.length > 4) {
+    return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>][|<nested-callee>]") };
+  }
+  const target = parseSignedOffsetStr(headParts[0] as string);
+  if (target === null) {
+    return { ok: false, result: usageError(`invalid --callee target offset '${headParts[0] as string}'`) };
+  }
+  const cHexPath = headParts[1] as string;
+  const cSpecPath = headParts[2] as string;
+  const cHintsPath = headParts.length === 4 && (headParts[3] as string).length > 0 ? (headParts[3] as string) : null;
+
+  const cSpecFile = readBoundedUtf8(cSpecPath, "callee spec");
+  if (!cSpecFile.ok) return { ok: false, result: cSpecFile.result };
+  const cParsedSpec = parseAndValidateSpec(cSpecFile.text, null);
+  if (!cParsedSpec.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: cParsedSpec.code, message: cParsedSpec.message })) };
+  }
+
+  let cHints: ProofHints | null = null;
+  if (cHintsPath !== null) {
+    const cHintsFile = readBoundedUtf8(cHintsPath, "callee hints");
+    if (!cHintsFile.ok) return { ok: false, result: cHintsFile.result };
+    const hRes = parseProofHints(cHintsFile.text, cParsedSpec.spec);
+    if (!hRes.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: hRes.code, message: hRes.message })) };
+    }
+    cHints = hRes.hints;
+  }
+
+  const cHexFile = readBoundedUtf8(cHexPath, "callee hex");
+  if (!cHexFile.ok) return { ok: false, result: cHexFile.result };
+  const cParsedHex = parseHexWithGaps(cHexFile.text, cHexPath);
+  if (!cParsedHex.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
+  }
+  const cBytes = cParsedHex.map.bytes;
+
+  const absCalleeOff = callerStart + target;
+  if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-callee-bytes-mismatch",
+          message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
+        }),
+      ),
+    };
+  }
+  for (let b = 0; b < cBytes.length; b++) {
+    if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-callee-bytes-mismatch",
+            message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+          }),
+        ),
+      };
+    }
+  }
+
+  const nestedCallees: CalleeSummaryHint[] = [];
+  for (let i = 1; i < chain.length; i++) {
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink);
+    if (!sub.ok) return sub;
+    nestedCallees.push(sub.summary);
+  }
+  const cHintsWithNested: ProofHints | null =
+    nestedCallees.length > 0
+      ? cHints !== null
+        ? { ...cHints, calleeSummaries: nestedCallees }
+        : { schema: "zerolang-proof-hints-v1", target: "linux-x86_64", regBindings: [], retBindings: [], invariants: [], calleeSummaries: nestedCallees }
+      : cHints;
+
+  const cEmitted = emitX64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true);
+  if (!cEmitted.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} failed VC emission: ${cEmitted.message}` })),
+    };
+  }
+
+  if (solverChoice !== "none") {
+    const plan = resolveSolverPlan(solverChoice, false);
+    if (!plan.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
+    }
+    const cBatch = solveVcBatchWithEvidence({
+      solver: plan.primary,
+      vcs: cEmitted.vcs,
+      timeoutMs,
+      roleScope: "callee",
+      calleeTarget: String(target),
+      evidenceSink,
+    });
+    if (!cBatch.ok) {
+      const failed = cBatch.vcResults[cBatch.vcResults.length - 1];
+      const failedName = failed !== undefined ? failed.name : "unknown";
+      const failedStatus = failed !== undefined ? failed.result.status : "error";
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "REFUTED",
+            code: "prove-unverified-callee",
+            message: `callee at ${String(target)} failed proof on VC '${failedName}' (${failedStatus})`,
+          }),
+        ),
+      };
+    }
+  }
+
+  const clobberSet = new Set<string>();
+  const cClob = collectCalleeClobberRegs(cBytes);
+  if (!cClob.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} failed decode while collecting clobbers: ${cClob.message}` })),
+    };
+  }
+  for (let i = 0; i < cClob.clobbers.length; i++) clobberSet.add(cClob.clobbers[i] as string);
+  let calleeStackBytes = cParsedSpec.spec.stackBytes + cParsedSpec.spec.redZoneBytes;
+  for (let i = 0; i < nestedCallees.length; i++) {
+    const nc = nestedCallees[i] as CalleeSummaryHint;
+    for (let j = 0; j < nc.clobbers.length; j++) clobberSet.add(nc.clobbers[j] as string);
+    const ncNeed = (nc.tailCall ? 0 : 8) + Math.max(nc.stackBytes ?? 0, 128);
+    if (ncNeed > calleeStackBytes) calleeStackBytes = ncNeed;
+  }
+  const cDecMem = decodeReachableX64(cBytes);
+  const calleeWritesMem =
+    !cDecMem.ok ||
+    cDecMem.insns.some((ins) => ins.opName === "push" || ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite"));
+  const provesMemUnchangedAll = cParsedSpec.spec.ensures.some((e) => e.op === "mem_unchanged_all");
+  // When the callee proved `mem_unchanged_all`, `applyCalleeSummary`'s post-call stack-frame
+  // axiom already havocs `[rsp - minCallBytes, rsp)` while preserving `preCallMem` outside it.
+  if (!provesMemUnchangedAll) clobberSet.add("mem");
+
+  const implicitParams: CalleeImplicitParam[] = [];
+  for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
+    const cp = cParsedSpec.spec.params[i] as SpecParam;
+    const bRes = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.name);
+    if (!bRes.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: bRes.message })) };
+    }
+    if (cp.kind === "int") {
+      implicitParams.push({ kind: "int", reg: bRes.reg, minusReg: bRes.minusReg, sort: cp.sort, min: cp.min, max: cp.max });
+    } else {
+      let spanReg: string | null = null;
+      let spanMinusReg: string | null = null;
+      let spanSort: SpecSort | null = null;
+      if (cp.spanParam !== null) {
+        const spObj = cParsedSpec.spec.params.find((x) => x.name === cp.spanParam) ?? null;
+        const spBind = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.spanParam);
+        if (!spBind.ok || spObj === null || spObj.kind !== "int") {
+          return {
+            ok: false,
+            result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: `callee pointer '${cp.name}' span param '${cp.spanParam}' has no valid register binding` })),
+          };
+        }
+        spanReg = spBind.reg;
+        spanMinusReg = spBind.minusReg;
+        spanSort = spObj.sort;
+      }
+      if (spanReg === null && cp.fixedSpan === null) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: `callee pointer '${cp.name}' has no statically checkable span` })),
+        };
+      }
+      implicitParams.push({
+        kind: "ptr",
+        reg: bRes.reg,
+        access: cp.access,
+        nullable: cp.nullable,
+        spanReg,
+        spanMinusReg,
+        spanSort,
+        fixedSpan: cp.fixedSpan,
+      });
+    }
+  }
+
+  const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
+  const callerFold = callerSpec.folds.length === 1 ? (callerSpec.folds[0] as SpecFold) : null;
+  if (
+    cFold === null ||
+    callerFold === null ||
+    !isAdditiveByteCountFold(cFold) ||
+    !isAdditiveByteCountFold(callerFold) ||
+    !sameFoldStep(cFold, callerFold)
+  ) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has no compatible proved fold summary for caller` })),
+    };
+  }
+
+  const pName = callerFold.ptr;
+  const lenName = callerFold.count;
+  const fName = callerFold.name;
+  const rdi: SpecExpr = { op: "reg", name: "rdi", sort: "u64" };
+  const rsi: SpecExpr = { op: "reg", name: "rsi", sort: "u64" };
+  const pExpr: SpecExpr = { op: "param", name: pName };
+  const lenExpr: SpecExpr = { op: "param", name: lenName };
+  const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: rdi, b: pExpr };
+  const preOffExpr: SpecExpr = { op: "bin", binOp: "sub", a: { op: "var", name: "__pre_rdi" }, b: pExpr };
+
+  const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
+  const requires: SpecExpr[] = [
+    { op: "cmp", cmpOp: "uge", a: rdi, b: pExpr },
+    { op: "cmp", cmpOp: "ule", a: rsi, b: lenExpr },
+    { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsi }, b: lenExpr },
+    {
+      op: "quant",
+      quant: "forall",
+      varName: "__slice_i",
+      lo: offExpr,
+      hi: lenExpr,
+      body: {
+        op: "cmp",
+        cmpOp: "eq",
+        a: { op: "load", width: 1, mem: "post", ptr: pName, off: { op: "var", name: "__slice_i" } },
+        b: { op: "load", width: 1, mem: "pre", ptr: pName, off: { op: "var", name: "__slice_i" } },
+      },
+    },
+  ];
+
+  const expectedInputBindings: CalleeExpectedInputBinding[] = [
+    { calleeParam: cFold.ptr, expectedReg: "rdi", expectedMinusReg: null },
+    { calleeParam: cFold.count, expectedReg: "rsi", expectedMinusReg: null },
+  ];
+
+  for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
+    const rq = cParsedSpec.spec.requires[i] as SpecExpr;
+    if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
+      const pNameRq = rq.a.name;
+      const exprRes = calleeParamToCallerExpr(cParsedSpec.spec, cHints, pNameRq, false);
+      if (exprRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
+        requires.push({ op: "cmp", cmpOp: "eq", a: exprRes.expr, b: rq.b });
+      }
+    }
+  }
+
+  const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints);
+  if (!scalarBoundsRes.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: scalarBoundsRes.code, message: scalarBoundsRes.message })) };
+  }
+  for (let i = 0; i < scalarBoundsRes.obligations.length; i++) {
+    requires.push(scalarBoundsRes.obligations[i] as SpecExpr);
+  }
+
+  const ensures: SpecExpr[] = [];
+  const claimedCalleeEnsures: SpecExpr[] = [];
+  if (provesMemUnchangedAll) {
+    claimedCalleeEnsures.push({ op: "mem_unchanged_all" });
+    claimedCalleeEnsures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: { op: "reg", name: "rax", sort: "u64" },
+      b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } },
+    });
+    ensures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: { op: "reg", name: "rax", sort: "u64" },
+      b: {
+        op: "bin",
+        binOp: "sub",
+        a: { op: "fold_at", name: fName, index: lenExpr },
+        b: { op: "fold_at", name: fName, index: preOffExpr },
+      },
+    });
+  } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
+    const stPtr = stateFrame.ptr;
+    const callerStBind = resolveParamRegBinding(callerSpec, callerHints, stPtr);
+    if (!callerStBind.ok || callerStBind.minusReg !== null) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-callee-binding-mismatch",
+            message: callerStBind.ok ? `state pointer '${stPtr}' cannot use minus_reg` : callerStBind.message,
+          }),
+        ),
+      };
+    }
+    const offPreRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, false);
+    const lenPreRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, false);
+    const offPostRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, true);
+    const lenPostRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, true);
+    if (!offPreRes.ok || !lenPreRes.ok || !offPostRes.ok || !lenPostRes.ok) {
+      const msg = !offPreRes.ok ? offPreRes.message : !lenPreRes.ok ? lenPreRes.message : !offPostRes.ok ? offPostRes.message : (lenPostRes as { ok: false; message: string }).message;
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: msg })),
+      };
+    }
+    expectedInputBindings.push({ calleeParam: stPtr, expectedReg: callerStBind.reg, expectedMinusReg: null });
+    const calleePreLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
+    const calleeCurLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
+    claimedCalleeEnsures.push(stateFrame);
+    claimedCalleeEnsures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: calleeCurLoad,
+      b: { op: "bin", binOp: "add", a: calleePreLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
+    });
+    const callerStateFramePre: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPreRes.expr, len: lenPreRes.expr };
+    const callerStateFramePost: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPostRes.expr, len: lenPostRes.expr };
+    const preLoadReq: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: offPreRes.expr };
+    const curLoadReq: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: offPreRes.expr };
+    const preLoadEns: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: offPostRes.expr };
+    const curLoadEns: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: offPostRes.expr };
+    requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: callerStBind.reg, sort: "u64" }, b: { op: "param", name: stPtr } });
+    requires.push(callerStateFramePre);
+    requires.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: curLoadReq,
+      b: { op: "bin", binOp: "add", a: preLoadReq, b: { op: "fold_at", name: fName, index: offExpr } },
+    });
+    ensures.push(callerStateFramePost);
+    ensures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: curLoadEns,
+      b: { op: "bin", binOp: "add", a: preLoadEns, b: { op: "fold_at", name: fName, index: lenExpr } },
+    });
+  } else {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported postcondition shape` })),
+    };
+  }
+
+  const entail = emitCalleeSummaryEntailmentVcs(
+    cParsedSpec.spec,
+    cHints,
+    callerSpec,
+    callerHints,
+    expectedInputBindings,
+    claimedCalleeEnsures,
+    requires,
+  );
+  if (!entail.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entail.code, message: entail.message })) };
+  }
+  if (solverChoice !== "none") {
+    const plan = resolveSolverPlan(solverChoice, false);
+    if (!plan.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
+    }
+    const eBatch = solveVcBatchWithEvidence({
+      solver: plan.primary,
+      vcs: entail.vcs,
+      timeoutMs,
+      roleScope: "callee_entailment",
+      calleeTarget: String(target),
+      evidenceSink,
+    });
+    if (!eBatch.ok) {
+      const failed = eBatch.vcResults[eBatch.vcResults.length - 1];
+      const failedName = failed !== undefined ? failed.name : "unknown";
+      const failedStatus = failed !== undefined ? failed.result.status : "error";
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "REFUTED",
+            code: "prove-callee-summary-unentailed",
+            message: `callee at ${String(target)} failed summary entailment VC '${failedName}' (${failedStatus})`,
+          }),
+        ),
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    summary: {
+      target,
+      tailCall,
+      clobbers: Array.from(clobberSet),
+      requires,
+      ensures,
+      stackBytes: calleeStackBytes,
+      implicitParams,
+    },
+  };
 }
 
 function usageError(message: string): ExperimentalResult {
@@ -214,10 +928,10 @@ function parseOptionalTargetFlag(
 ): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
   const raw = flagValue(flags, "target");
   if (raw === null) return { ok: true, target: null };
-  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32") {
+  if (isProofTarget(raw)) {
     return { ok: true, target: raw };
   }
-  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'") };
+  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'") };
 }
 
 function loadSpecFromFlags(
@@ -476,20 +1190,33 @@ type PreparedProve =
       lowering: string;
       irSchema: string | null;
       proofMode: "full" | "functional" | "side-channel";
+      smtOnlyGate: boolean;
       hasSecrets: boolean;
       hasPendingTier2: boolean;
       profileId: string;
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
+      rodataOffset: number | null;
+      rodataBytes: number | null;
+      rodataSha256: string | null;
+      elfSegmentAlign: number | null;
       contractSha256: string | null;
       specSha256: string;
       hintsSha256: string | null;
       vcSetSha256: string;
       vcs: readonly VcSolveInput[];
+      calleeEvidence: readonly SolvedQueryRecord[];
       plan: Extract<ResolvedSolverPlan, { ok: true }>;
       crosscheckSolver: boolean;
       timeoutMs: number;
+      rlimit: number | null;
+      cacheEnabled: boolean;
+      cacheDir: string;
+      cacheMaxBytes: number;
+      cacheKey: string;
+      jobs: number;
+      usePersistentZ3: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
     };
 
@@ -497,24 +1224,76 @@ function donePrep(result: ExperimentalResult): PreparedProve {
   return { kind: "done", result };
 }
 
+function sha256BytesHex(bytes: readonly number[]): string {
+  const buf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes[i] as number;
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
 function prepareProve(args: readonly string[]): PreparedProve {
   const flags = parseFlags(args);
+  const cacheDirRaw = flagValue(flags, "cache-dir");
+  const cacheDir = cacheDirRaw !== null && cacheDirRaw.length > 0 ? cacheDirRaw : defaultProveCacheDir();
+  const clearCacheFlag = flags.some((f) => f.name === "clear-cache");
+  if (clearCacheFlag) {
+    const cleared = clearProofCache(cacheDir);
+    if (!cleared.ok) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            action: "clear-cache",
+            code: cleared.code,
+            message: cleared.message,
+          }),
+        ),
+      );
+    }
+    return donePrep(
+      jsonOut(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          action: "clear-cache",
+          cache_dir: cleared.cacheDir,
+          removed_entries: cleared.removedEntries,
+          freed_bytes: cleared.freedBytes,
+        }),
+      ),
+    );
+  }
+
+  const noCacheFlag = flags.some((f) => f.name === "no-cache");
+  const cacheMaxMbRaw = flagValue(flags, "cache-max-mb");
+  let cacheMaxMb = PROVE_CACHE_DEFAULT_MAX_MB;
+  if (cacheMaxMbRaw !== null) {
+    const parsedMb = Number(cacheMaxMbRaw);
+    if (!Number.isInteger(parsedMb) || parsedMb < 1 || parsedMb > 10_240) {
+      return donePrep(usageError("--cache-max-mb must be an integer in [1, 10240]"));
+    }
+    cacheMaxMb = parsedMb;
+  }
+  const cacheMaxBytes = cacheMaxMb * 1024 * 1024;
+  const cacheEnabled = !noCacheFlag;
+
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
-    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'"));
+  if (!isProofTarget(targetRaw)) {
+    return donePrep(usageError("--target must be 'linux-x86_64', 'linux-aarch64', 'wasm32', or 'wasm64'"));
   }
   const target: ProofTarget = targetRaw;
+  const isWasmTarget = target === "wasm32" || target === "wasm64";
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
-  if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
-    return donePrep(usageError("wasm32 prove requires --func <export-name-or-index>"));
+  if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
+    return donePrep(usageError(`${target} prove requires --func <export-name-or-index>`));
   }
 
   let hexPath: string | null = null;
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+  if (isWasmTarget && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -531,7 +1310,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
       hintsPath: flagValue(flags, "hints"),
       arch:
         flagValue(flags, "arch") ??
-        (target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
+        (target === "wasm64" ? "wasm64" : target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
@@ -569,7 +1348,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (!cValid.ok) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" })));
     }
-    if (target === "wasm32" || cValid.value.target !== target) {
+    if (isWasmTarget || cValid.value.target !== target) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -596,7 +1375,13 @@ function prepareProve(args: readonly string[]): PreparedProve {
       profile = LEAF_ARM64_PROFILE;
     }
   } else {
-    profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+    if (profileRaw !== null) {
+      profile = profileById(profileRaw);
+    } else if (parsedContract !== null) {
+      profile = profileById(parsedContract.isa_profile) ?? FUNC_V2_PROFILE;
+    } else {
+      profile = FUNC_V2_PROFILE;
+    }
   }
   if (profile === null) {
     return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
@@ -619,17 +1404,22 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let routineBytes: number[] = [];
-  if (targetRaw === "wasm32") {
+  let imageBytes: readonly number[] = [];
+  let sliceOffset = 0;
+  let linkedImageSha256: string | null = null;
+  if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
       if (!wf.ok) return donePrep(wf.result);
       routineBytes = wf.bytes;
+      linkedImageSha256 = sha256BytesHex(wf.bytes);
     } else {
       const hf = readBoundedUtf8(hexPath as string, "hex");
       if (!hf.ok) return donePrep(hf.result);
       const ph = parseHexInput(hf.text);
       if (!ph.ok) return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error })));
       routineBytes = ph.bytes;
+      linkedImageSha256 = sha256BytesHex(ph.bytes);
     }
   } else {
     const hexFile = readBoundedUtf8(hexPath as string, "hex");
@@ -644,6 +1434,8 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (!lenRes.ok) return donePrep(lenRes.result);
 
     const hexBytes = parsedHex.map.bytes;
+    imageBytes = hexBytes;
+    linkedImageSha256 = sha256BytesHex(hexBytes);
     const start = offRes.value ?? 0;
     const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
     if (start > hexBytes.length || end > hexBytes.length || end <= start) {
@@ -658,6 +1450,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
         ),
       );
     }
+    sliceOffset = start;
     routineBytes = hexBytes.slice(start, end);
   }
 
@@ -687,6 +1480,30 @@ function prepareProve(args: readonly string[]): PreparedProve {
     timeoutMs = clampSolverTimeout(parsedT);
   }
 
+  const rlimitRaw = flagValue(flags, "rlimit");
+  let rlimit: number | null = null;
+  if (rlimitRaw !== null) {
+    if (!/^[0-9]+$/.test(rlimitRaw)) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    const parsedR = Number(rlimitRaw);
+    if (!Number.isSafeInteger(parsedR) || parsedR < MIN_SOLVER_RLIMIT || parsedR > MAX_SOLVER_RLIMIT) {
+      return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
+    }
+    rlimit = clampSolverRlimit(parsedR);
+  }
+
+  const jobsRaw = flagValue(flags, "jobs");
+  let jobs = Math.min(Math.max(1, availableParallelism()), 8);
+  if (jobsRaw !== null) {
+    const parsedJ = Number(jobsRaw);
+    if (!Number.isInteger(parsedJ) || parsedJ < 1 || parsedJ > 32) {
+      return { kind: "done", result: usageError("--jobs must be an integer in [1, 32]") };
+    }
+    jobs = parsedJ;
+  }
+  const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
+
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
     try {
@@ -700,11 +1517,20 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   const smtOnlyGate = flags.some((f) => f.name === "smt-only");
-  if (smtOnlyGate && targetRaw !== "linux-x86_64") {
-    return donePrep(usageError("--smt-only is only supported for --target linux-x86_64"));
+  const fragmentExitRaws = flagValues(flags, "fragment-exit");
+  if ((smtOnlyGate || fragmentExitRaws.length > 0) && targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") {
+    return donePrep(usageError("--smt-only and --fragment-exit are only supported for --target linux-x86_64 and linux-aarch64"));
   }
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
     return donePrep(usageError("--smt-only may not be combined with --contract or --profile"));
+  }
+  const fragmentExits: number[] = [];
+  for (let i = 0; i < fragmentExitRaws.length; i++) {
+    const off = parseSignedOffsetStr(fragmentExitRaws[i] as string);
+    if (off === null) {
+      return donePrep(usageError(`invalid --fragment-exit offset '${fragmentExitRaws[i] as string}'`));
+    }
+    fragmentExits.push(off);
   }
 
   const modeRaw = flagValue(flags, "mode") ?? "full";
@@ -730,11 +1556,39 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
 
-  const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
-  if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
-    return donePrep(usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1"));
+  const defaultCtModel: CtModelId =
+    target === "wasm64"
+      ? "wasm64-ct-v1"
+      : target === "wasm32"
+        ? "wasm32-ct-v1"
+        : target === "linux-aarch64"
+          ? "aarch64-dit-v1"
+          : "x86_64-doitm-v1";
+  const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
+  if (!isCtModelId(ctModelRaw)) {
+    return donePrep(usageError("--ct-model must be one of " + CT_MODEL_IDS.join(", ")));
   }
   const ctModel: CtModelId = ctModelRaw;
+  const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
+  const isWasm64Model = ctModel === "wasm64-ct-v1" || ctModel === "wasm64-ct-strict-v1";
+  if (target === "wasm32" && !isWasm32Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm32 (use wasm32-ct-v1 or wasm32-ct-strict-v1)`));
+  }
+  if (target !== "wasm32" && isWasm32Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm32`));
+  }
+  if (target === "wasm64" && !isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target wasm64 (use wasm64-ct-v1 or wasm64-ct-strict-v1)`));
+  }
+  if (target !== "wasm64" && isWasm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64`));
+  }
+  if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
+  }
+  if (target !== "linux-aarch64" && ctModel === "aarch64-dit-v1") {
+    return donePrep(usageError("--ct-model 'aarch64-dit-v1' is only valid for --target linux-aarch64"));
+  }
 
   const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
 
@@ -754,7 +1608,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     );
   }
   if (hasSecrets && proofMode !== "functional") {
-    if (targetRaw !== "linux-x86_64") {
+    if (!isProofTarget(targetRaw)) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -762,12 +1616,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-unsupported-target",
-            message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
+            message: `side-channel proofs currently support --target linux-x86_64, linux-aarch64, wasm32, and wasm64, got '${targetRaw}'`,
           }),
         ),
       );
     }
-    if (parsedContract === null) {
+    if ((targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") && parsedContract === null) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
@@ -775,7 +1629,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
             ok: false,
             verdict: "ERROR",
             code: "prove-contract-required",
-            message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+            message: `${targetRaw} side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs`,
           }),
         ),
       );
@@ -783,7 +1637,99 @@ function prepareProve(args: readonly string[]): PreparedProve {
   }
 
   let sideChannelOk: SideChannelSuccess | null = null;
-  if (targetRaw !== "wasm32") {
+  if (isWasmTarget) {
+    if (hasSecrets && proofMode !== "functional") {
+      const isWasm64 = target === "wasm64";
+      const wasmLeafProfile = isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE;
+      const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
+      let resolvedWasmSelector: string | number = funcSelector as string;
+      if (decWasm.ok) {
+        const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
+        if (!resFunc.ok) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-func-not-found",
+                proof_mode: proofMode,
+                profile: wasmLeafProfile.id,
+                message: resFunc.message,
+              }),
+            ),
+          );
+        }
+        resolvedWasmSelector = resFunc.funcIndex;
+      }
+      const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
+        profile: wasmLeafProfile,
+        funcSelector: resolvedWasmSelector,
+      });
+      if (!wasmLeafCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: wasmLeafCheck.code,
+              profile: wasmLeafProfile.id,
+              offset: wasmLeafCheck.offset,
+              bytes_hex: wasmLeafCheck.bytesHex,
+              violated_invariant: wasmLeafCheck.violatedInvariant,
+              message: wasmLeafCheck.message,
+            }),
+          ),
+        );
+      }
+      const scRes = isWasm64
+        ? verifySideChannelWasm64(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm64CtModelId,
+          )
+        : verifySideChannelWasm32(
+            routineBytes,
+            funcSelector as string,
+            parsedSpec.spec,
+            hints,
+            ctModel as Wasm32CtModelId,
+          );
+      if (!scRes.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "SIDE_CHANNEL_FAILED",
+              code: scRes.code,
+              proof_mode: proofMode,
+              profile: wasmLeafProfile.id,
+              contract_sha256: contractSha256,
+              offset: scRes.offset,
+              bytes_hex: scRes.bytesHex,
+              op_name: scRes.opName,
+              violated_invariant: scRes.violatedInvariant,
+              detail: scRes.detail,
+              message: scRes.message,
+              side_channel: {
+                checked: true,
+                ok: false,
+                model: ctModel,
+                host_jit_erasure_unverified: true,
+                secret_erasure: "failed",
+              },
+            }),
+          ),
+        );
+      }
+      sideChannelOk = scRes;
+    }
+  } else {
     if (!smtOnlyGate) {
       const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
       if (!leafCheck.ok) {
@@ -805,15 +1751,26 @@ function prepareProve(args: readonly string[]): PreparedProve {
         );
       }
       if (hasSecrets && proofMode !== "functional") {
-        const scRes = verifySideChannelX64(
-          leafCheck.insns,
-          leafCheck.states,
-          parsedSpec.spec,
-          parsedContract as RoutineContract,
-          hints,
-          profile,
-          ctModel,
-        );
+        const scRes =
+          targetRaw === "linux-aarch64"
+            ? verifySideChannelArm64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel as Arm64CtModelId,
+              )
+            : verifySideChannelX64(
+                leafCheck.insns,
+                leafCheck.states,
+                parsedSpec.spec,
+                parsedContract as RoutineContract,
+                hints,
+                profile,
+                ctModel,
+              );
         if (!scRes.ok) {
           return donePrep(
             jsonOut(
@@ -842,6 +1799,104 @@ function prepareProve(args: readonly string[]): PreparedProve {
           );
         }
         sideChannelOk = scRes;
+      }
+    } else if (targetRaw === "linux-aarch64") {
+      if (routineBytes.length === 0 || routineBytes.length > 65536) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "capacity-overflow",
+              profile: "smt-only",
+              message: `routine length ${String(routineBytes.length)} bytes is outside [1, 65536]`,
+            }),
+          ),
+        );
+      }
+      const decCheck = decodeArm64Leaf(routineBytes);
+      if (!decCheck.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "decode-error",
+              profile: "smt-only",
+              offset: decCheck.offset,
+              message: decCheck.message,
+            }),
+          ),
+        );
+      }
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        const refsX18 =
+          (di.dstReg !== null && arm64NormalizeReg(di.dstReg) === "x18") ||
+          (di.srcReg !== null && arm64NormalizeReg(di.srcReg) === "x18") ||
+          di.readsRegs.some((r) => arm64NormalizeReg(r) === "x18") ||
+          di.writesRegs.some((r) => arm64NormalizeReg(r) === "x18");
+        if (refsX18) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} references forbidden platform register x18 under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (
+          di.opClass === "syscall" ||
+          di.opClass === "atomic" ||
+          di.opClass === "sysreg" ||
+          di.opClass === "adr" ||
+          di.opClass === "jmp_indirect"
+        ) {
+          return donePrep(
+            jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} is forbidden under --smt-only`,
+              }),
+            ),
+          );
+        }
+        if (di.opClass === "ret") {
+          const named = di.srcReg !== null && di.srcReg !== "" ? di.srcReg : (di.readsRegs[0] ?? "x30");
+          if (arm64NormalizeReg(named) !== "x30") {
+            return donePrep(
+              jsonOut(
+                EXIT_REFUSED,
+                JSON.stringify({
+                  ok: false,
+                  verdict: "VERIFY_FAILED",
+                  code: "prove-verify-failed",
+                  verify_code: "opcode-not-allowed",
+                  profile: "smt-only",
+                  offset: di.offset,
+                  message: `ret ${named}: only ret via x30 is allowed under --smt-only`,
+                }),
+              ),
+            );
+          }
+        }
       }
     } else {
       const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
@@ -930,6 +1985,43 @@ function prepareProve(args: readonly string[]): PreparedProve {
     if (sideChannelOk === null) {
       return { checked: false };
     }
+    if (sideChannelOk.hostJitErasureUnverified === true) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        cpu_timing_mode_attested: false,
+        host_jit_erasure_unverified: true,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
+    const doitmRev = sideChannelOk.doitmListRevision ?? null;
+    if (doitmRev !== null) {
+      return {
+        checked: true,
+        ok: erasureStatus === "proved",
+        model: sideChannelOk.model,
+        assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+        doitm_list_revision: doitmRev,
+        cpu_timing_mode_attested: false,
+        latency_table_sha256: sideChannelOk.latencyTableSha256,
+        transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+        constant_time: true,
+        secret_erasure: erasureStatus,
+        declassified: sideChannelOk.declassified,
+        erased_regs_checked: sideChannelOk.erasedRegsChecked,
+        erased_stack_bytes: sideChannelOk.erasedStackBytes,
+        erased_memory_spans: sideChannelOk.erasedMemorySpans,
+      };
+    }
     return {
       checked: true,
       ok: erasureStatus === "proved",
@@ -1009,12 +2101,66 @@ function prepareProve(args: readonly string[]): PreparedProve {
     return donePrep(jsonOut(EXIT_OK, payload));
   }
 
+  const calleeArgs = flagValues(flags, "callee");
+  const calleeTailArgs = flagValues(flags, "callee-tail");
+  const calleeEvidence: SolvedQueryRecord[] = [];
+  if ((calleeArgs.length > 0 || calleeTailArgs.length > 0) && target === "linux-x86_64") {
+    const verifiedCallees: CalleeSummaryHint[] = [];
+    for (let i = 0; i < calleeArgs.length; i++) {
+      const sub = proveVerifiedCallee(
+        parsedSpec.spec,
+        hints,
+        imageBytes,
+        sliceOffset,
+        calleeArgs[i] as string,
+        false,
+        solverChoice,
+        timeoutMs,
+        0,
+        calleeEvidence,
+      );
+      if (!sub.ok) return donePrep(sub.result);
+      verifiedCallees.push(sub.summary);
+    }
+    for (let i = 0; i < calleeTailArgs.length; i++) {
+      const sub = proveVerifiedCallee(
+        parsedSpec.spec,
+        hints,
+        imageBytes,
+        sliceOffset,
+        calleeTailArgs[i] as string,
+        true,
+        solverChoice,
+        timeoutMs,
+        0,
+        calleeEvidence,
+      );
+      if (!sub.ok) return donePrep(sub.result);
+      verifiedCallees.push(sub.summary);
+    }
+    if (verifiedCallees.length > 0) {
+      hints =
+        hints !== null
+          ? { ...hints, calleeSummaries: verifiedCallees }
+          : {
+              schema: "zerolang-proof-hints-v1",
+              target: "linux-x86_64",
+              regBindings: [],
+              retBindings: [],
+              invariants: [],
+              calleeSummaries: verifiedCallees,
+            };
+    }
+  }
+
   const emitted =
-    target === "wasm32"
-      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
-      : target === "linux-aarch64"
-        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
-        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate);
+    target === "wasm64"
+      ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      : target === "wasm32"
+        ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        : target === "linux-aarch64"
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -1040,16 +2186,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   }
 
+  const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
+  const rodataOffset: number | null = rodataObj !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObj.align)) * Math.max(1, rodataObj.align) : null;
+  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : null;
+  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : null;
+  const elfSegmentAlign: number | null = rodataObj !== null ? Math.max(16, rodataObj.align) : null;
+
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const lowering =
-    target === "wasm32"
-      ? "wasm32-v1"
-      : target === "linux-aarch64"
-        ? (emitted.lowering ?? "arm64-v1")
-        : (emitted.lowering ?? "x64-ir-v1");
+    target === "wasm64"
+      ? "wasm64-v1"
+      : target === "wasm32"
+        ? "wasm32-v1"
+        : target === "linux-aarch64"
+          ? (emitted.lowering ?? "arm64-v1")
+          : (emitted.lowering ?? "x64-ir-v1");
   const irSchema =
-    target === "wasm32"
+    isWasmTarget
       ? null
       : target === "linux-aarch64"
         ? (emitted.irSchema ?? null)
@@ -1083,6 +2237,12 @@ function prepareProve(args: readonly string[]): PreparedProve {
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
+          code_va: null,
+          rodata_va: null,
+          rodata_offset: rodataOffset,
+          rodata_bytes: rodataBytes,
+          rodata_sha256: rodataSha256,
+          elf_segment_align: elfSegmentAlign,
           contract_sha256: contractSha256,
           spec_sha256: specSha256,
           hints_sha256: hintsSha256,
@@ -1094,6 +2254,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
           secondary_solver: null,
           secondary_solver_version: null,
           crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } as CrosscheckSummary,
+          counterexample: null,
           vcs: vcSummary,
           solved_queries: [] as SolvedQueryRecord[],
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
@@ -1107,26 +2268,133 @@ function prepareProve(args: readonly string[]): PreparedProve {
     return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
   }
 
+  const cacheKey = computeProofCacheKey({
+    target,
+    profileId: effectiveProfileId,
+    proofMode,
+    smtOnly: smtOnlyGate,
+    ctModel: hasSecrets && proofMode !== "functional" ? ctModel : null,
+    codeSha256: emitted.codeSha256,
+    sliceOffset,
+    sliceLength: routineBytes.length,
+    linkedImageSha256,
+    wasmFuncIndex: isWasmTarget ? (emitted.wasmFuncIndex ?? null) : null,
+    specSha256,
+    hintsSha256,
+    contractSha256,
+    fragmentExits,
+    callees: [
+      ...calleeArgs.map((arg) => ({
+        targetOffset: 0,
+        edgeKind: "call" as const,
+        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+      })),
+      ...calleeTailArgs.map((arg) => ({
+        targetOffset: 0,
+        edgeKind: "tail_jmp" as const,
+        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+      })),
+    ],
+    vcSetSha256: emitted.vcSetSha256,
+    lowering,
+    irSchema,
+    solverMode: plan.mode,
+    primarySolver: plan.primary,
+    primarySolverVersion: plan.primaryVersion,
+    secondarySolver: plan.secondary,
+    secondarySolverVersion: plan.secondaryVersion,
+    crosscheckEnabled: crosscheckSolver,
+    timeoutMs,
+    rlimit,
+  });
+
+  if (cacheEnabled) {
+    const cached = readProofCacheEntry(cacheDir, cacheKey);
+    if (
+      cached !== null &&
+      cached.profile === effectiveProfileId &&
+      cached.proof_mode === proofMode &&
+      cached.smt_only === smtOnlyGate
+    ) {
+      const cacheReceipt: ProofCacheReceipt = { enabled: true, hit: true, key: cacheKey };
+      return donePrep(
+        jsonOut(
+          EXIT_OK,
+          JSON.stringify({
+            schema: PROOF_RECEIPT_SCHEMA,
+            lowering,
+            ir_schema: irSchema,
+            ok: true,
+            verdict: cached.verdict,
+            target,
+            code: cached.code,
+            proof_mode: cached.proof_mode,
+            profile: cached.profile,
+            code_bytes: routineBytes.length,
+            insn_count: emitted.insnCount,
+            code_sha256: emitted.codeSha256,
+            code_va: null,
+            rodata_va: null,
+            rodata_offset: rodataOffset,
+            rodata_bytes: rodataBytes,
+            rodata_sha256: rodataSha256,
+            elf_segment_align: elfSegmentAlign,
+            contract_sha256: contractSha256,
+            spec_sha256: specSha256,
+            hints_sha256: hintsSha256,
+            vc_set_sha256: emitted.vcSetSha256,
+            solved_query_set_sha256: cached.solved_query_set_sha256,
+            solver: cached.solver,
+            solver_version: cached.solver_version,
+            solver_mode: cached.solver_mode,
+            secondary_solver: cached.secondary_solver,
+            secondary_solver_version: cached.secondary_solver_version,
+            crosscheck: cached.crosscheck,
+            rlimit,
+            cache: cacheReceipt,
+            counterexample: null,
+            vcs: cached.vcs,
+            solved_queries: cached.solved_queries,
+            side_channel: buildSideChannelReceipt("proved"),
+          }),
+        ),
+      );
+    }
+  }
+
   return {
     kind: "solve",
     target,
     lowering,
     irSchema,
     proofMode,
+    smtOnlyGate,
     hasSecrets,
     hasPendingTier2,
     profileId: effectiveProfileId,
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
+    rodataOffset,
+    rodataBytes,
+    rodataSha256,
+    elfSegmentAlign,
     contractSha256,
     specSha256,
     hintsSha256,
     vcSetSha256: emitted.vcSetSha256,
     vcs: emitted.vcs,
+    calleeEvidence,
     plan,
     crosscheckSolver,
     timeoutMs,
+    rlimit,
+    cacheEnabled,
+    cacheDir,
+    cacheMaxBytes,
+    cacheKey,
+    jobs,
+    usePersistentZ3,
     buildSideChannelReceipt,
   };
 }
@@ -1136,17 +2404,7 @@ function formatProveBatch(
   batch: BatchVcOutcome,
   solvedQueries: readonly SolvedQueryRecord[],
 ): ExperimentalResult {
-  const vcReports: {
-    name: string;
-    kind: string;
-    status: string;
-    ms: number;
-    sha256: string;
-    reduction_checked: boolean;
-    reduction_status: ReductionStatus;
-    solved_query_digests: string[];
-    detail?: string;
-  }[] = [];
+  const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
     const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
     const r = entry.result;
@@ -1155,6 +2413,7 @@ function formatProveBatch(
       kind: entry.kind,
       status: r.status,
       ms: r.ms,
+      steps: r.steps !== undefined && r.steps !== null ? r.steps : undefined,
       sha256: entry.sha256,
       reduction_checked: r.reductionChecked,
       reduction_status: r.reductionStatus,
@@ -1179,6 +2438,34 @@ function formatProveBatch(
           ? "pending"
           : "proved";
   const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
+  const solverLabel = prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary;
+  if (prep.cacheEnabled && batch.ok) {
+    const cacheRecord: CachedProofRecord = {
+      schema: PROVE_CACHE_SCHEMA,
+      key: prep.cacheKey,
+      ok: true,
+      verdict,
+      code: batch.code,
+      profile: prep.profileId,
+      proof_mode: prep.proofMode,
+      smt_only: prep.smtOnlyGate,
+      solver: solverLabel,
+      solver_version: prep.plan.primaryVersion,
+      solver_mode: prep.plan.mode,
+      secondary_solver: prep.plan.secondary,
+      secondary_solver_version: prep.plan.secondaryVersion,
+      crosscheck: batch.crosscheck,
+      solved_query_set_sha256: solvedQuerySetSha256,
+      vcs: vcReports,
+      solved_queries: [...solvedQueries],
+    };
+    writeProofCacheEntry(prep.cacheDir, prep.cacheKey, cacheRecord, prep.cacheMaxBytes);
+  }
+  const cacheReceipt: ProofCacheReceipt = {
+    enabled: prep.cacheEnabled,
+    hit: false,
+    key: prep.cacheEnabled ? prep.cacheKey : null,
+  };
   return jsonOut(
     batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
@@ -1194,17 +2481,26 @@ function formatProveBatch(
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,
+      code_va: null,
+      rodata_va: null,
+      rodata_offset: prep.rodataOffset,
+      rodata_bytes: prep.rodataBytes,
+      rodata_sha256: prep.rodataSha256,
+      elf_segment_align: prep.elfSegmentAlign,
       contract_sha256: prep.contractSha256,
       spec_sha256: prep.specSha256,
       hints_sha256: prep.hintsSha256,
       vc_set_sha256: prep.vcSetSha256,
       solved_query_set_sha256: solvedQuerySetSha256,
-      solver: prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary,
+      solver: solverLabel,
       solver_version: prep.plan.primaryVersion,
       solver_mode: prep.plan.mode,
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
+      rlimit: prep.rlimit,
+      cache: cacheReceipt,
+      counterexample: verdict === "REFUTED" ? (batch.counterexample ?? null) : null,
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),
@@ -1215,11 +2511,12 @@ function formatProveBatch(
 function runProve(args: readonly string[]): ExperimentalResult {
   const prep = prepareProve(args);
   if (prep.kind === "done") return prep.result;
-  const solvedQueries: SolvedQueryRecord[] = [];
+  const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = solveVcBatchWithEvidence({
     solver: prep.plan.primary,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -1230,14 +2527,17 @@ function runProve(args: readonly string[]): ExperimentalResult {
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
   const prep = prepareProve(args);
   if (prep.kind === "done") return prep.result;
-  const solvedQueries: SolvedQueryRecord[] = [];
+  const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = await solveVcBatchWithEvidenceAsync({
     solver: prep.plan.primary,
     solverMode: prep.plan.mode,
     secondarySolver: prep.plan.secondary,
     crosscheckSolver: prep.crosscheckSolver,
+    jobs: prep.jobs,
+    usePersistentZ3: prep.usePersistentZ3,
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -1266,7 +2566,7 @@ export const PROVE_FEATURE: ExperimentalFeature = {
     },
     {
       name: "prove",
-      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, wasm32, or wasm64 code",
       run: runProve,
       runAsync: runProveAsync,
     },

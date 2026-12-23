@@ -222,7 +222,10 @@ type PatternKind =
   | "neon_across"
   | "neon_modimm"
   | "neon_shimm"
-  | "neon_scalar_addp";
+  | "neon_scalar_addp"
+  | "neon_ldst_multi"
+  | "neon_ld1r"
+  | "br";
 
 type PatternEntry = {
   mask: number;
@@ -235,6 +238,9 @@ type PatternEntry = {
  * Order is unambiguous because every pair of entries has disjoint fixed bits.
  */
 const PATTERNS: readonly PatternEntry[] = [
+  // Advanced SIMD LD1/ST1 multiple structures & LD1R replicate
+  { mask: 0xbf200000, match: 0x0c000000, kind: "neon_ldst_multi" },
+  { mask: 0xbf60f000, match: 0x0d40c000, kind: "neon_ld1r" },
   // Exact single-word / tightly masked system/branch forms first
   { mask: 0xffffffff, match: 0xd503201f, kind: "nop" },
   { mask: 0xffffffff, match: 0xd503203f, kind: "yield" },
@@ -251,6 +257,7 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0xffffffff, match: 0xd65f0fff, kind: "retab" },
   { mask: 0xfffff01f, match: 0xd503301f, kind: "barrier" },
   { mask: 0xfff00000, match: 0xd5300000, kind: "mrs" },
+  { mask: 0xfffffc1f, match: 0xd61f0000, kind: "br" },
   { mask: 0xfffffc1f, match: 0xd65f0000, kind: "ret" },
   { mask: 0xffe0001f, match: 0xd4000001, kind: "svc" },
 
@@ -405,6 +412,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const op2 = (word >>> 5) & 7;
     return okInsn(bytes, offset, "mrs", gpr(rd, true, false) + ", " + formatSysreg(op0, op1, crn, crm, op2));
   }
+  if (kind === "br") return okInsn(bytes, offset, "br", gpr(rn, true, false));
   if (kind === "ret") return okInsn(bytes, offset, "ret", rn === 30 ? "" : gpr(rn, true, false));
   if (kind === "svc") return okInsn(bytes, offset, "svc", "#" + hexSigned((word >>> 5) & 0xffff));
 
@@ -1124,6 +1132,11 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       const arr = arrName(0, q);
       return okInsn(bytes, offset, u === 0 ? "cnt" : "mvn", vecArr(rd, arr) + ", " + vecArr(rn, arr));
     }
+    if (u === 0 && opcode === 18 && size <= 2) {
+      const dstArr = arrName(size, q);
+      const srcArr = arrName(size + 1, 1);
+      return okInsn(bytes, offset, q === 1 ? "xtn2" : "xtn", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+    }
     if (!(size === 3 && q === 0)) {
       const arr = arrName(size, q);
       if (opcode === 11) return okInsn(bytes, offset, u === 0 ? "abs" : "neg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
@@ -1238,10 +1251,59 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     if (opcode === 10 && u === 0) {
       return okInsn(bytes, offset, "shl", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
     }
+    if (opcode === 10 && u === 1) {
+      return okInsn(bytes, offset, "sli", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
+    }
+    if (opcode === 8 && u === 1) {
+      return okInsn(bytes, offset, "sri", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
+    }
+    if (opcode === 2) {
+      return okInsn(bytes, offset, u === 0 ? "ssra" : "usra", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
+    }
     if (opcode === 0) {
       return okInsn(bytes, offset, u === 0 ? "sshr" : "ushr", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
     }
     return failAt(bytes, offset, "unallocated neon_shimm");
+  }
+
+  if (kind === "neon_ldst_multi") {
+    const isPost = ((word >>> 23) & 1) !== 0;
+    const isLoad = ((word >>> 22) & 1) !== 0;
+    const rm = (word >>> 16) & 31;
+    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1/st1 requires Rm=0");
+    const opcode = (word >>> 12) & 15;
+    let nregs = 0;
+    if (opcode === 7) nregs = 1;
+    else if (opcode === 10) nregs = 2;
+    else if (opcode === 6) nregs = 3;
+    else if (opcode === 2) nregs = 4;
+    else return failAt(bytes, offset, "unallocated neon_ldst_multi");
+    const bytesPerReg = q === 1 ? 16 : 8;
+    const elemSize = (word >>> 10) & 3;
+    const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
+    const list: string[] = [];
+    for (let i = 0; i < nregs; i++) list.push(vecArr((rd + i) & 31, arr));
+    const base = gpr(rn, true, true);
+    let ops = "{" + list.join(", ") + "}, [" + base + "]";
+    if (isPost) {
+      ops += rm === 31 ? ", #" + String(nregs * bytesPerReg) : ", " + gpr(rm, true, false);
+    }
+    return okInsn(bytes, offset, isLoad ? "ld1" : "st1", ops);
+  }
+
+  if (kind === "neon_ld1r") {
+    const isPost = ((word >>> 23) & 1) !== 0;
+    const rm = (word >>> 16) & 31;
+    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1r requires Rm=0");
+    const elemSize = (word >>> 10) & 3;
+    const elemBytes = 1 << elemSize;
+    const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
+    const base = gpr(rn, true, true);
+    let ops = "{" + vecArr(rd, arr) + "}, [" + base + "]";
+    if (isPost) {
+      ops += rm === 31 ? ", #" + String(elemBytes) : ", " + gpr(rm, true, false);
+    }
+    return okInsn(bytes, offset, "ld1r", ops);
   }
 
   return failAt(bytes, offset, "unknown pattern kind");

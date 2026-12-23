@@ -66,10 +66,28 @@ There is no parallel source tree, no per-module hex directory, and no build step
   constant resolves to a name in `allowed_syscalls`. An `rt_sigaction` call also needs its
   `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or an act argument proved null, because a
   code address would enter a site with the interrupted registers instead of the proved
-  constant. Any unproved,
+  constant. The handler value must come from one full-width store at the start of the field in the
+  call's basic block, the frame base must not change in that block, and a read-modify-write, a
+  partial or overlapping store, or a rewrite through an indexed frame address, the stack pointer,
+  or an unknown base register is refused. An authored `rt_sigreturn` is refused as `elf-syscall`,
+  because it restores a register context the verifier cannot model. A direct branch or call from
+  outside a trusted span must land on that span's first byte, because any later entry runs its
+  audited path with registers the audit did not describe. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or
   undeclared site fails closed with `elf-syscall`. Allowed authored sites report
-  `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`.
+  `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`. Independently of
+  `allowed_syscalls`, while the image holds a span whose bytes are trusted (the envelope, an
+  audited catalog syscall primitive, or a catalog placement whose bytes match the bundle it
+  names), a span whose bytes the project wrote may contain no indirect jump or indirect call,
+  and no return it cannot vouch for: an unresolved target is chosen at run time and could be a
+  trusted `syscall` instruction. A return is accepted in such a span only when the span is
+  entered solely via direct `call`/`bl` at offset 0, or is the entry the loader starts with its
+  own stack, and its body is held to the rule above: no `syscall`, no call, no memory write, no
+  stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
+  "writes only its own data": the return slot can be reached through an alias of the stack
+  pointer built from any register, through an `lea`, through a 32-bit copy, through a spill and
+  reload, or by a caller that passes the stack pointer as an argument. A catalog placement that
+  matches its bundle keeps the bundle's own returns.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
@@ -1089,7 +1107,23 @@ apply:
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
-`exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
+`exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
+`profile-verify-only`, `decoder-missing-align`, `unaligned-memory-access`,
+`elf-isa-profile-violation`, `elf-isa-note-missing`, `elf-missing-cpu-gate`,
+`cpu-feature-missing`, `cpu-scan-undecodable`.
+
+## 14. Proof receipt layout bindings (`zerolang-proof-receipt-v2`)
+
+Every `zerolang-proof-receipt-v2` JSON payload emitted by `zero --experimental=prove prove`
+records six layout and constant-data binding fields alongside `code_sha256`, `contract_sha256`,
+`spec_sha256`, `hints_sha256`, and `vc_set_sha256`:
+
+- `code_va`: virtual address of the proven code range when bound to an ELF placement, or `null` for standalone hex proofs.
+- `rodata_va`: virtual address of the pinned constant segment when bound to an ELF placement, or `null`.
+- `rodata_offset`: aligned byte offset of the constant segment relative to code offset 0 when a contract declares `rodata`, or `null`.
+- `rodata_bytes`: declared byte length of `rodata`, or `null`.
+- `rodata_sha256`: SHA-256 digest of the pinned `rodata` bytes, or `null`.
+- `elf_segment_align`: minimum segment alignment (in bytes) required to preserve `rodata` and aligned vector loads, or `null`.
 
 An approved exception waives only the violation at the instruction it covers. `zero verify`
 keeps checking the rest of the range, so a violation the exception does not cover is
@@ -1109,3 +1143,38 @@ notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
+
+## 15. Machine-code coverage maps and raw counters (`zerolang-covmap-v1`, `zerolang-covraw-v1`)
+
+Coverage denominators come strictly from verified executable spans (`verifyElf`, `verifyLeaf`,
+or `verifyWasmModuleLeaf` across all defined functions in a WebAssembly module). Author
+comments (`data:` markers and local labels) never shrink executable denominators or invent
+routines. When `--source` is supplied, its bytes must match the verified span byte-for-byte
+(`cov-source-mismatch`), and any `data:` marker overlapping verified executable bytes is
+refused as `cov-source-contradiction`. Targets with zero verified executable instructions are
+refused as `cov-empty-target`.
+
+- `zerolang-covmap-v1` records `target`, `project`, `image_sha256`, `map_digest`,
+  `selector_mode` (`"distinct-arcs"` on native targets, `"selector-arms"` on WebAssembly), and
+  verified routines (`insns`, `branches` with gapless per-line `line_block_id`, and `lines`).
+  WebAssembly structural delimiters (`block`, `loop`, `else`, `end`) are excluded consistently
+  from instruction, byte, and line counts, and primary and interpreter decoders must agree on
+  every offset (`cov-decoder-mismatch`).
+- `zerolang-covraw-v1` records `provenance` (`"direct"` or `"script"`), `subject` (`target`,
+  `image_sha256`, `slice_offset`, `slice_length`, `wasm_func_index`, `map_digest`,
+  `selector_mode`, `exclusions_digest`), deterministic content-derived `run_id`, sorted
+  `constituent_run_ids`, `manifest` (`tests_digest`, case and shard counts, completion,
+  truncation, saturation, `tool_version`, `backend`), separate `test_hits` and `fuzz_hits`
+  tables (`entries`, `insns`, `branches`), `checked_sums`, and an optional evaluator HMAC
+  `seal` (`hmac-sha256` keyed by the external evaluator key). All counts saturate at
+  `2^53 - 1` (`9007199254740991`).
+- `zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]`
+  validates subject compatibility, checks `tests_digest` against the project when `--project`
+  is supplied, deduplicates subset lineage cleanly, refuses conflicting or partially
+  overlapping merges (`cov-merge-conflict`), preserves separate `test_hits` and `fuzz_hits`
+  across nested merges, and seals trusted `direct` merges when the evaluator key is available.
+  Failure codes: `cov-empty-target`, `cov-overlapping-spans`, `cov-source-mismatch`,
+  `cov-source-contradiction`, `cov-decoder-mismatch`, `cov-target-unsupported`,
+  `cov-raw-invalid`, `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`,
+  `cov-merge-conflict`, `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
+

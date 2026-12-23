@@ -1,0 +1,608 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zerolang.dev/schemas/zerolang-prove-report-v2.schema.json",
+  "title": "zerolang prove report v2",
+  "description": "Frozen versioned JSON report format for `zero --experimental=prove prove` (`zerolang-proof-receipt-v2` and its structured refusal/status reports).",
+  "oneOf": [
+    { "$ref": "#/$defs/proof_receipt_v2" },
+    { "$ref": "#/$defs/side_channel_only_receipt" },
+    { "$ref": "#/$defs/verify_failed_report" },
+    { "$ref": "#/$defs/side_channel_failed_report" },
+    { "$ref": "#/$defs/unmodeled_or_error_report" },
+    { "$ref": "#/$defs/clear_cache_report" },
+    { "$ref": "#/$defs/refusal_report" }
+  ],
+  "$defs": {
+    "sha256_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullable_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256_digest" },
+        { "type": "null" }
+      ]
+    },
+    "nullable_int": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "null" }
+      ]
+    },
+    "active_solver": {
+      "type": "string",
+      "enum": ["z3", "bitwuzla"]
+    },
+    "crosscheck_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "agreed", "disagreed", "ineligible"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "agreed": { "type": "integer", "minimum": 0 },
+        "disagreed": { "type": "integer", "minimum": 0 },
+        "ineligible": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cache_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "hit", "key"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hit": { "type": "boolean" },
+        "key": { "$ref": "#/$defs/nullable_sha256" }
+      }
+    },
+    "counterexample_assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sort", "value"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "sort": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 }
+      }
+    },
+    "proof_counterexample": {
+      "type": "object",
+      "description": "Concrete counterexample extracted strictly from the unweakened verification condition (original VC or verified strengthening), never from a weakened reduction.",
+      "additionalProperties": false,
+      "required": [
+        "vc_name",
+        "source",
+        "unweakened",
+        "query_sha256",
+        "solver",
+        "assignments",
+        "truncated"
+      ],
+      "properties": {
+        "vc_name": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "string",
+          "enum": ["original", "refute_confirmation"]
+        },
+        "unweakened": { "const": true },
+        "query_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "solver": { "$ref": "#/$defs/active_solver" },
+        "assignments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/counterexample_assignment" }
+        },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "vc_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "status",
+        "ms",
+        "sha256",
+        "reduction_checked",
+        "reduction_status",
+        "solved_query_digests"
+      ],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["non_vacuity", "proof"] },
+        "status": {
+          "type": "string",
+          "enum": ["unsat", "sat", "unknown", "timeout", "error", "emitted"]
+        },
+        "ms": { "type": "integer", "minimum": 0 },
+        "steps": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256_digest" },
+        "reduction_checked": { "type": "boolean" },
+        "reduction_status": {
+          "type": "string",
+          "enum": ["none", "checked", "rejected", "fallback"]
+        },
+        "solved_query_digests": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sha256_digest" }
+        },
+        "detail": { "type": "string" }
+      }
+    },
+    "solved_query_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vc_name",
+        "role",
+        "part_index",
+        "query_sha256",
+        "solver",
+        "status",
+        "ms",
+        "reduction_checked",
+        "callee_target"
+      ],
+      "properties": {
+        "vc_name": { "type": "string", "minLength": 1 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "non_vacuity",
+            "original",
+            "reduced_part",
+            "lia_fastpath",
+            "refute_confirmation",
+            "fallback_original",
+            "crosscheck",
+            "callee_non_vacuity",
+            "callee_original",
+            "callee_reduced_part",
+            "callee_lia_fastpath",
+            "callee_refute_confirmation",
+            "callee_fallback_original",
+            "callee_crosscheck",
+            "callee_entailment"
+          ]
+        },
+        "part_index": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "query_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "solver": { "$ref": "#/$defs/active_solver" },
+        "status": {
+          "type": "string",
+          "enum": ["unsat", "sat", "unknown", "timeout", "error"]
+        },
+        "ms": { "type": "integer", "minimum": 0 },
+        "steps": { "type": "integer", "minimum": 0 },
+        "reduction_checked": { "type": "boolean" },
+        "callee_target": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "detail": { "type": "string" }
+      }
+    },
+    "declassified_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "reason"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["return", "output"] },
+        "name": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
+    "side_channel_receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checked"],
+          "properties": {
+            "checked": { "const": false },
+            "skipped_by_mode": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "ok",
+            "model",
+            "assumed_cpu_feature",
+            "cpu_timing_mode_attested",
+            "latency_table_sha256",
+            "transfer_tables_sha256",
+            "constant_time",
+            "secret_erasure",
+            "declassified",
+            "erased_regs_checked",
+            "erased_stack_bytes",
+            "erased_memory_spans"
+          ],
+          "properties": {
+            "checked": { "const": true },
+            "ok": { "type": "boolean" },
+            "model": {
+              "type": "string",
+              "enum": [
+                "x86_64-doitm-v1",
+                "x86_64-no-mul-v1",
+                "aarch64-dit-v1",
+                "wasm32-ct-v1",
+                "wasm32-ct-strict-v1",
+                "wasm64-ct-v1",
+                "wasm64-ct-strict-v1"
+              ]
+            },
+            "assumed_cpu_feature": { "type": "string" },
+            "doitm_list_revision": { "type": "string" },
+            "cpu_timing_mode_attested": { "const": false },
+            "host_jit_erasure_unverified": { "type": "boolean" },
+            "latency_table_sha256": { "$ref": "#/$defs/sha256_digest" },
+            "transfer_tables_sha256": { "$ref": "#/$defs/sha256_digest" },
+            "constant_time": { "type": "boolean" },
+            "secret_erasure": {
+              "type": "string",
+              "enum": ["proved", "pending", "failed"]
+            },
+            "declassified": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/declassified_entry" }
+            },
+            "erased_regs_checked": { "type": "integer", "minimum": 0 },
+            "erased_stack_bytes": { "type": "integer", "minimum": 0 },
+            "erased_memory_spans": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "proof_receipt_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "lowering",
+        "ir_schema",
+        "ok",
+        "verdict",
+        "target",
+        "code",
+        "proof_mode",
+        "profile",
+        "code_bytes",
+        "insn_count",
+        "code_sha256",
+        "code_va",
+        "rodata_va",
+        "rodata_offset",
+        "rodata_bytes",
+        "rodata_sha256",
+        "elf_segment_align",
+        "contract_sha256",
+        "spec_sha256",
+        "hints_sha256",
+        "vc_set_sha256",
+        "solved_query_set_sha256",
+        "solver",
+        "solver_version",
+        "solver_mode",
+        "secondary_solver",
+        "secondary_solver_version",
+        "crosscheck",
+        "counterexample",
+        "vcs",
+        "solved_queries",
+        "side_channel"
+      ],
+      "properties": {
+        "schema": { "const": "zerolang-proof-receipt-v2" },
+        "lowering": {
+          "type": "string",
+          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1", "wasm64-v1"]
+        },
+        "ir_schema": {
+          "oneOf": [
+            { "const": "zerolang-ir-x64-v1" },
+            { "type": "null" }
+          ]
+        },
+        "ok": { "type": "boolean" },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PROVED",
+            "FUNCTIONAL_PROVED",
+            "SIDE_CHANNEL_PROVED",
+            "EMITTED",
+            "REFUTED",
+            "VACUOUS",
+            "UNKNOWN",
+            "ERROR"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64"]
+        },
+        "code": { "type": "string", "minLength": 1 },
+        "proof_mode": {
+          "type": "string",
+          "enum": ["full", "functional", "side-channel"]
+        },
+        "profile": { "type": "string", "minLength": 1 },
+        "code_bytes": { "type": "integer", "minimum": 1 },
+        "insn_count": { "type": "integer", "minimum": 0 },
+        "code_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "code_va": { "$ref": "#/$defs/nullable_int" },
+        "rodata_va": { "$ref": "#/$defs/nullable_int" },
+        "rodata_offset": { "$ref": "#/$defs/nullable_int" },
+        "rodata_bytes": { "$ref": "#/$defs/nullable_int" },
+        "rodata_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "elf_segment_align": { "$ref": "#/$defs/nullable_int" },
+        "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "hints_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "vc_set_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "solved_query_set_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "solver": {
+          "type": "string",
+          "enum": ["none", "z3", "bitwuzla", "portfolio"]
+        },
+        "solver_version": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "solver_mode": {
+          "type": "string",
+          "enum": ["none", "single", "portfolio"]
+        },
+        "secondary_solver": {
+          "oneOf": [
+            { "$ref": "#/$defs/active_solver" },
+            { "type": "null" }
+          ]
+        },
+        "secondary_solver_version": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "crosscheck": { "$ref": "#/$defs/crosscheck_summary" },
+        "rlimit": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "cache": { "$ref": "#/$defs/cache_receipt" },
+        "counterexample": {
+          "oneOf": [
+            { "$ref": "#/$defs/proof_counterexample" },
+            { "type": "null" }
+          ]
+        },
+        "vcs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/vc_report" }
+        },
+        "solved_queries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/solved_query_record" }
+        },
+        "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "side_channel_only_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "verdict",
+        "code",
+        "proof_mode",
+        "profile",
+        "code_bytes",
+        "code_sha256",
+        "contract_sha256",
+        "spec_sha256",
+        "hints_sha256",
+        "vc_set_sha256",
+        "solved_query_set_sha256",
+        "solver",
+        "solver_version",
+        "solver_mode",
+        "secondary_solver",
+        "secondary_solver_version",
+        "crosscheck",
+        "vcs",
+        "solved_queries",
+        "side_channel"
+      ],
+      "properties": {
+        "ok": { "const": true },
+        "verdict": { "const": "SIDE_CHANNEL_PROVED" },
+        "code": { "const": "ok" },
+        "proof_mode": { "const": "side-channel" },
+        "profile": { "type": "string", "minLength": 1 },
+        "scope": { "const": "verify-only" },
+        "project_and_prove_supported": { "const": false },
+        "code_bytes": { "type": "integer", "minimum": 1 },
+        "code_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "hints_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "vc_set_sha256": { "type": "null" },
+        "solved_query_set_sha256": { "type": "null" },
+        "solver": { "const": "none" },
+        "solver_version": { "type": "null" },
+        "solver_mode": { "const": "none" },
+        "secondary_solver": { "type": "null" },
+        "secondary_solver_version": { "type": "null" },
+        "crosscheck": { "$ref": "#/$defs/crosscheck_summary" },
+        "vcs": { "type": "array", "maxItems": 0 },
+        "solved_queries": { "type": "array", "maxItems": 0 },
+        "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "verify_failed_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "verdict", "code", "verify_code", "profile", "message"],
+      "properties": {
+        "ok": { "const": false },
+        "verdict": { "const": "VERIFY_FAILED" },
+        "code": { "const": "prove-verify-failed" },
+        "verify_code": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "minLength": 1 },
+        "offset": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "bytes_hex": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "violated_invariant": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "message": { "type": "string" },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "side_channel_failed_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "verdict",
+        "code",
+        "proof_mode",
+        "profile",
+        "contract_sha256",
+        "message",
+        "side_channel"
+      ],
+      "properties": {
+        "ok": { "const": false },
+        "verdict": { "const": "SIDE_CHANNEL_FAILED" },
+        "code": { "type": "string", "minLength": 1 },
+        "proof_mode": {
+          "type": "string",
+          "enum": ["full", "functional", "side-channel"]
+        },
+        "profile": { "type": "string", "minLength": 1 },
+        "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "offset": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "bytes_hex": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "op_name": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "violated_invariant": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "detail": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "message": { "type": "string" },
+        "side_channel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checked", "ok", "model", "secret_erasure"],
+          "properties": {
+            "checked": { "const": true },
+            "ok": { "const": false },
+            "model": { "type": "string" },
+            "host_jit_erasure_unverified": { "type": "boolean" },
+            "secret_erasure": { "const": "failed" }
+          }
+        },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "unmodeled_or_error_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "verdict", "code", "message"],
+      "properties": {
+        "ok": { "const": false },
+        "verdict": { "type": "string", "enum": ["UNMODELED", "ERROR"] },
+        "code": { "type": "string", "minLength": 1 },
+        "proof_mode": {
+          "type": "string",
+          "enum": ["full", "functional", "side-channel"]
+        },
+        "profile": { "type": "string" },
+        "scope": { "type": "string" },
+        "project_and_prove_supported": { "type": "boolean" },
+        "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "message": { "type": "string" },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "clear_cache_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "action", "cache_dir"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "action": { "const": "clear-cache" },
+        "cache_dir": { "type": "string" },
+        "removed_entries": { "type": "integer", "minimum": 0 },
+        "freed_bytes": { "type": "integer", "minimum": 0 },
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "experimental": { "const": "prove" }
+      }
+    },
+    "refusal_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "code", "message"],
+      "properties": {
+        "ok": { "const": false },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" },
+        "experimental": { "const": "prove" }
+      }
+    }
+  }
+}

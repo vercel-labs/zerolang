@@ -18,7 +18,11 @@ jobs:
   verify:
     name: Verify (Node and scriptc --strict parity)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Keep headroom beyond the ~20-minute build + test:node + test:strict:run + test:parity run.
+    timeout-minutes: 30
+    env:
+      # Reuse compiled modules across spawned Node processes within this job only.
+      NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +59,7 @@ jobs:
         run: pnpm run test:node
 
       - name: Test the scriptc --strict binary
-        run: pnpm run test:strict
+        run: pnpm run test:strict:run
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
@@ -174,9 +178,9 @@ jobs:
         run: pnpm run lockstep:wasm
 
   prove:
-    name: Verify (Z3 5.4.1 live proofs, ${{ matrix.runtime }})
+    name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +206,18 @@ jobs:
           sudo install -m 0755 /tmp/z3/z3-5.4.1-x64-glibc-2.39/bin/z3 /usr/local/bin/z3
           z3 --version | grep -q "Z3 version 5.4.1"
 
+      - name: Install pinned Bitwuzla 0.11.1 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unzip libmpfr6 libgmp10
+          curl -fsSL "https://github.com/bitwuzla/bitwuzla/releases/download/0.11.1/Bitwuzla-Linux-x86_64-static.zip" -o /tmp/bitwuzla.zip
+          echo "d826fd0ea337f30f988657b44ce3e4867fc81f093f54c8b92178093fad3b4cbb  /tmp/bitwuzla.zip" | sha256sum -c -
+          unzip -q /tmp/bitwuzla.zip -d /tmp/bitwuzla
+          BW_BIN=$(find /tmp/bitwuzla -type f -name bitwuzla | head -n 1)
+          sudo install -m 0755 "$BW_BIN" /usr/local/bin/bitwuzla
+          bitwuzla --version | grep -qx "0.11.1"
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -223,8 +239,14 @@ jobs:
         if: matrix.runtime == 'strict'
         run: pnpm run build
 
-      - name: Run live Z3 proofs on ${{ matrix.runtime }} (fails if Z3 missing)
+      - name: Run live Z3 + Bitwuzla proofs on ${{ matrix.runtime }} (fails if solvers missing)
+        env:
+          ZERO_REQUIRE_BITWUZLA: "1"
         run: pnpm run test:prove:${{ matrix.runtime }}
+
+      - name: Run deterministic 5-cold-run proof stability regression gate
+        if: matrix.runtime == 'node'
+        run: pnpm run test:prove:stability
 
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)

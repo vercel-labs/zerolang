@@ -1,0 +1,17 @@
+# crypto/ct_memeq8 (wasm32, 82 bytes, exports ct_memeq8(buf: i32) -> i32)
+# Compares buf[0..7] against buf[8..15] in constant time, erasing scratch local1.
+00 61 73 6d 01 00 00 00
+01 06 01 60 01 7f 01 7f
+03 02 01 00
+05 04 01 01 01 01
+07 0d 01 09 63 74 5f 6d 65 6d 65 71 38 00 00
+0a 27 01 25
+  01 01 7e
+  20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b
+  20 00 29 00 00
+  20 00 29 00 08
+  85
+  21 01
+  20 01 50
+  42 00 21 01
+  0b

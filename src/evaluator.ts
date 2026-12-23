@@ -38,7 +38,13 @@ import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-pr
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+  type WasmValue,
+  type WatchKind,
+} from "./wasm/interp/index.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
 import {
@@ -65,7 +71,7 @@ import {
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.14.3";
+const VERSION: string = "0.16.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -963,7 +969,9 @@ function traceWasmCommand(args: readonly string[]): number {
       const v = takeVal();
       if (v === null) return usageError("trace: --max-memory requires an integer");
       const n = parseNonNegativeInt(v);
-      if (n === null) return usageError(`trace: invalid --max-memory "${v}"`);
+      if (n === null || n > WASM_HARD_MAX_MEMORY_BYTES) {
+        return usageError(`trace: invalid --max-memory "${v}" (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`);
+      }
       maxMemoryBytes = n;
     } else if (flag === "--max-depth") {
       const v = takeVal();
@@ -1202,6 +1210,7 @@ function parseWasmCallContextFile(path: string): WasmCallContext | number {
 
 function parseWasmSubRegionsFlags(
   args: readonly string[],
+  allow64: boolean = false,
 ): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; status: number } {
   const inlineArg = flagValue(args, "--memory-subregions");
   const fileArg = flagValue(args, "--memory-subregions-file");
@@ -1209,7 +1218,7 @@ function parseWasmSubRegionsFlags(
     return { ok: false, status: usageError("pass only one of --memory-subregions or --memory-subregions-file") };
   }
   if (inlineArg !== null) {
-    const parsed = parseWasmMemorySubRegionsSpec(inlineArg);
+    const parsed = parseWasmMemorySubRegionsSpec(inlineArg, allow64);
     if (parsed.ok === false) {
       return { ok: false, status: usageError(parsed.message) };
     }
@@ -1227,7 +1236,7 @@ function parseWasmSubRegionsFlags(
         ),
       };
     }
-    const parsed = parseWasmMemorySubRegionsJson(read.text);
+    const parsed = parseWasmMemorySubRegionsJson(read.text, allow64);
     if (parsed.ok === false) {
       return { ok: false, status: usageError(`${fileArg}: ${parsed.message}`) };
     }
@@ -1259,10 +1268,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     return usageError("pass only one of --hex, --file, or --wasm");
   }
 
-  const subRegionsRes = parseWasmSubRegionsFlags(args);
-  if (subRegionsRes.ok === false) return subRegionsRes.status;
-  const memorySubRegions = subRegionsRes.regions;
-
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
     const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
@@ -1274,6 +1279,11 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
   }
+  const isWasm64 = profile.memory.addressType === "i64";
+
+  const subRegionsRes = parseWasmSubRegionsFlags(args, isWasm64);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const memorySubRegions = subRegionsRes.regions;
 
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
@@ -1329,16 +1339,20 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  let signature: WasmFuncType = { params: ["i32", "i32"], results: ["i32"] };
+  const defaultParamTypes: WasmValType[] = isWasm64 ? ["i64", "i64"] : ["i32", "i32"];
+  const defaultResultTypes: WasmValType[] = isWasm64 ? ["i64"] : ["i32"];
+  let signature: WasmFuncType = { params: defaultParamTypes, results: defaultResultTypes };
   if (paramsArg !== null || resultsArg !== null) {
-    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : ["i32", "i32"] as WasmValType[];
-    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : ["i32"] as WasmValType[];
+    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : defaultParamTypes;
+    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : defaultResultTypes;
     if (pList === null) return usageError(`invalid --params value: ${paramsArg}`);
     if (rList === null) return usageError(`invalid --results value: ${resultsArg}`);
     signature = { params: pList, results: rList };
   }
 
-  let memoryPages: number = profile.memory.maxPages;
+  let memoryPages: number = isWasm64
+    ? (profile.memory.maxPages >= 1 ? 1 : 0)
+    : profile.memory.maxPages;
   if (memPagesArg !== null) {
     const parsedPages = parseNonNegativeInt(memPagesArg);
     if (parsedPages === null) return usageError(`invalid --memory-pages value: ${memPagesArg}`);

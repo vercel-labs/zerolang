@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.16.0
+
+<!-- release:start -->
+
+### Features
+
+- `zero trace`, `zero fuzz --wasm`, `zero profile --wasm`, `zero fmt`, `zero lint`, `zero lint-offsets`, `zero offset propose`, `zero verify-wasm-leaf`, and `--experimental=hex-index` support `wasm64-core` and `wasm64-browser` Memory64 modules across 64-bit loads, stores, SIMD memory operations, data segments, `memory.size`, `memory.grow`, and bulk memory operations, with `--max-memory` capped at 4 GiB (64 MiB default unchanged), 32-bit address truncation removed from watchpoints and memory reads, three Memory64 templates (`wasm64-core`, `wasm64-core-simd`, `wasm64-browser`), Memory64 four-engine lockstep and V8 soundness fuzzing, and updated WebAssembly documentation, README, and `skills/zerolang` references ([#725](https://github.com/vercel-labs/zerolang/pull/725), [#730](https://github.com/vercel-labs/zerolang/pull/730), [#731](https://github.com/vercel-labs/zerolang/pull/731), [#739](https://github.com/vercel-labs/zerolang/pull/739))
+- `catalog/sys-arm64/` adds seven audited AArch64 syscall bundles (`futex_wait`, `futex_wake`, `mmap_guarded`, `mprotect_guarded`, `seccomp_install`, `spawn_worker`, and `write_all` at `@0.0.0`), bringing the catalog to 102 bundles across 10 domains (83 `linux-x86_64` and 19 `linux-aarch64`, totaling 16,792 code bytes, with 98 statically verified without exception), and `zero verify-elf` refuses audited returns that overwrite `x30` ([#743](https://github.com/vercel-labs/zerolang/pull/743))
+- Static PIE ELF64 templates `elf64-pie-bti-arm64` (128-byte `leaf_main` slot) and `elf64-pie-neon-bti-arm64` (3,840-byte `leaf_main` slot) ship for `linux-aarch64` with 64 KiB segment guard gaps and a `PT_GNU_PROPERTY` note declaring `GNU_PROPERTY_AARCH64_FEATURE_1_BTI | PAC` ([#744](https://github.com/vercel-labs/zerolang/pull/744))
+- `zero verify-leaf` and `zero verify-elf` verify constant read-only jump tables on `linux-aarch64`, checking `adr` base loading, `uxtb`, bitmask, or `cmp` with `b.hs`/`b.hi` index bounds, `ldrsw` or `ldr` relative table entries, and plain `add` dispatch ([#745](https://github.com/vercel-labs/zerolang/pull/745))
+
+### Fixes
+
+- The built-in AArch64 emulator supports `futex` wait and wake semantics (validating finite `timespec` timeouts and advancing the guest clock during waits) and `clone` and `seccomp` syscall dispatch, with expanded coverage in `test/arm64-builtin-emu.test.ts` and `test/fuzz.test.ts` ([#741](https://github.com/vercel-labs/zerolang/pull/741))
+- `zero lsp` reuses the cached document byte map across hover and diagnostic lookups ([#737](https://github.com/vercel-labs/zerolang/pull/737))
+- CI enables `NODE_COMPILE_CACHE` within the verify job and runs `test/docs-examples.test.ts` under `ZERO_REQUIRE_Z3=1` in both Z3 proof jobs so documented `wasm32` and `wasm64` proof examples execute live on Z3 ([#738](https://github.com/vercel-labs/zerolang/pull/738), [#746](https://github.com/vercel-labs/zerolang/pull/746))
+
+### Experimental
+
+- `zero prove` adds a deterministic proof stability regression gate (`scripts/prove-stability-gate.ts`) and per-query `--rlimit` step limits, pins Bitwuzla 0.11.1 next to Z3 5.4.1 in CI, records solver step counts, and fails closed on any verdict flip or step-count growth above 10% against a 5-cold-run baseline ([#724](https://github.com/vercel-labs/zerolang/pull/724))
+- `zerolang-proof-receipt-v2` freezes its JSON Schema (`docs/schemas/zerolang-prove-report-v2.schema.json`) and reference documentation (`docs/experimental/prove-report-v2.md`) with runtime validation, and extracts `REFUTED` counterexamples strictly from the unweakened condition or a verified strengthening ([#723](https://github.com/vercel-labs/zerolang/pull/723))
+- `zero prove --target wasm64` adds Memory64 functional SMT proving (`wasm64-v1`: 64-bit linear memory, exact 66-bit load and store end checks, 65-bit `memory.fill` bounds, `i64` sub-word loads, stores, shifts, and `i64.ctz`, and SIMD128) and 64-bit constant-time verification under `wasm64-ct-v1` and `wasm64-ct-strict-v1` ([#732](https://github.com/vercel-labs/zerolang/pull/732))
+- `zero prove --target linux-aarch64` adds loop hints, strided quantifier unrolling, `auto_frame`, `ret_exprs`, `entry_reg`, `--fragment-exit`, and `--smt-only` mode with SMT memory read and write bounds, return integrity (`x30`/`sp`), and 16-byte stack alignment checks ([#742](https://github.com/vercel-labs/zerolang/pull/742))
+- `zero prove` adds x86-64 subtractive pointer-delta parameter and result bindings (`minus_reg`, `minus_param`), `entry_reg` and `forall_stride`/per-invariant `unroll` hints, exact `repne scasb` and `divU64` lifting, verified `--callee` and `--callee-tail` call summaries, and live Z3 proofs for all 18 0grep kernels (6 scalar kernels, `find_lf_sse2`, 7 AVX-512 kernels including `slim_teddy_4b_avx512`, `single_lit_icase_prefilter_avx2`, `count_lf_sse2`, `count_lf_avx2`, and `zstd_wildcopy_overlap`). Companion soundness fixes scope reduction case-split coverage to original VC symbols, infer `auto_frame` prologue constants across all incoming paths and split 128-bit SSE2 loads per lane (restoring the SSE2 catalog proofs and adding `prove-sse2.test.ts` and `prove-callee-div-soundness.test.ts` to CI prove jobs), substitute callee parameters at the call site inside stateful `frame_outside` bounds, preserve division trap-freedom obligations across cutpoints regardless of `auto_frame` and record `divU64` writes in `auto_frame`, enforce `minus_reg` bindings in callee entailment, retain callee and entailment evidence in receipts and cache keys, check callee private stack bounds against the caller's permitted stack, and require return-slot separation for all pointer parameters including read-only pointers ([#714](https://github.com/vercel-labs/zerolang/pull/714), [#729](https://github.com/vercel-labs/zerolang/pull/729), [#749](https://github.com/vercel-labs/zerolang/pull/749), [#752](https://github.com/vercel-labs/zerolang/pull/752))
+
+### Contributors
+
+- @ctate
+- @kvnloo
+- @vincentkoc
+
+<!-- release:end -->
+
+## 0.15.0
+
+<!-- release:start -->
+
+### Features
+
+- `catalog/img/row_dirty_mask64@0.0.0` adds an 84-byte `linux-aarch64` NEON routine (`zerolang-neon-arm64-v1`) that compares two rows up to 4,096 bytes and returns a 64-bit dirty bitmask for 64-byte columns, bringing the catalog to 95 bundles (91 statically verified without exception). `zero catalog verify` verifies span-bounded AArch64 loops by extracting `cmp` flag facts, refining AArch64 branch conditions, tracking aligned `and #bitmask` bounds and `movz` immediates, refusing unproven register loop steps and out-of-range `SXTW` indices, and enforcing AAPCS64 callee-saved SIMD registers `v8` through `v15` ([#674](https://github.com/vercel-labs/zerolang/pull/674))
+- Static PIE ELF64 templates `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, and `elf64-pie-neon-arm64` ship with 3,840-byte `leaf_main` slots. The AVX2 templates carry the `x86-64-v3` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV startup gate, and the AVX-512 templates carry the `x86-64-v4` note and a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) gate ([#710](https://github.com/vercel-labs/zerolang/pull/710), [#713](https://github.com/vercel-labs/zerolang/pull/713), [#715](https://github.com/vercel-labs/zerolang/pull/715))
+- `zerolang-avx512-v1` moves from `verify-only` to `full` scope for verification, projects, ELF64 images, and proving. `zero verify-elf` accepts `x86-64-v4` images carrying the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit and pinned CPUID/XGETBV startup envelope, while continuing to refuse `vpmaskmovd`, `vpmaskmovq`, and `vpgather*` as `elf-isa-profile-violation` ([#713](https://github.com/vercel-labs/zerolang/pull/713))
+- `wasm64-core` (`zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`) and `wasm64-browser` (`zerolang-wasm64-browser-v1`, up to 65,536 pages / 4 GiB) add WebAssembly Memory64 targets, dual decoding, cross-checking, and `zero validate-wasm` support (requiring explicit `--target wasm64-*` or a `wasm64` profile and refusing 32-bit memories as `memory-address-type-mismatch`, `table64`, shared memory, and multi-memory). Commands that do not yet support `wasm64` (`verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm`, `fmt`, `lint`, `lint-offsets`, `offset propose`, `hex-index`, `verify --project`, `prove`, and project commands) refuse `wasm64` inputs fail-closed ([#721](https://github.com/vercel-labs/zerolang/pull/721))
+- The WebAssembly quick start adds a worked `zero prove` example over `add.wasm` (proving `i32.add` and refuting an edited `i32.or` module), verified in `test/docs-examples.test.ts` ([#718](https://github.com/vercel-labs/zerolang/pull/718))
+- Documentation and skills are updated across the site, README, artifact contract, and `skills/zerolang` to match the current CLI, verifier, catalog, and prove surfaces ([#717](https://github.com/vercel-labs/zerolang/pull/717))
+
+### Fixes
+
+- `pnpm run build` skips building Linux `dist/guest-exec` with a one-line note on non-Linux hosts via `scripts/build-guest.ts` so `dist/zero` builds from source on macOS and other non-Linux platforms, and project and catalog case runners report missing `guest-exec` and WSL errors as `host-unavailable` ([#722](https://github.com/vercel-labs/zerolang/pull/722))
+- `zero verify-elf` refuses projects whose range table exceeds `MAX_ELF_RANGES` before resolving catalog bundles and validates each named `id@version` bundle once even when placed in multiple ranges ([#711](https://github.com/vercel-labs/zerolang/pull/711))
+- The parity CI job builds `dist/zero` once instead of rebuilding during the parity check, and the 0grep kernel prove test raises its Z3 timeout ([#708](https://github.com/vercel-labs/zerolang/pull/708))
+
+### Experimental
+
+- `zero prove` lifts and proves the AVX2 integer set at 128 and 256 bits (`zerolang-avx2-v1`: bitwise, compare, `vptest`, modular and saturating arithmetic, min and max, multiplies, in-lane shuffles, packs and unpacks, cross-lane permutes, `vinserti128` and `vextracti128`, immediate, register, and variable shifts, `vpmovmskb`, aligned and unaligned moves, broadcasts, and `vzeroupper`), BMI1 (`blsr`, `blsmsk`, `blsi`, `andn`), and 16/32/64-bit `tzcnt` and `lzcnt`, with `avx2-memchr32` and `avx2-vpmovmskb_drain` fixtures and real-CPU differential checks ([#710](https://github.com/vercel-labs/zerolang/pull/710))
+- `zero prove` lifts and proves ARMv8.0-A Advanced SIMD (NEON) integer routines under `zerolang-neon-arm64-v1` (`ld1`, `st1`, `ld1r`, `shrn`, `shrn2`, `addp`, `xtn`, `xtn2`, `sli`, `sri`, `usra`, `ssra`, `tbl`, `tbx`, `cnt`, compares, reductions, shuffles, bitwise, arithmetic, and shifts) with three-way differential checks across the built-in `Arm64Cpu` emulator, the concrete IR evaluator, and 128-bit SMT-LIB2, plus real ARM64 CPU checks ([#715](https://github.com/vercel-labs/zerolang/pull/715))
+- `zero prove` lifts and proves AVX-512 EVEX integer forms (128, 256, and 512 bits, unmasked, merging `{k1}`, and zeroing `{k1}{z}` with per-lane masked memory fault suppression), `k0` through `k7` opmask instructions, BMI2 `bzhi`, and `popcnt` under `zerolang-avx512-v1`, with real AVX-512 CPU differential and fault-suppression checks ([#713](https://github.com/vercel-labs/zerolang/pull/713))
+- Constant-time and secret-erasure proofs cover SSE2, AVX2, and AVX-512 SIMD routines (`ct_memeq16`, `ct_memeq32`, `ct_memeq64`) under `x86_64-doitm-v1` and `x86_64-no-mul-v1`, binding `doitm_list_revision` (`2024-03`) into receipts and `latency_table_sha256` under `x86_64-doitm-v1`, modeling `vzeroupper` half-taint clearing, vector self-clearing (`vpsubw`, `vpsubd`, `vpsubq`, `kandn*`), vector stack spill erasure, and per-model `vpsllvd` shift-count latency, unrolling constant-bound vector spec quantifiers up to 64 lanes into QF_ABV, fixing 512-bit 128-bit-lane broadcast lowering, and adding SIMD alignment, SysV `mod16_8` stack residue, and width-scoped `tzcnt`/`lzcnt` regressions to `scripts/replay-gate.ts` ([#716](https://github.com/vercel-labs/zerolang/pull/716))
+- Interprocedural side-channel analysis keys callee summaries by `(rangeId, entryOffset)` so an entry-0 summary is never reused for a call entering an interior offset ([#711](https://github.com/vercel-labs/zerolang/pull/711))
+
+### Contributors
+
+- @ctate
+- @kvnloo
+- @Railly
+
+<!-- release:end -->
+
+## 0.14.4
+
+<!-- release:start -->
+
+### Features
+
+- A `zero prove` page documents the command, its modes, the contracts it checks, and the artifacts a proof emits ([#697](https://github.com/vercel-labs/zerolang/pull/697))
+
+### Fixes
+
+- `zero verify-elf` refuses an indirect jump, an indirect call, or a return that could reach a catalog or envelope syscall instruction. While the image holds the pinned envelope, an audited catalog syscall primitive, or a catalog placement whose bytes match its bundle, project code may contain no unresolved transfer, and a return is accepted only in a span entered by a direct `call` at offset 0 that issues no `syscall`, makes no call or memory write, and leaves the stack pointer alone, with or without `allowed_syscalls`. A catalog span whose bytes do not match its bundle is checked as project code, and a placement that cannot be resolved or matched is reported as the placement's own error ([#705](https://github.com/vercel-labs/zerolang/pull/705))
+- A direct branch or call into a catalog or envelope span must land on its first byte, an `rt_sigaction` handler must be `SIG_DFL`, `SIG_IGN`, or behind a null act pointer with the frame base unchanged between the handler store and the call, and an authored `rt_sigreturn` is refused as `elf-syscall` ([#700](https://github.com/vercel-labs/zerolang/pull/700))
+- A read-modify-write of the `rt_sigaction` `sa_handler` field is refused instead of being read as the field's value, because the write replaces the handler the verifier proved ([#698](https://github.com/vercel-labs/zerolang/pull/698))
+
+### Experimental
+
+- `zero prove` proves the SSE2 integer kernels `memchr_sse2`, `memcmp_sse2`, `strnlen_sse2`, and `pmovmskb_drain`, lifts every SSE2 integer form, and models `bsf`/`bsr` with a zero source ([#693](https://github.com/vercel-labs/zerolang/pull/693))
+- Side-channel proofs cover wasm32: the `ct_memeq8-wasm32` fixture discharges a functional and constant-time proof in one run, and a secret `if`, `br_if`, `br_table`, load address, `div_u`, `f32.add`, `clz`, shift count, unerased local or global, and public return are refused ([#683](https://github.com/vercel-labs/zerolang/pull/683))
+- Proof queries run on a pool of persistent solvers behind `--jobs`, with LPT scheduling, deterministic result order, and sibling cancellation ([#702](https://github.com/vercel-labs/zerolang/pull/702))
+- The side-channel analysis models direct calls interprocedurally and tail and indirect jumps, with `ct-secret-indirect-branch`, `ct-secret-stack-not-erased`, and per-callee declassification ([#695](https://github.com/vercel-labs/zerolang/pull/695))
+- Proof results are cached outside the repository, keyed on every soundness-relevant input, with a size cap, LRU eviction, and `--no-cache` and `--clear-cache` ([#699](https://github.com/vercel-labs/zerolang/pull/699))
+- Bit-vector queries are simplified and lowered to integer arithmetic, with an independent check that the lowered query proves the same thing ([#694](https://github.com/vercel-labs/zerolang/pull/694))
+- The side-channel prover admits `rol` and `ror` where the profile allows them and proves the ChaCha20 quarter round against the RFC 8439 vector ([#696](https://github.com/vercel-labs/zerolang/pull/696))
+- Side-channel proofs cover linux-aarch64: the `ct_memeq-arm64` contract discharges a functional and constant-time proof in one run, with refusals for secret branches, addresses, division, `clz`, shift counts, and `fadd`, and erasure rules for partial writes, `ccmp` flags, AAPCS64 upper halves, and stack depth ([#704](https://github.com/vercel-labs/zerolang/pull/704))
+- Verify and prove handle every modeled AVX2 integer form exactly, the SMT model agrees with the concrete evaluator over 256-bit state, a VEX.128 destination zeroes its upper 128 bits where the legacy SSE form preserves them, and the `avx2-memeq32` compare kernel proves under `zerolang-avx2-v1` ([#706](https://github.com/vercel-labs/zerolang/pull/706))
+- The `sse2-pmovmskb_drain` fixture and its contract match the routine again, and the SSE2 prove test no longer times out ([#707](https://github.com/vercel-labs/zerolang/pull/707))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.14.3
 
 <!-- release:start -->

@@ -1,0 +1,14 @@
+0000: 40 0f b6 c6    ; movzx eax, sil
+0004: c5 f9 6e c0    ; vmovd xmm0, eax
+0008: c4 e2 7d 78 c0 ; vpbroadcastb ymm0, xmm0
+000d: c5 fe 6f 0f    ; vmovdqu ymm1, [rdi]
+0011: c5 f5 74 c8    ; vpcmpeqb ymm1, ymm1, ymm0
+0015: c5 fd d7 c9    ; vpmovmskb ecx, ymm1
+0019: b8 20 00 00 00 ; mov eax, 32
+001e: 85 c9          ; test ecx, ecx
+0020: 74 0b          ; je 0x2d
+0022: f3 0f bc c1    ; tzcnt eax, ecx
+0026: c4 e2 70 f3 c9 ; blsr ecx, ecx
+002b: 75 f5          ; jne 0x22
+002d: c5 f8 77       ; vzeroupper
+0030: c3             ; ret

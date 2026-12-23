@@ -99,7 +99,13 @@ export type SpecExpr =
   | { op: "mem_unchanged_all" }
   | { op: "frame_outside"; ptr: string; off: SpecExpr; len: SpecExpr }
   | { op: "reg"; name: string; sort: "u8" | "u32" | "u64" }
-  | { op: "flag"; name: string };
+  /** A register's value at routine entry (`s0_<name>`); hints only, never portable spec.json. */
+  | { op: "entry_reg"; name: string; sort: "u8" | "u32" | "u64" }
+  | { op: "flag"; name: string }
+  | { op: "vec_broadcast_eq"; reg: string; value: SpecExpr }
+  | { op: "vec_eq"; reg: string; hex: string }
+  | { op: "vec_lane"; reg: string; laneBits: 8 | 16 | 32 | 64; index: number; sort: "u8" | "u32" | "u64" }
+  | { op: "vec_lane_sum"; reg: string; laneBits: 8 | 16 | 32 | 64 };
 
 export type SpecLet = {
   name: string;

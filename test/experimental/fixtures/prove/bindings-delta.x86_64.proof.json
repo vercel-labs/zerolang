@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "p": "rdi",
+    "len": {
+      "reg": "r12",
+      "minus_reg": "rdi"
+    }
+  },
+  "ret_bindings": {
+    "index": {
+      "reg": "rdi",
+      "minus_param": "p"
+    }
+  },
+  "invariants": []
+}

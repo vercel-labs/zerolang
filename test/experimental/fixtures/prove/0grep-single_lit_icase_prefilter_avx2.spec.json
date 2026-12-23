@@ -1,0 +1,442 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "p",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "buf_len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "buf_len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "off1",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "off2",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "b1",
+      "kind": "int",
+      "sort": "u8"
+    },
+    {
+      "name": "b2",
+      "kind": "int",
+      "sort": "u8"
+    },
+    {
+      "name": "m1",
+      "kind": "int",
+      "sort": "u8"
+    },
+    {
+      "name": "m2",
+      "kind": "int",
+      "sort": "u8"
+    },
+    {
+      "name": "end",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "p2",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "out_ptr",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "buf_len"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 4096
+        }
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "off1"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "off2"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 281474976710656
+      }
+    },
+    {
+      "op": "uge",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "param",
+            "name": "p"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 4096
+        }
+      },
+      "b": {
+        "op": "param",
+        "name": "p"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "end"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "p2"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "off2"
+        }
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "uge",
+      "a": {
+        "op": "result",
+        "name": "out_ptr"
+      },
+      "b": {
+        "op": "param",
+        "name": "p"
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "sub",
+        "a": {
+          "op": "result",
+          "name": "out_ptr"
+        },
+        "b": {
+          "op": "param",
+          "name": "p"
+        }
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "sub",
+        "a": {
+          "op": "result",
+          "name": "out_ptr"
+        },
+        "b": {
+          "op": "param",
+          "name": "p"
+        }
+      },
+      "body": {
+        "op": "not",
+        "x": {
+          "op": "and",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "bitor",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "p",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "var",
+                      "name": "j"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "off1"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "m1"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "b1"
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "bitor",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "p",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "var",
+                      "name": "j"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "off2"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "m2"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "b2"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "ult",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "result",
+                "name": "out_ptr"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 32
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "ult",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "result",
+                  "name": "out_ptr"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "p"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            },
+            {
+              "op": "and",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "bitor",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "p",
+                      "off": {
+                        "op": "add",
+                        "a": {
+                          "op": "sub",
+                          "a": {
+                            "op": "result",
+                            "name": "out_ptr"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "p"
+                          }
+                        },
+                        "b": {
+                          "op": "param",
+                          "name": "off1"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "m1"
+                    }
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b1"
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "bitor",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "p",
+                      "off": {
+                        "op": "add",
+                        "a": {
+                          "op": "sub",
+                          "a": {
+                            "op": "result",
+                            "name": "out_ptr"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "p"
+                          }
+                        },
+                        "b": {
+                          "op": "param",
+                          "name": "off2"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "m2"
+                    }
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b2"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

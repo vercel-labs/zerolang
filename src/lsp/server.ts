@@ -21,16 +21,20 @@
  */
 import { readSync, writeSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { ByteSourceMap } from "../verify/source-map.ts";
 import {
-  archForDocument,
-  codeActionsAt,
-  diagnosticsFor,
+  analyze,
   applyChange,
-  definitionAt,
-  hoverAt,
+  archForDocument,
+  byteMapFor,
+  codeActionsAtMap,
+  definitionAtMap,
+  diagnosticsFromAnalysis,
+  hoverAtMap,
   offsetPreviewAt,
+  offsetPreviewAtMap,
   PREVIEW_COMMAND,
-  referencesAt,
+  referencesAtMap,
   type Diagnostic,
   type Document,
   type Hover,
@@ -231,6 +235,16 @@ function readUri(params: JsonValue | undefined): string | null {
   return stringField(field(params, "textDocument"), "uri");
 }
 
+/** Returns the cached byte map for an open document, parsing once if not yet populated. */
+function documentMap(document: Document): ByteSourceMap | null {
+  if (document.map !== undefined) {
+    return document.map;
+  }
+  const map = byteMapFor(document.text, document.uri);
+  document.map = map;
+  return map;
+}
+
 /** Sends the diagnostics for one open document, if the document is open. */
 function publishFor(state: ServerState, uri: string, write: Writer): void {
   const document = state.documents.get(uri);
@@ -243,7 +257,9 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
     return;
   }
   const docArch = archForDocument(document.text, serverArch(state));
-  const diagnostics = diagnosticsFor(document.text, uri, docArch).map(diagnosticJson);
+  const analysis = analyze(document.text, uri, docArch);
+  document.map = analysis.map;
+  const diagnostics = diagnosticsFromAnalysis(document.text, analysis, docArch).map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -320,7 +336,7 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const hover = document === undefined
         ? null
-        : hoverAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
+        : hoverAtMap(documentMap(document), position, archForDocument(document.text, serverArch(state)));
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -333,7 +349,7 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const location = document === undefined
         ? null
-        : definitionAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
+        : definitionAtMap(documentMap(document), uri, position);
       write(JSON.stringify(resultResponse(id, location === null ? null : locationJson(location))));
       return null;
     }
@@ -349,13 +365,7 @@ export function handleMessage(
       const includeDeclaration = typeof declared === "boolean" ? declared : true;
       const locations = document === undefined
         ? []
-        : referencesAt(
-            document.text,
-            uri,
-            position,
-            includeDeclaration,
-            archForDocument(document.text, serverArch(state)),
-          ).map(locationJson);
+        : referencesAtMap(documentMap(document), uri, position, includeDeclaration).map(locationJson);
       write(JSON.stringify(resultResponse(id, locations)));
       return null;
     }
@@ -369,7 +379,7 @@ export function handleMessage(
       const actions: JsonValue[] = [];
       if (document !== undefined) {
         const docArch = archForDocument(document.text, serverArch(state));
-        for (const action of codeActionsAt(document.text, uri, range, docArch)) {
+        for (const action of codeActionsAtMap(documentMap(document), uri, range, docArch)) {
           actions.push(codeActionJson(action));
         }
       }
@@ -388,8 +398,13 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "offsetPreview takes {uri, at, old_length} and a delta or new_hex");
       }
       const document = state.documents.get(request.uri);
-      const docArch = document === undefined ? serverArch(state) : archForDocument(document.text, serverArch(state));
-      const answer = offsetPreviewAt(document === undefined ? null : document.text, request, docArch);
+      const answer = document === undefined
+        ? offsetPreviewAt(null, request, serverArch(state))
+        : offsetPreviewAtMap(
+            documentMap(document),
+            request,
+            archForDocument(document.text, serverArch(state)),
+          );
       write(JSON.stringify(resultResponse(id, previewJson(answer))));
       write(JSON.stringify(notification("window/showMessage", {
         type: 3,

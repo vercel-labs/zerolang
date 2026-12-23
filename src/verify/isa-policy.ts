@@ -98,11 +98,8 @@ export function profileAllowsKmask(profileId: string | null): boolean {
   return profileId === "zerolang-avx512-v1";
 }
 
-/** Scope of a profile: `zerolang-avx512-v1` is verify-only for leaf, catalog, and side-channel. */
-export function profileScope(profileId: string): ProfileScope {
-  if (profileId === "zerolang-avx512-v1") {
-    return "verify-only";
-  }
+/** Scope of a profile: all shipped ISA profiles (including `zerolang-avx512-v1`) support full verification, projects, ELF, and proving. */
+export function profileScope(_profileId: string): ProfileScope {
   return "full";
 }
 
@@ -193,13 +190,20 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "movmskps", "movdqa", "movdqu", "movd", "movq",
   "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
   "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-  "minps", "minss", "maxps", "maxss", "paddd", "psubd", "paddq", "psadbw",
-  "andps", "andnps", "orps", "xorps", "pand", "por", "pxor",
-  "comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpgtb",
-  "shufps", "unpcklps", "unpckhps", "punpcklqdq", "pshufd", "pshufb",
-  "psrlw", "psrldq", "pmovmskb",
+  "minps", "minss", "maxps", "maxss",
+  "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+  "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
+  "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+  "andps", "andnps", "orps", "xorps", "pand", "pandn", "por", "pxor",
+  "comiss", "ucomiss", "cmpps", "cmpss",
+  "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+  "shufps", "unpcklps", "unpckhps",
+  "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+  "pshufd", "pshuflw", "pshufhw", "pshufb",
+  "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
+  "pmovmskb",
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
-  "packssdw", "packuswb",
+  "packsswb", "packssdw", "packuswb",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -438,11 +442,11 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
   addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
 
-  // SSE / SSE2 forms admitted under zerolang-simd-v1 (havoc tier today; FP stays havoc)
-  const simdIntHavoc: FormPolicyEntry = {
+  // SSE2 integer forms promoted to exact tier under zerolang-simd-v1 (x86-64-v1); FP stays havoc.
+  const simdIntExact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-simd-v1",
     requiredCpuLevel: "x86-64-v1",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   };
   const simdFpHavoc: FormPolicyEntry = {
@@ -453,13 +457,17 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "sse", [
     "movdqa", "movdqu", "movd", "movq",
-    "pand", "por", "pxor",
-    "paddd", "psubd", "paddq", "psadbw",
-    "pcmpeqb", "pcmpgtb",
-    "punpcklqdq", "pshufd",
-    "psrlw", "psrldq", "pmovmskb",
-    "packssdw", "packuswb",
-  ], ["reg", "mem"], simdIntHavoc);
+    "pand", "pandn", "por", "pxor",
+    "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+    "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
+    "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+    "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+    "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+    "pshufd", "pshuflw", "pshufhw",
+    "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
+    "pmovmskb",
+    "packsswb", "packssdw", "packuswb",
+  ], ["reg", "mem"], simdIntExact);
   addForms(m, "sse", [
     "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps", "movmskps",
     "andps", "andnps", "orps", "xorps",
@@ -480,50 +488,84 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     ctEligible: true,
   });
 
-  // Scalar bitscan / popcnt currently admitted under zerolang-avx2-v1
+  // Scalar bitscan bsf/bsr promoted to exact tier under zerolang-simd-v1 (baseline x86-64-v1)
   addForms(m, "base", ["bsf", "bsr"], ["reg", "mem"], {
-    verifyProfileMin: "zerolang-avx2-v1",
+    verifyProfileMin: "zerolang-simd-v1",
     requiredCpuLevel: "x86-64-v1",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
   addForms(m, "base", ["popcnt"], ["reg", "mem"], {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v2",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
   addForms(m, "base", ["tzcnt", "lzcnt"], ["reg", "mem"], {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
 
-  // VEX AVX2 and BMI forms admitted under zerolang-avx2-v1
+  // VEX AVX2 integer forms, BMI1 bit-manipulation forms, and vzeroupper promoted to
+  // the exact tier under zerolang-avx2-v1 (x86-64-v3). VEX.128 destinations zero bits 255:128.
+  const avx2Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(m, "vex", [
+    "vpand", "vpandn", "vpor", "vpxor",
+    "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+    "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
+    "vptest",
+    "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+    "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+    "vpaddusb", "vpaddusw", "vpsubusb", "vpsubusw",
+    "vpaddsb", "vpaddsw", "vpsubsb", "vpsubsw",
+    "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
+    "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
+    "vpmullw", "vpmulld", "vpmuludq", "vpsadbw",
+    "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+    "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+    "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+    "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
+    "vpermq", "vpermd", "vperm2i128", "vinserti128",
+    "vpsllw", "vpslld", "vpsllq",
+    "vpsrlw", "vpsrld", "vpsrlq",
+    "vpsraw", "vpsrad",
+    "vpslldq", "vpsrldq",
+    "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+    "vpmovmskb",
+    "vmovd", "vmovq", "vmovdqa", "vmovdqu",
+    "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
+    "vextracti128",
+    "andn", "blsr", "blsmsk", "blsi",
+  ], ["reg", "mem"], avx2Exact);
+  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Exact);
+
+  // VEX forms outside the exact prover subset stay in the havoc tier.
   const avx2Havoc: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx2-v1",
     requiredCpuLevel: "x86-64-v3",
     proveExact: false,
     ctEligible: true,
   };
-  addForms(m, "vex", [
-    "vpand", "vpandn", "vpor", "vpxor",
-    "vpcmpeqb", "vpcmpgtb",
-    "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw",
-    "vpshufb", "vpsrlw", "vpsrldq", "vpmovmskb",
-    "vmovd", "vmovq", "vmovdqa", "vmovdqu",
-    "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
-    "vextracti128",
-    "bzhi", "bextr", "blsr", "shlx",
-  ], ["reg", "mem"], avx2Havoc);
-  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Havoc);
+  addForms(m, "vex", ["bzhi"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpmaddubsw", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
 
-  // AVX-512 verify-only forms: VEX-encoded kmask AND EVEX forms both require x86-64-v4
-  const avx512VerifyOnly: FormPolicyEntry = {
+  // AVX-512 exact forms: VEX-encoded kmask AND EVEX integer forms require x86-64-v4
+  const avx512Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx512-v1",
     requiredCpuLevel: "x86-64-v4",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   };
   addForms(m, "vex", [
@@ -537,18 +579,18 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     "knotb", "knotw", "knotd", "knotq",
     "kshiftlb", "kshiftlw", "kshiftld", "kshiftlq",
     "kshiftrb", "kshiftrw", "kshiftrd", "kshiftrq",
-  ], ["reg", "mem"], avx512VerifyOnly);
+  ], ["reg", "mem"], avx512Exact);
   addForms(m, "evex", [
     "vpandd", "vpandnd", "vpord", "vpxord",
     "vpandq", "vpandnq", "vporq", "vpxorq",
-    "vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
-    "vpsrlw", "vpsrld", "vpslld", "vpsllvd",
+    "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
+    "vpsrlw", "vpsrld", "vpslld", "vpsrldq", "vpsllvd",
     "vpshufb", "vpmovzxwd",
     "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4",
     "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64",
-    "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+    "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vpcmpub", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
     "vpmovb2m",
-  ], ["reg", "mem"], avx512VerifyOnly);
+  ], ["reg", "mem"], avx512Exact);
 
   // Explicitly decoded but refused in every profile (verifyProfileMin: null)
   const alwaysRefusedV1: FormPolicyEntry = {
@@ -641,19 +683,28 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["ret", "nop"], ["none"], leafArm64Exact);
   addForms(m, "base", ["bti", "paciasp", "autiasp", "pacibsp", "autibsp", "xpaclri", "retaa", "retab"], ["none"], leafArm64Pac);
 
+  const neonArm64Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: true,
+  };
   // NEON and FP forms admitted under zerolang-neon-arm64-v1
   addForms(m, "base", ["ldr", "ldrsw"], ["lit"], neonArm64);
   addForms(m, "neon", [
-    "ldr", "str", "ldur", "stur", "ldp", "stp",
-    "mov", "fmov", "movi", "mvni", "umov", "smov",
-    "add", "sub", "mul", "mla", "mls", "neg", "abs", "cnt",
+    "ldr", "str", "ldur", "stur", "ldp", "stp", "ld1", "st1", "ld1r",
+    "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
+    "add", "sub", "addp", "mul", "mla", "mls", "neg", "abs", "cnt",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
     "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",
     "and", "bic", "orr", "orn", "eor", "mvn", "bsl", "bit", "bif",
     "cmeq", "cmgt", "cmge", "cmhi", "cmhs", "cmlt", "cmle", "cmtst",
     "dup", "ext", "tbl", "tbx", "zip1", "zip2", "uzp1", "uzp2", "trn1", "trn2", "rev16", "rev32", "rev64",
-    "shl", "sshr", "ushr",
+    "shrn", "shrn2", "xtn", "xtn2",
+    "shl", "sshr", "ushr", "sli", "sri", "usra", "ssra",
+  ], ["reg", "mem", "lit"], neonArm64Exact);
+  addForms(m, "neon", [
     "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
     "fmadd", "fmsub", "fnmadd", "fnmsub", "fmla", "fmls",
     "fabs", "fneg", "fsqrt", "fmax", "fmin", "fmaxnm", "fminnm", "fabd",
@@ -669,7 +720,6 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   // Decoded but currently refused in both AArch64 profiles (same as main today)
   addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs", "adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg", "mem"], refusedArm64);
-  addForms(m, "neon", ["addp", "shrn", "shrn2"], ["reg"], refusedArm64);
 
   return m;
 }

@@ -1,7 +1,7 @@
 ---
 title: WebAssembly modules
-description: Install zero, build a .wasm module from authored hex, and run it on the built-in interpreter
-summary: The wasm32 targets, the commands that work on a WebAssembly module, and what a build of zero does and does not do with one.
+description: Install zero, build a wasm32 or wasm64 .wasm module from authored hex, and run it on the built-in interpreter
+summary: The wasm32 and wasm64 (Memory64) targets, the commands that work on a WebAssembly module, and what a build of zero does and does not do with one.
 related:
   - /docs/wasm/commands
   - /docs/wasm/hex-tools
@@ -14,9 +14,9 @@ between. `zero` links no WebAssembly engine. Modules execute on the interpreter 
 command, so a `.wasm` file needs no Wasmtime, V8, or `wasm-tools` to run. Those three are reference
 oracles in continuous integration, not runtime dependencies.
 
-The wasm32 targets, profiles, slot layout, and import policy are normative in
-`docs/wasm-contract.md`. This page covers installing `zero`, building one module end to end, and the
-commands that work on a module.
+The `wasm32-*` and `wasm64-*` targets, profiles, slot layout, and import policy are normative in
+`docs/wasm-contract.md`. This page covers installing `zero`, building `wasm32` and `wasm64` modules
+end to end, and the commands that work on a module.
 
 ## Install
 
@@ -114,6 +114,140 @@ The full report lists each step with its function index, program counter, module
 mnemonic, bytes, call depth, stack depth, fuel, and source line. [Commands](/docs/wasm/commands)
 covers every flag and every field.
 
+### Prove the sum
+
+A trace covers one pair of arguments. To check the sum for every pair, state the property in
+`add.spec.json` and discharge it with the experimental [`zero prove`](/docs/prove), which needs `z3`
+or `bitwuzla` on `PATH`:
+
+```json title="add.spec.json"
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "a", "kind": "int", "sort": "u32" },
+    { "name": "b", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "sum", "sort": "u32" }],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "sum" },
+      "b": {
+        "op": "add",
+        "a": { "op": "param", "name": "a" },
+        "b": { "op": "param", "name": "b" }
+      }
+    }
+  ]
+}
+```
+
+`params` binds to the function's parameters in order, `returns` to its single result, and `add` on
+`u32` wraps modulo 4294967296, which is what `i32.add` does. Check the spec, then prove the packed
+module:
+
+```sh
+zero --experimental=prove spec-check --spec add.spec.json --target wasm32
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json
+```
+
+`spec-check` reports two parameters, one return, no precondition, and two postconditions. `prove`
+emits two verification conditions, `vc_non_vacuity` and `vc_entry_0_ret`, and discharges both with
+`z3`: the first returns `sat`, so the postcondition is satisfiable, and the second returns `unsat`,
+so no pair of inputs breaks it. The receipt has `"schema": "zerolang-proof-receipt-v2"`,
+`"ok": true`, `"verdict": "PROVED"`, `"code": "ok"`, and `"solver": "z3"`, and the command exits 0.
+
+To see the same spec reject a module, copy `add.hex` to `or.hex` and change `i32.add` (`6a`) to
+`i32.or` (`72`) on the last line:
+
+```text non-leaf title="or.hex, last line"
+0028: 00 20 00 20 01 72 0b  ; 0 locals, local.get 0, local.get 1, i32.or, end
+```
+
+The edited module is still valid WebAssembly and still inside the leaf profile, so `pack`,
+`validate-wasm`, and `verify-wasm-leaf` accept it, and only the proof notices the difference:
+
+```sh
+zero pack --file or.hex --out or.wasm
+zero validate-wasm --wasm or.wasm --target wasm32-core
+zero verify-wasm-leaf --wasm or.wasm --target wasm32-core
+zero trace --wasm or.wasm --invoke add --arg i32:2 --arg i32:40
+zero trace --wasm or.wasm --invoke add --arg i32:1 --arg i32:1
+zero --experimental=prove prove --target wasm32 --wasm or.wasm --func add --spec add.spec.json
+```
+
+`trace` returns 42 for 2 and 40, whose bits do not overlap, and 1 for 1 and 1, where the sum is 2.
+When a property fails for one input pair, `prove` reports `"verdict": "REFUTED"` and
+`"code": "prove-refuted"`, with `vc_entry_0_ret` `sat` because the solver found a pair the
+postcondition rules out, and exits 1.
+
+## Memory64 (`wasm64-core`) example
+
+`wasm64-core` and `wasm64-browser` use 64-bit (`i64`) linear memory addressing (memory limits flags
+`0x05` with an explicit `max`, `i64` memory addresses and offsets). Changing `add.hex` to `i64`
+types (`0x7e`), Memory64 limits (`0x05`), and `i64.add` (`0x7c`) produces a 47-byte Memory64 module:
+
+```text non-leaf title="add64.hex"
+0000: 00 61 73 6d           ; magic \0asm
+0004: 01 00 00 00           ; version 1
+0008: 01 07                 ; type section, 7 bytes
+000a: 01 60 02 7e 7e 01 7e  ; 1 type: (i64, i64) -> (i64)
+0011: 03 02                 ; function section, 2 bytes
+0013: 01 00                 ; 1 function, type 0
+0015: 05 04                 ; memory section, 4 bytes
+0017: 01 05 01 01           ; 1 memory64, min 1 page, max 1 page
+001b: 07 07                 ; export section, 7 bytes
+001d: 01 03 61 64 64 00 00  ; 1 export: "add" -> func 0
+0024: 0a 09                 ; code section, 9 bytes
+0026: 01 07                 ; 1 body, 7 bytes
+0028: 00 20 00 20 01 7c 0b  ; 0 locals, local.get 0, local.get 1, i64.add, end
+```
+
+```json title="add64.spec.json"
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "a", "kind": "int", "sort": "u64" },
+    { "name": "b", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [{ "name": "sum", "sort": "u64" }],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "sum" },
+      "b": {
+        "op": "add",
+        "a": { "op": "param", "name": "a" },
+        "b": { "op": "param", "name": "b" }
+      }
+    }
+  ]
+}
+```
+
+Pass `--target wasm64-core` (or a `wasm64` profile) to hex tools, `validate-wasm`, and
+`verify-wasm-leaf`, and `--target wasm64` to `--experimental=prove`:
+
+```sh
+zero fmt --target wasm64-core --file add64.hex --check
+zero lint --target wasm64-core --file add64.hex
+zero pack --file add64.hex --out add64.wasm
+zero validate-wasm --wasm add64.wasm --target wasm64-core
+zero verify-wasm-leaf --wasm add64.wasm --target wasm64-core
+zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40
+zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json
+```
+
+`zero pack` writes 47 bytes with SHA-256
+`sha256:cfe16e08196b935582d19612c73b4494c0303c7a00202178151e40119b5bd6c9`, `trace` returns
+`i64` `42`, and `prove` returns `"verdict": "PROVED"` with `"lowering": "wasm64-v1"`. Unprofiled
+`zero validate-wasm --wasm add64.wasm` (without `--target wasm64-*` or a `wasm64` profile) refuses
+the `0x05` Memory64 limits flag fail-closed with `"code": "wasm-invalid-limits"`.
+
 ## Targets and profiles
 
 A module is checked against a target and a profile. `--target` picks the target, and its default
@@ -125,6 +259,9 @@ profile unless `--profile` names one.
 | `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
 | `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
 | `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B (`memory64`) |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B (`memory64`) |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | <Num>8192</Num> B | yes | none | 65,536 pages, 4 GiB (`memory64`) |
 
 Every profile requires an explicit `max` on every memory and caps a module at
 <Num>1048576</Num> bytes. `--require-padded` also requires every section length and every function
@@ -132,27 +269,37 @@ Every profile requires an explicit `max` on every memory and caps a module at
 offsets when a body is edited, and a module without the flag may use minimal LEB128 sizes. `--no-simd`
 refuses `v128` instructions even under a profile that allows them.
 
-## What a build of zero does with a wasm32 target
+The decoder bounds a module before it allocates any of it: a module slice, locals per function, and
+locals, instructions, and nesting per module all have fixed limits, and a module past one is refused
+as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
+
+## What a build of zero does with a WebAssembly target
 
 - `validate-wasm` takes a `.wasm` file, the whole module as hex (`--hex`), or a framed hex source
-  (`--file`).
-- `trace` takes a `.wasm` file or the whole module as hex (`--hex`).
+  (`--file`). `wasm64-core` and `wasm64-browser` modules require an explicit `--target wasm64-*` or
+  `wasm64` profile (`memory64` limits `0x05`, refusing 32-bit memories as
+  `memory-address-type-mismatch`, `table64`, shared memory, and multi-memory). Unprofiled
+  `validate-wasm` refuses `memory64` as `wasm-invalid-limits`.
+- `trace`, `fuzz --wasm`, and `profile --wasm` execute, fuzz, and profile both `wasm32` and
+  `wasm64` modules on the built-in interpreter. Runtime memory defaults to 64 MiB and enforces a
+  4 GiB hard ceiling on `--max-memory`.
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
-  source (`--file`), checking the instruction allowlist, bounded loops, direct and indirect calls,
-  reference types, memory sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap bounds. A
-  whole module read as a body is refused, so a module goes in with `--wasm`.
-- `zero fuzz --wasm <path>` fuzzes a `.wasm` module on the built-in interpreter with deterministic
-  seeding, crash shrinking, and `--source` line mapping.
-- `zero profile --wasm <path>` profiles a `.wasm` module on the built-in interpreter, reporting
-  per-function, per-opcode, and per-byte-offset step counts.
-- `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a wasm32 hex source when
-  `--target wasm32-core`, `wasm32-wasi`, or `wasm32-browser` names the target.
-- Opt-in `--experimental=prove prove --target wasm32` emits SMT-LIB2 verification conditions for
-  wasm32 routines ([Proving routines](/docs/prove)).
-- The project commands (`new`, `create`, `write`, `edit`, `test`, `receipt`, `rollback`) do not work
-  on a wasm32 target yet. `zero new --template wasm32-core` and
-  `zero create --target wasm32-core` refuse with exit code 1 and code `target-not-implemented`,
-  because publishing a revision needs the verifier to check a whole project image and that is not
-  wired to the wasm verifier. A wasm32 module is checked from its bytes, as above.
+  source (`--file`), checking the instruction allowlist, bounded `i32` and `i64` loops, direct and
+  indirect calls, reference types, 32-bit and 64-bit memory sub-regions, active data segments, WASI
+  memory effects (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, and entry-only leaf
+  ABI preconditions. A whole module read as a body is refused, so a module goes in with `--wasm`.
+- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index` (`index`,
+  `search`, `slice`, `--scope`) read and check a WebAssembly hex source when `--target` names a
+  `wasm32-*` or `wasm64-*` target.
+- Opt-in `--experimental=prove prove --target wasm32` and `--target wasm64` emit SMT-LIB2
+  functional-correctness and constant-time/secret-erasure verification conditions
+  ([Proving routines](/docs/prove)).
+- `wasm64-wasi`, `table64`, shared memories, atomics, multi-memory, unbounded memories, and
+  `memory.grow` on `wasm64-*` are refused.
+- The project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`, `receipt`,
+  `rollback`) do not work on `wasm32-*` or `wasm64-*` targets. `zero new --template wasm32-core`,
+  `zero create --target wasm32-core`, and `zero create --target wasm64-core` refuse with exit code 1
+  and code `target-not-implemented`, because publishing a revision needs a whole-project verifier
+  and the wasm verifier checks a module from its bytes.
 - Nothing in this toolchain assembles, compiles, or relocates WebAssembly. If a module needs
   different bytes, the author writes those bytes.

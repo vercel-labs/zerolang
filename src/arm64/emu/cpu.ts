@@ -391,8 +391,12 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
       return setIllegal(cpu, pc);
     }
 
-    // Unconditional branch (register): BR / BLR / RET
+    // Unconditional branch (register): BR / BLR / RET / RETAA / RETAB
     if (((word & 0xfe000000) >>> 0) === 0xd6000000) {
+      if (word === 0xd65f0bff || word === 0xd65f0fff) {
+        cpu.setPc(cpu.getRegAddr(30, false));
+        return STEP_OK;
+      }
       const opc: number = (word >>> 21) & 0xf;
       const op2: number = (word >>> 16) & 0x1f;
       const op3: number = (word >>> 10) & 0x3f;
@@ -464,8 +468,8 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
   // 3. Loads and Stores: op0 = x1x0
   // -------------------------------------------------------------------------
   if ((op0 & 0x5) === 0x4) {
-    // Advanced SIMD ld1/st1
-    if (((word & 0xbf000000) >>> 0) === 0x0c000000) {
+    // Advanced SIMD ld1/st1/ld1r
+    if (((word & 0xbe000000) >>> 0) === 0x0c000000) {
       const st: number = execSimdLoadStore(word, cpu, mem);
       if (st === STEP_OK) cpu.setPc(nextPc);
       return st;

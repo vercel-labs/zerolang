@@ -1,0 +1,601 @@
+{
+  "schema": "zerolang-prove-stability-baseline-v1",
+  "z3_version_prefix": "Z3 version 5.4.1",
+  "bitwuzla_version": "0.11.1",
+  "rlimit": 25000000,
+  "cold_runs": 5,
+  "threshold": {
+    "max_step_growth_pct": 10,
+    "min_step_slack": 500,
+    "justification": "Measured 0-step within-run jitter (max observed jitter=0 steps across 5 cold runs on 28 live cases with pinned Z3 version 5.4.1 and bitwuzla 0.11.1, deterministic seeds, and rlimit=25000000). A 10% relative ceiling (with a 500-step floor for tiny queries) catches real SMT query regressions while tolerating minor benign AST/naming shifts."
+  },
+  "cases": [
+    {
+      "id": "x64:0grep-is_ascii_word_byte:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 18585,
+      "min_observed_steps": 18585,
+      "max_observed_steps": 18585,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 6934,
+      "per_vc_steps": {
+        "vc_non_vacuity": 2,
+        "vc_entry_0_ret": 6934,
+        "vc_entry_1_ret": 6754,
+        "vc_entry_2_ret": 4332,
+        "vc_entry_3_ret": 563
+      }
+    },
+    {
+      "id": "x64:0grep-is_ascii_word_byte:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 1304,
+      "min_observed_steps": 1304,
+      "max_observed_steps": 1304,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 437,
+      "per_vc_steps": {
+        "vc_non_vacuity": 0,
+        "vc_entry_0_ret": 437,
+        "vc_entry_1_ret": 435,
+        "vc_entry_2_ret": 275,
+        "vc_entry_3_ret": 157
+      }
+    },
+    {
+      "id": "x64:0grep-count_lf_scalar:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 33348540,
+      "min_observed_steps": 33348540,
+      "max_observed_steps": 33348540,
+      "vc_count": 7,
+      "query_count": 7,
+      "max_query_steps": 15405287,
+      "per_vc_steps": {
+        "vc_non_vacuity": 130233,
+        "vc_entry_0_inv_9": 2037,
+        "vc_entry_1_ret": 1052,
+        "vc_loop_9_0_ret": 3790004,
+        "vc_loop_9_1_inv_9": 15405287,
+        "vc_loop_9_2_ret": 2275752,
+        "vc_loop_9_3_inv_9": 11744175
+      }
+    },
+    {
+      "id": "x64:0grep-strlen_cstr:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 16195593,
+      "min_observed_steps": 16195593,
+      "max_observed_steps": 16195593,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 16173666,
+      "per_vc_steps": {
+        "vc_non_vacuity": 11413,
+        "vc_entry_0_inv_2": 1094,
+        "vc_loop_2_0_inv_2": 16173666,
+        "vc_loop_2_1_ret": 2818,
+        "vc_loop_2_mem_bounds_0": 6602
+      }
+    },
+    {
+      "id": "x64:0grep-decode_uleb128_u32:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 4241324,
+      "min_observed_steps": 4241324,
+      "max_observed_steps": 4241324,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 2150653,
+      "per_vc_steps": {
+        "vc_non_vacuity": 20545,
+        "vc_entry_0_inv_4": 2044,
+        "vc_loop_4_0_ret": 1279139,
+        "vc_loop_4_1_inv_4": 2150653,
+        "vc_loop_4_mem_bounds_0": 788943
+      }
+    },
+    {
+      "id": "x64:0grep-memeq_ascii_icase:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 51802677,
+      "min_observed_steps": 51802677,
+      "max_observed_steps": 51802677,
+      "vc_count": 10,
+      "query_count": 36,
+      "max_query_steps": 14612741,
+      "per_vc_steps": {
+        "vc_non_vacuity": 16508,
+        "vc_entry_0_inv_2": 2270,
+        "vc_loop_2_0_inv_2": 21063420,
+        "vc_loop_2_1_ret": 162918,
+        "vc_loop_2_2_inv_2": 30169315,
+        "vc_loop_2_3_ret": 160268,
+        "vc_loop_2_4_ret": 204620,
+        "vc_loop_2_mem_bounds_0": 7291,
+        "vc_loop_2_mem_bounds_1": 8197,
+        "vc_loop_2_mem_bounds_2": 7870
+      }
+    },
+    {
+      "id": "x64:0grep-memeq_unaligned:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 48016985,
+      "min_observed_steps": 48016985,
+      "max_observed_steps": 48016985,
+      "vc_count": 28,
+      "query_count": 116,
+      "max_query_steps": 14165842,
+      "per_vc_steps": {
+        "vc_non_vacuity": 38390,
+        "vc_entry_0_ret": 14183880,
+        "vc_entry_1_inv_0": 421359,
+        "vc_entry_2_ret": 219169,
+        "vc_entry_3_inv_33": 138992,
+        "vc_entry_4_ret": 3204393,
+        "vc_entry_5_ret": 301147,
+        "vc_entry_6_inv_33": 5255,
+        "vc_entry_mem_bounds_0": 441587,
+        "vc_entry_mem_bounds_1": 561343,
+        "vc_entry_mem_bounds_2": 398125,
+        "vc_entry_mem_bounds_3": 502253,
+        "vc_loop_0_0_ret": 411868,
+        "vc_loop_0_1_inv_0": 5207627,
+        "vc_loop_0_2_ret": 916136,
+        "vc_loop_0_3_inv_33": 1506421,
+        "vc_loop_0_4_ret": 2726040,
+        "vc_loop_0_5_ret": 555441,
+        "vc_loop_0_6_inv_33": 10258,
+        "vc_loop_0_mem_bounds_0": 5809839,
+        "vc_loop_0_mem_bounds_1": 4730532,
+        "vc_loop_0_mem_bounds_2": 1619952,
+        "vc_loop_0_mem_bounds_3": 1358880,
+        "vc_loop_33_0_ret": 665698,
+        "vc_loop_33_1_inv_33": 1923491,
+        "vc_loop_33_2_ret": 142964,
+        "vc_loop_33_mem_bounds_0": 7624,
+        "vc_loop_33_mem_bounds_1": 8321
+      }
+    },
+    {
+      "id": "x64:core-memchr:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 895454,
+      "min_observed_steps": 895454,
+      "max_observed_steps": 895454,
+      "vc_count": 6,
+      "query_count": 21,
+      "max_query_steps": 797163,
+      "per_vc_steps": {
+        "vc_non_vacuity": 32675,
+        "vc_entry_0_inv_9": 4270,
+        "vc_entry_1_ret": 1835,
+        "vc_loop_9_0_ret": 797163,
+        "vc_loop_9_1_inv_9": 33144,
+        "vc_loop_9_2_ret": 26367
+      }
+    },
+    {
+      "id": "x64:ct_memeq:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 3438006,
+      "min_observed_steps": 3438006,
+      "max_observed_steps": 3438006,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 2181102,
+      "per_vc_steps": {
+        "vc_non_vacuity": 598894,
+        "vc_entry_0_inv_a": 2144,
+        "vc_entry_1_ret": 5268,
+        "vc_loop_a_0_ret": 650598,
+        "vc_loop_a_1_inv_a": 2181102
+      }
+    },
+    {
+      "id": "x64:avx2-memeq32:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 27933,
+      "min_observed_steps": 27933,
+      "max_observed_steps": 27933,
+      "vc_count": 2,
+      "query_count": 2,
+      "max_query_steps": 16682,
+      "per_vc_steps": {
+        "vc_non_vacuity": 16682,
+        "vc_entry_0_ret": 11251
+      }
+    },
+    {
+      "id": "arm64:ct_memeq:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 2093923,
+      "min_observed_steps": 2093923,
+      "max_observed_steps": 2093923,
+      "vc_count": 5,
+      "query_count": 5,
+      "max_query_steps": 1164973,
+      "per_vc_steps": {
+        "vc_non_vacuity": 453950,
+        "vc_entry_0_ret": 750,
+        "vc_entry_1_inv_c": 337,
+        "vc_loop_c_0_inv_c": 1164973,
+        "vc_loop_c_1_ret": 473913
+      }
+    },
+    {
+      "id": "wasm32:ocean-buffer_table_ptr:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 12,
+      "min_observed_steps": 12,
+      "max_observed_steps": 12,
+      "vc_count": 2,
+      "query_count": 2,
+      "max_query_steps": 10,
+      "per_vc_steps": {
+        "vc_non_vacuity": 2,
+        "vc_entry_0_ret": 10
+      }
+    },
+    {
+      "id": "wasm32:ocean-buffer_table_ptr:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 2,
+      "min_observed_steps": 2,
+      "max_observed_steps": 2,
+      "vc_count": 2,
+      "query_count": 2,
+      "max_query_steps": 2,
+      "per_vc_steps": {
+        "vc_non_vacuity": 0,
+        "vc_entry_0_ret": 2
+      }
+    },
+    {
+      "id": "wasm32:ct_memeq8:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 9747,
+      "min_observed_steps": 9747,
+      "max_observed_steps": 9747,
+      "vc_count": 3,
+      "query_count": 3,
+      "max_query_steps": 7793,
+      "per_vc_steps": {
+        "vc_non_vacuity": 787,
+        "vc_entry_0_ret": 7793,
+        "vc_entry_1_ret": 1167
+      }
+    },
+    {
+      "id": "wasm32:ct_memeq8:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 1757,
+      "min_observed_steps": 1757,
+      "max_observed_steps": 1757,
+      "vc_count": 3,
+      "query_count": 3,
+      "max_query_steps": 1031,
+      "per_vc_steps": {
+        "vc_non_vacuity": 24,
+        "vc_entry_0_ret": 702,
+        "vc_entry_1_ret": 1031
+      }
+    },
+    {
+      "id": "x64:pingpong-http_eoh_scan:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 34046128,
+      "min_observed_steps": 34046128,
+      "max_observed_steps": 34046128,
+      "vc_count": 17,
+      "query_count": 17,
+      "max_query_steps": 8858285,
+      "per_vc_steps": {
+        "vc_non_vacuity": 233377,
+        "vc_entry_0_inv_a": 1443,
+        "vc_entry_1_ret": 705,
+        "vc_loop_a_0_ret": 475532,
+        "vc_loop_a_1_inv_a": 162314,
+        "vc_loop_a_2_ret": 2384347,
+        "vc_loop_a_3_inv_a": 6806892,
+        "vc_loop_a_4_ret": 455017,
+        "vc_loop_a_5_inv_a": 255565,
+        "vc_loop_a_6_ret": 417134,
+        "vc_loop_a_7_inv_a": 270094,
+        "vc_loop_a_8_ret": 2233637,
+        "vc_loop_a_9_inv_a": 8858285,
+        "vc_loop_a_10_ret": 2347145,
+        "vc_loop_a_11_inv_a": 8221703,
+        "vc_loop_a_12_ret": 266824,
+        "vc_loop_a_13_inv_a": 656114
+      }
+    },
+    {
+      "id": "x64:pingpong-classify_read:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 90566,
+      "min_observed_steps": 90566,
+      "max_observed_steps": 90566,
+      "vc_count": 7,
+      "query_count": 7,
+      "max_query_steps": 28508,
+      "per_vc_steps": {
+        "vc_non_vacuity": 1237,
+        "vc_entry_0_ret": 28125,
+        "vc_entry_1_ret": 28508,
+        "vc_entry_2_ret": 13998,
+        "vc_entry_3_ret": 665,
+        "vc_entry_4_ret": 870,
+        "vc_entry_5_ret": 17163
+      }
+    },
+    {
+      "id": "x64:pingpong-classify_read:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 8526,
+      "min_observed_steps": 8526,
+      "max_observed_steps": 8526,
+      "vc_count": 7,
+      "query_count": 7,
+      "max_query_steps": 2185,
+      "per_vc_steps": {
+        "vc_non_vacuity": 66,
+        "vc_entry_0_ret": 2172,
+        "vc_entry_1_ret": 2185,
+        "vc_entry_2_ret": 1931,
+        "vc_entry_3_ret": 86,
+        "vc_entry_4_ret": 105,
+        "vc_entry_5_ret": 1981
+      }
+    },
+    {
+      "id": "x64:pingpong-classify_write:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 110442,
+      "min_observed_steps": 110442,
+      "max_observed_steps": 110442,
+      "vc_count": 7,
+      "query_count": 7,
+      "max_query_steps": 69663,
+      "per_vc_steps": {
+        "vc_non_vacuity": 1359,
+        "vc_entry_0_ret": 22058,
+        "vc_entry_1_ret": 69663,
+        "vc_entry_2_ret": 7948,
+        "vc_entry_3_ret": 705,
+        "vc_entry_4_ret": 910,
+        "vc_entry_5_ret": 7799
+      }
+    },
+    {
+      "id": "x64:pingpong-classify_write:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 7135,
+      "min_observed_steps": 7135,
+      "max_observed_steps": 7135,
+      "vc_count": 7,
+      "query_count": 7,
+      "max_query_steps": 2136,
+      "per_vc_steps": {
+        "vc_non_vacuity": 62,
+        "vc_entry_0_ret": 2077,
+        "vc_entry_1_ret": 2136,
+        "vc_entry_2_ret": 1949,
+        "vc_entry_3_ret": 82,
+        "vc_entry_4_ret": 101,
+        "vc_entry_5_ret": 728
+      }
+    },
+    {
+      "id": "x64:pingpong-calc_deadline_ms:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 27192,
+      "min_observed_steps": 27192,
+      "max_observed_steps": 27192,
+      "vc_count": 2,
+      "query_count": 2,
+      "max_query_steps": 25865,
+      "per_vc_steps": {
+        "vc_non_vacuity": 1327,
+        "vc_entry_0_ret": 25865
+      }
+    },
+    {
+      "id": "x64:pingpong-calc_deadline_ms:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 642,
+      "min_observed_steps": 642,
+      "max_observed_steps": 642,
+      "vc_count": 2,
+      "query_count": 2,
+      "max_query_steps": 548,
+      "per_vc_steps": {
+        "vc_non_vacuity": 94,
+        "vc_entry_0_ret": 548
+      }
+    },
+    {
+      "id": "x64:pingpong-check_timeout:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 20333,
+      "min_observed_steps": 20333,
+      "max_observed_steps": 20333,
+      "vc_count": 3,
+      "query_count": 3,
+      "max_query_steps": 19800,
+      "per_vc_steps": {
+        "vc_non_vacuity": 2,
+        "vc_entry_0_ret": 19800,
+        "vc_entry_1_ret": 531
+      }
+    },
+    {
+      "id": "x64:pingpong-check_timeout:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 172,
+      "min_observed_steps": 172,
+      "max_observed_steps": 172,
+      "vc_count": 3,
+      "query_count": 3,
+      "max_query_steps": 123,
+      "per_vc_steps": {
+        "vc_non_vacuity": 0,
+        "vc_entry_0_ret": 123,
+        "vc_entry_1_ret": 49
+      }
+    },
+    {
+      "id": "x64:pingpong-release_tracked_count:z3",
+      "solver": "z3",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 23388,
+      "min_observed_steps": 23388,
+      "max_observed_steps": 23388,
+      "vc_count": 4,
+      "query_count": 4,
+      "max_query_steps": 22925,
+      "per_vc_steps": {
+        "vc_non_vacuity": 2,
+        "vc_entry_0_ret": 22925,
+        "vc_entry_1_ret": 277,
+        "vc_entry_2_ret": 184
+      }
+    },
+    {
+      "id": "x64:pingpong-release_tracked_count:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "PROVED",
+      "baseline_steps": 1472,
+      "min_observed_steps": 1472,
+      "max_observed_steps": 1472,
+      "vc_count": 4,
+      "query_count": 4,
+      "max_query_steps": 1391,
+      "per_vc_steps": {
+        "vc_non_vacuity": 0,
+        "vc_entry_0_ret": 1391,
+        "vc_entry_1_ret": 44,
+        "vc_entry_2_ret": 37
+      }
+    },
+    {
+      "id": "ir-transfer:all-34:z3",
+      "solver": "z3",
+      "expected_verdict": "ALL_MATCH",
+      "baseline_steps": 11958497,
+      "min_observed_steps": 11958497,
+      "max_observed_steps": 11958497,
+      "vc_count": 34,
+      "query_count": 34,
+      "max_query_steps": 3975069,
+      "per_vc_steps": {
+        "add64_interval": 1685969,
+        "sub64_interval": 3369302,
+        "and64_nonneg_mask": 33884,
+        "and64_neg_pow2_mask": 14496,
+        "or64_bitceil": 9189,
+        "xor64_self_zero": 18,
+        "shl64_bounded": 14383,
+        "shr64_bounded": 55473,
+        "sar64_nonneg_bounded": 55555,
+        "zext8_to_64": 6350,
+        "mul64_bounded": 1296190,
+        "mul64_const_scale": 14508,
+        "arm64_ubfx_bounded": 8017,
+        "cmp64_jb_refine": 118636,
+        "cmp64_jbe_rel_transitivity": 229464,
+        "test64_null_check": 14,
+        "join_interval_sound": 425122,
+        "widen_interval_monotone": 567367,
+        "cmp32_subwidth_unbounded_cex": 6987,
+        "lea_len_minus_k_guarded": 12196,
+        "neg_lea_len_minus_k_unguarded": 10121,
+        "and_mask_rounding_pow2": 3975069,
+        "neg_and_mask_shift_overflow_tz31_32": 1618,
+        "neg_and_mask_stale_walk": 43952,
+        "nonzero_width_monotone_widen": 14,
+        "neg_nonzero_width_64_to_32": 2232,
+        "neg_bsf16_preserves_upper48": 169,
+        "bsf32_zf_from_src_sound": 34,
+        "neg_bsf32_zero_src_preserves_upper32": 1074,
+        "neg_bsf32_zf_clear_dst_zero": 109,
+        "effective_mem_align_sound": 210,
+        "stack_access_align_mod16_8": 90,
+        "neg_vmovdqa64_32b_not_64b": 363,
+        "neg_stack_mod8_any_aligned16": 322
+      }
+    },
+    {
+      "id": "ir-transfer:qf-bv:bitwuzla",
+      "solver": "bitwuzla",
+      "expected_verdict": "ALL_MATCH",
+      "baseline_steps": 67834,
+      "min_observed_steps": 67834,
+      "max_observed_steps": 67834,
+      "vc_count": 33,
+      "query_count": 33,
+      "max_query_steps": 10991,
+      "per_vc_steps": {
+        "add64_interval": 8579,
+        "sub64_interval": 10991,
+        "and64_nonneg_mask": 1768,
+        "and64_neg_pow2_mask": 1157,
+        "or64_bitceil": 220,
+        "xor64_self_zero": 7,
+        "shl64_bounded": 1554,
+        "shr64_bounded": 2273,
+        "sar64_nonneg_bounded": 2273,
+        "zext8_to_64": 934,
+        "mul64_const_scale": 1553,
+        "arm64_ubfx_bounded": 882,
+        "cmp64_jb_refine": 4016,
+        "cmp64_jbe_rel_transitivity": 3958,
+        "test64_null_check": 3,
+        "join_interval_sound": 6595,
+        "widen_interval_monotone": 6528,
+        "cmp32_subwidth_unbounded_cex": 817,
+        "lea_len_minus_k_guarded": 1175,
+        "neg_lea_len_minus_k_unguarded": 1154,
+        "and_mask_rounding_pow2": 8524,
+        "neg_and_mask_shift_overflow_tz31_32": 160,
+        "neg_and_mask_stale_walk": 2115,
+        "nonzero_width_monotone_widen": 4,
+        "neg_nonzero_width_64_to_32": 98,
+        "neg_bsf16_preserves_upper48": 78,
+        "bsf32_zf_from_src_sound": 3,
+        "neg_bsf32_zero_src_preserves_upper32": 104,
+        "neg_bsf32_zf_clear_dst_zero": 15,
+        "effective_mem_align_sound": 236,
+        "stack_access_align_mod16_8": 31,
+        "neg_vmovdqa64_32b_not_64b": 14,
+        "neg_stack_mod8_any_aligned16": 15
+      }
+    }
+  ]
+}

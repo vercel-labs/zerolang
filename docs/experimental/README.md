@@ -47,10 +47,10 @@ A flag with no value:
 Two experimental features are included:
 
 - `hex-index`: read-only `index`, `search`, and `slice` commands over `.hex` files across
-  `linux-x86_64`, `linux-aarch64`, and `wasm32`, plus `--scope` output filtering on check commands
-  (`docs/experimental/hex-index.md`).
+  `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`, plus `--scope` output filtering on check
+  commands (`docs/experimental/hex-index.md`).
 - `prove`: check, render, concretely evaluate, and prove `zerolang-spec-v1` routine specifications
-  for `linux-x86_64` and `wasm32` (`docs/experimental/prove.md`).
+  for `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` (`docs/experimental/prove.md`).
 
 ## Without an opt-in
 

@@ -24,10 +24,19 @@
 
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { availableParallelism } from "node:os";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
+import {
+  extractUnweakenedCounterexample,
+  extractUnweakenedCounterexampleAsync,
+  type ExtractCounterexampleOptions,
+  type ProofCounterexample,
+} from "./counterexample.ts";
 import { tryCheckedLowerQfBvToQfAuflia } from "./lia-translate.ts";
 import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
+import { PersistentZ3Pool } from "./z3-pool.ts";
 
 export type SolverChoice = "none" | "z3" | "bitwuzla" | "portfolio" | "auto";
 export type ActiveSolver = "z3" | "bitwuzla";
@@ -39,6 +48,7 @@ export type SmtCheckResult = {
   status: SmtCheckStatus;
   ms: number;
   detail: string;
+  steps?: number | null;
 };
 
 export type SolverInfo =
@@ -99,6 +109,7 @@ export type SolvedQueryRecord = {
   solver: ActiveSolver;
   status: SmtCheckStatus;
   ms: number;
+  steps?: number | null;
   reduction_checked: boolean;
   callee_target: string | null;
   detail?: string;
@@ -128,7 +139,12 @@ export type VcSolveInput = {
   sha256: string;
 };
 
-export type QueryRunner = (solver: ActiveSolver, smt2: string, remainingMs: number) => SmtCheckResult;
+export type QueryRunner = (
+  solver: ActiveSolver,
+  smt2: string,
+  remainingMs: number,
+  rlimit?: number | null,
+) => SmtCheckResult;
 
 export type AsyncSolverHandle = {
   readonly solver: ActiveSolver;
@@ -136,7 +152,12 @@ export type AsyncSolverHandle = {
   readonly cancel: () => void;
 };
 
-export type AsyncQueryStarter = (solver: ActiveSolver, smt2: string, remainingMs: number) => AsyncSolverHandle;
+export type AsyncQueryStarter = (
+  solver: ActiveSolver,
+  smt2: string,
+  remainingMs: number,
+  rlimit?: number | null,
+) => AsyncSolverHandle;
 
 export type SideBySideAttempt = {
   solver: ActiveSolver;
@@ -154,12 +175,20 @@ export type SolveVcOptions = {
   solver: ActiveSolver;
   vc: VcSolveInput;
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => ProofCounterexample | null;
   evidenceSink?: SolvedQueryRecord[];
   runQuery?: QueryRunner;
   nowMs?: () => number;
+};
+
+export type BatchAbortSignal = {
+  aborted: boolean;
+  cancels: Set<() => void>;
 };
 
 export type SolveVcAsyncOptions = {
@@ -169,9 +198,16 @@ export type SolveVcAsyncOptions = {
   crosscheckSolver?: boolean;
   /** Available CPU cores; side-by-side racing runs only when `parallelism >= 2` (defaults to `os.availableParallelism()`). */
   parallelism?: number;
+  /** Maximum concurrent `qfParts` workers within this VC (defaults to `1`). */
+  partJobs?: number;
+  /** Optional shared cancellation signal to cancel in-flight solver processes when a sibling VC fails. */
+  abortSignal?: BatchAbortSignal;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => Promise<ProofCounterexample | null>;
   vc: VcSolveInput;
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink?: SolvedQueryRecord[];
@@ -182,6 +218,7 @@ export type SolveVcAsyncOptions = {
 export type VcSolveResult = {
   status: SmtCheckStatus;
   ms: number;
+  steps?: number | null;
   detail: string;
   solverDisagreement: boolean;
   reductionChecked: boolean;
@@ -190,6 +227,7 @@ export type VcSolveResult = {
   crosscheck: CrosscheckSummary;
   solvedQueryDigests: string[];
   queries: SolvedQueryRecord[];
+  counterexample?: ProofCounterexample | null;
 };
 
 const MIN_TIMEOUT_MS = 100;
@@ -197,6 +235,24 @@ const MAX_TIMEOUT_MS = 60_000;
 const HARD_KILL_GRACE_MS = 250;
 const SOFT_TIMEOUT_SLACK_MS = 25;
 const MAX_SOLVER_OUTPUT_BYTES = 1_048_576;
+const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
+
+export const MIN_SOLVER_RLIMIT = 1;
+export const MAX_SOLVER_RLIMIT = 100_000_000;
+
+export function clampSolverRlimit(rlimit: number): number {
+  if (!Number.isFinite(rlimit)) return 1_000_000;
+  const rounded = Math.floor(rlimit);
+  if (rounded < MIN_SOLVER_RLIMIT) return MIN_SOLVER_RLIMIT;
+  if (rounded > MAX_SOLVER_RLIMIT) return MAX_SOLVER_RLIMIT;
+  return rounded;
+}
+
+function normalizeRlimit(rlimit: number | null | undefined): number | null {
+  if (rlimit === undefined || rlimit === null) return null;
+  if (!Number.isFinite(rlimit) || rlimit <= 0) return null;
+  return clampSolverRlimit(rlimit);
+}
 
 export function clampSolverTimeout(ms: number): number {
   if (!Number.isFinite(ms)) return 15_000;
@@ -315,10 +371,130 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   return true;
 }
 
-function solverArgv(solver: ActiveSolver, effectiveMs: number): string[] {
+function solverArgv(solver: ActiveSolver, effectiveMs: number, rlimit: number | null): string[] {
+  if (rlimit !== null) {
+    return solver === "z3"
+      ? ["-in", "-smt2", "rlimit=" + String(rlimit), "smt.random_seed=0", "sat.random_seed=0", "-st"]
+      : ["--lang", "smt2", "--seed", "0", "--stats"];
+  }
   return solver === "z3"
     ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
     : ["--lang", "smt2", "--time-limit", String(effectiveMs)];
+}
+
+export type ParsedSolverStats = {
+  verdict: string | null;
+  steps: number | null;
+  unexpected: string | null;
+};
+
+/**
+ * Parses Z3 stdout when statistics are enabled (`-st` or `(get-info :all-statistics)`).
+ * Fails closed unless stdout consists of exactly one verdict token followed by one balanced
+ * `(:key value ...)` S-expression list. Extracts `:rlimit-count` as the deterministic step count.
+ */
+export function parseZ3StatsOutput(stdout: string): ParsedSolverStats {
+  const rawLines = stdout.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
+  }
+  if (nonEmpty.length === 0) {
+    return { verdict: null, steps: null, unexpected: "z3 produced no output" };
+  }
+  const first = nonEmpty[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  if (nonEmpty.length === 1) {
+    return { verdict: first, steps: null, unexpected: null };
+  }
+  const statsText = nonEmpty.slice(1).join("\n");
+  const parsed = parseSmtScript(statsText);
+  if (!parsed.ok || parsed.forms.length !== 1) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  const form = parsed.forms[0] as SExpr;
+  if (form.kind !== "list" || form.items.length % 2 !== 0) {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  let rlimitCount: number | null = null;
+  for (let i = 0; i < form.items.length; i += 2) {
+    const k = form.items[i] as SExpr;
+    const v = form.items[i + 1] as SExpr;
+    if (k.kind !== "atom" || !k.text.startsWith(":") || v.kind !== "atom") {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    if (k.text === ":rlimit-count" && /^[0-9]+$/.test(v.text)) {
+      const n = Number(v.text);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        rlimitCount = n;
+      }
+    }
+  }
+  return { verdict: first, steps: rlimitCount, unexpected: null };
+}
+
+/**
+ * Parses Bitwuzla stdout when `--stats` is enabled.
+ * Fails closed unless stdout consists of one exact verdict line followed strictly by `key: value`
+ * statistic lines. Computes a deterministic step count from rewrite, CNF clause, and engine lemma
+ * counters.
+ */
+export function parseBitwuzlaStatsOutput(stdout: string): ParsedSolverStats {
+  const rawLines = stdout.split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
+  }
+  if (nonEmpty.length === 0) {
+    return { verdict: null, steps: null, unexpected: "bitwuzla produced no output" };
+  }
+  const first = nonEmpty[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+  }
+  if (nonEmpty.length === 1) {
+    return { verdict: first, steps: null, unexpected: null };
+  }
+  let rewrites = 0;
+  let clauses = 0;
+  let lemmas = 0;
+  let sawCounter = false;
+  for (let i = 1; i < nonEmpty.length; i++) {
+    const line = nonEmpty[i] as string;
+    const colon = line.indexOf(": ");
+    if (colon <= 0) {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    const key = line.slice(0, colon);
+    const val = line.slice(colon + 2).trim();
+    if (
+      key.indexOf("::") < 0 ||
+      !/^[A-Za-z0-9_:().-]+$/.test(key) ||
+      !/^[0-9]+(\.[0-9]+)?(ms|s|us|ns|%)?$/.test(val)
+    ) {
+      return { verdict: null, steps: null, unexpected: nonEmpty.join(" | ").slice(0, 400) };
+    }
+    if (/^[0-9]+$/.test(val)) {
+      const n = Number(val);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        if (key === "rewriter::num_rewrites") {
+          rewrites = n;
+          sawCounter = true;
+        } else if (key === "solver::bv::bitblast::cnf::num_clauses") {
+          clauses = n;
+          sawCounter = true;
+        } else if (key === "solver::engine::lemmas::total") {
+          lemmas = n;
+          sawCounter = true;
+        }
+      }
+    }
+  }
+  return { verdict: first, steps: sawCounter ? rewrites + clauses + lemmas : null, unexpected: null };
 }
 
 function interpretSolverExit(
@@ -330,6 +506,7 @@ function interpretSolverExit(
   stdout: string,
   stderr: string,
   timedOut: boolean,
+  rlimit: number | null,
 ): SmtCheckResult {
   if (timedOut || signal === "SIGTERM" || signal === "SIGKILL") {
     return {
@@ -348,9 +525,76 @@ function interpretSolverExit(
   if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
     return { status: "timeout", ms, detail: "timeout" };
   }
-  if (exitCode !== 0 || stderrTrim.length > 0) {
+  if (exitCode !== 0) {
     const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
     return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  if (rlimit !== null && solver === "bitwuzla") {
+    const combinedStats =
+      nonEmpty.length === 1 && stderrTrim.length > 0
+        ? (nonEmpty[0] as string) + "\n" + stderrTrim
+        : stdout;
+    const stats = parseBitwuzlaStatsOutput(combinedStats);
+    if (stats.verdict === "unsat" || stats.verdict === "sat") {
+      if (stats.steps === null) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla did not report step count under rlimit (${String(rlimit)})`,
+          steps: null,
+        };
+      }
+      if (stats.steps > rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `bitwuzla rlimit (${String(rlimit)}) exceeded at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      return { status: stats.verdict, ms, detail: stats.verdict, steps: stats.steps };
+    }
+    if (stats.verdict === "timeout") {
+      return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
+    }
+    if (stats.verdict === "unknown") {
+      return { status: "unknown", ms, detail: "unknown", steps: stats.steps };
+    }
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return {
+      status: "error",
+      ms,
+      detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+    };
+  }
+  if (stderrTrim.length > 0) {
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  if (rlimit !== null) {
+    const stats = parseZ3StatsOutput(stdout);
+    if (stats.verdict === "unsat") {
+      return { status: "unsat", ms, detail: "unsat", steps: stats.steps };
+    }
+    if (stats.verdict === "sat") {
+      return { status: "sat", ms, detail: "sat", steps: stats.steps };
+    }
+    if (stats.verdict === "timeout") {
+      return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
+    }
+    if (stats.verdict === "unknown") {
+      const detail =
+        stats.steps !== null && stats.steps >= rlimit
+          ? `z3 rlimit (${String(rlimit)}) exhausted at ${String(stats.steps)} steps`
+          : "unknown";
+      return { status: "unknown", ms, detail, steps: stats.steps };
+    }
+    const errDetail = stats.unexpected ?? nonEmpty.join(" | ").slice(0, 400);
+    return {
+      status: "error",
+      ms,
+      detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+    };
   }
   // Fail closed unless stdout is one exact solver verdict line (prevents injected echo forgery).
   if (nonEmpty.length === 1) {
@@ -372,11 +616,159 @@ function interpretSolverExit(
   };
 }
 
+export const MCP_WORKSPACE_DIR_ENV = "ZERO_MCP_WORKSPACE_DIR";
+
+function safeRealpath(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+function normalizeForCompare(pathText: string, isWin: boolean): string {
+  const unified = isWin ? pathText.replaceAll("/", "\\").toLowerCase() : pathText;
+  let end = unified.length;
+  const minLen = isWin && /^[a-z]:\\/.test(unified) ? 3 : 1;
+  while (end > minLen && (unified.charAt(end - 1) === "\\" || unified.charAt(end - 1) === "/")) {
+    end -= 1;
+  }
+  return unified.slice(0, end);
+}
+
+function isSameOrInsideDir(candidate: string, parentDir: string, isWin: boolean): boolean {
+  const cand = normalizeForCompare(candidate, isWin);
+  const parent = normalizeForCompare(parentDir, isWin);
+  if (cand === parent) return true;
+  const sep = isWin ? "\\" : "/";
+  const prefix = parent.endsWith(sep) ? parent : parent + sep;
+  return cand.startsWith(prefix);
+}
+
+function isStrictAbsoluteDir(dir: string, isWin: boolean): boolean {
+  if (dir.length === 0) return false;
+  if (isWin) {
+    return /^[A-Za-z]:[\\/]/.test(dir);
+  }
+  return dir.startsWith("/");
+}
+
+/**
+ * Builds a child environment for solver spawns that disables Windows cwd-first executable lookup.
+ */
+export function solverSpawnEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const keys = Object.keys(process.env);
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i] as string;
+    const v = process.env[k];
+    if (typeof v === "string") {
+      out[k] = v;
+    }
+  }
+  out["NoDefaultCurrentDirectoryInExePath"] = "1";
+  return out;
+}
+
+export type ResolveSolverExecOptions = {
+  readonly pathEnv?: string;
+  readonly cwd?: string;
+  readonly excludeDir?: string | null;
+  readonly platform?: string;
+};
+
+/**
+ * Resolves `z3` or `bitwuzla` to an absolute executable path from validated absolute `PATH`
+ * entries strictly outside `cwd` and `ZERO_MCP_WORKSPACE_DIR`. Never returns a bare command
+ * name and refuses executables (or symlink targets) residing inside the working directory.
+ */
+export function resolveSolverExecutable(
+  bin: ActiveSolver,
+  opts?: ResolveSolverExecOptions,
+): string | null {
+  const platform = opts?.platform ?? process.platform;
+  const isWin = platform === "win32";
+  const pathEnv = opts?.pathEnv ?? process.env["PATH"] ?? process.env["Path"] ?? "";
+  if (pathEnv.length === 0) return null;
+
+  const cwdRaw = opts?.cwd ?? process.cwd();
+  const cwdAbs = isWin ? cwdRaw : resolve(cwdRaw);
+  const cwdReal = safeRealpath(cwdAbs);
+
+  const exclRaw =
+    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env[MCP_WORKSPACE_DIR_ENV] ?? null);
+  const exclAbs = exclRaw !== null && exclRaw.length > 0 ? (isWin ? exclRaw : resolve(exclRaw)) : null;
+  const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
+
+  const sep = isWin ? ";" : ":";
+  const entries = pathEnv.split(sep);
+  const fileName = isWin ? bin + ".exe" : bin;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    let dir = (entries[i] as string).trim();
+    if (isWin && dir.startsWith('"') && dir.endsWith('"') && dir.length >= 2) {
+      dir = dir.slice(1, dir.length - 1).trim();
+    }
+    if (isStrictAbsoluteDir(dir, isWin) === false) {
+      continue;
+    }
+    const dirReal = safeRealpath(dir);
+    if (isSameOrInsideDir(dir, cwdAbs, isWin) || isSameOrInsideDir(dirReal, cwdReal, isWin)) {
+      continue;
+    }
+    if (
+      exclAbs !== null &&
+      exclReal !== null &&
+      (isSameOrInsideDir(dir, exclAbs, isWin) || isSameOrInsideDir(dirReal, exclReal, isWin))
+    ) {
+      continue;
+    }
+
+    const candidate = isWin
+      ? (dir.endsWith("\\") || dir.endsWith("/") ? dir + fileName : dir + "\\" + fileName)
+      : join(dir, fileName);
+
+    let isRegular = false;
+    try {
+      isRegular = statSync(candidate).isFile();
+    } catch {
+      isRegular = false;
+    }
+    if (isRegular === false) {
+      continue;
+    }
+    if (isWin === false) {
+      try {
+        accessSync(candidate, constants.X_OK);
+      } catch {
+        continue;
+      }
+    }
+    const candReal = safeRealpath(candidate);
+    if (isSameOrInsideDir(candReal, cwdReal, isWin)) {
+      continue;
+    }
+    if (exclReal !== null && isSameOrInsideDir(candReal, exclReal, isWin)) {
+      continue;
+    }
+    return candidate;
+  }
+
+  return null;
+}
+
 function probeBinary(bin: ActiveSolver): string | null {
-  const res = spawnSync(bin, ["--version"], {
+  const exe = resolveSolverExecutable(bin);
+  if (exe === null) {
+    return null;
+  }
+  const res = spawnSync(exe, ["--version"], {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 65536,
+    windowsHide: true,
   });
   if (res.error !== undefined || res.status !== 0) {
     return null;
@@ -500,20 +892,38 @@ export function resolveSolverPlan(
   return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
 }
 
-function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: number): SmtCheckResult {
+function runSmt2ExactBudget(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): SmtCheckResult {
+  const rlimit = normalizeRlimit(rawRlimit);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
     return { status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` };
   }
-  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const args = solverArgv(solver, effectiveMs);
+  const effectiveMs =
+    rlimit !== null
+      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
+      : budgetMs > MAX_TIMEOUT_MS
+        ? MAX_TIMEOUT_MS
+        : budgetMs;
+  const exe = resolveSolverExecutable(solver);
+  if (exe === null) {
+    return { status: "error", ms: 0, detail: `${solver} executable not found on PATH outside working directory` };
+  }
+  const args = solverArgv(solver, effectiveMs, rlimit);
 
   const t0 = Date.now();
-  const res = spawnSync(solver, args, {
+  const res = spawnSync(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
     input: smt2,
     encoding: "utf8",
     timeout: effectiveMs + HARD_KILL_GRACE_MS,
     maxBuffer: MAX_SOLVER_OUTPUT_BYTES,
+    windowsHide: true,
   });
   const ms = Date.now() - t0;
 
@@ -533,30 +943,65 @@ function runSmt2ExactBudget(solver: ActiveSolver, smt2: string, rawBudgetMs: num
     res.stdout ?? "",
     res.stderr ?? "",
     false,
+    rlimit,
   );
 }
 
-export function runSmt2(solver: ActiveSolver, smt2: string, timeoutMs: number): SmtCheckResult {
-  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs));
+export function runSmt2(
+  solver: ActiveSolver,
+  smt2: string,
+  timeoutMs: number,
+  rlimit?: number | null,
+): SmtCheckResult {
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit);
 }
 
 /**
- * Spawns one solver process asynchronously with an exact millisecond budget and a
- * `cancel()` handle that kills it with SIGKILL immediately when a racing sibling wins.
+ * Spawns one solver process asynchronously with an exact millisecond budget (or deterministic
+ * solver step limit when `rlimit` is provided) and a `cancel()` handle that kills it with SIGKILL
+ * immediately when a racing sibling wins.
  */
-export function startSmt2Async(solver: ActiveSolver, smt2: string, rawBudgetMs: number): AsyncSolverHandle {
+export function startSmt2Async(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): AsyncSolverHandle {
+  const rlimit = normalizeRlimit(rawRlimit);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
     return {
       solver,
       promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` }),
       cancel: () => {},
     };
   }
-  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const args = solverArgv(solver, effectiveMs);
+  const effectiveMs =
+    rlimit !== null
+      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
+      : budgetMs > MAX_TIMEOUT_MS
+        ? MAX_TIMEOUT_MS
+        : budgetMs;
+  const exe = resolveSolverExecutable(solver);
+  if (exe === null) {
+    return {
+      solver,
+      promise: Promise.resolve({
+        status: "error",
+        ms: 0,
+        detail: `${solver} executable not found on PATH outside working directory`,
+      }),
+      cancel: () => {},
+    };
+  }
+  const args = solverArgv(solver, effectiveMs, rlimit);
   const t0 = Date.now();
-  const child = spawn(solver, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(exe, args, {
+    cwd: tmpdir(),
+    env: solverSpawnEnv(),
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
 
   let settled = false;
   let cancelled = false;
@@ -647,7 +1092,7 @@ export function startSmt2Async(solver: ActiveSolver, smt2: string, rawBudgetMs: 
         finish({ status: "error", ms, detail: `${solver} output exceeded ${String(MAX_SOLVER_OUTPUT_BYTES)} bytes` });
         return;
       }
-      finish(interpretSolverExit(solver, effectiveMs, ms, code, signal, stdout, stderr, hardTimedOut));
+      finish(interpretSolverExit(solver, effectiveMs, ms, code, signal, stdout, stderr, hardTimedOut, rlimit));
     });
   });
 
@@ -664,10 +1109,11 @@ export async function raceSolversSideBySide(
   smt2: string,
   budgetMs: number,
   startFn?: AsyncQueryStarter,
+  rlimit?: number | null,
 ): Promise<RaceOutcome> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs);
-  const hBw = starter("bitwuzla", smt2, budgetMs);
+  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
+  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
 
   return new Promise<RaceOutcome>((resolve) => {
     let decided = false;
@@ -728,6 +1174,7 @@ export async function crosscheckSolversSideBySide(
   smt2: string,
   budgetMs: number,
   startFn?: AsyncQueryStarter,
+  rlimit?: number | null,
 ): Promise<{
   z3: SmtCheckResult;
   bitwuzla: SmtCheckResult;
@@ -736,8 +1183,8 @@ export async function crosscheckSolversSideBySide(
   combined: SmtCheckResult;
 }> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs);
-  const hBw = starter("bitwuzla", smt2, budgetMs);
+  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
+  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
   const results = await Promise.all([hZ3.promise, hBw.promise]);
   const rZ3 = results[0] as SmtCheckResult;
   const rBw = results[1] as SmtCheckResult;
@@ -1058,13 +1505,27 @@ function roleFor(
   return kind;
 }
 
+function sumQuerySteps(queries: readonly SolvedQueryRecord[]): number | null {
+  let total = 0;
+  let seen = false;
+  for (let i = 0; i < queries.length; i++) {
+    const s = (queries[i] as SolvedQueryRecord).steps;
+    if (s !== undefined && s !== null) {
+      total += s;
+      seen = true;
+    }
+  }
+  return seen ? total : null;
+}
+
 /**
- * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline,
- * and query-digest recording.
+ * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline
+ * (or deterministic `rlimit` step budget), and query-digest recording.
  */
 export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
+  const rlimit = normalizeRlimit(opts.rlimit);
   const runner: QueryRunner = opts.runQuery ?? runSmt2ExactBudget;
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
@@ -1089,6 +1550,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       solver: opts.solver,
       status: res.status,
       ms: res.ms,
+      steps: res.steps !== undefined && res.steps !== null ? res.steps : undefined,
       reduction_checked: reductionChecked,
       callee_target: calleeTarget,
       detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
@@ -1112,11 +1574,11 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     capMs?: number,
   ): SmtCheckResult {
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
-      const remLia = remainingBudgetMs(deadline, nowFn());
-      if (remLia > 0) {
+      const remLia = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      if (rlimit !== null || remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
-          const lr = runner("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS));
+          const lr = runner("z3", liaSmt2, rlimit !== null ? deadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS), rlimit);
           record(roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
           if (lr.status === "unsat") {
             return lr;
@@ -1125,8 +1587,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         }
       }
     }
-    const rem = remainingBudgetMs(deadline, nowFn());
-    if (rem <= 0) {
+    const rem = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+    if (rlimit === null && rem <= 0) {
       const toRes: SmtCheckResult = {
         status: "timeout",
         ms: 0,
@@ -1135,8 +1597,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       record(role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
     }
-    const budget = capMs !== undefined && capMs < rem ? capMs : rem;
-    const res = runner(opts.solver, smt2, budget);
+    const budget = rlimit !== null ? deadline.limitMs : capMs !== undefined && capMs < rem ? capMs : rem;
+    const res = runner(opts.solver, smt2, budget, rlimit);
     record(role, partIndex, smt2, res, reductionChecked);
     return res;
   }
@@ -1176,6 +1638,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         return {
           status: "unsat",
           ms: totalMs,
+          steps: sumQuerySteps(queries),
           detail: "unsat",
           solverDisagreement: false,
           reductionChecked: true,
@@ -1199,9 +1662,26 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         );
         totalMs += confirmed.ms;
         if (confirmed.status === "sat") {
+          const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
+          let counterexample: ProofCounterexample | null = null;
+          if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+            const ceOpts: ExtractCounterexampleOptions = {
+              vcName: vc.name,
+              solver: opts.solver,
+              originalSmt2: vc.smt2,
+              candidateSmt2: vc.refuteSmt2,
+              source: "refute_confirmation",
+              remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+            };
+            counterexample =
+              opts.extractCounterexample !== undefined
+                ? opts.extractCounterexample(ceOpts)
+                : extractUnweakenedCounterexample(ceOpts);
+          }
           return {
             status: "sat",
             ms: totalMs,
+            steps: sumQuerySteps(queries),
             detail: "sat",
             solverDisagreement: false,
             reductionChecked: false,
@@ -1210,6 +1690,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
             crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
             solvedQueryDigests: digests,
             queries,
+            counterexample,
           };
         }
       }
@@ -1226,9 +1707,27 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const origRes = runWithCumulativeBudget(origRole, null, vc.smt2, false);
   totalMs += origRes.ms;
 
+  let counterexample: ProofCounterexample | null = null;
+  const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
+  if (vc.kind === "proof" && origRes.status === "sat" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+    const ceOpts: ExtractCounterexampleOptions = {
+      vcName: vc.name,
+      solver: opts.solver,
+      originalSmt2: vc.smt2,
+      candidateSmt2: vc.smt2,
+      source: "original",
+      remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+    };
+    counterexample =
+      opts.extractCounterexample !== undefined
+        ? opts.extractCounterexample(ceOpts)
+        : extractUnweakenedCounterexample(ceOpts);
+  }
+
   return {
     status: origRes.status,
     ms: totalMs,
+    steps: sumQuerySteps(queries),
     detail: origRes.detail,
     solverDisagreement: false,
     reductionChecked: false,
@@ -1237,26 +1736,91 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
     crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
     solvedQueryDigests: digests,
     queries,
+    counterexample,
   };
+}
+
+function createAbortSignal(): BatchAbortSignal {
+  return { aborted: false, cancels: new Set<() => void>() };
+}
+
+function triggerAbort(sig: BatchAbortSignal): void {
+  if (sig.aborted) return;
+  sig.aborted = true;
+  const fns: (() => void)[] = [];
+  for (const fn of sig.cancels) fns.push(fn);
+  sig.cancels.clear();
+  for (let i = 0; i < fns.length; i++) {
+    try {
+      (fns[i] as () => void)();
+    } catch {
+      // Ignore cancel callback errors
+    }
+  }
+}
+
+function wrapStarterWithAbort(base: AsyncQueryStarter, sig: BatchAbortSignal | undefined): AsyncQueryStarter {
+  if (sig === undefined) return base;
+  return (solver: ActiveSolver, smt2: string, remainingMs: number, rlimit?: number | null): AsyncSolverHandle => {
+    if (sig.aborted) {
+      return {
+        solver,
+        promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cancelled` }),
+        cancel: () => {},
+      };
+    }
+    const handle = base(solver, smt2, remainingMs, rlimit);
+    const cancelFn = handle.cancel;
+    sig.cancels.add(cancelFn);
+    const wrappedPromise = handle.promise.then((res) => {
+      sig.cancels.delete(cancelFn);
+      return res;
+    });
+    return {
+      solver: handle.solver,
+      promise: wrappedPromise,
+      cancel: () => {
+        sig.cancels.delete(cancelFn);
+        cancelFn();
+      },
+    };
+  };
+}
+
+function vcWorkWeight(vc: VcSolveInput): number {
+  if (vc.qfParts !== undefined && vc.qfParts.length > 0) {
+    let total = 0;
+    for (let i = 0; i < vc.qfParts.length; i++) {
+      total += (vc.qfParts[i] as string).length;
+    }
+    return total;
+  }
+  if (vc.qfSmt2 !== undefined) return vc.qfSmt2.length;
+  return vc.smt2.length;
 }
 
 /**
  * Asynchronous VC execution supporting side-by-side `z3` + `bitwuzla` portfolio racing
- * (first answer wins) and side-by-side `--crosscheck-solver` two-solver agreement,
- * under one cumulative deadline per original VC and Gate 0's standalone reduction checker.
+ * (first answer wins), side-by-side `--crosscheck-solver` two-solver agreement, and
+ * parallel `qfParts` execution under one cumulative deadline per original VC and Gate 0's
+ * standalone reduction checker.
  */
 export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promise<VcSolveResult> {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
+  const rlimit = normalizeRlimit(opts.rlimit);
   const solverMode = opts.solverMode ?? "single";
   const crosscheckEnabled = opts.crosscheckSolver === true;
   const cores = opts.parallelism !== undefined ? opts.parallelism : availableParallelism();
   const canRace = cores >= 2;
-  const starter: AsyncQueryStarter = opts.startQuery ?? startSmt2Async;
+  const partJobs = opts.partJobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.partJobs))) : 1;
+  const extAbort = opts.abortSignal;
+  const baseStarter: AsyncQueryStarter = opts.startQuery ?? startSmt2Async;
+  const starter: AsyncQueryStarter = wrapStarterWithAbort(baseStarter, extAbort);
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
-  const deadline = createVcDeadline(opts.timeoutMs, nowFn());
+  let deadline = createVcDeadline(opts.timeoutMs, nowFn());
   const queries: SolvedQueryRecord[] = [];
   const digests: string[] = [];
   let ccAgreed = 0;
@@ -1264,8 +1828,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   let ccIneligible = 0;
   let solverDisagreement = false;
   let totalWallMs = 0;
+  let lastSatSolver: ActiveSolver = opts.solver;
 
-  function record(
+  function recordTo(
+    targetList: SolvedQueryRecord[] | null,
     solverUsed: ActiveSolver,
     role: SolvedQueryRole,
     partIndex: number | null,
@@ -1273,6 +1839,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     res: SmtCheckResult,
     reductionChecked: boolean,
   ): SolvedQueryRecord {
+    if (res.status === "sat") {
+      lastSatSolver = solverUsed;
+    }
     const qHash = sha256Smt(smt2);
     const rec: SolvedQueryRecord = {
       vc_name: vc.name,
@@ -1282,14 +1851,19 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       solver: solverUsed,
       status: res.status,
       ms: res.ms,
+      steps: res.steps !== undefined && res.steps !== null ? res.steps : undefined,
       reduction_checked: reductionChecked,
       callee_target: calleeTarget,
       detail: res.status === "unsat" || res.status === "sat" ? undefined : res.detail,
     };
-    queries.push(rec);
-    digests.push(qHash);
-    if (opts.evidenceSink !== undefined) {
-      opts.evidenceSink.push(rec);
+    if (targetList !== null) {
+      targetList.push(rec);
+    } else {
+      queries.push(rec);
+      digests.push(qHash);
+      if (opts.evidenceSink !== undefined) {
+        opts.evidenceSink.push(rec);
+      }
     }
     return rec;
   }
@@ -1306,15 +1880,26 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     partIndex: number | null,
     smt2: string,
     reductionChecked: boolean,
+    queryStarter: AsyncQueryStarter = starter,
+    recordSink: SolvedQueryRecord[] | null = null,
+    localAbort?: BatchAbortSignal,
   ): Promise<SmtCheckResult> {
+    if ((extAbort !== undefined && extAbort.aborted) || (localAbort !== undefined && localAbort.aborted)) {
+      return { status: "timeout", ms: 0, detail: "cancelled" };
+    }
     // 0. Speed step 2: Gate 0-checked QF_AUFBV -> QF_AUFLIA fast path for proof VCs (never non_vacuity / refuteSmt2).
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
-      const remLia = remainingBudgetMs(deadline, nowFn());
-      if (remLia > 0) {
+      const remLia = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      if (rlimit !== null || remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
-          const lr = await starter("z3", liaSmt2, Math.min(remLia, LIA_FASTPATH_CAP_MS)).promise;
-          record("z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
+          const lr = await queryStarter(
+            "z3",
+            liaSmt2,
+            rlimit !== null ? deadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS),
+            rlimit,
+          ).promise;
+          recordTo(recordSink, "z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
           totalWallMs += lr.ms;
           if (lr.status === "unsat") {
             return lr;
@@ -1323,14 +1908,18 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       }
     }
 
-    const rem = remainingBudgetMs(deadline, nowFn());
-    if (rem <= 0) {
+    if ((extAbort !== undefined && extAbort.aborted) || (localAbort !== undefined && localAbort.aborted)) {
+      return { status: "timeout", ms: 0, detail: "cancelled" };
+    }
+
+    const rem = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+    if (rlimit === null && rem <= 0) {
       const toRes: SmtCheckResult = {
         status: "timeout",
         ms: 0,
         detail: `${opts.solver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted`,
       };
-      record(opts.solver, role, partIndex, smt2, toRes, reductionChecked);
+      recordTo(recordSink, opts.solver, role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
     }
 
@@ -1341,13 +1930,13 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       const primaryRole = role;
       const ccRole = roleFor(scope, "crosscheck");
       if (canRace) {
-        const cc = await crosscheckSolversSideBySide(smt2, rem, starter);
+        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter, rlimit);
         if (opts.solver === "bitwuzla") {
-          record("bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
-          record("z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
+          recordTo(recordSink, "bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+          recordTo(recordSink, "z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
         } else {
-          record("z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
-          record("bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
+          recordTo(recordSink, "z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
+          recordTo(recordSink, "bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
         }
         totalWallMs += cc.combined.ms;
         if (cc.agreed) ccAgreed += 1;
@@ -1360,18 +1949,18 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       // 1-core sequential crosscheck within the single cumulative deadline
       const firstSolver: ActiveSolver = opts.solver;
       const secondSolver: ActiveSolver = firstSolver === "z3" ? "bitwuzla" : "z3";
-      const r1 = await starter(firstSolver, smt2, rem).promise;
-      record(firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
+      const r1 = await queryStarter(firstSolver, smt2, rem, rlimit).promise;
+      recordTo(recordSink, firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
       totalWallMs += r1.ms;
       if (r1.status !== "unsat" && r1.status !== "sat") {
         return r1;
       }
-      const rem2 = remainingBudgetMs(deadline, nowFn());
+      const rem2 = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
       const r2: SmtCheckResult =
-        rem2 <= 0
+        rlimit === null && rem2 <= 0
           ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted` }
-          : await starter(secondSolver, smt2, rem2).promise;
-      record(secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
+          : await queryStarter(secondSolver, smt2, rem2, rlimit).promise;
+      recordTo(recordSink, secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
       totalWallMs += r2.ms;
       if (r1.status === r2.status) {
         ccAgreed += 1;
@@ -1395,10 +1984,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
     // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single z3 with zero contention).
     if (solverMode === "portfolio" && bwEligible && canRace) {
-      const race = await raceSolversSideBySide(smt2, rem, starter);
+      const race = await raceSolversSideBySide(smt2, rem, queryStarter, rlimit);
       for (let i = 0; i < race.attempts.length; i++) {
         const a = race.attempts[i] as SideBySideAttempt;
-        record(a.solver, role, partIndex, smt2, a.result, reductionChecked);
+        recordTo(recordSink, a.solver, role, partIndex, smt2, a.result, reductionChecked);
       }
       totalWallMs += race.result.ms;
       return race.result;
@@ -1409,9 +1998,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     if (crosscheckEnabled && !bwEligible) {
       ccIneligible += 1;
     }
-    const handle = starter(chosen, smt2, rem);
+    const handle = queryStarter(chosen, smt2, rem, rlimit);
     const res = await handle.promise;
-    record(chosen, role, partIndex, smt2, res, reductionChecked);
+    recordTo(recordSink, chosen, role, partIndex, smt2, res, reductionChecked);
     totalWallMs += res.ms;
     return res;
   }
@@ -1434,31 +2023,96 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       reductionStatus = "rejected";
       reductionError = check.code + ": " + check.message;
     } else {
+      // Start the cumulative solver deadline after deterministic AST reduction checking completes
+      // so solver parts + fallback share one full `timeoutMs` budget.
+      deadline = createVcDeadline(opts.timeoutMs, nowFn());
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
-      for (let p = 0; p < candidateParts.length; p++) {
-        const pr = await solveQueryAsync(
-          roleFor(scope, "reduced_part"),
-          p,
-          candidateParts[p] as string,
-          true,
-        );
-        if (solverDisagreement) {
-          allUnsat = false;
-          disagreementDetail = pr.detail;
-          break;
+      if (partJobs >= 2 && candidateParts.length >= 2) {
+        const partAbort = createAbortSignal();
+        const partStarter = wrapStarterWithAbort(starter, partAbort);
+        const order: number[] = [];
+        for (let p = 0; p < candidateParts.length; p++) order.push(p);
+        order.sort((a, b) => (candidateParts[b] as string).length - (candidateParts[a] as string).length);
+        const perPartRecords: SolvedQueryRecord[][] = [];
+        for (let p = 0; p < candidateParts.length; p++) perPartRecords.push([]);
+        let cursor = 0;
+        const workerCount = Math.min(partJobs, candidateParts.length);
+        const workers: Promise<void>[] = [];
+        for (let w = 0; w < workerCount; w++) {
+          workers.push(
+            (async () => {
+              while (!partAbort.aborted && (extAbort === undefined || !extAbort.aborted)) {
+                const pos = cursor;
+                if (pos >= order.length) break;
+                cursor += 1;
+                const p = order[pos] as number;
+                const pr = await solveQueryAsync(
+                  roleFor(scope, "reduced_part"),
+                  p,
+                  candidateParts[p] as string,
+                  true,
+                  partStarter,
+                  perPartRecords[p] as SolvedQueryRecord[],
+                  partAbort,
+                );
+                if (solverDisagreement) {
+                  allUnsat = false;
+                  if (disagreementDetail.length === 0) disagreementDetail = pr.detail;
+                  triggerAbort(partAbort);
+                  break;
+                }
+                if (pr.status !== "unsat") {
+                  allUnsat = false;
+                  if (pr.status === "sat" && satPart === null) satPart = pr;
+                  triggerAbort(partAbort);
+                  break;
+                }
+              }
+            })(),
+          );
         }
-        if (pr.status !== "unsat") {
-          allUnsat = false;
-          if (pr.status === "sat") satPart = pr;
-          break;
+        await Promise.all(workers);
+        // Merge part evidence in deterministic partIndex order.
+        for (let p = 0; p < perPartRecords.length; p++) {
+          const recs = perPartRecords[p] as SolvedQueryRecord[];
+          for (let r = 0; r < recs.length; r++) {
+            const rec = recs[r] as SolvedQueryRecord;
+            queries.push(rec);
+            digests.push(rec.query_sha256);
+            if (opts.evidenceSink !== undefined) opts.evidenceSink.push(rec);
+          }
+        }
+      } else {
+        for (let p = 0; p < candidateParts.length; p++) {
+          if (extAbort !== undefined && extAbort.aborted) {
+            allUnsat = false;
+            break;
+          }
+          const pr = await solveQueryAsync(
+            roleFor(scope, "reduced_part"),
+            p,
+            candidateParts[p] as string,
+            true,
+          );
+          if (solverDisagreement) {
+            allUnsat = false;
+            disagreementDetail = pr.detail;
+            break;
+          }
+          if (pr.status !== "unsat") {
+            allUnsat = false;
+            if (pr.status === "sat") satPart = pr;
+            break;
+          }
         }
       }
       if (solverDisagreement) {
         return {
           status: "error",
           ms: totalWallMs,
+          steps: sumQuerySteps(queries),
           detail: disagreementDetail,
           solverDisagreement: true,
           reductionChecked: false,
@@ -1473,6 +2127,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
         return {
           status: "unsat",
           ms: totalWallMs,
+          steps: sumQuerySteps(queries),
           detail: "unsat",
           solverDisagreement: false,
           reductionChecked: true,
@@ -1495,6 +2150,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           return {
             status: "error",
             ms: totalWallMs,
+            steps: sumQuerySteps(queries),
             detail: confirmed.detail,
             solverDisagreement: true,
             reductionChecked: false,
@@ -1506,9 +2162,26 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           };
         }
         if (confirmed.status === "sat") {
+          const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
+          let counterexample: ProofCounterexample | null = null;
+          if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+            const ceOpts: ExtractCounterexampleOptions = {
+              vcName: vc.name,
+              solver: lastSatSolver,
+              originalSmt2: vc.smt2,
+              candidateSmt2: vc.refuteSmt2,
+              source: "refute_confirmation",
+              remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+            };
+            counterexample =
+              opts.extractCounterexample !== undefined
+                ? await opts.extractCounterexample(ceOpts)
+                : await extractUnweakenedCounterexampleAsync(ceOpts);
+          }
           return {
             status: "sat",
             ms: totalWallMs,
+            steps: sumQuerySteps(queries),
             detail: "sat",
             solverDisagreement: false,
             reductionChecked: false,
@@ -1517,6 +2190,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
             crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
             solvedQueryDigests: digests,
             queries,
+            counterexample,
           };
         }
       }
@@ -1532,9 +2206,32 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
   const origRes = await solveQueryAsync(origRole, null, vc.smt2, false);
 
+  let counterexample: ProofCounterexample | null = null;
+  const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
+  if (
+    vc.kind === "proof" &&
+    origRes.status === "sat" &&
+    !solverDisagreement &&
+    (opts.extractCounterexample !== undefined || shouldExtract)
+  ) {
+    const ceOpts: ExtractCounterexampleOptions = {
+      vcName: vc.name,
+      solver: lastSatSolver,
+      originalSmt2: vc.smt2,
+      candidateSmt2: vc.smt2,
+      source: "original",
+      remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+    };
+    counterexample =
+      opts.extractCounterexample !== undefined
+        ? await opts.extractCounterexample(ceOpts)
+        : await extractUnweakenedCounterexampleAsync(ceOpts);
+  }
+
   return {
     status: origRes.status,
     ms: totalWallMs,
+    steps: sumQuerySteps(queries),
     detail: origRes.detail,
     solverDisagreement,
     reductionChecked: false,
@@ -1543,6 +2240,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
     solvedQueryDigests: digests,
     queries,
+    counterexample,
   };
 }
 
@@ -1551,6 +2249,7 @@ export type BatchVcOutcome = {
   verdict: "PROVED" | "REFUTED" | "VACUOUS" | "UNKNOWN" | "ERROR";
   code: string;
   crosscheck: CrosscheckSummary;
+  counterexample?: ProofCounterexample | null;
   vcResults: {
     name: string;
     kind: "non_vacuity" | "proof";
@@ -1563,6 +2262,7 @@ export function solveVcBatchWithEvidence(opts: {
   solver: ActiveSolver;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
@@ -1573,12 +2273,14 @@ export function solveVcBatchWithEvidence(opts: {
   let verdict: BatchVcOutcome["verdict"] = "PROVED";
   let code = "ok";
 
+  let batchCounterexample: ProofCounterexample | null = null;
   for (let i = 0; i < opts.vcs.length; i++) {
     const vc = opts.vcs[i] as VcSolveInput;
     const result = solveVcWithEvidence({
       solver: opts.solver,
       vc,
       timeoutMs: opts.timeoutMs,
+      rlimit: opts.rlimit,
       roleScope: opts.roleScope,
       calleeTarget: opts.calleeTarget,
       evidenceSink: opts.evidenceSink,
@@ -1602,6 +2304,7 @@ export function solveVcBatchWithEvidence(opts: {
       if (result.status === "sat") {
         verdict = "REFUTED";
         code = "prove-refuted";
+        batchCounterexample = result.counterexample ?? null;
         break;
       }
       if (result.status !== "unsat") {
@@ -1617,6 +2320,7 @@ export function solveVcBatchWithEvidence(opts: {
     verdict,
     code,
     crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+    counterexample: batchCounterexample,
     vcResults,
   };
 }
@@ -1627,81 +2331,345 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   secondarySolver?: ActiveSolver | null;
   crosscheckSolver?: boolean;
   parallelism?: number;
+  /** Maximum concurrent VC / part worker slots (defaults to `1`). */
+  jobs?: number;
+  /** Reuse isolated `(reset)`-framed persistent `z3 -in -smt2` workers (defaults to `true`). */
+  usePersistentZ3?: boolean;
   disableLiaFastpath?: boolean;
+  collectCounterexample?: boolean;
+  extractCounterexample?: (opts: ExtractCounterexampleOptions) => Promise<ProofCounterexample | null>;
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
+  rlimit?: number | null;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
   startQuery?: AsyncQueryStarter;
   nowMs?: () => number;
 }): Promise<BatchVcOutcome> {
-  const vcResults: BatchVcOutcome["vcResults"] = [];
-  let verdict: BatchVcOutcome["verdict"] = "PROVED";
-  let code = "ok";
   const crosscheckEnabled = opts.crosscheckSolver === true;
-  let agreed = 0;
-  let disagreed = 0;
-  let ineligible = 0;
+  const collectCe = opts.collectCounterexample ?? (opts.startQuery === undefined);
+  const effectiveJobs = opts.jobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.jobs))) : 1;
+  const wantPersistent =
+    opts.usePersistentZ3 !== false &&
+    opts.startQuery === undefined &&
+    (opts.solver === "z3" || opts.solverMode === "portfolio");
+  const pool = wantPersistent ? new PersistentZ3Pool(effectiveJobs) : null;
+  const batchStarter: AsyncQueryStarter | undefined =
+    opts.startQuery !== undefined
+      ? opts.startQuery
+      : pool !== null
+        ? pool.createStarter(startSmt2Async)
+        : undefined;
 
-  for (let i = 0; i < opts.vcs.length; i++) {
-    const vc = opts.vcs[i] as VcSolveInput;
-    const result = await solveVcWithEvidenceAsync({
-      solver: opts.solver,
-      solverMode: opts.solverMode,
-      secondarySolver: opts.secondarySolver,
-      crosscheckSolver: crosscheckEnabled,
-      parallelism: opts.parallelism,
-      disableLiaFastpath: opts.disableLiaFastpath,
-      vc,
-      timeoutMs: opts.timeoutMs,
-      roleScope: opts.roleScope,
-      calleeTarget: opts.calleeTarget,
-      evidenceSink: opts.evidenceSink,
-      startQuery: opts.startQuery,
-      nowMs: opts.nowMs,
-    });
-    agreed += result.crosscheck.agreed;
-    disagreed += result.crosscheck.disagreed;
-    ineligible += result.crosscheck.ineligible;
-    vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });
+  try {
+    if (effectiveJobs <= 1 || opts.vcs.length <= 1) {
+      const vcResults: BatchVcOutcome["vcResults"] = [];
+      let verdict: BatchVcOutcome["verdict"] = "PROVED";
+      let code = "ok";
+      let agreed = 0;
+      let disagreed = 0;
+      let ineligible = 0;
+      let batchCounterexample: ProofCounterexample | null = null;
 
-    if (result.solverDisagreement) {
+      for (let i = 0; i < opts.vcs.length; i++) {
+        const vc = opts.vcs[i] as VcSolveInput;
+        const result = await solveVcWithEvidenceAsync({
+          solver: opts.solver,
+          solverMode: opts.solverMode,
+          secondarySolver: opts.secondarySolver,
+          crosscheckSolver: crosscheckEnabled,
+          parallelism: opts.parallelism,
+          partJobs: effectiveJobs,
+          disableLiaFastpath: opts.disableLiaFastpath,
+          collectCounterexample: collectCe,
+          extractCounterexample: opts.extractCounterexample,
+          vc,
+          timeoutMs: opts.timeoutMs,
+          rlimit: opts.rlimit,
+          roleScope: opts.roleScope,
+          calleeTarget: opts.calleeTarget,
+          evidenceSink: opts.evidenceSink,
+          startQuery: batchStarter,
+          nowMs: opts.nowMs,
+        });
+        agreed += result.crosscheck.agreed;
+        disagreed += result.crosscheck.disagreed;
+        ineligible += result.crosscheck.ineligible;
+        vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });
+
+        if (result.solverDisagreement) {
+          verdict = "ERROR";
+          code = "prove-solver-disagreement";
+          break;
+        }
+
+        if (vc.kind === "non_vacuity") {
+          if (result.status === "unsat") {
+            verdict = "VACUOUS";
+            code = "prove-vacuous";
+            break;
+          }
+          if (result.status !== "sat") {
+            verdict = "UNKNOWN";
+            code = "prove-unknown";
+            break;
+          }
+        } else {
+          if (result.status === "sat") {
+            verdict = "REFUTED";
+            code = "prove-refuted";
+            batchCounterexample = result.counterexample ?? null;
+            break;
+          }
+          if (result.status !== "unsat") {
+            verdict = "UNKNOWN";
+            code = "prove-unknown";
+            break;
+          }
+        }
+      }
+
+      return {
+        ok: verdict === "PROVED",
+        verdict,
+        code,
+        crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+        counterexample: batchCounterexample,
+        vcResults,
+      };
+    }
+
+    // Multi-worker pool:
+    // Phase 1: discharge all `non_vacuity` checks to completion BEFORE starting proof VCs so a
+    // fast failing proof can never cancel `non_vacuity` and mask a `VACUOUS` verdict.
+    // Phase 2: schedule proof VCs longest-first (LPT), cancelling sibling proof VCs immediately
+    // on first decisive failure, while emitting results and evidence in deterministic input order.
+    const nonVacIndices: number[] = [];
+    const proofIndices: number[] = [];
+    for (let i = 0; i < opts.vcs.length; i++) {
+      const vc = opts.vcs[i] as VcSolveInput;
+      if (vc.kind === "non_vacuity") nonVacIndices.push(i);
+      else proofIndices.push(i);
+    }
+    proofIndices.sort((a, b) => vcWorkWeight(opts.vcs[b] as VcSolveInput) - vcWorkWeight(opts.vcs[a] as VcSolveInput));
+
+    const resultsByIdx: (VcSolveResult | null)[] = [];
+    const evidenceByIdx: SolvedQueryRecord[][] = [];
+    for (let i = 0; i < opts.vcs.length; i++) {
+      resultsByIdx.push(null);
+      evidenceByIdx.push([]);
+    }
+
+    const runWave = async (indices: readonly number[]): Promise<boolean> => {
+      if (indices.length === 0) return true;
+      const waveAbort = createAbortSignal();
+      // Heavy multi-part VCs (>= 64 parts) already saturate all `effectiveJobs` cores on their own;
+      // running them with `workerCount = 1` prevents sibling heavy VCs from dividing CPU while all
+      // per-VC deadlines tick simultaneously.
+      const hasHeavyMultiPart = indices.some((idx) => {
+        const v = opts.vcs[idx] as VcSolveInput;
+        return v.qfParts !== undefined && v.qfParts.length >= 32;
+      });
+      const workerCount = hasHeavyMultiPart ? 1 : Math.min(effectiveJobs, indices.length);
+      let activePermits = 0;
+      const waiters: (() => void)[] = [];
+      const acquirePermit = (): Promise<void> => {
+        if (activePermits < effectiveJobs) {
+          activePermits += 1;
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+          waiters.push(() => {
+            activePermits += 1;
+            resolve();
+          });
+        });
+      };
+      const releasePermit = (): void => {
+        activePermits -= 1;
+        const next = waiters.shift();
+        if (next !== undefined) next();
+      };
+      const nowFn: () => number = opts.nowMs ?? Date.now;
+      const baseBatchStarter: AsyncQueryStarter = batchStarter ?? startSmt2Async;
+      const waveStarter: AsyncQueryStarter = (solver, smt2, remainingMs, rlimit): AsyncSolverHandle => {
+        let cancelled = false;
+        let innerCancel: (() => void) | null = null;
+        const queuedDeadlineMs = nowFn() + remainingMs;
+        const promise = (async (): Promise<SmtCheckResult> => {
+          await acquirePermit();
+          if (cancelled || waveAbort.aborted) {
+            releasePermit();
+            return { status: "timeout", ms: 0, detail: `${solver} cancelled` };
+          }
+          const hasRlimit = rlimit !== undefined && rlimit !== null;
+          let dispatchMs = remainingMs;
+          if (!hasRlimit) {
+            const afterWaitMs = Math.max(0, queuedDeadlineMs - nowFn());
+            if (afterWaitMs <= 0) {
+              releasePermit();
+              return { status: "timeout", ms: 0, detail: `${solver} timeout while queued` };
+            }
+            dispatchMs = afterWaitMs;
+          }
+          const h = baseBatchStarter(solver, smt2, dispatchMs, rlimit);
+          innerCancel = h.cancel;
+          try {
+            return await h.promise;
+          } finally {
+            innerCancel = null;
+            releasePermit();
+          }
+        })();
+        return {
+          solver,
+          promise,
+          cancel: () => {
+            cancelled = true;
+            if (innerCancel !== null) innerCancel();
+          },
+        };
+      };
+      let cursor = 0;
+      let waveOk = true;
+
+      const workers: Promise<void>[] = [];
+      for (let w = 0; w < workerCount; w++) {
+        workers.push(
+          (async () => {
+            while (!waveAbort.aborted) {
+              const pos = cursor;
+              if (pos >= indices.length) break;
+              cursor += 1;
+              const origIdx = indices[pos] as number;
+              const vc = opts.vcs[origIdx] as VcSolveInput;
+              const localSink = evidenceByIdx[origIdx] as SolvedQueryRecord[];
+              const result = await solveVcWithEvidenceAsync({
+                solver: opts.solver,
+                solverMode: opts.solverMode,
+                secondarySolver: opts.secondarySolver,
+                crosscheckSolver: crosscheckEnabled,
+                parallelism: opts.parallelism,
+                partJobs: Math.max(1, Math.floor(effectiveJobs / workerCount)),
+                abortSignal: waveAbort,
+                disableLiaFastpath: opts.disableLiaFastpath,
+                collectCounterexample: collectCe,
+                extractCounterexample: opts.extractCounterexample,
+                vc,
+                timeoutMs: opts.timeoutMs,
+                rlimit: opts.rlimit,
+                roleScope: opts.roleScope,
+                calleeTarget: opts.calleeTarget,
+                evidenceSink: localSink,
+                startQuery: waveStarter,
+                nowMs: opts.nowMs,
+              });
+              resultsByIdx[origIdx] = result;
+
+              let fatal = false;
+              if (result.solverDisagreement) {
+                fatal = true;
+              } else if (vc.kind === "non_vacuity") {
+                if (result.status !== "sat") fatal = true;
+              } else {
+                if (result.status !== "unsat") fatal = true;
+              }
+              if (fatal) {
+                waveOk = false;
+                triggerAbort(waveAbort);
+                break;
+              }
+            }
+          })(),
+        );
+      }
+      await Promise.all(workers);
+      return waveOk;
+    };
+
+    const nonVacPassed = await runWave(nonVacIndices);
+    if (nonVacPassed) {
+      const lightProofIndices: number[] = [];
+      const heavyProofIndices: number[] = [];
+      for (let i = 0; i < proofIndices.length; i++) {
+        const idx = proofIndices[i] as number;
+        const v = opts.vcs[idx] as VcSolveInput;
+        if (v.qfParts !== undefined && v.qfParts.length >= 32) {
+          heavyProofIndices.push(idx);
+        } else {
+          lightProofIndices.push(idx);
+        }
+      }
+      const lightPassed = await runWave(lightProofIndices);
+      if (lightPassed) {
+        await runWave(heavyProofIndices);
+      }
+    }
+
+    const vcResults: BatchVcOutcome["vcResults"] = [];
+    let agreed = 0;
+    let disagreed = 0;
+    let ineligible = 0;
+    let hasError = false;
+    let hasVacuous = false;
+    let hasRefuted = false;
+    let hasUnknown = false;
+    let batchCounterexample: ProofCounterexample | null = null;
+
+    for (let i = 0; i < opts.vcs.length; i++) {
+      const vc = opts.vcs[i] as VcSolveInput;
+      const res = resultsByIdx[i] as VcSolveResult | null;
+      if (res === null) continue;
+      agreed += res.crosscheck.agreed;
+      disagreed += res.crosscheck.disagreed;
+      ineligible += res.crosscheck.ineligible;
+      vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result: res });
+      const ev = evidenceByIdx[i] as SolvedQueryRecord[];
+      for (let e = 0; e < ev.length; e++) {
+        opts.evidenceSink.push(ev[e] as SolvedQueryRecord);
+      }
+
+      if (res.solverDisagreement) {
+        hasError = true;
+      } else if (vc.kind === "non_vacuity") {
+        if (res.status === "unsat") hasVacuous = true;
+        else if (res.status !== "sat") hasUnknown = true;
+      } else {
+        if (res.status === "sat") {
+          hasRefuted = true;
+          if (batchCounterexample === null && res.counterexample !== undefined && res.counterexample !== null) {
+            batchCounterexample = res.counterexample;
+          }
+        } else if (res.status !== "unsat") hasUnknown = true;
+      }
+    }
+
+    let verdict: BatchVcOutcome["verdict"] = "PROVED";
+    let code = "ok";
+    if (hasError) {
       verdict = "ERROR";
       code = "prove-solver-disagreement";
-      break;
+    } else if (hasVacuous) {
+      verdict = "VACUOUS";
+      code = "prove-vacuous";
+    } else if (hasRefuted) {
+      verdict = "REFUTED";
+      code = "prove-refuted";
+    } else if (hasUnknown) {
+      verdict = "UNKNOWN";
+      code = "prove-unknown";
     }
 
-    if (vc.kind === "non_vacuity") {
-      if (result.status === "unsat") {
-        verdict = "VACUOUS";
-        code = "prove-vacuous";
-        break;
-      }
-      if (result.status !== "sat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    } else {
-      if (result.status === "sat") {
-        verdict = "REFUTED";
-        code = "prove-refuted";
-        break;
-      }
-      if (result.status !== "unsat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    }
+    return {
+      ok: verdict === "PROVED",
+      verdict,
+      code,
+      crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
+      counterexample: verdict === "REFUTED" ? batchCounterexample : null,
+      vcResults,
+    };
+  } finally {
+    if (pool !== null) pool.close();
   }
-
-  return {
-    ok: verdict === "PROVED",
-    verdict,
-    code,
-    crosscheck: { enabled: crosscheckEnabled, agreed, disagreed, ineligible },
-    vcResults,
-  };
 }

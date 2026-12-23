@@ -1,7 +1,8 @@
 /**
  * The flags each command reads, without the leading `--`. A command that is not listed
  * refuses unknown flags in its own argument loop (`run-leaf`, `trace-leaf`, `run-elf`,
- * `fuzz`, and `trace`). Every command also accepts `--json`.
+ * `fuzz`, `trace`, and `coverage`), or takes no arguments (`mcp`). Every listed command
+ * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
   ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "memory-subregions", "memory-subregions-file"]],

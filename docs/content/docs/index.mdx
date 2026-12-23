@@ -11,7 +11,7 @@ related:
   - /docs/prove
 ---
 
-zerolang (`zero 0.14.3`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
+zerolang (`zero 0.16.0`) is a toolchain for x86-64, AArch64, and WebAssembly machine code authored
 directly as hex bytes. There is no source language, compiler, assembler, or linker. A fail-closed
 static verifier checks routines and whole ELF64 images before acceptance. On Linux `x86_64`,
 `guest-exec` executes candidate bytes and public test cases in an isolated Linux guest. Linux
@@ -69,7 +69,7 @@ Linux `aarch64` when compiled from source), `zero` invokes the compiled C helper
 
     <rect x="228" y="20" width="212" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
     <text x="242" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">2. Static Verifier</text>
-    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">x86-64, AArch64, wasm32</text>
+    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">x86-64, AArch64, wasm32/64</text>
     <text x="242" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">CFG, loops &amp; memory proof</text>
     <text x="242" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">ELF64 &amp; call contract check</text>
     <text x="242" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">2nd decoder cross-check</text>
@@ -81,7 +81,7 @@ Linux `aarch64` when compiled from source), `zero` invokes the compiled C helper
     <text x="492" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">3. Guest &amp; Emulators</text>
     <text x="492" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">guest-exec (Linux native)</text>
     <text x="492" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in AArch64 emu</text>
-    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in wasm32 interp</text>
+    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Built-in wasm32/64 interp</text>
     <text x="492" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">W^X, guards, limits</text>
     <text x="492" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">Fault class + trace</text>
 
@@ -115,7 +115,7 @@ project/
     <sha256>/receipt.json evaluator-authenticated HMAC receipt
 ```
 
-<SpecCard title="Native leaf profiles" badge="v0.14.3" badgeVariant="blue">
+<SpecCard title="Native leaf profiles" badge="v0.16.0" badgeVariant="blue">
   <Kv label="x86-64 target"><code>linux-x86_64</code>, <code>zerolang-leaf-v1</code>: <code>rdi</code> = input ptr, <code>rsi</code> = len (<code>0..4,096</code>), <code>rax</code> = return, <code>0xCC</code> trap slack</Kv>
   <Kv label="AArch64 target"><code>linux-aarch64</code>, <code>zerolang-leaf-arm64-v1</code>: <code>x0</code> = input ptr, <code>x1</code> = len (<code>0..4,096</code>), <code>x0</code> = return, <code>00 00 20 d4</code> (<code>brk #0</code>) trap slack, <code>x18</code> forbidden</Kv>
   <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack</Kv>
@@ -142,45 +142,49 @@ verifier discards.
 
 ## Current scope and measured baseline
 
-Every row below matches the `v0.14.3` release.
+Every row below matches the `v0.16.0` release.
 
 | Subsystem | State | Current scope |
 | --- | --- | --- |
-| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, whole static ELF64 images (including x86-64 CET and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Infers and verifies `zerolang-contract-v1` signatures. |
-| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, verifies (reference types, memory sub-regions, WASI memory effects, indirect calls, `memory.grow`), executes, fuzzes, and profiles WebAssembly Core and SIMD modules on the built-in interpreter. |
+| `verify`, `audit`, `verify-elf`, `verify-leaf`, `infer-contract` | Runs (all platforms) | Verifies x86-64 and AArch64 leaves, constant read-only jump tables on x86-64 and AArch64, whole static ELF64 images (including x86-64 CET, x86-64-v2 through x86-64-v4 CPU gates, and AArch64 BTI/PAC), placed catalog bundles, and `exceptions.json` ledgers. Applies the project's ISA profile and the `allowed_syscalls` syscall policy to an ELF image. Infers and verifies `zerolang-contract-v1` signatures. |
+| `validate-wasm`, `verify-wasm-leaf`, `trace`, `fuzz --wasm`, `profile --wasm` | Runs (all platforms) | Validates, statically verifies, executes, fuzzes, and profiles WebAssembly Core, SIMD, and Memory64 (`wasm32-*`, `wasm64-core`, `wasm64-browser`) modules with dual decoders and the built-in interpreter (64 MiB default, 4 GiB hard `--max-memory` cap). |
 | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` | Runs (Linux `x86_64` via `guest-exec`, Windows `x64` via WSL2 `guest-exec`, AArch64 on all hosts via built-in emulator) | Runs verified leaves and static ELF64 images with limits, hardware debug slots, `--predict` trace diffs, crash triage, and deterministic fuzzing (`--elf`, `--project`, `--wasm`). |
 | `profile` | Runs (all platforms) | Maps `perf script` samples to native hex lines, labels, and author comments, or profiles `.wasm` modules directly with `--wasm`. |
-| `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-cet`, `elf64-pie-arm64`), HMAC receipts, public cases, and `--scripts` test suites. |
-| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `pack`, `skills` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements, serves LSP diagnostics and hover across x86-64, AArch64, and wasm32, packs raw `.hex` sources, and prints shipped skills. |
-| Routine catalog (`catalog validate`, `verify`, `place`) | 94 bundles (`@0.0.0`) | 83 x86-64 and 11 AArch64 bundles across 10 domains using `code.hex` as source. 90 verify statically without exception and 4 are pinned in `catalog/exceptions.json`. |
-| Experimental (`--experimental=hex-index`, `--experimental=prove`) | Opt-in experimental | `hex-index` provides `index`, `search`, `slice`, and `--scope` checks across x86-64, AArch64, and wasm32. [`prove`](/docs/prove) provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT `prove` for `linux-x86_64`, `linux-aarch64`, and `wasm32` routines. |
+| `new`, `create`, `project-abi`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot projects with pinned PIE ELF64 templates (`elf64-pie`, `elf64-pie-simd`, `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, `elf64-pie-avx512-cet`, `elf64-pie-cet`, `elf64-pie-arm64`, `elf64-pie-neon-arm64`, `elf64-pie-bti-arm64`, `elf64-pie-neon-bti-arm64`), rewrites a raw-range project's `abi`, and keeps HMAC receipts, public cases, and `--scripts` test suites. |
+| `fmt`, `lint`, `lint-offsets`, `offset propose`, `lsp`, `pack`, `skills`, `host-features` | Runs (all platforms) | Formats, lints, checks branch comments, proposes length-change displacements across x86-64, AArch64, wasm32, and wasm64, serves LSP diagnostics and hover for native targets, packs raw `.hex` sources, prints shipped skills, and reports host CPU features and ISA profiles. |
+| Routine catalog (`catalog validate`, `verify`, `place`) | 102 bundles (`@0.0.0`) | 83 x86-64 and 19 AArch64 bundles across 10 domains using `code.hex` as source. 98 verify statically without exception and 4 are pinned in `catalog/exceptions.json`. |
+| Experimental (`--experimental=hex-index`, `--experimental=prove`) | Opt-in experimental | `hex-index` provides `index`, `search`, `slice`, and `--scope` checks across x86-64, AArch64, wasm32, and wasm64. [`prove`](/docs/prove) provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT functional and side-channel `prove` for `linux-x86_64` (scalar, SSE2, AVX2, AVX-512, verified `--callee`/`--callee-tail` call summaries), `linux-aarch64` (scalar, NEON, `--smt-only` loops and memory bounds), `wasm32` (Core, Bulk, SIMD128), and `wasm64` (Memory64 Core, Bulk, SIMD128), with frozen `zerolang-proof-receipt-v2` reports and `--rlimit` stability gating. |
 | Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
 
-Measured baseline across the 94 shipped catalog bundles:
+Measured baseline across the 102 shipped catalog bundles:
 
 | Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
 | --- | --- | ---: | ---: | ---: | --- |
 | [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
 | [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>204</Num> | `self_verified` |
 | `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
-| `catalog/img/` | `linux-x86_64` | <Num>7</Num> | <Num>2,386</Num> | <Num>19</Num> | `self_verified` |
+| `catalog/img/` | `linux-x86_64`, `linux-aarch64` | <Num>8</Num> | <Num>2,470</Num> | <Num>27</Num> | `self_verified` |
 | `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
 | `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
 | `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
 | `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
 | [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
-| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>11</Num> | <Num>132</Num> | <Num>13</Num> | `audited_syscall_primitive` |
-| Total | 83 x86-64, 11 AArch64 | <Num>94</Num> | <Num>16,188</Num> | <Num>375</Num> | 64 self-verified, 30 audited |
+| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>18</Num> | <Num>652</Num> | <Num>13</Num> | `audited_syscall_primitive` |
+| Total | 83 x86-64, 19 AArch64 | <Num>102</Num> | <Num>16,792</Num> | <Num>383</Num> | 65 self-verified, 37 audited |
 
 ## Limits and unimplemented features
 
-<Callout title="Not implemented in v0.14.3">
-  Project commands (`new`, `create`, `write`, `edit`, `test`) do not take a `wasm32` target yet and
-  refuse with `target-not-implemented`. Prebuilt releases ship `guest-exec-linux-x64` only
-  (AArch64 execution uses the built-in emulator unless `guest-exec` is built from source on Linux
-  `aarch64`). Experimental [`prove`](/docs/prove) does not model x86-64 SIMD functional proofs and
-  restricts side-channel checks to `linux-x86_64`. The automated benchmark runner harness is not in
-  this tree.
+<Callout title="Not implemented in v0.16.0">
+  Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do not take a
+  `wasm32` or `wasm64` target yet and refuse with `target-not-implemented`. `wasm64-wasi`,
+  `table64`, shared memories, multi-memory, and `memory.grow` on `wasm64-*` are refused. Prebuilt
+  releases ship
+  `guest-exec-linux-x64` only (AArch64 execution uses the built-in emulator unless `guest-exec` is
+  built from source on Linux `aarch64`). Experimental [`prove`](/docs/prove) refuses floating-point,
+  gather/scatter (`vpgather*`), compress/expand, and other unmodeled vector instructions
+  (`vpmaddubsw`, `bextr`, `shlx`, SSSE3 `pshufb`) under functional proving, and its constant-time
+  checks assume the selected CPU timing model. The automated benchmark runner harness is not in this
+  tree.
 </Callout>
 
 ## Documentation map
@@ -189,9 +193,9 @@ Measured baseline across the 94 shipped catalog bundles:
 - [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
 - [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
 - [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG/loop/memory proofs, and call contracts.
-- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and x86-64 side-channel checks behind `--experimental=prove`.
+- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs on `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` behind `--experimental=prove`.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
 - [Catalog](/docs/catalog): routine bundle layout, versioning rules, contracts, and shipped domains.
-- [WebAssembly](/docs/wasm): wasm32 targets, validation, verification, tracing, fuzzing, and profiling.
+- [WebAssembly](/docs/wasm): `wasm32` and `wasm64` (Memory64) targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
 - [Examples](/docs/examples): verified leaves and executable examples with test cases.

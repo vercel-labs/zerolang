@@ -17,7 +17,7 @@ import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
 import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
-import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -509,14 +509,21 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys-arm64/close", code: "opcode-not-allowed" },
   { id: "sys-arm64/exit", code: "opcode-not-allowed" },
   { id: "sys-arm64/fstat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wait", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wake", code: "opcode-not-allowed" },
   { id: "sys-arm64/getcwd", code: "opcode-not-allowed" },
   { id: "sys-arm64/getdents64", code: "opcode-not-allowed" },
   { id: "sys-arm64/mmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mmap_guarded", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mprotect_guarded", code: "opcode-not-allowed" },
   { id: "sys-arm64/munmap", code: "opcode-not-allowed" },
   { id: "sys-arm64/newfstatat", code: "opcode-not-allowed" },
   { id: "sys-arm64/openat", code: "opcode-not-allowed" },
   { id: "sys-arm64/read", code: "opcode-not-allowed" },
+  { id: "sys-arm64/seccomp_install", code: "opcode-not-allowed" },
+  { id: "sys-arm64/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys-arm64/write", code: "opcode-not-allowed" },
+  { id: "sys-arm64/write_all", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -560,7 +567,10 @@ test("the contract engine proves every catalog routine the boundary table accept
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);
     }
-    const profile = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
+    const profile =
+      arch.id === "linux-aarch64"
+        ? (arm64ProfileById(validated.value.isa_profile) ?? LEAF_ARM64_PROFILE)
+        : LEAF_PROFILE;
     const result = verifyLeaf(bytes, profile, null, validated.value);
     if (bytes.length > profile.maxLeafBytes) {
       // Stated once per oversized bundle: the size limit is refused before decoding, so no

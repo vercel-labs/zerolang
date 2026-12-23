@@ -24,6 +24,18 @@ export function uleb(n: number): number[] {
   return out;
 }
 
+export function uleb64(n: bigint): number[] {
+  let v = BigInt.asUintN(64, n);
+  const out: number[] = [];
+  do {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v !== 0n) b |= 0x80;
+    out.push(b);
+  } while (v !== 0n);
+  return out;
+}
+
 export function sleb32(n: number): number[] {
   let v = n | 0;
   const out: number[] = [];
@@ -146,7 +158,7 @@ export type BuilderData =
 export type ModuleSpec = {
   types?: readonly { params: readonly number[]; results: readonly number[] }[];
   funcs: readonly BuilderFunc[];
-  memory?: { min: number; max?: number; exportName?: string };
+  memory?: { min: number; max?: number; memory64?: boolean; exportName?: string };
   tables?: readonly BuilderTable[];
   globals?: readonly BuilderGlobal[];
   elems?: readonly BuilderElem[];
@@ -212,10 +224,18 @@ export function buildWasm(spec: ModuleSpec): Uint8Array {
 
   // Section 5: Memory
   if (spec.memory !== undefined) {
-    const lim =
-      spec.memory.max !== undefined
-        ? [0x01, ...uleb(spec.memory.min), ...uleb(spec.memory.max)]
-        : [0x00, ...uleb(spec.memory.min)];
+    let lim: number[];
+    if (spec.memory.memory64 === true) {
+      lim =
+        spec.memory.max !== undefined
+          ? [0x05, ...uleb64(BigInt(spec.memory.min)), ...uleb64(BigInt(spec.memory.max))]
+          : [0x04, ...uleb64(BigInt(spec.memory.min))];
+    } else {
+      lim =
+        spec.memory.max !== undefined
+          ? [0x01, ...uleb(spec.memory.min), ...uleb(spec.memory.max)]
+          : [0x00, ...uleb(spec.memory.min)];
+    }
     out.push(...section(5, vec([lim])));
   }
 

@@ -48,13 +48,27 @@ function guestBuildArgs(output: string): string[] {
   return ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", output, "native/guest-exec.c"];
 }
 
+/** Whether a host platform can run `guest-exec` (natively on Linux, or through WSL2 on Windows). */
+export function platformSupportsGuest(platform: string = process.platform): boolean {
+  return platform === "linux" || platform === "win32";
+}
+
+/** Clear refusal detail for hosts where the Linux `guest-exec` helper cannot run. */
+export function unsupportedHostDetail(platform: string = process.platform): string {
+  return (
+    "guest-exec requires Linux and is not available on " +
+    platform +
+    " (native x86-64 guest execution requires Linux or Windows with WSL2; verification, --target linux-aarch64, and WebAssembly commands run on this host)"
+  );
+}
+
 /**
  * The line that builds the helper on this host, for a message that says how to get one. On
  * Windows the guest compiles it, from the same file with the same flags, in the guest's name
  * for the repository root.
  */
-export function guestBuildCommand(): string {
-  if (process.platform !== "win32") return GUEST_BUILD_COMMAND;
+export function guestBuildCommand(platform: string = process.platform): string {
+  if (platform !== "win32") return GUEST_BUILD_COMMAND;
   const args: string[] = guestBuildArgs("dist/guest-exec");
   let line: string = "cd " + toWslPath(buildRoot()) + " && mkdir -p dist && clang";
   for (const arg of args) line += " " + arg;
@@ -301,7 +315,13 @@ export function guestBinaryExists(): boolean {
  * that overlaps it. A rename is atomic: a run opens either the whole old helper or the whole
  * new one.
  */
-export function buildGuest(): Failure {
+export function buildGuest(platform: string = process.platform): Failure {
+  if (!platformSupportsGuest(platform)) {
+    return {
+      error: "guest-build",
+      detail: "native/guest-exec.c requires Linux kernel headers and cannot be built on " + platform,
+    };
+  }
   const root: string = buildRoot();
   const dist: string = join(root, "dist");
   try {
@@ -314,7 +334,7 @@ export function buildGuest(): Failure {
   const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
   /* A failed build must not leave the staged file behind, so every path out of this
    * function past staging removes it. */
-  const built: Failure = process.platform === "win32" ? buildInGuest(root, staged) : buildOnHost(root, staged);
+  const built: Failure = platform === "win32" ? buildInGuest(root, staged) : buildOnHost(root, staged);
   if (built.error !== "") {
     rmSync(staged, { force: true });
     return built;
@@ -388,11 +408,23 @@ export function guestInputHex(input: Uint8Array): string {
  * this returns, whatever happened.
  */
 /** The reply for a host with no helper: a verdict that says the run never started. */
-export function missingHelperReply(candidates: readonly string[]): RunReply {
+export function missingHelperReply(
+  candidates: readonly string[],
+  platform: string = process.platform,
+): RunReply {
+  if (!platformSupportsGuest(platform)) {
+    return {
+      run: emptyRun(),
+      error: "guest-exec-missing",
+      detail: unsupportedHostDetail(platform),
+      verified: false,
+      verification: null,
+    };
+  }
   return {
     run: emptyRun(),
     error: "guest-exec-missing",
-    detail: "no helper at " + candidates.join(" or ") + " (build it with: " + guestBuildCommand() + ")",
+    detail: "no helper at " + candidates.join(" or ") + " (build it with: " + guestBuildCommand(platform) + ")",
     verified: false,
     verification: null,
   };
@@ -567,7 +599,7 @@ export function runGuest(req: GuestRequest): RunReply {
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
   }
-  if (binary === "") return missingHelperReply(helperCandidates());
+  if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
   const codePath: string = join(dir, "code.bin");
   const stdinPath: string = join(dir, "stdin.bin");
@@ -611,9 +643,23 @@ export type HelperLaunch = {
  * passes the Windows environment `wsl.exe` itself needs. Paths among the arguments are
  * already in guest form, because the argument builders did that.
  */
-export function helperLaunch(binary: string, args: readonly string[], cwd: string): HelperLaunch {
-  if (process.platform !== "win32") {
+export function helperLaunch(
+  binary: string,
+  args: readonly string[],
+  cwd: string,
+  platform: string = process.platform,
+): HelperLaunch {
+  if (platform === "linux") {
     return { command: binary, argv: args, cwd, env: {}, refusal: { error: "", detail: "" } };
+  }
+  if (platform !== "win32") {
+    return {
+      command: "",
+      argv: [],
+      cwd: "",
+      env: {},
+      refusal: { error: "guest-exec-missing", detail: unsupportedHostDetail(platform) },
+    };
   }
   const refusal: Failure = wslGuestRefusal();
   if (refusal.error !== "") return { command: "", argv: [], cwd: "", env: {}, refusal };
@@ -899,7 +945,7 @@ export function runElf(req: ElfRequest): RunReply {
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
   }
-  if (binary === "") return missingHelperReply(helperCandidates());
+  if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
   const elfPath: string = join(dir, "image.elf");
   const stdinPath: string = join(dir, "stdin.bin");

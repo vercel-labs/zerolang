@@ -58,7 +58,7 @@ import {
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { deriveAllowedSyscalls } from "./syscalls.ts";
-import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
   type WasmMemorySubRegion,
@@ -388,9 +388,17 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
     const elfProfile = profileForAbi(project.file.abi, arch);
+    /* Every placement in `verifiedCatalogRanges` already resolved to its bundle and matched
+     * the live image, so its bytes are the shipped bundle's and the syscall policy may trust
+     * its stack discipline. */
+    const pinnedCatalog: string[] = [];
+    for (const range of verifiedCatalogRanges) {
+      pinnedCatalog.push(range.range_id);
+    }
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
+      pinnedCatalog,
       layout: options.layout ?? "envelope",
       arch,
       profile: elfProfile ?? undefined,
@@ -418,6 +426,23 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   let wasmFailure: WasmLeafVerifyResult | null = null;
 
   if (isWasmTarget(project.file.target)) {
+    if (isWasm64Target(project.file.target)) {
+      return {
+        ok: false,
+        code: "target-not-implemented",
+        message: `wasm64 project verification is not yet implemented for target ${project.file.target}`,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
     const checked = validateWasmTargetAndAbi(project.file.target, project.file.abi);
     if (checked.ok === false) {
       return {

@@ -2,9 +2,11 @@
  * Barrel exports for x86-64 side-channel verification under `--experimental=prove`.
  */
 export {
+  X64_DOITM_LIST_REVISION,
   X64_LATENCY_TABLE,
   assumedCpuFeatureForModel,
   conditionFlagsMask,
+  doitmListRevisionForModel,
   insnCountForm,
   isPartialLane0VectorWrite,
   latencyTableSha256,
@@ -14,6 +16,40 @@ export {
   transferTablesSha256,
   type LatencyRow,
 } from "./tables-x64.ts";
+export {
+  ARM64_FLAG_C,
+  ARM64_FLAG_COUNT,
+  ARM64_FLAG_MASK_ALL,
+  ARM64_FLAG_MASK_C,
+  ARM64_FLAG_MASK_N,
+  ARM64_FLAG_MASK_V,
+  ARM64_FLAG_MASK_Z,
+  ARM64_FLAG_N,
+  ARM64_FLAG_NAMES,
+  ARM64_FLAG_V,
+  ARM64_FLAG_Z,
+  ARM64_LATENCY_TABLE,
+  arm64ConditionFlagsMask,
+  assumedCpuFeatureForArm64Model,
+  latencyTableArm64Sha256,
+  lookupArm64Latency,
+  transferTablesArm64Sha256,
+  type Arm64CtModelId,
+  type Arm64LatencyRow,
+} from "./tables-arm64.ts";
+export {
+  WASM32_LATENCY_TABLE,
+  assumedCpuFeatureForWasm32Model,
+  latencyTableWasm32Sha256,
+  lookupWasm32Latency,
+  transferTablesWasm32Sha256,
+  type Wasm32CtModelId,
+  type Wasm64CtModelId,
+  type WasmCtModelId,
+  type Wasm32LatencyRow,
+} from "./tables-wasm32.ts";
+export { verifySideChannelArm64 } from "./taint-arm64.ts";
+export { verifySideChannelWasm32, verifySideChannelWasm64 } from "./taint-wasm32.ts";
 export { verifySideChannelX64 } from "./taint-x64.ts";
 export {
   FLAG_BIT_AF,
@@ -39,6 +75,7 @@ export {
   VEC_LANE_128,
   VEC_LANE_256,
   VEC_LANE_512,
+  type CalleeSideChannelSummary,
   type CtModelId,
   type DeclassifiedEntry,
   type FlagSpec,
@@ -46,6 +83,7 @@ export {
   type ImplicitRegRef,
   type LatencyVerdict,
   type SecretErasureStatus,
+  type SideChannelCallOptions,
   type SideChannelReceipt,
   type SideChannelResult,
   type SideChannelSuccess,

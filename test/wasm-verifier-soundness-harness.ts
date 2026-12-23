@@ -23,6 +23,9 @@ import {
   WASM32_BROWSER_PROFILE,
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
+  WASM64_BROWSER_PROFILE,
+  WASM64_LEAF_PROFILE,
+  WASM64_SIMD_PROFILE,
   crossCheckWasmModule,
   decodeWasmModule as decodePrimaryWasmModule,
   verifyWasmModuleLeaf,
@@ -35,6 +38,7 @@ import {
   callExport,
   decodeWasmModule as decodeInterpWasmModule,
   i32Val,
+  i64Val,
   instantiateModule,
   readMemory,
   validateWasmModule,
@@ -1089,7 +1093,8 @@ export function checkWasmCandidateSoundness(
   }
 
   // 1. Primary decoder + independent oracle must agree with 0 mismatches.
-  const prim = decodePrimaryWasmModule(cand.bytes, { simd: true });
+  const isMemory64 = cand.profile.memory.addressType === "i64";
+  const prim = decodePrimaryWasmModule(cand.bytes, { simd: true, memory64: isMemory64 });
   if (prim.ok === false) {
     return {
       accepted: true,
@@ -1103,7 +1108,7 @@ export function checkWasmCandidateSoundness(
       },
     };
   }
-  const cross = crossCheckWasmModule(arrBytes, prim.module, { simd: true });
+  const cross = crossCheckWasmModule(arrBytes, prim.module, { simd: true, memory64: isMemory64 });
   if (cross.ok === false) {
     return {
       accepted: true,
@@ -1208,7 +1213,12 @@ export function checkWasmCandidateSoundness(
       instRes.instance.memories[0]!.bytes.set(pattern);
     }
 
-    const wasmArgs: WasmValue[] = args.map((v) => i32Val(v >>> 0));
+    const wasmArgs: WasmValue[] = isMemory64
+      ? args.map((v) => {
+          const uv = v < 0 ? 0 : v;
+          return i64Val(uv % 0x100000000, Math.floor(uv / 0x100000000) >>> 0);
+        })
+      : args.map((v) => i32Val(v >>> 0));
     const runRes = callExport(instRes.instance, cand.exportName, wasmArgs);
     executedRuns += 1;
 
@@ -1273,23 +1283,45 @@ export function checkWasmCandidateSoundness(
       if (v8Mem !== undefined) {
         new Uint8Array(v8Mem.buffer).set(pattern);
       }
-      const fn = v8Inst.exports[cand.exportName] as (...a: number[]) => number;
       try {
-        const v8Ret = fn(...args.map((x) => x | 0)) >>> 0;
-        const interpRet = (runRes.values[0]?.a ?? 0) >>> 0;
-        if (v8Ret !== interpRet && v8Mem !== undefined) {
-          return {
-            accepted: true,
-            executedRuns,
-            oracleCheckedInsns: cross.checkedInstructions,
-            bypass: {
-              candidateId: cand.id,
-              family: cand.family,
-              kind: "v8-disagreement",
-              detail: `interpreter returned ${String(interpRet)} while V8 returned ${String(v8Ret)}`,
-              inputs: args,
-            },
-          };
+        if (isMemory64) {
+          const fn = v8Inst.exports[cand.exportName] as (...a: bigint[]) => bigint;
+          const v8Ret = BigInt.asUintN(64, fn(...args.map((x) => BigInt(x < 0 ? 0 : x))));
+          const lo = BigInt((runRes.values[0]?.a ?? 0) >>> 0);
+          const hi = BigInt((runRes.values[0]?.b ?? 0) >>> 0);
+          const interpRet = (hi << 32n) | lo;
+          if (v8Ret !== interpRet && v8Mem !== undefined) {
+            return {
+              accepted: true,
+              executedRuns,
+              oracleCheckedInsns: cross.checkedInstructions,
+              bypass: {
+                candidateId: cand.id,
+                family: cand.family,
+                kind: "v8-disagreement",
+                detail: `interpreter returned ${interpRet.toString()} while V8 returned ${v8Ret.toString()}`,
+                inputs: args,
+              },
+            };
+          }
+        } else {
+          const fn = v8Inst.exports[cand.exportName] as (...a: number[]) => number;
+          const v8Ret = fn(...args.map((x) => x | 0)) >>> 0;
+          const interpRet = (runRes.values[0]?.a ?? 0) >>> 0;
+          if (v8Ret !== interpRet && v8Mem !== undefined) {
+            return {
+              accepted: true,
+              executedRuns,
+              oracleCheckedInsns: cross.checkedInstructions,
+              bypass: {
+                candidateId: cand.id,
+                family: cand.family,
+                kind: "v8-disagreement",
+                detail: `interpreter returned ${String(interpRet)} while V8 returned ${String(v8Ret)}`,
+                inputs: args,
+              },
+            };
+          }
         }
       } catch (err) {
         return {
@@ -1322,6 +1354,512 @@ export function runWasmFuzzCampaign(
   checkV8: boolean = true,
 ): WasmFuzzCampaignReport {
   const candidates = generateWasmFuzzCandidates(seed);
+  const byFamily: Record<WasmFuzzFamily, { total: number; accepted: number }> = {
+    "mem-bounds": { total: 0, accepted: 0 },
+    loops: { total: 0, accepted: 0 },
+    "control-flow": { total: 0, accepted: 0 },
+    "subregions-bulk": { total: 0, accepted: 0 },
+    "calls-tables": { total: 0, accepted: 0 },
+  };
+  let accepted = 0;
+  let refused = 0;
+  let executedRuns = 0;
+  let oracleCheckedInsns = 0;
+  const bypasses: WasmSoundnessBypass[] = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]!;
+    byFamily[cand.family].total += 1;
+    const res = checkWasmCandidateSoundness(cand, verifier, seed + i * 7919, checkV8);
+    executedRuns += res.executedRuns;
+    oracleCheckedInsns += res.oracleCheckedInsns;
+    if (res.accepted) {
+      accepted += 1;
+      byFamily[cand.family].accepted += 1;
+    } else {
+      refused += 1;
+    }
+    if (res.bypass !== null) {
+      bypasses.push(res.bypass);
+    }
+  }
+
+  return {
+    seed,
+    total: candidates.length,
+    accepted,
+    refused,
+    executedRuns,
+    oracleCheckedInsns,
+    byFamily,
+    bypasses,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Memory64 (`wasm64`) verifier soundness fuzzing campaign (PR 4)
+// ---------------------------------------------------------------------------
+
+const I64 = 0x7e;
+
+function sleb64(n: bigint): number[] {
+  const out: number[] = [];
+  let v = BigInt.asIntN(64, n);
+  while (true) {
+    const b = Number(v & 0x7fn);
+    v >>= 7n;
+    const done = (v === 0n && (b & 0x40) === 0) || (v === -1n && (b & 0x40) !== 0);
+    out.push(done ? b : b | 0x80);
+    if (done) break;
+  }
+  return out;
+}
+
+function uleb64(n: bigint): number[] {
+  const out: number[] = [];
+  let v = BigInt.asUintN(64, n);
+  do {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v !== 0n) b |= 0x80;
+    out.push(b);
+  } while (v !== 0n);
+  return out;
+}
+
+function i64ConstBytes(n: bigint): number[] {
+  return [0x42, ...sleb64(n)];
+}
+
+function buildWasm64TestModule(opts: {
+  types: readonly { params: readonly number[]; results: readonly number[] }[];
+  funcs: readonly { typeIdx: number; locals: readonly (readonly [number, number])[]; body: readonly number[] }[];
+  exports: readonly { name: string; kind: number; index: number }[];
+  memPages?: number;
+  memMaxPages?: number;
+  table?: readonly number[];
+  activeData?: { offset: bigint; bytes: readonly number[] };
+}): Uint8Array {
+  const sec = (id: number, payload: readonly number[]): number[] => [id, ...uleb(payload.length), ...payload];
+  const str = (s: string): number[] => {
+    const b = Array.from(Buffer.from(s, "utf8"));
+    return [...uleb(b.length), ...b];
+  };
+  const out: number[] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+  const typePayload: number[] = [...uleb(opts.types.length)];
+  for (const t of opts.types) {
+    typePayload.push(0x60, ...uleb(t.params.length), ...t.params, ...uleb(t.results.length), ...t.results);
+  }
+  out.push(...sec(1, typePayload));
+
+  const fnPayload: number[] = [...uleb(opts.funcs.length)];
+  for (const f of opts.funcs) fnPayload.push(...uleb(f.typeIdx));
+  out.push(...sec(3, fnPayload));
+
+  if (opts.table !== undefined) {
+    out.push(...sec(4, [1, FUNCREF, 0x01, ...uleb(opts.table.length), ...uleb(opts.table.length)]));
+  }
+
+  const pages = opts.memPages ?? 1;
+  const maxPages = opts.memMaxPages ?? pages;
+  out.push(...sec(5, [1, 0x05, ...uleb64(BigInt(pages)), ...uleb64(BigInt(maxPages))]));
+
+  const expPayload: number[] = [...uleb(opts.exports.length)];
+  for (const e of opts.exports) expPayload.push(...str(e.name), e.kind, ...uleb(e.index));
+  out.push(...sec(7, expPayload));
+
+  if (opts.table !== undefined) {
+    const elemPayload: number[] = [1, 0x00, 0x41, 0x00, 0x0b, ...uleb(opts.table.length), ...opts.table.flatMap((idx) => uleb(idx))];
+    out.push(...sec(9, elemPayload));
+  }
+
+  const codePayload: number[] = [...uleb(opts.funcs.length)];
+  for (const f of opts.funcs) {
+    const locBytes: number[] = [...uleb(f.locals.length)];
+    for (const [cnt, vt] of f.locals) locBytes.push(...uleb(cnt), vt);
+    const body = [...locBytes, ...f.body, 0x0b];
+    codePayload.push(...uleb(body.length), ...body);
+  }
+  out.push(...sec(10, codePayload));
+
+  if (opts.activeData !== undefined) {
+    const d = opts.activeData;
+    const dataPayload: number[] = [1, 0x00, ...i64ConstBytes(d.offset), 0x0b, ...uleb(d.bytes.length), ...d.bytes];
+    out.push(...sec(11, dataPayload));
+  }
+
+  return new Uint8Array(out);
+}
+
+/**
+ * Generates deterministic `wasm64` soundness candidates (both valid verified modules and
+ * adversarial mutants) across all five soundness-critical families.
+ */
+export function generateWasm64FuzzCandidates(seed: number): WasmFuzzCandidate[] {
+  const rng = makeRng(seed);
+  const out: WasmFuzzCandidate[] = [];
+  const memBytes = 65536;
+
+  // Family 1: Memory bounds & 64-bit wraparound (scalar + SIMD loads/stores, memarg offsets, active data)
+  for (let i = 0; i < 30; i++) {
+    const off = randInt(rng, 0, 512);
+    const mutateOob = i % 3 === 1;
+    const mutateWrap = i % 3 === 2;
+    const guardNeeded = BigInt(off + 8);
+    const body = mutateWrap
+      ? [
+          // Unsound: i64.add with 2^64-1 then load (wraps 64 bits)
+          0x20, 0x00, ...i64ConstBytes(-1n), 0x7c,
+          0x29, 0x00, ...uleb64(1n),
+        ]
+      : mutateOob
+        ? [
+            // Unsound: checks len >= off + 4 but loads 8 bytes at ptr + off!
+            0x20, 0x01, ...i64ConstBytes(BigInt(off + 4)), 0x54, // len <u off + 4
+            0x04, I64, ...i64ConstBytes(0n), 0x05,
+            0x20, 0x00, 0x29, 0x00, ...uleb64(BigInt(off)),
+            0x0b,
+          ]
+        : [
+            // Sound: checks len >= off + 8 before loading 8 bytes at ptr + off.
+            0x20, 0x01, ...i64ConstBytes(guardNeeded), 0x54, // len <u off + 8
+            0x04, I64, ...i64ConstBytes(0n), 0x05,
+            0x20, 0x00, 0x29, 0x00, ...uleb64(BigInt(off)),
+            0x0b,
+          ];
+    out.push({
+      id: `m64-mem-${String(i)}`,
+      family: "mem-bounds",
+      bytes: buildWasm64TestModule({
+        types: [{ params: [I64, I64], results: [I64] }],
+        funcs: [{ typeIdx: 0, locals: [], body }],
+        exports: [
+          { name: "memory", kind: 2, index: 0 },
+          { name: "entry", kind: 0, index: 0 },
+        ],
+      }),
+      exportName: "entry",
+      profile: WASM64_LEAF_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: true,
+      memBytes,
+    });
+  }
+
+  // SIMD 16-byte loads/stores + >4 GiB memarg offset mutant + OOB active data mutant
+  for (let i = 0; i < 12; i++) {
+    const oob = i % 2 === 1;
+    const body = oob
+      ? [0x20, 0x00, 0xfd, 0x00, 0x00, ...uleb64(0x1_0000_0000n), 0xfd, 29, 0]
+      : [
+          0x20, 0x01, ...i64ConstBytes(16n), 0x54, // len <u 16
+          0x04, I64, ...i64ConstBytes(0n), 0x05,
+          0x20, 0x00, 0xfd, 0x00, 0x00, 0x00, // v128.load
+          0xfd, 29, 0, // i64x2.extract_lane 0
+          0x0b,
+        ];
+    out.push({
+      id: `m64-simd-mem-${String(i)}`,
+      family: "mem-bounds",
+      bytes: buildWasm64TestModule({
+        types: [{ params: [I64, I64], results: [I64] }],
+        funcs: [{ typeIdx: 0, locals: [], body }],
+        exports: [
+          { name: "memory", kind: 2, index: 0 },
+          { name: "entry", kind: 0, index: 0 },
+        ],
+        activeData: i === 11 ? { offset: 65535n, bytes: [1, 2] } : { offset: 0n, bytes: [1, 2, 3, 4] },
+      }),
+      exportName: "entry",
+      profile: WASM64_SIMD_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: true,
+      memBytes,
+    });
+  }
+
+  // Family 2: Bounded i64 loops (do-while, while, countdown from len, SIMD 16-byte stride,
+  //           unbounded mutants, bottom-tested countdown from 0, and ascending != past limit)
+  for (let i = 0; i < 30; i++) {
+    const kind = i % 6;
+    let body: number[];
+    if (kind === 0) {
+      // Sound: i64 do-while summing bytes across [ptr, ptr + len)
+      body = [
+        0x20, 0x01, 0x50, // len == 0?
+        0x04, 0x40, ...i64ConstBytes(0n), 0x0f, 0x0b,
+        0x03, 0x40, // loop
+          0x20, 0x03, // sum
+          0x20, 0x00, 0x20, 0x02, 0x7c, // ptr + idx
+          0x31, 0x00, 0x00, // i64.load8_u
+          0x7c, 0x21, 0x03, // sum += byte
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7c, 0x22, 0x02, // idx += 1
+          0x20, 0x01, 0x54, // idx <u len
+          0x0d, 0x00, // br_if loop
+        0x0b,
+        0x20, 0x03,
+      ];
+    } else if (kind === 1) {
+      // Sound: i64 top-tested countdown from len
+      body = [
+        0x20, 0x01, 0x21, 0x02, // n = len
+        0x02, 0x40, // block $exit
+          0x03, 0x40, // loop $L
+            0x20, 0x02, 0x50, 0x0d, 0x01, // if n == 0 break
+            0x20, 0x02, ...i64ConstBytes(1n), 0x7d, 0x21, 0x02, // n -= 1
+            0x20, 0x03, ...i64ConstBytes(1n), 0x7c, 0x21, 0x03, // acc += 1
+            0x0c, 0x00,
+          0x0b,
+        0x0b,
+        0x20, 0x03,
+      ];
+    } else if (kind === 2) {
+      // Unsound mutant: infinite / missing step loop
+      body = [0x03, 0x40, 0x20, 0x02, 0x20, 0x01, 0x54, 0x0d, 0x00, 0x0b, ...i64ConstBytes(0n)];
+    } else if (kind === 3) {
+      // Unsound mutant: i64.load (8 bytes) inside byte-stepped loop -> OOB
+      body = [
+        0x20, 0x01, 0x50, 0x04, 0x40, ...i64ConstBytes(0n), 0x0f, 0x0b,
+        0x03, 0x40,
+          0x20, 0x00, 0x20, 0x02, 0x7c, 0x29, 0x00, 0x00, 0x1a, // i64.load (needs 8 bytes!)
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7c, 0x22, 0x02,
+          0x20, 0x01, 0x54, 0x0d, 0x00,
+        0x0b,
+        ...i64ConstBytes(0n),
+      ];
+    } else if (kind === 4) {
+      // Unsound mutant (security finding #1): bottom-tested i64 countdown starting at 0 -> wraps to 2^64-1 (~2^64 iterations!)
+      body = [
+        0x03, 0x40,
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7d, 0x22, 0x02, // local 2 starts at 0 -> wraps to 2^64-1
+          ...i64ConstBytes(0n), 0x56, // v >u 0
+          0x0d, 0x00,
+        0x0b,
+        0x20, 0x02,
+      ];
+    } else {
+      // Unsound mutant (security finding #2): ascending i64 != loop starting past its limit (10 != 5 -> ~2^64 iterations!)
+      body = [
+        ...i64ConstBytes(10n), 0x21, 0x02,
+        0x03, 0x40,
+          0x20, 0x02, ...i64ConstBytes(1n), 0x7c, 0x22, 0x02,
+          ...i64ConstBytes(5n), 0x52, // v != 5
+          0x0d, 0x00,
+        0x0b,
+        0x20, 0x02,
+      ];
+    }
+    out.push({
+      id: `m64-loop-${String(i)}`,
+      family: "loops",
+      bytes: buildWasm64TestModule({
+        types: [{ params: [I64, I64], results: [I64] }],
+        funcs: [{ typeIdx: 0, locals: [[2, I64]], body }],
+        exports: [
+          { name: "memory", kind: 2, index: 0 },
+          { name: "entry", kind: 0, index: 0 },
+        ],
+      }),
+      exportName: "entry",
+      profile: WASM64_LEAF_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: true,
+      memBytes,
+    });
+  }
+
+  // Family 3: Structured control flow (if/else i64 guard joins + stale cmp mutant)
+  for (let i = 0; i < 16; i++) {
+    const staleMutant = i % 2 === 1;
+    const body = staleMutant
+      ? [
+          // Unsound: checks local 2 < 100, then mutates local 2 to top (param 0 + param 1) before load!
+          0x20, 0x02, ...i64ConstBytes(100n), 0x54,
+          0x04, I64,
+            0x20, 0x00, ...i64ConstBytes(65536n), 0x7c, 0x21, 0x02,
+            0x20, 0x02, 0x31, 0x00, 0x00,
+          0x05, ...i64ConstBytes(0n), 0x0b,
+        ]
+      : [
+          // Sound: i64.and masks param 0 into [0, 255] -> safe load at [0, 256)
+          0x20, 0x00, ...i64ConstBytes(255n), 0x83, 0x22, 0x02,
+          ...i64ConstBytes(128n), 0x54, // local 2 <u 128
+          0x04, I64, 0x20, 0x02, 0x31, 0x00, 0x00,
+          0x05, 0x20, 0x02, 0x31, 0x00, 0x00,
+          0x0b,
+        ];
+    out.push({
+      id: `m64-cf-${String(i)}`,
+      family: "control-flow",
+      bytes: buildWasm64TestModule({
+        types: [{ params: [I64, I64], results: [I64] }],
+        funcs: [{ typeIdx: 0, locals: [[1, I64]], body }],
+        exports: [
+          { name: "memory", kind: 2, index: 0 },
+          { name: "entry", kind: 0, index: 0 },
+        ],
+      }),
+      exportName: "entry",
+      profile: WASM64_LEAF_PROFILE,
+      paramCount: 2,
+      ptrLenAbi: true,
+      memBytes,
+    });
+  }
+
+  // Family 4: Sub-regions & bulk ops (`memory.fill [i64, i32, i64]`, `memory.copy [i64, i64, i64]`, purity)
+  const subRegions: WasmMemorySubRegion[] = [
+    { name: "ro", base: 0, size: 1024, access: "read" },
+    { name: "rw", base: 1024, size: 2048, access: "read_write" },
+  ];
+  for (let i = 0; i < 16; i++) {
+    const mode = i % 4;
+    const body =
+      mode === 0
+        ? [
+            // Sound: fill 64 bytes inside rw [1024, 3072) and copy 32 bytes from ro [0, 1024) -> rw
+            ...i64ConstBytes(1024n), 0x41, 0x5a, ...i64ConstBytes(64n), 0xfc, 11, 0,
+            ...i64ConstBytes(1100n), ...i64ConstBytes(0n), ...i64ConstBytes(32n), 0xfc, 10, 0, 0,
+            ...i64ConstBytes(1100n), 0x31, 0x00, 0x00,
+          ]
+        : mode === 1
+          ? [
+              // Unsound: write to read-only sub-region `ro`
+              ...i64ConstBytes(16n), 0x41, 0x5a, ...i64ConstBytes(8n), 0xfc, 11, 0,
+              ...i64ConstBytes(0n),
+            ]
+          : mode === 2
+            ? [
+                // Unsound: bulk fill past end of memory
+                ...i64ConstBytes(65500n), 0x41, 0x5a, ...i64ConstBytes(64n), 0xfc, 11, 0,
+                ...i64ConstBytes(0n),
+              ]
+            : [
+                // Sound: read inside ro
+                ...i64ConstBytes(64n), 0x31, 0x00, 0x00,
+              ];
+    out.push({
+      id: `m64-sub-${String(i)}`,
+      family: "subregions-bulk",
+      bytes: buildWasm64TestModule({
+        types: [{ params: [I64, I64], results: [I64] }],
+        funcs: [{ typeIdx: 0, locals: [], body }],
+        exports: [
+          { name: "memory", kind: 2, index: 0 },
+          { name: "entry", kind: 0, index: 0 },
+        ],
+      }),
+      exportName: "entry",
+      profile: WASM64_BROWSER_PROFILE,
+      subRegions,
+      paramCount: 2,
+      ptrLenAbi: true,
+      memBytes,
+    });
+  }
+
+  // Family 5: Call graphs & entry-only ABI precondition (helpers & call_indirect must NOT get ptr/len!)
+  for (let i = 0; i < 12; i++) {
+    const mode = i % 3;
+    if (mode === 0) {
+      // Sound: entry calls pure helper(a, b) that masks `a & 255` before reading.
+      out.push({
+        id: `m64-call-ok-${String(i)}`,
+        family: "calls-tables",
+        bytes: buildWasm64TestModule({
+          types: [{ params: [I64, I64], results: [I64] }],
+          funcs: [
+            { typeIdx: 0, locals: [], body: [0x20, 0x00, 0x20, 0x01, 0x10, 0x01] },
+            { typeIdx: 0, locals: [], body: [0x20, 0x00, ...i64ConstBytes(255n), 0x83, 0x31, 0x00, 0x00] },
+          ],
+          exports: [
+            { name: "memory", kind: 2, index: 0 },
+            { name: "entry", kind: 0, index: 0 },
+          ],
+        }),
+        exportName: "entry",
+        profile: WASM64_LEAF_PROFILE,
+        paramCount: 2,
+        ptrLenAbi: true,
+        memBytes,
+      });
+    } else if (mode === 1) {
+      // Unsound: entry passes OOB `(65536, 1)` to helper(p, n) which assumes `(p, n)` is in-bounds!
+      // Must be REFUSED because helper does NOT get the entry-only ABI precondition!
+      out.push({
+        id: `m64-call-helper-abi-${String(i)}`,
+        family: "calls-tables",
+        bytes: buildWasm64TestModule({
+          types: [{ params: [I64, I64], results: [I64] }],
+          funcs: [
+            { typeIdx: 0, locals: [], body: [...i64ConstBytes(65536n), ...i64ConstBytes(1n), 0x10, 0x01] },
+            {
+              typeIdx: 0,
+              locals: [],
+              body: [
+                0x20, 0x01, ...i64ConstBytes(1n), 0x54,
+                0x04, I64, ...i64ConstBytes(0n), 0x05,
+                0x20, 0x00, 0x31, 0x00, 0x00,
+                0x0b,
+              ],
+            },
+          ],
+          exports: [
+            { name: "memory", kind: 2, index: 0 },
+            { name: "entry", kind: 0, index: 0 },
+          ],
+        }),
+        exportName: "entry",
+        profile: WASM64_LEAF_PROFILE,
+        paramCount: 2,
+        ptrLenAbi: true,
+        memBytes,
+      });
+    } else {
+      // Unsound: call_indirect target assumes `(p, n)` ABI precondition when called with `(65536, 1)`!
+      out.push({
+        id: `m64-call-indirect-abi-${String(i)}`,
+        family: "calls-tables",
+        bytes: buildWasm64TestModule({
+          types: [{ params: [I64, I64], results: [I64] }],
+          funcs: [
+            { typeIdx: 0, locals: [], body: [...i64ConstBytes(65536n), ...i64ConstBytes(1n), 0x41, 0x00, 0x11, 0x00, 0x00] },
+            {
+              typeIdx: 0,
+              locals: [],
+              body: [
+                0x20, 0x01, ...i64ConstBytes(1n), 0x54,
+                0x04, I64, ...i64ConstBytes(0n), 0x05,
+                0x20, 0x00, 0x31, 0x00, 0x00,
+                0x0b,
+              ],
+            },
+          ],
+          table: [1],
+          exports: [
+            { name: "memory", kind: 2, index: 0 },
+            { name: "entry", kind: 0, index: 0 },
+          ],
+        }),
+        exportName: "entry",
+        profile: WASM64_BROWSER_PROFILE,
+        paramCount: 2,
+        ptrLenAbi: true,
+        memBytes,
+      });
+    }
+  }
+
+  return out;
+}
+
+export function runWasm64FuzzCampaign(
+  seed: number,
+  verifier: WasmVerifierFn = verifyWasmModuleLeaf,
+  checkV8: boolean = true,
+): WasmFuzzCampaignReport {
+  const candidates = generateWasm64FuzzCandidates(seed);
   const byFamily: Record<WasmFuzzFamily, { total: number; accepted: number }> = {
     "mem-bounds": { total: 0, accepted: 0 },
     loops: { total: 0, accepted: 0 },

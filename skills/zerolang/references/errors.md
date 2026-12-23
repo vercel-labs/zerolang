@@ -43,14 +43,20 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 | `code` | Cause | Fix |
 | --- | --- | --- |
 | `illegal-memory-access` | Access not proven inside `buf[0..len-1]` or stack frame | Guard `len == 0` (`test rsi, rsi` + `jz` or `cbz x1`), prove index `< len` on entry and back edge |
+| `unaligned-memory-access` | A 2 to 64-byte access whose alignment is not proved for the stack, the constant segment, or a pointer region | Narrow the access, align the base (`and` the pointer), or reach the data at an offset the frame residue or region base proves |
 | `non-monotone-back-edge` | Loop termination unproven | One induction reg updated once per iteration dominating back edge, constant step, no wrap, guarded exit (`cmp` + `jb`/`b.lo` or `dec` + `jnz`) |
 | `word-order` | AArch64 words written MSB-first without declaration | Add `; word-order: le32` on line 1, or write memory-order bytes |
 | `branch-target-mismatch` | Branch bytes disagree with `; label:` or offset comment | Recompute displacement or run `zero offset propose` |
 | `ruler-mismatch` | Line prefix (`0008:`) disagrees with byte offset | Run `zero fmt --file <path> [--target <id>]` |
 | `opcode-not-allowed` | Instruction outside active profile (`syscall`/`svc`, `x18`, SIMD in scalar leaf, indirect jump) | Use allowed ops, switch `--profile`, or place a catalog bundle |
+| `elf-isa-note-missing` / `elf-missing-cpu-gate` | ELF uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions without the matching `GNU_PROPERTY` bit or pinned CPUID/XGETBV envelope | Start from `elf64-pie-avx2`, `elf64-pie-avx2-cet`, `elf64-pie-avx512`, or `elf64-pie-avx512-cet` |
+| `cpu-feature-missing` | Host CPU lacks an ISA feature required by the verified routine | Check `zero host-features --json` or target a lower ISA profile |
 | `stack-imbalance` | Unbalanced `rsp`/`sp`, unaligned AArch64 `sp`, or clobbered callee-saved reg | Restore callee-saved regs and `rsp`/`sp` before every `ret` |
 | `stale-base` / `receipt-untrusted` | Project file edited by hand | Use `zero write`, `zero edit`, or `zero rollback` |
 | `criteria-frozen` | `--intent-file` or `--tests-file` passed after first authored `write` | Omit criteria flags on subsequent writes |
+| `wasm-invalid-limits` | Unprofiled `validate-wasm` (or `--target wasm32-*`) saw Memory64 limits `0x05`, or unsupported `table64`/shared limits | Pass `--target wasm64-core` or `--target wasm64-browser` (or a `wasm64` profile) for Memory64 modules |
+| `memory-address-type-mismatch` | A `memory32` module (`flags=0x01`) was checked under `--target wasm64-*` | Use `flags=0x05` Memory64 limits and `i64` addresses, or switch to `--target wasm32-*` |
+| `memory-cap` | Module initial memory exceeds interpreter `--max-memory` (64 MiB default, 4 GiB hard ceiling) | Reduce initial pages or pass `--max-memory <bytes>` up to `4294967296` |
 
 ## Common mistakes
 

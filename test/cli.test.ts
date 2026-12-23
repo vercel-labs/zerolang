@@ -241,10 +241,10 @@ test("the version and help examples in the CLI reference are the binary's output
 });
 
 test("a flag the command does not read is a usage error, and nothing runs", () => {
-  const selfChecked = ["run-leaf", "trace-leaf", "run-elf", "fuzz", "trace"];
+  const selfChecked = ["run-leaf", "trace-leaf", "run-elf", "fuzz", "trace", "coverage"];
   const commands: string[][] = [["catalog", "validate"], ["catalog", "verify"], ["catalog", "place"], ["init"], ["read"]];
   for (const command of ALL_COMMANDS) {
-    if (command !== "catalog" && command.startsWith("--") === false) commands.push([command]);
+    if (command !== "catalog" && command !== "mcp" && command.startsWith("--") === false) commands.push([command]);
   }
   for (const command of commands) {
     const result = runCli([...command, "--bogus", "x"]);

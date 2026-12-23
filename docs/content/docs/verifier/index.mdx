@@ -107,7 +107,7 @@ Verification and isolated guest execution enforce complementary guarantees.
 | Instruction decoding | Dual in-process decoders plus Zydis CI fuzzing | `PROT_READ \| PROT_EXEC` mapping (`W^X`) |
 | Control flow | Reducible CFG, valid instruction boundaries, no unreachable bytes, no fall-through into `0xCC`, acyclic direct calls | `0xCC` traps caught by `ptrace` supervisor |
 | Termination | Five-condition bounded loop certification on every natural loop | External wall-clock watchdog, CPU `rlimit`, and `--max-steps` cap |
-| Memory and stack | Read-only bounds inside `buf[0 .. len - 1]`, bounded red-zone stack, balanced `rsp` and callee-saved registers | `PROT_NONE` guard pages after input and below stack, `RLIMIT_AS` memory cap |
+| Memory and stack | Read-only bounds inside `buf[0 .. len - 1]`, bounded red-zone stack, alignment from 2 to 64 bytes proved for every access, balanced `rsp` and callee-saved registers | `PROT_NONE` guard pages after input and below stack, `RLIMIT_AS` memory cap |
 | Syscalls and host access | Raw `syscall` and `int` refused in leaf profile | Linux namespaces, Landlock filesystem rules, and `seccomp-bpf` allowlist |
 | Functional correctness | Not proved statically | Checked against `tests/public.json`, hidden differential oracles, and `--predict` traces |
 
@@ -122,4 +122,4 @@ Verification and isolated guest execution enforce complementary guarantees.
   and any placed catalog bundles pinned with `zero catalog place`.
 - For functional-correctness proofs beyond memory and control-flow safety, opt-in
   `--experimental=prove` emits SMT-LIB2 verification conditions for `linux-x86_64`,
-  `linux-aarch64`, and `wasm32` routines ([Proving routines](/docs/prove)).
+  `linux-aarch64`, `wasm32`, and `wasm64` routines ([Proving routines](/docs/prove)).

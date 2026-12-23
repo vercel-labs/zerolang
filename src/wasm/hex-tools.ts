@@ -20,6 +20,7 @@ import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.ts";
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
+import { isWasm64Target } from "./targets.ts";
 import { WASM_MAGIC, WASM_VERSION } from "./types.ts";
 
 /** Maximum aligned comment column so one packed line cannot pad thousands of short lines. */
@@ -122,6 +123,7 @@ function hasWasmHeader(bytes: readonly number[]): boolean {
 function decodeWasmSpans(
   map: ByteSourceMap,
   allowSimd: boolean = true,
+  memory64: boolean = false,
 ): { ok: true; spans: WasmDecodedSpan[] } | { ok: false; code: string; message: string; line: number | null } {
   const spans: WasmDecodedSpan[] = [];
   const rawSpans = codeSpans(map);
@@ -129,7 +131,7 @@ function decodeWasmSpans(
     const span = rawSpans[i]!;
     const bytes = map.bytes.slice(span.startByte, span.endByte);
     if (hasWasmHeader(bytes)) {
-      const modRes = decodeWasmModule(bytes, { simd: allowSimd });
+      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64 });
       if (modRes.ok === false) {
         return {
           ok: false,
@@ -138,7 +140,7 @@ function decodeWasmSpans(
           line: lineOfOffset(span, modRes.offset),
         };
       }
-      const check = crossCheckWasmModule(bytes, modRes.module, { simd: allowSimd });
+      const check = crossCheckWasmModule(bytes, modRes.module, { simd: allowSimd, memory64 });
       if (check.ok === false) {
         const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
         return {
@@ -157,7 +159,7 @@ function decodeWasmSpans(
       }
       spans.push({ span, mode: "module", insns: allInsns });
     } else {
-      const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, requireEnd: false });
+      const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, requireEnd: false });
       if (decRes.ok === false) {
         return {
           ok: false,
@@ -166,7 +168,11 @@ function decodeWasmSpans(
           line: lineOfOffset(span, decRes.offset),
         };
       }
-      const check = crossCheckWasmInstructions(bytes, decRes.insns, { simd: allowSimd, requireEnd: false });
+      const check = crossCheckWasmInstructions(bytes, decRes.insns, {
+        simd: allowSimd,
+        memory64,
+        requireEnd: false,
+      });
       if (check.ok === false) {
         const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
         return {
@@ -339,8 +345,9 @@ export function formatWasmSource(
   source: string,
   allowSimd: boolean = true,
   maxOutputChars: number = MAX_WASM_FMT_OUTPUT_CHARS,
+  memory64: boolean = false,
 ): FormatResult {
-  const decoded = decodeWasmSpans(map, allowSimd);
+  const decoded = decodeWasmSpans(map, allowSimd, memory64);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
@@ -373,7 +380,7 @@ export function formatWasmSource(
     };
   }
 
-  const redecoded = decodeWasmSpans(reparsed.map, allowSimd);
+  const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64);
   const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars) : null;
   if (secondRes !== null && secondRes.ok === false) {
     return secondRes;
@@ -469,6 +476,7 @@ export function checkWasmOffsets(
   map: ByteSourceMap,
   base: number | null = null,
   allowSimd: boolean = true,
+  memory64: boolean = false,
 ): OffsetCheck {
   const origin = originOf(map, base);
   const problems: OffsetProblem[] = [];
@@ -567,7 +575,7 @@ export function checkWasmOffsets(
     const workBudget = { remaining: MAX_WASM_HEX_WORK };
 
     if (hasWasmHeader(bytes)) {
-      const modRes = decodeWasmModule(bytes, { simd: allowSimd });
+      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64 });
       if (modRes.ok === false) continue;
       for (let ci = 0; ci < modRes.module.codes.length; ci++) {
         if (workBudget.remaining < 0 || problemsCapped) break;
@@ -586,7 +594,7 @@ export function checkWasmOffsets(
       continue;
     }
 
-    const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, requireEnd: false });
+    const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, requireEnd: false });
     if (decRes.ok === false) continue;
     insns = decRes.insns;
     checkBodyBranches(
@@ -998,13 +1006,14 @@ export function lintWasmSource(
   map: ByteSourceMap,
   base: number | null = null,
   allowSimd: boolean = true,
+  memory64: boolean = false,
 ): LintOutcome {
-  const decoded = decodeWasmSpans(map, allowSimd);
+  const decoded = decodeWasmSpans(map, allowSimd, memory64);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
 
-  const offsets = checkWasmOffsets(map, base, allowSimd);
+  const offsets = checkWasmOffsets(map, base, allowSimd, memory64);
   const origin = offsets.base;
   const problems: LintFinding[] = [];
   const advisories: LintFinding[] = [];
@@ -1281,6 +1290,7 @@ export function proposeWasmOffsets(
   target: string,
   allowSimd: boolean = true,
 ): WasmOffsetProposal {
+  const memory64 = target === "wasm64" || isWasm64Target(target);
   if (atOffset < 0 || atOffset > bytes.length || atOffset + expected.length > bytes.length) {
     return {
       ok: false,
@@ -1300,11 +1310,15 @@ export function proposeWasmOffsets(
     }
   }
 
-  const origDec = decodeWasmInstructions(bytes, { simd: allowSimd, requireEnd: false });
+  const origDec = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, requireEnd: false });
   if (origDec.ok === false) {
     return { ok: false, code: origDec.code, message: origDec.message, offset: origDec.offset };
   }
-  const origCheck = crossCheckWasmInstructions(bytes, origDec.insns, { simd: allowSimd, requireEnd: false });
+  const origCheck = crossCheckWasmInstructions(bytes, origDec.insns, {
+    simd: allowSimd,
+    memory64,
+    requireEnd: false,
+  });
   if (origCheck.ok === false) {
     return { ok: false, code: origCheck.code, message: origCheck.message, offset: null };
   }
@@ -1335,8 +1349,8 @@ export function proposeWasmOffsets(
   }
 
   // Check control-depth balance between expected and replacement spans.
-  const expDec = decodeWasmInstructions(expected, { simd: allowSimd, requireEnd: false });
-  const repDec = decodeWasmInstructions(replacement, { simd: allowSimd, requireEnd: false });
+  const expDec = decodeWasmInstructions(expected, { simd: allowSimd, memory64, requireEnd: false });
+  const repDec = decodeWasmInstructions(replacement, { simd: allowSimd, memory64, requireEnd: false });
   if (expDec.ok === false) {
     return { ok: false, code: expDec.code, message: expDec.message, offset: atOffset + expDec.offset };
   }
@@ -1357,11 +1371,15 @@ export function proposeWasmOffsets(
   for (let i = 0; i < replacement.length; i++) proposed.push(replacement[i] as number);
   for (let i = atOffset + expected.length; i < bytes.length; i++) proposed.push(bytes[i] as number);
 
-  const propDec = decodeWasmInstructions(proposed, { simd: allowSimd, requireEnd: false });
+  const propDec = decodeWasmInstructions(proposed, { simd: allowSimd, memory64, requireEnd: false });
   if (propDec.ok === false) {
     return { ok: false, code: propDec.code, message: propDec.message, offset: propDec.offset };
   }
-  const propCheck = crossCheckWasmInstructions(proposed, propDec.insns, { simd: allowSimd, requireEnd: false });
+  const propCheck = crossCheckWasmInstructions(proposed, propDec.insns, {
+    simd: allowSimd,
+    memory64,
+    requireEnd: false,
+  });
   if (propCheck.ok === false) {
     return { ok: false, code: propCheck.code, message: propCheck.message, offset: null };
   }

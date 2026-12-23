@@ -5,14 +5,23 @@
 | Target | Leaf ABI | Trap slack | Profiles | Runtime |
 | --- | --- | --- | --- | --- |
 | `linux-x86_64` (default) | `rdi`=buf, `rsi`=len (`0..4096`), `rax`=ret, callee-saved `rbx`,`rbp`,`r12`-`r15`, 128 B red zone | `0xCC` | `zerolang-leaf-v1`, `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, `zerolang-avx512-v1` | `guest-exec` (Linux x86-64) |
-| `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30`, `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
-| `wasm32-core`, `wasm32-wasi`, `wasm32-browser` | Exported wasm functions, explicit memory `max` | `0x00` (`unreachable`) | `zerolang-wasm32-leaf-v1`, `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1` | Built-in interpreter on all hosts |
+| `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30` and `v8`-`v15` (`d8`-`d15`), `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
+| `wasm32-core`, `wasm32-wasi`, `wasm32-browser` | Exported wasm functions, explicit memory `max` (`flags=0x01`) | `0x00` (`unreachable`) | `zerolang-wasm32-leaf-v1`, `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1` | Built-in interpreter on all hosts |
+| `wasm64-core`, `wasm64-browser` | Memory64 (`i64` linear memory, explicit `max`, `flags=0x05`, ceiling up to 4 GiB) | `0x00` (`unreachable`) | `zerolang-wasm64-leaf-v1`, `zerolang-wasm64-simd-v1`, `zerolang-wasm64-browser-v1` | Built-in interpreter on all hosts (64 MiB default, 4 GiB hard `--max-memory` cap) |
 
+- Run `zero host-features --json` to inspect the host's supported ISA levels (`x86-64-v1` through
+  `x86-64-v4`, or `armv8-a`) and whether each profile can verify and run on this machine. All
+  shipped profiles (including `zerolang-avx2-v1`, `zerolang-avx512-v1`, and `zerolang-neon-arm64-v1`)
+  have `full` scope for verification, projects, ELF images, and proving. Pass `--profile <id>` to
+  `verify-leaf`, `run-leaf`, and `trace-leaf` whenever a leaf uses an extended profile.
 - For `linux-aarch64`, pass `--target linux-aarch64` to `verify-leaf`, `infer-contract`, `run-leaf`,
   `trace-leaf`, `fmt`, `lint`, `lint-offsets`, `offset propose`, and `lsp`.
-- For `wasm32-*` (`wasm32-core`, `wasm32-wasi`, `wasm32-browser`), pass `--target <id>` to hex tools
-  (`fmt`, `lint`, `lint-offsets`, `offset propose`) and WebAssembly checks (`validate-wasm`,
-  `verify-wasm-leaf`), and execute modules with `trace`, `fuzz --wasm`, and `profile --wasm`.
+- For `wasm32-*` (`wasm32-core`, `wasm32-wasi`, `wasm32-browser`) and `wasm64-*` (`wasm64-core`,
+  `wasm64-browser`), pass `--target <id>` to hex tools (`fmt`, `lint`, `lint-offsets`,
+  `offset propose`) and WebAssembly checks (`validate-wasm`, `verify-wasm-leaf`), and execute
+  modules with `trace`, `fuzz --wasm`, and `profile --wasm`. Unprofiled `validate-wasm` refuses
+  Memory64 (`wasm-invalid-limits`); pass `--target wasm64-*` or a `wasm64` profile. `wasm64-wasi`,
+  `table64`, shared memories, multi-memory, and `memory.grow` on `wasm64-*` are refused.
   `infer-contract`, `run-leaf`, `trace-leaf`, and `lsp` are native-only (`linux-x86_64` and
   `linux-aarch64`).
 
@@ -91,4 +100,31 @@ zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
 zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
 
-Project commands (`new`, `create`, `edit`, `write`, `test`) do not take `wasm32-*` targets.
+## WebAssembly Memory64 example (47 B `add(i64, i64) -> i64`)
+
+```text
+0000: 00 61 73 6d           ; magic \0asm
+0004: 01 00 00 00           ; version 1
+0008: 01 07                 ; type section
+000a: 01 60 02 7e 7e 01 7e  ; (i64, i64) -> i64
+0011: 03 02                 ; function section
+0013: 01 00                 ; func 0 -> type 0
+0015: 05 04                 ; memory section
+0017: 01 05 01 01           ; 1 memory64, min 1, max 1
+001b: 07 07                 ; export section
+001d: 01 03 61 64 64 00 00  ; export "add" -> func 0
+0024: 0a 09                 ; code section
+0026: 01 07                 ; 1 body, 7 bytes
+0028: 00 20 00 20 01 7c 0b  ; 0 locals, local.get 0, local.get 1, i64.add, end
+```
+
+```sh
+zero fmt --target wasm64-core --file add64.hex --check
+zero lint --target wasm64-core --file add64.hex
+zero pack --file add64.hex --out add64.wasm
+zero validate-wasm --wasm add64.wasm --target wasm64-core
+zero verify-wasm-leaf --wasm add64.wasm --target wasm64-core
+zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40
+```
+
+Project commands (`new`, `create`, `edit`, `write`, `verify --project`, `test`) do not take `wasm32-*` or `wasm64-*` targets.

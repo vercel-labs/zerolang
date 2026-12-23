@@ -22,8 +22,8 @@ zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no
 
 ```sh
 # Verified leaf execution and register tracing (space-separated flags only)
-zero run-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 616263
-zero trace-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
+zero run-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 616263
+zero trace-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
 
 # Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
 zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
@@ -34,7 +34,8 @@ zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex 
 zero run-elf --elf prog.elf --project demo --stdin-hex 616263
 zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
 
-# Profiling (native perf script or built-in wasm interpreter)
+# Tracing and profiling (native perf script or built-in wasm32/wasm64 interpreter)
+zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40 [--max-memory <bytes>]
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
 zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
@@ -58,15 +59,62 @@ Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required).
 commands may change or be removed without a major release.
 
 ```sh
-# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32)
+# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32, wasm64)
 zero --experimental=hex-index index --file prog.hex [--target <id>]
 zero --experimental=hex-index search --file prog.hex --mnemonic call
 zero --experimental=hex-index slice --file prog.hex --routine main
 zero --experimental=hex-index lint --file prog.hex --scope main
 
-# prove: zerolang-spec-v1 check/fmt/eval and SMT-LIB2 proofs (linux-x86_64 and wasm32 only)
+# prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
+#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 and wasm64 Core/SIMD128)
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
 zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec spec.json --solver auto
+zero --experimental=prove prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
+zero --experimental=prove prove --hex linked.hex --offset 0x40 --length 64 --spec caller.spec.json --hints caller.proof.json --callee "-0x40:callee.hex:callee.spec.json:callee.proof.json" --smt-only --solver z3
+zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
+zero --experimental=prove prove --target linux-aarch64 --hex loop_a64.hex --spec spec.json --hints loop_a64.proof.json --smt-only --solver z3
+zero --experimental=prove spec-check --spec add.spec.json --target wasm32
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
+zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
+zero --experimental=prove spec-check --spec add64.spec.json --target wasm64
+zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
+zero --experimental=prove prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
+```
+
+Parallelism, determinism, and caching: `--jobs <1..32>` sets solver queries in flight, `--rlimit <n>`
+sets a deterministic per-query solver step limit (`1..100000000`), and solved results are cached
+outside the repository (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`,
+`--cache-max-mb`, and `--clear-cache`. Receipts follow the frozen `zerolang-proof-receipt-v2` schema
+(`cache: { enabled, hit, key }`, unweakened `counterexample` on `REFUTED`, retained callee and
+entailment records in `solved_queries` and `solved_query_set_sha256`, and `doitm_list_revision`
+`2024-03` under `x86_64-doitm-v1`).
+
+Note on targets and specs: `prove` and `spec-*` take `--target wasm32` or `--target wasm64` (not
+`wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`). For `wasm64`
+side-channel proofs use `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1` (receipts record
+`host_jit_erasure_unverified: true`). Each entry in `params` requires `"kind": "int" | "ptr"`.
+Integer sorts in `zerolang-spec-v1` are unsigned (`u8`, `u32`, `u64`, using `u64` for WebAssembly
+`i64`), parameter references use `"op": "param"` (not `"var"`, which binds quantifiers), arithmetic
+uses `"add"` / `"sub"` / `"mul"`, and memory framing uses `{ "op": "mem_unchanged_all" }` or
+`frame_outside`. Minimal `zerolang-spec-v1` example for `add(i64, i64) -> i64`:
+
+```json
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "a", "kind": "int", "sort": "u64" },
+    { "name": "b", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [{ "name": "sum", "sort": "u64" }],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "sum" },
+      "b": { "op": "add", "a": { "op": "param", "name": "a" }, "b": { "op": "param", "name": "b" } }
+    }
+  ]
+}
 ```

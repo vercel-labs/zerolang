@@ -2,7 +2,9 @@
  * Plain-data types for the experimental `hex-index` module.
  */
 
-export type HexIndexArchId = "linux-x86_64" | "linux-aarch64" | "wasm32";
+import type { ProofTarget } from "../../arch/targets.ts";
+
+export type HexIndexArchId = ProofTarget;
 
 export type RoutineSpan = {
   startLine: number;

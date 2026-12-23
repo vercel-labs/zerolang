@@ -16,10 +16,11 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
+import { type AnatomyArch } from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
-export type AnatomyArch = "x86_64" | "aarch64" | "wasm32";
+export type { AnatomyArch };
 
 export type AnatomyDiscoveryInput = {
   dir: string | null;
@@ -53,7 +54,8 @@ export type AnatomyDiscoveryResult =
 function normalizeArch(raw: string | null): AnatomyArch | null {
   if (raw === null || raw.length === 0 || raw === "x86_64" || raw === "linux-x86_64" || raw === "x64") return "x86_64";
   if (raw === "aarch64" || raw === "arm64" || raw === "linux-aarch64") return "aarch64";
-  if (raw === "wasm32" || raw === "wasm" || raw === "wasm32-browser") return "wasm32";
+  if (raw === "wasm32" || raw === "wasm" || raw === "wasm32-browser" || raw === "wasm32-core") return "wasm32";
+  if (raw === "wasm64" || raw === "wasm64-core" || raw === "wasm64-browser") return "wasm64";
   return null;
 }
 
@@ -258,7 +260,7 @@ function discoverSpecPath(rootReal: string, arch: AnatomyArch, routine: string |
 export function discoverAnatomyProofTarget(input: AnatomyDiscoveryInput): AnatomyDiscoveryResult {
   const normArch = normalizeArch(input.arch);
   if (normArch === null) {
-    return { ok: false, code: "usage", message: `--arch must be x86_64, aarch64, or wasm32 (got '${String(input.arch)}')` };
+    return { ok: false, code: "usage", message: `--arch must be x86_64, aarch64, wasm32, or wasm64 (got '${String(input.arch)}')` };
   }
 
   if (input.routine !== null && input.routine.length > 0 && !isSafeRoutineName(input.routine)) {

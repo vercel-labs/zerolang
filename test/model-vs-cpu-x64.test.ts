@@ -32,11 +32,17 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   checkCpuFeatures,
   CPU_SCRATCH_BASE_LO,
+  CPU_SCRATCH_GUARD_BASE_LO,
   CPU_SCRATCH_SIZE,
   HARNESS_IUT_VA,
   harnessTakenTargetVa,
+  hostSupportsAvx,
+  hostSupportsAvx512,
   probeHostCpuid,
+  runAvx512BatchOnRealCpu,
   runBatchOnRealCpu,
+  runFaultCheckOnRealCpu,
+  type Avx512CpuInputCase,
   type CpuFeatureName,
   type CpuHarnessMode,
   type CpuInputCase,
@@ -49,6 +55,9 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
+  | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
+  | "tzlzcnt" // CF, ZF defined, DF preserved; SF/OF/PF undefined per Intel SDM (deterministic on zero source)
+  | "bmi" // CF, ZF, SF, OF defined, DF preserved; PF undefined per Intel SDM
   | "shift" // count==0: all preserved; count==1: all defined; count>1 && count<width: CF,PF,ZF,SF,DF (OF undef); count>=width: PF,ZF,SF,DF (CF,OF undef)
   | "rotate"; // count&mask==0: all preserved; count&mask==1: CF,OF,PF,ZF,SF,DF; else: CF,PF,ZF,SF,DF (OF undef)
 
@@ -638,8 +647,486 @@ function buildFormCatalog(): FormSpec[] {
     },
   ];
 
+  // Populate non-zero sentinel upper 128 bits across all 16 YMM registers so legacy SSE2 ops
+  // are proved on real hardware to preserve ymmN[255:128]!
+  function baseYmm(): Uint32Array {
+    const y = new Uint32Array(128);
+    for (let r = 0; r < 16; r++) {
+      y[r * 8 + 4] = (0xdead0000 | r) >>> 0;
+      y[r * 8 + 5] = (0xbeef1000 | (r << 4)) >>> 0;
+      y[r * 8 + 6] = (0xcafe2000 | (r << 8)) >>> 0;
+      y[r * 8 + 7] = (0xfeed3000 | (r << 12)) >>> 0;
+    }
+    return y;
+  }
+
+  function sseCases(extra?: (y: Uint32Array, mem: Uint8Array, regs: U64Word[]) => void): CpuInputCase[] {
+    const out: CpuInputCase[] = [];
+    const patterns: [number, number, number, number, number, number, number, number][] = [
+      [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000],
+      [0xffffffff, 0x80008000, 0x7fff7fff, 0x00ff0080, 0x00010001, 0x00010000, 0x80007fff, 0x01020304],
+      [0x12345678, 0x9abcdef0, 0xfedcba98, 0x76543210, 0x807f01ff, 0x0000ffff, 0xffff8000, 0x00000000],
+      [0x80000000, 0x7fffffff, 0x00000001, 0xfffffffe, 0x00000002, 0x00000000, 0x00000001, 0x00000000],
+      // Negative 16-bit values for packuswb/packsswb/pminsw/pmaxsw + odd lanes for pmuludq + full 64-bit shift count 65536
+      [0xff808000, 0x0100007f, 0x00ff7fff, 0xffff0000, 0x00010000, 0x00000000, 0x00000000, 0x00000001],
+      [0xdeadbeef, 0xcafebabe, 0x01234567, 0x89abcdef, 0x00000003, 0x00000001, 0xffffffff, 0x80000000],
+    ];
+    for (const p of patterns) {
+      const regs = baseRegs();
+      const ymm = baseYmm();
+      ymm[0] = p[0] >>> 0; ymm[1] = p[1] >>> 0; ymm[2] = p[2] >>> 0; ymm[3] = p[3] >>> 0;
+      ymm[8] = p[4] >>> 0; ymm[9] = p[5] >>> 0; ymm[10] = p[6] >>> 0; ymm[11] = p[7] >>> 0;
+      const mem = emptyMem();
+      const dv = new DataView(mem.buffer, mem.byteOffset, mem.byteLength);
+      dv.setUint32(0, p[4] >>> 0, true);
+      dv.setUint32(4, p[5] >>> 0, true);
+      dv.setUint32(8, p[6] >>> 0, true);
+      dv.setUint32(12, p[7] >>> 0, true);
+      if (extra) extra(ymm, mem, regs);
+      out.push({ regs, ymm, flags: ZERO_FLAGS, mem });
+    }
+    return out;
+  }
+
+  function bitscanCases(width: 16 | 32 | 64, memForm: boolean): CpuInputCase[] {
+    const vals: U64Word[] = [
+      u64FromLoHi(0x00000000, 0x00000000),
+      // Zero low-16 slice with non-zero bit 16 (tests strict 16-bit slice zero check!)
+      u64FromLoHi(0x00010000, 0x00000000),
+      u64FromLoHi(0x00000000, 0x00000001),
+      u64FromLoHi(0x00000001, 0x00000000),
+      u64FromLoHi(0x00008000, 0x00000000),
+      u64FromLoHi(0x80000000, 0x00000000),
+      u64FromLoHi(0x00000000, 0x80000000),
+      u64FromLoHi(0x00100020, 0x00400080),
+      u64FromLoHi(0xffffffff, 0xffffffff),
+    ];
+    return vals.map((v) => {
+      const regs = baseRegs();
+      // Pre-fill rax with non-zero upper 48 bits to test 16-bit merge and 32-bit zero-extension!
+      regs[gprIndex("rax")] = u64FromLoHi(0x12345678, 0xdeadbeef);
+      regs[gprIndex("rbx")] = v;
+      const mem = emptyMem();
+      if (memForm) writeMemU64(mem, 0, v);
+      return { regs, ymm: baseYmm(), flags: { cf: true, pf: true, zf: width === 16, sf: true, df: false, of: true }, mem };
+    });
+  }
+
+  const SSE2: readonly CpuFeatureName[] = ["lm", "sse", "sse2"];
+  const AVX2: readonly CpuFeatureName[] = ["lm", "sse", "sse2", "avx", "avx2"];
+  const BMI1: readonly CpuFeatureName[] = ["lm", "bmi1"];
+  const LZCNT: readonly CpuFeatureName[] = ["lm", "lzcnt"];
+
+  // Full 256-bit inputs for AVX2: four source registers hold rotated copies of each
+  // pattern (so lanes differ within a register), and the other twelve keep distinct
+  // sentinels so any stray vector write shows up.
+  function avx2Cases(): CpuInputCase[] {
+    const patterns: (readonly number[])[] = [
+      [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000],
+      [0xffffffff, 0x80008000, 0x7fff7fff, 0x00ff0080, 0x00010001, 0x00010000, 0x80007fff, 0x01020304],
+      [0x12345678, 0x9abcdef0, 0xfedcba98, 0x76543210, 0x807f01ff, 0x0000ffff, 0xffff8000, 0x00000000],
+      [0x80000000, 0x7fffffff, 0x00000001, 0xfffffffe, 0x00000002, 0x00000000, 0x00000001, 0x00000000],
+      [0xff808000, 0x0100007f, 0x00ff7fff, 0xffff0000, 0x00010000, 0x00000000, 0x00000000, 0x00000001],
+      [0xdeadbeef, 0xcafebabe, 0x01234567, 0x89abcdef, 0x00000003, 0x00000001, 0xffffffff, 0x80000000],
+    ];
+    const out: CpuInputCase[] = [];
+    for (let p = 0; p < patterns.length; p++) {
+      const pat = patterns[p] as readonly number[];
+      const ymm = new Uint32Array(128);
+      for (let r = 0; r < 4; r++) {
+        for (let w = 0; w < 8; w++) {
+          ymm[r * 8 + w] = (pat[(w + p + r) & 7] as number) >>> 0;
+        }
+      }
+      for (let r = 4; r < 16; r++) {
+        for (let w = 0; w < 8; w++) {
+          ymm[r * 8 + w] = ((0xdead0000 ^ (r << 12) ^ (w << 3)) >>> 0);
+        }
+      }
+      const mem = emptyMem();
+      const dv = new DataView(mem.buffer, mem.byteOffset, mem.byteLength);
+      for (let i = 0; i < 8; i++) dv.setUint32(i * 4, (pat[i] as number) >>> 0, true);
+      out.push({ regs: baseRegs(), ymm, flags: ZERO_FLAGS, mem });
+    }
+    return out;
+  }
+
+  forms.push(
+    // Scalar bitscans (16/32/64-bit bsf/bsr)
+    { formId: "bitscan/bsf_r16_r16", hex: "66 0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/bsf_r32_r32", hex: "0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/bsf_r64_r64", hex: "48 0f bc c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/bsf_r64_m64", hex: "48 0f bc 07", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, true) },
+    { formId: "bitscan/bsr_r16_r16", hex: "66 0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/bsr_r32_r32", hex: "0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/bsr_r64_r64", hex: "48 0f bd c3", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/bsr_r64_m64", hex: "48 0f bd 07", mode: "linear", requiredFeatures: LM, flagPolicy: "bitscan", width: 64, buildCases: () => bitscanCases(64, true) },
+    // BMI1 + LZCNT (x86-64-v3)
+    { formId: "bitscan/tzcnt_r16_r16", hex: "66 f3 0f bc c3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "tzlzcnt", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/tzcnt_r32_r32", hex: "f3 0f bc c3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "tzlzcnt", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/tzcnt_r64_r64", hex: "f3 48 0f bc c3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "tzlzcnt", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/tzcnt_r64_m64", hex: "f3 48 0f bc 07", mode: "linear", requiredFeatures: BMI1, flagPolicy: "tzlzcnt", width: 64, buildCases: () => bitscanCases(64, true) },
+    { formId: "bitscan/lzcnt_r16_r16", hex: "66 f3 0f bd c3", mode: "linear", requiredFeatures: LZCNT, flagPolicy: "tzlzcnt", width: 16, buildCases: () => bitscanCases(16, false) },
+    { formId: "bitscan/lzcnt_r32_r32", hex: "f3 0f bd c3", mode: "linear", requiredFeatures: LZCNT, flagPolicy: "tzlzcnt", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bitscan/lzcnt_r64_r64", hex: "f3 48 0f bd c3", mode: "linear", requiredFeatures: LZCNT, flagPolicy: "tzlzcnt", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bitscan/lzcnt_r64_m64", hex: "f3 48 0f bd 07", mode: "linear", requiredFeatures: LZCNT, flagPolicy: "tzlzcnt", width: 64, buildCases: () => bitscanCases(64, true) },
+    { formId: "bmi/blsr_r32_r32", hex: "c4 e2 78 f3 cb", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/blsr_r64_r64", hex: "c4 e2 f8 f3 cb", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bmi/blsr_r64_m64", hex: "c4 e2 f8 f3 0f", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, true) },
+    { formId: "bmi/blsi_r32_r32", hex: "c4 e2 78 f3 db", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/blsi_r64_r64", hex: "c4 e2 f8 f3 db", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bmi/blsmsk_r32_r32", hex: "c4 e2 78 f3 d3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/blsmsk_r64_r64", hex: "c4 e2 f8 f3 d3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bmi/andn_r32_r32_r32", hex: "c4 e2 70 f2 c3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/andn_r64_r64_r64", hex: "c4 e2 f0 f2 c3", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "bmi/andn_r64_r64_m64", hex: "c4 e2 f0 f2 07", mode: "linear", requiredFeatures: BMI1, flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, true) },
+    // SSE2 moves and bridges
+    { formId: "sse2/movdqa_xmm_xmm", hex: "66 0f 6f c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqa_xmm_m128", hex: "66 0f 6f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqa_m128_xmm", hex: "66 0f 7f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_xmm_xmm", hex: "f3 0f 6f c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_xmm_m128", hex: "f3 0f 6f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movdqu_m128_xmm", hex: "f3 0f 7f 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movd_xmm_r32", hex: "66 0f 6e c3", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rbx")] = u64FromLoHi(0x89abcdef, 0x11223344); }) },
+    { formId: "sse2/movd_xmm_m32", hex: "66 0f 6e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movd_r32_xmm", hex: "66 0f 7e c0", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rax")] = u64FromLoHi(0x11111111, 0xdeadbeef); }) },
+    { formId: "sse2/movd_m32_xmm", hex: "66 0f 7e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_r64", hex: "66 48 0f 6e c3", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rbx")] = u64FromLoHi(0x89abcdef, 0x01234567); }) },
+    { formId: "sse2/movq_r64_xmm", hex: "66 48 0f 7e c0", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_xmm", hex: "f3 0f 7e c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_xmm_m64", hex: "f3 0f 7e 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/movq_m64_xmm", hex: "66 0f d6 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmovmskb_r32_xmm", hex: "66 0f d7 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases((_, __, regs) => { regs[gprIndex("rax")] = u64FromLoHi(0xdeadbeef, 0xfeedface); }) },
+    // SSE2 bitwise
+    { formId: "sse2/pand_xmm_xmm", hex: "66 0f db c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pand_xmm_m128", hex: "66 0f db 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pandn_xmm_xmm", hex: "66 0f df c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/por_xmm_xmm", hex: "66 0f eb c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pxor_xmm_xmm", hex: "66 0f ef c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 arithmetic
+    { formId: "sse2/paddb_xmm_xmm", hex: "66 0f fc c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddw_xmm_xmm", hex: "66 0f fd c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddd_xmm_xmm", hex: "66 0f fe c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddd_xmm_m128", hex: "66 0f fe 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddq_xmm_xmm", hex: "66 0f d4 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubb_xmm_xmm", hex: "66 0f f8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubw_xmm_xmm", hex: "66 0f f9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubd_xmm_xmm", hex: "66 0f fa c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubq_xmm_xmm", hex: "66 0f fb c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddusb_xmm_xmm", hex: "66 0f dc c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddusw_xmm_xmm", hex: "66 0f dd c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubusb_xmm_xmm", hex: "66 0f d8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubusw_xmm_xmm", hex: "66 0f d9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddsb_xmm_xmm", hex: "66 0f ec c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/paddsw_xmm_xmm", hex: "66 0f ed c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubsb_xmm_xmm", hex: "66 0f e8 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psubsw_xmm_xmm", hex: "66 0f e9 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pminub_xmm_xmm", hex: "66 0f da c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmaxub_xmm_xmm", hex: "66 0f de c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pminsw_xmm_xmm", hex: "66 0f ea c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmaxsw_xmm_xmm", hex: "66 0f ee c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmullw_xmm_xmm", hex: "66 0f d5 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pmuludq_xmm_xmm", hex: "66 0f f4 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psadbw_xmm_xmm", hex: "66 0f f6 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 compares
+    { formId: "sse2/pcmpeqb_xmm_xmm", hex: "66 0f 74 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqb_xmm_m128", hex: "66 0f 74 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqw_xmm_xmm", hex: "66 0f 75 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpeqd_xmm_xmm", hex: "66 0f 76 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtb_xmm_xmm", hex: "66 0f 64 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtw_xmm_xmm", hex: "66 0f 65 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pcmpgtd_xmm_xmm", hex: "66 0f 66 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 shifts (immediate + full 64-bit register count including 65536 and 1<<32)
+    { formId: "sse2/psllw_xmm_imm", hex: "66 0f 71 f0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslld_xmm_imm", hex: "66 0f 72 f0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllq_xmm_imm", hex: "66 0f 73 f0 25", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlw_xmm_imm", hex: "66 0f 71 d0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrld_xmm_imm", hex: "66 0f 72 d0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlq_xmm_imm", hex: "66 0f 73 d0 25", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psraw_xmm_imm", hex: "66 0f 71 e0 05", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrad_xmm_imm", hex: "66 0f 72 e0 07", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslldq_xmm_imm", hex: "66 0f 73 f8 03", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrldq_xmm_imm", hex: "66 0f 73 d8 03", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllw_xmm_xmm", hex: "66 0f f1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pslld_xmm_xmm", hex: "66 0f f2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psllq_xmm_xmm", hex: "66 0f f3 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlw_xmm_xmm", hex: "66 0f d1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrld_xmm_xmm", hex: "66 0f d2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrlq_xmm_xmm", hex: "66 0f d3 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psraw_xmm_xmm", hex: "66 0f e1 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/psrad_xmm_xmm", hex: "66 0f e2 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    // SSE2 shuffles, unpacks, packs
+    { formId: "sse2/pshufd_xmm_xmm_imm", hex: "66 0f 70 c1 93", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pshuflw_xmm_xmm_imm", hex: "f2 0f 70 c1 b1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/pshufhw_xmm_xmm_imm", hex: "f3 0f 70 c1 4e", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklbw_xmm_xmm", hex: "66 0f 60 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhbw_xmm_xmm", hex: "66 0f 68 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklwd_xmm_xmm", hex: "66 0f 61 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhwd_xmm_xmm", hex: "66 0f 69 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckldq_xmm_xmm", hex: "66 0f 62 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhdq_xmm_xmm", hex: "66 0f 6a c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpcklqdq_xmm_xmm", hex: "66 0f 6c c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/punpckhqdq_xmm_xmm", hex: "66 0f 6d c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packsswb_xmm_xmm", hex: "66 0f 63 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packuswb_xmm_xmm", hex: "66 0f 67 c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+    { formId: "sse2/packssdw_xmm_xmm", hex: "66 0f 6b c1", mode: "linear", requiredFeatures: SSE2, flagPolicy: "all", width: 64, buildCases: () => sseCases() },
+
+    // AVX2 three-operand integer forms, 256-bit and VEX.128 (dst = vvvv op rm)
+    { formId: "avx2/vpand_ymm_ymm_ymm", hex: "c5 f5 db c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_ymm_ymm_m256", hex: "c5 f5 db 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_xmm_xmm_xmm", hex: "c5 f1 db c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpand_xmm_xmm_m128", hex: "c5 f1 db 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_ymm_ymm_ymm", hex: "c5 f5 df c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_ymm_ymm_m256", hex: "c5 f5 df 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_xmm_xmm_xmm", hex: "c5 f1 df c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpandn_xmm_xmm_m128", hex: "c5 f1 df 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_ymm_ymm_ymm", hex: "c5 f5 eb c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_ymm_ymm_m256", hex: "c5 f5 eb 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_xmm_xmm_xmm", hex: "c5 f1 eb c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpor_xmm_xmm_m128", hex: "c5 f1 eb 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_ymm_ymm_ymm", hex: "c5 f5 ef c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_ymm_ymm_m256", hex: "c5 f5 ef 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_xmm_xmm_xmm", hex: "c5 f1 ef c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpxor_xmm_xmm_m128", hex: "c5 f1 ef 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_ymm_ymm_ymm", hex: "c5 f5 74 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_ymm_ymm_m256", hex: "c5 f5 74 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_xmm_xmm_xmm", hex: "c5 f1 74 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqb_xmm_xmm_m128", hex: "c5 f1 74 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_ymm_ymm_ymm", hex: "c5 f5 64 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_ymm_ymm_m256", hex: "c5 f5 64 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_xmm_xmm_xmm", hex: "c5 f1 64 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtb_xmm_xmm_m128", hex: "c5 f1 64 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_ymm_ymm_ymm", hex: "c5 f5 fc c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_ymm_ymm_m256", hex: "c5 f5 fc 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_xmm_xmm_xmm", hex: "c5 f1 fc c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddb_xmm_xmm_m128", hex: "c5 f1 fc 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_ymm_ymm_ymm", hex: "c5 f5 d4 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_ymm_ymm_m256", hex: "c5 f5 d4 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_xmm_xmm_xmm", hex: "c5 f1 d4 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddq_xmm_xmm_m128", hex: "c5 f1 d4 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_ymm_ymm_ymm", hex: "c5 f5 f8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_ymm_ymm_m256", hex: "c5 f5 f8 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_xmm_xmm_xmm", hex: "c5 f1 f8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubb_xmm_xmm_m128", hex: "c5 f1 f8 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_ymm_ymm_ymm", hex: "c5 f5 da c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_ymm_ymm_m256", hex: "c5 f5 da 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_xmm_xmm_xmm", hex: "c5 f1 da c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminub_xmm_xmm_m128", hex: "c5 f1 da 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_ymm_ymm_ymm", hex: "c5 f5 de c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_ymm_ymm_m256", hex: "c5 f5 de 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_xmm_xmm_xmm", hex: "c5 f1 de c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxub_xmm_xmm_m128", hex: "c5 f1 de 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_ymm_ymm_ymm", hex: "c5 f5 f6 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_ymm_ymm_m256", hex: "c5 f5 f6 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_xmm_xmm_xmm", hex: "c5 f1 f6 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsadbw_xmm_xmm_m128", hex: "c5 f1 f6 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 immediate shifts (dst = vvvv, source = rm)
+    { formId: "avx2/vpsrlw_ymm_ymm_imm", hex: "c5 fd 71 d1 04", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlw_xmm_xmm_imm", hex: "c5 f9 71 d1 04", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrldq_ymm_ymm_imm", hex: "c5 fd 73 d9 08", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrldq_xmm_xmm_imm", hex: "c5 f9 73 d9 08", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 bitmask extraction
+    { formId: "avx2/vpmovmskb_r32_ymm", hex: "c5 fd d7 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmovmskb_r32_xmm", hex: "c5 f9 d7 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 vector moves (VEX.128 destinations zero bits 255:128)
+    { formId: "avx2/vmovdqa_ymm_ymm", hex: "c5 fd 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_ymm_m256", hex: "c5 fd 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_m256_ymm", hex: "c5 fd 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_xmm_xmm", hex: "c5 f9 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_xmm_m128", hex: "c5 f9 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqa_m128_xmm", hex: "c5 f9 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_ymm_ymm", hex: "c5 fe 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_ymm_m256", hex: "c5 fe 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_m256_ymm", hex: "c5 fe 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_xmm_xmm", hex: "c5 fa 6f c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_xmm_m128", hex: "c5 fa 6f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovdqu_m128_xmm", hex: "c5 fa 7f 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_xmm_r32", hex: "c5 f9 6e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_r32_xmm", hex: "c5 f9 7e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_xmm_m32", hex: "c5 f9 6e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovd_m32_xmm", hex: "c5 f9 7e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_xmm_r64", hex: "c4 e1 f9 6e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_r64_xmm", hex: "c4 e1 f9 7e c0", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_xmm_m64", hex: "c4 e1 f9 6e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vmovq_m64_xmm", hex: "c4 e1 f9 7e 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 broadcasts
+    { formId: "avx2/vpbroadcastb_ymm_xmm", hex: "c4 e2 7d 78 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_ymm_m8", hex: "c4 e2 7d 78 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_xmm_xmm", hex: "c4 e2 79 78 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastb_xmm_m8", hex: "c4 e2 79 78 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_ymm_xmm", hex: "c4 e2 7d 58 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_ymm_m32", hex: "c4 e2 7d 58 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_xmm_xmm", hex: "c4 e2 79 58 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastd_xmm_m32", hex: "c4 e2 79 58 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_ymm_xmm", hex: "c4 e2 7d 59 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_ymm_m64", hex: "c4 e2 7d 59 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_xmm_xmm", hex: "c4 e2 79 59 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastq_xmm_m64", hex: "c4 e2 79 59 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vbroadcasti128_ymm_m128", hex: "c4 e2 7d 5a 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // AVX2 lane extraction and upper-lane zeroing
+    { formId: "avx2/vextracti128_xmm_ymm_imm", hex: "c4 e3 7d 39 c8 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vextracti128_m128_ymm_imm", hex: "c4 e3 7d 39 0f 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vzeroupper", hex: "c5 f8 77", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+
+    // Phase 4 AVX2 extended integer, shuffle, permute, shift, broadcast, and vptest forms
+    { formId: "avx2/vpaddw_ymm_ymm_ymm", hex: "c5 f5 fd c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddd_ymm_ymm_ymm", hex: "c5 f5 fe c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubw_ymm_ymm_ymm", hex: "c5 f5 f9 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubd_ymm_ymm_ymm", hex: "c5 f5 fa c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubq_ymm_ymm_ymm", hex: "c5 f5 fb c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddusb_ymm_ymm_ymm", hex: "c5 f5 dc c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddusw_ymm_ymm_ymm", hex: "c5 f5 dd c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubusb_ymm_ymm_ymm", hex: "c5 f5 d8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubusw_ymm_ymm_ymm", hex: "c5 f5 d9 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddsb_ymm_ymm_ymm", hex: "c5 f5 ec c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpaddsw_ymm_ymm_ymm", hex: "c5 f5 ed c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubsb_ymm_ymm_ymm", hex: "c5 f5 e8 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsubsw_ymm_ymm_ymm", hex: "c5 f5 e9 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminuw_ymm_ymm_ymm", hex: "c4 e2 75 3a c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminud_ymm_ymm_ymm", hex: "c4 e2 75 3b c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminsb_ymm_ymm_ymm", hex: "c4 e2 75 38 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminsw_ymm_ymm_ymm", hex: "c5 f5 ea c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpminsd_ymm_ymm_ymm", hex: "c4 e2 75 39 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxuw_ymm_ymm_ymm", hex: "c4 e2 75 3e c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxud_ymm_ymm_ymm", hex: "c4 e2 75 3f c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxsb_ymm_ymm_ymm", hex: "c4 e2 75 3c c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxsw_ymm_ymm_ymm", hex: "c5 f5 ee c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmaxsd_ymm_ymm_ymm", hex: "c4 e2 75 3d c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmullw_ymm_ymm_ymm", hex: "c5 f5 d5 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmulld_ymm_ymm_ymm", hex: "c4 e2 75 40 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpmuludq_ymm_ymm_ymm", hex: "c5 f5 f4 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqw_ymm_ymm_ymm", hex: "c5 f5 75 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqd_ymm_ymm_ymm", hex: "c5 f5 76 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpeqq_ymm_ymm_ymm", hex: "c4 e2 75 29 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtw_ymm_ymm_ymm", hex: "c5 f5 65 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtd_ymm_ymm_ymm", hex: "c5 f5 66 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpcmpgtq_ymm_ymm_ymm", hex: "c4 e2 75 37 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vptest_xmm_xmm", hex: "c4 e2 79 17 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vptest_ymm_ymm", hex: "c4 e2 7d 17 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vptest_ymm_m256", hex: "c4 e2 7d 17 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshufb_xmm_xmm_xmm", hex: "c4 e2 71 00 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshufb_ymm_ymm_ymm", hex: "c4 e2 75 00 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshufb_ymm_ymm_m256", hex: "c4 e2 75 00 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshufd_ymm_ymm_imm", hex: "c5 fd 70 c1 93", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshuflw_ymm_ymm_imm", hex: "c5 ff 70 c1 b1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpshufhw_ymm_ymm_imm", hex: "c5 fe 70 c1 4e", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpalignr_ymm_ymm_ymm_imm", hex: "c4 e3 75 0f c2 05", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpcklbw_ymm_ymm_ymm", hex: "c5 f5 60 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpckhbw_ymm_ymm_ymm", hex: "c5 f5 68 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpcklwd_ymm_ymm_ymm", hex: "c5 f5 61 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpckhwd_ymm_ymm_ymm", hex: "c5 f5 69 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpckldq_ymm_ymm_ymm", hex: "c5 f5 62 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpckhdq_ymm_ymm_ymm", hex: "c5 f5 6a c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpcklqdq_ymm_ymm_ymm", hex: "c5 f5 6c c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpunpckhqdq_ymm_ymm_ymm", hex: "c5 f5 6d c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpacksswb_ymm_ymm_ymm", hex: "c5 f5 63 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpackuswb_ymm_ymm_ymm", hex: "c5 f5 67 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpackssdw_ymm_ymm_ymm", hex: "c5 f5 6b c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpackusdw_ymm_ymm_ymm", hex: "c4 e2 75 2b c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpermq_ymm_ymm_imm", hex: "c4 e3 fd 00 c1 93", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpermd_ymm_ymm_ymm", hex: "c4 e2 75 36 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vperm2i128_ymm_ymm_ymm_imm", hex: "c4 e3 75 46 c2 31", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vinserti128_ymm_ymm_xmm_imm", hex: "c4 e3 75 38 c2 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vinserti128_ymm_ymm_m128_imm", hex: "c4 e3 75 38 07 01", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastw_ymm_xmm", hex: "c4 e2 7d 79 c1", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpbroadcastw_ymm_m16", hex: "c4 e2 7d 79 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllw_ymm_ymm_imm", hex: "c5 fd 71 f1 05", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpslld_ymm_ymm_imm", hex: "c5 fd 72 f1 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllq_ymm_ymm_imm", hex: "c5 fd 73 f1 11", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrld_ymm_ymm_imm", hex: "c5 fd 72 d1 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlq_ymm_ymm_imm", hex: "c5 fd 73 d1 11", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsraw_ymm_ymm_imm", hex: "c5 fd 71 e1 05", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrad_ymm_ymm_imm", hex: "c5 fd 72 e1 07", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpslldq_ymm_ymm_imm", hex: "c5 fd 73 f9 03", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllw_ymm_ymm_xmm", hex: "c5 f5 f1 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpslld_ymm_ymm_xmm", hex: "c5 f5 f2 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllq_ymm_ymm_xmm", hex: "c5 f5 f3 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlw_ymm_ymm_xmm", hex: "c5 f5 d1 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrld_ymm_ymm_xmm", hex: "c5 f5 d2 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlq_ymm_ymm_xmm", hex: "c5 f5 d3 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsraw_ymm_ymm_xmm", hex: "c5 f5 e1 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrad_ymm_ymm_xmm", hex: "c5 f5 e2 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllvd_ymm_ymm_ymm", hex: "c4 e2 75 47 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsllvq_ymm_ymm_ymm", hex: "c4 e2 f5 47 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlvd_ymm_ymm_ymm", hex: "c4 e2 75 45 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsrlvq_ymm_ymm_ymm", hex: "c4 e2 f5 45 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    { formId: "avx2/vpsravd_ymm_ymm_ymm", hex: "c4 e2 75 46 c2", mode: "linear", requiredFeatures: AVX2, flagPolicy: "all", width: 64, buildCases: () => avx2Cases() },
+    // BMI2 bzhi and POPCNT (x86-64-v2 / x86-64-v3)
+    { formId: "bmi/bzhi_r32", hex: "c4 e2 70 f5 c2", mode: "linear", requiredFeatures: ["lm", "bmi2"], flagPolicy: "bmi", width: 32, buildCases: () => bitscanCases(32, false) },
+    { formId: "bmi/bzhi_r64", hex: "c4 e2 f0 f5 c2", mode: "linear", requiredFeatures: ["lm", "bmi2"], flagPolicy: "bmi", width: 64, buildCases: () => bitscanCases(64, false) },
+    { formId: "popcnt/r16", hex: "66 f3 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "popcnt/r32", hex: "f3 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "popcnt/r64", hex: "f3 48 0f b8 c1", mode: "linear", requiredFeatures: ["lm", "popcnt"], flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+  );
+
   return forms;
 }
+
+const AVX512_EXACT_CATALOG: readonly { formId: string; hex: string }[] = [
+  { formId: "avx512/kmovb", hex: "c5 f9 92 c8" },
+  { formId: "avx512/kmovw", hex: "c5 f8 92 c8" },
+  { formId: "avx512/kmovd", hex: "c5 fb 92 c8" },
+  { formId: "avx512/kmovq", hex: "c4 e1 fb 92 c8" },
+  { formId: "avx512/kortestb", hex: "c5 f9 98 ca" },
+  { formId: "avx512/kortestw", hex: "c5 f8 98 ca" },
+  { formId: "avx512/kortestd", hex: "c4 e1 f9 98 ca" },
+  { formId: "avx512/kortestq", hex: "c4 e1 f8 98 ca" },
+  { formId: "avx512/korq", hex: "c4 e1 ed 45 cb" },
+  { formId: "avx512/kandq", hex: "c4 e1 ed 41 cb" },
+  { formId: "avx512/kandnq", hex: "c4 e1 ed 42 cb" },
+  { formId: "avx512/kxorq", hex: "c4 e1 ed 47 cb" },
+  { formId: "avx512/kxnorq", hex: "c4 e1 ed 46 cb" },
+  { formId: "avx512/knotq", hex: "c4 e1 f8 44 ca" },
+  { formId: "avx512/kshiftlq", hex: "c4 e3 f9 33 ca 03" },
+  { formId: "avx512/kshiftrq", hex: "c4 e3 f9 31 ca 03" },
+  { formId: "avx512/vmovdqu8_load", hex: "62 f1 7f c9 6f 07" },
+  { formId: "avx512/vmovdqu8_store", hex: "62 f1 7f 49 7f 07" },
+  { formId: "avx512/vmovdqu32_load", hex: "62 f1 7e c9 6f 07" },
+  { formId: "avx512/vmovdqu32_store", hex: "62 f1 7e 49 7f 07" },
+  { formId: "avx512/vmovdqu64_load", hex: "62 f1 fe 48 6f 07" },
+  { formId: "avx512/vmovdqu64_store", hex: "62 f1 fe 48 7f 07" },
+  { formId: "avx512/vmovdqa64_load", hex: "62 f1 fd 48 6f 07" },
+  { formId: "avx512/vmovdqa64_store", hex: "62 f1 fd 48 7f 07" },
+  { formId: "avx512/vpmovzxwd", hex: "62 f2 7d 48 33 c1" },
+  { formId: "avx512/vpandd", hex: "62 f1 75 48 db c2" },
+  { formId: "avx512/vpandq", hex: "62 f1 f5 48 db c2" },
+  { formId: "avx512/vpandnd", hex: "62 f1 75 48 df c2" },
+  { formId: "avx512/vpandnq", hex: "62 f1 f5 48 df c2" },
+  { formId: "avx512/vpord", hex: "62 f1 75 48 eb c2" },
+  { formId: "avx512/vporq", hex: "62 f1 f5 48 eb c2" },
+  { formId: "avx512/vpxord", hex: "62 f1 75 48 ef c2" },
+  { formId: "avx512/vpxorq", hex: "62 f1 f5 c9 ef c2" },
+  { formId: "avx512/vpaddb", hex: "62 f1 75 48 fc c2" },
+  { formId: "avx512/vpaddq", hex: "62 f1 f5 48 d4 c2" },
+  { formId: "avx512/vpsubb", hex: "62 f1 75 48 f8 c2" },
+  { formId: "avx512/vpminub", hex: "62 f1 75 48 da c2" },
+  { formId: "avx512/vpmaxub", hex: "62 f1 75 48 de c2" },
+  { formId: "avx512/vpmulld", hex: "62 f2 75 48 40 c2" },
+  { formId: "avx512/vpshufb", hex: "62 f2 75 48 00 c2" },
+  { formId: "avx512/vpsrlw", hex: "62 f1 7d 48 71 d1 04" },
+  { formId: "avx512/vpsrld", hex: "62 f1 7d 48 72 d1 04" },
+  { formId: "avx512/vpslld", hex: "62 f1 7d 48 72 f1 04" },
+  { formId: "avx512/vpsrldq", hex: "62 f1 7d 48 73 d9 04" },
+  { formId: "avx512/vpsllvd", hex: "62 f2 75 48 47 c2" },
+  { formId: "avx512/vpbroadcastb", hex: "62 f2 7d 48 7a c6" },
+  { formId: "avx512/vpbroadcastd", hex: "62 f2 7d 48 7c c6" },
+  { formId: "avx512/vpbroadcastq", hex: "62 f2 fd 48 7c c6" },
+  { formId: "avx512/vbroadcasti32x4", hex: "62 f2 7d 48 5a 07" },
+  { formId: "avx512/vpcmpeqb", hex: "62 f1 7d 48 74 c9" },
+  { formId: "avx512/vpcmpgtb", hex: "62 f1 7d 48 64 c9" },
+  { formId: "avx512/vpcmpb", hex: "62 f3 7d 48 3f c9 04" },
+  { formId: "avx512/vpcmpub", hex: "62 f3 7d 48 3e c9 02" },
+  { formId: "avx512/vptestmb", hex: "62 f2 7d 48 26 c9" },
+  { formId: "avx512/vptestnmb", hex: "62 f2 7e 48 26 c9" },
+  { formId: "avx512/vptestmd", hex: "62 f2 7d 48 27 c9" },
+  { formId: "avx512/vptestmq", hex: "62 f2 fd 48 27 c9" },
+  { formId: "avx512/vpmovb2m", hex: "62 f2 7e 48 29 c8" },
+];
 
 function compareFlags(
   spec: FormSpec,
@@ -652,6 +1139,28 @@ function compareFlags(
   if (spec.flagPolicy === "all" || spec.flagPolicy === "incdec") {
     if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
     if (modelFlags.pf !== cpuFlags.pf) return `PF model=${String(modelFlags.pf)} cpu=${String(cpuFlags.pf)}`;
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+    if (modelFlags.sf !== cpuFlags.sf) return `SF model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
+    if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "bitscan") {
+    // Per Intel SDM Vol. 2A `BSF`/`BSR`: ZF is defined (`src_slice == 0`); CF/OF/SF/PF/AF are undefined.
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "tzlzcnt") {
+    // Per Intel SDM Vol. 2A/2B `TZCNT`/`LZCNT`: CF (`src == 0`) and ZF (`dst == 0`) are defined; SF/OF/PF/AF undefined.
+    if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "bmi") {
+    // Per Intel SDM Vol. 2A `BLSR`/`BLSI`/`BLSMSK`/`ANDN`: CF, ZF, SF, OF are defined; PF/AF are undefined.
+    if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
     if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
     if (modelFlags.sf !== cpuFlags.sf) return `SF model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
     if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
@@ -751,8 +1260,11 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
   for (let i = 0; i < cases.length; i++) {
     const tc = cases[i] as CpuInputCase;
     const cpu = cpuOuts[i] as (typeof cpuOuts)[number];
+    const ymmIn = new Uint32Array(128);
+    if (tc.ymm !== undefined) ymmIn.set(tc.ymm);
     const modelIn: X64ConcreteState = {
       regs: tc.regs.map((w) => ({ lo: w.lo >>> 0, hi: w.hi >>> 0 })),
+      ymm: ymmIn,
       flags: { ...tc.flags },
       mem: new Uint8Array(tc.mem),
       memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
@@ -768,11 +1280,11 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
     );
     const model = modelRes.state;
 
-    // 1. Compare all 16 GPRs bit-for-bit.
+    // 1. Compare all 16 GPRs bit-for-bit (masking undefined dst on zero-source bsf/bsr).
+    const bsfZeroDst = spec.flagPolicy === "bitscan" && model.flags.zf ? gprIndex("rax") : -1;
     for (let r = 0; r < 16; r++) {
-      // Note: `ret` in `evalX64Ir` sets `halted = true` without popping guest `rsp` (leaf contract),
-      // while the real CPU `ret` pops the return address (`rsp += 8`). Check `ret` explicitly below.
       if (spec.mode === "ret" && r === gprIndex("rsp")) continue;
+      if (r === bsfZeroDst) continue;
       const m = model.regs[r] as U64Word;
       const c = cpu.regs[r] as U64Word;
       if (m.lo !== c.lo || m.hi !== c.hi) {
@@ -781,6 +1293,21 @@ function verifyFormAgainstRealCpu(spec: FormSpec): number {
             `model=${m.hi.toString(16).padStart(8, "0")}_${m.lo.toString(16).padStart(8, "0")} ` +
             `cpu=${c.hi.toString(16).padStart(8, "0")}_${c.lo.toString(16).padStart(8, "0")}`,
         );
+      }
+    }
+
+    // 1b. Compare all 16 vector registers bit-for-bit (256-bit ymm when host has AVX, 128-bit xmm otherwise).
+    const wordsPerReg = hostSupportsAvx() ? 8 : 4;
+    for (let vr = 0; vr < 16; vr++) {
+      for (let wi = 0; wi < wordsPerReg; wi++) {
+        const mw = model.ymm[vr * 8 + wi]!;
+        const cw = cpu.ymm[vr * 8 + wi]!;
+        if (mw !== cw) {
+          assert.fail(
+            `${spec.formId} (${spec.hex}) case ${String(i)} YMM${String(vr)}[word ${String(wi)}] mismatch: ` +
+              `model=0x${mw.toString(16).padStart(8, "0")} cpu=0x${cw.toString(16).padStart(8, "0")}`,
+          );
+        }
       }
     }
 
@@ -907,6 +1434,52 @@ test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0
     covered.add(spec.formId);
   }
 
+  // Cover 100% of AVX-512 exact forms: verify exact lifting + IR evaluation everywhere, and execute
+  // directly on real AVX-512 silicon whenever the host CPU exposes AVX-512 F/BW/CD/DQ/VL + OSXSAVE.
+  const canRunAvx512 = hostSupportsAvx512();
+  for (const entry of AVX512_EXACT_CATALOG) {
+    assert.equal(covered.has(entry.formId), false, `duplicate formId in AVX-512 catalog: ${entry.formId}`);
+    const { insn, lifted } = decodeOneLifted(entry.hex, 0);
+    assert.equal(classifyExactFormId(insn, lifted), entry.formId);
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO, 0);
+    const zmm = new Uint32Array(512);
+    for (let w = 0; w < 512; w++) zmm[w] = ((w * 0x1020305) ^ 0xa5a55a5a) >>> 0;
+    const k = Array.from({ length: 8 }, (_, idx) => u64FromLoHi((0x0f0f3355 + idx * 0x11111111) >>> 0, (0xaa5500ff ^ (idx * 0x1010101)) >>> 0));
+    const mem = new Uint8Array(CPU_SCRATCH_SIZE);
+    for (let b = 0; b < CPU_SCRATCH_SIZE; b++) mem[b] = (b * 37 + 11) & 0xff;
+    const ymm = new Uint32Array(128);
+    for (let r = 0; r < 16; r++) for (let w = 0; w < 8; w++) ymm[r * 8 + w] = zmm[r * 16 + w]!;
+    const modelIn: X64ConcreteState = {
+      regs: regs.map((w) => u64FromLoHi(w.lo, w.hi)),
+      ymm,
+      zmm: new Uint32Array(zmm),
+      k: k.map((w) => u64FromLoHi(w.lo, w.hi)),
+      flags: { ...ZERO_FLAGS },
+      mem: new Uint8Array(mem),
+      memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
+      rip: 0,
+      halted: false,
+      indirectTarget: null,
+    };
+    const irRes = evalX64Ir(lifted, modelIn);
+    assert.equal(irRes.ok, true, irRes.ok ? "" : `${entry.formId}: ${irRes.message}`);
+    if (canRunAvx512 && irRes.ok) {
+      const tc: Avx512CpuInputCase = { regs, zmm, k, flags: ZERO_FLAGS, mem };
+      const cpu = runAvx512BatchOnRealCpu(entry.hex, [tc])[0]!;
+      for (let r = 0; r < 16; r++) assert.deepEqual(irRes.state.regs[r], cpu.regs[r], `${entry.formId} GPR ${String(r)}`);
+      for (let w = 0; w < 512; w++) assert.equal(irRes.state.zmm![w], cpu.zmm[w], `${entry.formId} zmm[${String(w)}]`);
+      for (let i = 0; i < 8; i++) assert.deepEqual(irRes.state.k![i], cpu.k[i], `${entry.formId} k${String(i)}`);
+      assert.deepEqual(irRes.state.mem, cpu.mem, `${entry.formId} mem`);
+      assert.equal(irRes.state.flags.cf, cpu.flags.cf, `${entry.formId} CF`);
+      assert.equal(irRes.state.flags.zf, cpu.flags.zf, `${entry.formId} ZF`);
+      assert.equal(irRes.state.flags.sf, cpu.flags.sf, `${entry.formId} SF`);
+      assert.equal(irRes.state.flags.of, cpu.flags.of, `${entry.formId} OF`);
+      totalExecutions += 1;
+    }
+    covered.add(entry.formId);
+  }
+
   const untested = EXACT_X64_FORM_IDS.filter((id) => !covered.has(id));
   assert.deepEqual(untested, [], `untested exact-tier forms: ${untested.join(", ")}`);
   assert.equal(covered.size, EXACT_X64_FORM_IDS.length);
@@ -970,6 +1543,7 @@ test("step3 model vs real x86-64 CPU: all 16 condition codes (jcc, setcc, cmovcc
     const cpu = runBatchOnRealCpu(hex, "linear", [tc])[0]!;
     const modelRes = evalX64Ir(lifted, {
       regs: tc.regs.map((w) => ({ lo: w.lo, hi: w.hi })),
+      ymm: new Uint32Array(128),
       flags: { ...tc.flags },
       mem: new Uint8Array(tc.mem),
       memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
@@ -980,6 +1554,43 @@ test("step3 model vs real x86-64 CPU: all 16 condition codes (jcc, setcc, cmovcc
     assert.equal(modelRes.ok, true);
     assert.deepEqual(modelRes.state.regs[gprIndex("rax")], cpu.regs[gprIndex("rax")]);
     assert.equal(cpu.regs[gprIndex("rax")]!.lo, HARNESS_IUT_VA + 7 + 0x10);
+  }
+});
+
+test("step3 guard-page boundary and #GP alignment faults on real x86-64 CPU", () => {
+  // 1. Right-aligned 16-byte load at 0x407000 - 16 against PROT_NONE guard page 0x407000 succeeds.
+  {
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_GUARD_BASE_LO + 112, 0); // 0x406ff0 = 0x407000 - 16
+    const mem = emptyMem();
+    for (let i = 0; i < 16; i++) mem[112 + i] = (0xa0 + i) & 0xff;
+    const out = runBatchOnRealCpu("f3 0f 6f 07", "linear", [{ regs, flags: ZERO_FLAGS, mem }], {
+      guardAlignedScratch: true,
+    })[0]!;
+    assert.equal(out.ymm[0], 0xa3a2a1a0);
+    assert.equal(out.ymm[3], 0xafaeada0 + 0x0c);
+  }
+  // 2. 1-byte overrun at 0x407000 - 15 into PROT_NONE guard page 0x407000 traps with SIGSEGV.
+  {
+    const regs = baseRegs();
+    regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_GUARD_BASE_LO + 113, 0); // 0x406ff1 -> spills 1 byte into 0x407000
+    const fault = runFaultCheckOnRealCpu("f3 0f 6f 07", { regs, flags: ZERO_FLAGS, mem: emptyMem() }, {
+      guardAlignedScratch: true,
+    });
+    assert.equal(fault.signal, "SIGSEGV", `expected SIGSEGV on guard-page overrun, got status=${String(fault.status)} signal=${String(fault.signal)}`);
+  }
+  // 3. Misaligned movdqa xmm0, [rdi] at 0x406004 traps with SIGSEGV (#GP), while aligned 0x406000 succeeds.
+  {
+    const regsOk = baseRegs();
+    regsOk[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO, 0);
+    const okRes = runFaultCheckOnRealCpu("66 0f 6f 07", { regs: regsOk, flags: ZERO_FLAGS, mem: emptyMem() });
+    assert.equal(okRes.status, 0);
+    assert.equal(okRes.signal, null);
+
+    const regsBad = baseRegs();
+    regsBad[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO + 4, 0);
+    const badRes = runFaultCheckOnRealCpu("66 0f 6f 07", { regs: regsBad, flags: ZERO_FLAGS, mem: emptyMem() });
+    assert.equal(badRes.signal, "SIGSEGV", `expected SIGSEGV (#GP) on misaligned movdqa, got status=${String(badRes.status)} signal=${String(badRes.signal)}`);
   }
 });
 
@@ -1028,5 +1639,5 @@ test("step3 catalog completeness: every exact-tier instruction across all 83 cat
       assert.ok(id !== null && known.has(id), `${f} @${String(insn.offset)} (${insn.opClass}/${insn.opName}): unclassified form ${String(id)}`);
     }
   }
-  assert.equal(exactCount, 2039);
+  assert.equal(exactCount, 2150);
 });

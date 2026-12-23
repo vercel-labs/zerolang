@@ -28,6 +28,7 @@ on the built-in interpreter.
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
+| `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
 | `zero catalog place` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Pins a bundle's bytes into a project range and publishes a revision that records it |
@@ -42,6 +43,7 @@ on the built-in interpreter.
 | `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
 | `zero new` | | [Project commands](/docs/cli/project-commands) | Starts a project from a template and reports the starter and the next command |
 | `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
+| `zero project-abi` | | [Project commands](/docs/cli/project-commands) | Rewrites a raw-range project's `abi` to another ISA profile |
 | `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit` | | [Project commands](/docs/cli/project-commands) | Replaces bytes in place, verifies, and publishes a revision |
 | `zero write` | | [Project commands](/docs/cli/project-commands) | Replaces a range's bytes, sets its used length, and refills its slack |
@@ -52,9 +54,10 @@ on the built-in interpreter.
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 | `zero pack` | | [WebAssembly hex tools](/docs/wasm/hex-tools) | Writes exact raw bytes from an authored `.hex` file to `--out` |
 | `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
-| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core and SIMD module against a target and profile |
-| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `.wasm` module on the built-in interpreter |
-| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a wasm32 leaf or module under a profile |
+| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, or Memory64 module against a target and profile |
+| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32` or `wasm64` `.wasm` module on the built-in interpreter |
+| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32` or `wasm64` leaf or module under a profile |
+| `zero coverage merge` | | [Artifact contract](/docs/artifact-contract) | Merges `zerolang-covraw-v1` machine-code counter files with lineage checking |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -67,8 +70,8 @@ change or be removed without a major release.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, and `wasm32` (`docs/experimental/hex-index.md`) |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, and `wasm32` ([Proving routines](/docs/prove)) |
+| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` (`docs/experimental/hex-index.md`) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` ([Proving routines](/docs/prove)) |
 
 ## Exit codes
 
@@ -103,17 +106,47 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.14.3","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.16.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.14.3","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.16.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.14.3 (linux-x86_64)`, where the value
+Without `--json`, `zero --version` prints one line, `zero 0.16.0 (linux-x86_64)`, where the value
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
+
+## `zero host-features`
+
+Read-only. Prints the host platform and architecture, which probe named the CPU features, the ISA
+levels the host supports, and every ISA profile with whether this host can verify and run it.
+
+```sh
+$ zero host-features --json
+```
+
+The report holds:
+
+| Field | Meaning |
+| --- | --- |
+| `platform`, `arch` | The host the binary runs on, such as `linux` and `x64` |
+| `guest_exec_available` | Whether `guest-exec` is found beside the binary |
+| `probe_source` | `guest-exec` when the helper answered `--probe-features`, `proc-cpuinfo` when the binary read `/proc/cpuinfo` instead, or `none` when neither answered |
+| `supported_isa_levels` | The ISA levels the host supports, from `x86-64-v1` through `x86-64-v4`, or `armv8-a` on Linux AArch64 |
+| `features` | The CPU feature names the probe reported, sorted |
+| `profiles` | One row per ISA profile, with `profile`, `target`, `required_isa`, `scope`, `can_verify`, `can_run`, `runtime`, and `missing_features` |
+
+`can_verify` is true for every profile, because verification is static. `can_run` is true only when
+the host holds the features the profile needs and a guest can run the code. `scope` is `full` for
+every shipped profile, including `zerolang-avx512-v1`. `runtime` is `native-guest-exec`, `arm64-emulator`,
+`unavailable-cpu`, or `missing-guest-exec`. For an x86-64 profile this host cannot run,
+`missing_features` names what it lacks, such as `avx512f`, or `linux-x86_64-host` on another
+platform. Both AArch64 profiles report `can_run: true` on every host, because the built-in emulator
+runs them.
+
+Without `--json`, the command prints the same facts as one line per profile.
 
 ## Flag index
 
@@ -122,7 +155,7 @@ commands in the first position, not flags that a command takes after its name.
 
 | Flag | Commands |
 | --- | --- |
-| `--abi` | `create` |
+| `--abi` | `create`, `project-abi` |
 | `--all` | `skills get` |
 | `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--allow-syscalls` | `run-elf`, `fuzz` |
@@ -193,7 +226,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
-| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
+| `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |
 | `--require-padded` | `validate-wasm` |

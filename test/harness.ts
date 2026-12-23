@@ -259,4 +259,5 @@ export const CASES: readonly (readonly string[])[] = [
   ["skills", "path", "zerolang"],
   ["skills", "get", "zerolang-programs"],
   ["skills", "install"],
+  ["mcp", "--extra"],
 ];

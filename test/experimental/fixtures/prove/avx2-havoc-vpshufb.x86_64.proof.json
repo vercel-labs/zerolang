@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {},
+  "ret_bindings": { "out": "rax" },
+  "invariants": []
+}

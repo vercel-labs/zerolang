@@ -31,6 +31,7 @@ import {
 import {
   ARM64_SCRATCH_BASE_LO,
   ARM64_SCRATCH_SIZE,
+  buildArm64LinuxRunnerWords,
   checkArm64CpuFeatures,
   probeArm64HostFeatures,
   runArm64BatchOnOldEmu,
@@ -40,6 +41,9 @@ import {
   type Arm64HarnessMode,
   type Arm64InputCase,
 } from "./arm64-cpu-oracle.ts";
+import { stepCpu } from "../src/arm64/emu/cpu.ts";
+import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
+import { Arm64Cpu, STEP_OK, STEP_SVC } from "../src/arm64/emu/state.ts";
 
 type Arm64FormSpec = {
   formId: string;
@@ -383,6 +387,153 @@ function buildArm64FormCatalog(): Arm64FormSpec[] {
     { formId: "jcc/tbz", word: 0x36380081, mode: "branch", requiredFeatures: BASE, buildCases: () => [0, 0x80, 0xff].map((v) => { const r = baseRegs(); r[1] = u64FromLoHi(v, 0); return { regs: r, flags: ZERO_FLAGS, mem: emptyMem() }; }) }, // tbz w1, #7, +16
     { formId: "jcc/tbnz", word: 0x37380081, mode: "branch", requiredFeatures: BASE, buildCases: () => [0, 0x80, 0xff].map((v) => { const r = baseRegs(); r[1] = u64FromLoHi(v, 0); return { regs: r, flags: ZERO_FLAGS, mem: emptyMem() }; }) }, // tbnz w1, #7, +16
     { formId: "ret/ret", word: 0xd65f03c0, mode: "ret", requiredFeatures: BASE, buildCases: () => [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() }] }, // ret
+
+    // NEON integer exact-tier forms (`zerolang-neon-arm64-v1`)
+    ...buildNeonFormSpecs(),
+  ];
+}
+
+function buildNeonVecs(seed: number): Uint32Array {
+  const v = new Uint32Array(128);
+  let x = (seed ^ 0x9e3779b9) >>> 0;
+  for (let i = 0; i < 128; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    v[i] = x;
+  }
+  // Seed v0..v3 and v31 with boundary bytes (0x00, 0x7f, 0x80, 0xff, and TBL indices {0,15,16,31,32,47,48,63,64,127,128,255})
+  if (seed === 0) {
+    v[0] = 0x007f80ff;
+    v[1] = 0x01fe807f;
+    v[2] = 0x10203040;
+    v[3] = 0xdeadbeef;
+    v[4] = 0x00010203;
+    v[5] = 0x80818283;
+    v[6] = 0x7f7e7d7c;
+    v[7] = 0xfffefdfc;
+    // v2 = TBL edge indices: 0,15,16,31, 32,47,48,63, 64,127,128,255, 1,14,62,200
+    v[8] = 0x1f100f00;
+    v[9] = 0x3f302f20;
+    v[10] = 0xff807f40;
+    v[11] = 0xc83e0e01;
+    // v31 = distinct sentinel for register-wraparound checks
+    v[124] = 0xa1a2a3a4;
+    v[125] = 0xb1b2b3b4;
+    v[126] = 0xc1c2c3c4;
+    v[127] = 0xd1d2d3d4;
+  }
+  return v;
+}
+
+function buildNeonCases(): Arm64InputCase[] {
+  const cases: Arm64InputCase[] = [];
+  for (let s = 0; s < 4; s++) {
+    const r = baseRegs();
+    r[3] = u64FromLoHi(ARM64_SCRATCH_BASE_LO + (s === 0 ? 0 : 16), 0);
+    r[4] = u64FromLoHi(16, 0);
+    const mem = new Uint8Array(ARM64_SCRATCH_SIZE);
+    for (let b = 0; b < ARM64_SCRATCH_SIZE; b++) mem[b] = (b * 17 + s * 31 + 5) & 0xff;
+    cases.push({ regs: r, vecs: buildNeonVecs(s), flags: ZERO_FLAGS, mem });
+  }
+  return cases;
+}
+
+function buildNeonFormSpecs(): Arm64FormSpec[] {
+  const NEON: readonly Arm64FeatureName[] = ["aarch64", "asimd"];
+  const n = (formId: string, word: number): Arm64FormSpec => ({
+    formId,
+    word,
+    mode: "linear",
+    requiredFeatures: NEON,
+    buildCases: buildNeonCases,
+  });
+  return [
+    // SIMD memory loads & stores (single, pair, ld1/st1 1..4 regs, ld1r)
+    n("neon/ldr_vec", 0x3dc00060), // ldr q0, [x3]
+    n("neon/str_vec", 0x3d800060), // str q0, [x3]
+    n("neon/ldp_vec", 0xad400460), // ldp q0, q1, [x3]
+    n("neon/stp_vec", 0xad000460), // stp q0, q1, [x3]
+    n("neon/ld1", 0x4cdf2060),     // ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x3], #64
+    n("neon/st1", 0x4c84a060),     // st1 {v0.16b, v1.16b}, [x3], x4
+    n("neon/ld1r", 0x4ddfc860),    // ld1r {v0.4s}, [x3], #4
+    // Bitcasts, modified immediates, copies
+    n("neon/fmov", 0x9e670020),    // fmov d0, x1
+    n("neon/movi", 0x4f00e440),    // movi v0.16b, #2
+    n("neon/mvni", 0x6f000440),    // mvni v0.4s, #2
+    n("neon/dup", 0x4e010c20),     // dup v0.16b, w1
+    n("neon/ins", 0x4e041c20),     // ins v0.s[0], w1
+    n("neon/umov", 0x0e013c20),    // umov w0, v1.b[0]
+    n("neon/smov", 0x4e012c20),    // smov x0, v1.b[0]
+    // Bitwise
+    n("neon/and", 0x4e221c20),     // and v0.16b, v1.16b, v2.16b
+    n("neon/bic", 0x4e621c20),     // bic v0.16b, v1.16b, v2.16b
+    n("neon/orr", 0x4ea21c20),     // orr v0.16b, v1.16b, v2.16b
+    n("neon/orn", 0x4ee21c20),     // orn v0.16b, v1.16b, v2.16b
+    n("neon/eor", 0x6e221c20),     // eor v0.16b, v1.16b, v2.16b
+    n("neon/mvn", 0x6e205820),     // mvn v0.16b, v1.16b
+    n("neon/bsl", 0x6e621c20),     // bsl v0.16b, v1.16b, v2.16b
+    n("neon/bit", 0x6ea21c20),     // bit v0.16b, v1.16b, v2.16b
+    n("neon/bif", 0x6ee21c20),     // bif v0.16b, v1.16b, v2.16b
+    // Integer arithmetic, pairwise, across-lanes
+    n("neon/add", 0x4ea28420),     // add v0.4s, v1.4s, v2.4s
+    n("neon/sub", 0x6ea28420),     // sub v0.4s, v1.4s, v2.4s
+    n("neon/addp", 0x4e22bc20),    // addp v0.16b, v1.16b, v2.16b
+    n("neon/mul", 0x4ea29c20),     // mul v0.4s, v1.4s, v2.4s
+    n("neon/mla", 0x4ea29420),     // mla v0.4s, v1.4s, v2.4s
+    n("neon/mls", 0x6ea29420),     // mls v0.4s, v1.4s, v2.4s
+    n("neon/neg", 0x6ea0b820),     // neg v0.4s, v1.4s
+    n("neon/abs", 0x4ea0b820),     // abs v0.4s, v1.4s
+    n("neon/cnt", 0x4e205820),     // cnt v0.16b, v1.16b
+    n("neon/sqadd", 0x4e220c20),   // sqadd v0.16b, v1.16b, v2.16b
+    n("neon/uqadd", 0x6e220c20),   // uqadd v0.16b, v1.16b, v2.16b
+    n("neon/sqsub", 0x4e222c20),   // sqsub v0.16b, v1.16b, v2.16b
+    n("neon/uqsub", 0x6e222c20),   // uqsub v0.16b, v1.16b, v2.16b
+    n("neon/smax", 0x4e226420),    // smax v0.16b, v1.16b, v2.16b
+    n("neon/umax", 0x6e226420),    // umax v0.16b, v1.16b, v2.16b
+    n("neon/smin", 0x4e226c20),    // smin v0.16b, v1.16b, v2.16b
+    n("neon/umin", 0x6e226c20),    // umin v0.16b, v1.16b, v2.16b
+    n("neon/sabd", 0x4e227420),    // sabd v0.16b, v1.16b, v2.16b
+    n("neon/uabd", 0x6e227420),    // uabd v0.16b, v1.16b, v2.16b
+    n("neon/addv", 0x4e31b820),    // addv b0, v1.16b
+    n("neon/saddlv", 0x4e303820),  // saddlv h0, v1.16b
+    n("neon/uaddlv", 0x6e303820),  // uaddlv h0, v1.16b
+    n("neon/smaxv", 0x4e30a820),   // smaxv b0, v1.16b
+    n("neon/umaxv", 0x6e30a820),   // umaxv b0, v1.16b
+    n("neon/sminv", 0x4e31a820),   // sminv b0, v1.16b
+    n("neon/uminv", 0x6e31a820),   // uminv b0, v1.16b
+    // Compares
+    n("neon/cmeq", 0x6e228c20),    // cmeq v0.16b, v1.16b, v2.16b
+    n("neon/cmgt", 0x4e223420),    // cmgt v0.16b, v1.16b, v2.16b
+    n("neon/cmge", 0x4e223c20),    // cmge v0.16b, v1.16b, v2.16b
+    n("neon/cmhi", 0x6e223420),    // cmhi v0.16b, v1.16b, v2.16b
+    n("neon/cmhs", 0x6e223c20),    // cmhs v0.16b, v1.16b, v2.16b
+    n("neon/cmlt", 0x4e20a820),    // cmlt v0.16b, v1.16b, #0
+    n("neon/cmle", 0x6e209820),    // cmle v0.16b, v1.16b, #0
+    n("neon/cmtst", 0x4e228c20),   // cmtst v0.16b, v1.16b, v2.16b
+    // Shuffles, permutes, TBL/TBX (including v31 wraparound & Q=0/1!)
+    n("neon/ext", 0x6e022820),     // ext v0.16b, v1.16b, v2.16b, #5
+    n("neon/tbl", 0x4e0223e0),     // tbl v0.16b, {v31.16b, v0.16b}, v2.16b (v31 wrap + aliasing!)
+    n("neon/tbx", 0x0e0273e0),     // tbx v0.8b, {v31.16b, v0.16b, v1.16b, v2.16b}, v2.8b (Q=0 + 4-reg wrap + preserve!)
+    n("neon/zip1", 0x4e023820),    // zip1 v0.16b, v1.16b, v2.16b
+    n("neon/zip2", 0x4e027820),    // zip2 v0.16b, v1.16b, v2.16b
+    n("neon/uzp1", 0x4e021820),    // uzp1 v0.16b, v1.16b, v2.16b
+    n("neon/uzp2", 0x4e025820),    // uzp2 v0.16b, v1.16b, v2.16b
+    n("neon/trn1", 0x4e022820),    // trn1 v0.16b, v1.16b, v2.16b
+    n("neon/trn2", 0x4e026820),    // trn2 v0.16b, v1.16b, v2.16b
+    n("neon/rev16", 0x4e201820),   // rev16 v0.16b, v1.16b
+    n("neon/rev32", 0x6e200820),   // rev32 v0.16b, v1.16b
+    n("neon/rev64", 0x4e200820),   // rev64 v0.16b, v1.16b
+    // Narrowing & immediate shifts
+    n("neon/shrn", 0x0f0c8420),    // shrn v0.8b, v1.8h, #4
+    n("neon/shrn2", 0x4f0c8420),   // shrn2 v0.16b, v1.8h, #4
+    n("neon/xtn", 0x0e212820),     // xtn v0.8b, v1.8h
+    n("neon/xtn2", 0x4e212820),    // xtn2 v0.16b, v1.8h
+    n("neon/shl", 0x4f0b5420),     // shl v0.16b, v1.16b, #3
+    n("neon/sshr", 0x4f0d0420),    // sshr v0.16b, v1.16b, #3
+    n("neon/ushr", 0x6f3f0420),    // ushr v0.4s, v1.4s, #1
+    n("neon/sli", 0x6f0b5420),     // sli v0.16b, v1.16b, #3
+    n("neon/sri", 0x6f0d4420),     // sri v0.16b, v1.16b, #3
+    n("neon/ssra", 0x4f3e1420),    // ssra v0.4s, v1.4s, #2
+    n("neon/usra", 0x6f3e1420),    // usra v0.4s, v1.4s, #2
   ];
 }
 
@@ -437,6 +588,7 @@ function verifyArm64FormDifferential(spec: Arm64FormSpec, alsoRealCpu: boolean):
 
     const modelIn: Arm64ConcreteState = {
       regs: tc.regs.map((w) => ({ lo: w.lo >>> 0, hi: w.hi >>> 0 })),
+      v: tc.vecs !== undefined ? new Uint32Array(tc.vecs) : new Uint32Array(128),
       flags: { ...tc.flags },
       mem: modelMem,
       memBase: modelBase,
@@ -448,7 +600,7 @@ function verifyArm64FormDifferential(spec: Arm64FormSpec, alsoRealCpu: boolean):
     assert.equal(modelRes.ok, true, modelRes.ok ? "" : `${spec.formId} case ${String(i)} fault: ${modelRes.message}`);
     const model = modelRes.state;
 
-    // 1. Differential check: IR model vs legacy Arm64Cpu emulator (all 32 GPRs, NZCV, memory, PC)!
+    // 1. Differential check: IR model vs legacy Arm64Cpu emulator (all 32 GPRs, all 32 NEON v0..v31, NZCV, memory, PC)!
     for (let r = 0; r < 32; r++) {
       const m = model.regs[r]!;
       const e = emu.regs[r]!;
@@ -456,6 +608,14 @@ function verifyArm64FormDifferential(spec: Arm64FormSpec, alsoRealCpu: boolean):
         assert.fail(
           `${spec.formId} case ${String(i)} x${String(r)} mismatch (model vs old emu): ` +
             `model=${m.hi.toString(16)}_${m.lo.toString(16)} emu=${e.hi.toString(16)}_${e.lo.toString(16)}`,
+        );
+      }
+    }
+    for (let vIdx = 0; vIdx < 128; vIdx++) {
+      if (model.v[vIdx] !== emu.vecs[vIdx]) {
+        assert.fail(
+          `${spec.formId} case ${String(i)} v${String(vIdx >>> 2)}[${String(vIdx & 3)}] mismatch (model vs old emu): ` +
+            `model=0x${(model.v[vIdx] as number).toString(16)} emu=0x${(emu.vecs[vIdx] as number).toString(16)}`,
         );
       }
     }
@@ -482,6 +642,14 @@ function verifyArm64FormDifferential(spec: Arm64FormSpec, alsoRealCpu: boolean):
           assert.fail(
             `${spec.formId} case ${String(i)} x${String(r)} mismatch (model vs REAL ARM64 CPU): ` +
               `model=${m.hi.toString(16)}_${m.lo.toString(16)} cpu=${c.hi.toString(16)}_${c.lo.toString(16)}`,
+          );
+        }
+      }
+      for (let vIdx = 0; vIdx < 128; vIdx++) {
+        if (model.v[vIdx] !== cpu.vecs[vIdx]) {
+          assert.fail(
+            `${spec.formId} case ${String(i)} v${String(vIdx >>> 2)}[${String(vIdx & 3)}] mismatch (model vs REAL ARM64 CPU): ` +
+              `model=0x${(model.v[vIdx] as number).toString(16)} cpu=0x${(cpu.vecs[vIdx] as number).toString(16)}`,
           );
         }
       }
@@ -616,5 +784,92 @@ test("step5 ARM64 all 16 condition codes (b.cc and csel) across all 16 NZCV flag
       },
       alsoRealCpu,
     );
+  }
+});
+
+test("Linux ARM64 static ELF runner round-trips GPRs, all 32 NEON v0..v31, and 128B scratch cleanly under Arm64Cpu", () => {
+  // Emulate the exact A64 machine words built by `buildArm64LinuxRunnerWords` for `addp v0.16b, v1.16b, v2.16b`
+  // so every word in the real-silicon Linux ARM64 harness is verified even on x86-64 hosts.
+  const words = buildArm64LinuxRunnerWords(0x4e22bc20, "linear");
+  const codeBytes = new Uint8Array(words.length * 4);
+  const cdv = new DataView(codeBytes.buffer);
+  for (let i = 0; i < words.length; i++) cdv.setUint32(i * 4, words[i] as number, true);
+
+  const recSize = 912;
+  const inRec = new Uint8Array(recSize);
+  const idv = new DataView(inRec.buffer);
+  const vecsIn = buildNeonVecs(0);
+  for (let w = 0; w < 128; w++) idv.setUint32(0x190 + w * 4, vecsIn[w] as number, true);
+  for (let b = 0; b < 128; b++) inRec[0x110 + b] = (b * 3 + 7) & 0xff;
+
+  const mem = new EmuMemory(1024 * 1024);
+  mem.mapPages(0x401000, 0x1000, PERM_R | PERM_X);
+  mem.loadBytes(0x401000, codeBytes);
+  mem.mapPages(0x402000, 0x1000, PERM_R | PERM_W);
+
+  const cpu = new Arm64Cpu();
+  cpu.setPc(0x401000);
+  let readPos = 0;
+  const outRec = new Uint8Array(recSize);
+  let writePos = 0;
+  let exited = false;
+  for (let step = 0; step < 5000 && !exited; step++) {
+    const st = stepCpu(cpu, mem);
+    if (st === STEP_OK) continue;
+    if (st === STEP_SVC) {
+      const sysno = cpu.xLo[8] as number;
+      if (sysno === 63) {
+        // sys_read(0, buf, count)
+        const buf = cpu.xLo[1] as number;
+        const cnt = cpu.xLo[2] as number;
+        const take = Math.min(cnt, inRec.length - readPos);
+        for (let k = 0; k < take; k++) mem.writeU8(buf + k, inRec[readPos + k] as number);
+        readPos += take;
+        cpu.xLo[0] = take >>> 0;
+        cpu.xHi[0] = 0;
+        continue;
+      }
+      if (sysno === 64) {
+        // sys_write(1, buf, count)
+        const buf = cpu.xLo[1] as number;
+        const cnt = cpu.xLo[2] as number;
+        for (let k = 0; k < cnt && writePos < outRec.length; k++) {
+          outRec[writePos++] = mem.readU8(buf + k);
+        }
+        cpu.xLo[0] = cnt >>> 0;
+        cpu.xHi[0] = 0;
+        continue;
+      }
+      if (sysno === 94) {
+        assert.equal(cpu.xLo[0], 0, "runner must exit(0) on clean EOF");
+        exited = true;
+        break;
+      }
+      assert.fail(`unexpected syscall ${String(sysno)}`);
+    }
+    assert.fail(`runner faulted at pc=0x${cpu.getPc().toString(16)} status=${String(st)}`);
+  }
+  assert.equal(exited, true, "runner must reach clean exit(0)");
+  assert.equal(writePos, recSize);
+  // Compare v0..v31 and 128B scratch against direct `evalArm64Ir` on `addp v0.16b, v1.16b, v2.16b`
+  const { lifted } = decodeOneArm64(0x4e22bc20, 0x1000);
+  const direct = evalArm64Ir(lifted, {
+    regs: baseRegs(),
+    v: new Uint32Array(vecsIn),
+    flags: ZERO_FLAGS,
+    mem: inRec.slice(0x110, 0x190),
+    memBase: u64FromLoHi(ARM64_SCRATCH_BASE_LO, 0),
+    pc: 0x1000,
+    halted: false,
+    retTarget: null,
+  });
+  assert.equal(direct.ok, true);
+  if (!direct.ok) return;
+  const odv = new DataView(outRec.buffer);
+  for (let w = 0; w < 128; w++) {
+    assert.equal(odv.getUint32(0x190 + w * 4, true), direct.state.v[w], `runner v[${String(w)}] mismatch`);
+  }
+  for (let b = 0; b < 128; b++) {
+    assert.equal(outRec[0x110 + b], inRec[0x110 + b], `runner scratch[${String(b)}] mismatch`);
   }
 });

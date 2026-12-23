@@ -1,0 +1,2 @@
+0000: c4 e2 75 04 c2 ; vpmaddubsw ymm0, ymm1, ymm2
+0005: c3             ; ret

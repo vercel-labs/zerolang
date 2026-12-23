@@ -8,7 +8,7 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
@@ -18,7 +18,7 @@ import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
 
-type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean };
+type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean; bitmaskDrain?: boolean };
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
 
@@ -205,6 +205,63 @@ function stepOf(
     return null;
   }
   const value = state.regs[regIdx] as RegVal;
+  // Single-instruction BMI1 bitmask drain (`blsr reg, reg`): for any unsigned integer
+  // `1 <= reg <= 2^width - 1` (including bit-31 masks from 256-bit `vpmovmskb`),
+  // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot wrap/underflow.
+  if (
+    insn.opName === "blsr" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    archNormalizeReg(arch, insn.srcReg) === reg &&
+    isInt(value) &&
+    value.lo >= 1 &&
+    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED)
+  ) {
+    const reqSub = insn.opWidth === 32 ? "low32" : "full64";
+    if (insn.dstSubReg === reqSub && insn.srcSubReg === reqSub) {
+      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
+    }
+  }
+  // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any unsigned integer
+  // `1 <= reg <= 2^width - 1`, `0 <= (reg & (reg - 1)) < reg`, so the counter strictly
+  // decreases and cannot wrap/underflow. Both `lea` and `and` must write the full 32-bit
+  // or 64-bit register with matching widths (a 16-bit `lea` preserves upper bits of `tmp`
+  // and can leave a positive counter unchanged).
+  if (
+    insn.opName === "and" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    isInt(value) &&
+    value.lo >= 1 &&
+    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED) &&
+    updateIdx > 0 &&
+    unionBody.indexOf(updateIdx - 1) >= 0 &&
+    (cfg.pred[updateIdx]?.length ?? 0) === 1 &&
+    cfg.pred[updateIdx]?.[0] === updateIdx - 1
+  ) {
+    const reqSub = insn.opWidth === 32 ? "low32" : "full64";
+    const prev = insns[updateIdx - 1] as DecodedInsn;
+    const tmpReg = archNormalizeReg(arch, insn.srcReg);
+    if (
+      tmpReg !== reg &&
+      insn.dstSubReg === reqSub &&
+      insn.srcSubReg === reqSub &&
+      prev.opName === "lea" &&
+      prev.opWidth === insn.opWidth &&
+      prev.dstSubReg === reqSub &&
+      prev.addr32 !== true &&
+      prev.dstReg !== null &&
+      archNormalizeReg(arch, prev.dstReg) === tmpReg &&
+      prev.memAccess.length > 0
+    ) {
+      const access = prev.memAccess[0]!;
+      if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
+        return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
+      }
+    }
+  }
   const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
   if (!isWide) {
     return null;
@@ -260,6 +317,7 @@ function certifyHeaderWith(
   arch: ArchDescriptor,
 ): Refusal | null {
   let commonSign = 0;
+  let allBitmaskDrain = true;
   const regIdx = archGprIndex(arch, reg);
 
   // Every write to `reg` anywhere in the union body must be a constant step in the same
@@ -291,6 +349,9 @@ function certifyHeaderWith(
     );
     if (step === null) {
       return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
+    }
+    if (step.bitmaskDrain !== true) {
+      allBitmaskDrain = false;
     }
     const sign = step.sign;
     if (commonSign === 0) {
@@ -362,7 +423,8 @@ function certifyHeaderWith(
     if (commonSign > 0 && backValue.hi > profile.widenCap) {
       return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
     }
-    if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > profile.widenCap)) {
+    const maxDecreasing = allBitmaskDrain ? 0xffffffff : profile.widenCap;
+    if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > maxDecreasing)) {
       return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
     }
   }

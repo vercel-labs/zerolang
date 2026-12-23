@@ -86,10 +86,15 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
-import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
+  MAX_DECODE_MODULE_BYTES,
+  WASM_HARD_MAX_MEMORY_BYTES,
+  type WasmValue,
+} from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
 import {
   WASM_TEMPLATES,
@@ -134,12 +139,13 @@ import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
+import { coverageCommand } from "../coverage/cli.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.14.3";
+export const VERSION = "0.16.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.14.3";
+export const VERIFIER_VERSION = "0.16.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -176,6 +182,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "fmt",
   "lint",
   "lsp",
+  "mcp",
   "catalog",
   "new",
   "create",
@@ -194,6 +201,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "validate-wasm",
   "trace",
   "verify-wasm-leaf",
+  "coverage",
 ];
 
 const EXIT_OK = 0;
@@ -242,6 +250,7 @@ export const USAGE = [
   "  zero lint --file <path> [--base <hex>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
   "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
+  "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
@@ -267,6 +276,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
+  "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
+  "                                          merge zerolang-covraw-v1 counter files with lineage checking",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -867,6 +878,7 @@ function runCases(
   leaf: readonly number[],
   tests: string,
   targetArch: string = DEFAULT_ARCH.id,
+  profileId?: string,
 ): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
   const parsed = parseSuite(tests);
   const results: CaseResult[] = [];
@@ -890,6 +902,7 @@ function runCases(
        * namespaces: the run is refused, the same way the command line refuses it. */
       requireNamespaces: true,
       targetArch,
+      profileId,
     });
     if (reply.error !== "") {
       /* A host that cannot build the helper, match the target architecture, give the guest
@@ -897,6 +910,13 @@ function runCases(
        * host, not the project's case. */
       const host: boolean =
         reply.error.indexOf("helper") >= 0 ||
+        reply.error === "guest-exec-missing" ||
+        reply.error === "guest-build" ||
+        reply.error === "guest-spawn" ||
+        reply.error === "guest-nonsense" ||
+        reply.error === "wsl-missing" ||
+        reply.error === "wsl-no-distribution" ||
+        reply.error === "wsl-not-wsl2" ||
         reply.error === "arch-mismatch" ||
         reply.error === "namespaces-unavailable" ||
         reply.error === "isolation-unavailable";
@@ -990,7 +1010,7 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
-    const ran = runCases(usedBytes(app, range), project.tests, project.file.target);
+    const ran = runCases(usedBytes(app, range), project.tests, project.file.target, projectProfile(project).id);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
     }
@@ -1332,7 +1352,7 @@ function createCommand(args: Args): number {
     return refuse("suite-invalid", suite.message);
   }
   if (suite.kind === "cases") {
-    const ran = runCases(leaf, tests, shaped.target);
+    const ran = runCases(leaf, tests, shaped.target, profile.id);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
     }
@@ -1624,6 +1644,7 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-x86_64" &&
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
+    target !== "wasm64" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
@@ -1645,9 +1666,10 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -2483,7 +2505,7 @@ function testCommand(args: Args): number {
     }, null, 2));
     return EXIT_OK;
   }
-  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target);
+  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target, profile.id);
   const cases: { name: string; ok: boolean; detail: string }[] = [];
   for (const result of ran.results) {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });
@@ -2930,7 +2952,9 @@ function wasmProfileCommand(args: Args): number {
   const memText = flagValue(args, "max-memory");
   if (memText !== null) {
     const parsed = offsetNumber(memText);
-    if (parsed === null) return usageError("invalid --max-memory value: " + memText);
+    if (parsed === null || parsed > WASM_HARD_MAX_MEMORY_BYTES) {
+      return usageError(`invalid --max-memory value: ${memText} (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`);
+    }
     maxMemoryBytes = parsed;
   }
 
@@ -3428,6 +3452,9 @@ export function runCli(argv: readonly string[]): number {
       json: wantsJson,
       commands: ALL_COMMANDS,
     });
+  }
+  if (command === "coverage") {
+    return coverageCommand(args.slice(1));
   }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");

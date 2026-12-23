@@ -846,12 +846,23 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
           terminates: true,
         });
       }
-      if ((opc === 0 || opc === 1) && op2 === 31 && op3 === 0 && op4 === 0) {
+      if (opc === 0 && op2 === 31 && op3 === 0 && op4 === 0) {
+        const reg = arm64GprName(rn, true, false);
+        return makeInsn(offset, bytes, "jmp_indirect", "br", {
+          srcReg: reg,
+          readsRegs: [reg],
+          opWidth: 64,
+          srcSubReg: "full64",
+          branchKind: "jmp",
+          terminates: true,
+        });
+      }
+      if (opc === 1 && op2 === 31 && op3 === 0 && op4 === 0) {
         return fail(
           "opcode-not-allowed",
           offset,
           bytes,
-          `${opc === 0 ? "br" : "blr"}: indirect branches and calls are not allowed`,
+          "blr: indirect branches and calls are not allowed",
         );
       }
       if (opc === 4 || opc === 5) {
@@ -940,6 +951,142 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
   const op0 = bits(word, 31, 28);
   const op1 = bit(word, 26);
   const op2 = bits(word, 24, 23);
+
+  // Advanced SIMD LD1 / ST1 multiple structures (1..4 registers, 8..64 bytes, base or post-index).
+  // Encoding: [31]=0, [30]=Q, [29:24]=001100, [23]=R, [22]=L, [21]=0, ([20:16]=0 when R=0; Rm when R=1).
+  if (bit(word, 31) === 0 && bits(word, 29, 24) === 0x0c && bit(word, 21) === 0) {
+    const qBit = bit(word, 30);
+    const isPost = bit(word, 23) === 1;
+    const isLoad = bit(word, 22) === 1;
+    const rm = bits(word, 20, 16);
+    if (!isPost && rm !== 0) {
+      return fail("undecodable", offset, bytes, "non-post-index ld1/st1 requires Rm=0");
+    }
+    const opcode = bits(word, 15, 12);
+    let nregs = 0;
+    if (opcode === 7) nregs = 1;
+    else if (opcode === 10) nregs = 2;
+    else if (opcode === 6) nregs = 3;
+    else if (opcode === 2) nregs = 4;
+    else {
+      return fail("undecodable", offset, bytes, `unsupported SIMD structure opcode=${opcode}`);
+    }
+    const size = bits(word, 11, 10);
+    if (size === 3 && qBit === 0 && nregs > 1) {
+      // `.1d` with 1..4 regs is architecturally valid in A64 (`ld1 {v0.1d, v1.1d}, [x0]`).
+    }
+    const rn = bits(word, 9, 5);
+    const rt = bits(word, 4, 0);
+    const baseReg = arm64GprName(rn, true, true);
+    const bytesPerReg = qBit === 1 ? 16 : 8;
+    const totalBytes = nregs * bytesPerReg;
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    const reads: string[] = [baseReg];
+    const writes: string[] = [];
+    for (let i = 0; i < nregs; i++) {
+      const vReg = arm64VecName((rt + i) & 31, "v");
+      if (isLoad) writes.push(vReg);
+      else reads.push(vReg);
+    }
+    let postDisp: number | null = null;
+    let indexReg: string | null = null;
+    if (isPost) {
+      writes.push(baseReg);
+      if (rm === 31) {
+        postDisp = totalBytes;
+      } else {
+        indexReg = arm64GprName(rm, true, false);
+        reads.push(indexReg);
+      }
+    }
+    const firstVec = arm64VecName(rt, "v");
+    return makeInsn(offset, bytes, "neon_mov", isLoad ? "ld1" : "st1", {
+      dstReg: isLoad ? firstVec : null,
+      srcReg: isLoad ? baseReg : firstVec,
+      srcReg2: indexReg,
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: [
+        {
+          kind: isLoad ? "read" : "write",
+          base: baseReg,
+          index: null,
+          scale: 1,
+          disp: 0,
+          width: totalBytes,
+          ripRelative: false,
+          requiredAlign: reqAlign,
+        },
+      ],
+      immediate: postDisp,
+      writeback: isPost ? "post" : "none",
+      stackDelta: rn === 31 && postDisp !== null ? postDisp : 0,
+      opWidth: (bytesPerReg * 8) as OperandWidth,
+      srcWidth: (bytesPerReg * 8) as OperandWidth,
+    });
+  }
+
+  // Advanced SIMD LD1R (load single structure and replicate to all lanes, base or post-index).
+  // Encoding: [31]=0, [30]=Q, [29:24]=001101, [23]=R, [22]=1, [21]=0, [15:13]=110, [12]=S=0.
+  if (
+    bit(word, 31) === 0 &&
+    bits(word, 29, 24) === 0x0d &&
+    bit(word, 22) === 1 &&
+    bit(word, 21) === 0 &&
+    bits(word, 15, 12) === 0x0c
+  ) {
+    const qBit = bit(word, 30);
+    const isPost = bit(word, 23) === 1;
+    const rm = bits(word, 20, 16);
+    if (!isPost && rm !== 0) {
+      return fail("undecodable", offset, bytes, "non-post-index ld1r requires Rm=0");
+    }
+    const size = bits(word, 11, 10);
+    const elemBytes = 1 << size;
+    const rn = bits(word, 9, 5);
+    const rt = bits(word, 4, 0);
+    const baseReg = arm64GprName(rn, true, true);
+    const dstVec = arm64VecName(rt, "v");
+    const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
+    const reads: string[] = [baseReg];
+    const writes: string[] = [dstVec];
+    let postDisp: number | null = null;
+    let indexReg: string | null = null;
+    if (isPost) {
+      writes.push(baseReg);
+      if (rm === 31) {
+        postDisp = elemBytes;
+      } else {
+        indexReg = arm64GprName(rm, true, false);
+        reads.push(indexReg);
+      }
+    }
+    const vecBits: OperandWidth = qBit === 1 ? 128 : 64;
+    return makeInsn(offset, bytes, "neon_mov", "ld1r", {
+      dstReg: dstVec,
+      srcReg: baseReg,
+      srcReg2: indexReg,
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: [
+        {
+          kind: "read",
+          base: baseReg,
+          index: null,
+          scale: 1,
+          disp: 0,
+          width: elemBytes,
+          ripRelative: false,
+          requiredAlign: reqAlign,
+        },
+      ],
+      immediate: postDisp,
+      writeback: isPost ? "post" : "none",
+      stackDelta: rn === 31 && postDisp !== null ? postDisp : 0,
+      opWidth: vecBits,
+      srcWidth: (elemBytes * 8) as OperandWidth,
+    });
+  }
 
   // Load register (literal): op0 in {0001, 0101, 1001, 1101}, bits[29:27] = 011, bits[25:24] = 00.
   if (bits(word, 29, 27) === 3 && bits(word, 25, 24) === 0) {
@@ -2172,6 +2319,17 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  // XTN / XTN2: U=0, opcode=10010 (18), size in 0..2.
+  if (uBit === 0 && opcode === 18 && size <= 2) {
+    return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "xtn2" : "xtn", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: qBit === 1 ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: 128,
+    });
+  }
 
   // Integer abs / neg / compare-with-zero (size=3 requires Q=1).
   const size3Ok = !(size === 3 && qBit === 0);
@@ -2724,6 +2882,27 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       return makeInsn(offset, bytes, "neon_shift", "shl", {
         dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst],
         immediate: immhb - esizeBits, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 10 && uBit === 1) {
+      // SLI: shift = immhb - esizeBits, preserves low bits of dst
+      return makeInsn(offset, bytes, "neon_shift", "sli", {
+        dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst],
+        immediate: immhb - esizeBits, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 8 && uBit === 1) {
+      // SRI: shift = 2 * esizeBits - immhb, preserves high bits of dst
+      return makeInsn(offset, bytes, "neon_shift", "sri", {
+        dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst],
+        immediate: 2 * esizeBits - immhb, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 2) {
+      // SSRA (U=0) / USRA (U=1): shift = 2 * esizeBits - immhb, accumulates into dst
+      return makeInsn(offset, bytes, "neon_shift", uBit === 0 ? "ssra" : "usra", {
+        dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst],
+        immediate: 2 * esizeBits - immhb, opWidth, srcWidth: opWidth,
       });
     }
     if (opcode === 0) {

@@ -1,9 +1,11 @@
 /**
  * Closed types for x86-64 side-channel verification (constant time and secret erasure).
  */
-import type { SpecByteSpanRef } from "../types.ts";
+import type { CtModelId } from "../../../arch/targets.ts";
+import type { CallContext } from "../../../verify/calls.ts";
+import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 
-export type CtModelId = "x86_64-doitm-v1" | "x86_64-no-mul-v1";
+export type { CtModelId };
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 
@@ -90,7 +92,9 @@ export type SideChannelSuccess = {
   ok: true;
   model: CtModelId;
   assumedCpuFeature: string;
+  doitmListRevision?: string | null;
   cpuTimingModeAttested: false;
+  hostJitErasureUnverified?: boolean;
   latencyTableSha256: string;
   transferTablesSha256: string;
   declassified: DeclassifiedEntry[];
@@ -102,6 +106,35 @@ export type SideChannelSuccess = {
 
 export type SideChannelResult = SideChannelSuccess | SideChannelViolation;
 
+/**
+ * Content-addressed side-channel summary of a verified callee routine, used to check
+ * direct calls and tail calls without re-analyzing the callee's machine code.
+ */
+export type CalleeSideChannelSummary = {
+  rangeId: string;
+  /**
+   * The offset inside the range this summary was proved for. A proof starts at the entry it
+   * was run from, so a summary of the range's own entry (`0`, the default when the field is
+   * absent) says nothing about an interior offset a call may enter at.
+   */
+  entryOffset?: number;
+  codeSha256: string;
+  model: CtModelId;
+  latencyTableSha256: string;
+  transferTablesSha256: string;
+  secrets: SpecSecrets | null;
+  constantTime: boolean;
+  secretErasure: SecretErasureStatus;
+  declassified: readonly DeclassifiedEntry[];
+};
+
+/** Optional interprocedural and jump-table context for `verifySideChannelX64`. */
+export type SideChannelCallOptions = {
+  callCtx?: CallContext | null;
+  calleeSummaries?: readonly CalleeSideChannelSummary[];
+  jumpTargets?: ReadonlyMap<number, readonly number[]> | null;
+};
+
 export type SecretErasureStatus = "proved" | "pending" | "failed";
 
 export type SideChannelReceipt = {
@@ -110,7 +143,9 @@ export type SideChannelReceipt = {
   skipped_by_mode?: boolean;
   model?: CtModelId;
   assumed_cpu_feature?: string;
+  doitm_list_revision?: string | null;
   cpu_timing_mode_attested?: false;
+  host_jit_erasure_unverified?: boolean;
   latency_table_sha256?: string;
   transfer_tables_sha256?: string;
   constant_time?: boolean;

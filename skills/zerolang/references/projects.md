@@ -5,7 +5,7 @@
 ```text
 project/
   app                     executable image (named ranges + trap slack)
-  project.json            schema, target, ABI, ranges, catalog_ranges
+  project.json            schema, target, ABI, ranges, catalog_ranges, optional allowed_syscalls
   intent.md               behavior, non-goals, limits, rulings
   tests/public.json       literal test cases
   exceptions.json         optional reviewed byte-pinned waivers
@@ -16,9 +16,17 @@ project/
 
 | Template | Target | `leaf_main` offset | Envelope |
 | --- | --- | --- | --- |
-| `elf64-pie` | `linux-x86_64` | `0x1100` (4352), 128 B | 147 B pinned PIE envelope at `0x1000` |
-| `elf64-pie-cet` | `linux-x86_64` | `0x1100` (4352), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps |
-| `elf64-pie-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | 160 B pinned AArch64 PIE envelope at `0x1000` |
+| `elf64-pie` | `linux-x86_64` | `0x1100` (4352), 128 B | 147 B pinned PIE envelope at `0x1000` (`zerolang-leaf-v1`) |
+| `elf64-pie-simd` | `linux-x86_64` | `0x1100` (4352), 3840 B | Same envelope, `zerolang-simd-v1` profile |
+| `elf64-pie-avx2` | `linux-x86_64` | `0x1100` (4352), 3840 B | `x86-64-v3` note + pinned CPUID/XGETBV gate (`zerolang-avx2-v1`) |
+| `elf64-pie-avx2-cet` | `linux-x86_64` | `0x1100` (4352), 3840 B | CET (IBT+SHSTK) + `x86-64-v3` note + CPUID/XGETBV gate + 4 KiB guard gaps |
+| `elf64-pie-avx512` | `linux-x86_64` | `0x1100` (4352), 3840 B | `x86-64-v4` note + pinned CPUID/XGETBV(`0xe6`) gate (`zerolang-avx512-v1`) |
+| `elf64-pie-avx512-cet` | `linux-x86_64` | `0x1100` (4352), 3840 B | CET (IBT+SHSTK) + `x86-64-v4` note + CPUID/XGETBV(`0xe6`) gate + 4 KiB guard gaps |
+| `elf64-pie-cet` | `linux-x86_64` | `0x1100` (4352), 128 B | CET (IBT+SHSTK, `endbr64`) + 4 KiB guard gaps (`zerolang-leaf-v1`) |
+| `elf64-pie-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | 160 B pinned AArch64 PIE envelope at `0x1000` (`zerolang-leaf-arm64-v1`) |
+| `elf64-pie-neon-arm64` | `linux-aarch64` | `0x1100` (4352), 3840 B | Same AArch64 envelope, `zerolang-neon-arm64-v1` profile |
+| `elf64-pie-bti-arm64` | `linux-aarch64` | `0x1100` (4352), 128 B | BTI+PAC `PT_GNU_PROPERTY` note + 64 KiB guard gaps (`zerolang-leaf-arm64-v1`) |
+| `elf64-pie-neon-bti-arm64` | `linux-aarch64` | `0x1100` (4352), 3840 B | BTI+PAC `PT_GNU_PROPERTY` note + 64 KiB guard gaps (`zerolang-neon-arm64-v1`) |
 
 ## Commands
 
@@ -26,6 +34,9 @@ project/
 # Create from template or raw multi-range layout
 zero new demo --template elf64-pie-arm64
 zero create multi --range caller:4096:64 --range helper:4160:64 --leaf "31 c0 c3"
+
+# Move a raw-range project to another ISA profile (refused for an ELF project)
+zero project-abi --project multi --abi zerolang-simd-v1
 
 # Inspect bytes and verifier abstract state before every instruction
 zero observe --project demo --range leaf_main --flow

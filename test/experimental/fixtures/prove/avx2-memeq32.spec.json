@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "forall_u64",
+        "var": "j",
+        "lo": { "op": "lit", "sort": "u64", "v": 0 },
+        "hi": { "op": "lit", "sort": "u64", "v": 32 },
+        "body": {
+          "op": "eq",
+          "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "var", "name": "j" } },
+          "b": { "op": "param", "name": "needle" }
+        }
+      },
+      "then": { "op": "eq", "a": { "op": "result", "name": "ok" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+      "else": { "op": "eq", "a": { "op": "result", "name": "ok" }, "b": { "op": "lit", "sort": "u64", "v": 0 } }
+    }
+  ]
+}
