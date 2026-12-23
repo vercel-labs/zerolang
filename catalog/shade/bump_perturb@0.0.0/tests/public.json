@@ -1,10 +1,47 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "zero_strength",
-      "N": [0.0, 1.0, 0.0, 0.0],
-      "grad_h": [1.0, 2.0, 3.0, 0.0],
-      "strength": 0.0
+      "buffers": {},
+      "params": {
+        "n": {
+          "bytes": "000000000000803f0000000000000000"
+        },
+        "grad_h": {
+          "bytes": "0000803f000000400000404000000000"
+        },
+        "strength": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "n_perturbed": {
+          "bytes": "000000000000803f0000000000000000",
+          "tolerance": 1e-05
+        }
+      }
+    },
+    {
+      "name": "tilted_gradient",
+      "buffers": {},
+      "params": {
+        "n": {
+          "bytes": "000000009a99193fcdcc4c3f00000000"
+        },
+        "grad_h": {
+          "bytes": "9a99993ecdcc4cbecdcccc3d00000000"
+        },
+        "strength": {
+          "bytes": "cdcccc3e"
+        }
+      },
+      "returns": {
+        "n_perturbed": {
+          "bytes": "5415f3bdd1c0293f29333d3f00000000",
+          "tolerance": 1e-05
+        }
+      }
     }
   ]
 }

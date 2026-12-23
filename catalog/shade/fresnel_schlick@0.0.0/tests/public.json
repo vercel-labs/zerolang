@@ -1,6 +1,41 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "normal_incidence", "F0": [0.04, 0.04, 0.04, 0.0], "cos_theta": 1.0 },
-    { "name": "grazing", "F0": [0.04, 0.04, 0.04, 0.0], "cos_theta": 0.0 }
+    {
+      "name": "normal_incidence",
+      "buffers": {},
+      "params": {
+        "f0": {
+          "bytes": "0ad7233d0ad7233d0ad7233d00000000"
+        },
+        "cos_theta": {
+          "bytes": "0000803f"
+        }
+      },
+      "returns": {
+        "f": {
+          "bytes": "0ad7233d0ad7233d0ad7233d00000000",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "name": "grazing",
+      "buffers": {},
+      "params": {
+        "f0": {
+          "bytes": "0ad7233d0ad7233d0ad7233d00000000"
+        },
+        "cos_theta": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "f": {
+          "bytes": "0000803f0000803f0000803f0000803f",
+          "tolerance": 1e-06
+        }
+      }
+    }
   ]
 }
