@@ -1467,6 +1467,23 @@ function runWasmCoverageCommand(args: readonly string[]): number {
 
 /** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>` / `--wasm <path>`. */
 export function coverageCommand(args: readonly string[]): number {
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k] as string;
+    if (
+      a === "--proof" ||
+      a.startsWith("--proof=") ||
+      a === "--spec" ||
+      a.startsWith("--spec=") ||
+      a === "--min-proved" ||
+      a.startsWith("--min-proved=") ||
+      a === "--min-covered" ||
+      a.startsWith("--min-covered=") ||
+      a === "--proved-out" ||
+      a.startsWith("--proved-out=")
+    ) {
+      return usageErr("--experimental=prove is required for proof coverage flags (" + a + ")");
+    }
+  }
   const sub = args.length > 0 ? (args[0] as string) : "";
   if (sub === "" || sub === "--help" || sub === "-h") {
     return usageErr(

@@ -1,6 +1,18 @@
 /**
  * Barrel exports for the experimental `prove` feature (Steps L1 & L2).
  */
+export {
+  buildProofCoverageOverlay,
+  emitLcovProved,
+  hasProofCoverageFlags,
+  renderProofHexView,
+  runExperimentalProofCoverage,
+  type ProofClaimStatus,
+  type ProofOverlayOptions,
+  type ProofOverlaySummary,
+  type ProofReceiptAudit,
+  type RoutineProofOverlay,
+} from "./coverage-bridge.ts";
 export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
 export {
   SOLVER_CONFIG_ENV,

@@ -91,6 +91,11 @@ evaluated with exact integer basis-point arithmetic:
   `select`, and true call entries (`onCall`).
 - `zero coverage export` supports `--format lcov`, `--format cobertura` (`coverage-04.dtd` XML),
   and `--format json`.
+- Under `--experimental=prove`, `zero --experimental=prove coverage (report|show|export)` adds
+  the opt-in `proved` and `covered` (tested or proved) columns, `--min-proved` / `--min-covered`
+  CI gates, `PT` / `P` / `#####` hex-view markers, and separate physical `proved.info` (`TN:proved`)
+  LCOV export, strictly requiring evaluator-pinned solvers (`solver_trusted: true`), valid HMAC
+  seals, complete functional VCs, and exact `--spec` + subject bindings.
 - `zero mcp` exposes read-only `zero_coverage_report` and `zero_coverage_show` only.
 - Requests on a target or host whose coverage backend is not yet wired exit `2` with
   `cov-backend-unavailable`.

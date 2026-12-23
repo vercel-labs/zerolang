@@ -11,6 +11,10 @@ import { runCli, VERSION } from "./cli/commands.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
 import { serveMcp } from "./mcp/server.ts";
 import {
+  hasProofCoverageFlags,
+  runExperimentalProofCoverage,
+} from "./experimental/prove/coverage-bridge.ts";
+import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
   EXPERIMENTAL_USAGE_STATUS,
@@ -34,6 +38,21 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stdout.write(run.stdout);
       process.stderr.write(run.stderr);
       return run.status;
+    }
+    if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
+      let hasProve = false;
+      for (let i = 0; i < features.length; i++) {
+        if (features[i]!.name === "prove") {
+          hasProve = true;
+          break;
+        }
+      }
+      if (hasProve) {
+        const pRes = runExperimentalProofCoverage(argv.slice(3));
+        process.stdout.write(pRes.stdout);
+        process.stderr.write(pRes.stderr);
+        return pRes.status;
+      }
     }
   }
   if (command === "mcp") {

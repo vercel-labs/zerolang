@@ -1249,6 +1249,18 @@ refused as `cov-empty-target`.
 - `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
   renders an annotated hex listing marking uncovered executable lines with `#####`,
   non-executable lines with `-`, and inline branch taken/fallthrough counts.
+- Under `--experimental=prove`, `zero --experimental=prove coverage (report|show|export)`
+  overlays verified `zerolang-proof-receipt-v2` attestations (`--proof`, `--spec`, `--min-proved`,
+  `--min-covered`, `--proved-out`) onto machine-code coverage maps. Gate-grade `proved` status
+  requires `solver_trusted: true` (evaluator-owned solver config, never bare `PATH`), a valid
+  non-cached evaluator HMAC `seal`, functional `PROVED`/`FUNCTIONAL_PROVED` verdict with complete
+  VCs (never `smt-only`, `SIDE_CHANNEL_PROVED` metadata-only), exact `--spec` digest match, and
+  exact subject match (`image_sha256`, `slice_offset`, `slice_length`, `wasm_func_index`, stopping
+  at `fragment_exits`). Active `--min-proved` / `--min-covered` gates require sealed,
+  untruncated, complete counters (`all_cases_passed: true`, `complete: true`, `truncated: false`,
+  and `completed_cases >= expected_cases`), failing closed with `cov-truncated` or `cov-incomplete`.
+  Proof LCOV exports write a separate physical `proved.info` (`TN:proved`)
+  with `-` for `infeasible-under-spec` arms (kept in the denominator).
 - `zero coverage export --project <dir> --counters <file-or-dir>... --format lcov|cobertura|json -o <path> [--listing-dir <dir>]`
   writes an LCOV 2.0 tracefile (`TN:tested` with real dynamic counts, real `.hex` listing files
   in `--listing-dir`, LCOV 2.0 `FN:<start>,<end>,<name>`, gapless 0-based per-line `BRDA` block

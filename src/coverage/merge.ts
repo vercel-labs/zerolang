@@ -338,7 +338,12 @@ export function mergeCovRawFiles(
     expected_shards: expectedShards,
     completed_shards: completedShards,
     all_cases_passed: allCasesPassed,
-    complete: complete && completedCases >= expectedCases && completedShards >= expectedShards,
+    complete:
+      complete &&
+      allCasesPassed &&
+      !truncated &&
+      completedCases >= expectedCases &&
+      completedShards >= expectedShards,
     truncated,
     saturated,
     tool_version: toolVersion,
