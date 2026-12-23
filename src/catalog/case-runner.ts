@@ -37,6 +37,8 @@ export type CasePlan = {
   /** Initial vector registers, by name, each padded to the 16-byte register width. */
   vecs: Record<string, number[]>;
   post: { buffer: string; bytes: number[] }[];
+  /** When set, post images are compared as float lanes within this tolerance. */
+  postTolerance?: number;
   target: string;
 };
 
@@ -142,6 +144,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   for (const r of contract.abi.returns) {
     const expected: CaseReturnExpectation | undefined = one.returns[r.name];
     if (expected === undefined) continue;
+    if (expected.kind === "unchecked") continue;
     if (expected.kind === "u64") {
       const split = splitU64(expected.dec);
       returns.push({ name: r.name, kind: "int", dec: expected.dec, lo: split.lo, hi: split.hi });
@@ -188,7 +191,21 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
   for (const align of alignFor.values()) imageAlign = Math.max(imageAlign, align);
   while (image.length % imageAlign !== 0) image.push(0);
 
-  return { ok: true, plan: { name: one.name, image, buffers, params, returns, returnRegs, vecs, post, target: contract.target } };
+  return {
+    ok: true,
+    plan: {
+      name: one.name,
+      image,
+      buffers,
+      params,
+      returns,
+      returnRegs,
+      vecs,
+      post,
+      postTolerance: one.postTolerance,
+      target: contract.target,
+    },
+  };
 }
 
 /** Reads the 64-bit value a register holds, low and high words. */

@@ -1,9 +1,34 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "center_sample",
-      "u": [0.25, 0.5, 0.0, 0.0],
-      "alpha": 0.3
+      "buffers": {
+        "hit_mat": "0000000000000000000000000000000000000000000000000000803f000000000000803f0000803f0000803fcdcc4c3e0000000000000000000000000000803f",
+        "ray": "000000000000000000000000000000003d0ad7be3d0a57beae4761bf0000000000000000000000000000000000000000",
+        "throughput": "0000803f0000803f0000803f0000803f"
+      },
+      "params": {
+        "hit_mat": {
+          "buffer": "hit_mat",
+          "offset": 0,
+          "len": 64
+        },
+        "ray_inout": {
+          "buffer": "ray",
+          "offset": 0,
+          "len": 48
+        },
+        "throughput_inout": {
+          "buffer": "throughput",
+          "offset": 0,
+          "len": 16
+        },
+        "u": {
+          "bytes": "0000803e0000003f0000000000000000"
+        }
+      },
+      "coverage": true
     }
   ]
 }

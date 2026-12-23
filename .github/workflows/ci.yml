@@ -52,6 +52,9 @@ jobs:
       - name: Check experimental isolation
         run: pnpm run check:experimental
 
+      - name: Check foreign isolation
+        run: pnpm run check:foreign
+
       - name: Build zero with scriptc --strict
         run: pnpm run build
 

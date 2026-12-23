@@ -197,3 +197,72 @@ test("a value inside the tolerance still passes", () => {
   assert.equal(report.failed, 0, JSON.stringify(report.cases));
   assert.equal(report.executed, 1);
 });
+
+// mov rax, rdi ; ret  (writes nothing, returns its destination)
+const NO_WRITE_RETURNING_DST = [0x48, 0x89, 0xf8, 0xc3];
+
+test("a tolerant post image of the largest legal size compares in linear time", () => {
+  /* Reading float lanes through hex strings rebuilt the image once per lane, so a bundle's
+   * own 64 KiB post image cost quadratic work in the verifier process, which no guest limit
+   * bounds. The expected image here differs from the untouched destination in its last lane
+   * only, so the pass has to walk every lane and still finish at once. */
+  const size = 65_536;
+  const fill = "00".repeat(size);
+  const last = fill.slice(0, size * 2 - 8) + "0000803f";
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "large_tolerant_image",
+          buffers: { dst: fill, src: "" },
+          params: {
+            dst: { buffer: "dst", offset: 0, len: size },
+            src: { buffer: "src", offset: 0, len: 0 },
+            len: 0,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { dst: last },
+          post_tolerance: 1e-5,
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memcpy@0.0.0");
+  const started = Date.now();
+  const report = runPublicCases(contract.id, NO_WRITE_RETURNING_DST, raw.value, "linux-x86_64", contract);
+  const elapsed = Date.now() - started;
+  if (report.host !== "") return; // no guest on this host
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /lane 16383 /, "the last lane is the one that differs");
+  assert.ok(elapsed < 1000, `the comparison took ${String(elapsed)} ms`);
+});
+
+test("a tolerant post image that is not whole 32-bit lanes is refused", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "partial_lane",
+          buffers: { dst: "00000000aabb", src: "" },
+          params: {
+            dst: { buffer: "dst", offset: 0, len: 6 },
+            src: { buffer: "src", offset: 0, len: 0 },
+            len: 0,
+          },
+          returns: { dst_out: { param: "dst" } },
+          post: { dst: "0000803faabb" },
+          post_tolerance: 1e-5,
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("core/memcpy@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.match(parsed.message, /not a whole number of 32-bit lanes/);
+});

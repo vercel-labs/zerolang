@@ -6,6 +6,7 @@
     "verifier-and-catalog",
     "host-execution",
     "fuzzing",
+    "coverage",
     "project-commands"
   ]
 }

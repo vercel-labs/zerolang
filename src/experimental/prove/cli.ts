@@ -37,6 +37,21 @@ import {
 } from "../../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../../wasm/verify-leaf.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
+import {
+  I64_OUT,
+  WASM_PAGE_BYTES,
+  decodeWasmModule as decodeInterpWasmModule,
+  i32Val,
+  i64Val,
+  instantiateModule,
+  parseI64Text,
+  prepareCallByIndex,
+  run as runInterpInstance,
+  type HostMemory,
+  type ImportEntry,
+  type WasmValue,
+} from "../../wasm/interp/index.ts";
+import type { ProofCounterexample } from "./counterexample.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import {
   clearProofCache,
@@ -77,6 +92,7 @@ import {
   emitWasm64ProofVcs,
   emitWasm64ThreadsProofVcs,
   resolveWasmFuncBody,
+  type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
 import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding } from "./smt-x64.ts";
 import {
@@ -1201,7 +1217,7 @@ function readBoundedBytes(path: string, label: string): { ok: true; bytes: numbe
 }
 
 type ThreadsReceiptFields = {
-  concurrency_model: "single-thread-atomics";
+  concurrency_model: WasmThreadsConcurrencyModel;
   shared_memory: boolean;
   atomics_count: number;
   proof_scope: "post-instantiation-invocation";
@@ -1211,6 +1227,149 @@ type ThreadsReceiptFields = {
   host_memory_model_unverified: true;
 };
 
+function parseSmtBv32(raw: string): number | null {
+  const s = raw.trim();
+  if (s.startsWith("#x") || s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 8) return null;
+    const v = parseInt(hex, 16);
+    return Number.isSafeInteger(v) ? (v >>> 0) : null;
+  }
+  if (parseI64Text(s)) return (I64_OUT[0] as number) >>> 0;
+  return null;
+}
+
+function parseSmtBv64(raw: string): { lo: number; hi: number } | null {
+  const s = raw.trim();
+  if (s.startsWith("#x") || s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2).padStart(16, "0");
+    if (hex.length > 16) return null;
+    const hi = parseInt(hex.slice(0, 8), 16);
+    const lo = parseInt(hex.slice(8, 16), 16);
+    if (!Number.isSafeInteger(hi) || !Number.isSafeInteger(lo)) return null;
+    return { lo: lo >>> 0, hi: hi >>> 0 };
+  }
+  if (parseI64Text(s)) {
+    return { lo: (I64_OUT[0] as number) >>> 0, hi: (I64_OUT[1] as number) >>> 0 };
+  }
+  return null;
+}
+
+/**
+ * Under `interference-havoc`, every solver `SAT` defaults to `UNKNOWN` (`prove-havoc-inconclusive`)
+ * unless replaying the extracted concrete parameter model through the built-in interpreter
+ * (un-interfered and across deterministic interference-injector seeds) reproduces an actual trap.
+ */
+function replayHavocCounterexampleTrap(
+  moduleBytes: readonly number[] | null,
+  funcIndex: number | null,
+  ce: ProofCounterexample | null,
+): boolean {
+  if (moduleBytes === null || funcIndex === null || ce === null) return false;
+  const dec = decodeInterpWasmModule(Uint8Array.from(moduleBytes));
+  if (!dec.ok) return false;
+  const mod = dec.module;
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") importedFuncs += 1;
+  }
+  const defIdx = funcIndex - importedFuncs;
+  if (defIdx < 0 || defIdx >= mod.funcTypeIndices.length) return false;
+  const typeIdx = mod.funcTypeIndices[defIdx] as number;
+  const funcType = mod.types[typeIdx];
+  if (funcType === undefined) return false;
+
+  const byName = new Map<string, string>();
+  for (let i = 0; i < ce.assignments.length; i++) {
+    const a = ce.assignments[i]!;
+    byName.set(a.name, a.value);
+  }
+  const args: WasmValue[] = [];
+  for (let i = 0; i < funcType.params.length; i++) {
+    const pt = funcType.params[i]!;
+    const raw = byName.get("w0_local" + String(i));
+    if (pt === "i32") {
+      if (raw === undefined) {
+        args.push(i32Val(0));
+      } else {
+        const v = parseSmtBv32(raw);
+        if (v === null) return false;
+        args.push(i32Val(v));
+      }
+    } else if (pt === "i64") {
+      if (raw === undefined) {
+        args.push(i64Val(0, 0));
+      } else {
+        const v = parseSmtBv64(raw);
+        if (v === null) return false;
+        args.push(i64Val(v.lo, v.hi));
+      }
+    } else {
+      return false;
+    }
+  }
+
+  // Build synthetic shared memory import if memory 0 is imported (capped at 16 MiB for replay safety).
+  const MAX_REPLAY_MEM_BYTES = 16 * 1024 * 1024;
+  const buildImports = (): ImportEntry[] | null => {
+    const entries: ImportEntry[] = [];
+    for (let i = 0; i < mod.imports.length; i++) {
+      const imp = mod.imports[i]!;
+      if (imp.desc.kind === "memory") {
+        const lim = imp.desc.memoryType.limits;
+        const byteLen = lim.min * WASM_PAGE_BYTES;
+        if ((lim.minHi ?? 0) !== 0 || byteLen > MAX_REPLAY_MEM_BYTES) return null;
+        let memBytes: Uint8Array;
+        try {
+          memBytes = new Uint8Array(byteLen);
+        } catch {
+          return null;
+        }
+        const hostMem: HostMemory = {
+          bytes: memBytes,
+          maxPages: lim.max,
+          maxPagesHi: lim.maxHi ?? 0,
+          isMemory64: lim.memory64 === true,
+          isShared: lim.shared === true,
+        };
+        entries.push({
+          module: imp.module,
+          name: imp.name,
+          kind: "memory",
+          func: null,
+          global: null,
+          table: null,
+          memory: hostMem,
+        });
+      } else {
+        return null;
+      }
+    }
+    return entries;
+  };
+
+  for (let pass = 0; pass <= 8; pass++) {
+    const imports = buildImports();
+    if (imports === null) return false;
+    const instRes = instantiateModule(mod, {
+      limits: { fuel: 50_000, timeoutMs: 200, maxMemoryBytes: MAX_REPLAY_MEM_BYTES },
+      imports,
+      hooks: null,
+      interference: pass === 0 ? null : { seed: pass },
+    });
+    if (!instRes.ok) {
+      continue;
+    }
+    const prep = prepareCallByIndex(instRes.instance, funcIndex, args);
+    if (!prep.ok) return false;
+    const runRes = runInterpInstance(instRes.instance);
+    if (runRes.status === "trapped") {
+      return true;
+    }
+  }
+  return false;
+}
+
 type PreparedProve =
   | { kind: "done"; result: ExperimentalResult }
   | {
@@ -1219,6 +1378,8 @@ type PreparedProve =
       lowering: string;
       irSchema: string | null;
       threadsReceipt: ThreadsReceiptFields | null;
+      havocReplayBytes: readonly number[] | null;
+      havocReplayFuncIndex: number | null;
       proofMode: "full" | "functional" | "side-channel";
       smtOnlyGate: boolean;
       hasSecrets: boolean;
@@ -1323,6 +1484,14 @@ function prepareProve(args: readonly string[]): PreparedProve {
     return donePrep(usageError("--blocking-context must be 'main' or 'worker'"));
   }
   const blockingContext: "main" | "worker" = blockingContextRaw;
+  const concurrencyModelRaw = flagValue(flags, "concurrency-model") ?? "single-thread-atomics";
+  if (concurrencyModelRaw !== "single-thread-atomics" && concurrencyModelRaw !== "interference-havoc") {
+    return donePrep(usageError("--concurrency-model must be 'single-thread-atomics' or 'interference-havoc'"));
+  }
+  const concurrencyModel: WasmThreadsConcurrencyModel = concurrencyModelRaw;
+  if (concurrencyModel === "interference-havoc" && !isWasmThreadsTarget) {
+    return donePrep(usageError("--concurrency-model interference-havoc requires --target wasm32-threads or wasm64-threads"));
+  }
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -2243,9 +2412,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
 
   const emitted =
     target === "wasm64-threads"
-      ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+      ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+          blockingContext,
+          concurrencyModel,
+        })
       : target === "wasm32-threads"
-        ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+        ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+            blockingContext,
+            concurrencyModel,
+          })
         : target === "wasm64"
           ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
           : target === "wasm32"
@@ -2300,7 +2475,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
               : (emitted.lowering ?? "x64-ir-v1");
   const threadsReceipt: ThreadsReceiptFields | null = isWasmThreadsTarget
     ? {
-        concurrency_model: "single-thread-atomics",
+        concurrency_model: concurrencyModel,
         shared_memory: emitted.sharedMemory === true,
         atomics_count: emitted.atomicsCount ?? 0,
         proof_scope: "post-instantiation-invocation",
@@ -2486,6 +2661,11 @@ function prepareProve(args: readonly string[]): PreparedProve {
     lowering,
     irSchema,
     threadsReceipt,
+    havocReplayBytes: threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc" ? routineBytes : null,
+    havocReplayFuncIndex:
+      threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc"
+        ? (emitted.wasmFuncIndex ?? null)
+        : null,
     proofMode,
     smtOnlyGate,
     hasSecrets,
@@ -2541,13 +2721,32 @@ function formatProveBatch(
     });
   }
 
-  const verdict = batch.ok
+  let verdict = batch.ok
     ? prep.proofMode === "side-channel"
       ? "SIDE_CHANNEL_PROVED"
       : prep.proofMode === "functional" && prep.hasSecrets
         ? "FUNCTIONAL_PROVED"
         : "PROVED"
     : batch.verdict;
+  let resultCode = batch.code;
+  let emittedCounterexample = verdict === "REFUTED" ? (batch.counterexample ?? null) : null;
+  if (
+    !batch.ok &&
+    verdict === "REFUTED" &&
+    prep.threadsReceipt !== null &&
+    prep.threadsReceipt.concurrency_model === "interference-havoc"
+  ) {
+    const confirmedTrap = replayHavocCounterexampleTrap(
+      prep.havocReplayBytes,
+      prep.havocReplayFuncIndex,
+      batch.counterexample ?? null,
+    );
+    if (!confirmedTrap) {
+      verdict = "UNKNOWN";
+      resultCode = "prove-havoc-inconclusive";
+      emittedCounterexample = null;
+    }
+  }
   const erasureStatus: SecretErasureStatus =
     batch.ok
       ? "proved"
@@ -2594,7 +2793,7 @@ function formatProveBatch(
       ok: batch.ok,
       verdict,
       target: prep.target,
-      code: batch.code,
+      code: resultCode,
       proof_mode: prep.proofMode,
       profile: prep.profileId,
       code_bytes: prep.codeBytes,
@@ -2619,7 +2818,7 @@ function formatProveBatch(
       crosscheck: batch.crosscheck,
       rlimit: prep.rlimit,
       cache: cacheReceipt,
-      counterexample: verdict === "REFUTED" ? (batch.counterexample ?? null) : null,
+      counterexample: emittedCounterexample,
       vcs: vcReports,
       solved_queries: solvedQueries,
       side_channel: prep.buildSideChannelReceipt(erasureStatus),

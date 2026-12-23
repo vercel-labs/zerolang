@@ -9,7 +9,7 @@
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { readProjectExceptions } from "../audit/audit.ts";
@@ -38,8 +38,9 @@ import {
   type GuestLimits,
 } from "../host/guest-exec.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
+import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
-import { defaultEvaluatorCoverageDir } from "../coverage/safe-io.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { findRange, loadProject, testsDigest } from "../project/project.ts";
 import {
@@ -533,11 +534,20 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
   });
 
   let covAcc: CoverageAccumulator | null = null;
+  let covExclusionsDigest: string | null = null;
   let covTruncated = false;
   if (wantCoverage) {
     const mapRes = buildProjectCoverageMap(project);
     if (mapRes.ok === false) {
       return { kind: "refusal", code: mapRes.code, detail: mapRes.message, status: 1 };
+    }
+    const projectExclPath = join(project.dir, "coverage-exclusions.json");
+    if (existsSync(projectExclPath)) {
+      const exclRes = loadAndValidateExclusions(projectExclPath, mapRes.map);
+      if (exclRes.ok === false) {
+        return { kind: "refusal", code: exclRes.code, detail: exclRes.message, status: 1 };
+      }
+      covExclusionsDigest = exclRes.exclusions.digest;
     }
     covAcc = new CoverageAccumulator(mapRes.map);
   }
@@ -611,7 +621,7 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
       sliceOffset: 0,
       sliceLength: project.app.length,
       wasmFuncIndex: null,
-      exclusionsDigest: null,
+      exclusionsDigest: covExclusionsDigest,
       manifest: {
         tests_digest: testsDigest(project),
         expected_cases: iterations,
@@ -629,13 +639,12 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     const outDir = options.coverageDir !== undefined && options.coverageDir !== null
       ? options.coverageDir
       : defaultEvaluatorCoverageDir(project.dir);
-    let rootBound: string | null = null;
-    if (options.coverageDir !== undefined && options.coverageDir !== null) {
-      const relCov = relative(resolve(project.dir), resolve(outDir));
-      if (relCov === "" || (!relCov.startsWith("..") && !relCov.startsWith(sep))) {
-        rootBound = project.dir;
-      }
-    }
+    const rootBound: string | null =
+      options.coverageDir !== undefined &&
+      options.coverageDir !== null &&
+      isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
     try {
       coverageFile = writeCovRawToDir(outDir, covRaw, rootBound);
     } catch (err) {

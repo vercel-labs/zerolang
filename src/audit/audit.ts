@@ -7,8 +7,13 @@
  * and checks whether any exception covers a site the verifier already proves safe
  * (`exception-unnecessary`).
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { archById } from "../arch/descriptor.ts";
 import { placementTargets } from "../catalog/place.ts";
+import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
 import {
   findRange,
   profileForAbi,
@@ -578,6 +583,32 @@ export function auditProject(options: AuditOptions): AuditReport {
           'line ' + String(marker.line) + ': inline @unsafe "' + marker.id + '" source bytes digest ' +
           marker.bytes_sha256 + " disagrees with exceptions.json " + approved.bytes_sha256,
       });
+    }
+  }
+
+  // Also validate optional `coverage-exclusions.json` when present in the project directory.
+  const covExclPath = join(project.dir, "coverage-exclusions.json");
+  if (existsSync(covExclPath)) {
+    const builtMap = buildProjectCoverageMap(project);
+    if (builtMap.ok === false) {
+      problems.push({
+        code: builtMap.code,
+        id: null,
+        range_id: null,
+        offset: builtMap.offset,
+        message: "coverage-exclusions.json audit failed: " + builtMap.message,
+      });
+    } else {
+      const exclRes = loadAndValidateExclusions(covExclPath, builtMap.map);
+      if (exclRes.ok === false) {
+        problems.push({
+          code: exclRes.code,
+          id: null,
+          range_id: null,
+          offset: null,
+          message: exclRes.message,
+        });
+      }
     }
   }
 

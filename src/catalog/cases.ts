@@ -16,11 +16,19 @@ import type { ContractParam, ContractReturn, RoutineContract } from "./schema.ts
 
 export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
+export type CaseUnchecked = { kind: "unchecked" };
 export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
 export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F;
 
-export type CaseReturnExpectation = CaseScalar | CaseSpan | { kind: "param"; param: string } | { kind: "null" } | CaseF32 | CaseVec4F;
+export type CaseReturnExpectation =
+  | CaseScalar
+  | CaseSpan
+  | { kind: "param"; param: string }
+  | { kind: "null" }
+  | CaseUnchecked
+  | CaseF32
+  | CaseVec4F;
 
 export type CatalogCase = {
   name: string;
@@ -28,6 +36,8 @@ export type CatalogCase = {
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, string>;
+  /** When set, every post image is compared as 32-bit float lanes within this tolerance. */
+  postTolerance?: number;
   /** A coverage case asserts nothing: it runs the routine and reports that it returned. */
   coverage: boolean;
 };
@@ -236,6 +246,12 @@ function parseReturnExpectation(raw: JsonValue, ret: ContractReturn, buffers: Re
     return { kind: "param", param };
   }
   const bytesKind = ret.kind === "f32" ? 4 : 16;
+  /* A case may state that a return is deliberately unchecked, which is how a miss case says
+   * its hit distance is not part of the contract. It is explicit, so silence can never mean
+   * "whatever the run produced". */
+  if (keys.length === 1 && keys[0] === "unchecked" && asBool(objGet(obj, "unchecked")) === true) {
+    return { kind: "unchecked" };
+  }
   /* A float return may name a tolerance, because a routine the contract calls approximate
    * cannot be compared byte for byte against a reference computed in exact arithmetic. */
   const allowed = ["bytes", "tolerance"];
@@ -284,7 +300,15 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const item = asObj(list[i] as JsonValue);
     if (item === null) return refuse("case-object", at + " must be an object");
     for (const key of item.keys) {
-      if (key !== "name" && key !== "buffers" && key !== "params" && key !== "returns" && key !== "post" && key !== "coverage") {
+      if (
+        key !== "name" &&
+        key !== "buffers" &&
+        key !== "params" &&
+        key !== "returns" &&
+        key !== "post" &&
+        key !== "coverage" &&
+        key !== "post_tolerance"
+      ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
     }
@@ -364,7 +388,28 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
     }
 
-    out.push({ name, buffers, params, returns, post, coverage: asBool(objGet(item, "coverage")) === true });
+    const toleranceRaw = objGet(item, "post_tolerance");
+    let postTolerance: number | undefined = undefined;
+    if (toleranceRaw !== null) {
+      const number =
+        typeof toleranceRaw === "object" && toleranceRaw.kind === "num" ? (toleranceRaw as { value: number }).value : null;
+      if (number === null || !(number >= 0) || !Number.isFinite(number)) {
+        return refuse("case-post-tolerance", at + " post_tolerance must be a non-negative number");
+      }
+      postTolerance = number;
+    }
+    if (postTolerance !== undefined) {
+      /* A tolerant image is read as 32-bit lanes, so a partial lane would leave trailing bytes
+       * that no comparison covers. Sizes are already bounded by MAX_BUFFER_BYTES, since a post
+       * image must keep its buffer's length. */
+      for (const key of Object.keys(post)) {
+        const bytes = hexBytes(post[key] as string);
+        if (bytes === null || bytes.length % 4 !== 0) {
+          return refuse("case-post-tolerance-width", at + " post image for " + key + " is not a whole number of 32-bit lanes");
+        }
+      }
+    }
+    out.push({ name, buffers, params, returns, post, postTolerance, coverage: asBool(objGet(item, "coverage")) === true });
   }
   return { ok: true, value: { cases: out } };
 }
