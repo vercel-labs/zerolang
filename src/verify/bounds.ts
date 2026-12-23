@@ -1061,7 +1061,7 @@ function verifyStructureCore(
         calleeSavedUsed.add(reg);
       }
     }
-    const rodata = rodataSegment(contract, byteLength);
+    const rodata = jumpTableCtx !== null ? null : rodataSegment(contract, byteLength);
     if (arch.id === "linux-aarch64" && insn.opClass === "adr" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       return violation(
         "opcode-not-allowed",
@@ -1073,10 +1073,27 @@ function verifyStructureCore(
     if (insn.opName === "lea" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
-       * name the pinned constant segment, and an absolute one is refused. */
+       * name the pinned constant segment (or, for an ELF image, a verified read-only
+       * PT_LOAD segment), and an absolute one is refused. */
       let leaProblem: string | null = null;
       for (const access of insn.memAccess) {
         if (access.ripRelative) {
+          if (jumpTableCtx !== null) {
+            const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+            let covered = false;
+            for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+              const reg = jumpTableCtx.roRegions[r]!;
+              if (targetVa >= reg.va && targetVa <= reg.va + reg.bytes.length) {
+                covered = true;
+                break;
+              }
+            }
+            if (!covered) {
+              leaProblem = `this RIP-relative address 0x${targetVa.toString(16)} leaves every verified read-only segment`;
+              break;
+            }
+            continue;
+          }
           const target = insn.offset + insn.length + access.disp;
           if (rodata === null || target < rodata.base || target > rodata.end) {
             leaProblem = "this RIP-relative address leaves the pinned read-only constant segment";

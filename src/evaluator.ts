@@ -640,6 +640,9 @@ function verifyCommand(args: readonly string[]): number {
 
   let jumpTableCtx: JumpTableContext | null = null;
   if (rodataHexArg !== null || rodataVaArg !== null || codeVaArg !== null) {
+    if (resolvedSymbol !== null) {
+      return usageError("--rodata-hex, --rodata-va, and --code-va cannot be used with --elf; read-only regions come from PT_LOAD");
+    }
     if (rodataHexArg === null || rodataVaArg === null) {
       return usageError("constant jump-table verification requires both --rodata-hex and --rodata-va");
     }
@@ -656,7 +659,7 @@ function verifyCommand(args: readonly string[]): number {
       return usageError(`invalid --code-va value: ${codeVaArg}`);
     }
     jumpTableCtx = { codeVa: cVa, roRegions: [{ va: roVa, bytes: roParsed.bytes }] };
-  } else if (resolvedSymbol !== null && resolvedSymbol.roRegions.length > 0) {
+  } else if (resolvedSymbol !== null) {
     jumpTableCtx = {
       codeVa: resolvedSymbol.vaddr,
       roRegions: resolvedSymbol.roRegions,
