@@ -77,6 +77,9 @@ export type CatalogCase = {
   /** Give the routine its output pipe and discard what it writes, for a routine whose output is
    *  larger than anything a case can state. The return is still checked. */
   pipeOutSink?: boolean;
+  /** The routine's memory must be writable even though its contract reads it: a shared futex on
+   *  a read-only mapping is refused by the kernel, so a waiting or waking call needs this. */
+  rwInput?: boolean;
   /**
    * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
    * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
@@ -584,7 +587,8 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "syscalls" &&
         key !== "pipe_in" &&
         key !== "pipe_out" &&
-        key !== "pipe_out_sink"
+        key !== "pipe_out_sink" &&
+        key !== "rw_input"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
@@ -656,6 +660,12 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       if (pipeOut !== undefined) return refuse("case-pipe-out-sink", at + " cannot both expect pipe bytes and discard them");
       pipeOutSink = true;
     }
+    const rwInputRaw = objGet(item, "rw_input");
+    let rwInput = false;
+    if (rwInputRaw !== null) {
+      if (asBool(rwInputRaw) !== true) return refuse("case-rw-input", at + " rw_input must be true when named");
+      rwInput = true;
+    }
     const sameProcessRaw = objGet(item, "same_process");
     let sameProcess = false;
     if (sameProcessRaw !== null) {
@@ -717,7 +727,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink, rwInput });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -727,7 +737,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink, rwInput });
   }
   return { ok: true, value: { cases: out } };
 }

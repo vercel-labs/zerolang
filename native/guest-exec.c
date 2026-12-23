@@ -354,7 +354,7 @@ static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_s
 static const char *const LEAF_CASE_SYSCALLS[] = {
     "read",     "write",   "exit_group", "rt_sigreturn", "mmap",   "munmap", "mprotect",
     "close",    "fstat",   "newfstatat", "getdents64",   "getcwd", "lseek",  "open",
-    "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl",
+    "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl", "futex",
 #ifdef SYS_dup2
     "dup2",
 #endif
@@ -2216,6 +2216,7 @@ static void kill_and_reap(int pid, run_state *st) {
 }
 
 typedef struct { capture *out, *err, *pipe; int out_fd, err_fd, pipe_fd; } pipes;
+
 
 /* Wait for one stop or exit, draining the pipes meanwhile.
  * 1 = stopped or exited, 0 = deadline passed, -1 = the child is gone.

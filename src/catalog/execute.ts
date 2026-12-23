@@ -862,7 +862,7 @@ function runV2Cases(
         regs: Object.keys(regs).length === 0 ? undefined : regs,
         vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
         readVecs: needsVecs,
-        rwInput: plan.buffers.some((b) => b.writable) || many,
+        rwInput: plan.buffers.some((b) => b.writable) || many || plan.rwInput === true,
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
         pipeIn: plan.pipeIn,
