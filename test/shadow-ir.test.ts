@@ -19,6 +19,7 @@ import { test } from "node:test";
 import { DEFAULT_ARCH, archById, archGprIndex } from "../src/arch/descriptor.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { structureStates } from "../src/verify/bounds.ts";
 import type { CallContext } from "../src/verify/calls.ts";
@@ -226,7 +227,10 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
     const validated = validateContract(parsed.value);
     assert.equal(validated.ok, true);
     const contract = validated.value;
-    const bytes = mustParseHex(readFileSync(join(dir, arch.codeHexFile), "utf8"));
+    const resolvedPaths = resolveSealedRoutinePaths(dir);
+    assert.equal(resolvedPaths.ok, true, `${b.path}: failed to resolve routine source path`);
+    if (!resolvedPaths.ok) continue;
+    const bytes = mustParseHex(resolvedPaths.codeHexData.toString("utf8"));
 
     // 1. Pinned `verify_leaf` verdict & code (contract-free)
     const leafProf =
@@ -269,7 +273,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
-  assert.equal(catalogAccepted, 98);
+  assert.equal(catalogAccepted, 104);
   assert.equal(catalogPinnedRefusals, 4);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);
