@@ -157,6 +157,9 @@ function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
 }
 
 function checkTableLimits(limits: WasmLimits): LowerFail | null {
+  if (limits.shared === true) {
+    return { ok: false, error: "shared table limits are not supported", offset: 0 };
+  }
   if (limits.memory64 === true || (limits.minHi ?? 0) > 0 || (limits.maxHi ?? 0) > 0) {
     return { ok: false, error: "table64 limits are not supported", offset: 0 };
   }
@@ -170,6 +173,9 @@ function checkTableLimits(limits: WasmLimits): LowerFail | null {
 }
 
 function checkMemoryLimits(limits: WasmLimits): LowerFail | null {
+  if (limits.shared === true) {
+    return { ok: false, error: "shared memory is not yet supported in the built-in interpreter", offset: 0 };
+  }
   if (limits.memory64 === true) {
     const minLo = limits.min >>> 0;
     const minHi = (limits.minHi ?? 0) >>> 0;
@@ -492,6 +498,8 @@ function lowerFuncBody(
       } else if (imm.kind === "lane") {
         insn.immA = imm.lane;
       }
+    } else if (op === 0xfe) {
+      return { ok: false, error: "WebAssembly threads/atomics (0xfe) are not yet supported in the built-in interpreter", offset: src.offset };
     }
 
     insns.push(insn);
@@ -737,6 +745,7 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
   const decoded = decodePrimaryWasmModule(bytes, {
     simd: true,
     memory64: true,
+    threads: false,
     skipBytesHex: true,
     enforceResourceLimits: true,
   });

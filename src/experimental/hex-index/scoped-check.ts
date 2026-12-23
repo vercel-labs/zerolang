@@ -56,6 +56,8 @@ import {
   isWasm64Profile,
   isWasm64Target,
   isWasmTarget,
+  isWasmThreadsProfile,
+  isWasmThreadsTarget,
   validateWasmTargetAndAbi,
   WASM32_LEAF_PROFILE,
   wasmProfileById,
@@ -213,6 +215,8 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
@@ -222,6 +226,21 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
     return usageResult(read.message);
   }
   const text = read.text;
+
+  if (
+    target !== null &&
+    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
+  ) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads scoped linting is not yet implemented for target ${target}`,
+        file,
+      }),
+    );
+  }
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
@@ -296,6 +315,8 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageResult(`unknown target "${target}"`);
@@ -305,6 +326,21 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
     return usageResult(read.message);
   }
   const text = read.text;
+
+  if (
+    target !== null &&
+    (target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target))
+  ) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads scoped offset checking is not yet implemented for target ${target}`,
+        file,
+      }),
+    );
+  }
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
@@ -869,6 +905,18 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
   }
+  if (isWasmThreadsProfile(profile)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads scoped leaf verification is not yet implemented for profile ${profile.id}`,
+        profile: profile.id,
+        target: profile.target,
+      }),
+    );
+  }
   const isWasm64 = isWasm64Profile(profile);
 
   const subRegionsRes = loadWasmSubRegionsFlags(args, isWasm64);
@@ -985,6 +1033,19 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
     const resolved = wasmProfileById(profileArg);
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
+  }
+
+  if (profile !== null && isWasmThreadsProfile(profile)) {
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads scoped validation is not yet implemented for profile ${profile.id}`,
+        profile: profile.id,
+        target: profile.target,
+      }),
+    );
   }
 
   const isWasm64 = profile !== null && isWasm64Profile(profile);

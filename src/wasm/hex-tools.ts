@@ -20,7 +20,7 @@ import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.ts";
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
-import { isWasm64Target } from "./targets.ts";
+import { isWasm64Target, isWasmThreadsTarget } from "./targets.ts";
 import { WASM_MAGIC, WASM_VERSION } from "./types.ts";
 
 /** Maximum aligned comment column so one packed line cannot pad thousands of short lines. */
@@ -1290,6 +1290,14 @@ export function proposeWasmOffsets(
   target: string,
   allowSimd: boolean = true,
 ): WasmOffsetProposal {
+  if (isWasmThreadsTarget(target) || target === "wasm32-threads" || target === "wasm64-threads") {
+    return {
+      ok: false,
+      code: "target-not-implemented",
+      message: `WebAssembly threads offset proposal is not yet implemented for target ${target}`,
+      offset: atOffset,
+    };
+  }
   const memory64 = target === "wasm64" || isWasm64Target(target);
   if (atOffset < 0 || atOffset > bytes.length || atOffset + expected.length > bytes.length) {
     return {

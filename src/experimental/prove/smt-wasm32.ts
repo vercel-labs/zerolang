@@ -2192,11 +2192,11 @@ function emitWasmProofVcsImpl(
     return { ok: false, code: "hints-unsupported-target", message: `${targetName} prover requires hints.target '${targetName}', got '${hints.target}'` };
   }
 
-  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64 });
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: false });
   if (!validated.ok) {
     return { ok: false, code: "prove-invalid-module", message: `invalid ${targetName} module (${validated.code}): ${validated.message}` };
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64 });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: false });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }

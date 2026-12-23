@@ -256,6 +256,7 @@ function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
 }
 
 function isValidMemoryLimits(lim: WasmLimits): boolean {
+  if (lim.shared === true) return false;
   if (lim.memory64 === true) {
     const minLo = lim.min >>> 0;
     const minHi = (lim.minHi ?? 0) >>> 0;
@@ -1240,6 +1241,9 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       }
     } else if (op === 0xfd) {
       validateSimdOp(insn);
+    } else if (op === 0xfe) {
+      failAt("WebAssembly threads/atomics (0xfe) are not yet supported in the built-in interpreter", off);
+      break;
     } else {
       failAt(`unknown opcode 0x${op.toString(16)}`, off);
       break;
@@ -1301,7 +1305,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
-      if (lim.memory64 === true || (lim.max !== null && lim.min > lim.max)) {
+      if (lim.shared === true || lim.memory64 === true || (lim.max !== null && lim.min > lim.max)) {
         return { ok: false, detail: `import ${imp.module}.${imp.name}: invalid table limits`, funcIndex: -1, byteOffset: 0 };
       }
       tables.push({ elemType: valTypeCode(imp.desc.tableType.elemType) });
@@ -1354,7 +1358,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
 
   for (let i = 0; i < mod.tables.length; i++) {
     const tt = mod.tables[i] as WasmModule["tables"][number];
-    if (tt.limits.max !== null && tt.limits.min > tt.limits.max) {
+    if (tt.limits.shared === true || tt.limits.memory64 === true || (tt.limits.max !== null && tt.limits.min > tt.limits.max)) {
       return { ok: false, detail: `table ${i}: invalid table limits`, funcIndex: -1, byteOffset: 0 };
     }
     tables.push({ elemType: valTypeCode(tt.elemType) });

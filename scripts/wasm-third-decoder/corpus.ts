@@ -41,6 +41,7 @@ export type WasmCorpusItem = {
   bytes: number[];
   validate: boolean;
   memory64?: boolean;
+  threads?: boolean;
 };
 
 const RESERVED_FD = new Set<number>([
@@ -231,6 +232,49 @@ export function buildWasm64CorpusModule(): number[] {
   ];
 }
 
+/** Builds a valid WebAssembly Threads module exercising shared memory (`0x03` or `0x07`), all 67 `0xfe` opcodes, and a non-minimal 5-byte LEB128 sub-opcode. */
+export function buildWasmThreadsCorpusModule(memory64: boolean): number[] {
+  const sec = (id: number, payload: readonly number[]): number[] => [id, ...padded(payload.length), ...payload];
+  const utf8 = (s: string): number[] => {
+    const b = Array.from(Buffer.from(s, "utf8"));
+    return [...uleb(b.length), ...b];
+  };
+  const typeP = [0x01, 0x60, 0x00, 0x00];
+  const funcP = [0x01, 0x00];
+  // Memory 0: flags=0x03 (wasm32 shared+max) or 0x07 (wasm64 shared+max), min=1, max=4
+  const memP = [0x01, memory64 ? 0x07 : 0x03, 0x01, 0x04];
+  const expP = [0x02, ...utf8("memory"), 0x02, 0x00, ...utf8("atomics67"), 0x00, 0x00];
+  const insns: number[] = [];
+  // 0x00 notify (a2), 0x01 wait32 (a2), 0x02 wait64 (a3), 0x03 atomic.fence (reserved 0x00)
+  // Include a non-minimal 5-byte LEB128 encoding for sub-opcode 0x03 (83 80 80 80 00) as well.
+  const offBytes = memory64 ? [0x80, 0x80, 0x80, 0x80, 0x10] : [0x10]; // >4 GiB offset on wasm64
+  insns.push(
+    0x00, 0xfe, 0x00, 0x02, ...offBytes,
+    0x00, 0xfe, 0x01, 0x02, 0x00,
+    0x00, 0xfe, 0x02, 0x03, 0x00,
+    0x00, 0xfe, 0x03, 0x00,
+    0x00, 0xfe, 0x83, 0x80, 0x80, 0x80, 0x00, 0x00,
+  );
+  const slotAligns: readonly number[] = [2, 3, 0, 1, 0, 1, 2];
+  for (let base = 0x10; base <= 0x48; base += 7) {
+    for (let k = 0; k < 7; k++) {
+      insns.push(0x00, 0xfe, base + k, slotAligns[k] as number, 0x00);
+    }
+  }
+  insns.push(0x00, WASM_END_BYTE);
+  const body = [0x00, ...insns];
+  const codeP = [0x01, ...padded(body.length), ...body];
+  return [
+    ...WASM_MAGIC,
+    ...WASM_VERSION,
+    ...sec(1, typeP),
+    ...sec(3, funcP),
+    ...sec(5, memP),
+    ...sec(7, expP),
+    ...sec(10, codeP),
+  ];
+}
+
 /** Collects `.wasm` files from the tree, templates if present, and built-in Core+SIMD corpus items. */
 export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
   const items: WasmCorpusItem[] = [];
@@ -268,6 +312,8 @@ export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
     { source: "builtin:simd-opcodes", kind: "instructions", bytes: buildSimdOpcodeCorpus(), validate: false },
     { source: "builtin:padded-slots-module", kind: "module", bytes: buildPaddedSlotCorpusModule(), validate: true },
     { source: "builtin:wasm64-module", kind: "module", bytes: buildWasm64CorpusModule(), validate: true, memory64: true },
+    { source: "builtin:wasm32-threads-module", kind: "module", bytes: buildWasmThreadsCorpusModule(false), validate: true, memory64: false, threads: true },
+    { source: "builtin:wasm64-threads-module", kind: "module", bytes: buildWasmThreadsCorpusModule(true), validate: true, memory64: true, threads: true },
   );
   return items;
 }
@@ -295,7 +341,7 @@ export async function runWasmCorpusCheck(
 
   for (const item of items) {
     if (item.kind === "module") {
-      const decOpts = { memory64: item.memory64 === true };
+      const decOpts = { memory64: item.memory64 === true, threads: item.threads === true };
       const primary = decodeWasmModule(item.bytes, decOpts);
       if (primary.ok === false) {
         disagreements.push({
