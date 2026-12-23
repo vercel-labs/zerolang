@@ -24,7 +24,7 @@ export type PlannedExpectation =
   | { name: string; kind: "int"; dec: string; lo: number; hi: number }
   | { name: string; kind: "ptr"; buffer: string; offset: number }
   | { name: string; kind: "param"; param: string }
-  | { name: string; kind: "f32" | "vec4f"; bytes: number[] };
+  | { name: string; kind: "f32" | "vec4f"; bytes: number[]; tolerance?: number };
 
 export type CasePlan = {
   name: string;
@@ -169,7 +169,7 @@ export function planCase(one: CatalogCase, contract: RoutineContract): PlanResul
     if (bytes.length !== width) {
       return { ok: false, code: "case-return-width", message: `return ${r.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
     }
-    returns.push({ name: r.name, kind: expected.kind, bytes });
+    returns.push({ name: r.name, kind: expected.kind, bytes, tolerance: expected.tolerance });
     returnRegs[r.name] = r.reg;
   }
 
