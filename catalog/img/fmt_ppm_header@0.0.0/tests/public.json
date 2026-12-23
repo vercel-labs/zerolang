@@ -1,46 +1,131 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "one_by_one",
-      "width": 1,
-      "height": 1,
-      "expected_hex": "50360a3120310a3235350a",
-      "expected_len": 11
+      "buffers": {
+        "dst": "0000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 11
+        },
+        "width": 1,
+        "height": 1
+      },
+      "returns": {
+        "written": 11
+      },
+      "post": {
+        "dst": "50360a3120310a3235350a"
+      }
     },
     {
       "name": "small_16x9",
-      "width": 16,
-      "height": 9,
-      "expected_hex": "50360a313620390a3235350a",
-      "expected_len": 12
+      "buffers": {
+        "dst": "000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 12
+        },
+        "width": 16,
+        "height": 9
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "dst": "50360a313620390a3235350a"
+      }
     },
     {
       "name": "vga_640x480",
-      "width": 640,
-      "height": 480,
-      "expected_hex": "50360a363430203438300a3235350a",
-      "expected_len": 15
+      "buffers": {
+        "dst": "000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 15
+        },
+        "width": 640,
+        "height": 480
+      },
+      "returns": {
+        "written": 15
+      },
+      "post": {
+        "dst": "50360a363430203438300a3235350a"
+      }
     },
     {
       "name": "hd_1920x1080",
-      "width": 1920,
-      "height": 1080,
-      "expected_hex": "50360a3139323020313038300a3235350a",
-      "expected_len": 17
+      "buffers": {
+        "dst": "0000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 17
+        },
+        "width": 1920,
+        "height": 1080
+      },
+      "returns": {
+        "written": 17
+      },
+      "post": {
+        "dst": "50360a3139323020313038300a3235350a"
+      }
     },
     {
       "name": "fourhands_3840x3840",
-      "width": 3840,
-      "height": 3840,
-      "expected_hex": "50360a3338343020333834300a3235350a",
-      "expected_len": 17
+      "buffers": {
+        "dst": "0000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 17
+        },
+        "width": 3840,
+        "height": 3840
+      },
+      "returns": {
+        "written": 17
+      },
+      "post": {
+        "dst": "50360a3338343020333834300a3235350a"
+      }
     },
     {
       "name": "max_65535x65535",
-      "width": 65535,
-      "height": 65535,
-      "expected_hex": "50360a36353533352036353533350a3235350a",
-      "expected_len": 19
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 19
+        },
+        "width": 65535,
+        "height": 65535
+      },
+      "returns": {
+        "written": 19
+      },
+      "post": {
+        "dst": "50360a36353533352036353533350a3235350a"
+      }
     }
   ]
 }
