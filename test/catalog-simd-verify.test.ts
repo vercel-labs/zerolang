@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
-import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { REG64, REG_XMM } from "../src/verify/isa-profile.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -147,6 +147,7 @@ function writeTempBundle(
     version: contractObj["version"],
     files: manifestFiles,
     bundle_digest: computeBundleDigest(entries),
+    tests_digest: computeTestsDigest(entries),
   };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
   if (opts.tamperBin) {

@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -33,9 +33,11 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
+  digestBuffer,
   digestBytes,
   digestText,
   sealReceipt,
@@ -85,7 +87,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -127,9 +129,10 @@ import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
-import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
@@ -139,6 +142,9 @@ import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
+import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir } from "../coverage/safe-io.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.16.0";
@@ -231,7 +237,8 @@ export const USAGE = [
   "                                          refill its slack, verified before publication",
   "                                          (--intent-file and --tests-file replace the",
   "                                          criteria the revision is accepted against)",
-  "  zero test --project <dir>               verify every range and run its public cases",
+  "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
+  "                                          verify every range, run public cases, and optionally write counters",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
@@ -275,8 +282,8 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
-  "  zero coverage merge --counters <file-or-dir>... -o <path> [--project <dir>] [--require-sealed]",
-  "                                          merge zerolang-covraw-v1 counter files with lineage checking",
+  "  zero coverage (report|merge) --project <dir> --counters <file-or-dir>...",
+  "                                          report or merge zerolang-covraw-v1 machine-code counters",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -630,7 +637,31 @@ type RangeRefusal = {
   offset: number | null;
   bytesHex: string | null;
   violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
 };
+
+type RangeRefusalPayload = {
+  ok: false;
+  code: string;
+  message: string;
+  offset: number | null;
+  violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
+};
+
+function formatRangeRefusal(refusal: RangeRefusal): string {
+  const payload: RangeRefusalPayload = {
+    ok: false,
+    code: refusal.code,
+    message: refusal.message,
+    offset: refusal.offset,
+    violatedInvariant: refusal.violatedInvariant,
+  };
+  if (refusal.callDiagnostic !== undefined) {
+    payload.callDiagnostic = refusal.callDiagnostic;
+  }
+  return JSON.stringify(payload, null, 2);
+}
 
 /**
  * Trap padding: after `usedLength`, every byte up to `capacity` must match the target's
@@ -842,14 +873,18 @@ export function verifyRangesScoped(
       targets: placed.targets,
     });
     if (result.ok === false) {
+      const refusal: RangeRefusal = {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
+      if (result.callDiagnostic !== undefined) {
+        refusal.callDiagnostic = result.callDiagnostic;
+      }
       return {
-        refusal: {
-          code: result.code,
-          message: result.message,
-          offset: result.offset,
-          bytesHex: result.bytesHex,
-          violatedInvariant: result.violatedInvariant,
-        },
+        refusal,
         verifiedRanges,
       };
     }
@@ -1644,6 +1679,8 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
@@ -1665,10 +1702,12 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -1818,13 +1857,7 @@ function editCommand(args: Args): number {
     project.file.target,
   );
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2049,13 +2082,7 @@ function writeCommand(args: Args): number {
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
   const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2491,7 +2518,12 @@ function testCommand(args: Args): number {
       );
     }
   }
+  const coverageDirFlag = flagValue(args, "coverage-dir");
+  const wantCoverage = hasFlag(args, "coverage") || coverageDirFlag !== null;
   if (suite.kind === "empty") {
+    if (wantCoverage) {
+      return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2501,6 +2533,54 @@ function testCommand(args: Args): number {
       executed: false,
       cases: [],
       message: "every range verifies; the project has no public cases to run",
+    }, null, 2));
+    return EXIT_OK;
+  }
+  if (wantCoverage) {
+    const mapRes = buildProjectCoverageMap(project);
+    if (mapRes.ok === false) {
+      return refuse(mapRes.code, mapRes.message);
+    }
+    const covRan = runProjectLeafCasesWithCoverage(project, range, mapRes.map, VERSION);
+    const covCases: { name: string; ok: boolean; detail: string }[] = [];
+    for (const result of covRan.results) {
+      covCases.push({ name: result.name, ok: result.ok, detail: result.detail });
+    }
+    if (covRan.ok === false) {
+      if (covRan.status === EXIT_USAGE) {
+        process.stderr.write(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message }) + "\n");
+        return EXIT_USAGE;
+      }
+      emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    let rootBound: string | null = null;
+    if (coverageDirFlag !== null) {
+      const relCov = relative(resolve(project.dir), resolve(outDir));
+      if (relCov === "" || (!relCov.startsWith("..") && !relCov.startsWith(sep))) {
+        rootBound = project.dir;
+      }
+    }
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      ranges: project.file.ranges.length,
+      range_table: rangeTable(project),
+      range: range.range_id,
+      recorded_cases: recorded,
+      executed: true,
+      cases: covCases,
+      coverage_file: covPath,
+      coverage_run_id: covRan.covraw.run_id,
     }, null, 2));
     return EXIT_OK;
   }
@@ -2747,6 +2827,8 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  const unknownFlag = unknownFlagMessage("catalog place", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
@@ -2816,13 +2898,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
   if (refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(refusal));
     return EXIT_REJECTED;
   }
 
@@ -3209,7 +3285,7 @@ function writePackFile(outPath: string, buffer: Buffer, executable: boolean): Pa
 /**
  * `zero pack`: writes exact raw bytes from an authored `.hex` file to `--out`.
  *
- * Strips comments and fills skipped ruler offsets with `0x00` bytes via `parseHexWithGaps`.
+ * Strips comments and fills skipped ruler offsets with `0x00` bytes via `packHexWithGaps`.
  * Never assembles, relocates, or synthesizes any instruction byte.
  */
 function packCommand(args: Args): number {
@@ -3229,35 +3305,18 @@ function packCommand(args: Args): number {
       file + " is " + String(input.size) + " bytes, past the " + String(PACK_FILE_MAX_BYTES) + "-byte pack input bound",
     );
   }
-  const text = input.text;
-  const rawParsed = parseHexInput(text);
-  if (rawParsed.ok === false) {
+  const packed = packHexWithGaps(input.text);
+  if (packed.ok === false) {
     emit(JSON.stringify({
       ok: false,
-      code: rawParsed.error.code,
-      message: rawParsed.error.message,
-      line: rawParsed.error.line,
+      code: packed.error.code,
+      message: packed.error.message,
+      line: packed.error.line,
       file,
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const parsed = parseHexWithGaps(text, file);
-  if (parsed.ok === false) {
-    emit(JSON.stringify({
-      ok: false,
-      code: parsed.error.code,
-      message: parsed.error.message,
-      line: parsed.error.line,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
-  const bytes = parsed.map.bytes;
-  const buffer = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    buffer[i] = bytes[i] as number;
-  }
-  const written = writePackFile(outPath, buffer, executable);
+  const written = writePackFile(outPath, packed.buffer, executable);
   if (written.ok === false) {
     return refuse(written.code, written.message);
   }
@@ -3266,9 +3325,9 @@ function packCommand(args: Args): number {
     code: "packed",
     file,
     out: outPath,
-    bytes: bytes.length,
-    gaps: bytes.length - rawParsed.bytes.length,
-    sha256: digestBytes(bytes),
+    bytes: packed.buffer.length,
+    gaps: packed.gaps,
+    sha256: digestBuffer(packed.buffer),
     executable,
   }, null, 2));
   return EXIT_OK;
@@ -3396,6 +3455,9 @@ export function runCli(argv: readonly string[]): number {
     process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
+
+  const unknownFlag = unknownFlagMessage(command, args.slice(1));
+  if (unknownFlag !== null) return usageError(unknownFlag);
 
   if (command === "create" || command === "init") return createCommand(parsed);
   // `new` is the starting command: it takes the first template unless one is named, so a

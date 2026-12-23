@@ -524,6 +524,7 @@ function stepWasmInsn(
   modTypes: readonly WasmFuncType[],
   prefix: string,
   isMemory64: boolean = false,
+  allowThreads: boolean = false,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -767,6 +768,133 @@ function stepWasmInsn(
       val.expr;
     s.mem = storeMem(s.mem, addr, stVal, nb, isMemory64);
     return { ok: true, next: [s] };
+  }
+
+  // WebAssembly Threads & Atomics (0xfe) on unshared memory (`single-thread-atomics`)
+  if (ins.opcode === 0xfe) {
+    if (!allowThreads) {
+      return { ok: false, code: "prove-unsupported-insn", message: `atomic instruction '${m}' requires --target wasm32-threads or wasm64-threads` };
+    }
+    const sub = ins.subOpcode;
+    if (sub === 0x03) {
+      // atomic.fence: sequential no-op on unshared single-thread memory
+      return { ok: true, next: [s] };
+    }
+    if (ins.imm.kind !== "memarg") {
+      return { ok: false, code: "prove-decode-failed", message: `${m} missing memarg immediate` };
+    }
+    const emitAtomicAddrAndChecks = (baseExpr: string, nb: number): string => {
+      if (isMemory64) {
+        s.trapChecks.push(boundsCheck66(baseExpr, ins.imm.kind === "memarg" ? ins.imm.offset : 0, ins.imm.kind === "memarg" ? ins.imm.offsetHi : 0, nb, memBytes));
+      } else {
+        s.trapChecks.push(boundsCheck33(baseExpr, ins.imm.kind === "memarg" ? ins.imm.offset : 0, nb, memBytes));
+      }
+      const offLo = ins.imm.kind === "memarg" ? ins.imm.offset : 0;
+      const offHi = ins.imm.kind === "memarg" ? ins.imm.offsetHi : 0;
+      const addr = isMemory64
+        ? (offLo === 0 && offHi === 0 ? baseExpr : "(bvadd " + baseExpr + " " + bv64Hex(offLo, offHi) + ")")
+        : (offLo === 0 ? baseExpr : "(bvadd " + baseExpr + " " + bv32(offLo) + ")");
+      if (nb > 1) {
+        const alignMask = isMemory64 ? bv64Int(nb - 1) : bv32(nb - 1);
+        const alignZero = isMemory64 ? bv64Int(0) : bv32(0);
+        s.trapChecks.push("(= (bvand " + addr + " " + alignMask + ") " + alignZero + ")");
+      }
+      return addr;
+    };
+    if (sub === 0x00) {
+      // memory.atomic.notify: [addr, count: i32] -> [i32 = 0]
+      const cnt = s.stack.pop();
+      const base = s.stack.pop();
+      if (!cnt || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      emitAtomicAddrAndChecks(base.expr, 4);
+      s.stack.push({ type: "i32", expr: bv32(0) });
+      return { ok: true, next: [s] };
+    }
+    if (sub === 0x01 || sub === 0x02) {
+      // memory.atomic.wait32 / wait64 on unshared memory: always traps when reached!
+      const nb = sub === 0x02 ? 8 : 4;
+      const timeout = s.stack.pop();
+      const exp = s.stack.pop();
+      const base = s.stack.pop();
+      if (!timeout || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      emitAtomicAddrAndChecks(base.expr, nb);
+      s.loc = { kind: "trapped" };
+      return { ok: true, next: [s] };
+    }
+    if (sub !== null && sub >= 0x10 && sub <= 0x4e) {
+      const slot = (sub - 0x10) % 7;
+      const slotWidths: readonly number[] = [4, 8, 1, 2, 1, 2, 4];
+      const slotTypes: readonly ("i32" | "i64")[] = ["i32", "i64", "i32", "i32", "i64", "i64", "i64"];
+      const nb = slotWidths[slot] as number;
+      const valType = slotTypes[slot] as "i32" | "i64";
+      const valBits = valType === "i64" ? 64 : 32;
+      const narrowBits = nb * 8;
+      const narrowOf = (expr: string): string =>
+        narrowBits < valBits ? "((_ extract " + String(narrowBits - 1) + " 0) " + expr + ")" : expr;
+      const zextOf = (raw: string): string =>
+        narrowBits < valBits ? "((_ zero_extend " + String(valBits - narrowBits) + ") " + raw + ")" : raw;
+
+      if (sub <= 0x16) {
+        // Atomic load
+        const base = s.stack.pop();
+        if (!base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const addr = emitAtomicAddrAndChecks(base.expr, nb);
+        const raw = loadMem(s.mem, addr, nb, isMemory64);
+        const shared = shareWasmExpr(s, valType, zextOf(raw), prefix);
+        if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        s.stack.push({ type: valType, expr: shared });
+        return { ok: true, next: [s] };
+      }
+      if (sub <= 0x1d) {
+        // Atomic store
+        const val = s.stack.pop();
+        const base = s.stack.pop();
+        if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const addr = emitAtomicAddrAndChecks(base.expr, nb);
+        s.mem = storeMem(s.mem, addr, narrowOf(val.expr), nb, isMemory64);
+        return { ok: true, next: [s] };
+      }
+      if (sub <= 0x47) {
+        // Atomic RMW: add (0x1e..0x24), sub (0x25..0x2b), and (0x2c..0x32), or (0x33..0x39), xor (0x3a..0x40), xchg (0x41..0x47)
+        const val = s.stack.pop();
+        const base = s.stack.pop();
+        if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const addr = emitAtomicAddrAndChecks(base.expr, nb);
+        const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
+        const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
+        if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        const oldNarrow = narrowOf(oldShared);
+        const rhsNarrow = narrowOf(val.expr);
+        const fam = Math.floor((sub - 0x1e) / 7);
+        const newNarrow =
+          fam === 0 ? "(bvadd " + oldNarrow + " " + rhsNarrow + ")" :
+          fam === 1 ? "(bvsub " + oldNarrow + " " + rhsNarrow + ")" :
+          fam === 2 ? "(bvand " + oldNarrow + " " + rhsNarrow + ")" :
+          fam === 3 ? "(bvor " + oldNarrow + " " + rhsNarrow + ")" :
+          fam === 4 ? "(bvxor " + oldNarrow + " " + rhsNarrow + ")" :
+          rhsNarrow;
+        s.mem = storeMem(s.mem, addr, newNarrow, nb, isMemory64);
+        s.stack.push({ type: valType, expr: oldShared });
+        return { ok: true, next: [s] };
+      }
+      // Atomic cmpxchg (0x48..0x4e): [addr, expected, replacement] -> [old]
+      const rep = s.stack.pop();
+      const exp = s.stack.pop();
+      const base = s.stack.pop();
+      if (!rep || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      const addr = emitAtomicAddrAndChecks(base.expr, nb);
+      const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
+      const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
+      if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+      const oldNarrow = narrowOf(oldShared);
+      const expNarrow = narrowOf(exp.expr);
+      const repNarrow = narrowOf(rep.expr);
+      const writeNarrow = "(ite (= " + oldNarrow + " " + expNarrow + ") " + repNarrow + " " + oldNarrow + ")";
+      s.mem = storeMem(s.mem, addr, writeNarrow, nb, isMemory64);
+      s.stack.push({ type: valType, expr: oldShared });
+      return { ok: true, next: [s] };
+    }
+    return { ok: false, code: "prove-unsupported-insn", message: `unsupported 0xfe sub-opcode ${String(sub)} (${m})` };
   }
 
   // Bulk memory.fill(dst, val, len)
@@ -1898,6 +2026,7 @@ function runWasmAcyclic(
   modTypes: readonly WasmFuncType[],
   prefix: string,
   isMemory64: boolean = false,
+  allowThreads: boolean = false,
 ): { ok: true; exits: WasmSymState[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -1934,7 +2063,7 @@ function runWasmAcyclic(
     nextSeen.add(idx);
     const prevPathLen = st.path.length;
     const prevTrapLen = st.trapChecks.length;
-    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64);
+    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64, allowThreads);
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
       const ns = stepped.next[i] as WasmSymState;
@@ -2142,7 +2271,7 @@ export function emitWasm32ProofVcs(
   hints: ProofHints | null,
   eraseOnly: boolean = false,
 ): VcEmitResult {
-  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, false);
+  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, false, false);
 }
 
 export function emitWasm64ProofVcs(
@@ -2152,7 +2281,27 @@ export function emitWasm64ProofVcs(
   hints: ProofHints | null,
   eraseOnly: boolean = false,
 ): VcEmitResult {
-  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, true);
+  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, true, false);
+}
+
+export function emitWasm32ThreadsProofVcs(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  eraseOnly: boolean = false,
+): VcEmitResult {
+  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, false, true);
+}
+
+export function emitWasm64ThreadsProofVcs(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  eraseOnly: boolean = false,
+): VcEmitResult {
+  return emitWasmProofVcsImpl(moduleBytes, funcSelector, spec, hints, eraseOnly, true, true);
 }
 
 function emitWasmProofVcsImpl(
@@ -2162,8 +2311,11 @@ function emitWasmProofVcsImpl(
   hints: ProofHints | null,
   eraseOnly: boolean,
   isMemory64: boolean,
+  allowThreads: boolean,
 ): VcEmitResult {
-  const targetName = isMemory64 ? "wasm64" : "wasm32";
+  const targetName = allowThreads
+    ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
+    : (isMemory64 ? "wasm64" : "wasm32");
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
     const nm = (spec.params[i] as { name: string }).name;
@@ -2192,11 +2344,11 @@ function emitWasmProofVcsImpl(
     return { ok: false, code: "hints-unsupported-target", message: `${targetName} prover requires hints.target '${targetName}', got '${hints.target}'` };
   }
 
-  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64 });
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
   if (!validated.ok) {
     return { ok: false, code: "prove-invalid-module", message: `invalid ${targetName} module (${validated.code}): ${validated.message}` };
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64 });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
@@ -2208,6 +2360,13 @@ function emitWasmProofVcsImpl(
   for (let i = 0; i < mod.imports.length; i++) {
     const im = mod.imports[i] as (typeof mod.imports)[number];
     if (im.desc.kind === "memory") {
+      if (im.desc.memoryType.limits.shared === true) {
+        return {
+          ok: false,
+          code: "prove-shared-memory-unsupported",
+          message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules",
+        };
+      }
       if (!hasMemory0) {
         hasMemory0 = true;
         mem0Is64 = im.desc.memoryType.limits.memory64 === true;
@@ -2221,6 +2380,13 @@ function emitWasmProofVcsImpl(
   }
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as (typeof mod.memories)[number]).limits;
+    if (lim.shared === true) {
+      return {
+        ok: false,
+        code: "prove-shared-memory-unsupported",
+        message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules",
+      };
+    }
     if (!hasMemory0) {
       hasMemory0 = true;
       mem0Is64 = lim.memory64 === true;
@@ -2558,7 +2724,7 @@ function emitWasmProofVcsImpl(
   }
 
   // Entry VCs: pc 0 -> {cutpoints, return/trap}
-  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, mod.types, "we", isMemory64);
+  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, mod.types, "we", isMemory64, allowThreads);
   if (!entryRun.ok) return entryRun;
 
   // Track constant/invariant v128 locals that reach a cutpoint identically on all incoming paths
@@ -2809,7 +2975,7 @@ function emitWasmProofVcsImpl(
       }
       const preRank = lowerRank(inv, lpState);
 
-      const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx, isMemory64);
+      const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx, isMemory64, allowThreads);
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
@@ -2907,6 +3073,11 @@ function emitWasmProofVcsImpl(
     setHash.update(v.name + "\n" + v.smt2 + "\n---\n");
   }
 
+  let atomicsCount = 0;
+  for (let i = 0; i < body.insns.length; i++) {
+    if ((body.insns[i] as WasmInsn).opcode === 0xfe) atomicsCount += 1;
+  }
+
   return {
     ok: true,
     vcs,
@@ -2914,5 +3085,7 @@ function emitWasmProofVcsImpl(
     codeSha256: sha256Bytes(moduleBytes),
     insnCount: body.insns.length,
     wasmFuncIndex: resolved.funcIndex,
+    atomicsCount,
+    sharedMemory: false,
   };
 }

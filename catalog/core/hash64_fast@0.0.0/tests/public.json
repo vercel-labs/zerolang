@@ -1,64 +1,225 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "empty_seed0",
-      "buf_hex": "",
-      "seed_hex": "0000000000000000",
-      "expected_rax_hex": "0000000000000000"
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x0"
+        }
+      }
     },
     {
       "name": "empty_seed1",
-      "buf_hex": "",
-      "seed_hex": "0000000000000001",
-      "expected_rax_hex": "c6a4a7935bd064dc"
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xc6a4a7935bd064dc"
+        }
+      }
     },
     {
       "name": "empty_max_seed",
-      "buf_hex": "",
-      "seed_hex": "ffffffffffffffff",
-      "expected_rax_hex": "b0d9485c2cd761b2"
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xb0d9485c2cd761b2"
+        }
+      }
     },
     {
       "name": "len1_zero",
-      "buf_hex": "00",
-      "seed_hex": "0000000000000000",
-      "expected_rax_hex": "5825f5f3bd962979"
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "seed": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x5825f5f3bd962979"
+        }
+      }
     },
     {
       "name": "len7_tail_only",
-      "buf_hex": "01020304050607",
-      "seed_hex": "123456789abcdef0",
-      "expected_rax_hex": "5f88e4a10468e6ce"
+      "buffers": {
+        "buf": "01020304050607"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7,
+        "seed": {
+          "u64": "0x123456789abcdef0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x5f88e4a10468e6ce"
+        }
+      }
     },
     {
       "name": "len8_exact_word",
-      "buf_hex": "0102030405060708",
-      "seed_hex": "123456789abcdef0",
-      "expected_rax_hex": "e9da355b7a64a01e"
+      "buffers": {
+        "buf": "0102030405060708"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8,
+        "seed": {
+          "u64": "0x123456789abcdef0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xe9da355b7a64a01e"
+        }
+      }
     },
     {
       "name": "len9_word_plus_1",
-      "buf_hex": "010203040506070809",
-      "seed_hex": "123456789abcdef0",
-      "expected_rax_hex": "9ea0cce809e26495"
+      "buffers": {
+        "buf": "010203040506070809"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9,
+        "seed": {
+          "u64": "0x123456789abcdef0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x9ea0cce809e26495"
+        }
+      }
     },
     {
       "name": "len16_two_words",
-      "buf_hex": "30313233343536373839616263646566",
-      "seed_hex": "0000000000000000",
-      "expected_rax_hex": "c7b16867b54d99f1"
+      "buffers": {
+        "buf": "30313233343536373839616263646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "seed": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xc7b16867b54d99f1"
+        }
+      }
     },
     {
       "name": "len23_two_words_plus_7",
-      "buf_hex": "7a65726f6c616e672d6861736836342d7461626c652d6b",
-      "seed_hex": "deadbeefcafebabe",
-      "expected_rax_hex": "d7d06fa1e4b0960e"
+      "buffers": {
+        "buf": "7a65726f6c616e672d6861736836342d7461626c652d6b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23,
+        "seed": {
+          "u64": "0xdeadbeefcafebabe"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xd7d06fa1e4b0960e"
+        }
+      }
     },
     {
       "name": "high_bit_words_no_cancel",
-      "buf_hex": "00000000000000800000000000000080",
-      "seed_hex": "0000000000000000",
-      "expected_rax_hex": "7db2b465ad3cc8bd"
+      "buffers": {
+        "buf": "00000000000000800000000000000080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "seed": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x7db2b465ad3cc8bd"
+        }
+      }
     }
   ]
 }

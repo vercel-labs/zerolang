@@ -1,6 +1,6 @@
 ---
 name: zerolang
-description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI across linux-x86_64, linux-aarch64, wasm32, and wasm64. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
+description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI across linux-x86_64, linux-aarch64, wasm32, wasm64, and WebAssembly Threads. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
 ---
 
 # zerolang
@@ -32,7 +32,7 @@ zero receipt --project demo
 
 - Default target is `linux-x86_64` (native `guest-exec` on Linux x86-64).
 - `linux-aarch64` runs on the built-in AArch64 emulator on every host without `guest-exec`.
-- `wasm32-*` and `wasm64-*` run on the built-in WebAssembly interpreter on every host.
+- `wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` run on the built-in WebAssembly interpreter on every host.
 
 ## Reference files
 

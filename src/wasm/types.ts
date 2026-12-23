@@ -11,7 +11,11 @@ export type WasmTargetId =
   | "wasm32-wasi"
   | "wasm32-browser"
   | "wasm64-core"
-  | "wasm64-browser";
+  | "wasm64-browser"
+  | "wasm32-core-threads"
+  | "wasm32-browser-threads"
+  | "wasm64-core-threads"
+  | "wasm64-browser-threads";
 
 export const WASM_TARGETS: readonly WasmTargetId[] = [
   "wasm32-core",
@@ -19,6 +23,10 @@ export const WASM_TARGETS: readonly WasmTargetId[] = [
   "wasm32-browser",
   "wasm64-core",
   "wasm64-browser",
+  "wasm32-core-threads",
+  "wasm32-browser-threads",
+  "wasm64-core-threads",
+  "wasm64-browser-threads",
 ];
 
 export type WasmAddressType = "i32" | "i64";
@@ -30,7 +38,11 @@ export type WasmProfileId =
   | "zerolang-wasm32-browser-v1"
   | "zerolang-wasm64-leaf-v1"
   | "zerolang-wasm64-simd-v1"
-  | "zerolang-wasm64-browser-v1";
+  | "zerolang-wasm64-browser-v1"
+  | "zerolang-wasm32-threads-v1"
+  | "zerolang-wasm32-browser-threads-v1"
+  | "zerolang-wasm64-threads-v1"
+  | "zerolang-wasm64-browser-threads-v1";
 
 export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-leaf-v1",
@@ -40,6 +52,10 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm64-leaf-v1",
   "zerolang-wasm64-simd-v1",
   "zerolang-wasm64-browser-v1",
+  "zerolang-wasm32-threads-v1",
+  "zerolang-wasm32-browser-threads-v1",
+  "zerolang-wasm64-threads-v1",
+  "zerolang-wasm64-browser-threads-v1",
 ];
 
 /** WebAssembly 1.0 binary magic header (`\0asm`). */
@@ -154,8 +170,10 @@ export type WasmLimits = {
   minHi?: number;
   /** High 32 bits of `max` when `max !== null` (0 for wasm32 and tables). */
   maxHi?: number | null;
-  /** True when the binary limits flags carry bit 2 (`0x04` or `0x05`, memory64). */
+  /** True when the binary limits flags carry bit 2 (`0x04`, `0x05`, `0x07`, memory64). */
   memory64?: boolean;
+  /** True when the binary limits flags carry bit 1 (`0x03` or `0x07`, shared memory). */
+  shared?: boolean;
 };
 
 export type WasmFuncType = {
@@ -226,6 +244,12 @@ export type WasmMemoryPolicy = {
   requireExplicitMax: boolean;
   allowMemoryGrow: boolean;
   maxMemories: number;
+  /** True when shared linear memories (`0x03` / `0x07`) are allowed by this profile. */
+  allowShared?: boolean;
+  /** True when linear memory 0 must be shared (`0x03` / `0x07`). */
+  requireShared?: boolean;
+  /** Maximum configured finite timeout (in ns) admitted for bounded atomic waits. */
+  maxWaitTimeoutNs?: number;
 };
 
 export type WasmImportPolicyKind = "none" | "wasi-preview1" | "browser-none";
@@ -234,6 +258,8 @@ export type WasmImportPolicy = {
   kind: WasmImportPolicyKind;
   allowWasi: boolean;
   allowedModules: readonly string[];
+  /** True when importing shared `env.memory` is permitted. */
+  allowSharedMemoryImport?: boolean;
 };
 
 export type WasmRuntimeKind = "ts-interpreter";
@@ -252,6 +278,8 @@ export type WasmProfile = {
   endByte: number;
   paddedLebBytes: number;
   simd: boolean;
+  /** True when WebAssembly threads & atomics (`0xfe` + shared memory) are enabled. */
+  threads?: boolean;
   memory: WasmMemoryPolicy;
   imports: WasmImportPolicy;
   allowedSideEffects: readonly string[];
@@ -269,6 +297,8 @@ export type WasmTargetDescriptor = {
   maxMemoryPages: number;
   requireBoundedMemory: boolean;
   allowWasiImports: boolean;
+  /** True when this target enables WebAssembly threads & atomics. */
+  threads?: boolean;
   fixtureMountPath: string | null;
   fixtureReadOnly: boolean;
   runtime: WasmRuntimeKind;

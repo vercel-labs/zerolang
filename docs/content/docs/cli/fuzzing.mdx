@@ -22,7 +22,9 @@ platform when `guest-exec` is absent, or natively in a source-built `guest-exec`
 A run that faults is a crash. The faulting instruction's address becomes an image offset, the
 offset becomes a line of the hex source, and the report names the line, the label, and the author
 comment. A run that ends any other way, including a clean exit, a refused syscall, or a limit, is
-counted in `outcomes` and is not a crash.
+counted in `outcomes` and is not a crash. Fuzzing still fails closed when zero or at most half of
+cases complete target execution cleanly (`exited` or `returned`), so a binary whose runs die by
+`seccomp` or sandbox setup never reports `ok: true`.
 
 Nothing here assembles, rewrites, or relocates an instruction. The input generator produces
 bytes, the guest executes the image as written, and the line map only reads the source.
@@ -107,11 +109,13 @@ verification with `--unverified`, the same way `fuzz --elf` does.
 
 ## 4. The report
 
-One JSON line on `stdout`. `ok` is true only when no case faulted, and `code` is `fuzzed` or
-`crash`.
+One JSON line on `stdout`. `ok` is true only when no case faulted and more than half of cases
+completed target execution cleanly. `code` is `fuzzed`, `crash`, `fuzz-no-execution`, or
+`fuzz-insufficient-runs`.
 
 | Field | Meaning |
 | --- | --- |
+| `message` | Diagnostic explaining why the run failed closed without crashing, present on `fuzz-no-execution` and `fuzz-insufficient-runs` |
 | `file` | The image path as given |
 | `source` | The source path as given, or null |
 | `argv` | The arguments every case ran with, without `argv[0]` |
@@ -168,8 +172,8 @@ by its ruler.
 
 | Status | Meaning |
 | --- | --- |
-| <Num>0</Num> | No case faulted, and the report is on `stdout` |
-| <Num>1</Num> | A case faulted, or the source or the image was refused, and the report or the refusal is on `stdout` |
+| <Num>0</Num> | No case faulted, more than half of cases completed target execution cleanly, and the report is on `stdout` |
+| <Num>1</Num> | A case faulted, too few cases completed target execution, or the source or the image was refused, and the report or the refusal is on `stdout` |
 | <Num>2</Num> | The command could not run: a missing or unusable flag or path, or a helper the host cannot provide, as one JSON line on `stderr` |
 
 An image the x86-64 `guest-exec` loader refuses is exit <Num>1</Num> with the loader's code on
