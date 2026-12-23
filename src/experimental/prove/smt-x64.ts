@@ -4469,23 +4469,31 @@ function buildFoldWithFrameAndPsadbwParts(
         // followed by a tiny store-elimination part (zero pointer arithmetic in the array query).
         const mSlice = skBody.match(/^\(=> (\(.+\)) \(= \(select (tm_\d+) (\([^)]+\))\) \(select s0_mem \3\)\)\)$/);
         let decoupled = false;
-        if (mSlice !== null && instLines.length === 1) {
+        if (mSlice !== null && (instLines.length === 1 || instLines.length === 0)) {
           const rangeGuard = mSlice[1] as string;
           const storeMem = mSlice[2] as string;
           const addrExpr = mSlice[3] as string;
           const storeDef = defs.find((d) => d.startsWith("(= " + storeMem + " (store "));
-          const mBase = storeDef !== undefined ? storeDef.match(/\(store [A-Za-z_][A-Za-z0-9_]* ([A-Za-z_][A-Za-z0-9_]*) /) : null;
-          const faInstStr = (instLines[0] as string).slice(8, -1);
-          const mFa = faInstStr.match(/^\(=> (\(.+?\)) \(= \(select /);
-          if (storeDef !== undefined && mBase !== null && mFa !== null) {
-            const storeBase = mBase[1] as string;
-            const faGuardAtAddr = mFa[1] as string;
+          const mBase = storeDef !== undefined ? storeDef.match(/\(store ([A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*) /) : null;
+          const faInstStr = instLines.length === 1 ? (instLines[0] as string).slice(8, -1) : null;
+          const mFa = faInstStr !== null ? faInstStr.match(/^\(=> (\(.+?\)) \(= \(select /) : null;
+          const storePrevMem = mBase !== null ? (mBase[1] as string) : null;
+          const directMemEq =
+            instLines.length === 0 &&
+            storePrevMem !== null &&
+            (storePrevMem === "s0_mem" || preInvQfCjs.includes("(= " + storePrevMem + " s0_mem)"));
+          if (storeDef !== undefined && mBase !== null && (mFa !== null || directMemEq)) {
+            const storeBase = mBase[2] as string;
+            const faGuardAtAddr = mFa !== null ? (mFa[1] as string) : null;
             const neqs: string[] = [];
             for (let b = 0; b < 8; b++) {
               const ba = b === 0 ? storeBase : "(bvadd " + storeBase + " " + bv64Int(b) + ")";
               neqs.push("(not (= " + addrExpr + " " + ba + "))");
             }
-            const disjGoal = "(=> " + rangeGuard + " (and " + neqs.join(" ") + " " + faGuardAtAddr + "))";
+            const disjGoal =
+              faGuardAtAddr !== null
+                ? "(=> " + rangeGuard + " (and " + neqs.join(" ") + " " + faGuardAtAddr + "))"
+                : "(=> " + rangeGuard + " (and " + neqs.join(" ") + "))";
             const linAsserts = fpAsserts.filter(
               (a) =>
                 a.indexOf("(select ") < 0 &&
@@ -4495,10 +4503,17 @@ function buildFoldWithFrameAndPsadbwParts(
                 a.indexOf("bvand ") < 0 &&
                 a.indexOf("zero_extend ") < 0 &&
                 a.indexOf("bvmul ") < 0 &&
-                a.indexOf("tb_") < 0,
+                a.indexOf("tb_") < 0 &&
+                a.indexOf("ubv_") < 0,
             );
             frameParts.push(makePart(linAsserts, disjGoal, ["(declare-const " + sk + " (_ BitVec 64))"]));
-            frameParts.push(makePart([storeDef, faInstStr, disjGoal], skBody, ["(declare-const " + sk + " (_ BitVec 64))"]));
+            const bypassAsserts =
+              faInstStr !== null
+                ? [storeDef, faInstStr, disjGoal]
+                : storePrevMem !== "s0_mem"
+                  ? [storeDef, "(= " + storePrevMem + " s0_mem)", disjGoal]
+                  : [storeDef, disjGoal];
+            frameParts.push(makePart(bypassAsserts, skBody, ["(declare-const " + sk + " (_ BitVec 64))"]));
             decoupled = true;
           }
         }
@@ -4611,6 +4626,8 @@ function buildFoldWithFrameAndPsadbwParts(
             memEq16.push("(= (select " + loadMemSym + " " + ak + ") (select s0_mem " + ak + "))");
           }
         }
+      } else if (loadMemSym !== "s0_mem" && preInvQfCjs.includes("(= " + loadMemSym + " s0_mem)")) {
+        memEq16.push("(= " + loadMemSym + " s0_mem)");
       }
       // Part C: for each 8-byte half `h = 0, 1`, decouple into:
       //   (1) `psad_h == 255 * sum_{k=8h..8h+7} (ite (= mem[base+k] #x0a) 1 0)` (pure BV + 8 byte selects!)
@@ -5042,6 +5059,8 @@ function buildFoldWithFrameAndPsadbwParts(
             memEq128.push("(= (select " + loadMemSym + " " + ak + ") (select s0_mem " + ak + "))");
           }
         }
+      } else if (loadMemSym !== "s0_mem" && preInvQfCjs.includes("(= " + loadMemSym + " s0_mem)")) {
+        memEq128.push("(= " + loadMemSym + " s0_mem)");
       }
       const byteBit = (k: number): string => {
         const ak = k === 0 ? basePtrSym : "(bvadd " + basePtrSym + " " + bv64Int(k) + ")";
@@ -5100,7 +5119,7 @@ function buildFoldWithFrameAndPsadbwParts(
         const laneMem =
           memEq128.length === 128
             ? [memEq128[k] as string, memEq128[k + 32] as string, memEq128[k + 64] as string, memEq128[k + 96] as string]
-            : [];
+            : memEq128;
         const lEq = "(= ((_ zero_extend 56) " + extNext + ") (bvadd ((_ zero_extend 56) " + extPrev + ") " + c4 + "))";
         const lBnd = "(bvule " + extNext + " (bvadd " + extPrev + " #x04))";
         const lBoth = "(and " + lEq + " " + lBnd + ")";
@@ -5652,7 +5671,34 @@ function buildFoldWithFrameAndPsadbwParts(
           }
         }
       }
-      parts.push(makePart(baseAsserts, gj));
+      if (
+        gj.indexOf("(select ") < 0 &&
+        gj.indexOf("fold_") < 0 &&
+        gj.indexOf("xmm") < 0 &&
+        gj.indexOf("ymm") < 0 &&
+        gj.indexOf("zmm") < 0 &&
+        gj.indexOf("ubv_") < 0
+      ) {
+        const scalarAsserts = [
+          ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+          ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("zmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0),
+          ...defs.filter(
+            (d) =>
+              d.indexOf("xmm") < 0 &&
+              d.indexOf("ymm") < 0 &&
+              d.indexOf("zmm") < 0 &&
+              d.indexOf("(select ") < 0 &&
+              d.indexOf("(store ") < 0 &&
+              d.indexOf("(concat ") < 0 &&
+              d.indexOf("ubv_") < 0 &&
+              d.indexOf("(ite (bvuge ") < 0,
+          ),
+          ...pathQf.filter((p) => p.indexOf("ubv_") < 0 && p.indexOf("fold_") < 0 && p.indexOf("xmm") < 0 && p.indexOf("ymm") < 0),
+        ];
+        parts.push(makePart(scalarAsserts, gj));
+      } else {
+        parts.push(makePart(baseAsserts, gj));
+      }
     }
   }
   return parts.length > 0 ? parts : null;
@@ -9876,21 +9922,21 @@ export function emitX64ProofVcs(
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
         const qfPopcnt = buildPopcntFoldChainedParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
-        const qfFold =
-          qfPopcnt !== null
-            ? null
-            : buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
         const qfFoldFrame =
-          qfPopcnt === null && qfFold === null
+          qfPopcnt === null
             ? buildFoldWithFrameAndPsadbwParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+            : null;
+        const qfFold =
+          qfPopcnt === null && qfFoldFrame === null
+            ? buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
             : null;
         const qfParts =
           qfPopcnt !== null
             ? qfPopcnt
-            : qfFold !== null
-              ? [qfFold]
-              : qfFoldFrame !== null
-                ? qfFoldFrame
+            : qfFoldFrame !== null
+              ? qfFoldFrame
+              : qfFold !== null
+                ? [qfFold]
                 : foldInfos.length === 0
                   ? buildScalarQuantQfParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
                   : null;
