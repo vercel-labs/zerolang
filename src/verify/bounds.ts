@@ -948,16 +948,17 @@ export function structureStates(
     }
   }
 
-  const effectiveProfile: LeafProfile =
-    abiCtx !== null ? { ...profile, calleeSaved: abiCtx.preservedRegs } : profile;
-  const arch = archById(effectiveProfile.target) ?? DEFAULT_ARCH;
+  if (abiCtx !== null) {
+    profile = { ...profile, calleeSaved: abiCtx.preservedRegs };
+  }
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
   // A contract decides what the routine enters with: which registers hold parameters,
   // which regions the pointers point into, and which region the length variable
   // measures. Without one the routine starts from the leaf ABI (or opt-in foreign ABI).
   let entry: FlowState | null = null;
   if (contract !== null) {
-    const bound = contractEntryState(contract, effectiveProfile);
+    const bound = contractEntryState(contract, profile);
     if (bound.ok === false) {
       return bound.violation;
     }
@@ -971,12 +972,12 @@ export function structureStates(
         entry.frame.xmm15Dirty = false;
       }
     }
-    const discipline = checkContractRegisters(contract, insns, effectiveProfile, callTargets);
+    const discipline = checkContractRegisters(contract, insns, profile, callTargets);
     if (discipline !== null) {
       return discipline;
     }
   } else if (abiCtx !== null) {
-    entry = buildForeignAbiEntryState(abiCtx, effectiveProfile, arch);
+    entry = buildForeignAbiEntryState(abiCtx, profile, arch);
   }
 
   const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
@@ -997,7 +998,7 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, effectiveProfile, callTargets, entry, null, tailSet, contract, stepInsn);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn);
   if (flow.ok === false) {
     return flow.violation;
   }
