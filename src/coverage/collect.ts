@@ -6,16 +6,18 @@
  * hitting limits (for `fuzz`). Failing cases, setup probes, crash-shrinker retries, and
  * limit-stopped runs are discarded and never pollute coverage counts.
  */
-import { closeSync } from "node:fs";
-
+import { closeSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
-import { isArm64EmuBackend, runGuest, type RunReply } from "../host/guest-exec.ts";
+import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
+import { isArm64EmuBackend, isLeafCoverageBackendAvailable, runGuest, type RunReply } from "../host/guest-exec.ts";
+import type { GuestCoverage } from "../host/protocol.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { testsDigest, usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
 import { buildCovRawFile, serializeCovRawFile } from "./covraw.ts";
-import { openSafeDirFd, writeFileInSafeDirFd } from "./safe-io.ts";
+import { loadAndValidateExclusions } from "./exclusions.ts";
 import {
   saturatingAdd,
   type CoverageMap,
@@ -82,13 +84,36 @@ export class CoverageAccumulator {
     if (next.saturated) this.saturated = true;
   }
 
-  /** Records one verified instruction execution at `imageOffset`. */
-  public recordInsn(imageOffset: number): void {
-    if (!this.map.insn_by_offset.has(imageOffset)) return;
+  /** Records `hits` executions of the verified instruction at `imageOffset`. */
+  public recordInsnHits(imageOffset: number, hits: number): void {
+    if (hits <= 0 || !this.map.insn_by_offset.has(imageOffset)) return;
     const prev = this.caseInsns.get(imageOffset) ?? 0;
-    const next = saturatingAdd(prev, 1);
+    const next = saturatingAdd(prev, hits);
     this.caseInsns.set(imageOffset, next.value);
     if (next.saturated) this.saturated = true;
+  }
+
+  /** Records one verified instruction execution at `imageOffset`. */
+  public recordInsn(imageOffset: number): void {
+    this.recordInsnHits(imageOffset, 1);
+  }
+
+  /** Records `hits` executions of branch arm `arm` at `imageOffset`. */
+  public recordBranchHits(imageOffset: number, arm: number, hits: number): void {
+    if (hits <= 0) return;
+    const br = this.map.branch_by_offset.get(imageOffset);
+    if (br === undefined || arm < 0 || arm >= br.arms.length) return;
+    const key = String(imageOffset) + ":" + String(arm);
+    const prev = this.caseBranches.get(key);
+    if (prev === undefined) {
+      const clamped = saturatingAdd(0, hits);
+      this.caseBranches.set(key, { offset: imageOffset, arm, hits: clamped.value });
+      if (clamped.saturated) this.saturated = true;
+    } else {
+      const next = saturatingAdd(prev.hits, hits);
+      prev.hits = next.value;
+      if (next.saturated) this.saturated = true;
+    }
   }
 
   /** Records one verified conditional branch outcome at `imageOffset`. */
@@ -97,14 +122,36 @@ export class CoverageAccumulator {
     if (br === undefined) return;
     // Clamp degenerate 1-arm branches (disp 0) to arm 0; standard 2-way branches use 0=fallthrough, 1=taken.
     const arm = br.arms.length <= 1 ? 0 : taken ? 1 : 0;
-    const key = String(imageOffset) + ":" + String(arm);
-    const prev = this.caseBranches.get(key);
-    if (prev === undefined) {
-      this.caseBranches.set(key, { offset: imageOffset, arm, hits: 1 });
-    } else {
-      const next = saturatingAdd(prev.hits, 1);
-      prev.hits = next.value;
-      if (next.saturated) this.saturated = true;
+    this.recordBranchHits(imageOffset, arm, 1);
+  }
+
+  /**
+   * Ingests compact `(offset, hits)` and `(from, to, hits)` counters emitted by
+   * `native/guest-exec.c --coverage` for a leaf anchored at `rangeFileOffset`.
+   */
+  public recordNativeLeafCoverage(rangeFileOffset: number, cov: GuestCoverage): void {
+    if (cov.saturated) this.saturated = true;
+    if (cov.steps > 0) {
+      this.recordEntry(rangeFileOffset);
+    }
+    for (let i = 0; i < cov.insns.length; i++) {
+      const pair = cov.insns[i]!;
+      this.recordInsnHits(rangeFileOffset + (pair[0] as number), pair[1] as number);
+    }
+    for (let i = 0; i < cov.edges.length; i++) {
+      const edge = cov.edges[i]!;
+      const fromImage = rangeFileOffset + (edge[0] as number);
+      const toImage = rangeFileOffset + (edge[1] as number);
+      const hits = edge[2] as number;
+      const br = this.map.branch_by_offset.get(fromImage);
+      if (br === undefined) continue;
+      for (let k = 0; k < br.arms.length; k++) {
+        const armSpec = br.arms[k]!;
+        if (armSpec.target_offset === toImage) {
+          this.recordBranchHits(fromImage, armSpec.arm, hits);
+          break;
+        }
+      }
     }
   }
 
@@ -252,12 +299,13 @@ export class CoverageAccumulator {
 export function writeCovRawToDir(
   dir: string,
   file: CovRawFile,
-  rootDir: string | null = null,
+  rootBoundary: string | null = null,
 ): string {
-  const handle = openSafeDirFd(dir, rootDir);
+  const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
+  const fileName = hex + ".covraw.json";
+  const handle = openSafeDirFd(dir, rootBoundary);
   try {
-    const hex = file.run_id.startsWith("sha256:") ? file.run_id.slice(7, 23) : file.run_id.slice(0, 16);
-    return writeFileInSafeDirFd(handle, hex + ".covraw.json", serializeCovRawFile(file) + "\n");
+    return writeFileInSafeDirFd(handle, fileName, serializeCovRawFile(file) + "\n");
   } finally {
     if (handle.fd >= 0) {
       try {
@@ -292,16 +340,18 @@ export function runProjectLeafCasesWithCoverage(
   range: RangeSpec,
   map: CoverageMap,
   toolVersion: string,
+  maxCoverageSteps?: number,
 ): LeafTestCoverageResult {
-  if (!isArm64EmuBackend(project.file.target)) {
+  if (!isLeafCoverageBackendAvailable(project.file.target)) {
     return {
       ok: false,
       status: 2,
       code: "cov-backend-unavailable",
-      message: "coverage collection for target " + project.file.target + " is currently available only on the built-in AArch64 emulator backend",
+      message: "leaf coverage collection is not available on this host for target " + project.file.target,
       results: [],
     };
   }
+  const useArm64Emu = isArm64EmuBackend(project.file.target);
   const parsed = parseSuite(project.tests);
   const results: CaseResult[] = [];
   if (parsed.suite === null) {
@@ -351,7 +401,9 @@ export function runProjectLeafCasesWithCoverage(
       requireNamespaces: true,
       targetArch: project.file.target,
       profileId: project.file.abi,
-      coverage: acc.makeArm64LeafSink(range.file_offset),
+      coverage: useArm64Emu ? acc.makeArm64LeafSink(range.file_offset) : null,
+      collectCoverage: !useArm64Emu,
+      maxCoverageSteps,
     });
     if (reply.error !== "") {
       acc.discardCase();
@@ -361,11 +413,16 @@ export function runProjectLeafCasesWithCoverage(
       return { ok: false, status: 1, code: "host-unavailable", message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;
+    if (!useArm64Emu && run.coverage !== undefined) {
+      if (run.coverage.truncated) truncated = true;
+      acc.recordNativeLeafCoverage(range.file_offset, run.coverage);
+    }
     const expected = expectedLeafResult(testCase);
     const ok =
       expected !== null &&
       run.outcome === "returned" &&
-      run.resultDec === String(expected);
+      run.resultDec === String(expected) &&
+      !(run.coverage !== undefined && run.coverage.truncated);
     if (ok) {
       acc.commitCase("test");
     } else {
@@ -386,7 +443,13 @@ export function runProjectLeafCasesWithCoverage(
   for (let i = 0; i < results.length; i++) {
     const r = results[i] as CaseResult;
     if (!r.ok) {
-      return { ok: false, status: 1, code: "case-failed", message: r.name + ": " + r.detail, results };
+      return {
+        ok: false,
+        status: 1,
+        code: truncated ? "cov-truncated" : "case-failed",
+        message: r.name + ": " + r.detail,
+        results,
+      };
     }
   }
 
@@ -395,12 +458,22 @@ export function runProjectLeafCasesWithCoverage(
     return { ok: false, status: 1, code: keyRes.code, message: keyRes.message, results };
   }
 
+  let exclusionsDigest: string | null = null;
+  const projectExclPath = join(project.dir, "coverage-exclusions.json");
+  if (existsSync(projectExclPath)) {
+    const exclRes = loadAndValidateExclusions(projectExclPath, map);
+    if (exclRes.ok === false) {
+      return { ok: false, status: 1, code: exclRes.code, message: exclRes.message, results };
+    }
+    exclusionsDigest = exclRes.exclusions.digest;
+  }
+
   const covraw = acc.finalize({
     provenance: "direct",
     sliceOffset: range.file_offset,
     sliceLength: range.used_length,
     wasmFuncIndex: null,
-    exclusionsDigest: null,
+    exclusionsDigest,
     manifest: {
       tests_digest: testsDigest(project),
       expected_cases: parsed.suite.cases.length,
@@ -411,7 +484,7 @@ export function runProjectLeafCasesWithCoverage(
       complete: !truncated && acc.committedCases === parsed.suite.cases.length,
       truncated,
       tool_version: toolVersion,
-      backend: "arm64-emu",
+      backend: useArm64Emu ? "arm64-emu" : "guest-exec-x64",
     },
     evaluatorKey: keyRes.key,
   });

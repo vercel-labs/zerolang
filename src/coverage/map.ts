@@ -25,7 +25,7 @@ import { discoverJumpTables } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
 import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
-import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 import {
   COVERAGE_MAP_SCHEMA,
@@ -704,6 +704,24 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
  * instruction offsets between both shipped wasm decoders, and excludes structural
  * delimiters (`block`, `loop`, `else`, `end`) consistently across insns, bytes, and lines.
  */
+/**
+ * Escapes ASCII control characters (`0x00..0x1f`, `0x7f`) and LCOV record commas (`,`)
+ * in untrusted WebAssembly export names so no routine name can inject records in LCOV,
+ * Cobertura XML, or JSON reports.
+ */
+export function sanitizeRoutineDisplayName(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2c) {
+      out += "_x" + code.toString(16).padStart(2, "0") + "_";
+    } else {
+      out += raw[i] as string;
+    }
+  }
+  return out.length > 0 ? out : "unnamed";
+}
+
 export function buildWasmCoverageMap(
   wasmBytes: Uint8Array,
   target: string,
@@ -714,15 +732,8 @@ export function buildWasmCoverageMap(
     return { ok: false, code: "cov-target-unsupported", message: "unsupported WebAssembly target " + target, offset: null };
   }
   const targetInfo = wasmTargetById(target);
-  if (targetInfo === null || isWasmThreadsTarget(target)) {
-    return {
-      ok: false,
-      code: "cov-target-unsupported",
-      message: isWasmThreadsTarget(target)
-        ? `WebAssembly threads coverage mapping is not supported for target ${target}`
-        : "unknown WebAssembly target " + target,
-      offset: null,
-    };
+  if (targetInfo === null) {
+    return { ok: false, code: "cov-target-unsupported", message: "unknown WebAssembly target " + target, offset: null };
   }
   const wasmAbi = validateWasmTargetAndAbi(target, targetInfo.defaultAbi);
   if (wasmAbi.ok === false) {
@@ -764,14 +775,36 @@ export function buildWasmCoverageMap(
     };
   }
 
-  // Build export name map: funcIndex -> first exported name.
+  // Build export name map: funcIndex -> first exported name (sanitized against control chars/commas).
   const exportNameByFunc = new Map<number, string>();
   for (let i = 0; i < primary.module.exports.length; i++) {
     const exp = primary.module.exports[i]!;
     if (exp.kind === "func" && !exportNameByFunc.has(exp.index)) {
-      exportNameByFunc.set(exp.index, exp.name);
+      exportNameByFunc.set(exp.index, sanitizeRoutineDisplayName(exp.name));
     }
   }
+
+  // Reserve all generated fallback names and disambiguate any export/fallback collisions by function index.
+  const baseNameByBody: string[] = [];
+  const nameCounts = new Map<string, number>();
+  for (let bi = 0; bi < primary.module.codes.length; bi++) {
+    const pBody = primary.module.codes[bi]!;
+    const baseName = exportNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
+    baseNameByBody.push(baseName);
+    nameCounts.set(baseName, (nameCounts.get(baseName) ?? 0) + 1);
+  }
+  const usedRoutineNames = new Set<string>();
+  const uniqueRoutineNameFor = (bi: number, funcIndex: number): string => {
+    const baseName = baseNameByBody[bi] as string;
+    let candidate = (nameCounts.get(baseName) ?? 0) > 1 ? baseName + "#func_" + String(funcIndex) : baseName;
+    let suffix = 0;
+    while (usedRoutineNames.has(candidate)) {
+      suffix += 1;
+      candidate = baseName + "#func_" + String(funcIndex) + "_" + String(suffix);
+    }
+    usedRoutineNames.add(candidate);
+    return candidate;
+  };
 
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
@@ -786,7 +819,7 @@ export function buildWasmCoverageMap(
       };
     }
 
-    const routineName = exportNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
+    const routineName = uniqueRoutineNameFor(ci, pBody.funcIndex);
     const flatInsns: { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[] = [];
     const execPrimary: PrimaryWasmInsn[] = [];
 

@@ -48,10 +48,25 @@ zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ## Fuzzing
 
 ```sh
-zero fuzz --project demo --iterations 200 --seed 1
+zero fuzz --project demo --iterations 200 --seed 1 [--coverage --coverage-dir cov]
 zero fuzz --elf prog.elf --source prog.hex --iterations 200 --seed 1 [--fuzz-argv] [--fuzz-file input.bin]
 zero fuzz --wasm add.wasm --invoke add --iterations 200 --seed 1
 ```
+
+## Coverage
+
+```sh
+# Collect sealed counters inside the judging engine (AArch64 emulator or Linux x86-64 guest-exec leaves)
+zero test --project demo --coverage --coverage-dir cov
+zero coverage merge --project demo --counters cov --require-sealed -o merged.covraw.json
+zero coverage report --project demo --counters cov --format summary
+zero coverage show --project demo --counters cov --only-uncovered
+zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
+```
+
+- `zero coverage` fails closed on `--unverified`, on stale `tests_digest` (`cov-stale-tests`), and on
+  conflicting merge lineage (`cov-merge-conflict`).
+- `--gate-require-passing-tests` counts only passing `test_hits` and excludes oracle-free `fuzz_hits`.
 
 ## Experimental commands (opt-in)
 
