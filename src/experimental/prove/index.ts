@@ -19,6 +19,7 @@ export {
   type ProofPathCoverageMode,
   type ProofSealPayload,
   type ProofSubject,
+  type ProofThreadsSealFields,
   type ResolvedSolverExec,
   type SolverBinaryAttestation,
   type TrustedSolverConfig,

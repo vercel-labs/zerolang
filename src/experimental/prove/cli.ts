@@ -2829,6 +2829,7 @@ function formatProveBatch(
     hit: false,
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
+  const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
   const freshSeal = batch.ok
     ? trySealProofReceipt({
         schema: PROOF_RECEIPT_SCHEMA,
@@ -2852,8 +2853,10 @@ function formatProveBatch(
         solver_binary_sha256: prep.solverBinarySha256,
         solver_trusted: prep.solverTrusted,
         rlimit: prep.rlimit,
+        side_channel: sideChannelReceipt,
         subject: prep.subject,
         path_coverage: prep.pathCoverage,
+        threads: prep.threadsReceipt,
       })
     : null;
   return jsonOut(
@@ -2895,7 +2898,7 @@ function formatProveBatch(
       counterexample: emittedCounterexample,
       vcs: vcReports,
       solved_queries: solvedQueries,
-      side_channel: prep.buildSideChannelReceipt(erasureStatus),
+      side_channel: sideChannelReceipt,
       subject: prep.subject,
       path_coverage: prep.pathCoverage,
       seal: freshSeal,

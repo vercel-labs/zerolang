@@ -20,6 +20,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 
 import { asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
 import { openEvaluatorKey } from "../../receipt/key.ts";
+import type { DeclassifiedEntry, SideChannelReceipt } from "./side-channel/types.ts";
 
 export const SOLVER_CONFIG_ENV = "ZEROLANG_SOLVER_CONFIG";
 const MAX_SOLVER_CONFIG_BYTES = 64 * 1024;
@@ -76,6 +77,17 @@ export type SolverBinaryAttestation = {
   error: string | null;
 };
 
+export type ProofThreadsSealFields = {
+  concurrency_model: string;
+  shared_memory: boolean;
+  atomics_count: number;
+  proof_scope: string;
+  blocking_context: string;
+  entry_abi_granted: boolean;
+  ptr_align: number;
+  host_memory_model_unverified: boolean;
+};
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -98,8 +110,10 @@ export type ProofSealPayload = {
   solver_binary_sha256: string | null;
   solver_trusted: boolean;
   rlimit: number | null;
+  side_channel: SideChannelReceipt;
   subject: ProofSubject;
   path_coverage: ProofPathCoverage;
+  threads?: ProofThreadsSealFields | null;
 };
 
 const READ_NOFOLLOW_FLAGS: number =
@@ -480,6 +494,57 @@ export function attestSolverBinary(
   };
 }
 
+function canonicalDeclassifiedJson(entries: readonly DeclassifiedEntry[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    parts.push('{"target":' + JSON.stringify(e.target) + ',"reason":' + JSON.stringify(e.reason) + "}");
+  }
+  return "[" + parts.join(",") + "]";
+}
+
+function canonicalSideChannelJson(sc: SideChannelReceipt): string {
+  const parts: string[] = [];
+  parts.push('"checked":' + (sc.checked ? "true" : "false"));
+  if (sc.ok !== undefined) parts.push('"ok":' + (sc.ok ? "true" : "false"));
+  if (sc.skipped_by_mode !== undefined) parts.push('"skipped_by_mode":' + (sc.skipped_by_mode ? "true" : "false"));
+  if (sc.model !== undefined) parts.push('"model":' + JSON.stringify(sc.model));
+  if (sc.assumed_cpu_feature !== undefined) parts.push('"assumed_cpu_feature":' + JSON.stringify(sc.assumed_cpu_feature));
+  if (sc.doitm_list_revision !== undefined) {
+    parts.push('"doitm_list_revision":' + (sc.doitm_list_revision === null ? "null" : JSON.stringify(sc.doitm_list_revision)));
+  }
+  if (sc.cpu_timing_mode_attested !== undefined) {
+    parts.push('"cpu_timing_mode_attested":' + (sc.cpu_timing_mode_attested ? "true" : "false"));
+  }
+  if (sc.host_jit_erasure_unverified !== undefined) {
+    parts.push('"host_jit_erasure_unverified":' + (sc.host_jit_erasure_unverified ? "true" : "false"));
+  }
+  if (sc.latency_table_sha256 !== undefined) parts.push('"latency_table_sha256":' + JSON.stringify(sc.latency_table_sha256));
+  if (sc.transfer_tables_sha256 !== undefined) parts.push('"transfer_tables_sha256":' + JSON.stringify(sc.transfer_tables_sha256));
+  if (sc.constant_time !== undefined) parts.push('"constant_time":' + (sc.constant_time ? "true" : "false"));
+  if (sc.secret_erasure !== undefined) parts.push('"secret_erasure":' + JSON.stringify(sc.secret_erasure));
+  if (sc.declassified !== undefined) parts.push('"declassified":' + canonicalDeclassifiedJson(sc.declassified));
+  if (sc.erased_regs_checked !== undefined) parts.push('"erased_regs_checked":' + String(sc.erased_regs_checked));
+  if (sc.erased_stack_bytes !== undefined) parts.push('"erased_stack_bytes":' + String(sc.erased_stack_bytes));
+  if (sc.erased_memory_spans !== undefined) parts.push('"erased_memory_spans":' + String(sc.erased_memory_spans));
+  return "{" + parts.join(",") + "}";
+}
+
+function canonicalThreadsJson(t: ProofThreadsSealFields): string {
+  return (
+    "{" +
+    '"concurrency_model":' + JSON.stringify(t.concurrency_model) + "," +
+    '"shared_memory":' + (t.shared_memory ? "true" : "false") + "," +
+    '"atomics_count":' + String(t.atomics_count) + "," +
+    '"proof_scope":' + JSON.stringify(t.proof_scope) + "," +
+    '"blocking_context":' + JSON.stringify(t.blocking_context) + "," +
+    '"entry_abi_granted":' + (t.entry_abi_granted ? "true" : "false") + "," +
+    '"ptr_align":' + String(t.ptr_align) + "," +
+    '"host_memory_model_unverified":' + (t.host_memory_model_unverified ? "true" : "false") +
+    "}"
+  );
+}
+
 function canonicalSealInput(p: ProofSealPayload): string {
   const q = (s: string): string => JSON.stringify(s);
   const qn = (s: string | null): string => (s === null ? "null" : JSON.stringify(s));
@@ -489,6 +554,10 @@ function canonicalSealInput(p: ProofSealPayload): string {
     "]";
   const sub = p.subject;
   const pc = p.path_coverage;
+  const threadsPart =
+    p.threads !== undefined && p.threads !== null
+      ? ',"threads":' + canonicalThreadsJson(p.threads)
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -512,6 +581,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     '"solver_binary_sha256":' + qn(p.solver_binary_sha256) + "," +
     '"solver_trusted":' + (p.solver_trusted ? "true" : "false") + "," +
     '"rlimit":' + (p.rlimit === null ? "null" : String(p.rlimit)) + "," +
+    '"side_channel":' + canonicalSideChannelJson(p.side_channel) + "," +
     '"subject":{"image_sha256":' + q(sub.image_sha256) +
       ',"slice_offset":' + String(sub.slice_offset) +
       ',"slice_length":' + String(sub.slice_length) +
@@ -522,6 +592,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"feasible_arms":' + armsJson(pc.feasible_arms) +
       ',"infeasible_arms":' + armsJson(pc.infeasible_arms) +
       ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
+    threadsPart +
     "}"
   );
 }
@@ -542,6 +613,8 @@ export function verifyProofReceiptSeal(
   evaluatorKey: string | null,
 ): boolean {
   if (seal === null || evaluatorKey === null) return false;
+  if (payload.side_channel === undefined || payload.side_channel === null) return false;
+  if (typeof payload.side_channel.checked !== "boolean") return false;
   if (!/^hmac-sha256:[0-9a-f]{64}$/.test(seal)) return false;
   const expected = computeProofReceiptSeal(payload, evaluatorKey);
   const a = Buffer.from(seal, "utf8");

@@ -58,6 +58,27 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
     infeasibleArms: [{ image_offset: 0x1004, arm: 0 }, { image_offset: 0x1004, arm: 1 }],
     unknownArms: [{ image_offset: 0x1004, arm: 0 }, { image_offset: 0x1008, arm: 0 }],
   });
+  const side_channel = {
+    checked: true,
+    ok: true,
+    model: (target === "linux-aarch64"
+      ? "aarch64-dit-v1"
+      : target === "wasm32"
+        ? "wasm32-ct-v1"
+        : target === "wasm64"
+          ? "wasm64-ct-v1"
+          : "x86_64-doitm-v1") as "x86_64-doitm-v1" | "aarch64-dit-v1" | "wasm32-ct-v1" | "wasm64-ct-v1",
+    assumed_cpu_feature: target === "linux-aarch64" ? "DIT" : "DOITM",
+    cpu_timing_mode_attested: false as const,
+    latency_table_sha256: SHA_B,
+    transfer_tables_sha256: SHA_C,
+    constant_time: true,
+    secret_erasure: "proved" as const,
+    declassified: [{ target: "ret0", reason: "public digest output" }],
+    erased_regs_checked: 2,
+    erased_stack_bytes: 16,
+    erased_memory_spans: 1,
+  };
   const sealPayload: ProofSealPayload = {
     schema: PROOF_RECEIPT_SCHEMA,
     lowering,
@@ -65,7 +86,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
     ok: true,
     verdict: "PROVED",
     target,
-    proof_mode: "functional",
+    proof_mode: "full",
     profile: "zerolang-leaf-v1",
     code_sha256: SHA_A,
     rodata_sha256: null,
@@ -80,6 +101,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
     solver_binary_sha256: SHA_A,
     solver_trusted: true,
     rlimit: 5000000,
+    side_channel,
     subject,
     path_coverage,
   };
@@ -94,7 +116,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
       verdict: "PROVED",
       target,
       code: "ok",
-      proof_mode: "functional",
+      proof_mode: "full",
       profile: "zerolang-leaf-v1",
       code_bytes: 40,
       insn_count: 10,
@@ -156,7 +178,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
           callee_target: null,
         },
       ],
-      side_channel: { checked: false, skipped_by_mode: true },
+      side_channel,
       subject,
       path_coverage,
       seal,
@@ -203,6 +225,103 @@ test("additive proof receipt v2 fields validate across x86_64, aarch64, wasm32, 
       );
       assert.equal(
         verifyProofReceiptSeal({ ...sealPayload, path_coverage: routineOnlyPathCoverage() }, receipt.seal, kRes.key),
+        false,
+      );
+      // Security regression: tampering ANY side_channel field (model, claims, declassifications, erasure, digests)
+      // or omitting side_channel MUST invalidate the evaluator HMAC seal!
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              model: t === "linux-aarch64" ? "x86_64-no-mul-v1" : "aarch64-dit-v1",
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              declassified: [{ target: "ret0", reason: "forged declassification" }],
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              declassified: [],
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              constant_time: false,
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              secret_erasure: "failed",
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: {
+              ...sealPayload.side_channel,
+              checked: false,
+            },
+          },
+          receipt.seal,
+          kRes.key,
+        ),
+        false,
+      );
+      assert.equal(
+        verifyProofReceiptSeal(
+          {
+            ...sealPayload,
+            side_channel: undefined as unknown as ProofSealPayload["side_channel"],
+          },
+          receipt.seal,
+          kRes.key,
+        ),
         false,
       );
       assert.equal(verifyProofReceiptSeal(sealPayload, receipt.seal, "wrong-key"), false);

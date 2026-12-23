@@ -1152,7 +1152,7 @@ records six layout and constant-data binding fields alongside `code_sha256`, `co
 - `subject`: `{ image_sha256, slice_offset, slice_length, wasm_func_index, fragment_exits }` binding the proved bytes uniformly across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
 - `path_coverage`: `{ mode: "routine-only" | "entry-witness", feasible_insns, feasible_arms, infeasible_arms, unknown_arms }`. Per-arm credit requires entry-reachable witnesses from the declared entry under `requires` (never cutpoint over-approximation SAT), and `infeasible_arms` requires an unweakened UNSAT proof.
 - `solver_binary_sha256` and `solver_trusted`: SHA-256 digest of the solver binary; `solver_trusted` is `true` only when resolved via absolute path and pinned SHA-256 from evaluator-owned `ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`, and `false` for bare `PATH` lookups.
-- `seal`: evaluator HMAC-SHA256 (`hmac-sha256:<64 hex>`) binding receipt fields including `subject`, `path_coverage`, `solver_binary_sha256`, `solver_trusted`, and `rlimit`, or `null` when unsealed.
+- `seal`: evaluator HMAC-SHA256 (`hmac-sha256:<64 hex>`) binding receipt fields including the full `side_channel` object (`model`, `constant_time`, `secret_erasure`, `declassified`, table digests, and erasure counts), `subject`, `path_coverage`, `solver_binary_sha256`, `solver_trusted`, `rlimit`, and any WebAssembly Threads receipt fields, or `null` when unsealed.
 
 Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1"` or
 `"wasm64-threads-v1"`) additionally require eight closed-key fields — `concurrency_model`
