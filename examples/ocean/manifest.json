@@ -8,5 +8,6 @@
     "src/x86_64/ocean.hex": "sha256:a2b9fd4e6dba7240eae9c60a68da1b3f97e0689f3d7a2943ee0b998eba94f2cd",
     "tests/ocean.test.ts": "sha256:94a003e2bccb8e685cb061b1b50dbf511949661d03aa8331c1505f621580dedf"
   },
-  "bundle_digest": "sha256:1c77a9f46ed0c1106ca88176f8200b3b57a10bd26899dffbc3a35a48226b876c"
+  "bundle_digest": "sha256:faf35843243eb41534bee3201f6770ad1d0df3d4f2d71b6b615428960aed5b65",
+  "tests_digest": "sha256:146249f27302aac3305d988008f1a0c22db613a6e821429798cc435134cb5d34"
 }

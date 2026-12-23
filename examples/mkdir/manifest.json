@@ -8,5 +8,6 @@
     "src/x86_64/mkdir.hex": "sha256:d89796c16ed8305a917923db5f7a438a509de8e3fa4d34835ed69101757bd324",
     "tests/mkdir.test.ts": "sha256:cfdd47e36b2af3d60886d1edf4eb04b31dc5e6a7d40bac2c59f5bc1a34fc8994"
   },
-  "bundle_digest": "sha256:cfccb8b734ae6f1f61a6cbaf68a614fe7cb22b80793f1270c78388d9888963eb"
+  "bundle_digest": "sha256:6474e0a79428ead24b659761c1df078f6836ee3f7b7157d81415a858e327f748",
+  "tests_digest": "sha256:129b0c5731fb168e3489a069f16cfd4d89103cac1d53910221c3d8080ffb7606"
 }
