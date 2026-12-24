@@ -1280,14 +1280,17 @@ refused as `cov-empty-target`.
     on refusal.
   - `run-leaf --compact` emits `{ ok, outcome, result, resultDec, exit, verified[, elf_symbol] }`
     on pass, and `{ ok, outcome, result, resultDec, exit, signal, signalName, faultClass, faultRegion, faultOffset, source, verified }`
-    on failure.
-  - `run-elf --compact` emits `{ ok, outcome, exit, stdout, stderr, verified }` on pass, and
-    `{ ok, outcome, exit, signal, signalName, faultClass, faultRegion, faultOffset, stdout, stderr, source, verified }`
-    on failure.
-  - `lint --compact` emits `{ ok, code, file, problems: [], advisories }` on pass, and
-    `{ ok, code, message, file, problem_count, problems }` (up to 10 problems) on failure.
-  - `lint-offsets --compact` emits `{ ok, code, file, problems: [] }` on pass, and
-    `{ ok, code, message, file, problem_count, problems }` (up to 10 problems) on failure.
+    on failure. Combining `--compact` with `--break-offset`, `--watch-addr`, `--predict`, or
+    `trace-leaf` exits 2 as a usage error.
+  - `run-elf --compact` emits `{ ok, outcome, exit, stdout, stderr, stdoutTruncated, stderrTruncated, verified }`
+    on pass, and `{ ok, outcome, exit, signal, signalName, faultClass, faultRegion, faultOffset, stdout, stderr, stdoutTruncated, stderrTruncated, source, verified }`
+    on failure. Combining `--compact` with `--break-offset` or `--watch-addr` exits 2.
+  - `lint --compact` emits `{ ok, code, file[, scope], problems: [], advisories }` on pass, and
+    `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - `lint-offsets --compact` emits `{ ok, code, file[, scope], problems: [] }` on pass, and
+    `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - When `--scope` and `--compact` are combined on `verify-leaf`, `lint`, or `lint-offsets`, the
+    full check still runs and the compact summary includes `scope` (the scope spec string).
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,

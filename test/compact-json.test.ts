@@ -132,16 +132,139 @@ test("run-leaf --compact and run-elf --compact omit boilerplate on pass and keep
       ok: boolean;
       exit: number;
       stdout: string;
+      stdoutTruncated: boolean;
+      stderrTruncated: boolean;
       verified: boolean;
       regions?: unknown;
     };
     assert.equal(elfObj.ok, true);
     assert.equal(elfObj.exit, 0);
+    assert.equal(elfObj.stdoutTruncated, false);
+    assert.equal(elfObj.stderrTruncated, false);
     assert.equal(elfObj.verified, true);
     assert.equal("regions" in elfObj, false);
+
+    // Output truncation flags must be preserved under run-elf --compact when output exceeds cap.
+    const truncElf = runCli([
+      "run-elf",
+      "--elf",
+      join(proj, "app"),
+      "--project",
+      proj,
+      "--stdin-hex",
+      "616263",
+      "--stdout-cap",
+      "1",
+      "--compact",
+    ]);
+    assert.equal(truncElf.status, 0);
+    const truncObj = JSON.parse(truncElf.stdout) as {
+      ok: boolean;
+      stdoutTruncated: boolean;
+      stderrTruncated: boolean;
+    };
+    assert.equal(truncObj.ok, true);
+    assert.equal(truncObj.stdoutTruncated, true);
+    assert.equal(truncObj.stderrTruncated, false);
+
+    // Combining --compact with --break-offset, --watch-addr, --predict, or trace-leaf fails closed (exit 2).
+    assert.equal(
+      runCli(["run-leaf", "--code-hex", GOOD_LEAF_HEX, "--break-offset", "0", "--compact"]).status,
+      2,
+    );
+    assert.equal(
+      runCli(["run-leaf", "--code-hex", GOOD_LEAF_HEX, "--watch-addr", "0x1000:4:w", "--compact"]).status,
+      2,
+    );
+    assert.equal(
+      runCli(["trace-leaf", "--code-hex", GOOD_LEAF_HEX, "--compact"]).status,
+      2,
+    );
+    assert.equal(
+      runCli([
+        "run-elf",
+        "--elf",
+        join(proj, "app"),
+        "--project",
+        proj,
+        "--break-offset",
+        "0",
+        "--compact",
+      ]).status,
+      2,
+    );
+    assert.equal(
+      runCli([
+        "run-elf",
+        "--elf",
+        join(proj, "app"),
+        "--project",
+        proj,
+        "--watch-addr",
+        "0x1000:4:w",
+        "--compact",
+      ]).status,
+      2,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("combining --scope and --compact emits compact scoped summaries on verify-leaf, lint, and lint-offsets", () => {
+  const vl = runCli(["verify-leaf", "--hex", GOOD_LEAF_HEX, "--scope", "0x0..0x6", "--compact"]);
+  assert.equal(vl.status, 0, vl.stderr);
+  assert.equal(vl.stdout.trimEnd().includes("\n"), false);
+  const vlObj = JSON.parse(vl.stdout) as {
+    ok: boolean;
+    code: string;
+    bytes: number;
+    instructions: number;
+    scope: string;
+  };
+  assert.equal(vlObj.ok, true);
+  assert.equal(vlObj.code, "verified");
+  assert.equal(vlObj.bytes, 25);
+  assert.equal(typeof vlObj.instructions, "number");
+  assert.equal(vlObj.scope, "0x0..0x6");
+
+  // Out-of-scope refusal still exits 1 with compact refusal fields.
+  const vlFail = runCli(["verify-leaf", "--hex", "31 c0 0f 05 c3", "--scope", "0x0..0x2", "--compact"]);
+  assert.equal(vlFail.status, 1);
+  const vlFailObj = JSON.parse(vlFail.stdout) as { ok: boolean; code: string; scope: string };
+  assert.equal(vlFailObj.ok, false);
+  assert.equal(vlFailObj.code, "opcode-not-allowed");
+  assert.equal(vlFailObj.scope, "0x0..0x2");
+
+  const ln = runCli([
+    "lint",
+    "--file",
+    "catalog/core/strlen@0.0.0/x86_64/code.hex",
+    "--scope",
+    "lines:1..5",
+    "--compact",
+  ]);
+  assert.equal(ln.status, 0, ln.stderr);
+  const lnObj = JSON.parse(ln.stdout) as { ok: boolean; code: string; scope: string; advisories: number };
+  assert.equal(lnObj.ok, true);
+  assert.equal(lnObj.code, "lint-clean");
+  assert.equal(lnObj.scope, "lines:1..5");
+  assert.equal(typeof lnObj.advisories, "number");
+
+  const lo = runCli([
+    "lint-offsets",
+    "--file",
+    "examples/wc/src/x86_64/wc.hex",
+    "--scope",
+    "print_one",
+    "--compact",
+  ]);
+  assert.equal(lo.status, 0, lo.stderr);
+  const loObj = JSON.parse(lo.stdout) as { ok: boolean; code: string; scope: string; problems: unknown[] };
+  assert.equal(loObj.ok, true);
+  assert.equal(loObj.code, "offsets-match");
+  assert.equal(loObj.scope, "print_one");
+  assert.equal(loObj.problems.length, 0);
 });
 
 test("lint --compact and lint-offsets --compact emit single-line JSON on pass and cap problems on failure", () => {

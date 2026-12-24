@@ -188,6 +188,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["run-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image"), "--stdin-hex", "616263", "--compact"] },
   { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--compact"] },
   { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--compact"] },
+  { args: () => ["verify-leaf", "--hex", LEAF, "--scope", "0x0..0x6", "--compact"] },
+  { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--scope", "lines:1..5", "--compact"] },
+  { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one", "--compact"] },
+  { args: () => ["run-leaf", "--code-hex", "31c0c3", "--break-offset", "0", "--compact"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

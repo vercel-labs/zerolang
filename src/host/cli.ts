@@ -718,6 +718,13 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       detail: "--abi, --signature, --caller-stack-bytes, and --u64-arg require --elf <path> --symbol <name>",
     };
   }
+  if (options.compact && (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null)) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--compact cannot be combined with --break-offset, --watch-addr, or --predict",
+    };
+  }
   if (options.code === null) {
     return { options: null, error: "usage", detail: "--code FILE, --code-hex HEX, or --elf FILE --symbol NAME is required" };
   }
@@ -830,6 +837,9 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const parsed: OptionsReply = parseArgs(args);
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
   const options: Options = parsed.options;
+  if (trace && options.compact) {
+    return printError("usage", "--compact is not supported on trace-leaf", EXIT_USAGE);
+  }
   const code: Uint8Array = options.code as Uint8Array;
   const reply = runGuest({
     code,
@@ -1128,6 +1138,13 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
     };
   }
+  if (options.compact && (options.breakOffsets.length > 0 || options.watchpoints.length > 0)) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--compact cannot be combined with --break-offset or --watch-addr",
+    };
+  }
   if (elfPath === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
   const effectiveMaxCode: number = clampWhole(options.maxCode, 1, ELF_CEILING_MAX_CODE);
   const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
@@ -1323,6 +1340,8 @@ function runElfCommand(args: readonly string[]): number {
           exit: run.exit,
           stdout: run.stdout,
           stderr: run.stderr,
+          stdoutTruncated: run.stdoutTruncated,
+          stderrTruncated: run.stderrTruncated,
           verified,
         }) + "\n",
       );
@@ -1339,6 +1358,8 @@ function runElfCommand(args: readonly string[]): number {
           faultOffset: run.fault === null ? null : run.fault.offset,
           stdout: run.stdout,
           stderr: run.stderr,
+          stdoutTruncated: run.stdoutTruncated,
+          stderrTruncated: run.stderrTruncated,
           source,
           verified,
         }) + "\n",
