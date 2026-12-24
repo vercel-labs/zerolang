@@ -1,0 +1,595 @@
+.home {
+  background: var(--ds-background-100);
+  color: var(--ds-gray-1000);
+  font:
+    400 16px/24px var(--font-geist-sans),
+    sans-serif;
+  padding-inline: 24px;
+}
+.home > * {
+  max-width: 1400px;
+  margin-inline: auto;
+}
+.home :where(section, div, figure, h1, h2, h3, p, code) {
+  min-width: 0;
+  margin-block: 0;
+}
+.home code {
+  font:
+    400 14px/20px var(--font-geist-mono),
+    monospace;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.home :is(button, summary) {
+  cursor: pointer;
+  border-radius: 6px;
+}
+.home :focus-visible {
+  outline: 2px solid var(--ds-blue-900);
+  outline-offset: 4px;
+}
+.skip {
+  position: absolute;
+  top: 8px;
+  background: var(--ds-background-100);
+  padding: 8px;
+}
+.skip:not(:focus) {
+  transform: translateY(-200%);
+}
+.home nav,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font:
+    500 14px/20px var(--font-geist-sans),
+    sans-serif;
+}
+.home nav {
+  height: 64px;
+  gap: 24px;
+}
+.wordmark,
+.logo {
+  display: block;
+  background: currentColor;
+}
+.wordmark {
+  width: 88px;
+  aspect-ratio: 183/42;
+  mask: url("../og/labs-logo.svg") center / contain no-repeat;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  margin-right: auto;
+}
+.brand span[aria-hidden] {
+  color: var(--ds-gray-500);
+  font-weight: 400;
+}
+.home footer {
+  border-top: 1px solid var(--ds-gray-400);
+  padding-block: 32px;
+}
+.logo {
+  width: 24px;
+  aspect-ratio: 1155/1000;
+  mask: url("./components/vercel-logo.svg") center / contain no-repeat;
+}
+.home a:not(.primary, .secondary, .brand):hover,
+.home summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.primary,
+.secondary {
+  height: 36px;
+  padding-inline: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+}
+.primary {
+  background: var(--ds-gray-1000);
+  color: var(--ds-background-100);
+}
+.primary:hover {
+  background: var(--ds-gray-950);
+}
+.secondary {
+  border: 1px solid var(--ds-gray-500);
+}
+.secondary:hover {
+  background: var(--ds-gray-100);
+}
+.intro .actions a {
+  height: 40px;
+}
+.install {
+  width: 100%;
+  color: var(--ds-gray-900);
+  font-size: 14px;
+  line-height: 20px;
+}
+.snippet {
+  display: flex;
+  align-items: center;
+  margin-inline: auto;
+  text-align: left;
+  width: fit-content;
+  max-width: 100%;
+  padding-left: 16px;
+  gap: 8px;
+  border: 1px solid var(--ds-gray-400);
+  border-radius: 999px;
+  background: var(--ds-background-200);
+}
+.snippet code {
+  white-space: nowrap;
+  user-select: all;
+  color: var(--ds-gray-1000);
+}
+.home .snippet button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.snippet button:hover {
+  color: var(--ds-gray-1000);
+  background: var(--ds-gray-200);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: baseline;
+}
+.grid > :first-child {
+  grid-column: span 7;
+}
+.grid > :last-child {
+  grid-column: span 5;
+}
+.section {
+  padding-block: 96px;
+}
+.section + .section {
+  border-top: 1px solid var(--ds-gray-400);
+}
+.home h1,
+.section h2 {
+  font-weight: 450;
+  letter-spacing: -0.06em;
+  text-wrap: balance;
+}
+.home h1 {
+  font-family: var(--font-geist-serif), serif;
+  max-width: 1120px;
+  font-size: 64px;
+  line-height: 1;
+}
+.home h1 button {
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  color: var(--ds-blue-900);
+}
+.home h1 button span {
+  text-decoration: underline dotted 2px;
+  text-underline-offset: 0.12em;
+}
+.home h1 button:hover span {
+  text-decoration-style: solid;
+}
+.home h1 svg {
+  display: inline;
+  width: 24px;
+  vertical-align: 0.16em;
+  margin-left: 4px;
+}
+.title,
+.intro,
+.copy,
+.proof,
+.review {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+.title p {
+  max-width: 64ch;
+  text-wrap: balance;
+}
+.section:first-child {
+  padding-top: 64px;
+}
+.title,
+.intro {
+  justify-items: center;
+  text-align: center;
+}
+.home p,
+.review figcaption,
+.check small {
+  color: var(--ds-gray-900);
+}
+.section h2 {
+  font-size: 48px;
+  line-height: 56px;
+}
+.home h3 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 450;
+  letter-spacing: -0.04em;
+}
+.copy p,
+.proof p {
+  max-width: 64ch;
+}
+.copy a,
+.home details a {
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.copy a:hover,
+.home details a:hover {
+  color: var(--ds-gray-900);
+}
+
+/* The diagram spans the full grid. The two horizontal connectors meet the
+   centers of the code and verifier rows, including when a label wraps. */
+.diagram {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) 48px minmax(0, 3fr) 48px minmax(0, 4fr);
+  grid-template-rows: auto auto 48px auto;
+  margin-top: 32px;
+  padding: 24px;
+  border: 1px solid var(--ds-gray-400);
+  border-radius: 8px;
+}
+.design,
+.result {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / 5;
+}
+.design {
+  grid-column: 1;
+}
+.result {
+  grid-column: 5;
+}
+.diagram h2,
+.bytes span,
+.check > span,
+.check small {
+  font:
+    500 13px/20px var(--font-geist-mono),
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: normal;
+}
+.diagram h2 {
+  display: flex;
+  align-items: center;
+  padding-bottom: 0;
+}
+.intent,
+.result img {
+  grid-row: 2 / 5;
+}
+.intent,
+.bytes,
+.check {
+  display: grid;
+  gap: 16px;
+  align-content: center;
+  padding: 24px;
+  border: 1px solid var(--ds-gray-400);
+}
+.file,
+.result h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note {
+  color: var(--ds-blue-900);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 4;
+  min-width: 0;
+  height: auto;
+}
+.file code {
+  flex-shrink: 0;
+}
+.result h2 {
+  justify-content: space-between;
+  padding-bottom: 0;
+}
+.result .note {
+  flex-shrink: 0;
+  max-width: 34%;
+}
+.intent code {
+  color: var(--ds-gray-900);
+}
+.intent p {
+  color: inherit;
+  font-size: 20px;
+  line-height: 36px;
+}
+.result img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+}
+.bytes,
+.check {
+  justify-items: center;
+  text-align: center;
+  grid-column: 3;
+}
+.bytes {
+  grid-row: 2;
+  background: var(--ds-background-200);
+}
+.bytes code {
+  line-height: 20px;
+  white-space: nowrap;
+}
+.check {
+  grid-row: 4;
+  gap: 8px;
+  padding: 16px;
+  border-color: var(--ds-green-500);
+  background: var(--ds-green-200);
+}
+.check > span {
+  color: var(--ds-green-1000);
+}
+.check svg {
+  display: inline;
+  margin-right: 8px;
+  vertical-align: middle;
+  color: var(--ds-green-900);
+}
+.check span span {
+  text-transform: lowercase;
+}
+.check small {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+.arrow {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  color: var(--ds-gray-900);
+}
+.arrow::before,
+.arrow::after {
+  content: "";
+  background: currentColor;
+}
+.arrow::before {
+  flex: 1;
+  height: 2px;
+}
+.arrow::after {
+  width: 8px;
+  height: 6px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.diagram > span:first-of-type {
+  grid-area: 2 / 2;
+}
+.diagram > span:last-of-type {
+  grid-area: 4 / 4;
+}
+.diagram > span:nth-of-type(2) {
+  grid-area: 3 / 3;
+  flex-direction: column;
+  height: 48px;
+}
+.diagram > span:nth-of-type(2)::before {
+  width: 2px;
+}
+.diagram > span:nth-of-type(2)::after {
+  width: 6px;
+  height: 8px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.grid > .copy:first-child {
+  grid-column: span 5;
+}
+.grid > :is(.review, .proof):last-child {
+  grid-column: 7 / -1;
+}
+.review {
+  justify-items: stretch;
+}
+.review figcaption {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 14px;
+  line-height: 20px;
+}
+.review figcaption code {
+  color: var(--ds-gray-1000);
+}
+.diff {
+  border-block: 1px solid var(--ds-gray-400);
+}
+.diff > * {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  padding: 12px 0;
+  gap: 8px;
+}
+.diff del {
+  color: var(--ds-gray-900);
+}
+.diff del::before {
+  content: "−";
+}
+.diff ins {
+  border-top: 1px solid var(--ds-gray-400);
+  text-decoration: none;
+  font-weight: 500;
+}
+.diff ins::before {
+  content: "+";
+}
+.home details {
+  font-size: 14px;
+  line-height: 20px;
+  width: 100%;
+}
+.home summary {
+  font-weight: 500;
+  padding-block: 12px;
+}
+.home details > code,
+.home details a {
+  display: block;
+  margin-top: 8px;
+}
+
+@media (max-width: 1023px) {
+  .home h1 br {
+    display: none;
+  }
+  .grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .grid > :first-child,
+  .grid > :last-child,
+  .grid > .copy:first-child,
+  .grid > :is(.review, .proof):last-child {
+    grid-column: 1 / -1;
+  }
+
+  .diagram {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .design h2 {
+    padding-bottom: 20px;
+  }
+  .design,
+  .result {
+    display: block;
+  }
+  .diagram > div {
+    width: min(100%, 480px);
+  }
+  .result img {
+    height: auto;
+  }
+  .result h2 {
+    padding-top: 8px;
+    text-align: left;
+  }
+  .diagram > .arrow {
+    flex-direction: column;
+    height: 48px;
+  }
+  .diagram > .arrow::before {
+    width: 2px;
+  }
+  .diagram > .arrow::after {
+    width: 6px;
+    height: 8px;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+}
+@media (max-width: 639px) {
+  .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .section {
+    padding-block: 64px;
+  }
+  .snippet {
+    gap: 4px;
+    padding-block: 4px;
+  }
+  .home .snippet button {
+    width: 40px;
+    height: 40px;
+  }
+  .snippet code {
+    font-size: 13px;
+  }
+  .home h1 {
+    font-size: 40px;
+  }
+  .home h1 svg {
+    width: 16px;
+  }
+  .section:not(:first-child) h2 {
+    font-size: 32px;
+    line-height: 40px;
+    letter-spacing: -0.04em;
+  }
+  .diagram {
+    padding: 16px;
+  }
+  .intent,
+  .bytes,
+  .check {
+    padding: 16px;
+  }
+  .intent p {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .diagram > span.arrow {
+    height: 32px;
+  }
+  .home nav {
+    gap: 16px;
+  }
+  .wordmark {
+    width: 68px;
+  }
+  .brand {
+    gap: 8px;
+    font-size: 16px;
+  }
+}
+@media (max-width: 359px) {
+  .home nav {
+    gap: 8px;
+    font-size: 13px;
+  }
+  .brand {
+    gap: 4px;
+  }
+  .wordmark {
+    width: 56px;
+  }
+}

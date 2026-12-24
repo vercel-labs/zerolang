@@ -4,11 +4,11 @@
   "id": "examples/ocean-wasm",
   "version": "0.0.0",
   "files": {
-    "intent.md": "sha256:36639668a80c99daa4c94e03526179813e597db96c3b1ed6bf4451ee5f4fa83a",
+    "intent.md": "sha256:ecceef2bb459531c82bbca2e3ffb6536181a21bdef4e737d6e2bb167855f5631",
     "specs/buffer_table_ptr.spec.json": "sha256:325420aad242e6d8d7fa5248a222518b51eb040ba58833145c6a39c140be9eee",
     "src/wasm32/ocean.hex": "sha256:e7d49f437521dda2496d85bea7ae2a024d3443f77a722c9e64861ce83a754289",
     "tests/ocean-wasm.test.ts": "sha256:c7ed1958fce5769373bddb7b3061b9cacc5b1797f44e9268953f56922c3ffacd"
   },
-  "bundle_digest": "sha256:8cd55f1050d87300809e10fd215acd40a9a4cb14c2e0f9f9dddd9f91ce1027c2",
+  "bundle_digest": "sha256:245eb14ea81e29e4c4f096eee4de912ce03efb7c0b7f8f3ecc11a096c51fb92d",
   "tests_digest": "sha256:88a8243cbb4b7ec2e7287579a69b7fcfa24fb54dae3692ed2b380301b818fe2f"
 }
