@@ -28,6 +28,7 @@ export type GuestOutcome =
   | "cpu-limit"
   | "step-limit"
   | "rss-limit"
+  | "thread-limit"
   | "setup";
 
 export type MemoryEnforcementMode = "rlimit-as" | "cgroup-v2" | "advisory-poll";
@@ -255,6 +256,7 @@ export const OUTCOMES: readonly GuestOutcome[] = [
   "cpu-limit",
   "step-limit",
   "rss-limit",
+  "thread-limit",
   "setup",
 ];
 
