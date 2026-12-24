@@ -17,6 +17,7 @@
  * computed import has no build to point at.
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
+import { HEX_INDEX_FEATURE } from "./hex-index/index.ts";
 import { PROVE_FEATURE } from "./prove/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
@@ -99,6 +100,7 @@ export type ExperimentalFeature = {
  * cannot be turned on.
  */
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
+  HEX_INDEX_FEATURE,
   PROVE_FEATURE,
 ];
 
@@ -160,6 +162,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--raw",
   "--all",
   "--check",
+  "--fix-sizes",
   "--full",
   "--require-guard-gaps",
   "--require-namespaces",

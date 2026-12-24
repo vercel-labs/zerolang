@@ -67,6 +67,31 @@ export function encodePaddedU32Leb(value: number): LebEncodeResult {
 }
 
 /**
+ * Encodes an unsigned 32-bit integer as a minimal (1 to 5 byte) LEB128 sequence.
+ */
+export function encodeMinimalU32Leb(value: number): LebEncodeResult {
+  if (Number.isInteger(value) === false || value < 0 || value > MAX_U32) {
+    return {
+      ok: false,
+      code: "leb128-range",
+      message: `u32 LEB128 value must be an integer in 0..${String(MAX_U32)}, got ${String(value)}`,
+    };
+  }
+  const bytes: number[] = [];
+  let u = value >>> 0;
+  while (true) {
+    const low = u & 0x7f;
+    u = u >>> 7;
+    if (u === 0) {
+      bytes.push(low);
+      break;
+    }
+    bytes.push(low | 0x80);
+  }
+  return { ok: true, bytes };
+}
+
+/**
  * Decodes an exact 5-byte padded unsigned 32-bit LEB128 size at `offset`.
  * Refuses truncated input, minimal/short LEB128 encodings (< 5 bytes), continuation bits
  * on byte 4, and out-of-range top bits (`byte4 > 0x0f`).
