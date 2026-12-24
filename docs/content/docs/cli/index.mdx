@@ -103,6 +103,31 @@ $ echo $?
 2
 ```
 
+## Output verbosity
+
+Commands that support compact summaries (`verify-leaf`, `verify`, `run-leaf`, `run-elf`, `lint`,
+`lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`,
+and `catalog show`) emit full JSON by default for interactive terminals, scripts, CI, and `zero mcp`.
+When `zero` detects a coding-agent environment, those commands default to single-line compact summary
+JSON with the same exit codes and verification semantics.
+
+Precedence, from highest to lowest:
+
+1. `--compact` forces compact summary JSON; `--no-compact` forces full JSON. Passing both exits 2
+   before running or modifying any files.
+2. `ZERO_OUTPUT=compact` or `ZERO_OUTPUT=full` (case-insensitive). Any other non-empty value exits 2
+   before running or modifying any files.
+3. Coding-agent environment detection when `ZERO_OUTPUT` is unset or empty. Generic CI and terminal
+   variables (`CI`, `TERM`) do not enable compact output.
+4. Full JSON default.
+
+When compact output is selected implicitly by `ZERO_OUTPUT=compact` or environment detection,
+commands whose flags request full diagnostic, trace, flow, or coverage payloads (`trace-leaf`,
+`run-leaf` with `--break-offset`, `--watch-addr`, or `--predict`, `run-elf` with `--break-offset`
+or `--watch-addr`, `observe --flow`, and `test` with `--threads`, `--scripts`, `--coverage`, or
+`--coverage-dir`) fall back to full JSON automatically. Passing `--compact` explicitly with those
+flags exits 2. `zero mcp` sets `ZERO_OUTPUT=full` for child CLI calls when `ZERO_OUTPUT` is unset.
+
 ## `--version` and `--help`
 
 ```sh
@@ -175,6 +200,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--code-va` | `verify-leaf` |
+| `--compact` | `verify`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`, `catalog show` |
 | `--contract` | `catalog validate`, `verify-leaf` |
 | `--counters` | `coverage` (experimental) |
 | `--coverage` | `test`, `fuzz` (experimental) |
@@ -222,6 +248,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--memory-subregions` | `verify`, `verify-wasm-leaf` |
 | `--memory-subregions-file` | `verify`, `verify-wasm-leaf` |
 | `--new` | `edit`, `offset propose` |
+| `--no-compact` | `verify`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`, `catalog show` |
 | `--no-memory-events` | `trace` |
 | `--no-shrink` | `fuzz` |
 | `--no-simd` | `validate-wasm` |
