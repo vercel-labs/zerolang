@@ -461,6 +461,16 @@ function f32At(hex: string, lane: number): number | null {
   return new DataView(bytes.buffer).getFloat32(0, true);
 }
 
+/** One 64-bit IEEE-754 float lane of a register's hex bytes, little-endian. */
+function f64At(hex: string, lane: number): number | null {
+  const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const slice = clean.slice(lane * 16, lane * 16 + 16);
+  if (slice.length !== 16) return null;
+  const bytes = new Uint8Array(8);
+  for (let i = 0; i < 8; i++) bytes[i] = Number.parseInt(slice.slice(i * 2, i * 2 + 2), 16);
+  return new DataView(bytes.buffer).getFloat64(0, true);
+}
+
 function bytesToHex(bytes: readonly number[]): string {
   let hex = "";
   for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
@@ -571,10 +581,11 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
     const reported = reply.run.vectors?.[lane];
     if (reported === undefined || reported === null) return expected.name + " has no reported vector register";
     if (expected.tolerance !== undefined) {
-      const laneCount = expected.bytes.length / 4;
+      const isDouble = expected.kind === "f64";
+      const laneCount = isDouble ? expected.bytes.length / 8 : expected.bytes.length / 4;
       for (let lane = 0; lane < laneCount; lane++) {
-        const got = f32At(reported, lane);
-        const want = f32At(bytesToHex(expected.bytes), lane);
+        const got = isDouble ? f64At(reported, lane) : f32At(reported, lane);
+        const want = isDouble ? f64At(bytesToHex(expected.bytes), lane) : f32At(bytesToHex(expected.bytes), lane);
         if (got === null || want === null) return expected.name + " has an unreadable lane";
         /* A tolerance widens the comparison, it never excuses a value the case did not ask
          * for: a NaN lane makes |a-b| > tol false, so the test is written as "not within" and

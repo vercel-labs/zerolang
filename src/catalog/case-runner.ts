@@ -24,7 +24,7 @@ export type PlannedExpectation =
   | { name: string; kind: "int"; dec: string; lo: number; hi: number }
   | { name: string; kind: "ptr"; buffer: string; offset: number }
   | { name: string; kind: "param"; param: string }
-  | { name: string; kind: "f32" | "vec4f"; bytes: number[]; tolerance?: number };
+  | { name: string; kind: "f32" | "f64" | "vec4f"; bytes: number[]; tolerance?: number };
 
 export type CasePlan = {
   name: string;
@@ -238,10 +238,10 @@ function planStep(
       params.push({ name: p.name, kind: "span", reg: p.reg, offset: buffer.offset + arg.offset, len: arg.len });
       continue;
     }
-    if (arg.kind === "f32" || arg.kind === "vec4f") {
+    if (arg.kind === "f32" || arg.kind === "f64" || arg.kind === "vec4f") {
       const bytes = bytesOf(arg.hex);
       if (bytes === null) return { ok: false, code: "case-param-hex", message: `parameter ${p.name} is not hexadecimal` };
-      const width = p.kind === "f32" ? 4 : 16;
+      const width = p.kind === "f32" ? 4 : p.kind === "f64" ? 8 : 16;
       if (bytes.length !== width) {
         return { ok: false, code: "case-param-width", message: `parameter ${p.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
       }
@@ -282,7 +282,7 @@ function planStep(
     }
     const bytes = bytesOf(expected.hex);
     if (bytes === null) return { ok: false, code: "case-return-hex", message: `return ${r.name} is not hexadecimal` };
-    const width = expected.kind === "f32" ? 4 : 16;
+    const width = expected.kind === "f32" ? 4 : expected.kind === "f64" ? 8 : 16;
     if (bytes.length !== width) {
       return { ok: false, code: "case-return-width", message: `return ${r.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
     }

@@ -18,11 +18,12 @@ export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
 export type CaseUnchecked = { kind: "unchecked" };
 export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
+export type CaseF64 = { kind: "f64"; hex: string; tolerance?: number };
 export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 /** A pointer parameter given as a literal address, for a case that passes null or a bad base. */
 export type CaseAddress = { kind: "address"; dec: string };
 
-export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F | CaseAddress;
+export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseF64 | CaseVec4F | CaseAddress;
 
 export type CaseReturnExpectation =
   | CaseScalar
@@ -31,6 +32,7 @@ export type CaseReturnExpectation =
   | { kind: "null" }
   | CaseUnchecked
   | CaseF32
+  | CaseF64
   | CaseVec4F;
 
 /**
@@ -345,13 +347,15 @@ function parseParamArg(
     if (param.align > 1 && offset % param.align !== 0) return null;
     return { kind: "span", buffer, offset, len };
   }
-  const bytesKind = param.kind === "f32" ? 4 : 16;
+  const bytesKind = param.kind === "f32" ? 4 : param.kind === "f64" ? 8 : 16;
   if (keys.length !== 1 || keys[0] !== "bytes") return null;
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
   const decoded = decodeHex(hex, budget, bytesKind, hexCache);
   if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
-  return param.kind === "f32" ? { kind: "f32", hex: hex.trim() } : { kind: "vec4f", hex: hex.trim() };
+  if (param.kind === "f32") return { kind: "f32", hex: hex.trim() };
+  if (param.kind === "f64") return { kind: "f64", hex: hex.trim() };
+  return { kind: "vec4f", hex: hex.trim() };
 }
 
 function parseReturnExpectation(
@@ -392,7 +396,7 @@ function parseReturnExpectation(
     if (param === null) return null;
     return { kind: "param", param };
   }
-  const bytesKind = ret.kind === "f32" ? 4 : 16;
+  const bytesKind = ret.kind === "f32" ? 4 : ret.kind === "f64" ? 8 : 16;
   /* A case may state that a return is deliberately unchecked, which is how a miss case says
    * its hit distance is not part of the contract. It is explicit, so silence can never mean
    * "whatever the run produced". */
@@ -417,6 +421,7 @@ function parseReturnExpectation(
     tolerance = number;
   }
   if (ret.kind === "f32") return { kind: "f32", hex, tolerance };
+  if (ret.kind === "f64") return { kind: "f64", hex, tolerance };
   return { kind: "vec4f", hex, tolerance };
 }
 
