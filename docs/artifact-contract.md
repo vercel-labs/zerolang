@@ -1316,6 +1316,12 @@ refused as `cov-empty-target`.
     `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
   - When `--scope` and `--compact` are combined on `verify-leaf`, `lint`, or `lint-offsets`, the
     full check still runs and the compact summary includes `scope` (the scope spec string).
+  - `new --compact` and `create --compact` emit `{ ok, dir, target, abi, revision, ranges, range_id, used_length, cases }` (where `cases` is the count).
+  - `write --compact` emits `{ ok, revision, range, used_length, capacity, cases }` (count); `edit --compact` emits `{ ok, revision, range, offset, length }`.
+  - `test --compact` emits `{ ok, code, ranges, executed: false, cases: 0 }` on an empty suite,
+    `{ ok, code, range, executed: true, cases, passed }` on pass, and `{ ok, code, message, range, executed: true, failed }` (up to 10 failing cases) on failure. Combining `test --compact`
+    with `--threads`, `--scripts`, `--coverage`, or `--coverage-dir` exits 2.
+  - `receipt --compact` emits `{ ok, code, revision, receipt_digest, ranges, cases }`.
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,
