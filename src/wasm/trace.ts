@@ -27,6 +27,7 @@ import {
   VAL_I64,
   VAL_V128,
   WASM_HARD_MAX_MEMORY_BYTES,
+  WASM_PAGE_BYTES,
   addBreakpointAtOffset,
   addBreakpointAtPc,
   addWatchpoint,
@@ -56,6 +57,8 @@ import {
   type CallEvent,
   type DebugHooks,
   type FrameSnapshot,
+  type HostMemory,
+  type ImportEntry,
   type MemoryAccessEvent,
   type RaceLintReport,
   type ReturnEvent,
@@ -387,6 +390,57 @@ function resolveDefaultExport(
 }
 
 /**
+ * Provisions a zero-filled `HostMemory` for each linear memory imported by the module,
+ * honoring its declared `min`/`max`/`shared`/`memory64` limits. Any memory whose `min`
+ * exceeds `maxMemoryBytes` (or cannot be allocated) is left unsupplied so instantiation
+ * fails closed.
+ */
+function buildTraceMemoryImports(
+  mod: WasmModule,
+  maxMemoryBytes: number,
+): ImportEntry[] | null {
+  const capPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const imports: ImportEntry[] = [];
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    if (imp.desc.kind !== "memory") continue;
+    const lim = imp.desc.memoryType.limits;
+    const minHi = (lim.minHi ?? 0) >>> 0;
+    const minPages = lim.min;
+    if (minHi > 0 || minPages < 0 || minPages > capPages) {
+      continue;
+    }
+    const byteLen = minPages * WASM_PAGE_BYTES;
+    if (byteLen > maxMemoryBytes) {
+      continue;
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(byteLen);
+    } catch {
+      continue;
+    }
+    const memory: HostMemory = {
+      bytes,
+      maxPages: lim.max,
+      maxPagesHi: lim.max !== null ? ((lim.maxHi ?? 0) >>> 0) : null,
+      isMemory64: lim.memory64 === true,
+      isShared: lim.shared === true,
+    };
+    imports.push({
+      module: imp.module,
+      name: imp.name,
+      kind: "memory",
+      func: null,
+      memory,
+      global: null,
+      table: null,
+    });
+  }
+  return imports.length > 0 ? imports : null;
+}
+
+/**
  * Decodes, validates, instantiates, and runs a `.wasm` binary module on the built-in
  * stepping interpreter, returning a complete structured trace report.
  */
@@ -594,7 +648,8 @@ export function traceWasmModule(
     maxCallDepth,
   };
 
-  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  const imports = buildTraceMemoryImports(decoded.module, maxMemoryBytes);
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
   if (!instRes.ok) {
     const faultSource =
       sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;

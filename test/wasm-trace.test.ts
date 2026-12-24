@@ -425,3 +425,151 @@ test("enforces fuel, timeout, memory caps, max-steps truncation, and fails close
   assert.equal(runCli(["trace", "--wasm", "/nonexistent.wasm"]).status, 2);
   assert.equal(runCli(["trace", "--hex", "00 61 73 6d 01 00 00 00", "--arg", "badarg"]).status, 2);
 });
+
+test("traces modules that import linear memory (shared, unshared, memory64) and fails closed above cap", () => {
+  // Shared env.memory import (issue #858): 4 pages min/max, atomic RMW add at offset 0.
+  const importedSharedMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x03, 4, 4]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("inc"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x41, 0x00,             // i32.const 0
+        0x41, 0x01,             // i32.const 1
+        0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add align=2 offset=0
+      ]),
+    ]),
+  );
+
+  const sharedRep = traceWasmModule(importedSharedMod, {
+    exportName: "inc",
+    maxSteps: 8,
+    memDump: { offset: 0, len: 4 },
+  });
+  assert.equal(sharedRep.ok, true, sharedRep.detail ?? "");
+  assert.equal(sharedRep.code, "traced");
+  assert.equal(sharedRep.status, "returned");
+  assert.equal(sharedRep.values[0]?.dec, "0");
+  assert.equal(sharedRep.memDumpHex, "01000000");
+  assert.equal(sharedRep.state?.memoryBytes[0], 4 * 65536);
+  assert.ok(sharedRep.trace.some((s) => s.mnemonic === "i32.atomic.rmw.add"), "resolved atomic RMW mnemonic");
+
+  // Pre-seeded memory write into imported shared memory is observed by atomic RMW.
+  const seededRep = traceWasmModule(importedSharedMod, {
+    exportName: "inc",
+    maxSteps: 8,
+    memoryWrites: [{ offset: 0, bytes: [5, 0, 0, 0] }],
+    memDump: { offset: 0, len: 4 },
+  });
+  assert.equal(seededRep.ok, true, seededRep.detail ?? "");
+  assert.equal(seededRep.values[0]?.dec, "5");
+  assert.equal(seededRep.memDumpHex, "06000000");
+
+  // CLI `zero trace` runs the same imported-shared module cleanly under both Node and dist/zero.
+  const dir = fresh();
+  const sharedPath = join(dir, "imported-shared.wasm");
+  writeFileSync(sharedPath, importedSharedMod);
+  const sharedCli = runCli([
+    "trace",
+    "--wasm", sharedPath,
+    "--invoke", "inc",
+    "--max-steps", "8",
+    "--mem-dump", "0:4",
+    "--json",
+  ]);
+  assert.equal(sharedCli.status, 0, sharedCli.stdout + sharedCli.stderr);
+  const sharedCliRep = JSON.parse(sharedCli.stdout) as {
+    ok: boolean;
+    values: { dec: string }[];
+    memDumpHex: string;
+  };
+  assert.equal(sharedCliRep.ok, true);
+  assert.equal(sharedCliRep.values[0]?.dec, "0");
+  assert.equal(sharedCliRep.memDumpHex, "01000000");
+
+  // Unshared imported memory without max (flags 0x00, custom module/name) grows within cap.
+  const unsharedMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("js"), ...str("mem"), 0x02, 0x00, 1]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("grow_check"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x41, 0x01, // i32.const 1
+        0x40, 0x00, // memory.grow 0
+        0x1a,       // drop
+        0x3f, 0x00, // memory.size 0
+      ]),
+    ]),
+  );
+  const unsharedRep = traceWasmModule(unsharedMod, { exportName: "grow_check", maxSteps: 16 });
+  assert.equal(unsharedRep.ok, true, unsharedRep.detail ?? "");
+  assert.equal(unsharedRep.values[0]?.dec, "2");
+  assert.equal(unsharedRep.state?.memoryBytes[0], 2 * 65536);
+
+  // Shared memory64 import (flags 0x07, min=1, max=2) preserves memory64 + shared limits.
+  const shared64Mod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x07, 1, 2]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("inc64"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x42, 0x00,             // i64.const 0
+        0x41, 0x01,             // i32.const 1
+        0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add align=2 offset=0
+      ]),
+    ]),
+  );
+  const shared64Rep = traceWasmModule(shared64Mod, {
+    exportName: "inc64",
+    maxSteps: 8,
+    memDump: { offset: 0, len: 4 },
+  });
+  assert.equal(shared64Rep.ok, true, shared64Rep.detail ?? "");
+  assert.equal(shared64Rep.values[0]?.dec, "0");
+  assert.equal(shared64Rep.memDumpHex, "01000000");
+
+  // Negative: imported memory whose min exceeds maxMemoryBytes is left unsupplied and fails closed.
+  const capFailRep = traceWasmModule(importedSharedMod, {
+    exportName: "inc",
+    maxMemoryBytes: 65536, // 1 page < 4 pages min
+  });
+  assert.equal(capFailRep.ok, false);
+  assert.equal(capFailRep.status, "instantiate-error");
+  assert.ok(capFailRep.detail?.includes("missing import env.memory"), capFailRep.detail ?? "");
+
+  // Negative: memory64 import with min = 2^32 pages (minHi = 1) exceeds cap and fails closed.
+  const hugeMin64Mod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x04, 0x80, 0x80, 0x80, 0x80, 0x10]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [])]),
+  );
+  const hugeMin64Rep = traceWasmModule(hugeMin64Mod, { exportName: "noop" });
+  assert.equal(hugeMin64Rep.ok, false);
+  assert.equal(hugeMin64Rep.status, "instantiate-error");
+  assert.ok(hugeMin64Rep.detail?.includes("missing import env.memory"), hugeMin64Rep.detail ?? "");
+
+  // Negative: non-memory imports (e.g. host functions) remain unsupplied and fail closed.
+  const funcImportMod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(2, [
+      2,
+      ...str("env"), ...str("memory"), 0x02, 0x03, 1, 1,
+      ...str("env"), ...str("host_fn"), 0x00, 0,
+    ]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 1]),
+    sec(10, [1, ...codeBody([], [])]),
+  );
+  const funcImportRep = traceWasmModule(funcImportMod, { exportName: "noop" });
+  assert.equal(funcImportRep.ok, false);
+  assert.equal(funcImportRep.status, "instantiate-error");
+  assert.ok(funcImportRep.detail?.includes("missing import env.host_fn"), funcImportRep.detail ?? "");
+});

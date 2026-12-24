@@ -530,6 +530,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "utf8/decode_one", code: "capacity-overflow" },
   { id: "utf8/encode_one", code: "capacity-overflow" },
   { id: "codec/csv_next_field_len", code: "capacity-overflow" },
+  { id: "crypto/chacha20_qr", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

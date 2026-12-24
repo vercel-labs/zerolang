@@ -370,8 +370,8 @@ Two independent proof-checking paths exist in `src/experimental/prove/independen
   `subst` and `congrArg` congruence lemmas. After `lean` exits `0`, `parseLeanAxiomsOutput` audits
   `#print axioms` and fails closed on `sorryAx` or any unexpected axiom.
 
-Run the spike harness across the three x86-64 fixtures (`0grep-is_ascii_word_byte`,
-`0grep-count_lf_scalar`, and `core-memchr`) when `cvc5`, `carcara`, or `lean` are on `PATH`:
+Run the spike harness across the three x86-64 fixtures for word characters, newline counting,
+and byte search when `cvc5`, `carcara`, or `lean` are on `PATH`:
 
 ```sh
 node scripts/independent-proof-spike.ts [--json] [--timeout-ms <n>] [--rare-file <path>] [--skip-cvc5] [--skip-lean]

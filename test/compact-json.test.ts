@@ -267,6 +267,128 @@ test("combining --scope and --compact emits compact scoped summaries on verify-l
   assert.equal(loObj.problems.length, 0);
 });
 
+test("new, create, write, edit, test, and receipt --compact emit concise single-line summaries and fail closed on incompatible test flags", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-compact-"));
+  try {
+    const proj = join(dir, "demo");
+    // `--compact` before positional dir must not swallow dir.
+    const created = runCli(["new", "--compact", proj, "--template", "elf64-pie"]);
+    assert.equal(created.status, 0, created.stderr);
+    assert.equal(created.stdout.trimEnd().includes("\n"), false);
+    const crObj = JSON.parse(created.stdout) as { ok: boolean; dir: string; ranges: number; cases: number; next?: unknown };
+    assert.equal(crObj.ok, true);
+    assert.equal(crObj.dir, proj);
+    assert.equal(crObj.ranges, 1);
+    assert.equal(typeof crObj.cases, "number");
+    assert.equal("next" in crObj, false);
+
+    const leafPath = join(dir, "leaf.hex");
+    const intentPath = join(dir, "intent.md");
+    const testsPath = join(dir, "tests.json");
+    writeFileSync(leafPath, GOOD_LEAF_HEX + "\n");
+    writeFileSync(intentPath, "# sum\n");
+    writeFileSync(
+      testsPath,
+      JSON.stringify({ cases: [{ name: "abc", stdin_hex: "616263", stdout: "294\n", exit: 0 }] }),
+    );
+
+    const wr = runCli([
+      "write",
+      "--project",
+      proj,
+      "--range",
+      "leaf_main",
+      "--leaf-file",
+      leafPath,
+      "--intent-file",
+      intentPath,
+      "--tests-file",
+      testsPath,
+      "--compact",
+    ]);
+    assert.equal(wr.status, 0, wr.stderr);
+    assert.equal(wr.stdout.trimEnd().includes("\n"), false);
+    const wrObj = JSON.parse(wr.stdout) as { ok: boolean; range: string; used_length: number; cases: number };
+    assert.equal(wrObj.ok, true);
+    assert.equal(wrObj.range, "leaf_main");
+    assert.equal(wrObj.used_length, 25);
+    assert.equal(wrObj.cases, 1);
+
+    const ed = runCli([
+      "edit",
+      "--project",
+      proj,
+      "--range",
+      "leaf_main",
+      "--offset",
+      "0",
+      "--expected",
+      "31 c0",
+      "--new",
+      "33 c0",
+      "--compact",
+    ]);
+    assert.equal(ed.status, 0, ed.stderr);
+    assert.equal(ed.stdout.trimEnd().includes("\n"), false);
+    const edObj = JSON.parse(ed.stdout) as { ok: boolean; range: string; offset: number; length: number };
+    assert.equal(edObj.ok, true);
+    assert.equal(edObj.range, "leaf_main");
+    assert.equal(edObj.offset, 0);
+    assert.equal(edObj.length, 2);
+
+    const tstFull = runCli(["test", "--project", proj]);
+    const tst = runCli(["test", "--project", proj, "--compact"]);
+    assert.equal(tstFull.status, 0);
+    assert.equal(tst.status, 0, tst.stderr);
+    assert.equal(tst.stdout.trimEnd().includes("\n"), false);
+    assert.ok(tst.stdout.length * 3 < tstFull.stdout.length, "test --compact is >3x smaller");
+    const tstObj = JSON.parse(tst.stdout) as { ok: boolean; executed: boolean; cases: number; passed: number };
+    assert.equal(tstObj.ok, true);
+    assert.equal(tstObj.executed, true);
+    assert.equal(tstObj.cases, 1);
+    assert.equal(tstObj.passed, 1);
+
+    const rcFull = runCli(["receipt", "--project", proj]);
+    const rc = runCli(["receipt", "--project", proj, "--compact"]);
+    assert.equal(rcFull.status, 0);
+    assert.equal(rc.status, 0, rc.stderr);
+    assert.equal(rc.stdout.trimEnd().includes("\n"), false);
+    assert.ok(rc.stdout.length < rcFull.stdout.length);
+    const rcObj = JSON.parse(rc.stdout) as { ok: boolean; receipt_digest: string; ranges: number; cases: number };
+    assert.equal(rcObj.ok, true);
+    assert.ok(rcObj.receipt_digest.startsWith("sha256:"));
+    assert.equal(rcObj.ranges, 1);
+    assert.equal(rcObj.cases, 1);
+
+    // Negative: test --compact refuses incompatible modes (--coverage, --scripts, --threads) with exit 2.
+    assert.equal(runCli(["test", "--project", proj, "--coverage", "--compact"]).status, 2);
+    assert.equal(runCli(["test", "--project", proj, "--scripts", "--compact"]).status, 2);
+    assert.equal(runCli(["test", "--threads", "2", "--wasm", join(dir, "x.wasm"), "--compact"]).status, 2);
+
+    // Empty-suite project created with `zero create --compact`.
+    const emptyProj = join(dir, "empty");
+    const created2 = runCli([
+      "create",
+      emptyProj,
+      "--range",
+      "entry:4096:64",
+      "--leaf",
+      "31 c0 c3",
+      "--compact",
+    ]);
+    assert.equal(created2.status, 0, created2.stderr);
+    assert.equal(created2.stdout.trimEnd().includes("\n"), false);
+    const emptyTest = runCli(["test", "--project", emptyProj, "--compact"]);
+    assert.equal(emptyTest.status, 0, emptyTest.stderr);
+    const etObj = JSON.parse(emptyTest.stdout) as { ok: boolean; executed: boolean; cases: number };
+    assert.equal(etObj.ok, true);
+    assert.equal(etObj.executed, false);
+    assert.equal(etObj.cases, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("lint --compact and lint-offsets --compact emit single-line JSON on pass and cap problems on failure", () => {
   const fullLint = runCli(["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"]);
   const compactLint = runCli(["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--compact"]);
