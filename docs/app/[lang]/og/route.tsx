@@ -1,6 +1,6 @@
 import { renderLabsOg } from "./labs-og";
 
-const HOME_TITLE = "The toolchain for agent-written machine code";
+const HOME_TITLE = "Machine code tools and conventions";
 
 export async function GET() {
   return renderLabsOg({

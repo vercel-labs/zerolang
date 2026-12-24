@@ -6,7 +6,7 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-**The toolchain for agent-written machine code**
+**Machine code tools and conventions**
 
 In zerolang, plain-language intent is the input and the running program is the output. There is no
 programming language to learn, no compiler, and no build step. Agents write x86-64, AArch64, or
