@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -251,6 +251,171 @@ test("catalog search and show fail closed on tampered source/contract and suppor
     });
     assert.equal(badSym.ok, false);
     if (!badSym.ok) assert.equal(badSym.code, "usage");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+/** Rebuilds a copied bundle's manifest so one added sealed file is part of its digests. */
+function sealExtraFile(bundleDir: string, relPath: string, text: string): void {
+  const full = join(bundleDir, relPath);
+  mkdirSync(join(bundleDir, relPath.slice(0, relPath.lastIndexOf("/"))), { recursive: true });
+  writeFileSync(full, text, "utf8");
+  const manifestPath = join(bundleDir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    files: Record<string, string>;
+    bundle_digest: string;
+  };
+  manifest.files[relPath] = sha256Of(text);
+  const sortedFiles: Record<string, string> = {};
+  for (const key of Object.keys(manifest.files).sort()) sortedFiles[key] = manifest.files[key] as string;
+  manifest.files = sortedFiles;
+  const entries = Object.keys(sortedFiles).map((path) => ({ path, sha256: sortedFiles[path] as string }));
+  manifest.bundle_digest = computeBundleDigest(entries, "routine");
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+}
+
+test("catalog show --out copies the source the verifier approves and refuses a bundle sealing a second source", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-show-out-"));
+  const cleanRoot = mkdtempSync(join(tmpdir(), "zl-show-clean-"));
+  try {
+    // A wasm bundle may seal a `.wasm` module, a `*.spec.json`, or a second `src/wasm32/*.hex`
+    // beside the source the verifier approves. A copy must never come from any of them: `alpha.wasm`
+    // sorts first among the sealed paths and holds bytes that were never verified.
+    const dest = join(tmp, "wasm/tune_threads@0.0.0");
+    mkdirSync(join(tmp, "wasm"), { recursive: true });
+    cpSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0"), dest, { recursive: true });
+    sealExtraFile(dest, "src/wasm32/alpha.wasm", "not-hex-bytes\n");
+    const canonicalInCopy = readFileSync(join(dest, "src/wasm32/tune_threads.hex"), "utf8");
+    const extraOut = join(tmp, "extra.hex");
+    const extra = showCatalogRoutine("wasm/tune_threads@0.0.0", {
+      catalogDir: tmp,
+      target: "wasm32-browser",
+      outPath: extraOut,
+    });
+    assert.equal(extra.ok, true, extra.ok ? "" : extra.message);
+    if (extra.ok) {
+      assert.equal(extra.source_hex, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex");
+    }
+    assert.equal(readFileSync(extraOut, "utf8"), canonicalInCopy, "--out must copy the verified source, not a sibling file");
+    assert.equal(readFileSync(extraOut, "utf8").includes("not-hex-bytes"), false);
+
+    // A second `src/wasm32/*.hex` is a genuinely ambiguous source: refuse and write nothing.
+    sealExtraFile(dest, "src/wasm32/copy.hex", "0000: 00\n");
+    const outFile = join(tmp, "copied.hex");
+    const ambiguous = showCatalogRoutine("wasm/tune_threads@0.0.0", {
+      catalogDir: tmp,
+      target: "wasm32-browser",
+      outPath: outFile,
+    });
+    assert.equal(ambiguous.ok, false, "a bundle sealing two sources must be refused, not guessed");
+    if (!ambiguous.ok) assert.equal(ambiguous.code, "contract-violation");
+    assert.equal(existsSync(outFile), false, "a refused bundle must write nothing");
+    const ambiguousHex = showCatalogRoutine("wasm/tune_threads@0.0.0", {
+      catalogDir: tmp,
+      target: "wasm32-browser",
+      includeHex: true,
+    });
+    assert.equal(ambiguousHex.ok, false, "--hex must not print an unapproved source either");
+    const ambiguousSearch = searchCatalog({ catalogDir: tmp, target: "wasm32-browser", query: "threads tune" });
+    assert.deepEqual(ambiguousSearch.matches, [], "an ambiguous-source bundle must be omitted from search");
+
+    // One source: the copy is exactly the verified bytes.
+    mkdirSync(join(cleanRoot, "wasm"), { recursive: true });
+    cpSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0"), join(cleanRoot, "wasm/tune_threads@0.0.0"), { recursive: true });
+    const canonical = readFileSync(join(cleanRoot, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex"), "utf8");
+    const cleanOut = join(tmp, "clean.hex");
+    const copied = showCatalogRoutine("wasm/tune_threads@0.0.0", {
+      catalogDir: cleanRoot,
+      target: "wasm32-browser",
+      outPath: cleanOut,
+    });
+    assert.equal(copied.ok, true, copied.ok ? "" : copied.message);
+    if (copied.ok) {
+      assert.equal(readFileSync(cleanOut, "utf8"), canonical);
+      assert.equal(copied.source_hex, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex");
+    }
+
+    // The real catalog copy: bytes on disk equal the sealed source, with --out on the CLI.
+    const realOut = join(tmp, "real.hex");
+    const cli = runCli(["catalog", "show", "--id", "wasm/tune_threads", "--target", "wasm32-browser", "--out", realOut, "--json"]);
+    assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+    assert.equal(
+      readFileSync(realOut, "utf8"),
+      readFileSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex"), "utf8"),
+    );
+    const cliJson = JSON.parse(cli.stdout) as { wrote: string; source_hex: string };
+    assert.equal(cliJson.source_hex, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex");
+    assert.equal(cliJson.wrote, realOut);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+    rmSync(cleanRoot, { recursive: true, force: true });
+  }
+});
+
+test("catalog show --out refuses a planted symlink, its own bundle, a traversal id, and a directory target", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-show-guard-"));
+  try {
+    const victim = join(tmp, "victim.txt");
+    writeFileSync(victim, "keep me\n", "utf8");
+    const link = join(tmp, "link.hex");
+    symlinkSync(victim, link);
+
+    const viaLink = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: join(ROOT, "catalog"),
+      target: "linux-x86_64",
+      outPath: link,
+    });
+    assert.equal(viaLink.ok, false);
+    if (!viaLink.ok) assert.equal(viaLink.code, "usage");
+    assert.equal(readFileSync(victim, "utf8"), "keep me\n", "a symlinked target must never be written through");
+    assert.equal(lstatSync(link).isSymbolicLink(), true, "the planted link stays a link");
+
+    const bundleSource = join(ROOT, "catalog/utf8/validate@0.0.0/src/x86_64/validate.hex");
+    const before = readFileSync(bundleSource, "utf8");
+    const overBundle = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: join(ROOT, "catalog"),
+      target: "linux-x86_64",
+      outPath: bundleSource,
+    });
+    assert.equal(overBundle.ok, false, "--out must not overwrite the bundle it copies from");
+    if (!overBundle.ok) assert.equal(overBundle.code, "usage");
+    assert.equal(readFileSync(bundleSource, "utf8"), before);
+
+    for (const badId of ["../../etc/passwd", "utf8/../../etc/passwd", "utf8/validate/extra", "..", "utf8/..", "/abs/path"]) {
+      const refused = showCatalogRoutine(badId, { catalogDir: join(ROOT, "catalog"), outPath: join(tmp, "x.hex") });
+      assert.equal(refused.ok, false, `${badId} must be refused`);
+      if (!refused.ok) assert.equal(refused.code, "usage", badId);
+    }
+    assert.equal(existsSync(join(tmp, "x.hex")), false);
+
+    const dirTarget = join(tmp, "adir");
+    mkdirSync(dirTarget);
+    const viaDir = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: join(ROOT, "catalog"),
+      target: "linux-x86_64",
+      outPath: dirTarget,
+    });
+    assert.equal(viaDir.ok, false);
+    if (!viaDir.ok) assert.equal(viaDir.code, "usage");
+
+    // Nothing may be left behind in the destination directory, and an existing file still updates.
+    // The copy is a fresh file renamed over the destination, never a truncating write into it:
+    // the destination's inode changes, so a link planted at that name is replaced, not followed.
+    const existing = join(tmp, "existing.hex");
+    writeFileSync(existing, "stale\n", "utf8");
+    const beforeIno = lstatSync(existing).ino;
+    const replaced = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: join(ROOT, "catalog"),
+      target: "linux-x86_64",
+      outPath: existing,
+    });
+    assert.equal(replaced.ok, true, replaced.ok ? "" : replaced.message);
+    assert.equal(readFileSync(existing, "utf8"), readFileSync(bundleSource, "utf8"));
+    assert.notEqual(lstatSync(existing).ino, beforeIno, "--out must stage a fresh file and rename it into place");
+    assert.equal(lstatSync(existing).isSymbolicLink(), false);
+    const leftovers = readdirSync(tmp).filter((name) => name.startsWith(".zero-show-"));
+    assert.deepEqual(leftovers, [], "temporary copy files must not survive");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

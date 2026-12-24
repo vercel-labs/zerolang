@@ -6,11 +6,26 @@
  * via `profileAdmits`, scores lexical + Rosetta-alias matches, and abstains cleanly
  * (`matches: []`) when no routine satisfies the query and compatibility filters.
  */
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
+import { dirname, join, resolve, sep } from "node:path";
 
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { archById } from "../arch/descriptor.ts";
 import { profileAdmits } from "../verify/isa-policy.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import {
   asArr,
   asObj,
@@ -23,8 +38,9 @@ import {
 } from "./json.ts";
 import { catalogRoot } from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
-import { readContainedRegularFile, validateBundleDir } from "./validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
+import { findSealedWasmCodeHex, wasmAnatomyArchDir } from "./wasm-contract.ts";
 
 export type CatalogSearchMatch = {
   id: string;
@@ -306,28 +322,21 @@ function loadValidatedBundle(
     return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} is missing required metadata` };
   }
 
+  // Resolve the single routine source the verifier would check, and refuse rather than guess:
+  // an unknown target or a bundle sealing more than one candidate source has no canonical copy.
   const arch = archById(target);
   let codeRel: string | null = null;
   if (arch !== null) {
     codeRel = manifestCodeHexRelPath(sealedPaths, arch);
-    if (codeRel === null && sealedPaths.indexOf(arch.codeHexFile) >= 0) {
-      codeRel = arch.codeHexFile;
-    }
-  } else {
-    for (let si = 0; si < sealedPaths.length; si++) {
-      const sp = sealedPaths[si] as string;
-      if (sp.endsWith(".hex") || sp.endsWith(".wasm")) {
-        codeRel = sp;
-        break;
-      }
-    }
+  } else if (isWasmTarget(target)) {
+    codeRel = findSealedWasmCodeHex(sealedPaths, wasmAnatomyArchDir(target));
   }
   if (codeRel === null) {
-    const fallback = manifestCodeHexRelPath(sealedPaths, DEFAULT_ARCH);
-    if (fallback !== null) codeRel = fallback;
-  }
-  if (codeRel === null) {
-    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} seals no routine source` };
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `bundle ${domain}/${bname} does not seal one routine source for target ${target}`,
+    };
   }
 
   let summary = "";
@@ -620,6 +629,129 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
   };
 }
 
+/**
+ * The one routine source the verifier checks for this bundle, with the bytes it verified.
+ *
+ * The wasm resolver refuses a bundle that seals more than one `src/<arch>/*.hex`, and the
+ * native resolver does the same for `src/<arch>/*.hex`, so a copy is never taken from a
+ * file other than the one `verifyCatalogBundle` approved.
+ */
+function verifiedRoutineSource(bdir: string): { ok: true; relPath: string; text: string } | { ok: false; code: string; message: string } {
+  const wasm = resolveSealedWasmRoutinePaths(bdir);
+  if (wasm.ok) return { ok: true, relPath: wasm.codeHexRelPath, text: wasm.codeHexData.toString("utf8") };
+  if (wasm.notWasm === false) return { ok: false, code: wasm.code, message: wasm.message };
+  const native = resolveSealedRoutinePaths(bdir);
+  if (native.ok) return { ok: true, relPath: native.codeHexRelPath, text: native.codeHexData.toString("utf8") };
+  return { ok: false, code: native.code, message: native.message };
+}
+
+const COPY_WRITE_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+
+function isRefusedCopyTarget(fullPath: string): boolean {
+  try {
+    const st = lstatSync(fullPath);
+    return st.isSymbolicLink() || !st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Writes `text` to `dest` so that no other process can redirect the write.
+ *
+ * The bytes go to a freshly created (`O_CREAT|O_EXCL|O_NOFOLLOW`) file in the destination
+ * directory, whose descriptor is checked to be a regular file, and only then is it renamed
+ * over `dest`. No `lstat` guards a write in place: the commit is a rename, which never
+ * follows a link, so a symlink planted at `dest` is replaced rather than written through,
+ * and an existing symlink, directory, or other non-file is refused outright.
+ */
+function writeCopyAtomically(dest: string, text: string): { ok: true } | { ok: false; code: string; message: string } {
+  if (isRefusedCopyTarget(dest)) {
+    return { ok: false, code: "usage", message: `--out refuses symlink or non-file target: ${dest}` };
+  }
+  const parent = dirname(dest);
+  const tmpPath = join(parent, ".zero-show-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp");
+  let fd = -1;
+  try {
+    fd = openSync(tmpPath, COPY_WRITE_FLAGS, 0o644);
+    const opened = fstatSync(fd);
+    if (opened.isFile() === false) {
+      return { ok: false, code: "usage", message: `--out refuses non-file target: ${dest}` };
+    }
+    const buf: Buffer = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = writeSync(fd, buf, offset, buf.length - offset);
+      if (n <= 0) return { ok: false, code: "write-failed", message: "short write to " + tmpPath };
+      offset += n;
+    }
+    closeSync(fd);
+    fd = -1;
+    if (O_NOFOLLOW_FLAG === 0 && isRefusedCopyTarget(dest)) {
+      return { ok: false, code: "usage", message: `--out refuses symlink or non-file target: ${dest}` };
+    }
+    renameSync(tmpPath, dest);
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, code: "write-failed", message: "cannot write " + dest + ": " + detail };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // The descriptor is already unusable; the refusal below is the report.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // The rename consumed the temporary file, or it was never created.
+    }
+  }
+}
+
+/** True when `candidate` is `root` or sits inside it, comparing resolved paths. */
+function isSameOrInside(candidate: string, root: string): boolean {
+  if (candidate === root) return true;
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  return candidate.startsWith(prefix);
+}
+
+/** A catalog path segment: one plain name, never `.`, `..`, or anything holding a separator. */
+function isCatalogSegment(text: string): boolean {
+  if (text.length === 0 || text === "." || text === "..") return false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    const ok =
+      (ch >= "a" && ch <= "z") ||
+      (ch >= "A" && ch <= "Z") ||
+      (ch >= "0" && ch <= "9") ||
+      ch === "_" ||
+      ch === "-" ||
+      ch === ".";
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * `--id` is a catalog identifier, not a path: it must be exactly `<domain>/<name>` where both
+ * segments are plain names, so a supplied `..` or separator can never walk out of the catalog.
+ */
+function isCatalogIdShape(text: string): boolean {
+  const slashIdx = text.indexOf("/");
+  if (slashIdx <= 0 || slashIdx !== text.lastIndexOf("/")) return false;
+  return isCatalogSegment(text.slice(0, slashIdx)) && isCatalogSegment(text.slice(slashIdx + 1));
+}
+
+function isCatalogVersionShape(text: string): boolean {
+  return isCatalogSegment(text);
+}
+
 export function showCatalogRoutine(
   idOrRef: string,
   options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean; outPath?: string | null },
@@ -632,6 +764,9 @@ export function showCatalogRoutine(
   const atIdx = trimmed.indexOf("@");
   const wantId = atIdx >= 0 ? trimmed.slice(0, atIdx) : trimmed;
   const wantVersion = atIdx >= 0 ? trimmed.slice(atIdx + 1) : null;
+  if (!isCatalogIdShape(wantId) || (wantVersion !== null && !isCatalogVersionShape(wantVersion))) {
+    return { ok: false, code: "usage", message: `catalog show needs --id <domain/name[@version]>: ${trimmed}` };
+  }
   const targetFilter = options?.target !== undefined && options?.target !== null && options.target.length > 0 ? options.target : null;
 
   const all = scanCatalogBundles(dir, false);
@@ -716,31 +851,42 @@ export function showCatalogRoutine(
         return { ok: false, code: verified.code, message: verified.message };
       }
     }
-    let rootReal: string;
-    try {
-      rootReal = realpathSync(bdir);
-    } catch (err) {
-      return { ok: false, code: "contract-violation", message: (err as Error).message };
+    // One in-memory copy of the source the verifier approved serves both `--hex` and `--out`,
+    // so a copy can never come from a different file than the one that was verified.
+    const source = verifiedRoutineSource(bdir);
+    if (source.ok === false) {
+      return { ok: false, code: source.code, message: source.message };
     }
-    const loadedHex = readContainedRegularFile(rootReal, join(dir, found.sourceHexRel));
-    if (loadedHex.ok === false) {
-      return { ok: false, code: "contract-violation", message: loadedHex.message };
-    }
-    const hexText = loadedHex.data.toString("utf8");
+    const hexText = source.text;
+    out.source_hex = `${found.bundleDir}/${source.relPath}`;
     if (options?.includeHex === true) {
       out.hex = hexText;
     }
     if (wantOut) {
       const dest = resolve(options!.outPath as string);
+      let bundleReal: string;
       try {
-        const st = lstatSync(dest);
-        if (st.isSymbolicLink() || st.isDirectory()) {
-          return { ok: false, code: "usage", message: `--out refuses symlink or directory target: ${dest}` };
-        }
-      } catch {
-        // Destination does not exist yet; safe to create.
+        bundleReal = realpathSync(bdir);
+      } catch (err) {
+        return { ok: false, code: "contract-violation", message: (err as Error).message };
       }
-      writeFileSync(dest, hexText, "utf8");
+      let destReal: string | null = null;
+      try {
+        destReal = realpathSync(dest);
+      } catch {
+        // A destination that does not exist yet resolves after the atomic rename.
+      }
+      if (destReal !== null ? isSameOrInside(destReal, bundleReal) : isSameOrInside(dest, resolve(bdir))) {
+        return {
+          ok: false,
+          code: "usage",
+          message: `--out refuses to overwrite the catalog bundle it copies from: ${dest}`,
+        };
+      }
+      const written = writeCopyAtomically(dest, hexText);
+      if (written.ok === false) {
+        return { ok: false, code: written.code, message: written.message };
+      }
       out.wrote = options!.outPath as string;
     }
   }

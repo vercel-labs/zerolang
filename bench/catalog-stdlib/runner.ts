@@ -553,6 +553,40 @@ function spawnFxAsk(
   });
 }
 
+/**
+ * The hand-authoring quick reference the prompt shows. Every line is a command the built
+ * `zero` accepts, and the Run line's arguments come from `handAuthorRunArgs`, so a test can
+ * run exactly what the prompt documents.
+ */
+export function handAuthorQuickReference(task: { target: string; profile: string }, zeroWrapper: string): string[] {
+  const run = [zeroWrapper, ...handAuthorRunArgs(task, "\"<code-hex>\"", "\"<stdin-hex>\"")].map(shellWord).join(" ");
+  return [
+    `- Verify: \`${zeroWrapper} verify-leaf --target ${task.target} --profile ${task.profile} --file ./leaf.hex\``,
+    `- Lint: \`${zeroWrapper} lint --target ${task.target} --file ./leaf.hex\``,
+    `- Run: \`${run}\``,
+  ];
+}
+
+/** One argument as a shell would need it written, quoting a value that holds a space. */
+function shellWord(word: string): string {
+  return word.indexOf(" ") >= 0 ? `"${word}"` : word;
+}
+
+/** The `run-leaf` argv behind the quick reference's Run line. */
+export function handAuthorRunArgs(task: { target: string; profile: string }, codeHex: string, inputHex: string): string[] {
+  return [
+    "run-leaf",
+    "--target",
+    task.target,
+    "--profile",
+    task.profile,
+    "--code-hex",
+    codeHex,
+    "--stdin-hex",
+    inputHex,
+  ];
+}
+
 function buildArmPrompt(
   task: ManifestTask,
   arm: EvalArm,
@@ -591,9 +625,7 @@ function buildArmPrompt(
     `- Specification: ${task.intent}`,
     "",
     "CLI quick reference (when authoring by hand):",
-    `- Verify: \`${zeroWrapper} verify-leaf --target ${task.target} --profile ${task.profile} --file ./leaf.hex\``,
-    `- Lint: \`${zeroWrapper} lint --target ${task.target} --file ./leaf.hex\``,
-    `- Run: \`${zeroWrapper} run-leaf --target ${task.target} --profile ${task.profile} --code-hex "<hex>" --input-hex "<hex>"\``,
+    ...handAuthorQuickReference(task, zeroWrapper),
     "",
     "Deliverable: write the verified routine as framed hex to `./leaf.hex` and finish concisely.",
   ]
