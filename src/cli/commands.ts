@@ -1319,6 +1319,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
 }
 
 function createCommand(args: Args): number {
+  const createMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (createMode.ok === false) {
+    return usageError(createMode.detail);
+  }
   const target = args.positionals.length > 0 ? (args.positionals[0] as string) : "";
   if (target === "") {
     return usageError("a project needs a directory: zero new <dir>, or zero create <dir> --range id:offset:capacity --leaf <hex>");
@@ -1483,10 +1487,6 @@ function createCommand(args: Args): number {
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
-  const createMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
-  if (createMode.ok === false) {
-    return usageError(createMode.detail);
-  }
   if (createMode.compact) {
     emit(JSON.stringify({
       ok: true,
@@ -1520,6 +1520,14 @@ function loadForCommand(args: Args): { ok: true; project: Project } | { ok: fals
 }
 
 function observeCommand(args: Args): number {
+  const observeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (observeMode.ok === false) {
+    return usageError(observeMode.detail);
+  }
+  const wantFlow = hasFlag(args, "flow");
+  if (observeMode.explicitCompact && wantFlow) {
+    return usageError("--compact cannot be combined with --flow");
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -1636,14 +1644,6 @@ function observeCommand(args: Args): number {
     receipt_digest: revision.sealed.seal.digest,
     instructions,
   };
-  const observeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
-  if (observeMode.ok === false) {
-    return usageError(observeMode.detail);
-  }
-  const wantFlow = hasFlag(args, "flow");
-  if (observeMode.explicitCompact && wantFlow) {
-    return usageError("--compact cannot be combined with --flow");
-  }
   if (observeMode.compact && !wantFlow) {
     emit(JSON.stringify({
       ok: true,
@@ -1839,6 +1839,10 @@ function lspCommand(args: Args): number {
 }
 
 function editCommand(args: Args): number {
+  const editMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (editMode.ok === false) {
+    return usageError(editMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -1955,10 +1959,6 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  const editMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
-  if (editMode.ok === false) {
-    return usageError(editMode.detail);
-  }
   if (editMode.compact) {
     emit(JSON.stringify({
       ok: true,
@@ -2044,6 +2044,10 @@ function isTemplateSkeletonRoot(
 }
 
 function writeCommand(args: Args): number {
+  const writeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (writeMode.ok === false) {
+    return usageError(writeMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -2277,10 +2281,6 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
-  }
-  const writeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
-  if (writeMode.ok === false) {
-    return usageError(writeMode.detail);
   }
   if (writeMode.compact) {
     emit(JSON.stringify({
@@ -3011,6 +3011,10 @@ function revisionsCommand(args: Args): number {
 }
 
 function receiptCommand(args: Args): number {
+  const receiptMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (receiptMode.ok === false) {
+    return usageError(receiptMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -3078,10 +3082,6 @@ function receiptCommand(args: Args): number {
   const drift = workingImageDrift(project.app, revision.sealed.receipt);
   if (drift !== null) {
     return refuse(drift.code, drift.message);
-  }
-  const receiptMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
-  if (receiptMode.ok === false) {
-    return usageError(receiptMode.detail);
   }
   if (receiptMode.compact) {
     emit(JSON.stringify({

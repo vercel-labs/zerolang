@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -239,6 +239,44 @@ test("auto-compact falls back cleanly on debug/trace/coverage commands while exp
     });
     assert.equal(batchAgent.status, 0, batchAgent.stderr);
     assert.equal("results" in (JSON.parse(batchAgent.stdout) as object), false);
+
+    // Regression: invalid ZERO_OUTPUT or conflicting flags must fail BEFORE mutating disk on create/write/edit.
+    const uncreated = join(dir, "never-created");
+    assert.equal(runCli(["new", uncreated, "--template", "elf64-pie"], { ZERO_OUTPUT: "bogus" }).status, 2);
+    assert.equal(existsSync(uncreated), false, "new with invalid ZERO_OUTPUT must not create project dir");
+    assert.equal(
+      runCli(["create", uncreated, "--range", "entry:4096:64", "--leaf", "31 c0 c3", "--compact", "--no-compact"]).status,
+      2,
+    );
+    assert.equal(existsSync(uncreated), false, "create with conflicting flags must not create project dir");
+
+    const revBefore = (JSON.parse(runCli(["receipt", "--project", proj], { ZERO_OUTPUT: "full" }).stdout) as { revision: string }).revision;
+    const altLeaf = join(dir, "alt.hex");
+    writeFileSync(altLeaf, "31 c0 c3\n");
+    assert.equal(
+      runCli(["write", "--project", proj, "--range", "leaf_main", "--leaf-file", altLeaf], { ZERO_OUTPUT: "bogus" }).status,
+      2,
+    );
+    assert.equal(
+      runCli([
+        "edit",
+        "--project",
+        proj,
+        "--range",
+        "leaf_main",
+        "--offset",
+        "0",
+        "--expected",
+        "31 c0",
+        "--new",
+        "33 c0",
+        "--compact",
+        "--no-compact",
+      ]).status,
+      2,
+    );
+    const revAfter = (JSON.parse(runCli(["receipt", "--project", proj], { ZERO_OUTPUT: "full" }).stdout) as { revision: string }).revision;
+    assert.equal(revAfter, revBefore, "write/edit with invalid output mode must not publish a revision");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
