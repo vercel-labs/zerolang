@@ -1191,6 +1191,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     "20840c0f c0035fd6", // shrn v0.8b, v1.8h, #4; ret
     "20bc224e c0035fd6", // addp v0.16b, v1.16b, v2.16b; ret
     "20b8f15e c0035fd6", // addp d0, v1.2d; ret
+    "2228202e 4068602e 2068a00e c0035fd6", // uaddlp v2.4h, v1.8b; uadalp v0.2s, v2.4h; sadalp v0.1d, v1.2s; ret
   ];
   for (const hex of neonOnlyWords) {
     const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);

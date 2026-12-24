@@ -2314,6 +2314,14 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  // Pairwise long adds widen each adjacent pair, retaining the vector width.
+  if (size <= 2 && ((opcode === 2 && uBit === 1) || opcode === 6)) {
+    const name = opcode === 2 ? "uaddlp" : uBit === 1 ? "uadalp" : "sadalp";
+    return makeInsn(offset, bytes, "neon_pairwise", name, {
+      dstReg: dst, srcReg: src, readsRegs: opcode === 6 ? [dst, src] : [src],
+      writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
   if (opcode === 5 && size === 0) {
     return makeInsn(offset, bytes, uBit === 0 ? "neon_arith" : "neon_bitwise", uBit === 0 ? "cnt" : "mvn", {
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,

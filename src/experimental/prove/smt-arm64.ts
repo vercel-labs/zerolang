@@ -2194,6 +2194,17 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
             outLanes.push(extractLane(vn, g + e, laneBits));
           }
         }
+      } else if (size <= 2 && ((opcode === 2 && uBit === 1) || opcode === 6)) {
+        // UADDLP / UADALP / SADALP. Extend before adding, then wrap in the wider lane.
+        const vd = opcode === 6 ? readVecIdx(st, rd) : null;
+        if (opcode === 6 && vd === null) return unmodeled(ins);
+        const extend = "((_ " + (uBit === 0 ? "sign_extend" : "zero_extend") + " " + String(laneBits) + ") ";
+        for (let i = 0; i < numLanes; i += 2) {
+          const left = extend + extractLane(vn, i, laneBits) + ")";
+          const right = extend + extractLane(vn, i + 1, laneBits) + ")";
+          const sum = "(bvadd " + left + " " + right + ")";
+          outLanes.push(vd === null ? sum : "(bvadd " + extractLane(vd, i / 2, laneBits * 2) + " " + sum + ")");
+        }
       } else if (opcode === 5 && size === 0) {
         if (uBit === 0) {
           // CNT

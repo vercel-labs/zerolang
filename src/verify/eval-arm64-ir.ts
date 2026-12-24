@@ -773,6 +773,28 @@ function evalArm64VecExpr(state: Arm64ConcreteState, tmps: Map<number, U64Word>,
       vecWriteLaneU64(out, 0, sum);
       return out;
     }
+    case "vecPairwiseLong": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const dst = expr.dst === undefined ? null : evalArm64VecExpr(state, tmps, expr.dst);
+      if (a === null || (expr.dst !== undefined && dst === null)) return null;
+      const pairs = (expr.q === 1 ? 8 : 4) >>> expr.size;
+      for (let i = 0; i < pairs; i++) {
+        const x = vecReadLaneU32(a, 2 * i, expr.size);
+        const y = vecReadLaneU32(a, 2 * i + 1, expr.size);
+        if (expr.size === 2) {
+          const left = { lo: x, hi: expr.signed && (x | 0) < 0 ? 0xffffffff : 0 };
+          const right = { lo: y, hi: expr.signed && (y | 0) < 0 ? 0xffffffff : 0 };
+          const sum = addU64(left, right);
+          vecWriteLaneU64(out, i, dst === null ? sum : addU64(vecReadLaneU64(dst, i), sum));
+        } else {
+          const wide = (expr.size + 1) as 1 | 2;
+          const sum = expr.signed ? signExtLane32(x, expr.size) + signExtLane32(y, expr.size) : x + y;
+          const acc = dst === null ? 0 : vecReadLaneU32(dst, i, wide);
+          vecWriteLaneU32(out, i, wide, (acc + sum) >>> 0);
+        }
+      }
+      return out;
+    }
     case "vecArith": {
       const a = evalArm64VecExpr(state, tmps, expr.a);
       const b = expr.b !== undefined ? evalArm64VecExpr(state, tmps, expr.b) : null;

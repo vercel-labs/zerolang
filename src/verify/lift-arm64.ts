@@ -640,6 +640,15 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
       if (uBit === 0 && opcode === 1 && size === 0) {
         return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecRev", op: "rev16", a: readVec(rn), size: 0, q } }]);
       }
+      if (size !== 3 && ((opcode === 2 && uBit === 1) || opcode === 6)) {
+        return makeExact(insn, [{
+          kind: "writeVec",
+          reg: rd,
+          value: opcode === 6
+            ? { kind: "vecPairwiseLong", a: readVec(rn), dst: readVec(rd), signed: uBit === 0, size, q }
+            : { kind: "vecPairwiseLong", a: readVec(rn), signed: false, size, q },
+        }]);
+      }
       if (opcode === 5 && size === 0) {
         if (uBit === 0) {
           return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecArith", op: "cnt", a: readVec(rn), size: 0, q } }]);
@@ -1411,6 +1420,10 @@ function collectVecExprSemantics(expr: Arm64VecExpr, reads: string[], mems: MemA
       if (expr.b !== undefined) collectVecExprSemantics(expr.b, reads, mems);
       if (expr.c !== undefined) collectVecExprSemantics(expr.c, reads, mems);
       return;
+    case "vecPairwiseLong":
+      if (expr.dst !== undefined) collectVecExprSemantics(expr.dst, reads, mems);
+      collectVecExprSemantics(expr.a, reads, mems);
+      return;
     case "vecScalarAddp":
     case "vecAcross":
     case "vecRev":
@@ -1955,6 +1968,9 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "neon/add",
   "neon/sub",
   "neon/addp",
+  "neon/uaddlp",
+  "neon/uadalp",
+  "neon/sadalp",
   "neon/mul",
   "neon/mla",
   "neon/mls",

@@ -72,7 +72,8 @@ zero --experimental=prove prove      --target wasm32|wasm64|wasm32-threads|wasm6
   (`x30`/`sp`), 16-byte `sp` alignment, loop hints, strided unrolling, `auto_frame`, `ret_exprs`,
   `entry_reg`, and `--fragment-exit`, decodes with `decodeArm64Leaf`, and models exact AArch64
   32-bit `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and ARMv8.0-A integer
-  NEON lanes (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
+  NEON lanes (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `uaddlp`, `uadalp`/`sadalp`,
+  `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
   `tbl`/`tbx`, `cnt`, `rev*`, compares, reductions, shuffles, bitwise, arithmetic, and shifts). For
   `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads`, `prove` decodes modules with
   `decodeWasmModule` (Core + Bulk + SIMD128, all 67 `0xfe` atomics on threads targets, Memory64

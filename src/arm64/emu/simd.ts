@@ -868,6 +868,28 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     const opcode: number = (word >>> 12) & 0x1f;
     readVecBytes(cpu.v, rn, VEC_BYTES_A);
     const lanes: number = totalBytes >>> size;
+    // UADDLP / UADALP / SADALP. Snapshot both operands before writing, even for Rd == Rn.
+    if (size <= 2 && ((opcode === 2 && u === 1) || opcode === 6)) {
+      if (opcode === 6) readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      else VEC_BYTES_R.fill(0);
+      for (let i = 0; i < lanes; i += 2) {
+        const x = readLane(VEC_BYTES_A, i, size);
+        const y = readLane(VEC_BYTES_A, i + 1, size);
+        if (size === 2) {
+          // The accumulator can span all 64 bits. Keep the two words separate.
+          i64Add(x, u === 0 && (x | 0) < 0 ? 0xffffffff : 0, y, u === 0 && (y | 0) < 0 ? 0xffffffff : 0);
+          i64Add(I64_OUT[0] as number, I64_OUT[1] as number, readLane(VEC_BYTES_R, i, 2), readLane(VEC_BYTES_R, i + 1, 2));
+          writeLane(VEC_BYTES_R, i, 2, I64_OUT[0] as number);
+          writeLane(VEC_BYTES_R, i + 1, 2, I64_OUT[1] as number);
+        } else {
+          const sum = u === 0 ? signExtLane(x, size) + signExtLane(y, size) : x + y;
+          const acc = readLane(VEC_BYTES_R, i >>> 1, size + 1);
+          writeLane(VEC_BYTES_R, i >>> 1, size + 1, (acc + sum) >>> 0);
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
     // NOT / MVN (u=1, size=0, opcode=5)
     if (u === 1 && size === 0 && opcode === 5) {
       for (let i = 0; i < totalBytes; i++) VEC_BYTES_R[i] = (~(VEC_BYTES_A[i] as number)) & 0xff;

@@ -108,6 +108,7 @@ export type Arm64VecExpr =
   | { kind: "vecBitwise"; op: Arm64VecBitwiseOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; q: 0 | 1 }
   | { kind: "vecArith"; op: Arm64VecArithOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
   | { kind: "vecScalarAddp"; a: Arm64VecExpr }
+  | { kind: "vecPairwiseLong"; a: Arm64VecExpr; dst?: Arm64VecExpr; signed: boolean; size: 0 | 1 | 2; q: 0 | 1 }
   | { kind: "vecAcross"; op: Arm64VecAcrossOp; a: Arm64VecExpr; size: 0 | 1 | 2; q: 0 | 1 }
   | { kind: "vecCmp"; op: Arm64VecCmpOp; a: Arm64VecExpr; b?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
   | { kind: "vecDupGpr"; src: Arm64Expr; size: 0 | 1 | 2 | 3; q: 0 | 1 }

@@ -294,6 +294,9 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:pairwise", label: "addp v0.8b, v1.8b, v2.8b", word: 0x0e22bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp v0.2d, v1.2d, v2.2d", word: 0x4ee2bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp d0, v1.2d", word: 0x5ef1b820, opClass: "neon_pairwise", opName: "addp" },
+  { group: "neon:pairwise", label: "uaddlp v5.4h, v4.8b", word: 0x2e202885, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uadalp v22.2s, v5.4h", word: 0x2e6068b6, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.2d, v1.4s", word: 0x4ea06820, opClass: "neon_pairwise", opName: "sadalp" },
   // Exclusives, load-acquire / store-release, and LSE atomics (decode-only; refused by leaf/NEON profiles)
   { group: "ldst:atomic", label: "ldxr x0, [x1]", word: 0xc85f7c20, opClass: "atomic", opName: "ldxr" },
   { group: "ldst:atomic", label: "ldaxr x0, [x1]", word: 0xc85ffc20, opClass: "atomic", opName: "ldaxr" },
@@ -389,6 +392,12 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "ldst:atomic", label: "LSE o3=1 unallocated opc=1", word: 0xf8209041, code: "undecodable" },
   { group: "neon:narrow", label: "shrn immh=8 (64-bit unallocated)", word: 0x0f408420, code: "undecodable" },
   { group: "neon:pairwise", label: "addp 64-bit D lane (size=3, Q=0)", word: 0x0ee2bc20, code: "undecodable" },
+  { group: "neon:pairwise", label: "uaddlp size=3, Q=0", word: 0x2ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uaddlp size=3, Q=1", word: 0x6ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uadalp size=3, Q=0", word: 0x2ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uadalp size=3, Q=1", word: 0x6ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "sadalp size=3, Q=0", word: 0x0ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "sadalp size=3, Q=1", word: 0x4ee06820, code: "undecodable" },
 
   // Group 5: Scalar FP & Advanced SIMD (NEON)
   { group: "fp:3src", label: "fp3src ftype=10", word: 0x1f800000, code: "undecodable" },
@@ -473,6 +482,16 @@ test("negative fixtures fail closed in both decoders across every A64 base and N
   }
 });
 
+test("pairwise long adds read the old destination only when accumulating", () => {
+  assert.deepEqual(decodeValid(0x2e202885).readsRegs, ["v4"]);
+  assert.deepEqual(decodeValid(0x2e6068b6).readsRegs, ["v22", "v5"]);
+  assert.deepEqual(decodeValid(0x4ea06820).readsRegs, ["v0", "v1"]);
+  assert.deepEqual(decodeValid(0x6e606800).readsRegs, ["v0"]);
+  const one = decodeArm64WithOracle(wordsToBytes([0x2ea02820]));
+  assert.equal(one.ok, true);
+  assert.equal(one.insns[0]?.operands, "v0.1d, v1.2s");
+});
+
 test("the oracle prints bitfield aliases as lsb and width, never the raw immr and imms", () => {
   // Every word below was assembled from the text beside it with the AArch64 assembler, so
   // the expected operands and the encoding are checked against each other: `bfi x0, x1, #4,
@@ -550,8 +569,7 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     if (vNeon.ok === false) assert.match(vNeon.message, /x18/);
   }
 
-  // svc, adr, adrp, ret x16, ret xzr, barriers, yield, mrs, atomics, and decode-only NEON
-  // shrn/shrn2/addp are decoded then refused fail-closed by BOTH leaf and NEON profiles.
+  // These instructions decode but both leaf and NEON profiles refuse them.
   const decodeOnlyRefused: readonly number[] = [
     0xd4000001, // svc #0
     0x10000080, // adr x0, +0x10
@@ -586,6 +604,9 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     0x4e212820, // xtn2 v0.16b, v1.8h
     0x4e22bc20, // addp v0.16b, v1.16b, v2.16b
     0x5ef1b820, // addp d0, v1.2d
+    0x2e202885, // uaddlp v5.4h, v4.8b
+    0x2e6068b6, // uadalp v22.2s, v5.4h
+    0x4ea06820, // sadalp v0.2d, v1.4s
     0x6f0b5420, // sli v0.16b, v1.16b, #3
     0x6f0d4420, // sri v0.16b, v1.16b, #3
     0x4f3e1420, // ssra v0.4s, v1.4s, #2

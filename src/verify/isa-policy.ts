@@ -703,6 +703,7 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
     "ldr", "str", "ldur", "stur", "ldp", "stp", "ld1", "st1", "ld1r",
     "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
     "add", "sub", "addp", "mul", "mla", "mls", "neg", "abs", "cnt",
+    "uaddlp", "uadalp", "sadalp",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
     "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",

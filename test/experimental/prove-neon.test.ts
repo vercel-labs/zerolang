@@ -157,6 +157,25 @@ const MODELED_NEON_SAMPLES: readonly NeonSample[] = [
   { label: "shrn2 v0.16b, v1.8h, #4", word: 0x4f0c8420, formId: "neon/shrn2" },
   { label: "addp v0.16b, v1.16b, v2.16b", word: 0x4e22bc20, formId: "neon/addp" },
   { label: "addp d0, v1.2d", word: 0x5ef1b820, formId: "neon/addp" },
+  // Widen adjacent pairs. Exercise both Q widths, all lane sizes and Rd == Rn.
+  { label: "uaddlp v3.4h, v3.8b", word: 0x2e202863, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.8h, v1.16b", word: 0x6e202820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.2s, v1.4h", word: 0x2e602820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.4s, v1.8h", word: 0x6e602820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.1d, v1.2s", word: 0x2ea02820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.2d, v1.4s", word: 0x6ea02820, formId: "neon/uaddlp" },
+  { label: "uadalp v0.4h, v1.8b", word: 0x2e206820, formId: "neon/uadalp" },
+  { label: "uadalp v0.8h, v1.16b", word: 0x6e206820, formId: "neon/uadalp" },
+  { label: "uadalp v0.2s, v1.4h", word: 0x2e606820, formId: "neon/uadalp" },
+  { label: "uadalp v0.4s, v0.8h", word: 0x6e606800, formId: "neon/uadalp" },
+  { label: "uadalp v0.1d, v1.2s", word: 0x2ea06820, formId: "neon/uadalp" },
+  { label: "uadalp v0.2d, v1.4s", word: 0x6ea06820, formId: "neon/uadalp" },
+  { label: "sadalp v0.4h, v1.8b", word: 0x0e206820, formId: "neon/sadalp" },
+  { label: "sadalp v0.8h, v1.16b", word: 0x4e206820, formId: "neon/sadalp" },
+  { label: "sadalp v0.2s, v1.4h", word: 0x0e606820, formId: "neon/sadalp" },
+  { label: "sadalp v0.4s, v1.8h", word: 0x4e606820, formId: "neon/sadalp" },
+  { label: "sadalp v0.1d, v0.2s", word: 0x0ea06800, formId: "neon/sadalp" },
+  { label: "sadalp v0.2d, v1.4s", word: 0x4ea06820, formId: "neon/sadalp" },
   { label: "xtn v0.8b, v1.8h", word: 0x0e212820, formId: "neon/xtn" },
   { label: "xtn2 v0.16b, v1.8h", word: 0x4e212820, formId: "neon/xtn2" },
   { label: "sli v0.16b, v1.16b, #3", word: 0x6f0b5420, formId: "neon/sli" },
@@ -667,6 +686,46 @@ test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-
   }
 });
 
+test("pairwise long NEON sums widen before addition and accumulate without cross-lane carry", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-pairwise-long-"));
+  try {
+    const hex = join(tmp, "pairwise.hex");
+    const contract = join(tmp, "pairwise.contract.json");
+    const spec = join(tmp, "pairwise.spec.json");
+    // fmov d0,x0 / mov x1,#-1 / fmov d1,x1 / uaddlp v2.4h,v1.8b /
+    // uadalp v0.2s,v2.4h / sadalp v0.1d,v1.2s / fmov x0,d0 / ret
+    writeFileSync(hex, "0000679e 01008092 2100679e 2228202e 4068602e 2068a00e 0000669e c0035fd6\n");
+    const reg = { reg: "x0", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" };
+    writeFileSync(contract, JSON.stringify(makeNeonContractObj(
+      "test/neon_pairwise_long", [{ ...reg, name: "state" }], [{ ...reg, name: "total" }],
+      { kind: "straight_line", max_iterations: null },
+    )));
+    const lit = (v: number) => ({ op: "lit", sort: "u64", v });
+    const state = { op: "param", name: "state" };
+    // Each u32 gains 4 * 255, then the signed pair (-1, -1) is added to the whole u64.
+    const low = { op: "bitand", a: { op: "add", a: state, b: lit(1020) }, b: lit(0xffffffff) };
+    const high = { op: "add", a: { op: "lshr", a: state, b: lit(32) }, b: lit(1020) };
+    const check = (packed: unknown, verdict: string) => {
+      writeFileSync(spec, JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "total" }, b: { op: "sub", a: packed, b: lit(2) } }],
+      }));
+      const res = runZero([
+        "--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", hex,
+        "--contract", contract, "--spec", spec, "--solver", HAS_Z3 ? "z3" : "none", "--no-cache",
+      ]);
+      assert.equal(res.status === 0, verdict !== "REFUTED", res.stdout + res.stderr);
+      assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, verdict, res.stdout);
+    };
+    check({ op: "bitor", a: low, b: { op: "shl", a: high, b: lit(32) } }, HAS_Z3 ? "PROVED" : "EMITTED");
+    // A single 64-bit add incorrectly propagates a carry out of the low 32 bits.
+    if (HAS_Z3) check({ op: "add", a: state, b: lit(1020 * (2 ** 32 + 1)) }, "REFUTED");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("unmodeled NEON float forms fail closed in prover and verifier", () => {
   // fadd v0.4s, v1.4s, v2.4s (0x4e22d420); ret (0xd65f03c0): lifts to havoc and is refused by prover
   const floatBytes = wordsToBytes([0x4e22d420, 0xd65f03c0]);
@@ -783,7 +842,7 @@ test("ARM64 NEON fuzz gate: >= 500 seeded NEON candidates agree across Arm64Cpu 
 test("read-only lens knows every modeled ARM64 NEON mnemonic", () => {
   const mnemonics = [
     "ld1", "st1", "ld1r", "ldr", "str",
-    "shrn", "shrn2", "addp", "xtn", "xtn2", "sli", "sri", "usra", "ssra",
+    "shrn", "shrn2", "addp", "uaddlp", "uadalp", "sadalp", "xtn", "xtn2", "sli", "sri", "usra", "ssra",
     "tbl", "cnt", "rev16", "rev32", "rev64",
     "dup", "ins", "umov", "smov", "fmov", "ext",
     "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",

@@ -437,7 +437,8 @@ malformed:
 - **`linux-aarch64`:** verifies with `verifyLeafWithStates`, decodes with `decodeArm64Leaf`, and
   models exact 32-bit `w` zero-extension into 64-bit `x` registers, `xzr`/`wzr`, `AddWithCarry`
   PSTATE NZCV flags, non-trapping `udiv`/`sdiv`, AAPCS64 register bindings, and 128-bit integer
-  NEON lanes (`ld1`/`st1`/`ld1r` base and post-index, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`,
+  NEON lanes (`ld1`/`st1`/`ld1r` base and post-index, `shrn`/`shrn2`, `addp`, `uaddlp`,
+  `uadalp`/`sadalp`, `xtn`/`xtn2`,
   `sli`/`sri`, `usra`/`ssra`, `tbl`/`tbx`, `cnt`, `rev*`, compares, reductions, `dup`/`ins`/`umov`/
   `smov`/`fmov`/`ext`, `uzp*`/`zip*`/`trn*`, bitwise, arithmetic, and shifts).
 - **`wasm32`:** accepts `--wasm <path>` or `--hex <path>` with required `--func <name|index>`.
