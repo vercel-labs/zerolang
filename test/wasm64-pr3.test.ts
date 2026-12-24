@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildWasm64CorpusModule } from "../scripts/wasm-third-decoder/corpus.ts";
-import { resolveHexIndexTarget } from "../src/experimental/hex-index/parse.ts";
+import { resolveHexIndexTarget } from "../src/hex-index/parse.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import {
   checkWasmOffsets,
@@ -281,7 +281,7 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   writeFileSync(loopHexPath, STANDALONE_WASM64_LOOP, "utf8");
 
   // 1. index on Memory64 module .hex discovers exported routines and reports target="wasm64".
-  const idx = runCli(["--experimental=hex-index", "index", "--target", "wasm64-browser", "--file", modHexPath]);
+  const idx = runCli(["index", "--target", "wasm64-browser", "--file", modHexPath]);
   assert.equal(idx.status, 0, idx.stdout + idx.stderr);
   const idxBody = json(idx);
   assert.equal(idxBody.ok, true);
@@ -290,13 +290,12 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   assert.equal(routines.some((r) => r.name === "load64" && r.memory.reads), true);
 
   // Negative: index with --target wasm32-core refuses the Memory64 module fail-closed.
-  const idxW32 = runCli(["--experimental=hex-index", "index", "--target", "wasm32-core", "--file", modHexPath]);
+  const idxW32 = runCli(["index", "--target", "wasm32-core", "--file", modHexPath]);
   assert.equal(idxW32.status, 1);
   assert.equal(json(idxW32).code, "wasm-invalid-limits");
 
   // 2. search finds `i64.load` and memory reads on standalone wasm64 hex with >4 GiB memarg.
   const srch = runCli([
-    "--experimental=hex-index",
     "search",
     "--target", "wasm64-core",
     "--file", loopHexPath,
@@ -310,7 +309,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
 
   // 3. slice extracts routine `load64` with disassembly from the Memory64 module .hex.
   const slc = runCli([
-    "--experimental=hex-index",
     "slice",
     "--target", "wasm64-browser",
     "--file", modHexPath,
@@ -325,7 +323,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
 
   // 4. Scoped lint & lint-offsets work on wasm64.
   const sLint = runCli([
-    "--experimental=hex-index",
     "lint",
     "--scope", "lines:1-6",
     "--target", "wasm64-core",
@@ -335,7 +332,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   assert.equal(json(sLint).ok, true);
 
   const sOff = runCli([
-    "--experimental=hex-index",
     "lint-offsets",
     "--scope", "lines:1-6",
     "--target", "wasm64-core",
@@ -347,7 +343,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   // 5. Scoped validate-wasm succeeds with --target wasm64-browser (binary .wasm by routine name AND .hex)
   //    and STILL fails closed when unprofiled (no --target / --profile).
   const sValBin = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--scope", "load64",
     "--target", "wasm64-browser",
@@ -357,7 +352,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   assert.equal(json(sValBin).ok, true);
 
   const sValHex = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--scope", "load64",
     "--target", "wasm64-browser",
@@ -367,7 +361,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   assert.equal(json(sValHex).ok, true);
 
   const sValUnprofiled = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--scope", "0x0..0x8",
     "--wasm", wasmPath,
@@ -378,7 +371,6 @@ test("hex-index supports wasm64 index, search, slice, and scoped lint/lint-offse
   // 6. Scoped verify-wasm-leaf on wasm64 now runs the 64-bit static verifier (PR 4),
   //    refusing `m64.wasm`'s >4 GiB memarg offset as memory-out-of-bounds (not target-not-implemented).
   const sVerify = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--scope", "0x0..0x4",
     "--target", "wasm64-browser",

@@ -528,6 +528,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   // decoding; their own profile verifies them (`zero catalog verify --dir`).
   { id: "utf8/validate", code: "capacity-overflow" },
   { id: "utf8/decode_one", code: "capacity-overflow" },
+  { id: "utf8/encode_one", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -556,7 +557,8 @@ test("the contract engine proves every catalog routine the boundary table accept
   const bundles = catalogBundles();
   assert.ok(bundles.length >= 33, "catalog bundles found: " + String(bundles.length));
   for (const bundle of bundles) {
-    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8"));
+    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8")) as { schema?: string };
+    if (raw.schema === "zerolang-wasm-contract-v1") continue;
     const parsed = parseJson(JSON.stringify(raw));
     if (parsed.ok === false) {
       throw new Error(bundle.id + ": " + parsed.message);

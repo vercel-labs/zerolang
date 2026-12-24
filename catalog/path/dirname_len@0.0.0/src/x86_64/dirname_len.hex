@@ -1,0 +1,30 @@
+0000: 31 c0             ; xor eax, eax
+0002: 31 d2             ; xor edx, edx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 45 31 c9          ; xor r9d, r9d
+000a: 45 31 d2          ; xor r10d, r10d
+000d: 48 39 f2          ; loop: cmp rdx, rsi
+0010: 73 37             ; jae done
+0012: 0f b6 0c 17       ; movzx ecx, byte [rdi + rdx]
+0016: 83 f9 2f          ; cmp ecx, 0x2f
+0019: 75 0e             ; jne not_slash
+001b: 41 b9 01 00 00 00 ; mov r9d, 1
+0021: 41 ba 01 00 00 00 ; mov r10d, 1
+0027: eb 1b             ; jmp next
+0029: 45 85 c9          ; not_slash: test r9d, r9d
+002c: 74 12             ; jz upd_end
+002e: 4d 85 c0          ; test r8, r8
+0031: 75 07             ; jnz use_end
+0033: b8 01 00 00 00    ; mov eax, 1
+0038: eb 03             ; jmp clr_prev
+003a: 4c 89 c0          ; use_end: mov rax, r8
+003d: 45 31 c9          ; clr_prev: xor r9d, r9d
+0040: 4c 8d 42 01       ; upd_end: lea r8, [rdx + 1]
+0044: 48 ff c2          ; next: inc rdx
+0047: eb c4             ; jmp loop
+0049: 4d 85 c0          ; done: test r8, r8
+004c: 75 0a             ; jnz ret_ok
+004e: 45 85 d2          ; test r10d, r10d
+0051: 74 05             ; jz ret_ok
+0053: b8 01 00 00 00    ; mov eax, 1
+0058: c3                ; ret_ok: ret

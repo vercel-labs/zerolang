@@ -44,6 +44,18 @@ every instruction. With `--check` it writes nothing and exits 1 when a rewrite w
 file. It exits 0 when the source is canonical after the command, 1 when it refused the source or
 `--check` found a change, and 2 when the command line could not run.
 
+### `--fix-sizes`
+
+```sh
+zero fmt --target wasm32-core --fix-sizes [--profile <id>] [--require-padded] [--check] --file mod.hex
+```
+
+After adding or removing bytes in a WebAssembly module `.hex` file, `--fix-sizes` recomputes every
+section payload size, every function `body_size`, and every `xxxx:` offset ruler in one pass. It
+accepts stale LEB128 sizes and `??` placeholder byte pairs (1 to 5 bytes) in length fields,
+preserves 5-byte padded LEB128 width when the field, the file, or `--require-padded` requires it,
+runs full module verification on the result, and refuses to write the file if verification fails.
+
 ## `zero lint`
 
 `zero lint --target <id> --file <path> [--base <hex>] [--json]` checks each line against its bytes:

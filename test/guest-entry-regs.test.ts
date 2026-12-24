@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT } from "./harness.ts";
@@ -9,6 +11,7 @@ import {
   DEFAULT_LIMITS,
   dumpInputPath,
   guestArguments,
+  guestBinaryPath,
   runGuest,
   type GuestRequest,
 } from "../src/host/guest-exec.ts";
@@ -292,6 +295,89 @@ test("a traced run single-steps through every call", () => {
   assert.equal(both.run.trace?.length, oneCall * 2, "both calls are traced, not only the first");
 });
 
+/* Attempts to create 128 distinct empty files ("faa".."fhp") in the sandbox root via
+ * openat(AT_FDCWD, path, O_CREAT|O_WRONLY, 0600) + close(fd), returning the count created. */
+const CREATE_128_EMPTY_FILES = [
+  0x48, 0x83, 0xec, 0x10,                         // sub rsp, 16
+  0x45, 0x31, 0xc0,                               // xor r8d, r8d
+  0x45, 0x31, 0xc9,                               // xor r9d, r9d
+  0xc6, 0x04, 0x24, 0x66,                         // mov byte [rsp], 'f'
+  0xc6, 0x44, 0x24, 0x03, 0x00,                   // mov byte [rsp+3], 0
+  // loop:
+  0x44, 0x89, 0xc0,                               // mov eax, r8d
+  0xc1, 0xe8, 0x04,                               // shr eax, 4
+  0x04, 0x61,                                     // add al, 'a'
+  0x88, 0x44, 0x24, 0x01,                         // mov [rsp+1], al
+  0x44, 0x89, 0xc0,                               // mov eax, r8d
+  0x83, 0xe0, 0x0f,                               // and eax, 0x0f
+  0x04, 0x61,                                     // add al, 'a'
+  0x88, 0x44, 0x24, 0x02,                         // mov [rsp+2], al
+  0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff,       // mov rdi, -100 (AT_FDCWD)
+  0x48, 0x89, 0xe6,                               // mov rsi, rsp
+  0xba, 0x41, 0x00, 0x00, 0x00,                   // mov edx, 0x41 (O_CREAT|O_WRONLY)
+  0x41, 0xba, 0x80, 0x01, 0x00, 0x00,             // mov r10d, 0600
+  0xb8, 0x01, 0x01, 0x00, 0x00,                   // mov eax, 257 (SYS_openat)
+  0x0f, 0x05,                                     // syscall
+  0x48, 0x85, 0xc0,                               // test rax, rax
+  0x78, 0x0d,                                     // js +13
+  0x48, 0x89, 0xc7,                               // mov rdi, rax
+  0xb8, 0x03, 0x00, 0x00, 0x00,                   // mov eax, 3 (SYS_close)
+  0x0f, 0x05,                                     // syscall
+  0x41, 0xff, 0xc1,                               // inc r9d
+  0x41, 0xff, 0xc0,                               // inc r8d
+  0x41, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00,       // cmp r8d, 128
+  0x7c, 0xae,                                     // jl loop (-82)
+  0x4c, 0x89, 0xc8,                               // mov rax, r9
+  0x48, 0x83, 0xc4, 0x10,                         // add rsp, 16
+  0xc3,                                           // ret
+];
+
+test("sandbox root caps file creation and cleans up completely after openat+close", () => {
+  const reply = runOrSkip(leaf(CREATE_128_EMPTY_FILES, { leafSyscalls: ["openat", "close"] }));
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.outcome, "returned");
+  const created = Number.parseInt(String(reply.run.result), 16);
+  assert.ok(created < 64, `sandbox root must cap empty file creation below 64, got ${String(created)}`);
+
+  if (process.platform !== "linux") return;
+
+  /* Verify root cleanup in an isolated TMPDIR so concurrent guest runs never race, and verify
+   * that a host-backed --root directory (without a tmpfs mount) rejects openat(O_CREAT) when
+   * Landlock is absent. */
+  const privateTmp = mkdtempSync(join(tmpdir(), "zerolang-roottest-"));
+  const hostRoot = mkdtempSync(join(tmpdir(), "zerolang-hostroot-"));
+  const codeDir = mkdtempSync(join(tmpdir(), "zerolang-code-"));
+  try {
+    const codePath = join(codeDir, "create.bin");
+    writeFileSync(codePath, Uint8Array.from(CREATE_128_EMPTY_FILES));
+
+    const isolated = spawnSync(
+      guestBinaryPath(),
+      ["--code", codePath, "--allow-syscalls", "openat,close"],
+      { encoding: "utf8", timeout: 15_000, env: { ...process.env, TMPDIR: privateTmp } },
+    );
+    assert.equal(isolated.status, 0, isolated.stdout + isolated.stderr);
+    assert.deepEqual(
+      readdirSync(privateTmp),
+      [],
+      "cleanup must remove the sandbox root even when files were created",
+    );
+
+    const direct = spawnSync(
+      guestBinaryPath(),
+      ["--code", codePath, "--root", hostRoot, "--allow-syscalls", "openat,close"],
+      { encoding: "utf8", timeout: 15_000 },
+    );
+    assert.equal(direct.status, 0, direct.stdout + direct.stderr);
+    assert.deepEqual(readdirSync(hostRoot), [], "guest must not create files in a host-backed root");
+  } finally {
+    rmSync(privateTmp, { recursive: true, force: true });
+    rmSync(hostRoot, { recursive: true, force: true });
+    rmSync(codeDir, { recursive: true, force: true });
+  }
+});
+
 /* On call 2 (rdi == 2), locates guest_trap_on_return (`cc b8 e7 00`) starting from [rsp],
  * calls mprotect(RWX), and rewrites the bytes after `int3` to loop back to `int3` 70 times
  * before calling exit_group(0). */
@@ -333,7 +419,7 @@ test("extra return traps from a rewritten return stub fault and never overflow c
   if (reply === null) return;
   assert.equal(reply.error, "");
   assert.equal(reply.run.ok, false, "extra return traps must not report a clean return");
-  assert.equal(reply.run.outcome, "fault", "extra return traps must be treated as a guest fault");
+  assert.equal(reply.run.outcome, "seccomp", "mprotect(RWX) on the return stub is stopped by the mandatory PROT_EXEC seccomp guard");
   assert.ok((reply.run.calls?.length ?? 0) <= 2, "call results must not exceed the requested call count");
   assert.ok((reply.run.calls?.length ?? 0) <= 64, "call results must never exceed MAX_CALLS");
 
@@ -345,6 +431,82 @@ test("extra return traps from a rewritten return stub fault and never overflow c
   );
   if (single === null) return;
   assert.equal(single.error, "");
-  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fault");
-  assert.equal(single.run.outcome, "fault");
+  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fail");
+  assert.equal(single.run.outcome, "seccomp");
+});
+
+// mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; mov edx, 4 ; syscall ; ret
+const WRITE_FOUR_TO_PIPE = [
+  0x48, 0x89, 0xfe, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00, 0x00, 0x0f,
+  0x05, 0xc3,
+];
+
+test("a case pipe carries bytes in and reports what was written out", () => {
+  const reply = runOrSkip(leaf(WRITE_FOUR_TO_PIPE, { leafSyscalls: ["write"], pipeOut: true }));
+  if (reply === null) return;
+  assert.equal(reply.error, "");
+  assert.equal(reply.run.result, "0x4", "four bytes accepted");
+  assert.equal(reply.run.pipeOut, "00000000", "the pipe reports what the routine wrote");
+});
+
+test("a case's input pipe holds its bytes and then reports end of file", () => {
+  const readLeaf = [
+    0x48, 0x89, 0xfe, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x03, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00, 0x00, 0x0f,
+    0x05, 0xc3,
+  ];
+  const reply = runOrSkip(leaf(readLeaf, { leafSyscalls: ["read"], pipeIn: "deadbeef", rwInput: true }));
+  if (reply === null) return;
+  assert.equal(reply.run.result, "0x4", "the routine reads what the case put in the pipe");
+});
+
+// mov rdx, rsi ; mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; syscall ; ret -- writes the leaf's own
+// input buffer to fd 4, the descriptor a case only has when it asks for an output pipe
+const PROBE_FD4 = [
+  0x48, 0x89, 0xf2, 0x48, 0x89, 0xfe, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00,
+  0x0f, 0x05, 0xc3,
+];
+
+test("a guest has no descriptor but the ones its case was given", () => {
+  const bare = runOrSkip(leaf(PROBE_FD4, { leafSyscalls: ["write"] }));
+  if (bare === null) return;
+  assert.equal(bare.run.result, "0xfffffffffffffff7", "fd 4 is closed when no output pipe was asked for");
+  const piped = runOrSkip(leaf(PROBE_FD4, { leafSyscalls: ["write"], pipeOut: true }));
+  if (piped === null) return;
+  assert.equal(piped.run.result, "0x8", "fd 4 is the case's own pipe when it asks for one");
+});
+
+// fcntl(4, F_SETFL, 0) ; spin forever -- the descriptor a guest must never reach
+const CLEAR_NOBLOCK_THEN_SPIN = [
+  0xb8, 0x48, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00, 0xbe, 0x04, 0x00, 0x00, 0x00, 0x31, 0xd2,
+  0x0f, 0x05, 0xeb, 0xfe,
+];
+
+test("a guest that stalls still meets its deadline, whatever it does to fd 4", () => {
+  const started = Date.now();
+  const reply = runOrSkip(leaf(CLEAR_NOBLOCK_THEN_SPIN, { leafSyscalls: ["fcntl"], limits: { ...DEFAULT_LIMITS, timeoutMs: 1200 } }));
+  if (reply === null) return;
+  const elapsed = Date.now() - started;
+  assert.equal(reply.error, "");
+  assert.notEqual(reply.run.outcome, "returned", "the run did not return on its own");
+  assert.ok(elapsed < 5000, `the run took ${String(elapsed)} ms`);
+});
+
+// fcntl(1, F_SETFL, 0) ; loop: write(1, input, its length) ; jmp loop -- a guest that clears the
+// non-blocking flag on its own output and then floods it
+const CLEAR_NOBLOCK_AND_FLOOD = [
+  0x49, 0x89, 0xf8, 0x49, 0x89, 0xf1, 0xb8, 0x48, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,
+  0xbe, 0x04, 0x00, 0x00, 0x00, 0x31, 0xd2, 0x0f, 0x05,
+  0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xc6, 0x4c, 0x89, 0xca,
+  0x0f, 0x05, 0xeb, 0xec,
+];
+
+test("a guest that floods its own output keeps its cap and its deadline", () => {
+  const started = Date.now();
+  const reply = runOrSkip(leaf(CLEAR_NOBLOCK_AND_FLOOD, { leafSyscalls: ["write", "fcntl"], limits: { ...DEFAULT_LIMITS, timeoutMs: 1200 } }));
+  if (reply === null) return;
+  const elapsed = Date.now() - started;
+  assert.equal(reply.error, "");
+  assert.notEqual(reply.run.outcome, "returned", "the run did not return on its own");
+  assert.equal(reply.run.stdout.length, 65536 * 2, "the capture stopped at the limit");
+  assert.ok(elapsed < 5000, `the run took ${String(elapsed)} ms`);
 });

@@ -26,6 +26,7 @@ import {
   stackAccessAlign,
 } from "./align.ts";
 import {
+  emptyFrame,
   evalWalkInterval,
   findRegionState,
   frameAccessRange,
@@ -34,16 +35,23 @@ import {
   isLength,
   isPtr,
   MAX_TRACKED,
+  noWritten,
   ptrAbsAlign,
   ptrBases,
   ptrOffAlign,
   regionLength,
   regionWritable,
   regIndex,
+  topVal,
+  type CallerSlotRuntimeState,
+  type CallerStackSlot,
+  type CallerStackWindow,
   type FlowState,
+  type ForeignAbiVerifyContext,
   type FrameState,
   type PtrVal,
   type RegVal,
+  type RegionState,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
@@ -238,32 +246,56 @@ function stackOperand(stackReg: string, disp: number): string {
   return disp >= 0 ? "[" + stackReg + "+" + String(disp) + "]" : "[" + stackReg + "-" + String(-disp) + "]";
 }
 
+type AccessProblem = {
+  code: string;
+  message: string;
+  unwaivable?: boolean;
+};
+
+function findCoveringCallerSlot(
+  window: CallerStackWindow,
+  entryLo: number,
+  entryHi: number,
+): CallerStackSlot | null {
+  for (let i = 0; i < window.slots.length; i++) {
+    const slot = window.slots[i] as CallerStackSlot;
+    if (entryLo >= slot.offset && entryHi <= slot.offset + slot.size) {
+      return slot;
+    }
+  }
+  return null;
+}
+
 /**
  * Whether an access at `[rsp + disp]` (or `[sp + disp]`) stays in memory the routine owns.
  * It has to lie inside the live frame below the current stack pointer, or in the red zone
- * below it. For AArch64 pre-index stack writeback (`stp ..., [sp, #-16]!`), the hardware
- * updates `sp` before the memory access, so the check runs against that post-update offset.
+ * below it, or (when an opt-in foreign ABI context declares a caller stack window) inside
+ * an explicitly typed caller slot above the unwaivably forbidden return-address prefix.
  */
 function frameAccessProblem(
   frame: FrameState,
   profile: LeafProfile,
   disp: number,
   width: number,
+  kind: "read" | "write" | "readwrite",
   insn: DecodedInsn,
   arch: ArchDescriptor,
-): string | null {
+  abiCtx: ForeignAbiVerifyContext | null = null,
+): AccessProblem | null {
   let effectiveFrame = frame;
   let effectiveDisp = disp;
   if (insn.writeback === "pre" && insn.stackDelta !== 0) {
     const nextOffset = frame.rspOffset - insn.stackDelta;
     if (nextOffset < 0 || nextOffset > profile.maxFrameBytes) {
-      return (
-        "stack access at " +
-        stackOperand(profile.stackReg, disp) +
-        " leaves the " +
-        String(profile.maxFrameBytes) +
-        "-byte frame bound"
-      );
+      return {
+        code: "illegal-memory-access",
+        message:
+          "stack access at " +
+          stackOperand(profile.stackReg, disp) +
+          " leaves the " +
+          String(profile.maxFrameBytes) +
+          "-byte frame bound",
+      };
     }
     effectiveFrame = {
       rspOffset: nextOffset,
@@ -271,6 +303,7 @@ function frameAccessProblem(
       pushes: frame.pushes,
       pushedDepths: frame.pushedDepths,
       slots: frame.slots,
+      callerSlots: frame.callerSlots,
     };
     effectiveDisp = disp - insn.stackDelta;
   }
@@ -282,24 +315,109 @@ function frameAccessProblem(
     range.hi <= effectiveFrame.rspOffset + profile.redZoneBytes;
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
-      return (
-        "stack access at " +
-        stackOperand(profile.stackReg, disp) +
-        " reaches the return address at " +
-        stackOperand(profile.stackReg, effectiveFrame.rspOffset) +
-        " or the caller's frame above it"
-      );
+      const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
+      if (callerStack !== null) {
+        const entryLo = effectiveDisp - effectiveFrame.rspOffset;
+        const entryHi = entryLo + width;
+        if (entryLo < callerStack.forbiddenPrefixBytes) {
+          if (callerStack.forbiddenPrefixBytes > 0) {
+            return {
+              code: "return-address-overlap",
+              unwaivable: true,
+              message:
+                "stack access at " +
+                stackOperand(profile.stackReg, disp) +
+                " overlaps the forbidden [entry_sp + 0 .. " +
+                String(callerStack.forbiddenPrefixBytes - 1) +
+                "] return-address slot",
+            };
+          }
+          return {
+            code: "caller-stack-oob",
+            message:
+              "stack access at " +
+              stackOperand(profile.stackReg, disp) +
+              " straddles the local frame and caller stack boundary",
+          };
+        }
+        const windowEnd = callerStack.forbiddenPrefixBytes + callerStack.windowBytes;
+        if (entryHi > windowEnd) {
+          return {
+            code: "caller-stack-oob",
+            message:
+              "stack access at " +
+              stackOperand(profile.stackReg, disp) +
+              " (entry_sp + " +
+              String(entryLo) +
+              ".." +
+              String(entryHi - 1) +
+              ") exceeds the " +
+              String(callerStack.windowBytes) +
+              "-byte caller stack window",
+          };
+        }
+        const slot = findCoveringCallerSlot(callerStack, entryLo, entryHi);
+        if (slot === null) {
+          return {
+            code: "caller-stack-oob",
+            message:
+              "stack access at " +
+              stackOperand(profile.stackReg, disp) +
+              " does not fit within any declared caller stack slot",
+          };
+        }
+        if (kind !== "read" && slot.access === "ro_init") {
+          return {
+            code: "illegal-memory-access",
+            message:
+              "stack write at " +
+              stackOperand(profile.stackReg, disp) +
+              " targets read-only caller argument slot [entry_sp + " +
+              String(slot.offset) +
+              "]",
+          };
+        }
+        if (kind !== "write" && slot.access === "rw_uninit") {
+          const runtimeSlot = effectiveFrame.callerSlots?.get(slot.offset);
+          if (runtimeSlot === undefined || !runtimeSlot.initialized) {
+            return {
+              code: "uninitialized-caller-slot",
+              message:
+                "stack read at " +
+                stackOperand(profile.stackReg, disp) +
+                " reads uninitialized caller spill/result slot [entry_sp + " +
+                String(slot.offset) +
+                "] before writing",
+            };
+          }
+        }
+        return null;
+      }
+      return {
+        code: "illegal-memory-access",
+        message:
+          "stack access at " +
+          stackOperand(profile.stackReg, disp) +
+          " reaches the return address at " +
+          stackOperand(profile.stackReg, effectiveFrame.rspOffset) +
+          " or the caller's frame above it",
+      };
     }
     if (range.hi > effectiveFrame.rspOffset + profile.redZoneBytes) {
-      return "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone";
+      return {
+        code: "illegal-memory-access",
+        message: "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone",
+      };
     }
-    return (
-      "stack access at " +
-      stackOperand(profile.stackReg, disp) +
-      " leaves the " +
-      String(effectiveFrame.frameAlloc) +
-      "-byte frame this routine allocated"
-    );
+    return {
+      code: "illegal-memory-access",
+      message:
+        "stack access at " +
+        stackOperand(profile.stackReg, disp) +
+        " leaves the " +
+        String(effectiveFrame.frameAlloc) +
+        "-byte frame this routine allocated",
+    };
   }
   let depth = frameSlotDepth(range.lo);
   if (depth < 8) {
@@ -311,15 +429,17 @@ function frameAccessProblem(
   for (; depth <= last; depth += arch.slotBytes) {
     const slot = effectiveFrame.slots.get(depth);
     if (slot !== undefined && slot.kind === "savedReg") {
-      return (
-        "stack access overlaps " +
-        archRegName64(arch, slot.origReg) +
-        ", which this routine saved at [" +
-        profile.stackReg +
-        " + " +
-        String(effectiveFrame.rspOffset - depth) +
-        "] and has not popped"
-      );
+      return {
+        code: "illegal-memory-access",
+        message:
+          "stack access overlaps " +
+          archRegName64(arch, slot.origReg) +
+          ", which this routine saved at [" +
+          profile.stackReg +
+          " + " +
+          String(effectiveFrame.rspOffset - depth) +
+          "] and has not popped",
+      };
     }
   }
   return null;
@@ -444,6 +564,28 @@ function checkAccessAlignment(
   return null;
 }
 
+function checkAccessWithCode(
+  insn: DecodedInsn,
+  state: FlowState,
+  profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number; align: number } | null,
+  arch: ArchDescriptor,
+  jumpTableCtx: JumpTableContext | null,
+  abiCtx: ForeignAbiVerifyContext | null,
+): AccessProblem | null {
+  for (const access of insn.memAccess) {
+    if (!access.ripRelative && access.base === profile.stackReg) {
+      if (access.index !== null) {
+        return { code: "illegal-memory-access", message: "indexed stack addressing is not part of the v1 leaf contract" };
+      }
+      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
+      if (fp !== null) return fp;
+    }
+  }
+  const msg = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
+  return msg === null ? null : { code: "illegal-memory-access", message: msg };
+}
+
 function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
@@ -451,6 +593,7 @@ function checkAccess(
   rodata: { base: number; end: number; bytes: number; align: number } | null,
   arch: ArchDescriptor,
   jumpTableCtx: JumpTableContext | null,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
@@ -500,9 +643,9 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, insn, arch);
+      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
       if (frameProblem !== null) {
-        return frameProblem;
+        return frameProblem.message;
       }
       continue;
     }
@@ -671,6 +814,65 @@ export type StructureFlow = {
  * instruction checks; a reader that only wants the states (`zero lsp` hover) stops here
  * instead, so both read the same solution.
  */
+function initCallerSlotStates(window: CallerStackWindow): Map<number, CallerSlotRuntimeState> {
+  const out = new Map<number, CallerSlotRuntimeState>();
+  for (let i = 0; i < window.slots.length; i++) {
+    const slot = window.slots[i] as CallerStackSlot;
+    const initialized = slot.access === "ro_init" || slot.access === "rw_init";
+    out.set(slot.offset, {
+      initialized,
+      value: initialized && slot.initialValue !== undefined ? slot.initialValue : topVal(),
+    });
+  }
+  return out;
+}
+
+function buildForeignAbiEntryState(
+  abiCtx: ForeignAbiVerifyContext,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): FlowState {
+  const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let i = 0; i < arch.gprCount; i++) {
+    regs[i] = topVal();
+  }
+  for (let i = 0; i < abiCtx.preservedRegs.length; i++) {
+    const idx = archGprIndex(arch, abiCtx.preservedRegs[i] as string);
+    if (idx >= 0) {
+      regs[idx] = { tag: "saved", origReg: idx };
+    }
+  }
+  if (abiCtx.entryRegs !== undefined) {
+    for (const [name, val] of abiCtx.entryRegs.entries()) {
+      const idx = archGprIndex(arch, name);
+      if (idx >= 0) {
+        regs[idx] = val;
+      }
+    }
+  }
+  const frame = emptyFrame(abiCtx.entryStackResidue);
+  if (abiCtx.callerStack !== null) {
+    frame.callerSlots = initCallerSlotStates(abiCtx.callerStack);
+  }
+  if (abiCtx.requireXmm15ZeroAtRet === true) {
+    frame.xmm15Dirty = false;
+  }
+  const regions: RegionState[] =
+    abiCtx.entryRegions !== undefined
+      ? abiCtx.entryRegions.map((r) => ({ ...r, drivers: r.drivers.slice() }))
+      : [];
+  return {
+    regs,
+    lenLo: abiCtx.lenLo ?? 0,
+    lenHi: abiCtx.lenHi ?? profile.maxInputBytes,
+    lengthRegion: regions.length > 0 ? (regions[0] as RegionState).id : "input",
+    regions,
+    frame,
+    flags: null,
+    written: noWritten(arch.gprCount),
+  };
+}
+
 export function structureStates(
   insns: readonly DecodedInsn[],
   byteLength: number,
@@ -679,6 +881,7 @@ export function structureStates(
   contract: RoutineContract | null = null,
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -745,10 +948,14 @@ export function structureStates(
     }
   }
 
+  if (abiCtx !== null) {
+    profile = { ...profile, calleeSaved: abiCtx.preservedRegs };
+  }
+  const arch = archForLeaf(profile.target);
+
   // A contract decides what the routine enters with: which registers hold parameters,
   // which regions the pointers point into, and which region the length variable
-  // measures. Without one the routine starts from the leaf ABI: the input in the input
-  // pointer register, its length in the length register, and nothing else proven.
+  // measures. Without one the routine starts from the leaf ABI (or opt-in foreign ABI).
   let entry: FlowState | null = null;
   if (contract !== null) {
     const bound = contractEntryState(contract, profile);
@@ -756,13 +963,23 @@ export function structureStates(
       return bound.violation;
     }
     entry = bound.state;
+    if (abiCtx !== null) {
+      entry.frame.entryStackResidue = abiCtx.entryStackResidue;
+      if (abiCtx.callerStack !== null) {
+        entry.frame.callerSlots = initCallerSlotStates(abiCtx.callerStack);
+      }
+      if (abiCtx.requireXmm15ZeroAtRet === true) {
+        entry.frame.xmm15Dirty = false;
+      }
+    }
     const discipline = checkContractRegisters(contract, insns, profile, callTargets);
     if (discipline !== null) {
       return discipline;
     }
+  } else if (abiCtx !== null) {
+    entry = buildForeignAbiEntryState(abiCtx, profile, arch);
   }
 
-  const arch = archForLeaf(profile.target);
   const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
   if (discoveredJt.ok === false) {
     return discoveredJt.violation;
@@ -949,6 +1166,7 @@ export function verifyStructure(
   waivedSites: WaivedSite[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): StructureResult {
   const res = verifyStructureCore(
     insns,
@@ -960,6 +1178,7 @@ export function verifyStructure(
     waivedSites,
     jumpTableCtx,
     stepInsn,
+    abiCtx,
   );
   if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
     const archS = archForLeaf(profile.target);
@@ -1006,8 +1225,9 @@ function verifyStructureCore(
   waivedSites: WaivedSite[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  abiCtx: ForeignAbiVerifyContext | null = null,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn);
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn, abiCtx);
   if (solved.ok === false) {
     return solved;
   }
@@ -1137,8 +1357,11 @@ function verifyStructureCore(
       if (missingMeta !== null) {
         return violation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
       }
-      const problem = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx);
+      const problem = checkAccessWithCode(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
       if (problem !== null) {
+        if (problem.unwaivable === true) {
+          return violation(problem.code, insn, "memory access", problem.message);
+        }
         /* An approved exception waives the violation it covers, at the instruction it was
          * reviewed at. Every other instruction is still checked in this same pass, so a
          * later access the exception does not cover is found and fails the range. */
@@ -1147,14 +1370,14 @@ function verifyStructureCore(
           return violation("exception-budget-exceeded", insn, "waivers", "the waiver index is past its work budget");
         }
         if (window === null) {
-          return violation("illegal-memory-access", insn, "memory access", problem);
+          return violation(problem.code, insn, "memory access", problem.message);
         }
         if (waivedSites !== null) {
           waivedSites.push({
             offset: insn.offset,
             length: insn.length,
-            code: "illegal-memory-access",
-            message: problem,
+            code: problem.code,
+            message: problem.message,
             bytesHex: insn.bytesHex,
             exceptionId: window.exceptionId,
           });
@@ -1164,6 +1387,16 @@ function verifyStructureCore(
       const alignProblem = checkAccessAlignment(insn, state, profile, rodata, arch, jumpTableCtx);
       if (alignProblem !== null) {
         return violation("unaligned-memory-access", insn, "memory alignment", alignProblem);
+      }
+    }
+    if (abiCtx !== null && abiCtx.requireXmm15ZeroAtRet === true && isReturnInsn(insn)) {
+      if (state.frame.xmm15Dirty !== false) {
+        return violation(
+          "abi-violation",
+          insn,
+          "go-internal xmm15 zero register",
+          "xmm15 is not proven zero at this return under go-internal ABI",
+        );
       }
     }
     if (contract !== null && isReturnInsn(insn)) {

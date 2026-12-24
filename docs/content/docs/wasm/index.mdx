@@ -298,6 +298,25 @@ bounds without assuming leaf ABI preconditions (`assumptions.entryAbiGranted: fa
 > (`ct-shared-memory-unsupported`). An unshared proof or constant-time certificate makes no claim
 > about the same bytes instantiated with shared memory.
 
+### Bounded waits with retry
+
+`verify-wasm-leaf` refuses infinite or unproven `memory.atomic.wait32` and `memory.atomic.wait64`
+timeouts (`unbounded-atomic-wait`) and refuses blocking waits on `wasm32-browser-threads` and
+`wasm64-browser-threads` unless the module is declared worker-only (`--worker-only`), because the
+browser main thread sets `[[CanBlock]] = false` and traps on blocking waits.
+
+Use a bounded wait loop instead of an unbounded wait:
+
+1. Check the address bounds (`addr <= memory_bytes - width`) and natural alignment (`(addr & (width - 1)) == 0`).
+2. Clamp the per-attempt timeout to a finite non-negative nanosecond bound (`<= 1000000000` ns) and extend it with `i64.extend_i32_u`.
+3. Check the condition first with an atomic load (`i32.atomic.load` or `i64.atomic.load`) before calling wait.
+4. Inside a bounded retry loop (counting down `max_retries` to `0`), call `memory.atomic.wait32` or `memory.atomic.wait64` with the finite timeout, discard the raw wait code, and re-check the condition with an atomic load. A wake code (`0`) can be spurious, and a timeout (`2`) or not-equal (`1`) still needs the condition re-checked.
+5. Exit with `1` when the condition holds or `0` when the retry budget expires.
+
+The catalog ships a verified and Z3-proved implementation of this pattern at
+`catalog/wasm/bounded_wait32@0.0.0`. Verify worker-only modules with `--worker-only`, and pass
+`--blocking-context worker` when proving under `--concurrency-model interference-havoc`.
+
 ## Targets and profiles
 
 A module is checked against a target and a profile. `--target` picks the target, and its default
@@ -344,8 +363,7 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
   `--worker-only` for `wasm*-browser-threads` `wait`), enforces `atomic_only` sub-region access
   discipline, 2-pass `alignMod` alignment, and imported-shared active-data/`start` checks, and
   reports `assumptions` and `race_freedom: "not-checked"`.
-- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index` (`index`,
-  `search`, `slice`, `--scope`) read and check a WebAssembly hex source when `--target` names a
+- `fmt`, `lint`, `lint-offsets`, `offset propose`, `index`, `search`, `slice`, and `--scope` read and check a WebAssembly hex source when `--target` names a
   `wasm32-*`, `wasm64-*`, `wasm32-threads`, `wasm64-threads`, or `wasm{32,64}-{core,browser}-threads`
   target (scoped `verify-wasm-leaf` stays refused on threads targets).
 - Opt-in `--experimental=prove prove` supports `--target wasm32`, `--target wasm64`,

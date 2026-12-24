@@ -38,7 +38,7 @@ on the built-in interpreter.
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
 | `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
-| `zero mcp` | | this page | Serves verify, prove, test, lint, `offset propose`, and `hex-index` tools over stdio |
+| `zero mcp` | | [MCP server](/docs/cli/mcp) | Serves verify, prove, test, lint, offset propose, and hex-index search and slice as MCP tools over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest or Arm64 emulator |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Verifies a static ELF64 program against its project, then runs it at the addresses its headers name |
@@ -74,7 +74,6 @@ change or be removed without a major release.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads` (`docs/experimental/hex-index.md`) |
 | `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf --symbol`), `wasm32`, `wasm64`, and `wasm32-threads` / `wasm64-threads` (unshared by default, opt-in shared-memory trap-safety under `--concurrency-model interference-havoc`) ([Proving routines](/docs/prove)) |
 
 ## Exit codes
@@ -115,7 +114,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","verify-macho","run-macho"]}
+{"name":"zero","version":"0.17.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","verify-macho","run-macho"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.17.0 (linux-x86_64)`, where the value
@@ -308,6 +307,8 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 
 - [Language server](/docs/cli/lsp): `lsp`, its methods, the hover it answers, and the offset
   previews it offers.
+- [MCP server](/docs/cli/mcp): `mcp`, client configuration, the seven read-only tools, output
+  limits, and safety boundaries.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
   `infer-contract`, `verify-elf`, `symbols`, `catalog validate`, `catalog verify`, `catalog place`,
   `lint-offsets`, `fmt`, `lint`, `offset propose`.

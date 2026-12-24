@@ -878,8 +878,8 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frinta", "frinti",
   "frintm", "frintn", "frintp", "frintx", "frintz", "fsqrt", "fsub",
   "ins", "mla", "mls", "not", "pmul", "rev64",
-  "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
-  "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
+  "sadalp", "saddlp", "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
+  "uadalp", "uaddlp", "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
 ];
 
 const ARM64_MNEMONIC_SET: Set<string> = new Set<string>(ARM64_LINT_MNEMONICS);

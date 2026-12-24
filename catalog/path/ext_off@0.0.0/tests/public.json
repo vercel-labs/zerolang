@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "no_ext",
+      "buffers": {
+        "path": "666f6f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "dotfile",
+      "buffers": {
+        "path": "2e626173687263"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "nested_dotfile",
+      "buffers": {
+        "path": "2f612f2e656e76"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "dot_in_dir",
+      "buffers": {
+        "path": "612e622f63"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "double_ext",
+      "buffers": {
+        "path": "612e7461722e677a"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "offset": 5
+      }
+    },
+    {
+      "name": "simple_ext",
+      "buffers": {
+        "path": "2f612f622e747874"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "offset": 4
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "buffers": {
+        "path": "612f622e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "offset": 3
+      }
+    },
+    {
+      "name": "trailing_slash",
+      "buffers": {
+        "path": "612e7478742f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "dotfile_with_ext",
+      "buffers": {
+        "path": "2f612f2e656e762e6c6f63616c"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "offset": 7
+      }
+    }
+  ]
+}

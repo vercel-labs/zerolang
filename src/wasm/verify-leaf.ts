@@ -111,6 +111,10 @@ export type WasmLeafAssumptions = {
   workerOnly: boolean;
 };
 
+export type WasmEntryAbiPrecondition =
+  | { kind: "none" }
+  | { kind: "ptr_len"; ptrParam: number; lenParam: number; maxLen: number; ptrAlign: 1 | 2 | 4 | 8 };
+
 export type WasmImmutableTable = {
   tableIndex: number;
   size: number;
@@ -2989,6 +2993,7 @@ function verifyFunctionBody(
   waivedOut: WasmWaivedSite[] | null = null,
   ptrAlign: AlignMod = 1,
   workerOnly: boolean = false,
+  entryPrecondition: WasmEntryAbiPrecondition | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -2997,8 +3002,14 @@ function verifyFunctionBody(
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
   const mem0MinBytes = memories.length > 0 ? memories[0]!.minBytes : 0;
-  const maxLoopUpperBound64 = profile.maxInputBytes > mem0MinBytes ? profile.maxInputBytes : mem0MinBytes;
+  const effectiveMaxInputBytes =
+    entryPrecondition !== null && entryPrecondition.kind === "ptr_len"
+      ? entryPrecondition.maxLen
+      : profile.maxInputBytes;
+  const maxLoopUpperBound64 = effectiveMaxInputBytes > mem0MinBytes ? effectiveMaxInputBytes : mem0MinBytes;
   const pureOnly = profile.allowedSideEffects.length === 1 && profile.allowedSideEffects[0] === "pure";
+  const allowWasiCalls =
+    profile.imports.allowWasi === true && profile.allowedSideEffects.indexOf("wasi:preview1") >= 0;
 
   // Finding 9: Check declared local count against profile cap BEFORE allocating `localTypes`.
   let declaredTotalLocals = sig.params.length;
@@ -3100,25 +3111,63 @@ function verifyFunctionBody(
     calleeMap = built;
   }
 
-  // Finding 1: Only grant `(ptr, len <= maxInputBytes)` ABI bounds when `grantLeafAbiBounds` is true
-  // (never to internally called functions, indirect targets, or arbitrary exports).
+  // Finding 1: Only grant `(ptr, len <= maxLen)` ABI bounds when explicitly authorized by
+  // `entryPrecondition` (contract-derived) or `grantLeafAbiBounds` (CLI default on non-catalog leaves).
+  // Never infer `(ptr, len <= 4096)` when `entryPrecondition` is `{ kind: "none" }`.
   const abiParamType: WasmValType = isMemory64 ? "i64" : "i32";
-  const isPtrLenAbi =
-    grantLeafAbiBounds &&
-    sig.params.length >= 2 &&
-    sig.params[0] === abiParamType &&
-    sig.params[1] === abiParamType;
-  const lenLocalIdx = isPtrLenAbi ? 1 : -1;
+  let ptrParamIdx = -1;
+  let lenLocalIdx = -1;
+  let effectivePtrAlign: AlignMod = ptrAlign;
+  if (entryPrecondition !== null) {
+    if (entryPrecondition.kind === "ptr_len") {
+      if (
+        entryPrecondition.ptrParam < 0 ||
+        entryPrecondition.ptrParam >= sig.params.length ||
+        entryPrecondition.lenParam < 0 ||
+        entryPrecondition.lenParam >= sig.params.length ||
+        entryPrecondition.ptrParam === entryPrecondition.lenParam ||
+        sig.params[entryPrecondition.ptrParam] !== abiParamType ||
+        sig.params[entryPrecondition.lenParam] !== abiParamType ||
+        entryPrecondition.maxLen < 0 ||
+        entryPrecondition.maxLen > profile.maxInputBytes ||
+        entryPrecondition.maxLen > mem0MinBytes
+      ) {
+        return {
+          ok: false,
+          failure: {
+            code: "contract-violation",
+            message: "declared entry_preconditions do not match function parameter types, profile cap, or memory 0 bounds",
+            offset: 0,
+            bytesHex: null,
+            invariant: "allowlist",
+          },
+        };
+      }
+      ptrParamIdx = entryPrecondition.ptrParam;
+      lenLocalIdx = entryPrecondition.lenParam;
+      effectivePtrAlign = entryPrecondition.ptrAlign;
+    }
+  } else {
+    const isPtrLenAbi =
+      grantLeafAbiBounds &&
+      sig.params.length >= 2 &&
+      sig.params[0] === abiParamType &&
+      sig.params[1] === abiParamType;
+    if (isPtrLenAbi) {
+      ptrParamIdx = 0;
+      lenLocalIdx = 1;
+    }
+  }
 
   const initLocals = (): AbsVal[] => {
     const arr: AbsVal[] = [];
     for (let i = 0; i < localTypes.length; i++) {
       const lt = localTypes[i] as number;
       if (i < sig.params.length) {
-        if (isPtrLenAbi && i === 0) {
-          arr.push(makePtr(0, 0, null, 0, 0, memAddrWidth, ptrAlign));
-        } else if (isPtrLenAbi && i === 1) {
-          arr.push(makeLen(0, profile.maxInputBytes, 1, 0, memAddrWidth));
+        if (i === ptrParamIdx) {
+          arr.push(makePtr(0, 0, null, i, 0, memAddrWidth, effectivePtrAlign));
+        } else if (i === lenLocalIdx) {
+          arr.push(makeLen(0, effectiveMaxInputBytes, i, 0, memAddrWidth));
         } else {
           const p = defaultAbsForType(lt, i, 0);
           p.localIdx = i;
@@ -3629,7 +3678,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                 ifCondCmp,
                 true,
                 lenLocalIdx,
-                profile.maxInputBytes,
+                effectiveMaxInputBytes,
                 localVersions,
                 false,
                 activeAlignFacts,
@@ -3725,7 +3774,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               frame.ifCondCmp,
               false,
               lenLocalIdx,
-              profile.maxInputBytes,
+              effectiveMaxInputBytes,
               frame.preIfVersions,
               false,
               activeAlignFacts,
@@ -3797,7 +3846,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             // `if` without `else`: false arm is always reachable from pre-if state, plus live `then` fallthrough + live `br` exits.
             const falseLocals = frame.preIfLocals.map(cloneAbs);
             if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
-              refineLocalsFromCmp(falseLocals, frame.ifCondCmp, false, lenLocalIdx, profile.maxInputBytes, frame.preIfVersions);
+              refineLocalsFromCmp(falseLocals, frame.ifCondCmp, false, lenLocalIdx, effectiveMaxInputBytes, frame.preIfVersions);
             }
             mergeArm(falseLocals);
             if (!frame.unreachable) mergeArm(locals);
@@ -3833,7 +3882,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                 frame.ifCondCmp,
                 false,
                 lenLocalIdx,
-                profile.maxInputBytes,
+                effectiveMaxInputBytes,
                 frame.preIfVersions,
                 false,
                 activeAlignFacts,
@@ -3897,7 +3946,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (!topCtrl().unreachable) {
           const takenLocals = locals.map(cloneAbs);
           if (freshCmp !== null) {
-            refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
+            refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, effectiveMaxInputBytes, localVersions);
           }
           recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
           // Taken branch exits into `target` with `freshCmp === true`.
@@ -3926,7 +3975,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             freshCmp,
             false,
             lenLocalIdx,
-            profile.maxInputBytes,
+            effectiveMaxInputBytes,
             localVersions,
             false,
             activeAlignFacts,
@@ -4020,6 +4069,15 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
+        if (callee.isImport === true && !allowWasiCalls) {
+          fail(
+            "side-effect-disallowed",
+            `profile ${profile.id} forbids calling host/WASI import function ${String(calleeIdx)}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const cParams: number[] = [];
         for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
         const cResults: number[] = [];
@@ -4034,7 +4092,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             callee,
             argVals,
             memories[0],
-            profile.maxInputBytes,
+            effectiveMaxInputBytes,
             allowMemoryGrow,
             insn,
             subRegions,
@@ -4153,6 +4211,15 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
+          if (callee.isImport === true && !allowWasiCalls) {
+            fail(
+              "side-effect-disallowed",
+              `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
+              insn,
+              "allowlist",
+            );
+            break;
+          }
           if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
             writesMemory = true;
           }
@@ -4161,7 +4228,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               callee,
               argVals,
               memories[0],
-              profile.maxInputBytes,
+              effectiveMaxInputBytes,
               allowMemoryGrow,
               insn,
               subRegions,
@@ -4227,6 +4294,15 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
+              if (callee.isImport === true && !allowWasiCalls) {
+                fail(
+                  "side-effect-disallowed",
+                  `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
+                  insn,
+                  "allowlist",
+                );
+                break;
+              }
               if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
                 writesMemory = true;
               }
@@ -4235,7 +4311,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                   callee,
                   argVals,
                   memories[0],
-                  profile.maxInputBytes,
+                  effectiveMaxInputBytes,
                   allowMemoryGrow,
                   insn,
                   subRegions,
@@ -4449,7 +4525,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           insn.imm.offset,
           spec.width,
           mem0.minBytes,
-          profile.maxInputBytes,
+          effectiveMaxInputBytes,
           insn,
           spec.isStore ? "write" : "read",
           subRegions,
@@ -4752,7 +4828,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
         let out: AbsVal = makeTop();
-        if (op === 0x6a) out = evalI32Add(lhs, rhs, profile.maxInputBytes);
+        if (op === 0x6a) out = evalI32Add(lhs, rhs, effectiveMaxInputBytes);
         else if (op === 0x6b) out = evalI32Sub(lhs, rhs);
         else if (op === 0x6c) out = evalI32Mul(lhs, rhs);
         else if (op === 0x71) out = evalI32And(lhs, rhs);
@@ -4767,7 +4843,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         const lhs = popExpect(VAL_I64, insn);
         if (failure !== null) break;
         let out: AbsVal = makeTop(64);
-        if (op === 0x7c) out = evalI64Add(lhs, rhs, profile.maxInputBytes);
+        if (op === 0x7c) out = evalI64Add(lhs, rhs, effectiveMaxInputBytes);
         else if (op === 0x7d) out = evalI64Sub(lhs, rhs);
         else if (op === 0x7e) out = evalI64Mul(lhs, rhs);
         else if (op === 0x83) out = evalI64And(lhs, rhs);
@@ -4900,12 +4976,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "write", subRegions, isMemory64);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "read", subRegions, isMemory64);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, isMemory64);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -4928,7 +5004,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, "write", subRegions, isMemory64);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64);
             if (e1 !== null) {
               failure = e1;
               break;
@@ -5008,7 +5084,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             memOffset,
             memInfo.width,
             mem0.minBytes,
-            profile.maxInputBytes,
+            effectiveMaxInputBytes,
             insn,
             memInfo.isStore ? "write" : "read",
             subRegions,
@@ -5162,7 +5238,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const addrVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, profile.maxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5199,7 +5275,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             ) {
               fail(
                 "browser-main-thread-wait-disallowed",
-                `${insn.mnemonic} is disallowed on ${profile.target} unless --worker-only is explicitly set`,
+                `${insn.mnemonic} cannot block on the browser main thread ([[CanBlock]] = false) on ${profile.target}: declare the module worker-only with --worker-only if it only runs in a worker`,
                 insn,
                 "atomic-wait",
               );
@@ -5219,7 +5295,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               );
               break;
             }
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, profile.maxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5265,7 +5341,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const addrVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, profile.maxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5330,7 +5406,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         loopRanges,
         localTypes,
         lenLocalIdx,
-        profile.maxInputBytes,
+        effectiveMaxInputBytes,
         maxLoopUpperBound64,
         loopEntrySnapshots,
         certifiedInductions,
@@ -5367,7 +5443,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             if (k === lenLocalIdx) {
               scratch.push(
                 !lenMutatedAnywhere
-                  ? makeLen(0, profile.maxInputBytes, lenLocalIdx, -1, memAddrWidth)
+                  ? makeLen(0, effectiveMaxInputBytes, lenLocalIdx, -1, memAddrWidth)
                   : isMemory64
                     ? makeTop(64)
                     : makeInt(0, U32_MAX, null, lenLocalIdx, 0),
@@ -5389,7 +5465,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const guardCmp = be.guardCmp;
           if (guardCmp !== null) {
             const scratch = makeLoopScratch(be.backEdgeLocals);
-            refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+            refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
             const sv = scratch[v];
             if (sv === undefined || sv.kind !== "int" || (sv.hi >= vMaxBound && sv.maxMinusLen === null)) {
               allBackEdgesBounded = false;
@@ -5412,7 +5488,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               const eg = loop.exitGuards[ei]!;
               if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
               const scratch = makeLoopScratch(be.backEdgeLocals);
-              refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+              refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
               const sv = scratch[v];
               if (sv !== undefined && sv.kind === "int" && sv.hi < vMaxBound) {
                 if (bestGuardHi === null || sv.hi < bestGuardHi) {
@@ -5716,38 +5792,99 @@ export function verifyWasmLeaf(
   };
 }
 
+export type WasmModuleVerifyOptions = {
+  profile?: WasmProfile;
+  funcSelector?: string | number | null;
+  memorySubRegions?: readonly WasmMemorySubRegion[];
+  skipOracle?: boolean;
+  waiverChecker?: WasmWaiverChecker | null;
+  /** Opt-in leaf `(ptr, len)` ABI precondition for threads profiles (defaults to false under `profile.threads`). Explicitly passing `false` disables implied leaf ABI bounds on all profiles. */
+  assumeLeafAbi?: boolean;
+  /** Explicit contract-derived entry ABI precondition (overrides implied leaf ABI bounds; `{ kind: "none" }` grants zero entry bounds on all profiles). */
+  entryAbiPrecondition?: WasmEntryAbiPrecondition | null;
+  /** Exported function name eligible to receive `entryAbiPrecondition` when `{ kind: "ptr_len" }` is supplied. */
+  entryExportName?: string | null;
+  /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
+  ptrAlign?: 1 | 2 | 4 | 8;
+  /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
+  workerOnly?: boolean;
+};
+
+export type WasmModuleVerifyCliFlags = {
+  profile: WasmProfile;
+  funcSelector: string | null;
+  memorySubRegions: readonly WasmMemorySubRegion[] | undefined;
+  assumeLeafAbi: boolean;
+  ptrAlignArg: string | null;
+  workerOnly: boolean;
+};
+
+export type WasmModuleVerifyOptionsBuildResult =
+  | { ok: true; options: WasmModuleVerifyOptions }
+  | { ok: false; message: string };
+
+/**
+ * Shared CLI option builder for `zero verify-wasm-leaf --wasm` (both unscoped and `--scope`).
+ * Always sets explicit `assumeLeafAbi`, `ptrAlign`, and `workerOnly` so scoped and unscoped
+ * module verification evaluate the exact same entry-ABI and worker policy.
+ */
+export function buildWasmModuleVerifyOptions(
+  flags: WasmModuleVerifyCliFlags,
+): WasmModuleVerifyOptionsBuildResult {
+  let ptrAlign: 1 | 2 | 4 | 8 = 1;
+  if (flags.ptrAlignArg !== null) {
+    if (flags.ptrAlignArg === "1") ptrAlign = 1;
+    else if (flags.ptrAlignArg === "2") ptrAlign = 2;
+    else if (flags.ptrAlignArg === "4") ptrAlign = 4;
+    else if (flags.ptrAlignArg === "8") ptrAlign = 8;
+    else {
+      return { ok: false, message: `--ptr-align must be 1, 2, 4, or 8, got "${flags.ptrAlignArg}"` };
+    }
+  }
+  return {
+    ok: true,
+    options: {
+      profile: flags.profile,
+      funcSelector: flags.funcSelector,
+      memorySubRegions: flags.memorySubRegions,
+      assumeLeafAbi: flags.assumeLeafAbi,
+      ptrAlign,
+      workerOnly: flags.workerOnly,
+    },
+  };
+}
+
 /**
  * Verifies one or all defined functions inside a `.wasm` binary module under a wasm32 or wasm64 profile.
  */
 export function verifyWasmModuleLeaf(
   moduleBytes: readonly number[],
-  options: {
-    profile?: WasmProfile;
-    funcSelector?: string | number | null;
-    memorySubRegions?: readonly WasmMemorySubRegion[];
-    skipOracle?: boolean;
-    waiverChecker?: WasmWaiverChecker | null;
-    /** Opt-in leaf `(ptr, len)` ABI precondition for threads profiles (defaults to false under `profile.threads`). */
-    assumeLeafAbi?: boolean;
-    /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
-    ptrAlign?: 1 | 2 | 4 | 8;
-    /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
-    workerOnly?: boolean;
-  } = {},
+  options: WasmModuleVerifyOptions = {},
 ): WasmLeafVerifyResult {
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
   const isThreads = profile.threads === true;
   const skipOracle = options.skipOracle ?? false;
   const waiverChecker = options.waiverChecker ?? null;
-  const assumeLeafAbi = options.assumeLeafAbi === true;
+  const assumeLeafAbiOpt = options.assumeLeafAbi;
+  const assumeLeafAbi = assumeLeafAbiOpt === true;
+  const entryAbiPrecondition = options.entryAbiPrecondition ?? null;
+  const entryExportName = options.entryExportName ?? null;
   const rawPtrAlign = options.ptrAlign ?? 1;
   const workerOnly = options.workerOnly === true;
   const waivedSites: WasmWaivedSite[] = [];
+  const effectiveThreadsEntryAbiGranted =
+    entryAbiPrecondition !== null ? entryAbiPrecondition.kind === "ptr_len" : assumeLeafAbi;
+  const effectiveThreadsPtrAlign =
+    entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len"
+      ? entryAbiPrecondition.ptrAlign
+      : rawPtrAlign === 1 || rawPtrAlign === 2 || rawPtrAlign === 4 || rawPtrAlign === 8
+        ? rawPtrAlign
+        : 1;
   const threadsAssumptions: WasmLeafAssumptions | undefined = isThreads
     ? {
-        entryAbiGranted: assumeLeafAbi,
-        ptrAlign: rawPtrAlign === 1 || rawPtrAlign === 2 || rawPtrAlign === 4 || rawPtrAlign === 8 ? rawPtrAlign : 1,
+        entryAbiGranted: effectiveThreadsEntryAbiGranted,
+        ptrAlign: effectiveThreadsPtrAlign,
         workerOnly,
       }
     : undefined;
@@ -6965,6 +7102,49 @@ export function verifyWasmModuleLeaf(
     memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
   };
 
+  let explicitEntryFuncIndex: number | null = null;
+  if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
+    if (entryExportName !== null) {
+      for (let ei = 0; ei < mod.exports.length; ei++) {
+        const exp = mod.exports[ei]!;
+        if (exp.kind === "func" && exp.name === entryExportName) {
+          explicitEntryFuncIndex = exp.index;
+          break;
+        }
+      }
+      if (explicitEntryFuncIndex === null || explicitEntryFuncIndex < importedFuncs) {
+        return {
+          ...base,
+          code: "contract-violation",
+          message: `entry_preconditions target export "${entryExportName}" is not a locally defined exported function`,
+          offset: 0,
+          violatedInvariant: "allowlist",
+          oracle: oracleInfo,
+        };
+      }
+    } else if (selectedFuncIndex !== null) {
+      explicitEntryFuncIndex = selectedFuncIndex;
+    } else if (exportedFuncIndices.size === 1) {
+      for (const idx of exportedFuncIndices) explicitEntryFuncIndex = idx;
+    }
+    if (
+      explicitEntryFuncIndex === null ||
+      internallyCalled.has(explicitEntryFuncIndex) ||
+      tableReferencedFuncs.has(explicitEntryFuncIndex) ||
+      explicitEntryFuncIndex === mod.start
+    ) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: explicitEntryFuncIndex },
+        code: "contract-violation",
+        message: "entry_preconditions may only be granted to a non-start exported entry function that is neither internally called nor table-referenced",
+        offset: 0,
+        violatedInvariant: "allowlist",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
   for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
     const ci = orderedCodeIndices[ti] as number;
     const body = mod.codes[ci]!;
@@ -6981,26 +7161,38 @@ export function verifyWasmModuleLeaf(
       };
     }
     const ft = allFuncTypes[fnIdx]!;
-    // On threads profiles, every function defaults to `grantEntryAbi = false` (all params at top,
-    // `alignMod = 1`) unless `--assume-leaf-abi` (`assumeLeafAbi: true`) is explicitly passed.
-    // On wasm64, grant the `(ptr: i64, len: i64)` leaf ABI precondition ONLY at the single
-    // verified entry point, never on helpers, table/indirect targets, start, or arbitrary exports.
-    const grantEntryAbi = isThreads
-      ? assumeLeafAbi &&
-        !internallyCalled.has(fnIdx) &&
-        !tableReferencedFuncs.has(fnIdx) &&
-        fnIdx !== mod.start &&
-        (selectedFuncIndex !== null
-          ? fnIdx === selectedFuncIndex
-          : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
-      : isMemory64
-        ? !internallyCalled.has(fnIdx) &&
-          !tableReferencedFuncs.has(fnIdx) &&
-          fnIdx !== mod.start &&
-          (selectedFuncIndex !== null
-            ? fnIdx === selectedFuncIndex
-            : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
-        : !internallyCalled.has(fnIdx);
+    // Security Review Finding 1: when `entryAbiPrecondition` is provided (always true for catalog
+    // verification), NEVER grant implied `(ptr, len <= 4096)` leaf ABI preconditions; only grant
+    // the exact contract-declared `entryAbiPrecondition` on the single verified exported entry
+    // function, and `{ kind: "none" }` everywhere else. Likewise, explicit `assumeLeafAbi: false`
+    // disables implied entry ABI bounds on all profiles (not only threads).
+    const fnEntryPrecondition: WasmEntryAbiPrecondition | null =
+      entryAbiPrecondition !== null
+        ? entryAbiPrecondition.kind === "ptr_len" && fnIdx === explicitEntryFuncIndex
+          ? entryAbiPrecondition
+          : { kind: "none" }
+        : assumeLeafAbiOpt === false
+          ? { kind: "none" }
+          : null;
+    const grantEntryAbi =
+      fnEntryPrecondition !== null
+        ? fnEntryPrecondition.kind === "ptr_len"
+        : isThreads
+          ? assumeLeafAbi &&
+            !internallyCalled.has(fnIdx) &&
+            !tableReferencedFuncs.has(fnIdx) &&
+            fnIdx !== mod.start &&
+            (selectedFuncIndex !== null
+              ? fnIdx === selectedFuncIndex
+              : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
+          : isMemory64
+            ? !internallyCalled.has(fnIdx) &&
+              !tableReferencedFuncs.has(fnIdx) &&
+              fnIdx !== mod.start &&
+              (selectedFuncIndex !== null
+                ? fnIdx === selectedFuncIndex
+                : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
+            : !internallyCalled.has(fnIdx);
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -7025,6 +7217,7 @@ export function verifyWasmModuleLeaf(
       waivedSites,
       grantEntryAbi ? ptrAlign : 1,
       workerOnly,
+      fnEntryPrecondition,
     );
     if (res.ok === false) {
       return {

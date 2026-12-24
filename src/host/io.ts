@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
-const BOUNDED_OPEN_FLAGS: number = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
-const NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+export const BOUNDED_OPEN_FLAGS: number = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
+export const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 
 type BoundedBytesRead =
   | { ok: true; bytes: Uint8Array }
@@ -15,7 +15,7 @@ type BoundedBytesRead =
 export function readRegularBytesBounded(path: string, maxBytes: number, noFollow: boolean = false): BoundedBytesRead {
   let fd = -1;
   try {
-    fd = openSync(path, noFollow ? BOUNDED_OPEN_FLAGS | NOFOLLOW : BOUNDED_OPEN_FLAGS);
+    fd = openSync(path, noFollow ? BOUNDED_OPEN_FLAGS | O_NOFOLLOW_FLAG : BOUNDED_OPEN_FLAGS);
   } catch {
     return { ok: false, kind: "unreadable" };
   }

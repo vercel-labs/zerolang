@@ -17,6 +17,9 @@
 
 import { createHash } from "node:crypto";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
+import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
+import { parseExtendedParamLoc } from "./hints.ts";
+import type { ProveCallerStackWindow } from "./smt-x64.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -2202,6 +2205,20 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
           st.loc = { kind: "at", offset: nextOff };
           return { ok: true, next: [st] };
         }
+      } else if ((opcode === 2 || opcode === 6) && size <= 2) {
+        // SADDLP (uBit=0,op=2), UADDLP (uBit=1,op=2), SADALP (uBit=0,op=6), UADALP (uBit=1,op=6)
+        const dstBits = laneBits * 2;
+        const numDstLanes = totalBits / dstBits;
+        const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+        const vd = opcode === 6 ? readVecIdx(st, rd) : null;
+        if (opcode === 6 && vd === null) return unmodeled(ins);
+        for (let i = 0; i < numDstLanes; i++) {
+          const e0 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2, laneBits) + ")";
+          const e1 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2 + 1, laneBits) + ")";
+          const pairSum = "(bvadd " + e0 + " " + e1 + ")";
+          const laneExpr = vd !== null ? "(bvadd " + extractLane(vd, i, dstBits) + " " + pairSum + ")" : pairSum;
+          outLanes.push(bindBv(st, dstBits, laneExpr));
+        }
       } else if (uBit === 0 && opcode === 18 && size <= 2) {
         // XTN / XTN2
         const dstBits = 8 << size;
@@ -2475,6 +2492,7 @@ type LowerCtx = {
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
+  callerStackWindow?: ProveCallerStackWindow | null;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -2756,10 +2774,24 @@ function linearAddress(ptrName: string, off: SpecExpr): SpecExpr | null {
   return off.a;
 }
 
+function readStackU64Arm64(mem: string, spBase: string, disp: number): string {
+  const bytes8: string[] = [];
+  for (let b = 7; b >= 0; b--) {
+    const off = disp + b;
+    const addr = off === 0 ? spBase : "(bvadd " + spBase + " " + bv64Int(off) + ")";
+    bytes8.push("(select " + mem + " " + addr + ")");
+  }
+  return "(concat " + bytes8.join(" ") + ")";
+}
+
 function readParamTerm(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, Arm64ParamBinding>, name: string): string | null {
   const p = findParam(spec, name);
   const binding = paramBindings.get(name);
   if (p === null || binding === undefined) return null;
+  const extLoc = parseExtendedParamLoc(binding.reg);
+  if (extLoc !== null && extLoc.kind === "stack_u64") {
+    return readStackU64Arm64(st.mem, "s0_sp", extLoc.disp);
+  }
   const sort: SpecSort = p.kind === "int" ? p.sort : "u64";
   const regTerm = readRegForSort(st, binding.reg, sort);
   if (regTerm === null) return null;
@@ -2848,6 +2880,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (r.sort === "bool") {
         const ft = readFlagByName(ctx.curState, binding.loc);
         return ft === null ? null : { term: ft, safe: "true" };
+      }
+      const retExt = parseExtendedParamLoc(binding.loc);
+      if (retExt !== null && retExt.kind === "stack_u64") {
+        return { term: readStackU64Arm64(ctx.curState.mem, "s0_sp", retExt.disp), safe: "true" };
       }
       const t = readRegForSort(ctx.curState, binding.loc, r.sort);
       if (t === null) return null;
@@ -3040,15 +3076,27 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0) {
+      const cw = ctx.callerStackWindow ?? null;
+      const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
+      if (privBytes === 0 && !hasWritableCaller) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const sp0 = ctx.entryState.regs.get("sp") as string;
-      const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      if (privBytes > 0) {
+        const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + "))");
+      }
+      if (hasWritableCaller && cw !== null) {
+        const cLo = cw.forbiddenPrefixBytes === 0 ? sp0 : "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes) + ")";
+        const cHi = "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes + cw.windowBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + cLo + ") (bvuge " + fa + " " + cHi + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -3172,6 +3220,23 @@ function buildBindings(
       };
     }
 
+    const chosenArmExt = parseExtendedParamLoc(chosenReg);
+    if (chosenArmExt !== null && chosenArmExt.kind === "stack_u64") {
+      if (pSort !== "u64") {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': '${chosenReg}' requires a u64 or ptr parameter` };
+      }
+      if (minusReg !== null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': 'minus_reg' cannot be used with '${chosenReg}'` };
+      }
+      const prevParam = usedParamBases.get(chosenArmExt.key);
+      if (prevParam !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `location '${chosenArmExt.key}' is bound to multiple parameters ('${prevParam}' and '${p.name}')` };
+      }
+      usedParamBases.set(chosenArmExt.key, p.name);
+      paramBindings.set(p.name, { reg: chosenReg, minusReg: null });
+      continue;
+    }
+
     const sortCheck = validateArm64LocForSort(chosenReg, pSort, false);
     if (!sortCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': ${sortCheck.message}` };
@@ -3264,7 +3329,13 @@ function buildBindings(
       };
     }
 
-    const retCheck = validateArm64LocForSort(chosenLoc, r.sort, true);
+    const retArmExt = parseExtendedParamLoc(chosenLoc);
+    const retCheck =
+      retArmExt !== null && retArmExt.kind === "stack_u64"
+        ? r.sort === "u64"
+          ? { ok: true as const, key: retArmExt.key }
+          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+        : validateArm64LocForSort(chosenLoc, r.sort, true);
     if (!retCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `result '${r.name}': ${retCheck.message}` };
     }
@@ -3373,20 +3444,42 @@ function runAcyclic(
   return { ok: true, exits };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): SmtVc | null {
+function makeVc(
+  name: string,
+  kind: SmtVcKind,
+  lines: string[],
+  qfPartsLines?: string[][],
+  refuteLines?: string[],
+): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
   let qfSmt2: string | undefined = undefined;
-  if (qfLines !== undefined) {
-    const q = qfLines.join("\n") + "\n";
-    if (q.length <= MAX_VC_CHARS) qfSmt2 = q;
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const rendered: string[] = [];
+    let allFit = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        allFit = false;
+        break;
+      }
+      rendered.push(q);
+    }
+    if (allFit) {
+      if (rendered.length === 1) {
+        qfSmt2 = rendered[0];
+      } else {
+        qfParts = rendered;
+      }
+    }
   }
   let refuteSmt2: string | undefined = undefined;
   if (refuteLines !== undefined) {
     const r = refuteLines.join("\n") + "\n";
     if (r.length <= MAX_VC_CHARS) refuteSmt2 = r;
   }
-  return { name, kind, smt2, qfSmt2, refuteSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, refuteSmt2, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -3543,6 +3636,7 @@ export function emitArm64ProofVcs(
   eraseOnly: boolean = false,
   smtOnly: boolean = false,
   fragmentExits: readonly number[] = [],
+  callerStackWindow: ProveCallerStackWindow | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -3713,13 +3807,18 @@ export function emitArm64ProofVcs(
   // Stack window disjointness from all parameter pointer spans. A zero-length pointer span
   // touches no bytes and may sit at any address, including inside the private stack window.
   const privBytes = spec.stackBytes + spec.redZoneBytes;
-  if (privBytes > 0) {
+  const callerWindowTop =
+    callerStackWindow !== null && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : 0;
+  if (privBytes > 0 || callerWindowTop > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
-    const privLo = "(bvsub s0_sp " + bv64Int(privBytes) + ")";
+    const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
+    const stackTop = callerWindowTop > 0 ? "(bvadd s0_sp " + bv64Int(callerWindowTop) + ")" : "s0_sp";
     for (const [, info] of ptrSpanTerms) {
       preAsserts.push(
-        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " s0_sp))",
+        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
       );
     }
   }
@@ -3750,6 +3849,18 @@ export function emitArm64ProofVcs(
     readRegions.push(stackReg);
     writeRegions.push(stackReg);
   }
+  if (callerStackWindow !== null && callerStackWindow.windowBytes > 0) {
+    const cLo =
+      callerStackWindow.forbiddenPrefixBytes === 0
+        ? "s0_sp"
+        : "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes) + ")";
+    const cHi = "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes) + ")";
+    const callerReg: MemRegion = { lo: cLo, hi: cHi, nonEmpty: "true" };
+    readRegions.push(callerReg);
+    if (callerStackWindow.writable) {
+      writeRegions.push(callerReg);
+    }
+  }
 
   // Guarded fold axioms (`n < count`, `count < 2^64 - 1`)
   const nextQuantId = { n: 0 };
@@ -3757,6 +3868,7 @@ export function emitArm64ProofVcs(
     spec,
     entryState: entry.st,
     curState: entry.st,
+    callerStackWindow,
     paramBindings,
     retBindings,
     retExprs,
@@ -3885,8 +3997,8 @@ export function emitArm64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfLines, refuteLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, refuteLines);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -4341,6 +4453,17 @@ export function emitArm64ProofVcs(
   // Entry VCs: 0 -> {cutpoints, ret}
   const entryMemRes = emitMemBoundsVcsForExits("entry", [], [], entryRun.exits);
   if (!entryMemRes.ok) return entryMemRes;
+  const unrolledFoldInfos: UnrolledFoldInfo[] = [];
+  for (let i = 0; i < foldInfos.length; i++) {
+    const fi = foldInfos[i] as FoldAxiomInfo;
+    unrolledFoldInfos.push({
+      fnName: fi.fnName,
+      stepIdx: fi.stepIdx,
+      baseAssert: fi.baseAssert,
+      stepBody: fi.stepBody,
+    });
+  }
+
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
     let goal: string | null = null;
@@ -4367,9 +4490,21 @@ export function emitArm64ProofVcs(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
+    const entryHdr = [...baseHeader, ...ex.decls];
+    const qfUnrolled = buildUnrolledFoldChainParts({
+      headerDecls: entryHdr,
+      preAsserts,
+      foldInfos: unrolledFoldInfos,
+      preInv: null,
+      defs: ex.defs,
+      path: ex.path,
+      goal,
+      maxVcChars: MAX_VC_CHARS,
+    });
+    const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
     const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
     if (!pushed.ok) return pushed;
   }
 
@@ -4456,9 +4591,22 @@ export function emitArm64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const loopHdr = [...baseHeader, ...cr.lpDecls, ...ex.decls];
+        const qfUnrolled = buildUnrolledFoldChainParts({
+          headerDecls: loopHdr,
+          preAsserts,
+          foldInfos: unrolledFoldInfos,
+          preInv: cr.preInv,
+          defs: ex.defs,
+          path: ex.path,
+          goal,
+          hintUnroll: inv.unroll ?? null,
+          maxVcChars: MAX_VC_CHARS,
+        });
+        const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal) : null;
+        const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
         const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
         if (!pushed.ok) return pushed;
       }
     }

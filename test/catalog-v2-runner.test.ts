@@ -488,3 +488,408 @@ test("a file that asks for more planned bytes than the cap is refused", () => {
   if (result.ok) return;
   assert.match(result.message, /planned bytes/);
 });
+
+test("a one-process case refuses a post image before its last step", () => {
+  const parsed = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "two_calls_one_image",
+          buffers: { dst: "00".repeat(8) },
+          same_process: true,
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 1, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "01" + "00".repeat(7) },
+            },
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 2, len: 1 },
+              returns: { dst_out: { param: "dst" } },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const result = parseCases(parsed.value, realContract("core/memset@0.0.0"));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.message, /posts an image in a run with one image/);
+});
+
+test("a one-process case with a single step checks the call it made", () => {
+  /* The helper reports a calls list only for more than one call, so a single-call run has to
+   * fall back to the run's own result or the count check would fail every time. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "one_call",
+          buffers: { dst: "00".repeat(8) },
+          same_process: true,
+          steps: [
+            {
+              params: { dst: { buffer: "dst", offset: 0, len: 8 }, byte: 0x41, len: 2 },
+              returns: { dst_out: { param: "dst" } },
+              post: { dst: "41".repeat(2) + "00".repeat(6) },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/memset@0.0.0");
+  const report = runPublicCases(contract.id, catalogCode("core/memset@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  assert.equal(report.failed, 0, JSON.stringify(report.cases));
+});
+
+test("a one-process case refuses inputs and expectations it could not give one call", () => {
+  /* A vector parameter cannot be set per call, because the stub loads the vector registers once
+   * before the first call. fresnel_schlick takes one, so a same-process case for it is refused
+   * rather than run with the input dropped. */
+  const vectors = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "vector_input",
+          same_process: true,
+          buffers: {},
+          steps: [
+            {
+              params: { f0: { bytes: "00000000000000000000000000000000" }, cos_theta: { bytes: "0000803f" } },
+              returns: { f: { bytes: "00000000000000000000000000000000" } },
+            },
+            {
+              params: { f0: { bytes: "00000000000000000000000000000000" }, cos_theta: { bytes: "0000803f" } },
+              returns: { f: { bytes: "00000000000000000000000000000000" } },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(vectors.ok, true);
+  if (!vectors.ok) return;
+  const fresnel = realContract("shade/fresnel_schlick@0.0.0");
+  const report = runPublicCases(fresnel.id, catalogCode("shade/fresnel_schlick@0.0.0"), vectors.value, "linux-x86_64", fresnel);
+  if (report.host !== "") return;
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /case-same-process-vectors/);
+});
+
+test("a one-process case refuses a register expectation before its last call", () => {
+  /* One trace covers the whole run, so only the final call's other registers are observable. */
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "early_register",
+          same_process: true,
+          buffers: { buf: "313233" },
+          steps: [
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
+              returns: { val: 123, status: 1, consumed: 3 },
+            },
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
+              returns: { val: 123, status: 1, consumed: 3 },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("core/parse_u64_dec@0.0.0");
+  const report = runPublicCases(contract.id, catalogCode("core/parse_u64_dec@0.0.0"), raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return;
+  const failed = report.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(report.cases));
+  assert.match(failed[0]?.detail ?? "", /case-same-process-register/);
+});
+
+// mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; mov edx, 4 ; syscall ; ret -- writes four bytes to fd 4
+const WRITE_FOUR = [0x48, 0x89, 0xfe, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x04, 0x00, 0x00, 0x00, 0xba, 0x04, 0x00, 0x00,
+  0x00, 0x0f, 0x05, 0xc3];
+
+test("a pipe expectation is compared in one spelling, whatever case the case used", () => {
+  /* Uppercase, and written with a separator, which the helper would otherwise read differently. */
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "written in capitals",
+      syscalls: ["write"],
+      pipe_in: "DE_AD BE_EF",
+      pipe_out: "AABBCCDD",
+      buffers: { buf: "00000000" },
+      params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+      returns: { bytes_written: 4 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/write@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  const single = parsed.value.cases[0];
+  assert.ok(single !== undefined, "the case parsed");
+  if (single === undefined) return;
+  assert.equal(single.pipeIn, "deadbeef", "the pipe input is one spelling");
+  assert.equal(single.pipeOut, "aabbccdd", "the expectation is one spelling");
+});
+
+// mov eax, 4 ; ret -- returns at once, writing nothing to the pipe
+const WRITE_NOTHING = [0xb8, 0x04, 0x00, 0x00, 0x00, 0xc3];
+
+test("a case cannot ask for a pipe that stays open", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "open_pipe",
+      syscalls: ["read"],
+      pipe_in: "deadbeef",
+      pipe_in_eof: false,
+      buffers: { buf: "0000" },
+      params: { fd: 3, buf: { buffer: "buf", offset: 0, len: 2 }, count: 2 },
+      returns: { bytes_read: 2 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/read@0.0.0"));
+  assert.equal(parsed.ok, false, "an open pipe is not a case form any more");
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-unknown-key", "the removed flag is refused by name");
+});
+
+test("a case that expects pipe bytes fails when the routine writes none", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "pipe_out_from_a_routine_that_writes_nothing",
+          syscalls: ["write"],
+          pipe_in: "deadbeef",
+          pipe_out: "cafebabe",
+          buffers: { buf: "00000000" },
+          params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+          returns: { bytes_written: 4 },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("sys/write@0.0.0");
+  const report = runPublicCases(contract.id, WRITE_NOTHING, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(report.cases[0]?.detail ?? "", /the pipe holds nothing, the case expects 4 bytes \(cafebabe\)/);
+});
+
+// mov rbx, 40 ; loop: mov eax, 1 ; syscall ; dec rbx ; jnz loop ; ret -- writes the descriptor and
+// buffer the case names forty times, far past what a case can capture
+const WRITE_PAST_THE_CAPTURE = [
+  0x48, 0xc7, 0xc3, 0x28, 0x00, 0x00, 0x00, // mov rbx, 40
+  0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (write)
+  0x0f, 0x05, // syscall
+  0x48, 0xff, 0xcb, // dec rbx
+  0x75, 0xf4, // jnz -12
+  0xc3, // ret
+];
+
+test("a routine that writes past the capture cannot satisfy a shorter expectation", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "writes_more_than_the_capture",
+          syscalls: ["write"],
+          pipe_out: "abab",
+          buffers: { buf: "ab".repeat(4096) },
+          params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4096 }, count: 4096 },
+          returns: { bytes_written: 4096 },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("sys/write@0.0.0");
+  const report = runPublicCases(contract.id, WRITE_PAST_THE_CAPTURE, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(report.cases[0]?.detail ?? "", /wrote past the 2 bytes the case expects/);
+});
+
+// mov eax, 1 (write) ; syscall ; ret -- writes whatever the case's registers name
+const WRITE_AS_THE_CASE_SAYS = [0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+test("a pipe mismatch names sizes and prefixes, never the whole image", () => {
+  const raw = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "short_write_against_a_long_expectation",
+          syscalls: ["write"],
+          pipe_out: "ab".repeat(4096),
+          buffers: { buf: "00000000" },
+          params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+          returns: { bytes_written: 4 },
+        },
+      ]),
+    ),
+  );
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const contract = realContract("sys/write@0.0.0");
+  const report = runPublicCases(contract.id, WRITE_AS_THE_CASE_SAYS, raw.value, "linux-x86_64", contract);
+  if (report.host !== "") return; // no guest on this host
+  const detail = report.cases[0]?.detail ?? "";
+  assert.equal(report.failed, 1, JSON.stringify(report.cases));
+  assert.match(detail, /the pipe holds 4 bytes \(00000000\), the case expects 4096 bytes \(abab/);
+  assert.ok(detail.length < 200, `the message is ${String(detail.length)} characters`);
+});
+
+test("a sink case gives the pipe and checks only the return", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "sink",
+      syscalls: ["write"],
+      pipe_out_sink: true,
+      buffers: { buf: "00000000" },
+      params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+      returns: { bytes_written: 4 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/write@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  const single = parsed.value.cases[0];
+  assert.ok(single !== undefined);
+  if (single === undefined) return;
+  assert.equal(single.pipeOutSink, true);
+  assert.equal(single.pipeOut, undefined, "a sink case states no pipe bytes");
+});
+
+test("a case cannot both expect pipe bytes and discard them", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "both",
+      syscalls: ["write"],
+      pipe_out: "00000000",
+      pipe_out_sink: true,
+      buffers: { buf: "00000000" },
+      params: { fd: 4, buf: { buffer: "buf", offset: 0, len: 4 }, count: 4 },
+      returns: { bytes_written: 4 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/write@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-pipe-out-sink");
+});
+
+test("a case may ask for a writable mapping its contract calls read-only", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [
+      {
+        name: "read_only",
+        buffers: { word: "0300000000000000" },
+        params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+        returns: { status: -11 },
+      },
+      {
+        name: "writable",
+        rw_input: true,
+        buffers: { word: "0300000000000000" },
+        params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+        returns: { status: -11 },
+      },
+    ],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/futex_wait@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  assert.equal(parsed.value.cases[0]?.rwInput, false, "read-only unless the case asks");
+  assert.equal(parsed.value.cases[1]?.rwInput, true, "the case asked for a writable mapping");
+});
+
+test("rw_input only accepts true", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "no",
+      rw_input: false,
+      buffers: { word: "0300000000000000" },
+      params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+      returns: { status: -11 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/futex_wait@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-rw-input");
+});
+
+test("a case names files the guest finds in its fixture directory", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "with_files",
+      syscalls: ["open"],
+      files: { "present.txt": "6869" },
+      buffers: { path: "2f666978747572652f70726573656e742e74787400" },
+      params: { pathname: { buffer: "path", offset: 0, len: 21 }, flags: 0, mode: 0 },
+      returns: { fd: -2 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/open@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.value.cases[0]?.files, { "present.txt": "6869" }, "the file is kept as bytes");
+});
+
+test("a file name a guest could not open is refused", () => {
+  for (const name of ["../escape.txt", "sub/dir.txt", "", "a".repeat(65)]) {
+    const raw = parseJson(JSON.stringify({
+      schema: "zerolang-catalog-cases-v2",
+      cases: [{
+        name: "bad_name",
+        syscalls: ["open"],
+        files: { [name]: "6869" },
+        buffers: { path: "2f666978747572652f612e74787400" },
+        params: { pathname: { buffer: "path", offset: 0, len: 15 }, flags: 0, mode: 0 },
+        returns: { fd: -2 },
+      }],
+    }));
+    assert.equal(raw.ok, true);
+    if (!raw.ok) return;
+    const parsed = parseCases(raw.value, realContract("sys/open@0.0.0"));
+    assert.equal(parsed.ok, false, `the name ${JSON.stringify(name)} is refused`);
+    if (parsed.ok) return;
+    assert.equal(parsed.code, "case-file-name");
+  }
+});

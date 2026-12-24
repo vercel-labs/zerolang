@@ -1,10 +1,11 @@
 /**
- * `zero fmt --file <path> [--check]`: rewrite a hex source in canonical form, or say
- * whether it is already canonical.
+ * `zero fmt --file <path> [--check] [--target <id>] [--fix-sizes [--profile <id>] [--require-padded]]`:
+ * rewrite a hex source in canonical form, or say whether it is already canonical.
  *
- * The formatting and every gate live in `format.ts`. This file reads the path, parses it,
- * hands it over, and either writes the returned text or writes nothing. `--check` never
- * writes: it reports whether a write would happen and exits 1 when one would.
+ * The formatting and every gate live in `format.ts` (and `src/wasm/fix-sizes.ts` when
+ * `--fix-sizes` is passed). This file reads the path, parses it, hands it over, and either
+ * writes the returned text or writes nothing. `--check` never writes: it reports whether a
+ * write would happen and exits 1 when one would.
  *
  * Exit status: 0 when the source is in canonical form after the command (written, or
  * already canonical), 1 when `--check` found unformatted text or the source was refused,
@@ -14,17 +15,25 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { isArm64Target, isLeafTarget } from "../arch/descriptor.ts";
 import { formatArm64Source } from "../arm64/hex-tools.ts";
-import { shellQuoteArgOrNull } from "../project/project.ts";
+import { defaultAbiForTarget, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
+import { fixWasmSourceSizes } from "../wasm/fix-sizes.ts";
 import { formatWasmSource, MAX_WASM_FMT_OUTPUT_CHARS } from "../wasm/hex-tools.ts";
-import { wasmHexTarget } from "../wasm/targets.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, wasmHexTarget, wasmProfileById } from "../wasm/targets.ts";
+import type { WasmProfile } from "../wasm/types.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 
+const BOOLEAN_FMT_FLAGS: readonly string[] = ["check", "fix-sizes", "require-padded", "json"];
+
 type Flag = { name: string; value: string | null };
+
+function isBooleanFmtFlag(name: string): boolean {
+  return BOOLEAN_FMT_FLAGS.indexOf(name) >= 0;
+}
 
 function parse(argv: readonly string[]): Flag[] {
   const flags: Flag[] = [];
@@ -41,6 +50,10 @@ function parse(argv: readonly string[]): Flag[] {
       continue;
     }
     const name = arg.slice(2);
+    if (isBooleanFmtFlag(name)) {
+      flags.push({ name, value: null });
+      continue;
+    }
     const next = index < argv.length ? (argv[index] as string) : null;
     if (next !== null && next.startsWith("--") === false) {
       flags.push({ name, value: next });
@@ -98,6 +111,67 @@ export function formatRepairSuggestion(
   return "the source is not in canonical form; run zero fmt" + targetPart + " --file " + quotedFile;
 }
 
+function formatFixSizesRepairSuggestion(
+  file: string,
+  target: string | null,
+  profile: string | null,
+  requirePadded: boolean,
+  platform: string = process.platform,
+): string {
+  const quotedTarget = target === null ? "" : shellQuoteArgOrNull(target, platform);
+  const quotedProfile = profile === null ? "" : shellQuoteArgOrNull(profile, platform);
+  const quotedFile = shellQuoteArgOrNull(file, platform);
+  if (quotedTarget === null || quotedProfile === null || quotedFile === null) {
+    return "the source needs size or ruler updates, re-run zero fmt --fix-sizes without --check";
+  }
+  const targetPart = target !== null ? " --target " + quotedTarget : "";
+  const profilePart = profile !== null ? " --profile " + quotedProfile : "";
+  const paddedPart = requirePadded ? " --require-padded" : "";
+  return (
+    "the source needs size or ruler updates, run zero fmt" +
+    targetPart +
+    " --fix-sizes" +
+    profilePart +
+    paddedPart +
+    " --file " +
+    quotedFile
+  );
+}
+
+function resolveFixSizesProfile(
+  target: string | null,
+  profileArg: string | null,
+): { ok: true; profile: WasmProfile | null } | { ok: false; message: string } {
+  if (target !== null && isWasmTarget(target)) {
+    const abi = profileArg ?? (defaultAbiForTarget(target) ?? "");
+    const checked = validateWasmTargetAndAbi(target, abi);
+    if (checked.ok === false) {
+      return { ok: false, message: checked.message };
+    }
+    return { ok: true, profile: checked.profile };
+  }
+  if (profileArg !== null) {
+    const resolved = wasmProfileById(profileArg);
+    if (resolved === null) {
+      return { ok: false, message: `unknown wasm profile "${profileArg}"` };
+    }
+    if (target === "wasm32" && (resolved.memory.addressType === "i64" || resolved.threads === true)) {
+      return { ok: false, message: `profile "${profileArg}" is not compatible with target "${target}"` };
+    }
+    if (target === "wasm64" && (resolved.memory.addressType !== "i64" || resolved.threads === true)) {
+      return { ok: false, message: `profile "${profileArg}" is not compatible with target "${target}"` };
+    }
+    if (target === "wasm32-threads" && (resolved.memory.addressType === "i64" || resolved.threads !== true)) {
+      return { ok: false, message: `profile "${profileArg}" is not compatible with target "${target}"` };
+    }
+    if (target === "wasm64-threads" && (resolved.memory.addressType !== "i64" || resolved.threads !== true)) {
+      return { ok: false, message: `profile "${profileArg}" is not compatible with target "${target}"` };
+    }
+    return { ok: true, profile: resolved };
+  }
+  return { ok: true, profile: null };
+}
+
 /**
  * The command itself. `argv` is the argument list after the command name, so
  * `zero fmt --file leaf.hex --check` passes `--file leaf.hex --check`.
@@ -109,10 +183,111 @@ export function runFmt(argv: readonly string[]): number {
     return usageError("fmt needs --file <path>");
   }
   const check = has(flags, "check");
+  const fixSizes = has(flags, "fix-sizes");
+  const profileArg = flagValue(flags, "profile");
+  const hasProfileFlag = has(flags, "profile");
+  const requirePadded = has(flags, "require-padded");
   const target = flagValue(flags, "target");
+
+  if (hasProfileFlag && (profileArg === null || profileArg.length === 0)) {
+    return usageError("fmt --profile needs a profile id");
+  }
+  if (!fixSizes && (hasProfileFlag || requirePadded)) {
+    return usageError("--profile and --require-padded require --fix-sizes");
+  }
   const wasm = wasmHexTarget(target);
   if (target !== null && !isLeafTarget(target) && wasm === null) {
     return usageError(`unknown target "${target}"`);
+  }
+
+  const isThreads = wasm?.threads === true;
+  const isWasm64 = wasm?.arch === "wasm64";
+
+  if (fixSizes) {
+    if (target !== null && wasm === null) {
+      return usageError("--fix-sizes requires a WebAssembly --target or --profile");
+    }
+    if (target === null && profileArg === null) {
+      return usageError("--fix-sizes requires a WebAssembly --target or --profile");
+    }
+    const resolved = resolveFixSizesProfile(target, profileArg);
+    if (resolved.ok === false) {
+      return usageError(resolved.message);
+    }
+    const profile = resolved.profile;
+
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + file + ": " + (error as Error).message);
+    }
+
+    const allowMemory64 = profile !== null ? profile.memory.addressType === "i64" : isWasm64;
+    const allowThreads = profile !== null ? profile.threads === true : isThreads;
+    const allowSimd = profile !== null ? profile.simd : true;
+
+    const fixed = fixWasmSourceSizes(text, file, {
+      profile,
+      simd: allowSimd,
+      memory64: allowMemory64,
+      threads: allowThreads,
+      requirePadded,
+      maxOutputChars: MAX_WASM_FMT_OUTPUT_CHARS,
+    });
+    if (fixed.ok === false) {
+      emit(JSON.stringify({
+        ok: false,
+        code: fixed.code,
+        message: fixed.message,
+        line: fixed.line,
+        file,
+        section: fixed.section ?? null,
+        funcIndex: fixed.funcIndex ?? null,
+        offset: fixed.offset ?? null,
+        bytesHex: fixed.bytesHex ?? null,
+      }, null, 2));
+      return EXIT_REFUSED;
+    }
+
+    if (fixed.changed === false) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "format-ok",
+        message: "the source is in canonical form",
+        changed: false,
+        check,
+        ...fixed.report,
+      }, null, 2));
+      return EXIT_OK;
+    }
+
+    if (check) {
+      emit(JSON.stringify({
+        ok: false,
+        code: "not-formatted",
+        message: formatFixSizesRepairSuggestion(file, target, profileArg, requirePadded),
+        changed: true,
+        check: true,
+        ...fixed.report,
+      }, null, 2));
+      return EXIT_REFUSED;
+    }
+
+    try {
+      writeFileSync(file, fixed.text);
+    } catch (error) {
+      return usageError("cannot write " + file + ": " + (error as Error).message);
+    }
+    emit(JSON.stringify({
+      ok: true,
+      code: "formatted",
+      message: "the source was written in canonical form",
+      changed: true,
+      check: false,
+      ...fixed.report,
+    }, null, 2));
+    return EXIT_OK;
   }
 
   let text: string;
@@ -135,7 +310,7 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   const formatted = wasm !== null
-    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, wasm.arch === "wasm64", wasm.threads === true)
+    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads)
     : isArm64Target(target)
       ? formatArm64Source(parsed.map, text)
       : formatSource(parsed.map, text);

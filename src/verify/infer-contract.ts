@@ -32,7 +32,8 @@ import {
 import { structureStates, type LeafFacts } from "./bounds.ts";
 import { callWritesRegs, type CallContext, type CallTarget } from "./calls.ts";
 import { buildCfg, dominates, type Cfg } from "./cfg.ts";
-import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
+import { MAX_TRACKED, isInt, type FlowState, type ForeignAbiVerifyContext, type RegVal } from "./domain.ts";
+import type { JumpTableContext } from "./jump-tables.ts";
 import { verifyLeaf, type VerifyResult } from "./index.ts";
 import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
 
@@ -52,6 +53,8 @@ export type InferContractOptions = {
   profile?: LeafProfile;
   callCtx?: CallContext | null;
   overrides?: ContractOverrides | null;
+  jumpTableCtx?: JumpTableContext | null;
+  abiCtx?: ForeignAbiVerifyContext | null;
 };
 
 export type InferContractResult =
@@ -1305,7 +1308,17 @@ export function inferContract(
     };
   }
 
-  const initialVerify = verifyLeaf(bytes, profile, callCtx, initialCandidate);
+  const initialVerify = verifyLeaf(
+    bytes,
+    profile,
+    callCtx,
+    initialCandidate,
+    null,
+    "bytes",
+    null,
+    options.jumpTableCtx ?? null,
+    options.abiCtx ?? null,
+  );
   if (initialVerify.ok === false || initialVerify.facts === null) {
     return {
       ok: false,
@@ -1582,7 +1595,17 @@ export function inferContract(
 
   // 6. Fail-closed verification: run full `verifyLeaf` (including independent second decoder)
   //    against the final inferred contract!
-  const verified = verifyLeaf(bytes, profile, callCtx, finalCandidate);
+  const verified = verifyLeaf(
+    bytes,
+    profile,
+    callCtx,
+    finalCandidate,
+    null,
+    "bytes",
+    null,
+    options.jumpTableCtx ?? null,
+    options.abiCtx ?? null,
+  );
   if (verified.ok === false || verified.facts === null) {
     return {
       ok: false,

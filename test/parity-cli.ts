@@ -180,6 +180,14 @@ const STEPS: Step[] = [
   // CI --min gate pass and fail parity.
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min", "90", "--min-branches", "66.66"] },
   { args: (dir) => ["coverage", "report", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--min-branches", "66.67"] },
+  // Cobertura XML export parity.
+  { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "cobertura", "-o", join(dir, "arm64-cobertura.xml")] },
+  // Promoted hex-index commands (index, search, slice) and --scope check output parity.
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex"] },
+  { args: () => ["search", "--file", "examples/wc/src/x86_64/wc.hex", "--label", "print_one"] },
+  { args: () => ["slice", "--file", "examples/wc/src/x86_64/wc.hex", "--routine", "put_num", "--raw"] },
+  { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one"] },
+  { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--scope", "lines:1..5"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

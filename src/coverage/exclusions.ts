@@ -11,7 +11,7 @@
  * - Execution disproves exclusion (`cov-exclusion-executed`)
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import {
   MAX_JSON_CHARS,
@@ -80,7 +80,8 @@ const POLICY_ALLOWED_KEYS: readonly string[] = [
 
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+const BASE_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+const REGULAR_READ_FLAGS: number = BASE_READ_FLAGS | O_NOFOLLOW_FLAG;
 
 function checkAllowedKeys(obj: JsonObject, allowed: readonly string[], label: string): string | null {
   for (let i = 0; i < obj.keys.length; i++) {
@@ -107,10 +108,34 @@ function isSha256Ref(s: string): boolean {
   return true;
 }
 
-function readBoundedNoFollow(path: string, label: string): { ok: true; text: string } | { ok: false; code: string; message: string } {
+export function readBoundedNoFollow(
+  path: string,
+  label: string,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): { ok: true; text: string } | { ok: false; code: string; message: string } {
+  if (noFollowFlag === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          code: "cov-exclusions-invalid",
+          message: label + " must not be a symbolic link: " + path,
+        };
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        code: "cov-exclusions-invalid",
+        message: "cannot read " + label + " " + path + ": " + detail,
+      };
+    }
+  }
   let fd = -1;
+  const openFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? REGULAR_READ_FLAGS : BASE_READ_FLAGS | noFollowFlag;
   try {
-    fd = openSync(path, REGULAR_READ_FLAGS);
+    fd = openSync(path, openFlags);
   } catch (err) {
     return {
       ok: false,

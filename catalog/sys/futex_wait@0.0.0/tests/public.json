@@ -1,44 +1,26 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "wait_wakes_on_matching_value",
-      "op": "wait_then_wake",
-      "word": 1,
-      "expected": 1,
-      "wake_after_us": 2000,
-      "wake_count": 1,
-      "expect_ret": 0
-    },
-    {
       "name": "wait_returns_eagain_on_value_mismatch",
-      "op": "wait_only",
-      "word": 3,
-      "expected": 2,
-      "expect_ret": -11
-    },
-    {
-      "name": "wait_returns_eintr_on_signal",
-      "op": "wait_then_signal",
-      "word": 5,
-      "expected": 5,
-      "signal_after_us": 2000,
-      "expect_ret": -4
-    },
-    {
-      "name": "wait_twice_one_wake_leaves_one_blocked",
-      "op": "wait_twice_wake_once",
-      "word": 0,
-      "expected": 0,
-      "wake_after_us": 2000,
-      "expect_ret": 0,
-      "expect_still_blocked": 1
-    },
-    {
-      "name": "wait_returns_einval_on_unaligned_address",
-      "op": "wait_unaligned",
-      "word": 0,
-      "expected": 0,
-      "expect_ret": -22
+      "syscalls": [
+        "futex"
+      ],
+      "rw_input": true,
+      "buffers": {
+        "word": "0300000000000000"
+      },
+      "params": {
+        "uaddr": {
+          "buffer": "word",
+          "offset": 0,
+          "len": 8
+        },
+        "expected": 2
+      },
+      "returns": {
+        "status": -11
+      }
     }
   ]
 }

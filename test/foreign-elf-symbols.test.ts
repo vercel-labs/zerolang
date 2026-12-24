@@ -449,13 +449,63 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       ok: boolean;
       verdict: string;
       target: string;
-      elf_symbol: { symbol: string; verification_subject_digest: string };
+      subject: { image_sha256: string; slice_offset: number; slice_length: number };
+      elf_symbol: { symbol: string; vaddr: number; file_offset: number; verification_subject_digest: string };
     };
     assert.equal(proveJson.ok, true);
     assert.equal(proveJson.verdict, "EMITTED");
     assert.equal(proveJson.target, "linux-aarch64");
     assert.equal(proveJson.elf_symbol.symbol, "ret42");
     assert.match(proveJson.elf_symbol.verification_subject_digest, /^sha256:[0-9a-f]{64}$/);
+    // Regression: proof subject.slice_offset MUST be the ELF file offset (not vaddr), matching the hashed ELF bytes!
+    assert.equal(proveJson.subject.slice_offset, proveJson.elf_symbol.file_offset);
+    assert.equal(proveJson.subject.slice_length, RET42_ARM64.length);
+    assert.deepEqual(
+      Array.from(armElf.subarray(proveJson.subject.slice_offset, proveJson.subject.slice_offset + proveJson.subject.slice_length)),
+      RET42_ARM64,
+    );
+
+    // Explicit vaddr !== file_offset regression (ET_EXEC with codeVa = 0x401000, fileOffset = 0x1000)
+    const highVaElf = buildSyntheticElf({
+      elfType: 2,
+      machine: 183,
+      codeVa: 0x401000,
+      codeBytes: RET42_ARM64,
+      symbols: [{ name: "ret42_hi", vaddr: 0x401000, size: RET42_ARM64.length }],
+    });
+    const highVaPath = join(dir, "arm64-highva.elf");
+    writeFileSync(highVaPath, highVaElf);
+    const highVaProve = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      highVaPath,
+      "--symbol",
+      "ret42_hi",
+      "--spec",
+      specPath,
+      "--solver",
+      "none",
+    ]);
+    assert.equal(highVaProve.status, 0, highVaProve.stderr + highVaProve.stdout);
+    const highVaJson = JSON.parse(highVaProve.stdout) as {
+      ok: boolean;
+      subject: { slice_offset: number; slice_length: number };
+      elf_symbol: { vaddr: number; file_offset: number };
+    };
+    assert.equal(highVaJson.ok, true);
+    assert.equal(highVaJson.elf_symbol.vaddr, 0x401000);
+    assert.notEqual(highVaJson.elf_symbol.vaddr, highVaJson.elf_symbol.file_offset);
+    assert.equal(highVaJson.subject.slice_offset, highVaJson.elf_symbol.file_offset);
+    assert.deepEqual(
+      Array.from(
+        highVaElf.subarray(
+          highVaJson.subject.slice_offset,
+          highVaJson.subject.slice_offset + highVaJson.subject.slice_length,
+        ),
+      ),
+      RET42_ARM64,
+    );
   });
 });
 
@@ -888,6 +938,93 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
     assert.equal(badJson.ok, false);
     assert.equal(badJson.code, "prove-callee-bytes-mismatch");
 
+    // Negative 2 (regression): when caller vaddr (0x401000) !== fileOffset (0x1000),
+    // callee validation MUST use caller vaddr (0x401000 + 0x4000 = VA 0x405000), NOT fileOffset
+    // (0x1000 + 0x4000 = VA 0x5000), even when decoy executable bytes sit at VA 0x5000!
+    // Meanwhile, proof subject.slice_offset MUST still equal fileOffset (0x1000).
+    const hiOut = new Uint8Array(out.length);
+    hiOut.set(out);
+    w16(hiOut, 16, 2); // ET_EXEC
+    w64(hiOut, 24, 0x401000);
+    // Replace the 3 PT_LOADs:
+    //   seg 1: caller at VA 0x401000 -> file 0x1000
+    //   seg 2: real callee at VA 0x405000 -> file 0x2000 (xor eax, eax; ret)
+    //   seg 3: DECOY executable segment at VA 0x5000 (callerFileOffset + 0x4000) -> file 0x5000 (mov eax, 42; ret)
+    const hiPhdrs = [
+      { flags: 5, off: 0x1000, va: 0x401000, sz: callerBytes.length },
+      { flags: 5, off: 0x2000, va: 0x405000, sz: realCalleeBytes.length },
+      { flags: 5, off: 0x5000, va: 0x5000, sz: decoyCalleeBytes.length },
+    ];
+    for (let i = 0; i < hiPhdrs.length; i++) {
+      const p = hiPhdrs[i]!;
+      const at = 64 + i * 56;
+      w32(hiOut, at, 1);
+      w32(hiOut, at + 4, p.flags);
+      w64(hiOut, at + 8, p.off);
+      w64(hiOut, at + 16, p.va);
+      w64(hiOut, at + 24, p.va);
+      w64(hiOut, at + 32, p.sz);
+      w64(hiOut, at + 40, p.sz);
+      w64(hiOut, at + 48, 0x1000);
+    }
+    // Update symbol caller_fn st_value -> 0x401000 and section .text sh_addr -> 0x401000
+    w64(hiOut, symtabOff + 32, 0x401000);
+    w64(hiOut, shoff + 1 * 64 + 16, 0x401000);
+    const hiElfPath = join(dir, "split-highva-decoy.elf");
+    writeFileSync(hiElfPath, hiOut);
+
+    const hiDecoyRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      hiElfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${decoyHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(hiDecoyRes.status, 1, hiDecoyRes.stdout + hiDecoyRes.stderr);
+    const hiDecoyJson = JSON.parse(hiDecoyRes.stdout) as { ok: boolean; code: string };
+    assert.equal(hiDecoyJson.ok, false);
+    assert.equal(hiDecoyJson.code, "prove-callee-bytes-mismatch");
+
+    const hiRealRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      hiElfPath,
+      "--symbol",
+      "caller_fn",
+      "--spec",
+      foldSpecPath,
+      "--hints",
+      hintsPath,
+      "--callee",
+      `0x4000:${realHexPath}:${foldSpecPath}:${hintsPath}`,
+      "--smt-only",
+      "--no-cache",
+      "--solver",
+      "none",
+    ]);
+    assert.equal(hiRealRes.status, 0, hiRealRes.stdout + hiRealRes.stderr);
+    const hiRealJson = JSON.parse(hiRealRes.stdout) as {
+      ok: boolean;
+      subject: { slice_offset: number; slice_length: number };
+      elf_symbol: { vaddr: number; file_offset: number };
+    };
+    assert.equal(hiRealJson.ok, true);
+    assert.equal(hiRealJson.elf_symbol.vaddr, 0x401000);
+    assert.equal(hiRealJson.elf_symbol.file_offset, 0x1000);
+    assert.equal(hiRealJson.subject.slice_offset, 0x1000);
+
     // Negative 2: target landing in non-executable rodata VA 0x3000 (offset +0x2000) MUST be refused.
     const roTargetRes = runCli([
       "--experimental=prove",
@@ -1041,6 +1178,170 @@ test("security: aliased read-only PT_LOAD file ranges fail closed with elf-rodat
     assert.equal(ra.ok, false);
     if (!ra.ok) assert.equal(ra.code, "elf-rodata-limit");
   }
+});
+
+test("security: aliased allocated relocation sections and zero-width reloc floods fail closed within work cap", () => {
+  // 1. Bounded-size static ELF (no PT_DYNAMIC) with 2,500 SHF_ALLOC SHT_REL sections all
+  // aliasing the same 4 KiB page of 256 R_X86_64_NONE entries (640,000 entries > MAX_ELF_RELOCS).
+  const aliasCount = 2500;
+  const relPageSize = 4096; // 256 SHT_REL entries (16 bytes each), all zero => R_X86_64_NONE
+  const shoff = 0x3000;
+  const shCount = 2 + aliasCount;
+  const aliasedRel = new Uint8Array(shoff + shCount * 64);
+  aliasedRel[0] = 0x7f;
+  aliasedRel[1] = 0x45;
+  aliasedRel[2] = 0x4c;
+  aliasedRel[3] = 0x46;
+  aliasedRel[4] = 2; // ELF64
+  aliasedRel[5] = 1; // LE
+  aliasedRel[6] = 1;
+  w16(aliasedRel, 16, 2); // ET_EXEC
+  w16(aliasedRel, 18, 62); // x86_64
+  w32(aliasedRel, 20, 1);
+  w64(aliasedRel, 24, 0x1000);
+  w64(aliasedRel, 32, 64);
+  w64(aliasedRel, 40, shoff);
+  w16(aliasedRel, 52, 64);
+  w16(aliasedRel, 54, 56);
+  w16(aliasedRel, 56, 2); // 1 RX + 1 RW PT_LOAD
+  w16(aliasedRel, 58, 64);
+  w16(aliasedRel, 60, shCount);
+  // phdr 0: RX code at 0x1000
+  w32(aliasedRel, 64, 1);
+  w32(aliasedRel, 68, 5);
+  w64(aliasedRel, 72, 0x1000);
+  w64(aliasedRel, 80, 0x1000);
+  w64(aliasedRel, 88, 0x1000);
+  w64(aliasedRel, 96, SUM_LEAF_X64.length);
+  w64(aliasedRel, 104, SUM_LEAF_X64.length);
+  w64(aliasedRel, 112, 0x1000);
+  // phdr 1: RW page at 0x2000 holding 256 zeroed SHT_REL entries
+  w32(aliasedRel, 120, 1);
+  w32(aliasedRel, 124, 6);
+  w64(aliasedRel, 128, 0x2000);
+  w64(aliasedRel, 136, 0x2000);
+  w64(aliasedRel, 144, 0x2000);
+  w64(aliasedRel, 152, relPageSize);
+  w64(aliasedRel, 160, relPageSize);
+  w64(aliasedRel, 168, 0x1000);
+  for (let i = 0; i < SUM_LEAF_X64.length; i++) aliasedRel[0x1000 + i] = SUM_LEAF_X64[i]!;
+  // shdr 1: .text
+  w32(aliasedRel, shoff + 64 + 4, 1);
+  w64(aliasedRel, shoff + 64 + 8, 6);
+  w64(aliasedRel, shoff + 64 + 16, 0x1000);
+  w64(aliasedRel, shoff + 64 + 24, 0x1000);
+  w64(aliasedRel, shoff + 64 + 32, SUM_LEAF_X64.length);
+  // shdr 2..2+aliasCount-1: aliased SHF_ALLOC SHT_REL sections all at VA/off 0x2000
+  for (let i = 0; i < aliasCount; i++) {
+    const at = shoff + (2 + i) * 64;
+    w32(aliasedRel, at + 4, 9); // SHT_REL
+    w64(aliasedRel, at + 8, 2); // SHF_ALLOC
+    w64(aliasedRel, at + 16, 0x2000);
+    w64(aliasedRel, at + 24, 0x2000);
+    w64(aliasedRel, at + 32, relPageSize);
+    w64(aliasedRel, at + 56, 16);
+  }
+  const aliasedRes = parseForeignElf(aliasedRel);
+  assert.equal(aliasedRes.ok, false, "overlapping SHF_ALLOC SHT_REL sections must be rejected");
+
+  // 2. Same attack with SHT_RELR empty bitmap words (base + 511 empty bitmaps x 1100 aliases).
+  const aliasedRelr = new Uint8Array(aliasedRel);
+  w64(aliasedRelr, 0x2000, 0x2000); // base word (even)
+  for (let w = 1; w < relPageSize / 8; w++) {
+    w64(aliasedRelr, 0x2000 + w * 8, 1); // empty bitmap word (odd, zero high bits)
+  }
+  for (let i = 0; i < aliasCount; i++) {
+    const at = shoff + (2 + i) * 64;
+    w32(aliasedRelr, at + 4, 19); // SHT_RELR
+    w64(aliasedRelr, at + 56, 8);
+  }
+  const aliasedRelrRes = parseForeignElf(aliasedRelr);
+  assert.equal(aliasedRelrRes.ok, false, "overlapping SHF_ALLOC SHT_RELR sections must be rejected");
+
+  // 3. Non-overlapping DT_REL + DT_JMPREL totaling 600,000 R_X86_64_NONE entries (> MAX_ELF_RELOCS)
+  // must still hit the per-entry work cap even though width === 0 pushes zero byte intervals.
+  const entriesEach = 300_000;
+  const tableBytes = entriesEach * 16; // 4,800,000 bytes each
+  const dynOff = 0x2000;
+  const rel1Off = 0x3000;
+  const rel2Off = rel1Off + tableBytes;
+  const bigRwSize = (rel2Off + tableBytes) - dynOff;
+  const nonOverlap = new Uint8Array(rel2Off + tableBytes);
+  nonOverlap[0] = 0x7f;
+  nonOverlap[1] = 0x45;
+  nonOverlap[2] = 0x4c;
+  nonOverlap[3] = 0x46;
+  nonOverlap[4] = 2;
+  nonOverlap[5] = 1;
+  nonOverlap[6] = 1;
+  w16(nonOverlap, 16, 3); // ET_DYN
+  w16(nonOverlap, 18, 62);
+  w32(nonOverlap, 20, 1);
+  w64(nonOverlap, 24, 0x1000);
+  w64(nonOverlap, 32, 64);
+  w16(nonOverlap, 52, 64);
+  w16(nonOverlap, 54, 56);
+  w16(nonOverlap, 56, 3); // RX + RW + PT_DYNAMIC
+  // phdr 0: RX
+  w32(nonOverlap, 64, 1);
+  w32(nonOverlap, 68, 5);
+  w64(nonOverlap, 72, 0x1000);
+  w64(nonOverlap, 80, 0x1000);
+  w64(nonOverlap, 88, 0x1000);
+  w64(nonOverlap, 96, SUM_LEAF_X64.length);
+  w64(nonOverlap, 104, SUM_LEAF_X64.length);
+  w64(nonOverlap, 112, 0x1000);
+  for (let i = 0; i < SUM_LEAF_X64.length; i++) nonOverlap[0x1000 + i] = SUM_LEAF_X64[i]!;
+  // phdr 1: RW covering dyn + rel1 + rel2
+  w32(nonOverlap, 120, 1);
+  w32(nonOverlap, 124, 6);
+  w64(nonOverlap, 128, dynOff);
+  w64(nonOverlap, 136, dynOff);
+  w64(nonOverlap, 144, dynOff);
+  w64(nonOverlap, 152, bigRwSize);
+  w64(nonOverlap, 160, bigRwSize);
+  w64(nonOverlap, 168, 0x1000);
+  // PT_DYNAMIC entries: DT_REL, DT_RELSZ, DT_RELENT, DT_JMPREL, DT_PLTRELSZ, DT_PLTREL=DT_REL, DT_NULL
+  const dynPairs: [number, number][] = [
+    [17, rel1Off],
+    [18, tableBytes],
+    [19, 16],
+    [23, rel2Off],
+    [2, tableBytes],
+    [20, 17],
+    [0, 0],
+  ];
+  const dynSize = dynPairs.length * 16;
+  for (let i = 0; i < dynPairs.length; i++) {
+    w64(nonOverlap, dynOff + i * 16, dynPairs[i]![0]);
+    w64(nonOverlap, dynOff + i * 16 + 8, dynPairs[i]![1]);
+  }
+  // phdr 2: PT_DYNAMIC
+  w32(nonOverlap, 176, 2);
+  w32(nonOverlap, 180, 6);
+  w64(nonOverlap, 184, dynOff);
+  w64(nonOverlap, 192, dynOff);
+  w64(nonOverlap, 200, dynOff);
+  w64(nonOverlap, 208, dynSize);
+  w64(nonOverlap, 216, dynSize);
+  w64(nonOverlap, 224, 8);
+
+  const zeroWidthRes = parseForeignElf(nonOverlap);
+  assert.equal(zeroWidthRes.ok, false, "zero-width relocation entries must still count toward MAX_ELF_RELOCS");
+  if (!zeroWidthRes.ok) assert.equal(zeroWidthRes.code, "elf-reloc-unsupported");
+
+  // 4. Overlapping PT_DYNAMIC relocation tables (DT_RELA and DT_JMPREL aliasing the same VA) must be rejected.
+  const overlapDyn = buildSyntheticElf({
+    dynamicRelas: [{ offset: 0x3500, rType: 8 }],
+    extraDynamicTags: [
+      [23, 0x3100], // DT_JMPREL -> same VA as DT_RELA
+      [2, 24],      // DT_PLTRELSZ
+      [20, 7],      // DT_PLTREL = DT_RELA
+    ],
+  });
+  const overlapDynRes = parseForeignElf(overlapDyn);
+  assert.equal(overlapDynRes.ok, false, "overlapping PT_DYNAMIC relocation tables must be rejected");
+  if (!overlapDynRes.ok) assert.equal(overlapDynRes.code, "elf-reloc-conflict");
 });
 
 test("security: verify-leaf --elf with a rodata-bearing contract validates RIP-relative reads against PT_LOAD read-only segments only", () => {

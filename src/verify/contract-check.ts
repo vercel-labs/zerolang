@@ -844,7 +844,7 @@ export function checkReturnValue(
   profile: LeafProfile,
 ): Violation | null {
   const arch = archForLeaf(profile.target);
-  if (ret.kind === "f32" || ret.kind === "vec4f") {
+  if (ret.kind === "f32" || ret.kind === "f64" || ret.kind === "vec4f") {
     if (!profileAllowsVector(profile.id)) {
       return refuse(
         "return-value",
@@ -1166,7 +1166,7 @@ export function checkTailCallContractCompat(
   }
 
   for (const ret of callerContract.abi.returns) {
-    if (ret.kind === "f32" || ret.kind === "vec4f") {
+    if (ret.kind === "f32" || ret.kind === "f64" || ret.kind === "vec4f") {
       if (!profileAllowsVector(profile.id)) {
         return refuse(
           "return-value",

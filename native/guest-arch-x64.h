@@ -68,6 +68,11 @@ static int g_entry_vecs_given __attribute__((used));
  * loads them, so a readback alone reports what the guest left there rather than a table the
  * stub never wrote. */
 static int g_store_vecs __attribute__((used));
+/* Opt-in foreign ABI entry state (all zero / -1 for default .hex leaf runs). */
+static uint64_t g_foreign_rbx __attribute__((used));
+static int g_foreign_load_rbx __attribute__((used));
+static int g_foreign_zero_xmm15 __attribute__((used));
+static int64_t g_foreign_ret_stack_off __attribute__((used)) = -1;
 
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
@@ -106,11 +111,24 @@ __asm__(".text\n"
         "  movdqu g_entry_vecs+224(%rip), %xmm14\n"
         "  movdqu g_entry_vecs+240(%rip), %xmm15\n"
         "1:\n"
+        "  cmpl $0, g_foreign_load_rbx(%rip)\n"
+        "  je 3f\n"
+        "  movq g_foreign_rbx(%rip), %rbx\n"
+        "3:\n"
+        "  cmpl $0, g_foreign_zero_xmm15(%rip)\n"
+        "  je 4f\n"
+        "  pxor %xmm15, %xmm15\n"
+        "4:\n"
         "  movq g_entry_stack(%rip), %rsp\n"
         ".globl guest_trap_after_setup\n"
         "guest_trap_after_setup:\n"
         "  int3\n"
         "  callq *g_entry_code(%rip)\n"
+        "  movq g_foreign_ret_stack_off(%rip), %r10\n"
+        "  cmpq $0, %r10\n"
+        "  jl 5f\n"
+        "  movq (%rsp, %r10, 1), %rax\n"
+        "5:\n"
         "  cmpl $0, g_store_vecs(%rip)\n"
         "  je 2f\n"
         "  movdqu %xmm0, g_ret_vecs+0(%rip)\n"
@@ -283,9 +301,14 @@ static inline void guest_adjust_trap_pc(const uint8_t *code, uint64_t code_len, 
   }
 }
 
+/* Whether the current SIGTRAP stop came from an x86-64 software breakpoint (`int3`, which
+ * Linux delivers with `SI_KERNEL = 0x80`), as opposed to a single-step stop (`TRAP_TRACE = 2`,
+ * or `TRAP_BRKPT = 1` when stepping across `syscall` or signal-handler entry). */
 static inline int guest_is_brkpt_stop(int pid) {
-  (void)pid;
-  return 0;
+  siginfo_t si;
+  memset(&si, 0, sizeof si);
+  if (ptrace(PTRACE_GETSIGINFO, pid, NULL, &si) != 0) return 0;
+  return si.si_code == SI_KERNEL;
 }
 
 /* ---- hardware debug registers ---------------------------------------- */

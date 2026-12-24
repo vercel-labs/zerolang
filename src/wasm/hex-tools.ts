@@ -212,8 +212,9 @@ function renderWasm(
   spans: readonly WasmDecodedSpan[],
   map: ByteSourceMap,
   maxOutputChars: number = MAX_WASM_FMT_OUTPUT_CHARS,
+  forcedOrigin: number | null = null,
 ): { ok: true; text: string; report: FormatReport } | { ok: false; code: string; message: string; line: number | null } {
-  const origin = originOf(map, null);
+  const origin = originOf(map, forcedOrigin);
   const fields = new Map<number, string>();
   let codeLines = 0;
   let dataLines = 0;
@@ -349,13 +350,14 @@ export function formatWasmSource(
   maxOutputChars: number = MAX_WASM_FMT_OUTPUT_CHARS,
   memory64: boolean = false,
   threads: boolean = false,
+  forcedOrigin: number | null = null,
 ): FormatResult {
   const decoded = decodeWasmSpans(map, allowSimd, memory64, threads);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
 
-  const first = renderWasm(decoded.spans, map, maxOutputChars);
+  const first = renderWasm(decoded.spans, map, maxOutputChars, forcedOrigin);
   if (first.ok === false) {
     return first;
   }
@@ -384,7 +386,7 @@ export function formatWasmSource(
   }
 
   const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64, threads);
-  const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars) : null;
+  const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars, forcedOrigin) : null;
   if (secondRes !== null && secondRes.ok === false) {
     return secondRes;
   }

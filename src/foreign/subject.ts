@@ -81,6 +81,9 @@ export type ElfSymbolProvenance = {
   checked_reloc_count: number;
   reloc_audit_digest: string;
   ro_region_count: number;
+  abi_id: string;
+  signature_id: string | null;
+  caller_stack_bytes: number;
   verification_subject_digest: string;
 };
 

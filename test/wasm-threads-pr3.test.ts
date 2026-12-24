@@ -163,7 +163,7 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
   writeFileSync(hex32Path, toHexLines(mod32), "utf8");
 
   // 1. hex-index index on full threads module .hex
-  const rIdx = runCli(["--experimental=hex-index", "index", "--file", hex32Path, "--target", "wasm32-core-threads"]);
+  const rIdx = runCli(["index", "--file", hex32Path, "--target", "wasm32-core-threads"]);
   assert.equal(rIdx.status, 0, rIdx.stdout + rIdx.stderr);
   const idxJson = JSON.parse(rIdx.stdout) as { ok: boolean; target: string; routines: { name: string }[] };
   assert.equal(idxJson.ok, true);
@@ -172,7 +172,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
 
   // 2. hex-index search finds atomic opClass, memory reads, and memory writes
   const rSearchAtomic = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     hex32Path,
@@ -190,7 +189,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
   assert.equal(distinctAtomic.size, 67, "expected all 67 distinct 0xfe opcodes in corpus module");
 
   const rSearchWrite = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     hex32Path,
@@ -209,7 +207,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
 
   // 3. hex-index slice on threads module
   const rSlice = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     hex32Path,
@@ -222,7 +219,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
 
   // 4. Scoped lint, lint-offsets, and validate-wasm (.hex and .wasm, 32-bit and 64-bit)
   const rScLint = runCli([
-    "--experimental=hex-index",
     "lint",
     "--scope",
     "atomics67",
@@ -234,7 +230,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
   assert.equal(rScLint.status, 0, rScLint.stdout + rScLint.stderr);
 
   const rScOff = runCli([
-    "--experimental=hex-index",
     "lint-offsets",
     "--scope",
     "atomics67",
@@ -246,7 +241,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
   assert.equal(rScOff.status, 0, rScOff.stdout + rScOff.stderr);
 
   const rScVal32 = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--scope",
     "atomics67",
@@ -258,7 +252,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
   assert.equal(rScVal32.status, 0, rScVal32.stdout + rScVal32.stderr);
 
   const rScVal64 = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--scope",
     "atomics67",
@@ -271,7 +264,6 @@ test("hex-index index, search, slice, and scoped lint/lint-offsets/validate-wasm
 
   // 5. Negative: scoped verify-wasm-leaf remains strictly refused fail-closed
   const rScVerify = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--scope",
     "atomics67",

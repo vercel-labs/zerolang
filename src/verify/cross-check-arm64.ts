@@ -251,7 +251,7 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
     return "neon_shift";
   }
   if (m === "shrn" || m === "shrn2" || m === "xtn" || m === "xtn2") return "neon_narrow";
-  if (m === "addp") return "neon_pairwise";
+  if (m === "addp" || m === "saddlp" || m === "uaddlp" || m === "sadalp" || m === "uadalp") return "neon_pairwise";
   if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
   if (
     m === "cnt" || m === "abs" || m === "mla" || m === "mls" ||

@@ -69,6 +69,9 @@ Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (
 | `--elf <path>` | one of `--hex`, `--file`, or `--elf` | ELF64 binary to extract a symbol from (requires `--symbol`) |
 | `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
 | `--symbol-va <int\|0xhex>` | no | Disambiguate a duplicate symbol name inside `--elf` |
+| `--abi <id>` | no | Opt-in foreign ABI descriptor (`zerolang-leaf-v1`, `sysv`, `aapcs64`, `go-internal`, `go-abi0`). Defaults to `zerolang-leaf-v1` |
+| `--signature <id>` | no | Opt-in foreign leaf signature (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`, `u64-to-u64`) |
+| `--caller-stack-bytes <n>` | no | Opt-in caller-owned stack window in bytes above the forbidden return-address prefix (multiple of 8 up to 4096) |
 | `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` (auto-detected from `--elf`) |
 | `--profile <id>` | no | Verifier profile id |
 | `--id <domain/name>` | no | Contract identifier (defaults to `inferred/routine`) |
@@ -125,6 +128,9 @@ to execute the verified leaf in the emulator. For a packaged executable, use
 | `--elf <path>` | one of `--hex`, `--file`, or `--elf` | An ELF64 binary to extract one relocation-free function symbol from (requires `--symbol`). Adds an `elf_symbol` provenance object with `verification_subject_digest` |
 | `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
 | `--symbol-va <int\|0xhex>` | no | Virtual address to disambiguate a duplicate symbol name inside `--elf` |
+| `--abi <id>` | no | Opt-in foreign ABI descriptor (`zerolang-leaf-v1`, `sysv`, `aapcs64`, `go-internal`, `go-abi0`). Default behavior for `.hex` inputs is unchanged when omitted |
+| `--signature <id>` | no | Opt-in foreign leaf signature (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`, `u64-to-u64`). Pass `--contract <path>` for custom signatures |
+| `--caller-stack-bytes <n>` | no | Opt-in caller-owned stack window in bytes above the unwaivable return-address prefix (multiple of 8 up to 4096) |
 | `--target <id>` | no | `linux-x86_64` (default), `linux-aarch64`, `darwin-aarch64` (standalone leaves only), `wasm32-*`, or `wasm64-*`. ELF input selects the Linux target automatically. |
 | `--profile <id>` | no | Verifier profile id for the selected target |
 | `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |

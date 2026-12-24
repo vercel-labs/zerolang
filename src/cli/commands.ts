@@ -97,9 +97,17 @@ import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
   WASM_HARD_MAX_MEMORY_BYTES,
+  type SchedulePolicy,
   type WasmValue,
 } from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
+import {
+  parseThreadCountsList,
+  parseWasmThreadArgSpec,
+  runWasmThreadsDeterminismTest,
+  type WasmThreadArgSpec,
+} from "../wasm/test-threads.ts";
+import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
   findWasmTemplate,
@@ -193,6 +201,9 @@ export const ALL_COMMANDS: readonly string[] = [
   "lint-offsets",
   "fmt",
   "lint",
+  "index",
+  "search",
+  "slice",
   "lsp",
   "mcp",
   "catalog",
@@ -249,6 +260,8 @@ export const USAGE = [
   "                                          criteria the revision is accepted against)",
   "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
   "                                          verify every range, run public cases, and optionally write counters",
+  "  zero test (--wasm <path> | --hex <hex>) --threads <n1,n2,...> [--invoke <export>] [--mem-dump <off:len>]",
+  "                                          run a shared-memory wasm test at each thread count and compare output bytes",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
@@ -264,15 +277,26 @@ export const USAGE = [
   "  zero verify-macho --macho <path> [--json]  check macOS Arm64 Mach-O layout only",
   "  zero run-macho --project <dir> [--stdin <file> | --stdin-hex <hex>] [--json]",
   "                                          verify, sign a copy and run in the macOS sandbox",
-  "  zero lint-offsets --file <path> [--base <hex>] [--json]",
+  "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers and branch comments against the bytes",
-  "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
-  "  zero lint --file <path> [--base <hex>] [--json]",
+  "  zero fmt  --file <path> [--check] [--target <id>] [--fix-sizes [--profile <id>] [--require-padded]]",
+  "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
+  "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
+  "  zero index --file <path> [--target <id>] [--base <hex>]",
+  "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
+  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...]",
+  "                                          search a .hex file without loading the full file",
+  "  zero slice --file <path> [--target <id>] (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]",
+  "                                          extract one routine, label, line range, or byte range from a .hex file",
   "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
   "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
+  "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
+  "                                          search verified catalog bundles without dumping the full index",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
   "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf   (--code FILE | --code-hex HEX) [--target <id>] [--json]   run one leaf",
@@ -2445,7 +2469,233 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
   return null;
 }
 
+const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
+  "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+  "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
+  "abort-on-trap", "main-thread-no-wait", "detect-races",
+];
+
+const NON_WASM_TEST_FLAGS: readonly string[] = [
+  "project", "range", "scripts", "dir", "coverage", "coverage-dir",
+];
+
+const WASM_THREADS_VALUE_FLAGS: readonly string[] = [
+  "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+  "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "timeout-ms", "max-memory",
+];
+
+function testWasmThreadsCommand(args: Args): number {
+  for (let i = 0; i < NON_WASM_TEST_FLAGS.length; i++) {
+    const conflict = NON_WASM_TEST_FLAGS[i] as string;
+    if (hasFlag(args, conflict)) {
+      return usageError("test: --threads cannot be combined with --" + conflict);
+    }
+  }
+  for (let i = 0; i < args.flags.length; i++) {
+    const f = args.flags[i]!;
+    if (WASM_THREADS_VALUE_FLAGS.indexOf(f.name) >= 0 && (f.value === null || f.value === "")) {
+      return usageError("test --threads: --" + f.name + " requires a value");
+    }
+  }
+
+  const threadsRaw = flagValue(args, "threads");
+  if (threadsRaw === null || threadsRaw.trim() === "") {
+    return usageError("test: --threads requires a comma-separated list of positive integers (for example 1,2,3,4)");
+  }
+  const parsedCounts = parseThreadCountsList(threadsRaw);
+  if (parsedCounts.ok === false) {
+    return usageError("test: " + parsedCounts.message);
+  }
+
+  const hasWasm = hasFlag(args, "wasm");
+  const hasHex = hasFlag(args, "hex");
+  const wasmPath = flagValue(args, "wasm");
+  const hexInput = flagValue(args, "hex");
+  if (hasWasm && hasHex) {
+    return usageError("test --threads: pass either --wasm or --hex, not both");
+  }
+  if (!hasWasm && !hasHex) {
+    return usageError("test --threads: pass --wasm <path> or --hex <bytes>");
+  }
+
+  let rawBytes: Uint8Array;
+  if (hasWasm) {
+    if (wasmPath === null || wasmPath === "") {
+      return usageError("test --threads: --wasm requires a file path");
+    }
+    const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        emit(JSON.stringify({ ok: false, code: "wasm-decode-error", message: "module exceeds decode byte limit" }, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError("test --threads: " + read.detail);
+    }
+    rawBytes = read.bytes;
+  } else {
+    if (hexInput === null || hexInput.trim() === "") {
+      return usageError("test --threads: --hex requires hex bytes");
+    }
+    const parsedHex = parseWasmHexCompact(hexInput);
+    if (parsedHex === null) {
+      return usageError("test --threads: invalid --hex bytes");
+    }
+    rawBytes = Uint8Array.from(parsedHex);
+  }
+
+  const exportName = flagValue(args, "invoke");
+  if (hasFlag(args, "invoke") && (exportName === null || exportName === "")) {
+    return usageError("test --threads: --invoke requires an export name");
+  }
+
+  const argSpecsRaw = flagValues(args, "arg");
+  const argSpecs: WasmThreadArgSpec[] = [];
+  for (let i = 0; i < argSpecsRaw.length; i++) {
+    const raw = argSpecsRaw[i] as string;
+    const spec = parseWasmThreadArgSpec(raw);
+    if (spec === null) {
+      return usageError(`test --threads: invalid --arg "${raw}"`);
+    }
+    argSpecs.push(spec);
+  }
+
+  const memWritesRaw = flagValues(args, "mem-write");
+  const memoryWrites: WasmTraceMemoryWrite[] = [];
+  for (let i = 0; i < memWritesRaw.length; i++) {
+    const raw = memWritesRaw[i] as string;
+    const colon = raw.indexOf(":");
+    if (colon < 0) {
+      return usageError(`test --threads: invalid --mem-write "${raw}"`);
+    }
+    const off = offsetNumber(raw.slice(0, colon));
+    const bytes = parseWasmHexCompact(raw.slice(colon + 1));
+    if (off === null || bytes === null) {
+      return usageError(`test --threads: invalid --mem-write "${raw}"`);
+    }
+    memoryWrites.push({ offset: off, bytes });
+  }
+
+  let memDump: { offset: number; len: number } | null = null;
+  if (hasFlag(args, "mem-dump")) {
+    const rawDump = flagValue(args, "mem-dump");
+    if (rawDump === null) {
+      return usageError("test --threads: --mem-dump requires offset:len");
+    }
+    const colon = rawDump.indexOf(":");
+    if (colon < 0) {
+      return usageError(`test --threads: invalid --mem-dump "${rawDump}"`);
+    }
+    const off = offsetNumber(rawDump.slice(0, colon));
+    const len = offsetNumber(rawDump.slice(colon + 1));
+    if (off === null || len === null) {
+      return usageError(`test --threads: invalid --mem-dump "${rawDump}"`);
+    }
+    memDump = { offset: off, len };
+  }
+
+  let schedule: SchedulePolicy = "round-robin";
+  if (hasFlag(args, "schedule")) {
+    const schedRaw = flagValue(args, "schedule");
+    if (schedRaw !== "round-robin" && schedRaw !== "random") {
+      return usageError('test --threads: --schedule must be "round-robin" or "random"');
+    }
+    schedule = schedRaw;
+  }
+
+  let scheduleSeed: number | undefined = undefined;
+  if (hasFlag(args, "schedule-seed")) {
+    const seedRaw = flagValue(args, "schedule-seed");
+    const parsedSeed = seedRaw === null ? null : offsetNumber(seedRaw);
+    if (parsedSeed === null) {
+      return usageError(`test --threads: invalid --schedule-seed "${String(seedRaw ?? "")}"`);
+    }
+    scheduleSeed = parsedSeed >>> 0;
+  }
+
+  let quantum: number | undefined = undefined;
+  if (hasFlag(args, "quantum")) {
+    const qRaw = flagValue(args, "quantum");
+    const parsedQ = qRaw === null ? null : offsetNumber(qRaw);
+    if (parsedQ === null || parsedQ < 1) {
+      return usageError(`test --threads: invalid --quantum "${String(qRaw ?? "")}"`);
+    }
+    quantum = parsedQ;
+  }
+
+  let nsPerStep: number | undefined = undefined;
+  if (hasFlag(args, "ns-per-step")) {
+    const nsRaw = flagValue(args, "ns-per-step");
+    const parsedNs = nsRaw === null ? null : offsetNumber(nsRaw);
+    if (parsedNs === null || parsedNs < 1) {
+      return usageError(`test --threads: invalid --ns-per-step "${String(nsRaw ?? "")}"`);
+    }
+    nsPerStep = parsedNs;
+  }
+
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  if (hasFlag(args, "fuel")) {
+    const fuelRaw = flagValue(args, "fuel");
+    const parsedFuel = fuelRaw === null ? null : offsetNumber(fuelRaw);
+    if (parsedFuel === null) {
+      return usageError(`test --threads: invalid --fuel "${String(fuelRaw ?? "")}"`);
+    }
+    fuel = parsedFuel;
+  }
+
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  if (hasFlag(args, "timeout-ms")) {
+    const toRaw = flagValue(args, "timeout-ms");
+    const parsedTo = toRaw === null ? null : offsetNumber(toRaw);
+    if (parsedTo === null) {
+      return usageError(`test --threads: invalid --timeout-ms "${String(toRaw ?? "")}"`);
+    }
+    timeoutMs = parsedTo;
+  }
+
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  if (hasFlag(args, "max-memory")) {
+    const memRaw = flagValue(args, "max-memory");
+    const parsedMem = memRaw === null ? null : offsetNumber(memRaw);
+    if (parsedMem === null || parsedMem > WASM_HARD_MAX_MEMORY_BYTES) {
+      return usageError(
+        `test --threads: invalid --max-memory "${String(memRaw ?? "")}" (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`,
+      );
+    }
+    maxMemoryBytes = parsedMem;
+  }
+
+  const report = runWasmThreadsDeterminismTest(rawBytes, {
+    threadCounts: parsedCounts.counts,
+    exportName,
+    args: argSpecs.length > 0 ? argSpecs : undefined,
+    memoryWrites,
+    memDump,
+    schedule,
+    scheduleSeed,
+    quantum,
+    nsPerStep,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    abortOnTrap: hasFlag(args, "abort-on-trap"),
+    mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
+    detectRaces: hasFlag(args, "detect-races"),
+  });
+  emit(JSON.stringify(report, null, 2));
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function testCommand(args: Args): number {
+  if (hasFlag(args, "threads")) {
+    return testWasmThreadsCommand(args);
+  }
+  for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
+    const flag = WASM_THREADS_TEST_ONLY_FLAGS[i] as string;
+    if (hasFlag(args, flag)) {
+      return usageError("test: --" + flag + " requires --threads <n1,n2,...>");
+    }
+  }
+
   const wantScripts = hasFlag(args, "scripts");
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
@@ -2463,7 +2713,12 @@ function testCommand(args: Args): number {
       }
       timeoutMs = Math.trunc(parsedT);
     }
-    const report = runProjectTestScripts(candidateDir, timeoutMs);
+    const scriptCovDirFlag = flagValue(args, "coverage-dir");
+    const wantScriptCov = hasFlag(args, "coverage") || scriptCovDirFlag !== null;
+    const effectiveScriptCovDir = wantScriptCov
+      ? scriptCovDirFlag ?? join(defaultEvaluatorCoverageDir(candidateDir), "scripts")
+      : null;
+    const report = runProjectTestScripts(candidateDir, timeoutMs, effectiveScriptCovDir);
     emit(JSON.stringify(report, null, 2));
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -3209,8 +3464,8 @@ function profileCommand(args: Args): number {
 
 const PACK_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const PACK_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
-const PACK_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const PACK_WRITE_BASE_FLAGS: number = constants.O_WRONLY | constants.O_CREAT | O_NONBLOCK_FLAG;
+const PACK_WRITE_FLAGS: number = PACK_WRITE_BASE_FLAGS | O_NOFOLLOW_FLAG;
 
 type PackFileRead =
   | { ok: true; text: string }
@@ -3259,7 +3514,7 @@ function readPackFile(path: string): PackFileRead {
   }
 }
 
-type PackFileWrite =
+export type PackFileWrite =
   | { ok: true }
   | { ok: false; code: "symlink-refused" | "write-failed"; message: string };
 
@@ -3268,10 +3523,32 @@ type PackFileWrite =
  * truncating, writes all bytes through the open descriptor, and sets mode `0755` via `fchmod`
  * when `executable` is requested so the symlink check, write, and chmod cannot race.
  */
-function writePackFile(outPath: string, buffer: Buffer, executable: boolean): PackFileWrite {
+export function writePackFile(
+  outPath: string,
+  buffer: Buffer,
+  executable: boolean,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): PackFileWrite {
+  if (noFollowFlag === 0) {
+    let isSym = false;
+    try {
+      isSym = lstatSync(outPath).isSymbolicLink();
+    } catch {
+      isSym = false;
+    }
+    if (isSym) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: outPath + " is a symbolic link; refusing to overwrite",
+      };
+    }
+  }
+  const writeFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? PACK_WRITE_FLAGS : PACK_WRITE_BASE_FLAGS | noFollowFlag;
   let fd = -1;
   try {
-    fd = openSync(outPath, PACK_WRITE_FLAGS, executable ? 0o755 : 0o644);
+    fd = openSync(outPath, writeFlags, executable ? 0o755 : 0o644);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     let isSym = detail.indexOf("ELOOP") >= 0 || detail.toLowerCase().indexOf("symbolic link") >= 0;

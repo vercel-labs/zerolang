@@ -973,7 +973,7 @@ function stepWasmInsn(
           return {
             ok: false,
             code: "prove-wait-requires-worker-context",
-            message: `${m} requires --blocking-context worker under interference-havoc`,
+            message: `${m} cannot block on the main thread under interference-havoc: declare the module worker-only with --blocking-context worker`,
           };
         }
         emitAtomicAddrAndChecks(base.expr, nb);
@@ -2669,7 +2669,7 @@ function emitWasmProofVcsImpl(
         return {
           ok: false,
           code: "prove-wait-requires-worker-context",
-          message: `${ins.mnemonic} requires --blocking-context worker under interference-havoc`,
+          message: `${ins.mnemonic} cannot block on the main thread under interference-havoc: declare the module worker-only with --blocking-context worker`,
         };
       }
     }

@@ -19,12 +19,14 @@
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
  * still reaches it, within a fixed case budget.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
-import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
+import { runElf, type ElfMode, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import type { GuestCoverage } from "../host/protocol.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
@@ -34,6 +36,14 @@ import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 export type FuzzOptions = {
   /** The whole program, as read from disk. */
   elf: Uint8Array;
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  elfMode?: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** The path the image was read from, for the report. */
   elfPath: string;
   /** The hex source whose lines name the image's bytes, or null. */
@@ -68,8 +78,10 @@ export type FuzzOptions = {
   fuzzFile?: string | null;
   /** Optional per-case coverage sink factory, invoked only on main iterations (never probes or shrinks). */
   coverageFactory?: (() => Arm64CoverageSink | null) | null;
-  /** Optional callback after each main iteration finishes with its outcome string. */
-  onCaseComplete?: ((outcome: string) => void) | null;
+  /** When true, pass `--coverage` to native `guest-exec --elf` on main iterations (never probes or shrinks). */
+  collectNativeCoverage?: boolean;
+  /** Optional callback after each main iteration finishes with its outcome string and optional native coverage. */
+  onCaseComplete?: ((outcome: string, nativeCoverage?: GuestCoverage) => void) | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -252,6 +264,10 @@ function resolveCaseArgv(
 function guestFixturePath(options: FuzzOptions, dir: string, name: string): string {
   const probe: RunReply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv: options.argv,
     stdin: new Uint8Array(0),
     fixtureDir: dir,
@@ -273,6 +289,7 @@ function runCase(
   tempFixtureDir: string | null,
   guestFilePath: string | null,
   coverage: Arm64CoverageSink | null,
+  collectNativeCoverage: boolean = false,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
@@ -284,6 +301,10 @@ function runCase(
   const argv = resolveCaseArgv(options, input, guestFilePath);
   const reply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv,
     stdin: stdinBytes,
     fixtureDir,
@@ -294,6 +315,7 @@ function runCase(
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
     coverage,
+    collectCoverage: collectNativeCoverage,
   });
   return { reply, argv };
 }
@@ -434,7 +456,14 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
         options.coverageFactory !== undefined && options.coverageFactory !== null
           ? options.coverageFactory()
           : null;
-      const ran = runCase(options, input, tempFixtureDir, guestFilePath, covSink);
+      const ran = runCase(
+        options,
+        input,
+        tempFixtureDir,
+        guestFilePath,
+        covSink,
+        options.collectNativeCoverage === true,
+      );
       const reply: RunReply = ran.reply;
       if (reply.error !== "") {
         return {
@@ -448,7 +477,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       const found: Case = describe(reply, map);
       const outcome: string = found.run.outcome;
       if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
-        options.onCaseComplete(outcome);
+        options.onCaseComplete(outcome, reply.run.coverage);
       }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
@@ -511,7 +540,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     }
   } finally {
     if (tempFixtureDir !== null) {
-      rmSync(tempFixtureDir, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(tempFixtureDir);
     }
   }
 

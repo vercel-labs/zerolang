@@ -14,6 +14,7 @@ import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
 import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
+import { searchCatalog, showCatalogRoutine } from "./catalog/search.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
@@ -66,6 +67,7 @@ import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./w
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
@@ -85,6 +87,8 @@ import {
   type ByteInterval,
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
+import { resolveForeignAbiContext } from "./foreign/abi.ts";
+import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
@@ -109,6 +113,8 @@ const USAGE: string = [
   `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
+  `  ${NAME} catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]  search verified catalog bundles`,
+  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]  inspect one catalog routine`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
@@ -461,6 +467,9 @@ function verifyCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
   const targetArg = flagValue(args, "--target");
@@ -672,6 +681,39 @@ function verifyCommand(args: readonly string[]): number {
     };
   }
 
+  let abiCtx: ForeignAbiVerifyContext | null = null;
+  let effectiveAbiId: string = profile.abi;
+  let effectiveSignatureId: string | null = null;
+  let effectiveCallerStackBytes = 0;
+  if (abiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
+    let parsedCallerStack = 0;
+    if (callerStackBytesArg !== null) {
+      const n = parseNonNegativeInt(callerStackBytesArg);
+      if (n === null) {
+        return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+      }
+      parsedCallerStack = n;
+    }
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return usageError(`--abi / --signature / --caller-stack-bytes require linux-x86_64 or linux-aarch64 target`);
+    }
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg,
+      target,
+      signature: signatureArg,
+      callerStackBytes: parsedCallerStack,
+      profile,
+      hasExplicitContract: contract !== null,
+    });
+    if (resolvedAbi.ok === false) {
+      return usageError(resolvedAbi.message);
+    }
+    abiCtx = resolvedAbi.verifyCtx;
+    effectiveAbiId = resolvedAbi.spec.id;
+    effectiveSignatureId = resolvedAbi.signatureId;
+    effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
+  }
+
   const result: VerifyResult = verifyLeaf(
     bytesToVerify,
     profile,
@@ -681,11 +723,14 @@ function verifyCommand(args: readonly string[]): number {
     wordOrder,
     null,
     jumpTableCtx,
+    abiCtx,
   );
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
-      abiId: profile.abi,
+      abiId: effectiveAbiId,
+      signatureId: effectiveSignatureId,
+      callerStackBytes: effectiveCallerStackBytes,
       contractSha256,
     });
     process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
@@ -711,6 +756,9 @@ function inferContractCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const idArg = flagValue(args, "--id");
@@ -815,16 +863,62 @@ function inferContractCommand(args: readonly string[]): number {
     overrides = parsedOv.overrides;
   }
 
+  let abiCtx: ForeignAbiVerifyContext | null = null;
+  let effectiveAbiId: string = profile.abi;
+  let effectiveSignatureId: string | null = null;
+  let effectiveCallerStackBytes = 0;
+  if (abiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
+    let parsedCallerStack = 0;
+    if (callerStackBytesArg !== null) {
+      const n = parseNonNegativeInt(callerStackBytesArg);
+      if (n === null) {
+        return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+      }
+      parsedCallerStack = n;
+    }
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return usageError(`--abi / --signature / --caller-stack-bytes require linux-x86_64 or linux-aarch64 target`);
+    }
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg,
+      target,
+      signature: signatureArg,
+      callerStackBytes: parsedCallerStack,
+      profile,
+      hasExplicitContract: false,
+    });
+    if (resolvedAbi.ok === false) {
+      return usageError(resolvedAbi.message);
+    }
+    abiCtx = resolvedAbi.verifyCtx;
+    effectiveAbiId = resolvedAbi.spec.id;
+    effectiveSignatureId = resolvedAbi.signatureId;
+    effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
+  }
+
+  const elfJumpTableCtx: JumpTableContext | null =
+    resolvedSymbol !== null
+      ? {
+          codeVa: resolvedSymbol.vaddr,
+          roRegions: resolvedSymbol.roRegions,
+          isPie: resolvedSymbol.elfType === "ET_DYN",
+        }
+      : null;
+
   const inferred = inferContract(bytesToInfer, {
     id: idArg ?? undefined,
     profile,
     callCtx,
     overrides,
+    jumpTableCtx: elfJumpTableCtx,
+    abiCtx,
   });
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
-      abiId: profile.abi,
+      abiId: effectiveAbiId,
+      signatureId: effectiveSignatureId,
+      callerStackBytes: effectiveCallerStackBytes,
     });
     process.stdout.write(JSON.stringify({ ...inferred, elf_symbol: provenance }, null, 2) + "\n");
     return inferred.ok ? EXIT_OK : EXIT_REJECTED;
@@ -1043,8 +1137,56 @@ function catalogCommand(args: readonly string[]): number {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
+  if (sub === "search") {
+    const rest: readonly string[] = args.slice(1);
+    const catalogDirArg = flagValue(rest, "--catalog-dir");
+    const targetArg = flagValue(rest, "--target");
+    const profileArg = flagValue(rest, "--profile");
+    const domainArg = flagValue(rest, "--domain");
+    const queryArg = flagValue(rest, "--q");
+    const limitArg = flagValue(rest, "--limit");
+    let limit = 5;
+    if (limitArg !== null) {
+      const parsedLimit = Number.parseInt(limitArg, 10);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 20 || String(parsedLimit) !== limitArg.trim()) {
+        return usageError("catalog search --limit must be an integer between 1 and 20");
+      }
+      limit = parsedLimit;
+    }
+    const report = searchCatalog({
+      catalogDir: catalogDirArg,
+      target: targetArg,
+      profile: profileArg,
+      domain: domainArg,
+      query: queryArg,
+      limit,
+    });
+    process.stdout.write(JSON.stringify(report) + "\n");
+    return EXIT_OK;
+  }
+  if (sub === "show") {
+    const rest: readonly string[] = args.slice(1);
+    const idArg = flagValue(rest, "--id");
+    if (idArg === null || idArg.trim().length === 0) {
+      return usageError("catalog show needs --id <domain/name[@version]>");
+    }
+    const catalogDirArg = flagValue(rest, "--catalog-dir");
+    const targetArg = flagValue(rest, "--target");
+    const includeHex = rest.indexOf("--hex") >= 0;
+    const report = showCatalogRoutine(idArg, {
+      catalogDir: catalogDirArg,
+      target: targetArg,
+      includeHex,
+    });
+    process.stdout.write(JSON.stringify(report) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (sub !== "validate") {
-    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
+    return usageError(
+      sub === ""
+        ? "catalog needs a subcommand (validate, verify, place, search, show)"
+        : `unknown catalog subcommand: ${sub}`,
+    );
   }
   const rest: readonly string[] = args.slice(1);
   const dirArg = flagValue(rest, "--dir");
@@ -1549,14 +1691,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const ptrAlignArg = flagValue(args, "--ptr-align");
-  let ptrAlign: 1 | 2 | 4 | 8 = 1;
-  if (ptrAlignArg !== null) {
-    if (ptrAlignArg === "1") ptrAlign = 1;
-    else if (ptrAlignArg === "2") ptrAlign = 2;
-    else if (ptrAlignArg === "4") ptrAlign = 4;
-    else if (ptrAlignArg === "8") ptrAlign = 8;
-    else return usageError(`--ptr-align must be 1, 2, 4, or 8, got "${ptrAlignArg}"`);
-  }
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1586,6 +1720,16 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  const builtModuleOpts = buildWasmModuleVerifyOptions({
+    profile,
+    funcSelector: funcArg,
+    memorySubRegions,
+    assumeLeafAbi,
+    ptrAlignArg,
+    workerOnly,
+  });
+  if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
+
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
     if (read.ok === false) {
@@ -1609,14 +1753,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, {
-      profile,
-      funcSelector: funcArg,
-      memorySubRegions,
-      assumeLeafAbi,
-      ptrAlign,
-      workerOnly,
-    });
+    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }

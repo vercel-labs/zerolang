@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "lsp",
+    "mcp",
     "verifier-and-catalog",
     "host-execution",
     "fuzzing",

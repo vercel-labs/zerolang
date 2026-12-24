@@ -404,7 +404,7 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   // ARMv8.0-A Advanced SIMD (NEON) integer forms
   "movi", "mvni", "bsl", "bit", "bif",
   "mla", "mls", "abs", "uqadd", "sqadd", "uqsub", "sqsub",
-  "umin", "umax", "smin", "smax", "uminv", "umaxv", "sminv", "smaxv", "addv", "addp", "saddlv", "uaddlv",
+  "umin", "umax", "smin", "smax", "uminv", "umaxv", "sminv", "smaxv", "addv", "addp", "saddlv", "uaddlv", "saddlp", "uaddlp", "sadalp", "uadalp",
   "cmeq", "cmgt", "cmhi", "cmge", "cmhs", "cmtst", "cmle", "cmlt",
   "shl", "sshr", "ushr", "shrn", "shrn2", "sli", "sri", "usra", "ssra", "xtn", "xtn2",
   "tbl", "tbx", "cnt", "dup", "ins", "umov", "smov", "fmov", "ext",

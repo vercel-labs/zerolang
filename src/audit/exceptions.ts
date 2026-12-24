@@ -9,7 +9,7 @@
  * Inline `@unsafe(...)` / `@unsafe-begin(...)` / `@unsafe-end(...)` comments are strictly
  * read-only claims: they emit zero bytes and never alter decoding or instruction framing.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -217,18 +217,43 @@ export function isBannedNonOverridableBytes(
  */
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
-const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+const BASE_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+const REGULAR_READ_FLAGS: number = BASE_READ_FLAGS | O_NOFOLLOW_FLAG;
 
 export function readProjectExceptions(
   projectDir: string,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
 ): { kind: "absent" } | { kind: "present"; text: string; sha256: string } | { kind: "error"; code: string; message: string } {
   const path = join(projectDir, "exceptions.json");
   if (!existsSync(path)) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { kind: "error", code: "exception-invalid", message: "exceptions.json must be a regular file, not a symlink" };
+      }
+    } catch {
+      // absent
+    }
     return { kind: "absent" };
   }
+  if (noFollowFlag === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { kind: "error", code: "exception-invalid", message: "exceptions.json must be a regular file, not a symlink" };
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        kind: "error",
+        code: "exception-invalid",
+        message: "cannot open exceptions.json (must be a regular file, not a symlink): " + detail,
+      };
+    }
+  }
   let fd = -1;
+  const openFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? REGULAR_READ_FLAGS : BASE_READ_FLAGS | noFollowFlag;
   try {
-    fd = openSync(path, REGULAR_READ_FLAGS);
+    fd = openSync(path, openFlags);
   } catch (error) {
     return { kind: "error", code: "exception-invalid", message: "cannot open exceptions.json (must be a regular file, not a symlink): " + (error as Error).message };
   }

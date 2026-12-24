@@ -93,6 +93,15 @@ function normalizePosixPath(p: string): string {
 /**
  * Emits a deterministic LCOV 2.0 tracefile carrying real dynamic execution counts.
  */
+/** Renders a deterministic `.hex` listing file whose line numbers match `MappedLine.line`. */
+export function renderRoutineListing(routine: MappedRoutine): string {
+  const listingLines: string[] = [];
+  for (let i = 0; i < routine.lines.length; i++) {
+    listingLines.push((routine.lines[i] as MappedLine).text);
+  }
+  return listingLines.join("\n") + "\n";
+}
+
 export function emitLcovTested(
   map: CoverageMap,
   counters: CovRawFile | null,

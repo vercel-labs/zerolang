@@ -13,6 +13,10 @@
  * with no adapter runs nothing, and a case that omits a field its adapter names is a
  * failure, never a skip that reads as success.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { CASES_SCHEMA_V2, parseCases, type CatalogCase, type CaseParamArg } from "./cases.ts";
 import { planCaseSteps as planCatalogSteps, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
@@ -308,6 +312,24 @@ function registersNamed(expects: readonly { register: string; want: string }[]):
  * already digested and validated, and `bytes` is the same bundle code the static verifier
  * read, so the cases run exactly the bytes that were verified.
  */
+/** Write a case's files into a directory the guest can read at /fixture. A case that names files
+ *  needs a guest root, so a host that cannot give one reports the case rather than failing it. */
+function writeFixtureDir(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fixture-"));
+  for (const [name, hex] of Object.entries(files)) {
+    const bytes = Buffer.alloc(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    writeFileSync(join(dir, name), bytes, { mode: 0o444 });
+  }
+  return dir;
+}
+
+/** True when the run could not give the guest a root, which a case with files needs. */
+function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean {
+  if (one.files === undefined) return false;
+  return reply.run.isolation === null || reply.run.isolation === undefined || reply.run.isolation.root !== true;
+}
+
 export function runPublicCases(
   id: string,
   bytes: readonly number[],
@@ -461,6 +483,16 @@ function f32At(hex: string, lane: number): number | null {
   return new DataView(bytes.buffer).getFloat32(0, true);
 }
 
+/** One 64-bit IEEE-754 float lane of a register's hex bytes, little-endian. */
+function f64At(hex: string, lane: number): number | null {
+  const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const slice = clean.slice(lane * 16, lane * 16 + 16);
+  if (slice.length !== 16) return null;
+  const bytes = new Uint8Array(8);
+  for (let i = 0; i < 8; i++) bytes[i] = Number.parseInt(slice.slice(i * 2, i * 2 + 2), 16);
+  return new DataView(bytes.buffer).getFloat64(0, true);
+}
+
 function bytesToHex(bytes: readonly number[]): string {
   let hex = "";
   for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
@@ -478,6 +510,38 @@ function sameValue(a: string | null, b: string): boolean {
   const left = canonical(a);
   const right = canonical(b);
   return left !== null && right !== null && left === right;
+}
+
+/** One byte past the expectation, so a write that goes on past it is visible. */
+function pipeOutCap(plan: CasePlan): number {
+  const expected = plan.pipeOut === undefined ? 0 : plan.pipeOut.length / 2;
+  return expected + 1;
+}
+
+/** How much of a mismatch message is worth printing: enough to recognise the bytes, never the
+ *  whole image. A bundle of mismatches must not become a wall of hex in the report. */
+const PIPE_PREFIX_BYTES = 16;
+
+/** A short, bounded description of some pipe bytes: how many there were, and the first few. */
+function describePipeBytes(hex: string): string {
+  const bytes = hex.length / 2;
+  if (bytes === 0) return "nothing";
+  const prefix = hex.slice(0, PIPE_PREFIX_BYTES * 2);
+  const more = bytes > PIPE_PREFIX_BYTES ? ", and " + String(bytes) + " bytes" : "";
+  return String(bytes) + (bytes === 1 ? " byte (" : " bytes (") + prefix + more + ")";
+}
+
+/** What the routine wrote to its pipe, against what the case says it must write. */
+function checkPipeOut(plan: CasePlan, reply: RunReply): string {
+  if (plan.pipeOut === undefined) return "";  // a sink case gives the pipe and checks the return
+  if (reply.run.pipeOutTruncated === true) {
+    return "the routine wrote past the " + String(plan.pipeOut.length / 2) + " bytes the case expects";
+  }
+  const got = reply.run.pipeOut ?? "";
+  if (got === plan.pipeOut) return "";
+  /* The message names the sizes and the start of each side, so a case cannot make the report
+   * large however long its expectation is. */
+  return "the pipe holds " + describePipeBytes(got) + ", the case expects " + describePipeBytes(plan.pipeOut);
 }
 
 function comparePlan(plan: CasePlan, reply: RunReply): string {
@@ -539,10 +603,11 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
     const reported = reply.run.vectors?.[lane];
     if (reported === undefined || reported === null) return expected.name + " has no reported vector register";
     if (expected.tolerance !== undefined) {
-      const laneCount = expected.bytes.length / 4;
+      const isDouble = expected.kind === "f64";
+      const laneCount = isDouble ? expected.bytes.length / 8 : expected.bytes.length / 4;
       for (let lane = 0; lane < laneCount; lane++) {
-        const got = f32At(reported, lane);
-        const want = f32At(bytesToHex(expected.bytes), lane);
+        const got = isDouble ? f64At(reported, lane) : f32At(reported, lane);
+        const want = isDouble ? f64At(bytesToHex(expected.bytes), lane) : f32At(bytesToHex(expected.bytes), lane);
         if (got === null || want === null) return expected.name + " has an unreadable lane";
         /* A tolerance widens the comparison, it never excuses a value the case did not ask
          * for: a NaN lane makes |a-b| > tol false, so the test is written as "not within" and
@@ -639,6 +704,161 @@ function runV2Cases(
       continue;
     }
     const many = planned.count > 1;
+    const firstPlan = planned.planAt(0);
+    if (!firstPlan.ok) {
+      const unsupported = firstPlan.code === "case-unsupported";
+      if (unsupported) report.skipped += 1;
+      else report.failed += 1;
+      report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: firstPlan.code + ": " + firstPlan.message });
+      continue;
+    }
+    /* One process, several calls: the helper re-enters the leaf with each call's registers, so
+     * descriptor, pipe and futex state carries between the steps instead of being lost with a
+     * process. The reply reports what every call returned, in order. */
+    if ((firstPlan.plan as CasePlan).sameProcess === true) {
+      const calls: Record<string, string>[] = [];
+      const plans: CasePlan[] = [];
+      let broken = "";
+      for (let index = 0; index < planned.count; index++) {
+        const built = planned.planAt(index);
+        if (!built.ok) {
+          broken = "step " + String(index + 1) + ": " + built.code + ": " + built.message;
+          break;
+        }
+        const plan = built.plan as CasePlan;
+        /* A vector parameter or a vector return cannot be set or read per call: the stub loads
+         * the vector registers once, before the first call. A case that asks for one is refused
+         * rather than run with that input silently dropped. */
+        for (const p of plan.params) {
+          if (p.kind === "vec") {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector parameter cannot be given per call";
+            break;
+          }
+        }
+        for (const e of plan.returns) {
+          if (broken !== "") break;
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && reg.startsWith("xmm")) {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector return cannot be read per call";
+            break;
+          }
+        }
+        /* One trace covers the whole run, so only the last call's other registers are
+         * observable. A step before the last may expect the value register and nothing else. */
+        if (broken === "" && index + 1 < planned.count) {
+          for (const e of plan.returns) {
+            const reg = plan.returnRegs[e.name];
+            if (reg !== undefined && reg !== "rax" && reg !== "x0") {
+              broken = "step " + String(index + 1) + ": case-same-process-register: only the last call can expect " + reg;
+              break;
+            }
+          }
+        }
+        if (broken !== "") break;
+        plans.push(plan);
+        const regs: Record<string, string> = {};
+        for (const p of plan.params) {
+          if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+          else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
+        }
+        calls.push(regs);
+      }
+      if (broken !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: broken });
+        continue;
+      }
+      let needsTrace = false;
+      for (const plan of plans) {
+        for (const e of plan.returns) {
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && !reg.startsWith("xmm") && reg !== "rax" && reg !== "x0") needsTrace = true;
+        }
+      }
+      const last = plans[plans.length - 1] as CasePlan;
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
+      const reply = runGuest({
+        fixtureDir,
+        code: Uint8Array.from(bytes),
+        stdin: Uint8Array.from(last.image),
+        limits: DEFAULT_LIMITS,
+        maxInput: 1 << 20,
+        trace: needsTrace,
+        maxSteps: needsTrace ? 65536 : 0,
+        unverified: true,
+        requireNamespaces: true,
+        targetArch,
+        calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
+        inputAddr: last.inputAddr,
+        leafSyscalls: last.syscalls,
+        pipeIn: last.pipeIn,
+        pipeOut: last.pipeOut !== undefined || last.pipeOutSink === true,
+        pipeOutCap: last.pipeOutSink === true ? 1 : pipeOutCap(last),
+        rwInput: true,
+        dumpInput: last.post.length > 0,
+      });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        continue;
+      }
+      if (reply.error !== "") {
+        if (hostProblem(reply.error)) {
+          report.host = reply.error;
+          report.skipped += 1;
+          report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+          continue;
+        }
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+        continue;
+      }
+      const pipeMismatch = checkPipeOut(last, reply);
+      if (pipeMismatch !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: pipeMismatch });
+        continue;
+      }
+      const results = reply.run.calls ?? (plans.length === 1 ? [reply.run.result] : []);
+      if (results.length !== plans.length) {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({
+          name: one.name,
+          executed: true,
+          ok: false,
+          detail: "the run reported " + String(results.length) + " calls, the case names " + String(plans.length),
+        });
+        continue;
+      }
+      let mismatch = "";
+      for (let index = 0; index < plans.length; index++) {
+        const plan = plans[index] as CasePlan;
+        /* Each call's own return is compared against the value the reply reports for it. */
+        const perCall: RunReply = { ...reply, run: { ...reply.run, result: results[index] as string } };
+        const found = comparePlan(plan, perCall);
+        if (found !== "") {
+          mismatch = "step " + String(index + 1) + ": " + found;
+          break;
+        }
+      }
+      report.executed += 1;
+      if (mismatch === "") report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
+      else {
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: mismatch });
+      }
+      continue;
+    }
     /* A case with steps carries its state between calls: each call reads the image the one
      * before it left behind, and every step is checked against its own expectations. */
     let image: Uint8Array | null = null;
@@ -675,7 +895,9 @@ function runV2Cases(
        * bundle's contract, which is the check this run must not repeat with the narrower leaf
        * profile. Running unverified here is the same trust boundary a placed range has, and
        * the reply records it. */
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
       const reply = runGuest({
+        fixtureDir,
         code: Uint8Array.from(bytes),
         stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
         limits: DEFAULT_LIMITS,
@@ -688,11 +910,27 @@ function runV2Cases(
         regs: Object.keys(regs).length === 0 ? undefined : regs,
         vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
         readVecs: needsVecs,
-        rwInput: plan.buffers.some((b) => b.writable) || many,
+        rwInput: plan.buffers.some((b) => b.writable) || many || plan.rwInput === true,
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
+        pipeIn: plan.pipeIn,
+        pipeOut: plan.pipeOut !== undefined || plan.pipeOutSink === true,
+        pipeOutCap: plan.pipeOutSink === true ? 1 : pipeOutCap(plan),
         dumpInput: plan.post.length > 0 || many,
       });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        failure = "";
+        ran = -1;
+        break;
+      }
       if (reply.error !== "") {
         if (hostProblem(reply.error)) {
           report.host = reply.error;
@@ -706,6 +944,11 @@ function runV2Cases(
         break;
       }
       ran += 1;
+      const pipeMismatch = checkPipeOut(plan, reply);
+      if (pipeMismatch !== "") {
+        failure = prefix + pipeMismatch;
+        break;
+      }
       const mismatch = comparePlan(plan, reply);
       if (mismatch !== "") {
         failure = prefix + mismatch;

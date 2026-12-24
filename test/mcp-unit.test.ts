@@ -18,7 +18,7 @@ import {
   CT_MODEL_IDS,
   PROOF_TARGETS,
 } from "../src/arch/targets.ts";
-import { resolveHexIndexTarget } from "../src/experimental/hex-index/parse.ts";
+import { resolveHexIndexTarget } from "../src/hex-index/parse.ts";
 
 import {
   INVALID_REQUEST,
@@ -191,7 +191,7 @@ test("resultEnvelope and errorEnvelope match scriptc MCP response shapes", () =>
 // Tool registry invariants and safety exclusions
 // ---------------------------------------------------------------------------
 
-test("MCP_TOOLS defines the seven expected tools with unique portable names", () => {
+test("MCP_TOOLS defines the nine expected read-only tools with unique portable names", () => {
   const names = MCP_TOOLS.map(toolName);
   assert.deepEqual(names, [
     "zero_verify",
@@ -201,6 +201,8 @@ test("MCP_TOOLS defines the seven expected tools with unique portable names", ()
     "zero_offset_propose",
     "zero_hex_index_search",
     "zero_hex_index_slice",
+    "zero_coverage_report",
+    "zero_coverage_show",
   ]);
   assert.equal(new Set(names).size, names.length);
   for (const name of names) {
@@ -208,6 +210,9 @@ test("MCP_TOOLS defines the seven expected tools with unique portable names", ()
     assert.notEqual(findTool(name), null);
   }
   assert.equal(findTool("zero_nonexistent"), null);
+  // Option A: side-effecting coverage subcommands are intentionally not registered.
+  assert.equal(findTool("zero_coverage_merge"), null);
+  assert.equal(findTool("zero_coverage_export"), null);
 });
 
 test("every tool definition has closed inputSchema, shared outputSchema, and readOnly annotations", () => {
@@ -252,6 +257,8 @@ test("excluded execution and file-writing flags are absent from tool schemas", (
   assert.equal(testProps.includes("scripts"), false);
   assert.equal(testProps.includes("dir"), false);
   assert.equal(testProps.includes("timeout_ms"), false);
+  assert.equal(testProps.includes("coverage"), false);
+  assert.equal(testProps.includes("coverage_dir"), false);
 
   const proveProps = Object.keys(
     asObject((asObject(toolDefinition(requireTool("zero_prove"))["inputSchema"]) as JsonObject)["properties"]) as JsonObject,
@@ -327,7 +334,7 @@ test("toolArgv builds expected argv for all seven tools and handles experimental
 
   assert.deepEqual(
     toolArgv(requireTool("zero_lint"), { file: "a.hex", scope: "lines:1..10" }),
-    ["--experimental=hex-index", "lint", "--file=a.hex", "--scope=lines:1..10"],
+    ["lint", "--file=a.hex", "--scope=lines:1..10"],
   );
 
   assert.deepEqual(
@@ -359,7 +366,6 @@ test("toolArgv builds expected argv for all seven tools and handles experimental
       context: 2,
     }),
     [
-      "--experimental=hex-index",
       "search",
       "--file=a.hex",
       "--mnemonic=call",
@@ -378,7 +384,6 @@ test("toolArgv builds expected argv for all seven tools and handles experimental
       context: 3,
     }),
     [
-      "--experimental=hex-index",
       "slice",
       "--file=a.hex",
       "--routine=main",
@@ -521,7 +526,8 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   );
   assert.equal(scopedLintRes.status, 0);
   const scopedJson = JSON.parse(scopedLintRes.stdout) as JsonObject;
-  assert.equal(scopedJson["experimental"], "hex-index");
+  assert.equal("experimental" in scopedJson, false);
+  assert.equal(scopedJson["ok"], true);
 
   const searchRes = runCli(
     toolArgv(requireTool("zero_hex_index_search"), {
@@ -532,7 +538,8 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   );
   assert.equal(searchRes.status, 0);
   const searchJson = JSON.parse(searchRes.stdout) as JsonObject;
-  assert.equal(searchJson["experimental"], "hex-index");
+  assert.equal("experimental" in searchJson, false);
+  assert.equal(searchJson["ok"], true);
 
   const sliceRes = runCli(
     toolArgv(requireTool("zero_hex_index_slice"), {
@@ -542,7 +549,8 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   );
   assert.equal(sliceRes.status, 0);
   const sliceJson = JSON.parse(sliceRes.stdout) as JsonObject;
-  assert.equal(sliceJson["experimental"], "hex-index");
+  assert.equal("experimental" in sliceJson, false);
+  assert.equal(sliceJson["ok"], true);
 
   const offsetRes = runCli(
     toolArgv(requireTool("zero_offset_propose"), {
@@ -640,11 +648,11 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
   for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
     assert.deepEqual(
       toolArgv(zeroSearch, { file: "m64.hex", target, mnemonic: "i64.const" }),
-      ["--experimental=hex-index", "search", "--file=m64.hex", "--target=" + target, "--mnemonic=i64.const"],
+      ["search", "--file=m64.hex", "--target=" + target, "--mnemonic=i64.const"],
     );
     assert.deepEqual(
       toolArgv(zeroSlice, { file: "m64.hex", target, lines: "1..2" }),
-      ["--experimental=hex-index", "slice", "--file=m64.hex", "--target=" + target, "--lines=1..2"],
+      ["slice", "--file=m64.hex", "--target=" + target, "--lines=1..2"],
     );
   }
 

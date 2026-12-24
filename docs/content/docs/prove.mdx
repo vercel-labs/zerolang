@@ -110,9 +110,10 @@ A per-architecture hints file (`schema: "zerolang-proof-hints-v1"`) binds portab
 concrete machine locations and supplies loop cutpoints:
 
 - `target`: `"linux-x86_64"`, `"linux-aarch64"`, `"wasm32"`, or `"wasm64"`.
-- `reg_bindings`: maps each spec parameter name to a width-matched ABI register.
-- `ret_bindings`: maps each spec return name to a width-matched ABI register or status flag (for
-  `bool`).
+- `reg_bindings`: maps each spec parameter name to a width-matched ABI register, or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u64:+<disp>` for `u64` or pointer parameters on `linux-x86_64` and `linux-aarch64`).
+- `ret_bindings`: maps each spec return name to a width-matched ABI register, a status flag (for
+  `bool`), or `stack_u64:+<disp>` for 64-bit stack return slots (such as Go `ABI0`).
+- Opt-in `--abi <id>`, `--signature <id>`, and `--caller-stack-bytes <n>` flags work on `prove` to select foreign ABI verification and caller-stack windows (`sysv`, `aapcs64`, `go-internal`, `go-abi0`), binding `abi_id`, `signature_id`, and `caller_stack_bytes` into `elf_symbol.verification_subject_digest`.
 - `invariants`: list of cutpoint entries (`label`, `offset`, `expr`, `ranking`) for loops. Every
   loop requires both an inductive invariant (`expr`) and a strictly decreasing termination measure
   (`ranking`).
@@ -430,6 +431,9 @@ malformed:
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
   cross-checking. Any `havoc`-tier instruction fails closed. On vector routines, constant-bound
   spec quantifiers up to 64 lanes unroll directly into quantifier-free bit-vector logic (`QF_ABV`).
+  For unrolled single-accumulator fold loops (stride `K` in `2..16`, optional `unroll` hint on an
+  invariant), both `linux-x86_64` and `linux-aarch64` emit compositional single-step `qfParts`
+  validated by Gate 0's standalone `checkVcReduction` checker before any solver verdict is trusted.
 - **`linux-aarch64`:** verifies with `verifyLeafWithStates`, decodes with `decodeArm64Leaf`, and
   models exact 32-bit `w` zero-extension into 64-bit `x` registers, `xzr`/`wzr`, `AddWithCarry`
   PSTATE NZCV flags, non-trapping `udiv`/`sdiv`, AAPCS64 register bindings, and 128-bit integer
