@@ -10,7 +10,7 @@ const proxy = createProxy({
 
 export const config = {
   matcher: [
-    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|install.sh|ocean-wasm[.]mp4$|sitemap.xml|robots.txt).*)",
+    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|install.sh|ocean-worker[.]js$|sitemap.xml|robots.txt).*)",
   ],
 };
 

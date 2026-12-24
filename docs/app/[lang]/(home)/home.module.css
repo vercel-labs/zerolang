@@ -245,19 +245,25 @@
   margin: -16px 0 -8px 8px;
 }
 /* The two alpha masks use complete hex pairs from ocean.wasm. The browser
-   composites the moving capture through them without per-frame scripting. */
+   composites the still and the live canvas through the same mask. */
 .output {
   position: absolute;
   inset: 0 0 0 calc(var(--gutter) + 560px);
 }
-.output video {
-  display: block;
+.scene {
+  mask: url("./components/bytes-left.png") left center / max(100%, 1024px) 100%
+    no-repeat;
+  position: absolute;
+  inset: 0;
+}
+.scene img,
+.scene canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: 72% 28%;
-  mask: url("./components/bytes-left.png") left center / max(100%, 1024px) 100%
-    no-repeat;
 }
 .output figcaption {
   display: flex;
@@ -698,7 +704,7 @@
     margin-top: 16px;
     height: clamp(256px, 68vw, 540px);
   }
-  .output video {
+  .scene {
     mask-image: url("./components/bytes-top.png");
     mask-size: 100% 100%;
   }
