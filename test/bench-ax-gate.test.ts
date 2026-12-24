@@ -278,3 +278,75 @@ test("ax-gate CLI exits 0 on pass and 1 on regression or surface change", () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AX scorer rejects host_unavailable records, negative/zero-token green metrics, and regressions confined to failed runs", () => {
+  // 1. host_unavailable in both arms with matching remaining green pairs must fail closed.
+  const hostUnavail = makePairedSet();
+  for (let i = 0; i < hostUnavail.length; i++) {
+    const r = hostUnavail[i]!;
+    if (r.task_id === "G1-A01" && r.replicate === 1) {
+      hostUnavail[i] = { ...r, status: "host_unavailable" };
+    }
+  }
+  const huV = scoreAxGateRecords(hostUnavail, { controlArm: "before", treatmentArm: "after" });
+  assert.equal(huV.ok, false);
+  assert.equal(huV.code, "ax-host-unavailable");
+
+  // 2. Green record with zero tokens and records with negative usage/spend fail both JSONL parse and direct scoring.
+  const zeroTokGreen = makeRecord({ arm: "before", task_id: "G1-A01", replicate: 1, status: "green", input_tokens: 0, output_tokens: 0 });
+  const parsedZero = parseRunJsonl(JSON.stringify(zeroTokGreen) + "\n");
+  assert.equal(parsedZero.ok, false);
+  if (!parsedZero.ok) assert.equal(parsedZero.code, "ax-malformed-jsonl");
+
+  const negCost = makeRecord({ arm: "before", task_id: "G1-A01", replicate: 1, cost_usd: -0.05 });
+  const parsedNegCost = parseRunJsonl(JSON.stringify(negCost) + "\n");
+  assert.equal(parsedNegCost.ok, false);
+
+  const negTok = makeRecord({ arm: "before", task_id: "G1-A01", replicate: 1, input_tokens: -10 });
+  const parsedNegTok = parseRunJsonl(JSON.stringify(negTok) + "\n");
+  assert.equal(parsedNegTok.ok, false);
+
+  const negWall = makeRecord({ arm: "before", task_id: "G1-A01", replicate: 1, wall_ms: -1 });
+  const parsedNegWall = parseRunJsonl(JSON.stringify(negWall) + "\n");
+  assert.equal(parsedNegWall.ok, false);
+
+  const zeroTokSet = makePairedSet((t, r) => (t === "G1-A01" && r === 1 ? { input_tokens: 0, output_tokens: 0 } : {}));
+  const zeroTokV = scoreAxGateRecords(zeroTokSet, { controlArm: "before", treatmentArm: "after" });
+  assert.equal(zeroTokV.ok, false);
+  assert.equal(zeroTokV.code, "ax-invalid-metrics");
+
+  const negSet = makePairedSet((t, r) => (t === "G1-A01" && r === 1 ? { cost_usd: -1 } : {}));
+  const negV = scoreAxGateRecords(negSet, { controlArm: "before", treatmentArm: "after" });
+  assert.equal(negV.ok, false);
+  assert.equal(negV.code, "ax-invalid-metrics");
+
+  // 3. USD-spend regression confined strictly to failed pairs (equal pass rate, identical green pairs) must fail closed.
+  const failedSpendSet = makePairedSet();
+  for (let i = 0; i < failedSpendSet.length; i++) {
+    const r = failedSpendSet[i]!;
+    if (r.task_id === "G1-A01" && r.replicate === 1) {
+      failedSpendSet[i] =
+        r.arm === "before"
+          ? { ...r, status: "failed", cost_usd: 0.06 }
+          : { ...r, status: "failed", cost_usd: 2.50 };
+    }
+  }
+  const failSpendV = scoreAxGateRecords(failedSpendSet, { controlArm: "before", treatmentArm: "after" });
+  assert.equal(failSpendV.ok, false);
+  assert.ok(failSpendV.failures.some((f) => f.code === "ax-regression-cost" && f.message.includes("all-attempts")));
+
+  // Token regression confined strictly to failed pairs must also fail closed.
+  const failedTokSet = makePairedSet();
+  for (let i = 0; i < failedTokSet.length; i++) {
+    const r = failedTokSet[i]!;
+    if (r.task_id === "G1-A01" && r.replicate === 1) {
+      failedTokSet[i] =
+        r.arm === "before"
+          ? { ...r, status: "failed", input_tokens: 10_000, output_tokens: 2_000 }
+          : { ...r, status: "failed", input_tokens: 200_000, output_tokens: 40_000 };
+    }
+  }
+  const failTokV = scoreAxGateRecords(failedTokSet, { controlArm: "before", treatmentArm: "after" });
+  assert.equal(failTokV.ok, false);
+  assert.ok(failTokV.failures.some((f) => f.code === "ax-regression-tokens" && f.message.includes("all-attempts")));
+});

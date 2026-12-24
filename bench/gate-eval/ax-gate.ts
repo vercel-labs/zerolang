@@ -55,6 +55,8 @@ export type SurfaceDiffResult = {
 
 export type AxFailureCode =
   | "ax-malformed-jsonl"
+  | "ax-invalid-metrics"
+  | "ax-host-unavailable"
   | "ax-empty-run"
   | "ax-mock-record"
   | "ax-duplicate-pair"
@@ -274,16 +276,34 @@ export function parseRunJsonl(
       !Number.isInteger(obj["replicate"]) ||
       (obj["replicate"] as number) < 1 ||
       !isFiniteNumber(obj["input_tokens"]) ||
+      (obj["input_tokens"] as number) < 0 ||
       !isFiniteNumber(obj["output_tokens"]) ||
+      (obj["output_tokens"] as number) < 0 ||
       !isFiniteNumber(obj["cost_usd"]) ||
+      (obj["cost_usd"] as number) < 0 ||
       !isFiniteNumber(obj["wall_ms"]) ||
+      (obj["wall_ms"] as number) < 0 ||
       !isFiniteNumber(obj["hidden_wrong_answers"]) ||
-      (obj["hidden_wrong_answers"] as number) < 0
+      (obj["hidden_wrong_answers"] as number) < 0 ||
+      (obj["cache_read_tokens"] !== undefined && (!isFiniteNumber(obj["cache_read_tokens"]) || (obj["cache_read_tokens"] as number) < 0)) ||
+      (obj["cache_write_tokens"] !== undefined && (!isFiniteNumber(obj["cache_write_tokens"]) || (obj["cache_write_tokens"] as number) < 0)) ||
+      (obj["cost_usd_uncached"] !== undefined && (!isFiniteNumber(obj["cost_usd_uncached"]) || (obj["cost_usd_uncached"] as number) < 0))
     ) {
       return {
         ok: false,
         code: "ax-malformed-jsonl",
-        message: `line ${String(i + 1)} is missing or has invalid required GateEvalRecord fields`,
+        message: `line ${String(i + 1)} is missing or has invalid/negative required GateEvalRecord fields`,
+        line: i + 1,
+      };
+    }
+    if (
+      obj["status"] === "green" &&
+      (obj["input_tokens"] as number) + (obj["output_tokens"] as number) <= 0
+    ) {
+      return {
+        ok: false,
+        code: "ax-malformed-jsonl",
+        message: `line ${String(i + 1)} is a green record with zero measured tokens`,
         line: i + 1,
       };
     }
@@ -394,6 +414,32 @@ export function scoreAxGateRecords(
 
   for (let i = 0; i < relevant.length; i++) {
     const r = relevant[i]!;
+    if (r.status === "host_unavailable") {
+      failures.push({
+        code: "ax-host-unavailable",
+        model: r.model,
+        message: `host_unavailable record refused fail-closed (${r.run_id}, task=${r.task_id}, arm=${r.arm})`,
+      });
+    }
+    if (
+      !isFiniteNumber(r.input_tokens) ||
+      r.input_tokens < 0 ||
+      !isFiniteNumber(r.output_tokens) ||
+      r.output_tokens < 0 ||
+      !isFiniteNumber(r.cost_usd) ||
+      r.cost_usd < 0 ||
+      !isFiniteNumber(r.wall_ms) ||
+      r.wall_ms < 0 ||
+      !isFiniteNumber(r.hidden_wrong_answers) ||
+      r.hidden_wrong_answers < 0 ||
+      (r.status === "green" && r.input_tokens + r.output_tokens <= 0)
+    ) {
+      failures.push({
+        code: "ax-invalid-metrics",
+        model: r.model,
+        message: `invalid or zero-token green metrics in record ${r.run_id} (status=${r.status}, in=${String(r.input_tokens)}, out=${String(r.output_tokens)}, cost=${String(r.cost_usd)})`,
+      });
+    }
     modelSet.add(r.model);
     const armKey = `${r.model}#${r.task_id}#${String(r.replicate)}#${r.arm}`;
     if (seen.has(armKey)) {
@@ -474,6 +520,45 @@ export function scoreAxGateRecords(
     checkAxisNonInferiority(cmp.cost_usd, margin, "ax-regression-cost", "USD spend", model, failures);
     if (compareWall) {
       checkAxisNonInferiority(cmp.wall_time, margin, "ax-regression-wall", "wall time", model, failures);
+    }
+
+    // All-attempts (failure-inclusive) spend and token checks: never allow regressions
+    // confined to failed/cap_hit runs to slip past green-pair bootstrap estimates.
+    let ctrlAllCost = 0;
+    let treatAllCost = 0;
+    let ctrlAllTokens = 0;
+    let treatAllTokens = 0;
+    for (let i = 0; i < ctrl.length; i++) {
+      const r = ctrl[i]!;
+      ctrlAllCost += r.cost_usd;
+      ctrlAllTokens += r.input_tokens + r.output_tokens;
+    }
+    for (let i = 0; i < treat.length; i++) {
+      const r = treat[i]!;
+      treatAllCost += r.cost_usd;
+      treatAllTokens += r.input_tokens + r.output_tokens;
+    }
+    if (
+      (ctrlAllCost === 0 && treatAllCost > 0) ||
+      (ctrlAllCost > 0 && treatAllCost > ctrlAllCost * margin)
+    ) {
+      const mult = ctrlAllCost > 0 ? treatAllCost / ctrlAllCost : Number.POSITIVE_INFINITY;
+      failures.push({
+        code: "ax-regression-cost",
+        model,
+        message: `all-attempts USD spend regressed past ${margin.toFixed(2)}× margin (${mult.toFixed(2)}× more dollars: control=$${ctrlAllCost.toFixed(4)}, treatment=$${treatAllCost.toFixed(4)})`,
+      });
+    }
+    if (
+      (ctrlAllTokens === 0 && treatAllTokens > 0) ||
+      (ctrlAllTokens > 0 && treatAllTokens > ctrlAllTokens * margin)
+    ) {
+      const mult = ctrlAllTokens > 0 ? treatAllTokens / ctrlAllTokens : Number.POSITIVE_INFINITY;
+      failures.push({
+        code: "ax-regression-tokens",
+        model,
+        message: `all-attempts total tokens regressed past ${margin.toFixed(2)}× margin (${mult.toFixed(2)}× more tokens: control=${String(ctrlAllTokens)}, treatment=${String(treatAllTokens)})`,
+      });
     }
   }
 
