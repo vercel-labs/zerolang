@@ -425,3 +425,17 @@ test("enforces fuel, timeout, memory caps, max-steps truncation, and fails close
   assert.equal(runCli(["trace", "--wasm", "/nonexistent.wasm"]).status, 2);
   assert.equal(runCli(["trace", "--hex", "00 61 73 6d 01 00 00 00", "--arg", "badarg"]).status, 2);
 });
+
+test("traces a module that imports env.memory by supplying a matching shared memory", () => {
+  // (import "env" "memory" (memory shared 4 4)); inc() -> i32 { i32.atomic.rmw.add(0, 1) }
+  const mod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x03, 4, 4]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("inc"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00, 0x41, 0x01, 0xfe, 0x1e, 0x02, 0x00])]),
+  );
+  const rep = traceWasmModule(mod, { exportName: "inc", maxSteps: 8 });
+  assert.equal(rep.ok, true, JSON.stringify(rep));
+  assert.equal(rep.status, "returned");
+});

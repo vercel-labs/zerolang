@@ -52,10 +52,13 @@ import {
   runCooperativeThreads,
   v128Val,
   valTypeName,
+  WASM_PAGE_BYTES,
   type BreakpointHit,
   type CallEvent,
   type DebugHooks,
   type FrameSnapshot,
+  type HostMemory,
+  type ImportEntry,
   type MemoryAccessEvent,
   type RaceLintReport,
   type ReturnEvent,
@@ -71,6 +74,30 @@ import {
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
+
+/**
+ * Supply a zero-filled memory for every imported memory, sized from its declared limits
+ * (`min`, `max`, `shared`, `memory64`), so modules that import `env.memory` can be traced.
+ * A memory whose declared minimum exceeds the cap is left unsupplied and fails instantiation.
+ */
+function defaultMemoryImports(mod: WasmModule, maxMemoryBytes: number): ImportEntry[] | null {
+  const out: ImportEntry[] = [];
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i] as WasmModule["imports"][number];
+    if (imp.desc.kind !== "memory") continue;
+    const lim = imp.desc.memoryType.limits;
+    if ((lim.minHi ?? 0) !== 0 || lim.min * WASM_PAGE_BYTES > maxMemoryBytes) continue;
+    const memory: HostMemory = {
+      bytes: new Uint8Array(lim.min * WASM_PAGE_BYTES),
+      maxPages: lim.max,
+      maxPagesHi: lim.maxHi ?? 0,
+      isMemory64: lim.memory64 === true,
+      isShared: lim.shared === true,
+    };
+    out.push({ module: imp.module, name: imp.name, kind: "memory", func: null, global: null, table: null, memory });
+  }
+  return out.length > 0 ? out : null;
+}
 
 export const DEFAULT_TRACE_MAX_STEPS = 1024;
 export const MAX_TRACE_MAX_STEPS = 65536;
@@ -594,7 +621,11 @@ export function traceWasmModule(
     maxCallDepth,
   };
 
-  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  const instRes = instantiateModule(decoded.module, {
+    limits,
+    imports: defaultMemoryImports(decoded.module, maxMemoryBytes),
+    hooks,
+  });
   if (!instRes.ok) {
     const faultSource =
       sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;
