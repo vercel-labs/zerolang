@@ -1,0 +1,194 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x0c",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "needle"
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0xffffffffffffffff"
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ult",
+                    "a": {
+                      "op": "reg",
+                      "name": "rax",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "reg",
+                      "name": "rcx",
+                      "sort": "u64"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "reg",
+                        "name": "rax",
+                        "sort": "u64"
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "needle"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0xffffffffffffffff"
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              },
+              "else": {
+                "op": "add",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            },
+            "hi": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "var",
+                  "name": "j"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "needle"
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rcx",
+          "sort": "u64"
+        }
+      }
+    }
+  ]
+}
