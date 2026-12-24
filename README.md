@@ -6,6 +6,8 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
+**The toolchain for agent-written machine code**
+
 In zerolang, plain-language intent is the input and the running program is the output. There is no
 programming language to learn, no compiler, and no build step. Agents write x86-64, AArch64, or
 WebAssembly machine code directly as hex bytes, and `zero` checks those exact bytes before anything
@@ -16,55 +18,18 @@ Documentation lives at [zerolang.ai](https://zerolang.ai).
 
 ## Install
 
-### Release binary
-
 ```sh
 curl -fsSL https://zerolang.ai/install.sh | sh
 ```
 
 Prebuilt `zero` binaries are attached to every
-[GitHub release](https://github.com/vercel-labs/zerolang/releases) with `CHECKSUMS.txt`:
+[GitHub release](https://github.com/vercel-labs/zerolang/releases) with `CHECKSUMS.txt`. On Linux
+`x86_64`, place `guest-exec` next to `zero` for native `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`,
+and project test execution. Linux `aarch64` leaves and static ELF64 images run on the built-in
+AArch64 emulator on every platform when `guest-exec` is absent, and WebAssembly modules run on the
+built-in interpreter on every platform.
 
-| Platform | Asset | Guest helper |
-| --- | --- | --- |
-| Linux, x64 | `zero-linux-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64 | `zero-linux-arm64` | none (uses built-in AArch64 emulator) |
-| Linux, x64, musl | `zero-linux-musl-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64, musl | `zero-linux-musl-arm64` | none (uses built-in AArch64 emulator) |
-| macOS, arm64 | `zero-darwin-arm64` | none (uses built-in AArch64 emulator) |
-| macOS, x64 | `zero-darwin-x64` | none (uses built-in AArch64 emulator) |
-| Windows, x64 | `zero-win32-x64.exe` | none (uses built-in AArch64 emulator) |
-
-On Linux `x86_64`, place `guest-exec` next to `zero` for native `run-leaf`, `trace-leaf`, `run-elf`,
-`fuzz`, and project test execution. Linux `aarch64` leaves and static ELF64 images run on the
-built-in AArch64 emulator on every platform when `guest-exec` is absent, and WebAssembly modules run
-on the built-in interpreter on every platform.
-
-### Build from source
-
-Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
-
-```sh
-git clone https://github.com/vercel-labs/zerolang
-cd zerolang
-pnpm install
-pnpm run build          # builds dist/zero (and dist/guest-exec on Linux)
-install -m 0755 dist/zero ~/.local/bin/zero
-install -m 0755 dist/guest-exec ~/.local/bin/guest-exec  # Linux only
-zero --help
-```
-
-Test and cross-check commands:
-
-```sh
-pnpm run typecheck           # tsc, no emit
-pnpm run check:experimental  # verify experimental isolation
-pnpm run test:node           # suites against Node
-pnpm run test:strict         # suites against dist/zero
-pnpm run test:parity         # fails on any Node vs. dist/zero disagreement
-pnpm test                    # test:node, test:strict, and test:parity in sequence
-pnpm run test:crosscheck     # Zydis differential tests (requires libzydis-dev)
-```
+To build from source and run the test suites, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Quick start
 
