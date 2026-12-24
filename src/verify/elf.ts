@@ -305,6 +305,32 @@ export const PIE_AVX512_CET_ENVELOPE_SHA256: string =
   "sha256:fce1c1d372d48c978ba9ebbebbd70424dae3b004215ccdae378aeb764ffd7bfe";
 
 /**
+ * Pinned standalone ELF startup CPUID/OSXSAVE/XGETBV feature gates (`layout: "standalone"`).
+ * When placed verbatim at `e_entry`, each gate checks all required ISA features and exits
+ * via `exit_group(126)` if any feature is missing, jumping directly to `e_entry + gate.length`
+ * when all checks succeed.
+ */
+export const STANDALONE_CPU_GATE_AVX2_HEX: string =
+  "31c00fa283f8077245" +
+  "b8010000000fa281e10112d81881f90112d8187530" +
+  "31c90f01d083e00683f8067523" +
+  "b80700000031c90fa281e32801000081fb28010000750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05";
+
+export const STANDALONE_CPU_GATE_AVX2_CET_HEX: string = "f30f1efa" + STANDALONE_CPU_GATE_AVX2_HEX;
+
+export const STANDALONE_CPU_GATE_AVX512_HEX: string =
+  "31c00fa283f8077243" +
+  "b8010000000fa281e10112d81881f90112d818752e" +
+  "31c90f01d024e63ce67523" +
+  "b80700000031c90fa281e3280103d081fb280103d0750c" +
+  "b8010000800fa2f6c120750c" +
+  "bf7e000000b8e70000000f05";
+
+export const STANDALONE_CPU_GATE_AVX512_CET_HEX: string = "f30f1efa" + STANDALONE_CPU_GATE_AVX512_HEX;
+
+/**
  * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
  * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
  * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
@@ -586,6 +612,10 @@ export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
   0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
 ];
 export const PIE_AVX2_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_ENVELOPE_HEX);
+export const STANDALONE_CPU_GATE_AVX2_BYTES: readonly number[] = parseHexBytes(STANDALONE_CPU_GATE_AVX2_HEX);
+export const STANDALONE_CPU_GATE_AVX2_CET_BYTES: readonly number[] = parseHexBytes(STANDALONE_CPU_GATE_AVX2_CET_HEX);
+export const STANDALONE_CPU_GATE_AVX512_BYTES: readonly number[] = parseHexBytes(STANDALONE_CPU_GATE_AVX512_HEX);
+export const STANDALONE_CPU_GATE_AVX512_CET_BYTES: readonly number[] = parseHexBytes(STANDALONE_CPU_GATE_AVX512_CET_HEX);
 export const PIE_AVX2_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX2_CET_ENVELOPE_HEX);
 export const PIE_AVX512_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_ENVELOPE_HEX);
 export const PIE_AVX512_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_CET_ENVELOPE_HEX);
@@ -707,6 +737,39 @@ function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): bo
 function hasAvx512GatePrefix(image: readonly number[] | null, offset: number): boolean {
   if (!hasCpuidGatePrefix(image, offset) || image === null || offset + 0x25 > image.length) return false;
   return image[offset + 0x23] === 0x24 && image[offset + 0x24] === 0xe6;
+}
+
+type StandaloneCpuGateMatch = {
+  bytes: readonly number[];
+  level: "x86-64-v3" | "x86-64-v4";
+};
+
+function bytesMatchAt(image: readonly number[], offset: number, expected: readonly number[]): boolean {
+  if (offset < 0 || offset + expected.length > image.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (image[offset + i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Recognizes an exact byte-for-byte pinned CPUID/OSXSAVE/XGETBV startup gate at `e_entry`
+ * for a standalone Linux x86-64 ELF image. Returns `null` on any mismatch (fail closed).
+ */
+function matchStandaloneCpuGate(image: readonly number[], offset: number): StandaloneCpuGateMatch | null {
+  if (bytesMatchAt(image, offset, STANDALONE_CPU_GATE_AVX512_CET_BYTES)) {
+    return { bytes: STANDALONE_CPU_GATE_AVX512_CET_BYTES, level: "x86-64-v4" };
+  }
+  if (bytesMatchAt(image, offset, STANDALONE_CPU_GATE_AVX512_BYTES)) {
+    return { bytes: STANDALONE_CPU_GATE_AVX512_BYTES, level: "x86-64-v4" };
+  }
+  if (bytesMatchAt(image, offset, STANDALONE_CPU_GATE_AVX2_CET_BYTES)) {
+    return { bytes: STANDALONE_CPU_GATE_AVX2_CET_BYTES, level: "x86-64-v3" };
+  }
+  if (bytesMatchAt(image, offset, STANDALONE_CPU_GATE_AVX2_BYTES)) {
+    return { bytes: STANDALONE_CPU_GATE_AVX2_BYTES, level: "x86-64-v3" };
+  }
+  return null;
 }
 
 function envelopePinFor(
@@ -1697,6 +1760,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   let envelopeLen = 0;
   let pinnedHasCpuGate = false;
   let pinnedCpuGateLevel: "x86-64-v3" | "x86-64-v4" | null = null;
+  let standaloneGateSpan: { seg: LoadSegment; offset: number; vaddr: number; len: number } | null = null;
   if (layout === "envelope") {
     const basePin = envelopePinFor(arch, type, entry);
     if (basePin === null) {
@@ -1801,6 +1865,25 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       bytes: 0,
       sha256: "",
     };
+    if (arch.id === X86_64_ARCH.id) {
+      for (const seg of executable) {
+        if (entry >= seg.vaddr && entry < seg.vaddr + seg.fileSize) {
+          const entryFileOffset = seg.fileOffset + (entry - seg.vaddr);
+          const gate = matchStandaloneCpuGate(image, entryFileOffset);
+          if (gate !== null && entryFileOffset + gate.bytes.length <= seg.fileOffset + seg.fileSize) {
+            pinnedHasCpuGate = true;
+            pinnedCpuGateLevel = gate.level;
+            standaloneGateSpan = {
+              seg,
+              offset: entryFileOffset,
+              vaddr: entry,
+              len: gate.bytes.length,
+            };
+          }
+          break;
+        }
+      }
+    }
   }
 
   if (shnum > 0) {
@@ -1864,6 +1947,20 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       seg: envelopeSeg,
     });
     seenIds.add("envelope");
+  } else if (standaloneGateSpan !== null) {
+    spans.push({
+      id: "cpu-gate",
+      kind: "envelope",
+      offset: standaloneGateSpan.offset,
+      vaddr: standaloneGateSpan.vaddr,
+      capacity: standaloneGateSpan.len,
+      used: standaloneGateSpan.len,
+      audited: true,
+      pinned: false,
+      sideEffectClass: null,
+      seg: standaloneGateSpan.seg,
+    });
+    seenIds.add("cpu-gate");
   }
 
   const authored = options.ranges ?? [];
@@ -1972,6 +2069,35 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
       // Verified once, by the catalog pass below, which holds the facts the policy reads.
       placedIds.add(range.range_id);
+      continue;
+    }
+    if (
+      standaloneGateSpan !== null &&
+      range.file_offset === standaloneGateSpan.offset &&
+      range.used_length >= standaloneGateSpan.len
+    ) {
+      if (range.capacity === standaloneGateSpan.len) {
+        continue;
+      }
+      const shiftedEdges = new Set<number>();
+      for (const edge of spanEdges) {
+        if (edge >= standaloneGateSpan.len) {
+          shiftedEdges.add(edge - standaloneGateSpan.len);
+        }
+      }
+      allowedEdgesBySpan.set(range.range_id, shiftedEdges);
+      spans.push({
+        id: range.range_id,
+        kind: "authored",
+        offset: range.file_offset + standaloneGateSpan.len,
+        vaddr: seg.vaddr + (range.file_offset - seg.fileOffset) + standaloneGateSpan.len,
+        capacity: range.capacity - standaloneGateSpan.len,
+        used: range.used_length - standaloneGateSpan.len,
+        audited: false,
+        pinned: false,
+        sideEffectClass: null,
+        seg,
+      });
       continue;
     }
     spans.push({

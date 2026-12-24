@@ -18,11 +18,12 @@ export type CaseScalar = { kind: "u64"; dec: string };
 export type CaseSpan = { kind: "span"; buffer: string; offset: number; len: number };
 export type CaseUnchecked = { kind: "unchecked" };
 export type CaseF32 = { kind: "f32"; hex: string; tolerance?: number };
+export type CaseF64 = { kind: "f64"; hex: string; tolerance?: number };
 export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 /** A pointer parameter given as a literal address, for a case that passes null or a bad base. */
 export type CaseAddress = { kind: "address"; dec: string };
 
-export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseVec4F | CaseAddress;
+export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseF64 | CaseVec4F | CaseAddress;
 
 export type CaseReturnExpectation =
   | CaseScalar
@@ -31,6 +32,7 @@ export type CaseReturnExpectation =
   | { kind: "null" }
   | CaseUnchecked
   | CaseF32
+  | CaseF64
   | CaseVec4F;
 
 /**
@@ -74,9 +76,6 @@ export type CatalogCase = {
    */
   pipeIn?: string;
   pipeOut?: string;
-  /** Give the routine its output pipe and discard what it writes, for a routine whose output is
-   *  larger than anything a case can state. The return is still checked. */
-  pipeOutSink?: boolean;
   /**
    * Syscalls the case lets its leaf call, beyond the leaf's own read, write, exit_group and
    * rt_sigreturn. The helper refuses a name a case may not declare, so this is a statement of
@@ -345,13 +344,15 @@ function parseParamArg(
     if (param.align > 1 && offset % param.align !== 0) return null;
     return { kind: "span", buffer, offset, len };
   }
-  const bytesKind = param.kind === "f32" ? 4 : 16;
+  const bytesKind = param.kind === "f32" ? 4 : param.kind === "f64" ? 8 : 16;
   if (keys.length !== 1 || keys[0] !== "bytes") return null;
   const hex = asString(objGet(obj, "bytes"));
   if (hex === null) return null;
   const decoded = decodeHex(hex, budget, bytesKind, hexCache);
   if (!decoded.ok || decoded.bytes.length !== bytesKind) return null;
-  return param.kind === "f32" ? { kind: "f32", hex: hex.trim() } : { kind: "vec4f", hex: hex.trim() };
+  if (param.kind === "f32") return { kind: "f32", hex: hex.trim() };
+  if (param.kind === "f64") return { kind: "f64", hex: hex.trim() };
+  return { kind: "vec4f", hex: hex.trim() };
 }
 
 function parseReturnExpectation(
@@ -392,7 +393,7 @@ function parseReturnExpectation(
     if (param === null) return null;
     return { kind: "param", param };
   }
-  const bytesKind = ret.kind === "f32" ? 4 : 16;
+  const bytesKind = ret.kind === "f32" ? 4 : ret.kind === "f64" ? 8 : 16;
   /* A case may state that a return is deliberately unchecked, which is how a miss case says
    * its hit distance is not part of the contract. It is explicit, so silence can never mean
    * "whatever the run produced". */
@@ -417,6 +418,7 @@ function parseReturnExpectation(
     tolerance = number;
   }
   if (ret.kind === "f32") return { kind: "f32", hex, tolerance };
+  if (ret.kind === "f64") return { kind: "f64", hex, tolerance };
   return { kind: "vec4f", hex, tolerance };
 }
 
@@ -583,8 +585,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "same_process" &&
         key !== "syscalls" &&
         key !== "pipe_in" &&
-        key !== "pipe_out" &&
-        key !== "pipe_out_sink"
+        key !== "pipe_out"
       ) {
         return refuse("case-unknown-key", at + " has unknown key " + key);
       }
@@ -649,13 +650,6 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       if (decoded.ok === false) return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
       pipeOut = plainHex(decoded.bytes);
     }
-    const pipeOutSinkRaw = objGet(item, "pipe_out_sink");
-    let pipeOutSink = false;
-    if (pipeOutSinkRaw !== null) {
-      if (asBool(pipeOutSinkRaw) !== true) return refuse("case-pipe-out-sink", at + " pipe_out_sink must be true when named");
-      if (pipeOut !== undefined) return refuse("case-pipe-out-sink", at + " cannot both expect pipe bytes and discard them");
-      pipeOutSink = true;
-    }
     const sameProcessRaw = objGet(item, "same_process");
     let sameProcess = false;
     if (sameProcessRaw !== null) {
@@ -717,7 +711,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -727,7 +721,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut });
   }
   return { ok: true, value: { cases: out } };
 }

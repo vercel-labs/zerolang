@@ -2247,7 +2247,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
         // handled when tested with `test reg, reg; jns` / `neg reg`.
         regs[idx] = { tag: "other" };
       }
-    } else if (param.kind === "f32" || param.kind === "vec4f") {
+    } else if (param.kind === "f32" || param.kind === "f64" || param.kind === "vec4f") {
       const xIdx = xmmIdx(arch, param.reg);
       if (xIdx >= 0) xmmDefined[xIdx] = true;
     }

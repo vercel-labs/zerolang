@@ -846,7 +846,7 @@ function applyContractCall(
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
-    if (param.kind === "f32" || param.kind === "vec4f") {
+    if (param.kind === "f32" || param.kind === "f64" || param.kind === "vec4f") {
       if (!profileAllowsVector(profile.id)) {
         return {
           ok: false,
