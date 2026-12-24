@@ -1,0 +1,16 @@
+0000: 48 83 fe 01    ; cmp rsi, 1
+0004: 76 1c          ; jbe sorted
+0006: ba 01 00 00 00 ; mov edx, 1
+000b: 0f b6 07       ; movzx eax, byte [rdi]
+000e: 48 39 f2       ; loop: cmp rdx, rsi
+0011: 73 0f          ; jae sorted
+0013: 0f b6 0c 17    ; movzx ecx, byte [rdi + rdx]
+0017: 39 c1          ; cmp ecx, eax
+0019: 72 0d          ; jb not_sorted
+001b: 89 c8          ; mov eax, ecx
+001d: 48 ff c2       ; inc rdx
+0020: eb ec          ; jmp loop
+0022: b8 01 00 00 00 ; sorted: mov eax, 1
+0027: c3             ; ret
+0028: 31 c0          ; not_sorted: xor eax, eax
+002a: c3             ; ret
