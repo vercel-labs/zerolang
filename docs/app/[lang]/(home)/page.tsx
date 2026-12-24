@@ -3,7 +3,9 @@ import Link from "next/link";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
 import { versionedOgImage } from "@/lib/og-version";
-import { Hero } from "./components/hero";
+import { IntentFile, Note } from "./components/annotations";
+import { Review } from "./components/review";
+import { Hero, InstallCommand } from "./components/hero";
 import s from "./home.module.css";
 
 const title = "zerolang";
@@ -42,89 +44,129 @@ export default async function HomePage({ params }: PageProps<"/[lang]">) {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
 
-  const actions = (
-    <div className={s.actions}>
-      <Link className={s.primary} href={path("/docs/getting-started")}>
-        Get started
-      </Link>
-      <Link className={s.secondary} href={path("/docs")}>
-        Read the docs
-      </Link>
-    </div>
-  );
   return (
     <>
-      <Hero>{actions}</Hero>
-      <section className={`${s.section} ${s.grid}`} id="review">
-        <div className={s.copy}>
-          <h2>Review the intent first.</h2>
+      <Hero />
+      <div className={`${s.wrap} ${s.process}`}>
+        <div>
+          <h2>You shape the design.</h2>
           <p>
-            Read what changed in <code>intent.md</code>. Then try the app and
-            watch for a jump when the waves start over.
+            Decide what belongs in <code>intent.md</code>. Your agent writes the
+            instructions that make it work.
           </p>
-          <a href="https://github.com/vercel-labs/zerolang/tree/main/examples/ocean-wasm">
-            Explore ocean-wasm ↗
-          </a>
         </div>
-        <figure className={s.review}>
-          <figcaption>
-            <code>ocean-wasm/intent.md</code>Example change
-          </figcaption>
-          <div className={s.diff}>
-            <del>The waves repeat.</del>
-            <ins>The waves loop every 10 seconds with no visible jump.</ins>
-          </div>
+        <div>
+          <h2>zerolang checks the code.</h2>
           <p>
-            Compare the wave data at 0 and 10 seconds. It should match exactly.
+            It checks where instructions can jump and what memory they can
+            touch. You can also ask for proofs.
           </p>
-          <details>
-            <summary>View machine code</summary>
-            <code>
-              step_frame · 0x1524
-              <br />
-              20 02 41 90 ce 00 6f 22 04
-            </code>
-          </details>
+        </div>
+        <div>
+          <h2>You judge the experience.</h2>
+          <p>
+            Watch the waves. If you can spot the loop, tell your agent where the
+            illusion breaks.
+          </p>
+        </div>
+      </div>
+      <Review />
+      <section className={`${s.wrap} ${s.grid} ${s.proofs}`} id="proofs">
+        <div className={s.copy}>
+          <h2>What a proof checks.</h2>
+          <p>
+            A test checks an example. A proof shows that a rule holds for every
+            input it allows.
+          </p>
+          <p>
+            In UTF-8, the “é” in “café” takes two bytes. If you cut the text
+            between them, you break the letter.
+          </p>
+          <p>
+            For a cut inside the text, the routine looks at the next byte. The
+            proof covers all 256 values. It shows that the code rejects the cut
+            for all 64 continuation bytes and allows it for the other 192.
+          </p>
+          <p className={s.limit}>
+            Proofs are experimental. This one checks where a character can
+            start. It doesn’t check whether the whole string is valid UTF-8.
+          </p>
+          <Link className={s.textLink} href={path("/docs/prove")}>
+            See how proofs work →
+          </Link>
+        </div>
+        <figure className={s.chart}>
+          <figcaption>
+            <code>utf8 / is_boundary</code>
+            <Note name="all" />
+          </figcaption>
+          <div className={s.matrix} aria-hidden="true">
+            {Array.from({ length: 256 }, (_, byte) => {
+              // UTF-8 continuation bytes have the two high bits 10.
+              const continues = (byte & 0xc0) === 0x80;
+              return (
+                <span
+                  key={byte}
+                  className={continues ? s.continues : undefined}
+                >
+                  {continues
+                    ? "×"
+                    : byte >= 33 && byte <= 126
+                      ? String.fromCharCode(byte)
+                      : ""}
+                </span>
+              );
+            })}
+          </div>
+          <div className={s.legend}>
+            <span>Cut rejected</span>
+            <span>Cut allowed</span>
+          </div>
         </figure>
       </section>
-      <section className={s.section}>
-        <div className={s.grid}>
-          <div className={s.copy}>
-            <h2>What a proof covers.</h2>
+      <section className={`${s.wrap} ${s.grid} ${s.start}`}>
+        <h2>Get started with zerolang.</h2>
+        <ol className={s.steps}>
+          <li>
+            <h3>Install zerolang.</h3>
+            <InstallCommand />
+          </li>
+          <li>
+            <h3>Ask your agent for a program.</h3>
             <p>
-              A test checks specific inputs. A proof checks one promise for
-              every input the rule allows.
+              Describe what you want in plain English. Your agent records it in{" "}
+              <code>intent.md</code> and writes the machine code.
             </p>
+          </li>
+          <li>
+            <h3>zerolang checks it and runs it.</h3>
+            <p>Compare the result with what you asked for.</p>
+          </li>
+        </ol>
+        <div className={s.sample}>
+          <IntentFile />
+          <blockquote>
+            Print the numbers from 1 to 5 on one line, with a comma and a space
+            between them.
+          </blockquote>
+          <div className={s.result}>
             <p>
-              Proofs in zerolang are experimental. They apply to individual
-              routines, not the whole app.
-            </p>
-            <Link href={path("/docs/prove")}>Read about proofs</Link>
-          </div>
-          <div className={s.proof}>
-            <h3>A connection deadline</h3>
-            <p>
-              In the pingpong server, the proof shows that the timeout check
-              marks an active connection as expired at or after its deadline,
-              never before.
-            </p>
-            <details>
-              <summary>See what the proof checks</summary>
-              <p>
-                The rule covers every pair of 64-bit clock and deadline values.
-                A zero deadline means the slot is inactive. The proof doesn’t
-                cover the server’s event loop.
-              </p>
-              <a href="https://github.com/vercel-labs/zerolang/blob/main/examples/pingpong/specs/check_timeout.spec.json">
-                View the rule for <code>check_timeout</code> ↗
+              Output from{" "}
+              <a href="https://github.com/vercel-labs/zerolang/tree/main/examples/seq">
+                <code>seq -s ', ' 1 5</code> ↗
               </a>
-            </details>
+            </p>
+            <pre>1, 2, 3, 4, 5</pre>
           </div>
         </div>
-      </section>
-      <section className={`${s.section} ${s.grid}`}>
-        <h2>Write your first program.</h2>
-        {actions}
+        <div className={s.actions}>
+          <Link className={s.primary} href={path("/docs/getting-started")}>
+            Get started
+          </Link>
+          <Link className={s.secondary} href={path("/docs")}>
+            Read the docs
+          </Link>
+        </div>
       </section>
     </>
   );
