@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
+import { readSealedIntentSummary, sha256Buffer } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli } from "./harness.ts";
 
@@ -190,6 +191,74 @@ test("Phase 2 W3: catalog place supports --id and returns offset + compact ABI c
     ]);
     assert.equal(missing.status, 1);
     assert.equal((JSON.parse(missing.stdout) as { code: string }).code, "not-found");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog place refuses symlinked intent.md and sealed summary reader rejects symlink or digest mismatch without leaking external content", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-p2-w3-intent-symlink-"));
+  const sentinel = "EXTERNAL_SECRET_DO_NOT_LEAK_9f2a4c";
+  try {
+    const outsideFile = join(tmp, "outside.txt");
+    writeFileSync(outsideFile, sentinel + "\n", "utf8");
+
+    const bundleCopy = join(tmp, "skip_ws@0.0.0");
+    cpSync(join(ROOT, "catalog/json/skip_ws@0.0.0"), bundleCopy, { recursive: true });
+    const sealedIntentBytes = readFileSync(join(bundleCopy, "intent.md"));
+    const expectedSha = sha256Buffer(sealedIntentBytes);
+    const rootReal = realpathSync(bundleCopy);
+
+    // Replace intent.md with a symlink pointing outside the bundle directory
+    unlinkSync(join(bundleCopy, "intent.md"));
+    symlinkSync(outsideFile, join(bundleCopy, "intent.md"));
+
+    // 1. Direct sealed summary reader must fail closed on symlink and never leak sentinel
+    const directSym = readSealedIntentSummary(bundleCopy, rootReal, expectedSha);
+    assert.equal(directSym.ok, false);
+    if (directSym.ok === false) {
+      assert.equal(directSym.message.includes(sentinel), false);
+    }
+
+    // 2. CLI catalog place must fail closed on symlinked intent.md and print nothing from outsideFile
+    const proj = join(tmp, "proj");
+    const cr = runCli([
+      "create",
+      proj,
+      "--range",
+      "entry:4096:128",
+      "--range",
+      "skip_ws:4224:128",
+      "--leaf",
+      "31 c0 c3",
+      "--compact",
+    ]);
+    assert.equal(cr.status, 0, cr.stdout + cr.stderr);
+
+    const pl = runCli([
+      "catalog",
+      "place",
+      "--project",
+      proj,
+      "--bundle",
+      bundleCopy,
+      "--range",
+      "skip_ws",
+      "--compact",
+    ]);
+    assert.equal(pl.status, 1);
+    assert.equal(pl.stdout.includes(sentinel), false);
+    assert.equal(pl.stderr.includes(sentinel), false);
+
+    // 3. Regular file swapped with modified bytes fails digest verification without leaking new content
+    unlinkSync(join(bundleCopy, "intent.md"));
+    writeFileSync(join(bundleCopy, "intent.md"), sentinel + "\n", "utf8");
+    const directTamper = readSealedIntentSummary(bundleCopy, rootReal, expectedSha);
+    assert.equal(directTamper.ok, false);
+    if (directTamper.ok === false) {
+      assert.equal(directTamper.code, "catalog-digest-mismatch");
+      assert.equal(directTamper.message.includes(sentinel), false);
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

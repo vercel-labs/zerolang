@@ -3378,18 +3378,6 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   for (const r of bundle.contract.abi.returns) {
     abiReturns.push(`${r.reg}:${r.name}(${r.kind})`);
   }
-  let bundleSummary = "";
-  try {
-    const intentLines = readFileSync(join(bundle.dir, "intent.md"), "utf8").split("\n");
-    for (const rawLine of intentLines) {
-      const line = rawLine.trim();
-      if (line.length === 0 || line.startsWith("#")) continue;
-      bundleSummary = line.length > 180 ? line.slice(0, 177) + "..." : line;
-      break;
-    }
-  } catch {
-    bundleSummary = "";
-  }
   if (placeMode.compact) {
     emit(JSON.stringify({
       ok: true,
@@ -3399,7 +3387,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
       bundle: bundle.id + "@" + bundle.version,
       used_length: bundle.bytes.length,
       capacity: range.capacity,
-      summary: bundleSummary,
+      summary: bundle.summary,
       params: abiParams,
       returns: abiReturns,
       clobbers: bundle.contract.abi.clobbers,
@@ -3414,7 +3402,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
     used_length: bundle.bytes.length,
     capacity: range.capacity,
-    summary: bundleSummary,
+    summary: bundle.summary,
     params: abiParams,
     returns: abiReturns,
     clobbers: bundle.contract.abi.clobbers,
