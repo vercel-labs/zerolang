@@ -462,6 +462,149 @@ test(
       const jCov = JSON.parse(rCov.stdout);
       assert.equal(jCov.outcome, "step-limit", "clone must not drop leader out of single-step coverage");
       assert.equal(jCov.coverage.truncated, true, "coverage truncation must be reported when step cap hits");
+
+      // 12. Regression (Security Review on 108a6e6): worker hitting `int3` under `--coverage` MUST
+      //     terminate immediately with `outcome: "trap"` (`ok: false`), never swallowing the trap!
+      const workerTrapSrc = join(dir, "mt-worker-trap.c");
+      const workerTrapBin = join(dir, "mt-worker-trap.elf");
+      writeFileSync(
+        workerTrapSrc,
+        [
+          "#include <stdint.h>",
+          "static uint8_t child_stack[4096] __attribute__((aligned(16)));",
+          "static volatile uint64_t worker_done = 0;",
+          "void _start(void) {",
+          "  uint64_t flags = 0x00050f00ULL;",
+          "  void *sp = child_stack + sizeof(child_stack) - 16;",
+          "  long ret;",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "int3\\n\\t"',
+          '    "movq $1, %3\\n\\t"',
+          '    "movq $60, %%rax\\n\\t"',
+          '    "xorq %%rdi, %%rdi\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret)',
+          '    : "r"(flags), "r"(sp), "m"(worker_done)',
+          '    : "rdi", "rsi", "rdx", "r10", "r8", "rcx", "r11", "memory"',
+          "  );",
+          "  while (!worker_done) {}",
+          '  __asm__ volatile("movq $231, %%rax; xorq %%rdi, %%rdi; syscall" ::: "rax", "rdi");',
+          "  __builtin_unreachable();",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const ccWTrap = spawnSync(
+        "clang",
+        ["-O1", "-nostdlib", "-static", "-no-pie", "-fno-stack-protector", "-o", workerTrapBin, workerTrapSrc],
+        { encoding: "utf8" },
+      );
+      assert.equal(ccWTrap.status, 0, ccWTrap.stderr);
+      const rWTrap = spawnSync(
+        guestBin,
+        [
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          workerTrapBin,
+          "--allow-syscalls",
+          "clone,exit,exit_group",
+          "--coverage",
+          "--max-coverage-steps",
+          "10000",
+        ],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(rWTrap.status, 0, rWTrap.stderr || rWTrap.stdout);
+      const jWTrap = JSON.parse(rWTrap.stdout);
+      assert.equal(jWTrap.ok, false, "worker int3 under coverage must fail closed");
+      assert.equal(jWTrap.outcome, "trap", "worker int3 under coverage must report outcome trap");
+
+      // 13. Regression (Agent Review PRRT_kwDOSejWrM7IeFb_): branches executed ONLY by a worker
+      //     thread under `--coverage` MUST record per-TID control-flow edges in `coverage.edges`!
+      const workerEdgeSrc = join(dir, "mt-worker-edges.c");
+      const workerEdgeBin = join(dir, "mt-worker-edges.elf");
+      writeFileSync(
+        workerEdgeSrc,
+        [
+          "#include <stdint.h>",
+          "static uint8_t child_stack[4096] __attribute__((aligned(16)));",
+          "static volatile uint64_t worker_sum = 0;",
+          "static volatile uint64_t worker_done = 0;",
+          "__attribute__((noinline)) static void worker_loop(void) {",
+          "  uint64_t s = 0;",
+          "  for (uint64_t i = 1; i <= 8; i++) s += i;",
+          "  worker_sum = s;",
+          "  worker_done = 1;",
+          '  __asm__ volatile("movq $60, %%rax; xorq %%rdi, %%rdi; syscall" ::: "rax", "rdi");',
+          "}",
+          "void _start(void) {",
+          "  uint64_t flags = 0x00050f00ULL;",
+          "  uint64_t *sp = (uint64_t *)(child_stack + sizeof(child_stack) - 16);",
+          "  sp[0] = (uint64_t)(uintptr_t)worker_loop;",
+          "  long ret;",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "ret\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret)',
+          '    : "r"(flags), "r"(sp)',
+          '    : "rdi", "rsi", "rdx", "r10", "r8", "rcx", "r11", "memory"',
+          "  );",
+          "  /* Leader exits via SYS_exit(0) so ONLY the worker executes worker_loop's back-edge! */",
+          '  __asm__ volatile("movq $60, %%rax; xorq %%rdi, %%rdi; syscall" ::: "rax", "rdi");',
+          "  __builtin_unreachable();",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const ccWEdge = spawnSync(
+        "clang",
+        ["-O0", "-nostdlib", "-static", "-no-pie", "-fno-stack-protector", "-o", workerEdgeBin, workerEdgeSrc],
+        { encoding: "utf8" },
+      );
+      assert.equal(ccWEdge.status, 0, ccWEdge.stderr);
+      const rWEdge = spawnSync(
+        guestBin,
+        [
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          workerEdgeBin,
+          "--allow-syscalls",
+          "clone,exit,exit_group",
+          "--coverage",
+          "--max-coverage-steps",
+          "10000",
+        ],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(rWEdge.status, 0, rWEdge.stderr || rWEdge.stdout);
+      const jWEdge = JSON.parse(rWEdge.stdout);
+      assert.equal(jWEdge.outcome, "exited");
+      assert.equal(jWEdge.exit, 0);
+      const backEdges = (jWEdge.coverage.edges as [number, number, number][]).filter(
+        ([from, to, hits]) => from > to && hits >= 7,
+      );
+      assert.ok(backEdges.length >= 1, "worker-only loop back-edge must be recorded in coverage.edges");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

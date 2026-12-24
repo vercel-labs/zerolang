@@ -3140,6 +3140,9 @@ static int probe_landlock_abi(void) {
 typedef struct {
   pid_t tids[MAX_GUEST_THREADS];
   int started[MAX_GUEST_THREADS];
+  uint64_t prev_rip[MAX_GUEST_THREADS];
+  uint32_t cov_prev_off[MAX_GUEST_THREADS];
+  int cov_have_prev[MAX_GUEST_THREADS];
   int count;
   pid_t leader;
   int leader_exited;
@@ -3172,6 +3175,9 @@ static int thread_table_add(thread_table *tt, pid_t tid, int mark_started) {
   if (tt->count >= MAX_GUEST_THREADS) return -1;
   tt->tids[tt->count] = tid;
   tt->started[tt->count] = mark_started ? 1 : 0;
+  tt->prev_rip[tt->count] = 0;
+  tt->cov_prev_off[tt->count] = 0;
+  tt->cov_have_prev[tt->count] = 0;
   tt->count++;
   return 0;
 }
@@ -3182,8 +3188,21 @@ static void thread_table_remove(thread_table *tt, pid_t tid) {
   for (int i = idx; i + 1 < tt->count; i++) {
     tt->tids[i] = tt->tids[i + 1];
     tt->started[i] = tt->started[i + 1];
+    tt->prev_rip[i] = tt->prev_rip[i + 1];
+    tt->cov_prev_off[i] = tt->cov_prev_off[i + 1];
+    tt->cov_have_prev[i] = tt->cov_have_prev[i + 1];
   }
   tt->count--;
+}
+
+/* True only when the current SIGTRAP stop was genuinely produced by `PTRACE_SINGLESTEP`
+ * (`TRAP_TRACE = 2`). Fails closed (returns 0) on `int3` (`SI_KERNEL` / `TRAP_BRKPT`),
+ * guest-sent `SIGTRAP`, or `PTRACE_GETSIGINFO` failure. */
+static int is_single_step_trap(pid_t tid) {
+  siginfo_t si;
+  memset(&si, 0, sizeof si);
+  if (ptrace(PTRACE_GETSIGINFO, tid, NULL, &si) != 0) return 0;
+  return si.si_code == 2 /* TRAP_TRACE */;
 }
 
 static void kill_and_reap_threads(thread_table *tt, run_state *st) {
@@ -3569,20 +3588,25 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     /* Non-leader worker thread stops (only active under multi-thread ELF profiles). */
     if (tid != pid) {
       if (sig == SIGTRAP && single_step) {
-        if (guest_is_brkpt_stop(tid)) {
-          fault_from_stop(tid, SIGTRAP, &st->fault);
-          st->have_fault = 1;
-          st->offset_known = 1;
-          st->outcome = OUT_TRAP;
-          kill_and_reap_threads(&threads, st);
-          return;
-        }
+        int widx = thread_table_find(&threads, tid);
         guest_regs_t wregs;
         if (guest_get_regs(tid, &wregs) != 0) {
           kill_and_reap_threads(&threads, st);
           return;
         }
         uint64_t wrip = guest_reg_pc(&wregs);
+        uint64_t wprev = widx >= 0 ? threads.prev_rip[widx] : 0;
+        /* Fail closed: only a genuine kernel `TRAP_TRACE` stop that is neither a software
+         * breakpoint (`int3`/`brk`) nor a guest image trap instruction may continue stepping. */
+        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) ||
+            guest_image_trap_at(code, code_file_len, g_share->code_base, g_share->code_len, wprev, wrip, program)) {
+          fault_from_stop(tid, SIGTRAP, &st->fault);
+          guest_adjust_trap_pc(code, g_share->code_len, g_share->code_base, wrip, &st->fault.rip, &st->offset_known);
+          st->have_fault = 1;
+          st->outcome = OUT_TRAP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
         if (st->trace != NULL && st->steps >= max_steps) {
           st->outcome = OUT_STEP_LIMIT;
           kill_and_reap_threads(&threads, st);
@@ -3599,11 +3623,22 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
               return;
             }
             if (cov_off < st->cov_code_len) {
+              uint32_t off = (uint32_t)cov_off;
               st->cov_steps++;
-              cov_inc(&st->cov_insns[(uint32_t)cov_off], &st->cov_saturated);
+              cov_inc(&st->cov_insns[off], &st->cov_saturated);
+              if (widx >= 0) {
+                if (threads.cov_have_prev[widx]) {
+                  cov_record_edge(st, threads.cov_prev_off[widx], off);
+                }
+                threads.cov_prev_off[widx] = off;
+                threads.cov_have_prev[widx] = 1;
+              }
             }
+          } else if (widx >= 0) {
+            threads.cov_have_prev[widx] = 0;
           }
         }
+        if (widx >= 0) threads.prev_rip[widx] = wrip;
         if (now_us() > deadline) {
           st->timed_out = 1;
           kill_and_reap_threads(&threads, st);
