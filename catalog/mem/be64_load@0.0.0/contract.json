@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:f62b1cb952f0092714bf01ffdec3e2a36b15e9806b2964957e514be1320fedb9",
-  "code_bytes": 31,
+  "code_sha256": "sha256:5ebaf64b930769d257354ff63e37e2bc0bddb5e10bdb3a3b7209c486bab6b50e",
+  "code_bytes": 89,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -57,12 +57,12 @@
     "clobbers": [
       "rax",
       "rcx",
-      "rdx",
       "flags"
     ],
     "preserves": [
       "rdi",
       "rsi",
+      "rdx",
       "r8",
       "r9",
       "r10",
@@ -84,10 +84,7 @@
     "writes_only_declared_params": true
   },
   "termination": {
-    "kind": "bounded_loop",
-    "max_iterations": {
-      "op": "const",
-      "value": 8
-    }
+    "kind": "straight_line",
+    "max_iterations": null
   }
 }

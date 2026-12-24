@@ -13,7 +13,7 @@ import { ROOT, runCli } from "./harness.ts";
 
 const W2_BUNDLES = [
   { id: "mem/memrchr", dir: "catalog/mem/memrchr@0.0.0", hex: "src/x86_64/memrchr.hex", bytes: 36 },
-  { id: "mem/be64_load", dir: "catalog/mem/be64_load@0.0.0", hex: "src/x86_64/be64_load.hex", bytes: 31 },
+  { id: "mem/be64_load", dir: "catalog/mem/be64_load@0.0.0", hex: "src/x86_64/be64_load.hex", bytes: 89 },
   { id: "mem/memzero_explicit", dir: "catalog/mem/memzero_explicit@0.0.0", hex: "src/x86_64/memzero_explicit.hex", bytes: 20 },
   { id: "str/ascii_trim_left", dir: "catalog/str/ascii_trim_left@0.0.0", hex: "src/x86_64/ascii_trim_left.hex", bytes: 30 },
   { id: "str/ascii_trim_right", dir: "catalog/str/ascii_trim_right@0.0.0", hex: "src/x86_64/ascii_trim_right.hex", bytes: 36 },

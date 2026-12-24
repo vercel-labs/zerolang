@@ -1,11 +1,26 @@
 0000: 31 c0          ; xor eax, eax
 0002: 48 83 fe 08    ; cmp rsi, 8
-0006: 72 16          ; jb done
-0008: 31 d2          ; xor edx, edx
-000a: 0f b6 0c 17    ; loop: movzx ecx, byte [rdi + rdx]
-000e: 48 c1 e0 08    ; shl rax, 8
-0012: 48 09 c8       ; or rax, rcx
-0015: 48 ff c2       ; inc rdx
-0018: 48 83 fa 08    ; cmp rdx, 8
-001c: 72 ec          ; jb loop
-001e: c3             ; done: ret
+0006: 72 50          ; jb done
+0008: 0f b6 07       ; movzx eax, byte [rdi]
+000b: 48 c1 e0 08    ; shl rax, 8
+000f: 0f b6 4f 01    ; movzx ecx, byte [rdi + 1]
+0013: 48 09 c8       ; or rax, rcx
+0016: 48 c1 e0 08    ; shl rax, 8
+001a: 0f b6 4f 02    ; movzx ecx, byte [rdi + 2]
+001e: 48 09 c8       ; or rax, rcx
+0021: 48 c1 e0 08    ; shl rax, 8
+0025: 0f b6 4f 03    ; movzx ecx, byte [rdi + 3]
+0029: 48 09 c8       ; or rax, rcx
+002c: 48 c1 e0 08    ; shl rax, 8
+0030: 0f b6 4f 04    ; movzx ecx, byte [rdi + 4]
+0034: 48 09 c8       ; or rax, rcx
+0037: 48 c1 e0 08    ; shl rax, 8
+003b: 0f b6 4f 05    ; movzx ecx, byte [rdi + 5]
+003f: 48 09 c8       ; or rax, rcx
+0042: 48 c1 e0 08    ; shl rax, 8
+0046: 0f b6 4f 06    ; movzx ecx, byte [rdi + 6]
+004a: 48 09 c8       ; or rax, rcx
+004d: 48 c1 e0 08    ; shl rax, 8
+0051: 0f b6 4f 07    ; movzx ecx, byte [rdi + 7]
+0055: 48 09 c8       ; or rax, rcx
+0058: c3             ; done: ret
