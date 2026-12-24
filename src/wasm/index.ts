@@ -224,6 +224,7 @@ export {
 export {
   MAX_WASM_SUB_REGIONS,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   checkWasmCallGraphAcyclic,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
@@ -237,6 +238,9 @@ export {
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
   type WasmMemoryAccessKind,
+  type WasmModuleVerifyCliFlags,
+  type WasmModuleVerifyOptions,
+  type WasmModuleVerifyOptionsBuildResult,
   type WasmMemorySubRegion,
   type WasmMemorySubRegionAccess,
   type WasmTableBound,

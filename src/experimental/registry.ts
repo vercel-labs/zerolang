@@ -165,6 +165,8 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--require-guard-gaps",
   "--require-namespaces",
   "--require-padded",
+  "--assume-leaf-abi",
+  "--worker-only",
   "--list-templates",
   "--strict",
   "--verbose",
