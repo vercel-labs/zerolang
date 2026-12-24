@@ -796,6 +796,26 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
     "0x20..0x10",
   ]);
   assert.equal(syntaxScope.status, 2);
+
+  // Negative: verify-leaf --scope refuses unsupported foreign-ABI / ELF / rodata flags fail-closed (exit 2).
+  for (const extra of [
+    ["--abi", "sysv-x86_64"],
+    ["--signature", "u64(u64)"],
+    ["--caller-stack-bytes", "16"],
+    ["--rodata-hex", "00"],
+    ["--elf", "examples/wc/src/x86_64/wc.hex"],
+  ]) {
+    const badCombo = runCli([
+      "verify-leaf",
+      "--hex",
+      "31 c0 c3",
+      "--scope",
+      "0x0..0x2",
+      ...extra,
+    ]);
+    assert.equal(badCombo.status, 2, `verify-leaf --scope with ${extra[0]} must fail closed`);
+    assert.ok(badCombo.stderr.includes(extra[0] as string));
+  }
 });
 
 // ---------------------------------------------------------------------------

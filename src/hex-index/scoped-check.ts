@@ -413,6 +413,24 @@ function loadContract(path: string): { ok: true; contract: RoutineContract } | {
 }
 
 function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
+  const unsupportedWithScope = [
+    "--elf",
+    "--symbol",
+    "--symbol-va",
+    "--abi",
+    "--signature",
+    "--caller-stack-bytes",
+    "--rodata-hex",
+    "--rodata-va",
+    "--code-va",
+  ];
+  for (let i = 0; i < unsupportedWithScope.length; i++) {
+    const flag = unsupportedWithScope[i] as string;
+    if (hasFlagToken(args, flag)) {
+      return usageResult(`verify-leaf --scope cannot be combined with ${flag}`);
+    }
+  }
+
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
   const callsArg = findFlagValue(args, "--calls");
