@@ -1287,6 +1287,12 @@ refused as `cov-empty-target`.
   unsigned (`0..18446744073709551615`) ranges, matched bit-for-bit against the 64-bit return
   register (`rax` / `x0`). Values outside `[-2^63, 2^64 - 1]` or non-decimal strings fail
   closed as `case-failed`.
+- `zero index --file <path> [--target <id>] [--base <offset>] --raw [--limit <n>]` runs the same
+  full decode and cross-check as `zero index`, emitting a plain-text routine table
+  (`<startLine>-<endLine> <bytes> <name>`, default limit 200, max 2000). `--limit` without `--raw`
+  exits 2.
+- `zero search --file <path> [filters...] [--limit <n>] [--context <n>] --raw` emits plain-text
+  line-numbered matches (`<line>: [<routine>] <text>`) with optional indented context lines.
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,

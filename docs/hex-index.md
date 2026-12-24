@@ -32,10 +32,12 @@ Exit codes:
 ### `zero index`
 
 ```sh
-zero index --file <path> [--target <id>] [--base <offset>]
+zero index --file <path> [--target <id>] [--base <offset>] [--raw [--limit <n>]]
 ```
 
 Parses and decodes all code spans in `<path>` and emits one entry per routine.
+
+Pass `--raw` for a concise plain-text routine map (`# <file> (<target>, <n> routines, <lines> lines, <bytes> bytes)` followed by `<startLine>-<endLine> <bytes> <name>` per routine, capped at 200 routines by default; pass `--limit <n>` between `1` and `2000` with `--raw`). Passing `--limit` without `--raw` exits 2.
 
 Each routine entry reports:
 
@@ -55,8 +57,10 @@ Routine boundaries on native targets are placed at code-span starts, direct call
 ### `zero search`
 
 ```sh
-zero search --file <path> [--target <id>] [--base <offset>] [filters...] [--limit <n>] [--context <n>]
+zero search --file <path> [--target <id>] [--base <offset>] [filters...] [--limit <n>] [--context <n>] [--raw]
 ```
+
+Pass `--raw` for concise grep-style plain text (`# <file> (<returned>/<total> matches)` followed by `<line>: [<routine>] <verbatim source line>` and indented context lines) instead of JSON.
 
 Searches `<path>` without returning the whole file. Supply at least one filter. Multiple filters combine with logical AND.
 

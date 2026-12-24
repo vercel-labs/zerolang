@@ -17,9 +17,9 @@ zero create multi --range caller:4096:128 --range callee:4224:128 --leaf "31 c0 
 zero catalog search [--q <q>] [--target <id>] [--limit N]
 zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex]
 zero catalog place --project multi --bundle <dir> --range callee
-zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) [--raw]
-zero search --file prog.hex (--label <n> | --query <t> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <n>)
-zero index --file prog.hex [--target <id>]
+zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) --raw
+zero search --file prog.hex (--label <n>|--query <t>|--mnemonic <op>|--bytes <hex>|--reg <r>|--syscall <n>) [--context N] --raw
+zero index --file prog.hex [--target <id>] --raw
 zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>]
 zero fmt [--target <id>] --file leaf.hex [--check|--fix-sizes]
 zero lint [--target <id>] --file leaf.hex [--scope <spec>]
@@ -36,13 +36,13 @@ zero pack --file prog.hex --out prog [--executable]
 - **Leaf ABIs:** `linux-x86_64` `(rdi=buf, rsi=len 0..4096) -> rax`; `linux-aarch64` `(x0=buf, x1=len 0..4096) -> x0` (`; word-order: le32` on line 1 or memory-order; `run-leaf --code-hex` is space-free memory-order).
 - **Projects:** `tests/public.json` = `{"cases":[{"name":"t","stdin_hex":"616263","stdout":"294\n","exit":0}]}`. Criteria freeze after the first authored `write` (omit `--intent-file`/`--tests-file` later).
 - **Placed x86-64 calls:** `call rel32` (`e8 <le32>`), `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`.
-- **Large `.hex` files (100+ lines):** call `zero slice --file prog.hex --routine <name> --raw` directly when known, `zero search` to find routines/ops, and `--scope <routine|lines:a..b|0x..0x>` on check commands (full check still runs). Read small leaves directly.
+- **Reading `.hex` (50+ lines):** never read a whole `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw`; unknown → `zero search --file f.hex <filter> --raw` or `zero index --file f.hex --raw` (`start-end bytes name`), then `zero slice --lines a..b --raw` or bounded `read_file(start_line, line_count)`. Use `--scope` on checks.
 
 ## MCP server
 
-When connected to `zero mcp`, prefer its seven read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`). See [references/mcp.md](references/mcp.md).
+If connected to `zero mcp`, prefer its 7 read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`). See [references/mcp.md](references/mcp.md).
 
 ## Reference files
 
-Locate with `zero skills path zerolang`; read only what is needed:
+Locate with `zero skills path zerolang`; read only as needed:
 `references/targets.md` (x86-64/AArch64 starters), `references/wasm.md` (wasm32/64/threads), `references/errors.md` (refusals/fixes), `references/projects.md` (templates/audit/rollback), `references/catalog.md` (bundles/contracts/symbols), `references/testing-and-fuzz.md` (run/trace/fuzz/coverage), `references/prove.md` (`--experimental=prove`), `references/mcp.md` (`zero mcp`). Docs: https://zerolang.ai/docs
