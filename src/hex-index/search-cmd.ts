@@ -271,6 +271,31 @@ function firstOverlappingInsnIndex(
   return lo;
 }
 
+export function formatSearchRaw(report: SearchReport): string {
+  const header = report.truncated
+    ? `# ${report.file} (${String(report.returned)}/${String(report.totalMatches)} matches, truncated; pass --limit)`
+    : `# ${report.file} (${String(report.returned)}/${String(report.totalMatches)} matches)`;
+  const lines: string[] = [header];
+  for (let i = 0; i < report.matches.length; i++) {
+    const m = report.matches[i]!;
+    for (let c = 0; c < m.context.length; c++) {
+      const ctx = m.context[c]!;
+      if (ctx.line < m.line) {
+        lines.push(`  ${String(ctx.line)}: ${ctx.text}`);
+      }
+    }
+    const tag = m.routine !== null ? `[${m.routine}] ` : "";
+    lines.push(`${String(m.line)}: ${tag}${m.text}`);
+    for (let c = 0; c < m.context.length; c++) {
+      const ctx = m.context[c]!;
+      if (ctx.line > m.line) {
+        lines.push(`  ${String(ctx.line)}: ${ctx.text}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
 export function searchHexText(
   text: string,
   file: string,

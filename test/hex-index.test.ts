@@ -115,6 +115,38 @@ test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) w
   const oceanRes = runCli(["index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--compact"]);
   assert.equal(oceanRes.status, 0, oceanRes.stderr);
   assert.equal(oceanRes.stdout.trimEnd().includes("\n"), false, "--compact emits one line");
+
+  // --raw emits a concise routine map (>15x smaller than full JSON on ocean.hex) with optional --limit.
+  const oceanRawRes = runCli(["index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--raw"]);
+  assert.equal(oceanRawRes.status, 0, oceanRawRes.stderr);
+  assert.ok(oceanRawRes.stdout.startsWith("# examples/ocean/src/x86_64/ocean.hex (linux-x86_64, "));
+  assert.ok(oceanRawRes.stdout.length * 15 < oceanRes.stdout.length, "--raw index is >15x smaller on ocean.hex");
+  const oceanLimitRes = runCli(["index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--raw", "--limit", "5"]);
+  assert.equal(oceanLimitRes.status, 0, oceanLimitRes.stderr);
+  assert.ok(oceanLimitRes.stdout.includes("5/"));
+  assert.ok(oceanLimitRes.stdout.includes("more routines"));
+
+  // Negative: --limit on index without --raw exits 2; bad --limit exits 2; undecodable file exits 1.
+  assert.equal(runCli(["index", "--file", "examples/wc/src/x86_64/wc.hex", "--limit", "5"]).status, 2);
+  assert.equal(runCli(["index", "--file", "examples/wc/src/x86_64/wc.hex", "--raw", "--limit", "0"]).status, 2);
+  const badDir = makeTempDir("zerolang-idx-raw-bad-");
+  const badPath = join(badDir, "bad.hex");
+  writeFileSync(badPath, "0000: 31 c0 ; xor eax, eax\n0002: cc ; int3\n");
+  const badRaw = runCli(["index", "--file", badPath, "--raw"]);
+  assert.equal(badRaw.status, 1);
+  assert.equal((JSON.parse(badRaw.stdout) as { ok: boolean }).ok, false);
+
+  // search --raw emits concise grep-style line-numbered matches (~2.5x+ smaller than JSON) + context lines.
+  const searchJson = runCli(["search", "--file", "examples/wc/src/x86_64/wc.hex", "--mnemonic", "call"]);
+  const searchRaw = runCli(["search", "--file", "examples/wc/src/x86_64/wc.hex", "--mnemonic", "call", "--raw"]);
+  assert.equal(searchJson.status, 0, searchJson.stderr);
+  assert.equal(searchRaw.status, 0, searchRaw.stderr);
+  assert.ok(searchRaw.stdout.startsWith("# examples/wc/src/x86_64/wc.hex ("));
+  assert.ok(searchRaw.stdout.includes("[print_one]"));
+  assert.ok(searchRaw.stdout.length * 2 < searchJson.stdout.length, "search --raw is >2x smaller than JSON");
+  const searchRawCtx = runCli(["search", "--file", "examples/wc/src/x86_64/wc.hex", "--label", "print_one", "--context", "1", "--raw"]);
+  assert.equal(searchRawCtx.status, 0, searchRawCtx.stderr);
+  assert.ok(searchRawCtx.stdout.includes("\n  "));
   const ocean = JSON.parse(oceanRes.stdout) as {
     ok: boolean;
     routineCount: number;

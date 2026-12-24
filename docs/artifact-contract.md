@@ -1287,6 +1287,12 @@ refused as `cov-empty-target`.
   unsigned (`0..18446744073709551615`) ranges, matched bit-for-bit against the 64-bit return
   register (`rax` / `x0`). Values outside `[-2^63, 2^64 - 1]` or non-decimal strings fail
   closed as `case-failed`.
+- `zero index --file <path> [--target <id>] [--base <offset>] --raw [--limit <n>]` runs the same
+  full decode and cross-check as `zero index`, emitting a plain-text routine table
+  (`<startLine>-<endLine> <bytes> <name>`, default limit 200, max 2000). `--limit` without `--raw`
+  exits 2.
+- `zero search --file <path> [filters...] [--limit <n>] [--context <n>] --raw` emits plain-text
+  line-numbered matches (`<line>: [<routine>] <text>`) with optional indented context lines.
 - `zero verify-leaf`, `zero verify`, `zero run-leaf`, `zero run-elf`, `zero lint`, and
   `zero lint-offsets` accept `--compact` to emit single-line summary JSON with the same
   exit status (`0`, `1`, or `2`) and unchanged verification/execution semantics:
