@@ -345,6 +345,10 @@ function parseArgs(args: readonly string[]): Args {
       continue;
     }
     const name = arg.slice(2);
+    if (name === "compact") {
+      parsed.flags.push({ name, value: null });
+      continue;
+    }
     const next = index < args.length ? (args[index] as string) : null;
     if (next !== null && next.startsWith("--") === false) {
       parsed.flags.push({ name, value: next });
@@ -1478,6 +1482,20 @@ function createCommand(args: Args): number {
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      dir: target,
+      target: shaped.target,
+      abi: shaped.abi,
+      revision: published.digest,
+      ranges: ranges.length,
+      range_id: first.range_id,
+      used_length: leaf.length,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify(report, null, 2));
   return EXIT_OK;
 }
@@ -1907,6 +1925,16 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset,
+      length: replacement.length,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify({
     ok: true,
     revision: published.digest,
@@ -2215,6 +2243,17 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      used_length: leaf.length,
+      capacity: range.capacity,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2666,7 +2705,11 @@ function testWasmThreadsCommand(args: Args): number {
 }
 
 function testCommand(args: Args): number {
+  const compact = hasFlag(args, "compact");
   if (hasFlag(args, "threads")) {
+    if (compact) {
+      return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+    }
     return testWasmThreadsCommand(args);
   }
   for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
@@ -2677,6 +2720,9 @@ function testCommand(args: Args): number {
   }
 
   const wantScripts = hasFlag(args, "scripts");
+  if (compact && (wantScripts || hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null)) {
+    return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+  }
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
   const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
@@ -2797,6 +2843,16 @@ function testCommand(args: Args): number {
     if (wantCoverage) {
       return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
     }
+    if (compact) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "verified",
+        ranges: project.file.ranges.length,
+        executed: false,
+        cases: 0,
+      }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2860,8 +2916,36 @@ function testCommand(args: Args): number {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });
   }
   if (ran.ok === false) {
+    if (compact) {
+      const failed: { name: string; detail: string }[] = [];
+      for (const c of cases) {
+        if (c.ok === false && failed.length < 10) {
+          failed.push({ name: c.name, detail: c.detail });
+        }
+      }
+      emit(JSON.stringify({
+        ok: false,
+        code: ran.code,
+        message: ran.message,
+        range: range.range_id,
+        executed: true,
+        failed,
+      }));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({ ok: false, code: ran.code, message: ran.message, range: range.range_id, executed: true, cases }, null, 2));
     return EXIT_REFUSED_HOST;
+  }
+  if (compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      range: range.range_id,
+      executed: true,
+      cases: cases.length,
+      passed: cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2954,6 +3038,17 @@ function receiptCommand(args: Args): number {
   const drift = workingImageDrift(project.app, revision.sealed.receipt);
   if (drift !== null) {
     return refuse(drift.code, drift.message);
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      revision: current,
+      receipt_digest: checked.digest,
+      ranges: revision.sealed.receipt.ranges.length,
+      cases: revision.sealed.receipt.results.public.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
