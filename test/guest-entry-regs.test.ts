@@ -214,7 +214,9 @@ test("a two-call run killed in its second call is a fault, not a return", () => 
     leaf(FUTEX_WAIT_FOREVER, {
       leafSyscalls: ["futex"],
       rwInput: true,
-      timeoutMs: 400,
+      /* The deadline belongs in limits, beside the other bounds: a timeout on the request itself
+       * is not part of the shape and never reached the helper. */
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 400 },
       calls: [{}, {}],
     }),
   );
