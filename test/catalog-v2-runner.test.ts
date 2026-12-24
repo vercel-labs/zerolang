@@ -804,3 +804,50 @@ test("a case cannot both expect pipe bytes and discard them", () => {
   if (parsed.ok) return;
   assert.equal(parsed.code, "case-pipe-out-sink");
 });
+
+test("a case may ask for a writable mapping its contract calls read-only", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [
+      {
+        name: "read_only",
+        buffers: { word: "0300000000000000" },
+        params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+        returns: { status: -11 },
+      },
+      {
+        name: "writable",
+        rw_input: true,
+        buffers: { word: "0300000000000000" },
+        params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+        returns: { status: -11 },
+      },
+    ],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/futex_wait@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  assert.equal(parsed.value.cases[0]?.rwInput, false, "read-only unless the case asks");
+  assert.equal(parsed.value.cases[1]?.rwInput, true, "the case asked for a writable mapping");
+});
+
+test("rw_input only accepts true", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "no",
+      rw_input: false,
+      buffers: { word: "0300000000000000" },
+      params: { uaddr: { buffer: "word", offset: 0, len: 8 }, expected: 2 },
+      returns: { status: -11 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/futex_wait@0.0.0"));
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.equal(parsed.code, "case-rw-input");
+});

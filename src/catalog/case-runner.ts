@@ -50,6 +50,8 @@ export type CasePlan = {
   pipeOut?: string;
   /** True when the case gives the routine its output pipe and discards what it writes. */
   pipeOutSink?: boolean;
+  /** True when the case asks for a writable mapping even though its contract reads the buffer. */
+  rwInput?: boolean;
   target: string;
 };
 
@@ -330,6 +332,7 @@ function planStep(
       pipeIn: one.pipeIn,
       pipeOut: one.pipeOut,
       pipeOutSink: one.pipeOutSink === true,
+      rwInput: one.rwInput === true,
       target: contract.target,
     },
   };

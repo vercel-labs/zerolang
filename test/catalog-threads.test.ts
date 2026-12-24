@@ -60,7 +60,9 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
     dir: "catalog/sys/futex_wait@0.0.0",
     codeBytes: 18,
     instructions: 7,
-    publicCases: 5,
+    /* One case a single-threaded guest can check, the value mismatch that returns EAGAIN. The
+     * waits that are woken, and the ones two waiters share, need a second thread in the guest. */
+    publicCases: 1,
     stackBytes: 0,
     sideEffect: "syscall:futex",
   },
@@ -69,7 +71,9 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
     dir: "catalog/sys/futex_wake@0.0.0",
     codeBytes: 28,
     instructions: 11,
-    publicCases: 5,
+    /* Two cases: a wake with no waiter, and a zero count the routine answers without asking the
+     * kernel. The woken paths need a waiter that exists. */
+    publicCases: 2,
     stackBytes: 0,
     sideEffect: "syscall:futex",
   },
