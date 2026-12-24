@@ -1334,6 +1334,24 @@ refused as `cov-empty-target`.
     `{ ok, code, range, executed: true, cases, passed }` on pass, and `{ ok, code, message, range, executed: true, failed }` (up to 10 failing cases) on failure. Combining `test --compact`
     with `--threads`, `--scripts`, `--coverage`, or `--coverage-dir` exits 2.
   - `receipt --compact` emits `{ ok, code, revision, receipt_digest, ranges, cases }`.
+- Output verbosity defaults and overrides (`ZERO_OUTPUT`, `--compact`, `--no-compact`):
+  - Precedence (highest first): (1) explicit `--compact` or `--no-compact` (passing both exits 2);
+    (2) `ZERO_OUTPUT=compact` or `ZERO_OUTPUT=full` (ASCII case-insensitive; any other non-empty
+    value exits 2); (3) reliable coding-agent environment detection when `ZERO_OUTPUT` is unset or
+    empty; (4) full JSON default for people, scripts, and CI.
+  - Documented coding-agent environment signals (truthy, i.e. non-empty and not `"0"` or `"false"`):
+    `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_CI`,
+    `CODEX_THREAD_ID`, `CURSOR_AGENT`, `OPENCODE`, `AMP_CURRENT_THREAD_ID`, `GOOSE_PROVIDER`,
+    `AIDER_MODEL`, `WINDSURF_AGENT`, `GEMINI_CLI`. Generic CI/TTY variables (`CI`, `TERM`) never
+    trigger compact output.
+  - When compact output is enabled implicitly by `ZERO_OUTPUT=compact` or agent detection (not
+    explicit `--compact`), commands whose requested flags require full output (`trace-leaf`,
+    `run-leaf` with `--break-offset`/`--watch-addr`/`--predict`, `run-elf` with
+    `--break-offset`/`--watch-addr`, `observe` with `--flow`, and `test` with
+    `--threads`/`--scripts`/`--coverage`/`--coverage-dir`) automatically fall back to full output
+    instead of failing. Explicit `--compact` combined with those flags continues to exit 2.
+  - `zero mcp` sets `ZERO_OUTPUT=full` for child CLI calls when `ZERO_OUTPUT` is unset so MCP
+    structured-content schemas remain stable inside agent environments.
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,

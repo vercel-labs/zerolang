@@ -61,6 +61,7 @@ import {
   type ByteSourceMap,
   type SourceLine,
 } from "../verify/source-map.ts";
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
@@ -539,7 +540,11 @@ function offsetNumber(text: string): number | null {
  */
 export function runLint(argv: readonly string[]): number {
   const flags = parseFlags(argv);
-  const compact = hasFlag(flags, "compact");
+  const mode = resolveOutputModeFromFlags(hasFlag(flags, "compact"), hasFlag(flags, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   const file = flagValue(flags, "file");
   if (file === null) {
     return usageError("lint needs --file <path>");

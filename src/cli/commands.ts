@@ -33,6 +33,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
@@ -345,7 +346,7 @@ function parseArgs(args: readonly string[]): Args {
       continue;
     }
     const name = arg.slice(2);
-    if (name === "compact") {
+    if (name === "compact" || name === "no-compact") {
       parsed.flags.push({ name, value: null });
       continue;
     }
@@ -1482,7 +1483,11 @@ function createCommand(args: Args): number {
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
-  if (hasFlag(args, "compact")) {
+  const createMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (createMode.ok === false) {
+    return usageError(createMode.detail);
+  }
+  if (createMode.compact) {
     emit(JSON.stringify({
       ok: true,
       dir: target,
@@ -1631,10 +1636,15 @@ function observeCommand(args: Args): number {
     receipt_digest: revision.sealed.seal.digest,
     instructions,
   };
-  if (hasFlag(args, "compact") && hasFlag(args, "flow")) {
+  const observeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (observeMode.ok === false) {
+    return usageError(observeMode.detail);
+  }
+  const wantFlow = hasFlag(args, "flow");
+  if (observeMode.explicitCompact && wantFlow) {
     return usageError("--compact cannot be combined with --flow");
   }
-  if (hasFlag(args, "compact")) {
+  if (observeMode.compact && !wantFlow) {
     emit(JSON.stringify({
       ok: true,
       revision: current,
@@ -1713,7 +1723,11 @@ function rangeFlow(
  * and nothing is written.
  */
 function lintOffsetsCommand(args: Args): number {
-  const compact = hasFlag(args, "compact");
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   const file = flagValue(args, "file");
   if (file === null) {
     return usageError("lint-offsets needs --file <path>");
@@ -1941,7 +1955,11 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  if (hasFlag(args, "compact")) {
+  const editMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (editMode.ok === false) {
+    return usageError(editMode.detail);
+  }
+  if (editMode.compact) {
     emit(JSON.stringify({
       ok: true,
       revision: published.digest,
@@ -2260,7 +2278,11 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
   }
-  if (hasFlag(args, "compact")) {
+  const writeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (writeMode.ok === false) {
+    return usageError(writeMode.detail);
+  }
+  if (writeMode.compact) {
     emit(JSON.stringify({
       ok: true,
       revision: published.digest,
@@ -2721,11 +2743,18 @@ function testWasmThreadsCommand(args: Args): number {
 }
 
 function testCommand(args: Args): number {
-  const compact = hasFlag(args, "compact");
-  if (hasFlag(args, "threads")) {
-    if (compact) {
-      return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
-    }
+  const testMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (testMode.ok === false) {
+    return usageError(testMode.detail);
+  }
+  const wantThreads = hasFlag(args, "threads");
+  const wantScripts = hasFlag(args, "scripts");
+  const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
+  if (testMode.explicitCompact && (wantThreads || wantScripts || wantCovFlag)) {
+    return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+  }
+  const compact = testMode.compact && !wantThreads && !wantScripts && !wantCovFlag;
+  if (wantThreads) {
     return testWasmThreadsCommand(args);
   }
   for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
@@ -2733,11 +2762,6 @@ function testCommand(args: Args): number {
     if (hasFlag(args, flag)) {
       return usageError("test: --" + flag + " requires --threads <n1,n2,...>");
     }
-  }
-
-  const wantScripts = hasFlag(args, "scripts");
-  if (compact && (wantScripts || hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null)) {
-    return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
   }
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
@@ -3055,7 +3079,11 @@ function receiptCommand(args: Args): number {
   if (drift !== null) {
     return refuse(drift.code, drift.message);
   }
-  if (hasFlag(args, "compact")) {
+  const receiptMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (receiptMode.ok === false) {
+    return usageError(receiptMode.detail);
+  }
+  if (receiptMode.compact) {
     emit(JSON.stringify({
       ok: true,
       code: "verified",

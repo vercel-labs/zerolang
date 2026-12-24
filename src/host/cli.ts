@@ -19,6 +19,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import {
@@ -267,8 +268,10 @@ export type Options = {
   cgroupRoot: string;
   /** Opt-in foreign-symbol execution context (`--elf --symbol`), or null for `.hex` runs. */
   foreign: ForeignRunLeafContext | null;
-  /** Emit concise single-line summary JSON (`--compact`). */
+  /** Emit concise single-line summary JSON (`--compact`, `ZERO_OUTPUT=compact`, or agent env). */
   compact: boolean;
+  /** True only when `--compact` was explicitly passed on the command line. */
+  explicitCompact: boolean;
 };
 
 export type OptionsReply = {
@@ -568,7 +571,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     cgroupRoot: "",
     foreign: null,
     compact: false,
+    explicitCompact: false,
   };
+  let compactFlag = false;
+  let noCompactFlag = false;
   let elfPath: string | null = null;
   let symbolName: string | null = null;
   let symbolVa: number | null = null;
@@ -602,7 +608,11 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       continue;
     }
     if (flag === "--compact") {
-      options.compact = true;
+      compactFlag = true;
+      continue;
+    }
+    if (flag === "--no-compact") {
+      noCompactFlag = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -865,13 +875,20 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --break-offset, --watch-addr, or --predict" };
     }
   }
-  if (options.compact && (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null)) {
+  const outMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
+  if (outMode.ok === false) {
+    return { options: null, error: "usage", detail: outMode.detail };
+  }
+  const hasDebugReport = options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null;
+  if (outMode.explicitCompact && hasDebugReport) {
     return {
       options: null,
       error: "usage",
       detail: "--compact cannot be combined with --break-offset, --watch-addr, or --predict",
     };
   }
+  options.explicitCompact = outMode.explicitCompact;
+  options.compact = outMode.compact && !hasDebugReport;
   if (options.code === null) {
     return { options: null, error: "usage", detail: "--code FILE, --code-hex HEX, or --elf FILE --symbol NAME is required" };
   }
@@ -1097,12 +1114,13 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const parsed: OptionsReply = parseArgs(args);
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
   const options: Options = parsed.options;
-  if (trace && options.compact) {
+  if (trace && options.explicitCompact) {
     return printError("usage", "--compact is not supported on trace-leaf", EXIT_USAGE);
   }
   if (trace && options.cases.length > 0) {
     return printError("usage", "--case/--cases is not supported on trace-leaf", EXIT_USAGE);
   }
+  const effectiveCompact = trace ? false : options.compact;
   const code: Uint8Array = options.code as Uint8Array;
   if (options.cases.length > 0) {
     return runLeafBatch(options, code);
@@ -1167,7 +1185,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     source,
     hitsWithSource(run.hwHits, options.sourcePath),
     options.foreign === null ? null : options.foreign.provenance,
-    options.compact,
+    effectiveCompact,
   );
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
@@ -1310,6 +1328,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     cgroupRoot: "",
     compact: false,
   };
+  let compactFlag = false;
+  let noCompactFlag = false;
   let elfPath: string | null = null;
   let stdinPath: string | null = null;
   let stdinHexGiven: boolean = false;
@@ -1333,7 +1353,11 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       continue;
     }
     if (flag === "--compact") {
-      options.compact = true;
+      compactFlag = true;
+      continue;
+    }
+    if (flag === "--no-compact") {
+      noCompactFlag = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -1404,13 +1428,19 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
     };
   }
-  if (options.compact && (options.breakOffsets.length > 0 || options.watchpoints.length > 0)) {
+  const elfOutMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
+  if (elfOutMode.ok === false) {
+    return { options: null, error: "usage", detail: elfOutMode.detail };
+  }
+  const elfHasDebug = options.breakOffsets.length > 0 || options.watchpoints.length > 0;
+  if (elfOutMode.explicitCompact && elfHasDebug) {
     return {
       options: null,
       error: "usage",
       detail: "--compact cannot be combined with --break-offset or --watch-addr",
     };
   }
+  options.compact = elfOutMode.compact && !elfHasDebug;
   if (elfPath === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
   const effectiveMaxCode: number = clampWhole(options.maxCode, 1, ELF_CEILING_MAX_CODE);
   const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
