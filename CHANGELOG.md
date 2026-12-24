@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.18.0
+
+<!-- release:start -->
+
+### Features
+
+- `zero run-leaf` batches leaf cases and supports `--compact` output. `zero catalog` and `zero observe` also gain `--compact` output ([#876](https://github.com/vercel-labs/zerolang/pull/876))
+- The command line supports `--compact` JSON output. `zero verify`, `zero run`, `zero lint`, `zero verify-leaf`, `zero run-leaf`, `zero catalog`, `zero observe`, and project commands all support `--compact` ([#875](https://github.com/vercel-labs/zerolang/pull/875), [#884](https://github.com/vercel-labs/zerolang/pull/884))
+- `zero catalog` adds 13 constant‑time routines in `catalog/crypto/` (`chacha20_block`, `chacha20_quarter_round`, `poly1305_blocks`, `poly1305_finish`, `sha256_compress`, `sha256_round`, `aes128_enc_block`, `aes128_dec_block`, `aes192_enc_block`, `aes192_dec_block`, `aes256_enc_block`, `aes256_dec_block`, `aesni_key_expand` at `@0.0.0`) ([#877](https://github.com/vercel-labs/zerolang/pull/877))
+- `zero catalog` adds nine codec routines in `catalog/codec/` (`hex_encode`, `hex_decode`, `url_encode`, `url_decode`, `base64_encode`, `base64_decode`, `csv_next_field`, `csv_skip_line`, `tsv_next_field` at `@0.0.0`) ([#868](https://github.com/vercel-labs/zerolang/pull/868))
+- `zero catalog` adds eight buffer and sort routines in `catalog/buf/` (`bitset_set_range`, `bitset_clear_range`, `bitset_find_next`, `bitset_find_prev`, `index_of_min`, `index_of_max`, `sort_i64`, `sort_u64` at `@0.0.0`) and six memory and string routines in `catalog/mem/` (`memswap`, `memrchr`, `bsearch32`, `bsearch64`) and `catalog/str/` (`strrchr`, `strspn`) ([#866](https://github.com/vercel-labs/zerolang/pull/866), [#865](https://github.com/vercel-labs/zerolang/pull/865))
+- `zero catalog` adds four path routines in `catalog/path/` (`basename_off`, `dirname_len`, `ext_off`, `has_dotdot` at `@0.0.0`) ([#860](https://github.com/vercel-labs/zerolang/pull/860))
+- Public test suites support 64‑bit values (`i64`, `u64`) ([#873](https://github.com/vercel-labs/zerolang/pull/873))
+- `zero index`, `zero search`, `zero slice`, and `--scope` produce stable output ([#856](https://github.com/vercel-labs/zerolang/pull/856))
+- Homepage, documentation and README are updated ([#879](https://github.com/vercel-labs/zerolang/pull/879), [#880](https://github.com/vercel-labs/zerolang/pull/880), [#845](https://github.com/vercel-labs/zerolang/pull/845), [#842](https://github.com/vercel-labs/zerolang/pull/842), [#878](https://github.com/vercel-labs/zerolang/pull/878))
+
+### Fixes
+
+- `zero trace` provisions imported linear memories when linking WebAssembly modules ([#881](https://github.com/vercel-labs/zerolang/pull/881), Fixes [#858](https://github.com/vercel-labs/zerolang/issues/858))
+- Foreign‑ABI proof bindings and `guest‑exec` deadlines are corrected ([#871](https://github.com/vercel-labs/zerolang/pull/871))
+- `zero fmt` recomputes WebAssembly section sizes, body sizes and offset rulers ([#864](https://github.com/vercel-labs/zerolang/pull/864))
+- Kernel‑enforced memory boundaries guard `guest‑exec` ([#851](https://github.com/vercel-labs/zerolang/pull/851))
+- `catalog` sys‑path cases run in an isolated root on CI ([#862](https://github.com/vercel-labs/zerolang/pull/862))
+- The built‑in AArch64 NEON verifier models `SADDLP`, `UADDLP`, `SADALP`, and `UADALP` ([#859](https://github.com/vercel-labs/zerolang/pull/859))
+- Multi‑threaded Go binaries run under `guest‑exec` ([#857](https://github.com/vercel-labs/zerolang/pull/857))
+- `--raw` output is added to `index`, `search` and `slice` ([#874](https://github.com/vercel-labs/zerolang/pull/874))
+
+### Experimental
+
+- `zero catalog show --out` writes formatted output to a file ([#867](https://github.com/vercel-labs/zerolang/pull/867))
+- The zerolang skill is compacted ([#869](https://github.com/vercel-labs/zerolang/pull/869))
+
+### Contributors
+
+- @ctate
+- @kvnloo
+- @lahfir
+- @vincentkoc
+
+<!-- release:end -->
+
 ## 0.17.0
 
 <!-- release:start -->
