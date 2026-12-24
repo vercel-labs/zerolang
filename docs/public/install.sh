@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://zerolang.ai/install.sh | sh
 #
-# ZEROLANG_VERSION  release to install, such as 0.17.0 (default: the latest release)
+# ZEROLANG_VERSION  release to install, such as 0.18.0 (default: the latest release)
 # ZEROLANG_REF      build from source at this git ref instead of downloading a release
 # ZEROLANG_PREFIX   install directory (default: $HOME/.zerolang)
 #
