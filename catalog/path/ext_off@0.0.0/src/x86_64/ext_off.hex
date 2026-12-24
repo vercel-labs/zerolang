@@ -1,0 +1,19 @@
+0000: 48 c7 c0 ff ff ff ff ; mov rax, -1
+0007: 31 d2                ; xor edx, edx
+0009: 45 31 c0             ; xor r8d, r8d
+000c: 48 39 f2             ; loop: cmp rdx, rsi
+000f: 73 28                ; jae done
+0011: 0f b6 0c 17          ; movzx ecx, byte [rdi + rdx]
+0015: 83 f9 2f             ; cmp ecx, 0x2f
+0018: 75 0d                ; jne chk_dot
+001a: 48 c7 c0 ff ff ff ff ; mov rax, -1
+0021: 4c 8d 42 01          ; lea r8, [rdx + 1]
+0025: eb 0d                ; jmp next
+0027: 83 f9 2e             ; chk_dot: cmp ecx, 0x2e
+002a: 75 08                ; jne next
+002c: 4c 39 c2             ; cmp rdx, r8
+002f: 76 03                ; jbe next
+0031: 48 89 d0             ; mov rax, rdx
+0034: 48 ff c2             ; next: inc rdx
+0037: eb d3                ; jmp loop
+0039: c3                   ; done: ret
