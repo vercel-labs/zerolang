@@ -371,13 +371,19 @@ function buildOutputFloodElf(fileCount: number, bytesPerFile: number): Uint8Arra
   return elfWithBss(code, bss, 62);
 }
 
-function hostAllowsRootMount(): boolean {
+/**
+ * Whether this host lets a run mount a writable output directory inside an entered root. It is a
+ * tmpfs the parent mounts, so it can be allowed where a fixture bind and its read-only remount are
+ * refused, which is why the two questions are asked separately.
+ */
+function hostAllowsOutputMount(): boolean {
+  const probeOut = mkdtempSync(join(tmpdir(), "zerolang-output-probe-"));
   const probe = runElf({
     elf: elfWithBss([0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05], 0x2000, 62),
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
-    outputDir: null,
+    outputDir: probeOut,
     allowSyscalls: "exit_group",
     limits: DEFAULT_LIMITS,
     maxCode: ELF_DEFAULT_MAX_CODE,
@@ -385,7 +391,8 @@ function hostAllowsRootMount(): boolean {
     stackBytes: ELF_DEFAULT_STACK,
     requireNamespaces: false,
   });
-  return probe.error === "" && probe.run.isolation.root === true;
+  rmSync(probeOut, { recursive: true, force: true });
+  return probe.error === "" && probe.run.isolation.root === true && probe.run.output !== null && probe.run.output.mounted === true;
 }
 
 /**
@@ -441,7 +448,9 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
   }
   const dir = fresh();
   try {
-    const canMountRoot = hostAllowsRootMount();
+    /* The output directory is a tmpfs the parent mounts, not a bind mount of a host tree, so a
+     * host that refuses fixture remounts can still allow a writable run. It is asked separately. */
+    const canMountOutput = hostAllowsOutputMount();
 
     // Always verify that an unenforceable writable run (--root <missing>) is refused.
     const unenfOut = join(dir, "unenf-out");
@@ -458,7 +467,7 @@ test("run --output-dir enforces aggregate byte and inode quotas and refuses unen
     assert.equal(err.ok, false);
     assert.equal(err.error, "output-unavailable");
 
-    if (!canMountRoot) {
+    if (!canMountOutput) {
       // On hosts where unprivileged userns mounts/chroot are restricted (e.g. AppArmor),
       // writable --output-dir runs must fail closed with output-unavailable.
       const restrictedOut = join(dir, "restricted-out");
@@ -688,10 +697,14 @@ test("Landlock-only fixtures are refused on Landlock ABI 1/2 kernels to prevent 
       ["--elf", elfPath, "--fixture-dir", fixture, "--argv", "/fixture/keep.txt"],
       { encoding: "utf8", timeout: 15_000 },
     );
-    if (hostAllowsRootMount()) {
-      assert.equal(mounted.status, 0, mounted.stdout + mounted.stderr);
+    /* Two host shapes are correct here, and which one this host is cannot be read off a probe
+     * run: a separate probe can mount a fixture where this ABI-2 run is refused, so the answer is
+     * taken from the run itself. Either the fixture was mounted read-only and EROFS stopped the
+     * truncate, or it was refused before the guest started. What is not allowed in either shape is
+     * a run that truncated the host file, which the check below holds in both branches. */
+    if (mounted.status === 0) {
       const run = parseGuestRun(mounted.stdout ?? "");
-      assert.notEqual(run, null);
+      assert.notEqual(run, null, mounted.stdout);
       assert.equal(run?.exit, 1, "MS_RDONLY bind mount must reject O_TRUNC");
     } else {
       assert.equal(mounted.status, 2, mounted.stdout + mounted.stderr);

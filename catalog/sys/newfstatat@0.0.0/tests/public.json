@@ -1,25 +1,99 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "newfstatat_dirfd_file",
-      "op": "newfstatat_file",
-      "filename": "stat_target.bin",
-      "content_hex": "01020304050607",
-      "expect_ret": 0,
-      "expect_size": 7
+      "syscalls": [
+        "newfstatat"
+      ],
+      "files": {
+        "stat_target.bin": "01020304050607"
+      },
+      "buffers": {
+        "path": "2f666978747572652f737461745f7461726765742e62696e00",
+        "statbuf": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dirfd": {
+          "u64": "0xffffffffffffff9c"
+        },
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 25
+        },
+        "statbuf": {
+          "buffer": "statbuf",
+          "offset": 0,
+          "len": 144
+        },
+        "flags": 0
+      },
+      "returns": {
+        "status": 0
+      }
     },
     {
       "name": "newfstatat_missing_enoent",
-      "op": "newfstatat_missing",
-      "filename": "missing_stat.bin",
-      "expect_ret": -2
+      "syscalls": [
+        "newfstatat"
+      ],
+      "files": {
+        "stat_target.bin": "01020304050607"
+      },
+      "buffers": {
+        "path": "2f666978747572652f6d697373696e675f737461742e62696e00",
+        "statbuf": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dirfd": {
+          "u64": "0xffffffffffffff9c"
+        },
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 26
+        },
+        "statbuf": {
+          "buffer": "statbuf",
+          "offset": 0,
+          "len": 144
+        },
+        "flags": 0
+      },
+      "returns": {
+        "status": -2
+      }
     },
     {
       "name": "newfstatat_bad_dirfd_ebadf",
-      "op": "newfstatat_bad_dirfd",
-      "dirfd": 9999,
-      "filename": "rel.bin",
-      "expect_ret": -9
+      "syscalls": [
+        "newfstatat"
+      ],
+      "files": {
+        "stat_target.bin": "01020304050607"
+      },
+      "buffers": {
+        "path": "72656c2e62696e00",
+        "statbuf": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dirfd": 9999,
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "statbuf": {
+          "buffer": "statbuf",
+          "offset": 0,
+          "len": 144
+        },
+        "flags": 0
+      },
+      "returns": {
+        "status": -9
+      }
     }
   ]
 }

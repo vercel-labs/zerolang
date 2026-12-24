@@ -273,6 +273,8 @@ export type GuestRequest = {
    * state carries between them, which is what a case that closes or shares a descriptor needs.
    */
   calls?: readonly Readonly<Record<string, string>>[];
+  /** A directory the child mounts read-only at /fixture inside the guest's root. */
+  fixtureDir?: string;
   /** Bytes the parent puts in the pipe the routine reads at fd 3, as hex. The pipe closes after
    *  them, so the routine sees exactly these bytes and then end of file. An empty string is a
    *  pipe that is empty and already closed. */
@@ -640,6 +642,12 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
         args.push("--rodata", "0x" + rf.va.toString(16) + ":" + guestPath(rf.path));
       }
     }
+  }
+  if (req.fixtureDir !== undefined && req.fixtureDir.length > 0) {
+    args.push("--fixture-dir");
+    /* On a Windows host the guest is WSL2 and sees the same directory under /mnt/<drive>, so the
+     * name handed to the helper is the guest's, not the host's. */
+    args.push(guestPath(req.fixtureDir));
   }
   if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
     args.push("--pipe-in");
