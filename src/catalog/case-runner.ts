@@ -48,6 +48,8 @@ export type CasePlan = {
   /** The bytes the routine reads at fd 3, and what it must write to fd 4. */
   pipeIn?: string;
   pipeOut?: string;
+  /** True when the case gives the routine its output pipe and discards what it writes. */
+  pipeOutSink?: boolean;
   target: string;
 };
 
@@ -327,6 +329,7 @@ function planStep(
       sameProcess: one.sameProcess === true,
       pipeIn: one.pipeIn,
       pipeOut: one.pipeOut,
+      pipeOutSink: one.pipeOutSink === true,
       target: contract.target,
     },
   };

@@ -511,7 +511,7 @@ function describePipeBytes(hex: string): string {
 
 /** What the routine wrote to its pipe, against what the case says it must write. */
 function checkPipeOut(plan: CasePlan, reply: RunReply): string {
-  if (plan.pipeOut === undefined) return "";
+  if (plan.pipeOut === undefined) return "";  // a sink case gives the pipe and checks the return
   if (reply.run.pipeOutTruncated === true) {
     return "the routine wrote past the " + String(plan.pipeOut.length / 2) + " bytes the case expects";
   }
@@ -769,8 +769,8 @@ function runV2Cases(
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
         pipeIn: last.pipeIn,
-        pipeOut: last.pipeOut !== undefined,
-        pipeOutCap: pipeOutCap(last),
+        pipeOut: last.pipeOut !== undefined || last.pipeOutSink === true,
+        pipeOutCap: last.pipeOutSink === true ? 1 : pipeOutCap(last),
         rwInput: true,
         dumpInput: last.post.length > 0,
       });
@@ -877,8 +877,8 @@ function runV2Cases(
         inputAddr: plan.inputAddr,
         leafSyscalls: plan.syscalls,
         pipeIn: plan.pipeIn,
-        pipeOut: plan.pipeOut !== undefined,
-        pipeOutCap: pipeOutCap(plan),
+        pipeOut: plan.pipeOut !== undefined || plan.pipeOutSink === true,
+        pipeOutCap: plan.pipeOutSink === true ? 1 : pipeOutCap(plan),
         dumpInput: plan.post.length > 0 || many,
       });
       if (reply.error !== "") {
