@@ -584,6 +584,32 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
     allowedHostSlots: [],
   });
   assert.equal(armSubsBeq.ok, true, armSubsBeq.ok ? "" : armSubsBeq.message);
+
+  // Agent Review (PRRT_kwDOSejWrM7IuuNr): x86-64 immediate shift/rotate counts are masked (& 0x1f / & 0x3f).
+  // `shl eax, 32` (32 & 0x1f == 0) and `shl rax, 64` (64 & 0x3f == 0) leave flags untouched and must fail after host call.
+  const shl32ZeroEff = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xc1, 0xe0, 0x20, 0x74, 0x00, 0xc3], // call; shl eax, 32; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl32ZeroEff.ok, false);
+  if (!shl32ZeroEff.ok) assert.equal(shl32ZeroEff.code, "core-clobbered-reg-read");
+
+  const shl64ZeroEff = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0xc1, 0xe0, 0x40, 0x74, 0x00, 0xc3], // call; shl rax, 64; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl64ZeroEff.ok, false);
+  if (!shl64ZeroEff.ok) assert.equal(shl64ZeroEff.code, "core-clobbered-reg-read");
+
+  // Positive counterpart: `shl rax, 65` has effective count `65 & 0x3f == 1`, defining ZF/OF/CF and passing.
+  const shl65Eff1 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0xc1, 0xe0, 0x41, 0x74, 0x00, 0xc3], // call; shl rax, 65; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl65Eff1.ok, true, shl65Eff1.ok ? "" : shl65Eff1.message);
 });
 
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {

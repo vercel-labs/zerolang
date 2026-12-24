@@ -159,29 +159,44 @@ function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): v
     return;
   }
 
-  // Shifts and rotates on x86-64: variable CL-count shifts may be count 0 (flags untouched)
-  // and count > 1 leaves OF undefined; only constant count === 1 defines all five flags.
+  // Shifts and rotates on x86-64: architectural count masking is `& 0x3f` for 64-bit
+  // operands and `& 0x1f` for 8/16/32-bit operands. An effective count of 0 leaves ALL
+  // flags untouched; count > 1 leaves OF undefined; shift count >= opWidth leaves CF undefined.
   if (op === "shl" || op === "sal" || op === "shr" || op === "sar") {
-    if (insn.shiftCountKind === "one") {
+    const shiftMask = insn.opWidth === 64 ? 0x3f : 0x1f;
+    const effCount = insn.immediate !== null ? insn.immediate & shiftMask : 0;
+    if (insn.shiftCountKind === "one" || (insn.shiftCountKind === "imm" && effCount === 1)) {
       addAllFlags(defined, "x86_64");
-    } else if (insn.shiftCountKind === "imm" && insn.immediate !== null && insn.immediate > 0) {
-      defined.add("flag:cf");
+    } else if (insn.shiftCountKind === "imm" && effCount > 1) {
+      if (effCount < insn.opWidth) defined.add("flag:cf");
+      else defined.delete("flag:cf");
       defined.add("flag:zf");
       defined.add("flag:sf");
       defined.delete("flag:of");
       defined.add("flag:pf");
     } else if (insn.shiftCountKind === "reg") {
-      // Variable count may be 0 (preserves existing flags) or > 1 (undefines OF).
+      // Variable count may be 0 (preserves existing flags), > 1 (undefines OF), or >= opWidth (undefines CF).
       defined.delete("flag:of");
+      defined.delete("flag:cf");
     }
     return;
   }
 
   if (op === "rol" || op === "ror" || op === "rcl" || op === "rcr") {
-    if (insn.shiftCountKind === "one") {
+    const shiftMask = insn.opWidth === 64 ? 0x3f : 0x1f;
+    const masked = insn.immediate !== null ? insn.immediate & shiftMask : 0;
+    const effCount =
+      op === "rcl" || op === "rcr"
+        ? insn.opWidth === 8
+          ? masked % 9
+          : insn.opWidth === 16
+            ? masked % 17
+            : masked
+        : masked;
+    if (insn.shiftCountKind === "one" || (insn.shiftCountKind === "imm" && effCount === 1)) {
       defined.add("flag:cf");
       defined.add("flag:of");
-    } else if (insn.shiftCountKind === "imm" && insn.immediate !== null && insn.immediate > 0) {
+    } else if (insn.shiftCountKind === "imm" && effCount > 1) {
       defined.add("flag:cf");
       defined.delete("flag:of");
     } else if (insn.shiftCountKind === "reg") {
