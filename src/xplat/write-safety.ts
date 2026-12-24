@@ -742,6 +742,20 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       const nextDepth = curDepth + computeStackDepthDelta(isa, insn);
       const next = cloneState(state);
 
+      // Single post-step exit point: ANY SP increase (pop, post-index, pre-index, add sp/rsp)
+      // drops every tracked stack/callee-saved slot below the new SP before returning.
+      const finalizeStep = (out: WsState): { readonly next: WsState } => {
+        if (nextDepth < curDepth) {
+          for (const sOff of Array.from(out.savedSlots.keys())) {
+            if (sOff > nextDepth) out.savedSlots.delete(sOff);
+          }
+          for (const sOff of Array.from(out.stackVals.keys())) {
+            if (sOff > nextDepth) out.stackVals.delete(sOff);
+          }
+        }
+        return { next: out };
+      };
+
       // Host call handling: check output buffers (`ptr_w`), track `host_mem_alloc` / `host_mem_free`, clobber caller-saved regs.
       if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
@@ -831,7 +845,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             next.regs.set(retReg, allocResult);
           }
           next.cmpFact = null;
-          return { next };
+          return finalizeStep(next);
         }
 
         // Internal call: clobber caller-saved regs, return value is Top.
@@ -840,7 +854,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         }
         next.regs.set(retReg, VAL_TOP);
         next.cmpFact = null;
-        return { next };
+        return finalizeStep(next);
       }
 
       // Refuse string / implicit-memory-write instructions (e.g., MOVS/STOS with or without REP) fail-closed.
@@ -859,7 +873,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           if (w !== "rsp" && w !== "sp" && w !== "xzr") next.regs.set(w, VAL_TOP);
         }
         next.cmpFact = null;
-        return { next };
+        return finalizeStep(next);
       }
 
       // Track saved callee-saved stack slots (matching Phase 2 exact prologue/epilogue tracking).
@@ -879,7 +893,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         } else {
           next.stackVals.set(nextDepth, getReg(state, isa, pushed, curDepth));
         }
-        return { next };
+        return finalizeStep(next);
       }
       if (isX64Pop && insn.writesRegs.length === 1 && insn.memAccess.every((m) => m.base === "rsp")) {
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
@@ -888,7 +902,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         next.stackVals.delete(curDepth);
         if (next.cmpFact !== null && next.cmpFact.reg === popped) next.cmpFact = null;
         next.regs.set(popped, reloaded ?? VAL_TOP);
-        return { next };
+        return finalizeStep(next);
       }
       if (isArm64SpStpStr && insn.opWidth >= 64) {
         const ma = insn.memAccess[0]!;
@@ -909,14 +923,14 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
             next.savedSlots.set(off0, r0);
             next.savedSlots.set(off0 - ma.width, r1);
-            return { next };
+            return finalizeStep(next);
           }
         } else if (strictlyInFrame && insn.opName === "str" && insn.readsRegs.length >= 1) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           if (isCalleeSaved("aarch64", r0)) {
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
             next.savedSlots.set(off0, r0);
-            return { next };
+            return finalizeStep(next);
           }
         }
       }
@@ -952,16 +966,6 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           } else if (addr.kind !== "ptr") {
             next.stackVals.clear();
           }
-        }
-      }
-
-      // Shrink stack clears slots below new SP.
-      if (nextDepth < curDepth) {
-        for (const sOff of Array.from(next.savedSlots.keys())) {
-          if (sOff > nextDepth) next.savedSlots.delete(sOff);
-        }
-        for (const sOff of Array.from(next.stackVals.keys())) {
-          if (sOff > nextDepth) next.stackVals.delete(sOff);
         }
       }
 
@@ -1131,7 +1135,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         }
       }
 
-      return { next };
+      return finalizeStep(next);
     };
 
     // Fixpoint iteration with widening on loop headers.

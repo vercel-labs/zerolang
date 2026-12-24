@@ -360,6 +360,27 @@ test("verifyWriteSafety closes sub-register/masked compares, 3-op AArch64 EOR, s
   });
   assert.equal(repMovsbRes.ok, false);
   if (!repMovsbRes.ok) assert.equal(repMovsbRes.code, "core-unproved-store");
+
+  // 8. AArch64 post-index stack deallocation (`str x19, [sp], #16`) must drop freed stack slots before returning.
+  const armBl = (pc: number, target: number): number[] => le32((0x94000000 | (((target - pc) >> 2) & 0x03ffffff)) >>> 0);
+  const postIdxFreedSlot = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0xff, 0x43, 0x00, 0xd1, // 00: sub sp, sp, #16
+      0x01, 0x14, 0x40, 0xf9, // 04: ldr x1, [x0, #40] (scratch_ptr)
+      0xe1, 0x07, 0x00, 0xf9, // 08: str x1, [sp, #8] (spill at sOff=8)
+      0xf3, 0x07, 0x01, 0xf8, // 0c: str x19, [sp], #16 (post-index frees sOff=16 and sOff=8!)
+      ...armBl(0x10, slotOffset(6)), // 10: bl host_clock_mono_ns (clobbers stack below SP)
+      0xff, 0x43, 0x00, 0xd1, // 14: sub sp, sp, #16 (re-allocate)
+      0xe2, 0x07, 0x40, 0xf9, // 18: ldr x2, [sp, #8] (must reload Top, NOT stale scratch_ptr!)
+      0x40, 0x00, 0x00, 0xf9, // 1c: str x0, [x2]
+      0xff, 0x43, 0x00, 0x91, // 20: add sp, sp, #16
+      ...armBl(0x24, slotOffset(0)), // 24: bl host_exit
+    ],
+    allowedHostSlots: ["host_exit", "host_clock_mono_ns"],
+  });
+  assert.equal(postIdxFreedSlot.ok, false);
+  if (!postIdxFreedSlot.ok) assert.equal(postIdxFreedSlot.code, "core-unproved-store");
 });
 
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
