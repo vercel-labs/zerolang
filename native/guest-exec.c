@@ -2088,10 +2088,17 @@ static void child_run(const guest_plan *plan) {
   int fixture_mounted = 0;
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
-    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0 &&
-        mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
-        mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0)
-      fixture_mounted = 1;
+    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0) {
+      /* A bind mount takes its source's flags, so the read-only flag has to be set by a second
+       * call; asking for it on the bind itself is ignored by the kernel and would leave a writable
+       * fixture in the guest's root. Where that second call is refused, the mount is taken down
+       * again: the guest then has no fixture, and the run says so instead of running against a
+       * directory it can write to. */
+      if (mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0) {
+        if (mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0) fixture_mounted = 1;
+        else umount2(target, MNT_DETACH);
+      }
+    }
   }
   int output_mounted = 0;
   if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
@@ -2382,10 +2389,11 @@ static void child_run(const guest_plan *plan) {
   /* The fixture directory is bind-mounted MS_RDONLY when the root can be entered. Where that
    * mount is refused, Landlock protects the fixture instead, and Landlock ABI 1/2 lacks the
    * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so a fixture
-   * without the mount is refused unless Landlock ABI >= 3 enforces TRUNCATE. The rule is about
-   * the Landlock version, not about which of the two boundaries happened to hold: a host that
-   * enters a root but refuses the mount inside it needs the same guarantee. */
-  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && landlock_abi >= 3);
+   * without the mount is refused unless Landlock ABI >= 3 enforces TRUNCATE, and only where no
+   * root was entered: under a root the guest can reach /fixture and nothing else, so a ruleset
+   * naming the host path would guard a directory the guest cannot see while /fixture stays empty.
+   * A root without its mount is a run with no fixture, and it refuses rather than pretending. */
+  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok && landlock_abi >= 3);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   if (read_fd >= 0) close(read_fd);
   int output_ok = output_mounted;

@@ -372,11 +372,16 @@ function buildOutputFloodElf(fileCount: number, bytesPerFile: number): Uint8Arra
 }
 
 function hostAllowsRootMount(): boolean {
+  /* The question is not whether a root can be entered but whether a fixture can be mounted
+   * read-only inside it: a host can do the first and refuse the second, and then the helper
+   * refuses the fixture rather than leave an empty /fixture behind. The probe asks for exactly
+   * that, with a directory that exists. */
+  const probeDir = mkdtempSync(join(tmpdir(), "zerolang-mount-probe-"));
   const probe = runElf({
     elf: elfWithBss([0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05], 0x2000, 62),
     argv: [],
     stdin: new Uint8Array(0),
-    fixtureDir: null,
+    fixtureDir: probeDir,
     outputDir: null,
     allowSyscalls: "exit_group",
     limits: DEFAULT_LIMITS,
@@ -385,7 +390,8 @@ function hostAllowsRootMount(): boolean {
     stackBytes: ELF_DEFAULT_STACK,
     requireNamespaces: false,
   });
-  return probe.error === "" && probe.run.isolation.root === true;
+  rmSync(probeDir, { recursive: true, force: true });
+  return probe.error === "" && probe.run.isolation.root === true && probe.run.fixture !== null && probe.run.fixture.mounted === true;
 }
 
 /**
