@@ -1,0 +1,42 @@
+0000: 31 c0                 ; xor eax, eax
+0002: 48 85 f6              ; test rsi, rsi
+0005: 74 5f                 ; jz done
+0007: 0f b6 0f              ; movzx ecx, byte [rdi]
+000a: b0 01                 ; mov al, 1
+000c: 83 f9 7b              ; cmp ecx, 0x7b
+000f: 74 55                 ; je done
+0011: b0 02                 ; mov al, 2
+0013: 83 f9 7d              ; cmp ecx, 0x7d
+0016: 74 4e                 ; je done
+0018: b0 03                 ; mov al, 3
+001a: 83 f9 5b              ; cmp ecx, 0x5b
+001d: 74 47                 ; je done
+001f: b0 04                 ; mov al, 4
+0021: 83 f9 5d              ; cmp ecx, 0x5d
+0024: 74 40                 ; je done
+0026: b0 05                 ; mov al, 5
+0028: 83 f9 22              ; cmp ecx, 0x22
+002b: 74 39                 ; je done
+002d: b0 07                 ; mov al, 7
+002f: 83 f9 74              ; cmp ecx, 0x74
+0032: 74 32                 ; je done
+0034: b0 08                 ; mov al, 8
+0036: 83 f9 66              ; cmp ecx, 0x66
+0039: 74 2b                 ; je done
+003b: b0 09                 ; mov al, 9
+003d: 83 f9 6e              ; cmp ecx, 0x6e
+0040: 74 24                 ; je done
+0042: b0 0a                 ; mov al, 10
+0044: 83 f9 3a              ; cmp ecx, 0x3a
+0047: 74 1d                 ; je done
+0049: b0 0b                 ; mov al, 11
+004b: 83 f9 2c              ; cmp ecx, 0x2c
+004e: 74 16                 ; je done
+0050: b0 06                 ; mov al, 6
+0052: 83 f9 2d              ; cmp ecx, 0x2d
+0055: 74 0f                 ; je done
+0057: 83 e9 30              ; sub ecx, 0x30
+005a: 83 f9 09              ; cmp ecx, 9
+005d: 76 07                 ; jbe done
+005f: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0066: c3                    ; done: ret

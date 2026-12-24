@@ -1,0 +1,42 @@
+0000: 31 c0                 ; xor eax, eax
+0002: 48 83 fe 04           ; cmp rsi, 4
+0006: 72 6d                 ; jb done
+0008: 8b 0f                 ; mov ecx, dword [rdi]
+000a: ba 04 00 00 00        ; mov edx, 4
+000f: 81 f9 74 72 75 65     ; cmp ecx, 0x65757274
+0015: 75 04                 ; jne try_null
+0017: b0 01                 ; mov al, 1
+0019: eb 27                 ; jmp check_delim
+001b: 81 f9 6e 75 6c 6c     ; try_null: cmp ecx, 0x6c6c756e
+0021: 75 04                 ; jne try_false
+0023: b0 03                 ; mov al, 3
+0025: eb 1b                 ; jmp check_delim
+0027: 48 83 fe 05           ; try_false: cmp rsi, 5
+002b: 72 48                 ; jb done
+002d: 81 f9 66 61 6c 73     ; cmp ecx, 0x736c6166
+0033: 75 40                 ; jne done
+0035: 80 7f 04 65           ; cmp byte [rdi+4], 0x65
+0039: 75 3a                 ; jne done
+003b: b0 02                 ; mov al, 2
+003d: ba 05 00 00 00        ; mov edx, 5
+0042: 48 39 f2              ; check_delim: cmp rdx, rsi
+0045: 74 2e                 ; je done
+0047: 0f b6 0c 17           ; movzx ecx, byte [rdi+rdx]
+004b: 83 f9 20              ; cmp ecx, 0x20
+004e: 74 25                 ; je done
+0050: 83 f9 09              ; cmp ecx, 0x09
+0053: 74 20                 ; je done
+0055: 83 f9 0a              ; cmp ecx, 0x0a
+0058: 74 1b                 ; je done
+005a: 83 f9 0d              ; cmp ecx, 0x0d
+005d: 74 16                 ; je done
+005f: 83 f9 2c              ; cmp ecx, 0x2c
+0062: 74 11                 ; je done
+0064: 83 f9 7d              ; cmp ecx, 0x7d
+0067: 74 0c                 ; je done
+0069: 83 f9 5d              ; cmp ecx, 0x5d
+006c: 74 07                 ; je done
+006e: 83 f9 3a              ; cmp ecx, 0x3a
+0071: 74 02                 ; je done
+0073: 31 c0                 ; xor eax, eax
+0075: c3                    ; done: ret
