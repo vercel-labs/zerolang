@@ -1,0 +1,8 @@
+0000: 31 d2          ; xor edx, edx
+0002: 48 39 f2       ; loop: cmp rdx, rsi
+0005: 73 09          ; jae done
+0007: c6 04 17 00    ; mov byte [rdi + rdx], 0
+000b: 48 ff c2       ; inc rdx
+000e: eb f2          ; jmp loop
+0010: 48 89 f0       ; done: mov rax, rsi
+0013: c3             ; ret

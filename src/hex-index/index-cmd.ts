@@ -15,6 +15,29 @@ export type IndexReport = {
 
 export type IndexResult = IndexReport | AnalyzeFailure;
 
+export const DEFAULT_RAW_INDEX_LIMIT = 200;
+export const MAX_RAW_INDEX_LIMIT = 2000;
+
+export function formatIndexRaw(report: IndexReport, limit: number = DEFAULT_RAW_INDEX_LIMIT): string {
+  const total = report.routines.length;
+  const shown = limit < total ? limit : total;
+  const header =
+    shown < total
+      ? `# ${report.file} (${report.target}, ${String(shown)}/${String(total)} routines, ${String(report.totalLines)} lines, ${String(report.totalBytes)} bytes)`
+      : `# ${report.file} (${report.target}, ${String(total)} routines, ${String(report.totalLines)} lines, ${String(report.totalBytes)} bytes)`;
+  const lines: string[] = [header];
+  for (let i = 0; i < shown; i++) {
+    const r = report.routines[i]!;
+    lines.push(
+      `${String(r.span.startLine)}-${String(r.span.endLine)} ${String(r.span.bytes)} ${r.name}`,
+    );
+  }
+  if (shown < total) {
+    lines.push(`# ... ${String(total - shown)} more routines (pass --limit ${String(total)} for all)`);
+  }
+  return lines.join("\n");
+}
+
 export function buildHexIndex(
   text: string,
   file: string,

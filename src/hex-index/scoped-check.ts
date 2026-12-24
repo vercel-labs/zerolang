@@ -20,7 +20,6 @@ import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../arc
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { checkArm64Offsets, lintArm64Source } from "../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
-import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../catalog/place.ts";
 import { validateContract, type RoutineContract } from "../catalog/schema.ts";
 import { sourceForOffset } from "../host/source-json.ts";
 import { lintSource } from "../lint/lint.ts";
@@ -30,8 +29,6 @@ import {
   isKnownTarget,
   KNOWN_TARGETS,
   loadProject,
-  profileForAbi,
-  projectPath,
 } from "../project/project.ts";
 import { parseCallContext, type CallContext } from "../verify/calls.ts";
 import {
@@ -40,13 +37,12 @@ import {
   ENVELOPE_VA,
   MAX_BSS_BYTES,
   MAX_IMAGE_BYTES,
-  verifyElf,
   type AuthoredRange,
-  type CatalogRange,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
 } from "../verify/elf.ts";
+import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import { verifyLeaf, type LeafProfile, type VerifyResult } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
@@ -66,6 +62,7 @@ import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmVa
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
@@ -278,6 +275,35 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
+  if (hasFlagToken(args, "--compact")) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: "lint-clean",
+          file: outcome.report.file,
+          scope: resolved.scope.spec,
+          problems: [],
+          advisories: outcome.report.advisories.length,
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: first.code,
+        message: first.message,
+        file: outcome.report.file,
+        scope: resolved.scope.spec,
+        problem_count: outcome.report.problems.length,
+        problems: outcome.report.problems.slice(0, 10),
+      }),
+    );
+  }
+
   const payload = buildScopedLintPayload(outcome.report, resolved.scope);
   return jsonResult(outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
@@ -356,6 +382,34 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
+  if (hasFlagToken(args, "--compact")) {
+    const first = report.problems[0] ?? null;
+    if (first === null) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: "offsets-match",
+          file: report.file,
+          scope: resolved.scope.spec,
+          problems: [],
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: first.code,
+        message: first.message,
+        file: report.file,
+        scope: resolved.scope.spec,
+        problem_count: report.problems.length,
+        problems: report.problems.slice(0, 10),
+      }),
+    );
+  }
+
   const payload = buildScopedOffsetsPayload(report, resolved.scope);
   return jsonResult(report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
@@ -549,68 +603,36 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
     mapped !== null && mapped.ok === true && result.offset !== null
       ? sourceForOffset(mapped.map, result.offset)
       : null;
+  if (hasFlagToken(args, "--compact")) {
+    if (result.ok) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: result.code,
+          bytes: result.leaf.bytes,
+          profile: result.leaf.profile,
+          instructions: result.instructions.length,
+          scope: resolvedScope.scope.spec,
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+        source,
+        scope: resolvedScope.scope.spec,
+      }),
+    );
+  }
   const payload = buildScopedVerifyLeafPayload(result, resolvedScope.scope, source);
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
-}
-
-function loadCatalogRanges(dir: string): { ok: true; ranges: CatalogRange[] } | { ok: false; result: HexIndexCliResult } {
-  const read = readHexFileBounded(projectPath(dir), MAX_JSON_CHARS);
-  if (read.ok === false) {
-    return { ok: false, result: usageResult(read.message) };
-  }
-  const parsed = parseJson(read.text);
-  if (parsed.ok === false) {
-    return {
-      ok: false,
-      result: usageResult(`invalid JSON in ${projectPath(dir)} at offset ${String(parsed.offset)}: ${parsed.message}`),
-    };
-  }
-  const root = asObj(parsed.value);
-  if (root === null) {
-    return { ok: false, result: usageResult(`the project file in ${dir} is not an object`) };
-  }
-  const raw = objGet(root, "catalog_ranges");
-  if (raw === null) {
-    return { ok: true, ranges: [] };
-  }
-  const items = asArr(raw);
-  if (items === null) {
-    return {
-      ok: false,
-      result: jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: "project-invalid", message: "catalog_ranges is not a list" })),
-    };
-  }
-  const out: CatalogRange[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const obj = asObj(items[i] ?? null);
-    if (obj === null) {
-      return {
-        ok: false,
-        result: jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: "project-invalid", message: "a catalog range is not an object" })),
-      };
-    }
-    const range_id = asString(objGet(obj, "range_id"));
-    const file_offset = asSafeInt(objGet(obj, "file_offset"));
-    const capacity = asSafeInt(objGet(obj, "capacity"));
-    const used_length = asSafeInt(objGet(obj, "used_length"));
-    const verification_mode = asString(objGet(obj, "verification_mode"));
-    const side_effect_class = asString(objGet(obj, "side_effect_class"));
-    if (
-      range_id === null ||
-      file_offset === null ||
-      capacity === null ||
-      used_length === null ||
-      verification_mode === null ||
-      side_effect_class === null
-    ) {
-      return {
-        ok: false,
-        result: jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: "project-invalid", message: "catalog_ranges entry is incomplete" })),
-      };
-    }
-    out.push({ range_id, file_offset, capacity, used_length, verification_mode, side_effect_class });
-  }
-  return { ok: true, ranges: out };
 }
 
 function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
@@ -724,9 +746,6 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
       allowed_edges: range.allowed_edges,
     });
   }
-  const catalogLoaded = loadCatalogRanges(projectArg);
-  if (catalogLoaded.ok === false) return catalogLoaded.result;
-
   const resolvedScope = resolveScopeForElf(scopeSpec, ranges, image.length);
   if (resolvedScope.ok === false) {
     if (resolvedScope.code === "scope-unsupported") {
@@ -738,41 +757,24 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
     );
   }
 
-  const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
-  const result = verifyElf(image, {
-    ranges,
-    catalog: catalogLoaded.ranges,
+  const verdict = verifyElfAgainstProject(image, projectArg, {
     layout,
-    arch,
     maxBssBytes,
     requireGuardGaps,
     cet,
     btiPac,
     indirectTargets,
-    allowedSyscalls: loaded.project.file.allowed_syscalls,
   });
-  if (result.ok === false) {
-    return jsonResult(EXIT_REFUSED, buildScopedVerifyElfPayload(result, resolvedScope.scope));
+  if (verdict.status === "usage") {
+    return usageResult(verdict.message);
   }
-
-  const scopedProfile = profileForAbi(loaded.project.file.abi, arch);
-  const scopedEnvOffset = layout === "envelope" ? result.elf.envelope.file_offset : null;
-  for (let i = 0; i < loaded.project.file.ranges.length; i++) {
-    const range = loaded.project.file.ranges[i]!;
-    if (range.catalog === undefined) continue;
-    const bundle = resolveBundle(range.catalog);
-    if (bundle.ok === false) {
-      return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: bundle.code, message: bundle.message }));
-    }
-    const problem =
-      placedRangeProblem(image, range, bundle) ??
-      (scopedProfile !== null ? envelopeEntryPlacementProblem(scopedEnvOffset, range, bundle, scopedProfile) : null);
-    if (problem !== null) {
-      return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: problem.code, message: problem.message }));
-    }
+  if (verdict.status === "project") {
+    return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: verdict.code, message: verdict.message }));
   }
-
-  return jsonResult(EXIT_OK, buildScopedVerifyElfPayload(result, resolvedScope.scope));
+  if (verdict.status === "refused") {
+    return jsonResult(EXIT_REFUSED, buildScopedVerifyElfPayload(verdict.report, resolvedScope.scope));
+  }
+  return jsonResult(EXIT_OK, buildScopedVerifyElfPayload(verdict.report, resolvedScope.scope));
 }
 
 function parseWasmValTypeList(text: string): WasmValType[] | null {
@@ -882,6 +884,9 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const paramsArg = findFlagValue(args, "--params");
   const resultsArg = findFlagValue(args, "--results");
   const memPagesArg = findFlagValue(args, "--memory-pages");
+  const assumeLeafAbi = hasFlagToken(args, "--assume-leaf-abi");
+  const workerOnly = hasFlagToken(args, "--worker-only");
+  const ptrAlignArg = findFlagValue(args, "--ptr-align");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -919,6 +924,16 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (subRegionsRes.ok === false) return subRegionsRes.result;
   const memorySubRegions = subRegionsRes.regions;
 
+  const builtModuleOpts = buildWasmModuleVerifyOptions({
+    profile,
+    funcSelector: funcArg,
+    memorySubRegions,
+    assumeLeafAbi,
+    ptrAlignArg,
+    workerOnly,
+  });
+  if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
+
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
     if (read.ok === false) {
@@ -943,7 +958,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
       if (resolvedScope.code === "scope-unsupported") return usageResult(resolvedScope.message);
       return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
     }
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
+    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
     return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
   }
 

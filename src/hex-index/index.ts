@@ -3,7 +3,14 @@
  */
 export { analyzeHexText, routineNameForLine, routineNameForOffset } from "./analyze.ts";
 export { HEX_INDEX_COMMANDS, runHexIndexCommand, type HexIndexCliResult } from "./cli.ts";
-export { buildHexIndex, type IndexReport, type IndexResult } from "./index-cmd.ts";
+export {
+  buildHexIndex,
+  DEFAULT_RAW_INDEX_LIMIT,
+  formatIndexRaw,
+  MAX_RAW_INDEX_LIMIT,
+  type IndexReport,
+  type IndexResult,
+} from "./index-cmd.ts";
 export {
   MAX_HEX_INDEX_FILE_BYTES,
   readHexFileBounded,
@@ -26,6 +33,7 @@ export {
   DEFAULT_SEARCH_LIMIT,
   MAX_SEARCH_CONTEXT,
   MAX_SEARCH_LIMIT,
+  formatSearchRaw,
   parseBytePattern,
   searchHexText,
   type SearchQuery,

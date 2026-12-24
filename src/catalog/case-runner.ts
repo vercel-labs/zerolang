@@ -52,6 +52,8 @@ export type CasePlan = {
   pipeOutSink?: boolean;
   /** True when the case asks for a writable mapping even though its contract reads the buffer. */
   rwInput?: boolean;
+  /** Files the guest must find in its read-only fixture directory. */
+  files?: Record<string, string>;
   target: string;
 };
 
@@ -333,6 +335,7 @@ function planStep(
       pipeOut: one.pipeOut,
       pipeOutSink: one.pipeOutSink === true,
       rwInput: one.rwInput === true,
+      files: one.files,
       target: contract.target,
     },
   };

@@ -1,0 +1,12 @@
+0000: 48 c7 c0 ff ff ff ff ; mov rax, -1
+0007: 0f b6 d2             ; movzx edx, dl
+000a: 31 c9                ; xor ecx, ecx
+000c: 48 39 f1             ; loop: cmp rcx, rsi
+000f: 73 12                ; jae done
+0011: 44 0f b6 04 0f       ; movzx r8d, byte [rdi + rcx]
+0016: 41 39 d0             ; cmp r8d, edx
+0019: 75 03                ; jne next
+001b: 48 89 c8             ; mov rax, rcx
+001e: 48 ff c1             ; next: inc rcx
+0021: eb e9                ; jmp loop
+0023: c3                   ; done: ret

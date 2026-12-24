@@ -851,3 +851,45 @@ test("rw_input only accepts true", () => {
   if (parsed.ok) return;
   assert.equal(parsed.code, "case-rw-input");
 });
+
+test("a case names files the guest finds in its fixture directory", () => {
+  const raw = parseJson(JSON.stringify({
+    schema: "zerolang-catalog-cases-v2",
+    cases: [{
+      name: "with_files",
+      syscalls: ["open"],
+      files: { "present.txt": "6869" },
+      buffers: { path: "2f666978747572652f70726573656e742e74787400" },
+      params: { pathname: { buffer: "path", offset: 0, len: 21 }, flags: 0, mode: 0 },
+      returns: { fd: -2 },
+    }],
+  }));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const parsed = parseCases(raw.value, realContract("sys/open@0.0.0"));
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.code);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.value.cases[0]?.files, { "present.txt": "6869" }, "the file is kept as bytes");
+});
+
+test("a file name a guest could not open is refused", () => {
+  for (const name of ["../escape.txt", "sub/dir.txt", "", "a".repeat(65)]) {
+    const raw = parseJson(JSON.stringify({
+      schema: "zerolang-catalog-cases-v2",
+      cases: [{
+        name: "bad_name",
+        syscalls: ["open"],
+        files: { [name]: "6869" },
+        buffers: { path: "2f666978747572652f612e74787400" },
+        params: { pathname: { buffer: "path", offset: 0, len: 15 }, flags: 0, mode: 0 },
+        returns: { fd: -2 },
+      }],
+    }));
+    assert.equal(raw.ok, true);
+    if (!raw.ok) return;
+    const parsed = parseCases(raw.value, realContract("sys/open@0.0.0"));
+    assert.equal(parsed.ok, false, `the name ${JSON.stringify(name)} is refused`);
+    if (parsed.ok) return;
+    assert.equal(parsed.code, "case-file-name");
+  }
+});

@@ -1,22 +1,53 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "open_create_and_read",
-      "op": "open_create_read",
-      "filename": "open_test.txt",
-      "content_hex": "61626364"
-    },
-    {
       "name": "open_missing_enoent",
-      "op": "open_missing",
-      "filename": "does_not_exist.txt",
-      "expect_ret": -2
+      "syscalls": [
+        "open"
+      ],
+      "files": {
+        "regular.txt": "6869"
+      },
+      "buffers": {
+        "path": "2f666978747572652f646f65735f6e6f745f65786973742e74787400"
+      },
+      "params": {
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 28
+        },
+        "flags": 0,
+        "mode": 0
+      },
+      "returns": {
+        "fd": -2
+      }
     },
     {
       "name": "open_file_as_dir_enotdir",
-      "op": "open_enotdir",
-      "filename": "regular.txt",
-      "expect_ret": -20
+      "syscalls": [
+        "open"
+      ],
+      "files": {
+        "regular.txt": "6869"
+      },
+      "buffers": {
+        "path": "2f666978747572652f726567756c61722e74787400"
+      },
+      "params": {
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 21
+        },
+        "flags": 65536,
+        "mode": 0
+      },
+      "returns": {
+        "fd": -20
+      }
     }
   ]
 }

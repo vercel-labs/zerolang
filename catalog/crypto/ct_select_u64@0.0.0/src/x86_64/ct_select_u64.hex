@@ -1,0 +1,10 @@
+0000: 48 89 f9    ; mov rcx, rdi
+0003: 48 f7 d9    ; neg rcx
+0006: 48 09 f9    ; or rcx, rdi
+0009: 48 c1 f9 3f ; sar rcx, 63
+000d: 48 89 f0    ; mov rax, rsi
+0010: 48 31 d0    ; xor rax, rdx
+0013: 48 21 c8    ; and rax, rcx
+0016: 48 31 d0    ; xor rax, rdx
+0019: 29 c9       ; sub ecx, ecx
+001b: c3          ; ret

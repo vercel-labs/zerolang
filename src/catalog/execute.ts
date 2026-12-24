@@ -13,6 +13,10 @@
  * with no adapter runs nothing, and a case that omits a field its adapter names is a
  * failure, never a skip that reads as success.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { CASES_SCHEMA_V2, parseCases, type CatalogCase, type CaseParamArg } from "./cases.ts";
 import { planCaseSteps as planCatalogSteps, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
@@ -308,6 +312,24 @@ function registersNamed(expects: readonly { register: string; want: string }[]):
  * already digested and validated, and `bytes` is the same bundle code the static verifier
  * read, so the cases run exactly the bytes that were verified.
  */
+/** Write a case's files into a directory the guest can read at /fixture. A case that names files
+ *  needs a guest root, so a host that cannot give one reports the case rather than failing it. */
+function writeFixtureDir(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fixture-"));
+  for (const [name, hex] of Object.entries(files)) {
+    const bytes = Buffer.alloc(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    writeFileSync(join(dir, name), bytes, { mode: 0o444 });
+  }
+  return dir;
+}
+
+/** True when the run could not give the guest a root, which a case with files needs. */
+function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean {
+  if (one.files === undefined) return false;
+  return reply.run.isolation === null || reply.run.isolation === undefined || reply.run.isolation.root !== true;
+}
+
 export function runPublicCases(
   id: string,
   bytes: readonly number[],
@@ -755,7 +777,9 @@ function runV2Cases(
         }
       }
       const last = plans[plans.length - 1] as CasePlan;
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
       const reply = runGuest({
+        fixtureDir,
         code: Uint8Array.from(bytes),
         stdin: Uint8Array.from(last.image),
         limits: DEFAULT_LIMITS,
@@ -774,6 +798,17 @@ function runV2Cases(
         rwInput: true,
         dumpInput: last.post.length > 0,
       });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        continue;
+      }
       if (reply.error !== "") {
         if (hostProblem(reply.error)) {
           report.host = reply.error;
@@ -860,7 +895,9 @@ function runV2Cases(
        * bundle's contract, which is the check this run must not repeat with the narrower leaf
        * profile. Running unverified here is the same trust boundary a placed range has, and
        * the reply records it. */
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
       const reply = runGuest({
+        fixtureDir,
         code: Uint8Array.from(bytes),
         stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
         limits: DEFAULT_LIMITS,
@@ -881,6 +918,19 @@ function runV2Cases(
         pipeOutCap: plan.pipeOutSink === true ? 1 : pipeOutCap(plan),
         dumpInput: plan.post.length > 0 || many,
       });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        failure = "";
+        ran = -1;
+        break;
+      }
       if (reply.error !== "") {
         if (hostProblem(reply.error)) {
           report.host = reply.error;

@@ -64,6 +64,7 @@ import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./w
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
@@ -110,7 +111,7 @@ const USAGE: string = [
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]  search verified catalog bundles`,
-  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]  inspect one catalog routine`,
+  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]  inspect or copy one catalog routine`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
@@ -719,6 +720,7 @@ function verifyCommand(args: readonly string[]): number {
     jumpTableCtx,
     abiCtx,
   );
+  const compact = args.indexOf("--compact") >= 0;
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
@@ -727,6 +729,33 @@ function verifyCommand(args: readonly string[]): number {
       callerStackBytes: effectiveCallerStackBytes,
       contractSha256,
     });
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+            elf_symbol: provenance,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            elf_symbol: provenance,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
     process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -737,7 +766,58 @@ function verifyCommand(args: readonly string[]): number {
     const mapped = parseHexWithMap(text, fileArg);
     const source =
       mapped.ok === true && result.offset !== null ? sourceForOffset(mapped.map, result.offset) : null;
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            source,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
     process.stdout.write(JSON.stringify({ ...result, source }, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (compact) {
+    if (result.ok) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          code: result.code,
+          bytes: result.leaf.bytes,
+          profile: result.leaf.profile,
+          instructions: result.instructions.length,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          code: result.code,
+          message: result.message,
+          offset: result.offset,
+          bytesHex: result.bytesHex,
+          violatedInvariant: result.violatedInvariant,
+        }) + "\n",
+      );
+    }
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
@@ -1201,11 +1281,13 @@ function catalogCommand(args: readonly string[]): number {
     }
     const catalogDirArg = flagValue(rest, "--catalog-dir");
     const targetArg = flagValue(rest, "--target");
+    const outArg = flagValue(rest, "--out");
     const includeHex = rest.indexOf("--hex") >= 0;
     const report = showCatalogRoutine(idArg, {
       catalogDir: catalogDirArg,
       target: targetArg,
       includeHex,
+      outPath: outArg,
     });
     process.stdout.write(JSON.stringify(report) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -1720,14 +1802,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const ptrAlignArg = flagValue(args, "--ptr-align");
-  let ptrAlign: 1 | 2 | 4 | 8 = 1;
-  if (ptrAlignArg !== null) {
-    if (ptrAlignArg === "1") ptrAlign = 1;
-    else if (ptrAlignArg === "2") ptrAlign = 2;
-    else if (ptrAlignArg === "4") ptrAlign = 4;
-    else if (ptrAlignArg === "8") ptrAlign = 8;
-    else return usageError(`--ptr-align must be 1, 2, 4, or 8, got "${ptrAlignArg}"`);
-  }
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1757,6 +1831,16 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  const builtModuleOpts = buildWasmModuleVerifyOptions({
+    profile,
+    funcSelector: funcArg,
+    memorySubRegions,
+    assumeLeafAbi,
+    ptrAlignArg,
+    workerOnly,
+  });
+  if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
+
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
     if (read.ok === false) {
@@ -1780,14 +1864,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, {
-      profile,
-      funcSelector: funcArg,
-      memorySubRegions,
-      assumeLeafAbi,
-      ptrAlign,
-      workerOnly,
-    });
+    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -2080,6 +2157,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   const rangeArg = flagValue(args, "--range");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   const full = args.indexOf("--full") >= 0;
+  const compact = args.indexOf("--compact") >= 0;
   if (projectArg === null) {
     return usageError("verify needs --project <dir>");
   }
@@ -2151,6 +2229,62 @@ function projectVerifyCommand(args: readonly string[]): number {
     sourceName: sourceArg,
     sourceRangeId: rangeArg,
   });
+  if (compact) {
+    if (report.ok) {
+      const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
+      for (let i = 0; i < report.ranges.length; i++) {
+        const r = report.ranges[i]!;
+        ranges.push({
+          range_id: r.range_id,
+          kind: r.kind,
+          ok: r.ok,
+          bytes: r.bytes,
+          cached: r.cached,
+        });
+      }
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          code: report.code,
+          project: report.project,
+          target: report.target,
+          abi: report.abi,
+          ranges,
+          cached_ranges: report.cached_ranges,
+          verified_ranges: report.verified_ranges,
+        }) + "\n",
+      );
+    } else {
+      const failedRanges: { range_id: string; code: string; message: string; offset: number | null }[] = [];
+      for (let i = 0; i < report.ranges.length; i++) {
+        const r = report.ranges[i]!;
+        if (!r.ok) {
+          failedRanges.push({
+            range_id: r.range_id,
+            code: r.code,
+            message: r.message,
+            offset: r.offset,
+          });
+        }
+      }
+      const elfError =
+        report.elf !== null && !report.elf.ok
+          ? { code: report.elf.code, message: report.elf.message }
+          : null;
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          code: report.code,
+          message: report.message,
+          project: report.project,
+          failed_ranges: failedRanges,
+          elf_error: elfError,
+          lint_problems: report.lint.problems.slice(0, 10),
+        }) + "\n",
+      );
+    }
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }

@@ -105,10 +105,10 @@ const SYSV_X64_PRESERVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14"
 const GO_INTERNAL_X64_PRESERVED: readonly string[] = ["rbp", "r14"];
 const GO_ABI0_X64_PRESERVED: readonly string[] = ["rbp"];
 const AAPCS64_PRESERVED: readonly string[] = [
-  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29",
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
 ];
-const GO_INTERNAL_ARM64_PRESERVED: readonly string[] = ["x18", "x28", "x29"];
-const GO_ABI0_ARM64_PRESERVED: readonly string[] = ["x18", "x29"];
+const GO_INTERNAL_ARM64_PRESERVED: readonly string[] = ["x18", "x28", "x29", "x30"];
+const GO_ABI0_ARM64_PRESERVED: readonly string[] = ["x18", "x29", "x30"];
 
 /** Returns the target-exact `ForeignAbiSpec` for `(abi, target)`, or null if incompatible. */
 export function foreignAbiSpecFor(abi: ForeignAbiId, target: ForeignTargetId): ForeignAbiSpec | null {
@@ -421,6 +421,15 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
   };
 }
 
+export type ForeignProveDefaults = {
+  /** Positional parameter locations matching the signature's ABI argument order. */
+  paramLocs: readonly string[];
+  /** Canonical named view of `paramLocs`. */
+  regBindings: Record<string, string>;
+  /** Default return location for single-return signatures, or null if not bound. */
+  retReg: string | null;
+};
+
 /**
  * Default parameter/return register or stack bindings for `--experimental=prove prove` when
  * `--abi` and `--signature` are supplied without explicit bindings in `proof.json`.
@@ -429,51 +438,53 @@ export function defaultForeignProveBindings(
   abi: ForeignAbiId,
   target: ForeignTargetId,
   signature: ForeignSignatureId,
-): { regBindings: Record<string, string>; retReg: string | null } {
+): ForeignProveDefaults {
   const spec = foreignAbiSpecFor(abi, target);
-  if (spec === null) return { regBindings: {}, retReg: null };
+  if (spec === null) return { paramLocs: [], regBindings: {}, retReg: null };
   if (spec.stackOnlyArgs) {
     const base = spec.forbiddenPrefixBytes;
     if (signature === "u64-to-u64") {
-      return { regBindings: { x: `stack_u64:+${String(base)}` }, retReg: null };
+      const p0 = `stack_u64:+${String(base)}`;
+      return { paramLocs: [p0], regBindings: { x: p0 }, retReg: `stack_u64:+${String(base + 8)}` };
     }
     if (signature === "bytes-slice-to-u64") {
+      const p0 = `stack_u64:+${String(base)}`;
+      const p1 = `stack_u64:+${String(base + 8)}`;
+      const p2 = `stack_u64:+${String(base + 16)}`;
       return {
-        regBindings: {
-          buf: `stack_u64:+${String(base)}`,
-          len: `stack_u64:+${String(base + 8)}`,
-          cap: `stack_u64:+${String(base + 16)}`,
-        },
-        retReg: null,
+        paramLocs: [p0, p1, p2],
+        regBindings: { buf: p0, len: p1, cap: p2 },
+        retReg: `stack_u64:+${String(base + 24)}`,
       };
     }
+    const p0 = `stack_u64:+${String(base)}`;
+    const p1 = `stack_u64:+${String(base + 8)}`;
     return {
-      regBindings: {
-        buf: `stack_u64:+${String(base)}`,
-        len: `stack_u64:+${String(base + 8)}`,
-      },
-      retReg: null,
+      paramLocs: [p0, p1],
+      regBindings: { buf: p0, len: p1 },
+      retReg: `stack_u64:+${String(base + 16)}`,
     };
   }
   const retReg = spec.returnRegs[0] ?? null;
   if (signature === "u64-to-u64") {
-    return { regBindings: { x: spec.argRegs[0] as string }, retReg };
+    const p0 = spec.argRegs[0] as string;
+    return { paramLocs: [p0], regBindings: { x: p0 }, retReg };
   }
   if (signature === "bytes-slice-to-u64") {
+    const p0 = spec.argRegs[0] as string;
+    const p1 = spec.argRegs[1] as string;
+    const p2 = spec.argRegs[2] as string;
     return {
-      regBindings: {
-        buf: spec.argRegs[0] as string,
-        len: spec.argRegs[1] as string,
-        cap: spec.argRegs[2] as string,
-      },
+      paramLocs: [p0, p1, p2],
+      regBindings: { buf: p0, len: p1, cap: p2 },
       retReg,
     };
   }
+  const p0 = spec.argRegs[0] as string;
+  const p1 = spec.argRegs[1] as string;
   return {
-    regBindings: {
-      buf: spec.argRegs[0] as string,
-      len: spec.argRegs[1] as string,
-    },
+    paramLocs: [p0, p1],
+    regBindings: { buf: p0, len: p1 },
     retReg,
   };
 }

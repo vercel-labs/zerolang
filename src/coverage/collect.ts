@@ -11,7 +11,15 @@ import { join } from "node:path";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { isArm64EmuBackend, isLeafCoverageBackendAvailable, runGuest, type RunReply } from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import {
+  formatLeafCaseDetail,
+  hexToBytes,
+  leafResultMatchesExpected,
+  limitsFor,
+  parseExpectedLeafInt,
+  parseSuite,
+  type TestCase,
+} from "../host/runner.ts";
 import { findRange, testsDigest, usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import type { CaseResult } from "../receipt/receipt.ts";
@@ -388,15 +396,6 @@ export function writeCovRawToDir(
   }
 }
 
-function expectedLeafResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
-}
-
 export type LeafTestCoverageResult =
   | { ok: true; results: CaseResult[]; covraw: CovRawFile }
   | { ok: false; status: number; code: string; message: string; results: CaseResult[] };
@@ -504,11 +503,9 @@ export function runProjectLeafCasesWithCoverage(
       if (run.coverage.truncated) truncated = true;
       acc.recordNativeLeafCoverage(caseRange.file_offset, run.coverage);
     }
-    const expected = expectedLeafResult(testCase);
+    const expected = parseExpectedLeafInt(testCase.stdout);
     const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected) &&
+      leafResultMatchesExpected(run.outcome, run.result, run.resultDec, expected) &&
       !(run.coverage !== undefined && run.coverage.truncated);
     if (ok) {
       acc.commitCase("test");
@@ -521,9 +518,7 @@ export function runProjectLeafCasesWithCoverage(
     results.push({
       name: testCase.name,
       ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+      detail: formatLeafCaseDetail(run.outcome, run.result, run.resultDec, expected, ok),
     });
   }
 

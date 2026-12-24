@@ -2436,3 +2436,505 @@ export function decodeWasmModule(
   };
 }
 
+export type WasmScannedBodySize = {
+  funcIndex: number;
+  sizeOffset: number;
+  oldSizeLength: number;
+  wasPlaceholder: boolean;
+  oldSizeValue: number | null;
+  bodyOffset: number;
+  actualBodySize: number;
+};
+
+export type WasmScannedSectionSize = {
+  id: WasmSectionId;
+  name: WasmSectionName;
+  offset: number;
+  sizeOffset: number;
+  oldSizeLength: number;
+  wasPlaceholder: boolean;
+  oldSizeValue: number | null;
+  payloadOffset: number;
+  rawPayloadSize: number;
+  codeCountLength: number;
+  bodies: WasmScannedBodySize[];
+};
+
+export type WasmSizeScanResult =
+  | { ok: true; sections: WasmScannedSectionSize[] }
+  | WasmDecodeFailure;
+
+type SizeFieldRead =
+  | { ok: true; length: number; wasPlaceholder: boolean; value: number | null }
+  | WasmDecodeFailure;
+
+function firstPlaceholderInRange(mask: readonly boolean[] | null, from: number, to: number): number {
+  if (mask === null) return -1;
+  const limit = to < mask.length ? to : mask.length;
+  for (let i = from < 0 ? 0 : from; i < limit; i++) {
+    if (mask[i] === true) return i;
+  }
+  return -1;
+}
+
+function readSizeField(cur: Cursor, placeholderMask: readonly boolean[] | null): SizeFieldRead {
+  const start = cur.pos;
+  if (start >= cur.end) {
+    return fail(cur.bytes, "leb128-truncated", start, `truncated u32 LEB128 size at offset ${String(start)}`, 0);
+  }
+  if (placeholderMask !== null && placeholderMask[start] === true) {
+    let count = 0;
+    while (start + count < cur.end && placeholderMask[start + count] === true) {
+      count += 1;
+    }
+    if (count > WASM_PADDED_U32_LEB_BYTES) {
+      return fail(
+        cur.bytes,
+        "leb128-overflow",
+        start,
+        `placeholder length field at offset ${String(start)} exceeds 5 bytes`,
+        count,
+      );
+    }
+    cur.pos = start + count;
+    return { ok: true, length: count, wasPlaceholder: true, value: null };
+  }
+  const val = readU32(cur);
+  if (val.ok === false) return val;
+  const badPh = firstPlaceholderInRange(placeholderMask, start, cur.pos);
+  if (badPh >= 0) {
+    return fail(
+      cur.bytes,
+      "wasm-invalid-placeholder",
+      badPh,
+      `placeholder byte at offset ${String(badPh)} cannot mix with numeric LEB128 bytes`,
+    );
+  }
+  return { ok: true, length: cur.pos - start, wasPlaceholder: false, value: val.value };
+}
+
+function scanCodeSectionSizes(
+  cur: Cursor,
+  allowSimd: boolean,
+  types: readonly WasmFuncType[],
+  functions: readonly number[],
+  placeholderMask: readonly boolean[] | null,
+): { ok: true; countLength: number; bodies: WasmScannedBodySize[] } | WasmDecodeFailure {
+  const countPos = cur.pos;
+  const count = readU32(cur);
+  if (count.ok === false) return count;
+  const badCountPh = firstPlaceholderInRange(placeholderMask, countPos, cur.pos);
+  if (badCountPh >= 0) {
+    return fail(
+      cur.bytes,
+      "wasm-invalid-placeholder",
+      badCountPh,
+      `placeholder byte is only allowed in section or function body length fields (offset ${String(badCountPh)})`,
+    );
+  }
+  if (cur.budget.enforce && count.value > MAX_SECTION_ITEMS) {
+    return fail(cur.bytes, "wasm-decode-limit", countPos, `code section count (${String(count.value)}) exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+  }
+  if (count.value !== functions.length) {
+    return fail(
+      cur.bytes,
+      "wasm-func-code-mismatch",
+      countPos,
+      `function section count (${String(functions.length)}) does not match code section count (${String(count.value)})`,
+    );
+  }
+  const countLength = cur.pos - countPos;
+  const bodies: WasmScannedBodySize[] = [];
+
+  for (let i = 0; i < count.value; i++) {
+    const sizeOffset = cur.pos;
+    const bodySizeRes = readSizeField(cur, placeholderMask);
+    if (bodySizeRes.ok === false) return bodySizeRes;
+    const bodyOffset = cur.pos;
+    const bodyCur: Cursor = {
+      bytes: cur.bytes,
+      pos: bodyOffset,
+      end: cur.end,
+      skipBytesHex: true,
+      memory64: cur.memory64,
+      threads: cur.threads,
+      budget: cur.budget,
+    };
+    const localDeclCount = readU32(bodyCur);
+    if (localDeclCount.ok === false) {
+      const ph = firstPlaceholderInRange(placeholderMask, bodyOffset, Math.max(bodyCur.pos, localDeclCount.offset + 1));
+      if (ph >= 0) {
+        return fail(cur.bytes, "wasm-invalid-placeholder", ph, `placeholder byte is only allowed in section or function body length fields (offset ${String(ph)})`);
+      }
+      return localDeclCount;
+    }
+    if (localDeclCount.value > bodyCur.end - bodyCur.pos) {
+      return fail(cur.bytes, "wasm-truncated", bodyCur.pos, "local declaration count exceeds remaining module bytes");
+    }
+    if (cur.budget.enforce) {
+      if (localDeclCount.value > MAX_SECTION_ITEMS) {
+        return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, `too many local declarations in function ${String(i)}`);
+      }
+      if (localDeclCount.value > cur.budget.remainingLocalDecls) {
+        return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, "module aggregate local declarations budget exceeded");
+      }
+      cur.budget.remainingLocalDecls -= localDeclCount.value;
+    }
+    const typeIdx = i < functions.length ? (functions[i] as number) : -1;
+    const fnType = typeIdx >= 0 && typeIdx < types.length ? types[typeIdx] : undefined;
+    const paramCount = fnType !== undefined ? fnType.params.length : 0;
+    if (cur.budget.enforce && paramCount > MAX_FUNC_LOCALS) {
+      return fail(cur.bytes, "wasm-locals-limit", bodyCur.pos, `too many parameters in function ${String(i)}`);
+    }
+    let totalLocals = 0;
+    for (let j = 0; j < localDeclCount.value; j++) {
+      const nPos = bodyCur.pos;
+      const n = readU32(bodyCur);
+      if (n.ok === false) {
+        const ph = firstPlaceholderInRange(placeholderMask, bodyOffset, Math.max(bodyCur.pos, n.offset + 1));
+        if (ph >= 0) {
+          return fail(cur.bytes, "wasm-invalid-placeholder", ph, `placeholder byte is only allowed in section or function body length fields (offset ${String(ph)})`);
+        }
+        return n;
+      }
+      const vt = readValType(bodyCur);
+      if (vt.ok === false) {
+        const ph = firstPlaceholderInRange(placeholderMask, bodyOffset, Math.max(bodyCur.pos, vt.offset + 1));
+        if (ph >= 0) {
+          return fail(cur.bytes, "wasm-invalid-placeholder", ph, `placeholder byte is only allowed in section or function body length fields (offset ${String(ph)})`);
+        }
+        return vt;
+      }
+      if (totalLocals + n.value > 0xffffffff) {
+        return fail(cur.bytes, "wasm-locals-overflow", nPos, `total local count overflows u32 in function ${String(i)}`);
+      }
+      if (cur.budget.enforce) {
+        if (n.value > MAX_FUNC_LOCALS || paramCount + totalLocals + n.value > MAX_FUNC_LOCALS) {
+          return fail(cur.bytes, "wasm-locals-limit", nPos, `too many locals in function ${String(i)}`);
+        }
+        if (n.value > cur.budget.remainingLocals) {
+          return fail(cur.bytes, "wasm-locals-limit", nPos, "module aggregate locals budget exceeded");
+        }
+        cur.budget.remainingLocals -= n.value;
+      }
+      totalLocals += n.value;
+    }
+    const expr = decodeExpr(bodyCur, allowSimd);
+    if (expr.ok === false) {
+      const ph = firstPlaceholderInRange(placeholderMask, bodyOffset, Math.max(bodyCur.pos, expr.offset + 1));
+      if (ph >= 0) {
+        return fail(cur.bytes, "wasm-invalid-placeholder", ph, `placeholder byte is only allowed in section or function body length fields (offset ${String(ph)})`);
+      }
+      return expr;
+    }
+    const badBodyPh = firstPlaceholderInRange(placeholderMask, bodyOffset, bodyCur.pos);
+    if (badBodyPh >= 0) {
+      return fail(
+        cur.bytes,
+        "wasm-invalid-placeholder",
+        badBodyPh,
+        `placeholder byte is only allowed in section or function body length fields (offset ${String(badBodyPh)})`,
+      );
+    }
+    const actualBodySize = bodyCur.pos - bodyOffset;
+    cur.pos = bodyCur.pos;
+    bodies.push({
+      funcIndex: i,
+      sizeOffset,
+      oldSizeLength: bodySizeRes.length,
+      wasPlaceholder: bodySizeRes.wasPlaceholder,
+      oldSizeValue: bodySizeRes.value,
+      bodyOffset,
+      actualBodySize,
+    });
+  }
+  return { ok: true, countLength, bodies };
+}
+
+/**
+ * Single-pass structural scan of a WebAssembly module that locates every section size field
+ * and every code body size field without relying on declared lengths (except for custom
+ * sections, whose arbitrary payloads cannot be self-delimited). Accepts optional placeholder
+ * byte masks exclusively at section size and function body size positions.
+ */
+export function scanWasmModuleSizes(
+  bytes: readonly number[] | Uint8Array,
+  placeholderMask: readonly boolean[] | null = null,
+  options: WasmModuleDecodeOptions = {},
+): WasmSizeScanResult {
+  const allowSimd = options.simd ?? true;
+  const allowMemory64 = options.memory64 ?? false;
+  const allowThreads = options.threads ?? false;
+  const enforceResourceLimits = options.enforceResourceLimits ?? true;
+  const src = makeByteSource(bytes);
+
+  if (enforceResourceLimits && src.length > MAX_DECODE_MODULE_BYTES) {
+    return fail(
+      src,
+      "wasm-decode-limit",
+      0,
+      `WebAssembly module (${String(src.length)} bytes) exceeds decode byte limit (${String(MAX_DECODE_MODULE_BYTES)} bytes)`,
+      0,
+    );
+  }
+  const badHeaderPh = firstPlaceholderInRange(placeholderMask, 0, src.length < 8 ? src.length : 8);
+  if (badHeaderPh >= 0) {
+    return fail(
+      src,
+      "wasm-invalid-placeholder",
+      badHeaderPh,
+      `placeholder byte is not allowed in the wasm header (offset ${String(badHeaderPh)})`,
+    );
+  }
+  if (src.length < 8) {
+    return fail(src, "wasm-truncated", 0, `wasm module requires at least 8 header bytes, got ${String(src.length)}`, src.length);
+  }
+  for (let i = 0; i < 4; i++) {
+    if (byteAt(src, i) !== (WASM_MAGIC[i] as number)) {
+      return fail(src, "wasm-bad-magic", 0, "invalid wasm magic header (expected 00 61 73 6d)", 4);
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    if (byteAt(src, 4 + i) !== (WASM_VERSION[i] as number)) {
+      return fail(src, "wasm-bad-version", 4, "unsupported wasm binary version (expected 01 00 00 00)", 4);
+    }
+  }
+
+  const budget: DecodeBudget = {
+    enforce: enforceResourceLimits,
+    remainingLocals: MAX_MODULE_LOCALS,
+    remainingLocalDecls: MAX_SECTION_ITEMS,
+    remainingInsns: MAX_MODULE_INSNS,
+    remainingBrTableTargets: MAX_SECTION_ITEMS,
+    remainingTypeEntries: MAX_SECTION_ITEMS,
+  };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, budget };
+  const sections: WasmScannedSectionSize[] = [];
+  const types: WasmFuncType[] = [];
+  const imports: WasmImport[] = [];
+  const functions: number[] = [];
+  const tables: WasmTableType[] = [];
+  const memories: WasmMemoryType[] = [];
+  const globals: WasmDecodedGlobal[] = [];
+  const exports: WasmExport[] = [];
+  const elements: WasmDecodedElement[] = [];
+  const data: WasmDecodedDataSegment[] = [];
+  let dataCount: number | null = null;
+  let customCount = 0;
+  let codeBodyCount = 0;
+  let lastRank = 0;
+  let mem0Resolved = false;
+  let mem0Is64 = false;
+
+  while (cur.pos < cur.end) {
+    const secOffset = cur.pos;
+    if (placeholderMask !== null && placeholderMask[secOffset] === true) {
+      return fail(
+        src,
+        "wasm-invalid-placeholder",
+        secOffset,
+        `placeholder byte is only allowed in section or function body length fields (offset ${String(secOffset)})`,
+      );
+    }
+    const idRes = readU8(cur);
+    if (idRes.ok === false) return idRes;
+    const id = idRes.value;
+    const name = sectionName(id);
+    if (name === null) {
+      return fail(src, "wasm-unknown-section", secOffset, `unknown section ID ${String(id)} at offset ${String(secOffset)}`);
+    }
+    if (id !== 0) {
+      const rank = sectionOrderRank(id);
+      if (rank <= lastRank) {
+        return fail(
+          src,
+          "wasm-section-order",
+          secOffset,
+          `section ${name} (id ${String(id)}) is duplicate or out of canonical order at offset ${String(secOffset)}`,
+        );
+      }
+      lastRank = rank;
+    }
+
+    const sizeOffset = cur.pos;
+    const sizeRes = readSizeField(cur, placeholderMask);
+    if (sizeRes.ok === false) return sizeRes;
+    const payloadOffset = cur.pos;
+
+    if (id === 0) {
+      if (sizeRes.wasPlaceholder || sizeRes.value === null) {
+        return fail(
+          src,
+          "wasm-custom-section-placeholder",
+          sizeOffset,
+          `cannot recompute size for custom section at offset ${String(secOffset)} from a placeholder length`,
+        );
+      }
+      if (enforceResourceLimits && customCount >= MAX_SECTION_ITEMS) {
+        return fail(src, "wasm-decode-limit", secOffset, `custom section count exceeds limit (${String(MAX_SECTION_ITEMS)})`);
+      }
+      const payloadEnd = payloadOffset + sizeRes.value;
+      if (payloadEnd > cur.end) {
+        return fail(
+          src,
+          "wasm-truncated",
+          sizeOffset,
+          `section custom of ${String(sizeRes.value)} bytes overflows module length ${String(src.length)}`,
+          cur.end - sizeOffset,
+        );
+      }
+      const badCustomPh = firstPlaceholderInRange(placeholderMask, payloadOffset, payloadEnd);
+      if (badCustomPh >= 0) {
+        return fail(
+          src,
+          "wasm-invalid-placeholder",
+          badCustomPh,
+          `placeholder byte is only allowed in section or function body length fields (offset ${String(badCustomPh)})`,
+        );
+      }
+      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+      const customName = readUtf8Name(secCur);
+      if (customName.ok === false) return customName;
+      customCount += 1;
+      sections.push({
+        id: 0,
+        name: "custom",
+        offset: secOffset,
+        sizeOffset,
+        oldSizeLength: sizeRes.length,
+        wasPlaceholder: false,
+        oldSizeValue: sizeRes.value,
+        payloadOffset,
+        rawPayloadSize: sizeRes.value,
+        codeCountLength: 0,
+        bodies: [],
+      });
+      cur.pos = payloadEnd;
+      continue;
+    }
+
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+    if (id === 10) {
+      const scannedCode = scanCodeSectionSizes(secCur, allowSimd, types, functions, placeholderMask);
+      if (scannedCode.ok === false) return scannedCode;
+      codeBodyCount = scannedCode.bodies.length;
+      sections.push({
+        id: 10,
+        name: "code",
+        offset: secOffset,
+        sizeOffset,
+        oldSizeLength: sizeRes.length,
+        wasPlaceholder: sizeRes.wasPlaceholder,
+        oldSizeValue: sizeRes.value,
+        payloadOffset,
+        rawPayloadSize: secCur.pos - payloadOffset,
+        codeCountLength: scannedCode.countLength,
+        bodies: scannedCode.bodies,
+      });
+      cur.pos = secCur.pos;
+      continue;
+    }
+
+    let problem: WasmDecodeFailure | null = null;
+    if (id === 1) {
+      problem = decodeTypeSection(secCur, types);
+    } else if (id === 2) {
+      problem = decodeImportSection(secCur, allowMemory64, imports);
+      if (problem === null && !mem0Resolved) {
+        for (let k = 0; k < imports.length; k++) {
+          const imp = imports[k]!;
+          if (imp.desc.kind === "memory") {
+            mem0Resolved = true;
+            mem0Is64 = imp.desc.memoryType.limits.memory64 === true;
+            break;
+          }
+        }
+      }
+    } else if (id === 3) {
+      problem = decodeFunctionSection(secCur, functions);
+    } else if (id === 4) {
+      problem = decodeTableSection(secCur, tables);
+    } else if (id === 5) {
+      problem = decodeMemorySection(secCur, allowMemory64, memories);
+      if (problem === null && !mem0Resolved && memories.length > 0) {
+        mem0Resolved = true;
+        mem0Is64 = memories[0]!.limits.memory64 === true;
+      }
+    } else if (id === 6) {
+      problem = decodeGlobalSection(secCur, allowSimd, globals);
+    } else if (id === 7) {
+      problem = decodeExportSection(secCur, exports);
+    } else if (id === 8) {
+      const fnIdx = readU32(secCur);
+      if (fnIdx.ok === false) problem = fnIdx;
+    } else if (id === 9) {
+      problem = decodeElementSection(secCur, allowSimd, elements);
+    } else if (id === 12) {
+      const dc = readU32(secCur);
+      if (dc.ok === false) problem = dc;
+      else dataCount = dc.value;
+    } else if (id === 11) {
+      problem = decodeDataSection(secCur, allowSimd, dataCount, data);
+    }
+
+    if (problem !== null) {
+      const badPh = firstPlaceholderInRange(placeholderMask, payloadOffset, Math.max(secCur.pos, problem.offset + 1));
+      if (badPh >= 0) {
+        return fail(
+          src,
+          "wasm-invalid-placeholder",
+          badPh,
+          `placeholder byte is only allowed in section or function body length fields (offset ${String(badPh)})`,
+        );
+      }
+      return problem;
+    }
+
+    const badPh = firstPlaceholderInRange(placeholderMask, payloadOffset, secCur.pos);
+    if (badPh >= 0) {
+      return fail(
+        src,
+        "wasm-invalid-placeholder",
+        badPh,
+        `placeholder byte is only allowed in section or function body length fields (offset ${String(badPh)})`,
+      );
+    }
+
+    sections.push({
+      id: id as WasmSectionId,
+      name,
+      offset: secOffset,
+      sizeOffset,
+      oldSizeLength: sizeRes.length,
+      wasPlaceholder: sizeRes.wasPlaceholder,
+      oldSizeValue: sizeRes.value,
+      payloadOffset,
+      rawPayloadSize: secCur.pos - payloadOffset,
+      codeCountLength: 0,
+      bodies: [],
+    });
+    cur.pos = secCur.pos;
+  }
+
+  if (functions.length !== codeBodyCount) {
+    return fail(
+      src,
+      "wasm-func-code-mismatch",
+      0,
+      `function section count (${String(functions.length)}) does not match code section count (${String(codeBodyCount)})`,
+      8,
+    );
+  }
+  if (dataCount !== null && dataCount !== data.length) {
+    return fail(
+      src,
+      "wasm-datacount-mismatch",
+      0,
+      `data_count section (${String(dataCount)}) does not match data section count (${String(data.length)})`,
+      8,
+    );
+  }
+
+  return { ok: true, sections };
+}
+

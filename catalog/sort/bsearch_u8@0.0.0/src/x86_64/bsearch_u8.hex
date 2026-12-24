@@ -1,0 +1,26 @@
+0000: 0f b6 d2             ; movzx edx, dl
+0003: 31 c0                ; xor eax, eax
+0005: 48 89 f1             ; mov rcx, rsi
+0008: 45 31 d2             ; xor r10d, r10d
+000b: 49 83 fa 11          ; loop: cmp r10, 17
+000f: 73 31                ; jae not_found
+0011: 48 39 c8             ; cmp rax, rcx
+0014: 73 2c                ; jae not_found
+0016: 49 89 c0             ; mov r8, rax
+0019: 49 01 c8             ; add r8, rcx
+001c: 49 d1 e8             ; shr r8, 1
+001f: 49 39 f0             ; cmp r8, rsi
+0022: 73 1e                ; jae not_found
+0024: 46 0f b6 0c 07       ; movzx r9d, byte [rdi + r8]
+0029: 41 39 d1             ; cmp r9d, edx
+002c: 74 10                ; je found
+002e: 77 06                ; ja go_left
+0030: 49 8d 40 01          ; lea rax, [r8 + 1]
+0034: eb 03                ; jmp step
+0036: 4c 89 c1             ; go_left: mov rcx, r8
+0039: 49 ff c2             ; step: inc r10
+003c: eb cd                ; jmp loop
+003e: 4c 89 c0             ; found: mov rax, r8
+0041: c3                   ; ret
+0042: 48 c7 c0 ff ff ff ff ; not_found: mov rax, -1
+0049: c3                   ; ret

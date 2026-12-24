@@ -132,7 +132,15 @@ import {
   type PlacementProblem,
 } from "../catalog/place.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import {
+  formatLeafCaseDetail,
+  hexToBytes,
+  leafResultMatchesExpected,
+  limitsFor,
+  parseExpectedLeafInt,
+  parseSuite,
+  type TestCase,
+} from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
@@ -266,12 +274,13 @@ export const USAGE = [
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers and branch comments against the bytes",
-  "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
+  "  zero fmt  --file <path> [--check] [--target <id>] [--fix-sizes [--profile <id>] [--require-padded]]",
+  "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
   "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
-  "  zero index --file <path> [--target <id>] [--base <hex>]",
+  "  zero index --file <path> [--target <id>] [--base <hex>] [--raw [--limit <n>]]",
   "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
-  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...]",
+  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...] [--raw]",
   "                                          search a .hex file without loading the full file",
   "  zero slice --file <path> [--target <id>] (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]",
   "                                          extract one routine, label, line range, or byte range from a .hex file",
@@ -281,8 +290,8 @@ export const USAGE = [
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
   "                                          search verified catalog bundles without dumping the full index",
-  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]",
-  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
   "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
@@ -336,6 +345,10 @@ function parseArgs(args: readonly string[]): Args {
       continue;
     }
     const name = arg.slice(2);
+    if (name === "compact") {
+      parsed.flags.push({ name, value: null });
+      continue;
+    }
     const next = index < args.length ? (args[index] as string) : null;
     if (next !== null && next.startsWith("--") === false) {
       parsed.flags.push({ name, value: next });
@@ -984,17 +997,12 @@ function runCases(
       return { ok: false, code, message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;
-    const expected = expectedResult(testCase);
-    const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected);
+    const expected = parseExpectedLeafInt(testCase.stdout);
+    const ok = leafResultMatchesExpected(run.outcome, run.result, run.resultDec, expected);
     results.push({
       name: testCase.name,
       ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+      detail: formatLeafCaseDetail(run.outcome, run.result, run.resultDec, expected, ok),
     });
   }
   for (const result of results) {
@@ -1003,16 +1011,6 @@ function runCases(
     }
   }
   return { ok: true, results };
-}
-
-/** The expected return value a case names in `stdout`, as a decimal line. */
-function expectedResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 type SuiteState =
@@ -1484,6 +1482,20 @@ function createCommand(args: Args): number {
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      dir: target,
+      target: shaped.target,
+      abi: shaped.abi,
+      revision: published.digest,
+      ranges: ranges.length,
+      range_id: first.range_id,
+      used_length: leaf.length,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify(report, null, 2));
   return EXIT_OK;
 }
@@ -1685,6 +1697,7 @@ function rangeFlow(
  * and nothing is written.
  */
 function lintOffsetsCommand(args: Args): number {
+  const compact = hasFlag(args, "compact");
   const file = flagValue(args, "file");
   if (file === null) {
     return usageError("lint-offsets needs --file <path>");
@@ -1719,13 +1732,14 @@ function lintOffsetsCommand(args: Args): number {
   }
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
   const isThreads =
@@ -1738,6 +1752,26 @@ function lintOffsetsCommand(args: Args): number {
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;
+  if (compact) {
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "offsets-match",
+        file: report.file,
+        problems: [],
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: report.file,
+      problem_count: report.problems.length,
+      problems: report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
   emit(JSON.stringify({
     ok: first === null,
     code: first === null ? "offsets-match" : first.code,
@@ -1890,6 +1924,16 @@ function editCommand(args: Args): number {
   const published = publish(project, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset,
+      length: replacement.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2199,6 +2243,17 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      used_length: leaf.length,
+      capacity: range.capacity,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2650,7 +2705,11 @@ function testWasmThreadsCommand(args: Args): number {
 }
 
 function testCommand(args: Args): number {
+  const compact = hasFlag(args, "compact");
   if (hasFlag(args, "threads")) {
+    if (compact) {
+      return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+    }
     return testWasmThreadsCommand(args);
   }
   for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
@@ -2661,6 +2720,9 @@ function testCommand(args: Args): number {
   }
 
   const wantScripts = hasFlag(args, "scripts");
+  if (compact && (wantScripts || hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null)) {
+    return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+  }
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
   const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
@@ -2781,6 +2843,16 @@ function testCommand(args: Args): number {
     if (wantCoverage) {
       return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
     }
+    if (compact) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "verified",
+        ranges: project.file.ranges.length,
+        executed: false,
+        cases: 0,
+      }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2844,8 +2916,36 @@ function testCommand(args: Args): number {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });
   }
   if (ran.ok === false) {
+    if (compact) {
+      const failed: { name: string; detail: string }[] = [];
+      for (const c of cases) {
+        if (c.ok === false && failed.length < 10) {
+          failed.push({ name: c.name, detail: c.detail });
+        }
+      }
+      emit(JSON.stringify({
+        ok: false,
+        code: ran.code,
+        message: ran.message,
+        range: range.range_id,
+        executed: true,
+        failed,
+      }));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({ ok: false, code: ran.code, message: ran.message, range: range.range_id, executed: true, cases }, null, 2));
     return EXIT_REFUSED_HOST;
+  }
+  if (compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      range: range.range_id,
+      executed: true,
+      cases: cases.length,
+      passed: cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2938,6 +3038,17 @@ function receiptCommand(args: Args): number {
   const drift = workingImageDrift(project.app, revision.sealed.receipt);
   if (drift !== null) {
     return refuse(drift.code, drift.message);
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      revision: current,
+      receipt_digest: checked.digest,
+      ranges: revision.sealed.receipt.ranges.length,
+      cases: revision.sealed.receipt.results.public.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
