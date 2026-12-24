@@ -1262,6 +1262,7 @@ function catalogCommand(args: readonly string[]): number {
       }
       limit = parsedLimit;
     }
+    const compact = rest.indexOf("--compact") >= 0;
     const report = searchCatalog({
       catalogDir: catalogDirArg,
       target: targetArg,
@@ -1270,6 +1271,20 @@ function catalogCommand(args: readonly string[]): number {
       query: queryArg,
       limit,
     });
+    if (compact) {
+      const matches: { id: string; target: string; profile: string; bytes: number; summary: string }[] = [];
+      for (const m of report.matches) {
+        matches.push({
+          id: `${m.id}@${m.version}`,
+          target: m.target,
+          profile: m.profile,
+          bytes: m.code_bytes,
+          summary: m.summary,
+        });
+      }
+      process.stdout.write(JSON.stringify({ ok: true, matched: report.matched, matches }) + "\n");
+      return EXIT_OK;
+    }
     process.stdout.write(JSON.stringify(report) + "\n");
     return EXIT_OK;
   }
@@ -1283,12 +1298,34 @@ function catalogCommand(args: readonly string[]): number {
     const targetArg = flagValue(rest, "--target");
     const outArg = flagValue(rest, "--out");
     const includeHex = rest.indexOf("--hex") >= 0;
+    const compact = rest.indexOf("--compact") >= 0;
     const report = showCatalogRoutine(idArg, {
       catalogDir: catalogDirArg,
       target: targetArg,
       includeHex,
       outPath: outArg,
     });
+    if (compact && report.ok) {
+      const params: string[] = [];
+      for (const p of report.params) params.push(`${p.reg}:${p.name}(${p.kind})`);
+      const returns: string[] = [];
+      for (const r of report.returns) returns.push(`${r.reg}:${r.name}(${r.kind})`);
+      const compactOut = {
+        ok: true as const,
+        id: `${report.id}@${report.version}`,
+        target: report.target,
+        profile: report.profile,
+        bytes: report.code_bytes,
+        summary: report.summary,
+        params,
+        returns,
+        clobbers: report.clobbers,
+        hex: report.hex,
+        wrote: report.wrote,
+      };
+      process.stdout.write(JSON.stringify(compactOut) + "\n");
+      return EXIT_OK;
+    }
     process.stdout.write(JSON.stringify(report) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
