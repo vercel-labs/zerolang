@@ -6,7 +6,7 @@
  * via `profileAdmits`, scores lexical + Rosetta-alias matches, and abstains cleanly
  * (`matches: []`) when no routine satisfies the query and compatibility filters.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
@@ -22,7 +22,8 @@ import {
   type JsonValue,
 } from "./json.ts";
 import { catalogRoot } from "./place.ts";
-import { manifestCodeHexRelPath } from "./schema.ts";
+import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
+import { readContainedRegularFile, validateBundleDir } from "./validate.ts";
 
 export type CatalogSearchMatch = {
   id: string;
@@ -216,6 +217,178 @@ function readParamSummaries(val: JsonValue | null): CatalogShowParamSummary[] {
   return out;
 }
 
+function resolveSealedContractRelPath(mObj: JsonObject, sealedPaths: readonly string[]): string | null {
+  if (sealedPaths.indexOf("contract.json") >= 0) {
+    return "contract.json";
+  }
+  const schema = asString(objGet(mObj, "schema")) ?? "";
+  const kind = asString(objGet(mObj, "kind")) ?? "routine";
+  if (schema === MANIFEST_SCHEMA_V2 && kind === "routine") {
+    const nested: string[] = [];
+    for (let i = 0; i < sealedPaths.length; i++) {
+      const p = sealedPaths[i] as string;
+      if (p.startsWith("contracts/") && p.endsWith(".json")) {
+        nested.push(p);
+      }
+    }
+    if (nested.length === 1) {
+      return nested[0] as string;
+    }
+  }
+  return null;
+}
+
+type BundleLoadOutcome =
+  | { ok: true; bundle: IndexedBundle; rootReal: string; codeRel: string }
+  | { ok: false; code: string; message: string };
+
+function loadValidatedBundle(domain: string, bname: string, bdir: string): BundleLoadOutcome {
+  const validated = validateBundleDir(bdir);
+  if (validated.ok === false) {
+    return { ok: false, code: validated.code, message: validated.message };
+  }
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(bdir);
+  } catch (err) {
+    return { ok: false, code: "contract-violation", message: (err as Error).message };
+  }
+
+  const mLoaded = readContainedRegularFile(rootReal, join(bdir, "manifest.json"));
+  if (mLoaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: mLoaded.message };
+  }
+  const mParsed = parseJson(mLoaded.data.toString("utf8"));
+  if (!mParsed.ok) {
+    return { ok: false, code: "contract-violation", message: mParsed.message };
+  }
+  const mObj: JsonObject | null = asObj(mParsed.value);
+  if (mObj === null) {
+    return { ok: false, code: "contract-violation", message: "manifest.json must be an object" };
+  }
+
+  const filesObj = asObj(objGet(mObj, "files"));
+  const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
+  const contractRel = resolveSealedContractRelPath(mObj, sealedPaths);
+  if (contractRel === null) {
+    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} seals no routine contract` };
+  }
+
+  const cLoaded = readContainedRegularFile(rootReal, join(bdir, contractRel));
+  if (cLoaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: cLoaded.message };
+  }
+  const cParsed = parseJson(cLoaded.data.toString("utf8"));
+  if (!cParsed.ok) {
+    return { ok: false, code: "contract-violation", message: cParsed.message };
+  }
+  const cObj: JsonObject | null = asObj(cParsed.value);
+  if (cObj === null) {
+    return { ok: false, code: "contract-violation", message: `${contractRel} must be an object` };
+  }
+
+  const id = asString(objGet(mObj, "id")) ?? "";
+  const version = asString(objGet(mObj, "version")) ?? "";
+  const target = asString(objGet(cObj, "target")) ?? "";
+  const profile = asString(objGet(cObj, "isa_profile")) ?? "";
+  const codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
+  const codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
+  if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) {
+    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} is missing required metadata` };
+  }
+
+  const arch = archById(target);
+  let codeRel: string | null = null;
+  if (arch !== null) {
+    codeRel = manifestCodeHexRelPath(sealedPaths, arch);
+    if (codeRel === null && sealedPaths.indexOf(arch.codeHexFile) >= 0) {
+      codeRel = arch.codeHexFile;
+    }
+  } else {
+    for (let si = 0; si < sealedPaths.length; si++) {
+      const sp = sealedPaths[si] as string;
+      if (sp.endsWith(".hex") || sp.endsWith(".wasm")) {
+        codeRel = sp;
+        break;
+      }
+    }
+  }
+  if (codeRel === null) {
+    const fallback = manifestCodeHexRelPath(sealedPaths, DEFAULT_ARCH);
+    if (fallback !== null) codeRel = fallback;
+  }
+  if (codeRel === null) {
+    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} seals no routine source` };
+  }
+
+  let summary = "";
+  if (sealedPaths.indexOf("intent.md") >= 0) {
+    const intentLoaded = readContainedRegularFile(rootReal, join(bdir, "intent.md"));
+    if (intentLoaded.ok) {
+      const lines = intentLoaded.data.toString("utf8").split("\n");
+      for (let li = 0; li < lines.length; li++) {
+        const trimmed = (lines[li] as string).trim();
+        if (trimmed.length > 0 && !trimmed.startsWith("#")) {
+          summary = trimmed.slice(0, 140);
+          break;
+        }
+      }
+    }
+  }
+
+  const abiObj = asObj(objGet(cObj, "abi"));
+  const memObj = asObj(objGet(cObj, "memory"));
+  const params = abiObj !== null ? readParamSummaries(objGet(abiObj, "params")) : [];
+  const returns =
+    abiObj !== null
+      ? readParamSummaries(objGet(abiObj, "returns") ?? objGet(abiObj, "results"))
+      : [];
+  const clobbers = abiObj !== null ? readJsonStringArray(objGet(abiObj, "clobbers")) : [];
+  const preserves = abiObj !== null ? readJsonStringArray(objGet(abiObj, "preserves")) : [];
+  const stackBytes = abiObj !== null ? (asSafeInt(objGet(abiObj, "stack_bytes")) ?? 0) : 0;
+  const stackAlign = abiObj !== null ? (asSafeInt(objGet(abiObj, "stack_align")) ?? 8) : 8;
+  const sideEffectClass = memObj !== null ? (asString(objGet(memObj, "side_effect_class")) ?? "pure") : "pure";
+
+  const slashIdx = id.indexOf("/");
+  const shortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id;
+
+  const idTokenSet = new Set<string>(tokenize(id + " " + domain + " " + shortName));
+  const paramNames: string[] = [];
+  for (let pi = 0; pi < params.length; pi++) {
+    const pname = (params[pi] as CatalogShowParamSummary).name;
+    if (pname.length > 0) paramNames.push(pname);
+  }
+  const docTokenSet = new Set<string>(tokenize(id + " " + summary + " " + paramNames.join(" ")));
+
+  return {
+    ok: true,
+    rootReal,
+    codeRel,
+    bundle: {
+      id,
+      version,
+      domain,
+      name: shortName,
+      target,
+      profile,
+      codeBytes,
+      codeSha256,
+      sourceHexRel: `${domain}/${bname}/${codeRel}`,
+      bundleDir: `${domain}/${bname}`,
+      summary,
+      sideEffectClass,
+      params,
+      returns,
+      clobbers,
+      preserves,
+      stackBytes,
+      stackAlign,
+      idTokens: idTokenSet,
+      docTokens: docTokenSet,
+    },
+  };
+}
+
 function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
   const out: IndexedBundle[] = [];
   if (!existsSync(catalogDir)) return out;
@@ -247,108 +420,10 @@ function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
     for (let bi = 0; bi < bundleNames.length; bi++) {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
-      const manifestPath = join(bdir, "manifest.json");
-      const contractPath = join(bdir, "contract.json");
-      if (!existsSync(manifestPath) || !existsSync(contractPath)) continue;
-
-      const mParsed = parseJson(readFileSync(manifestPath, "utf8"));
-      const cParsed = parseJson(readFileSync(contractPath, "utf8"));
-      if (!mParsed.ok || !cParsed.ok) continue;
-      const mObj: JsonObject | null = asObj(mParsed.value);
-      const cObj: JsonObject | null = asObj(cParsed.value);
-      if (mObj === null || cObj === null) continue;
-
-      const id = asString(objGet(mObj, "id")) ?? "";
-      const version = asString(objGet(mObj, "version")) ?? "";
-      const target = asString(objGet(cObj, "target")) ?? "";
-      const profile = asString(objGet(cObj, "isa_profile")) ?? "";
-      const codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
-      const codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
-      if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) continue;
-
-      const filesObj = asObj(objGet(mObj, "files"));
-      const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
-      const arch = archById(target);
-      let codeRel: string | null = null;
-      if (arch !== null) {
-        codeRel = manifestCodeHexRelPath(sealedPaths, arch);
-        if (codeRel === null && existsSync(join(bdir, arch.codeHexFile))) {
-          codeRel = arch.codeHexFile;
-        }
-      } else {
-        for (let si = 0; si < sealedPaths.length; si++) {
-          const sp = sealedPaths[si] as string;
-          if (sp.endsWith(".hex") || sp.endsWith(".wasm")) {
-            codeRel = sp;
-            break;
-          }
-        }
-      }
-      if (codeRel === null) {
-        const fallback = manifestCodeHexRelPath(sealedPaths, DEFAULT_ARCH);
-        if (fallback !== null) codeRel = fallback;
-      }
-      if (codeRel === null) continue;
-
-      let summary = "";
-      const intentPath = join(bdir, "intent.md");
-      if (existsSync(intentPath)) {
-        const lines = readFileSync(intentPath, "utf8").split("\n");
-        for (let li = 0; li < lines.length; li++) {
-          const trimmed = (lines[li] as string).trim();
-          if (trimmed.length > 0 && !trimmed.startsWith("#")) {
-            summary = trimmed.slice(0, 140);
-            break;
-          }
-        }
-      }
-
-      const abiObj = asObj(objGet(cObj, "abi"));
-      const memObj = asObj(objGet(cObj, "memory"));
-      const params = abiObj !== null ? readParamSummaries(objGet(abiObj, "params")) : [];
-      const returns =
-        abiObj !== null
-          ? readParamSummaries(objGet(abiObj, "returns") ?? objGet(abiObj, "results"))
-          : [];
-      const clobbers = abiObj !== null ? readJsonStringArray(objGet(abiObj, "clobbers")) : [];
-      const preserves = abiObj !== null ? readJsonStringArray(objGet(abiObj, "preserves")) : [];
-      const stackBytes = abiObj !== null ? (asSafeInt(objGet(abiObj, "stack_bytes")) ?? 0) : 0;
-      const stackAlign = abiObj !== null ? (asSafeInt(objGet(abiObj, "stack_align")) ?? 8) : 8;
-      const sideEffectClass = memObj !== null ? (asString(objGet(memObj, "side_effect_class")) ?? "pure") : "pure";
-
-      const slashIdx = id.indexOf("/");
-      const shortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id;
-
-      const idTokenSet = new Set<string>(tokenize(id + " " + domain + " " + shortName));
-      const paramNames: string[] = [];
-      for (let pi = 0; pi < params.length; pi++) {
-        const pname = (params[pi] as CatalogShowParamSummary).name;
-        if (pname.length > 0) paramNames.push(pname);
-      }
-      const docTokenSet = new Set<string>(tokenize(id + " " + summary + " " + paramNames.join(" ")));
-
-      out.push({
-        id,
-        version,
-        domain,
-        name: shortName,
-        target,
-        profile,
-        codeBytes,
-        codeSha256,
-        sourceHexRel: `${domain}/${bname}/${codeRel}`,
-        bundleDir: `${domain}/${bname}`,
-        summary,
-        sideEffectClass,
-        params,
-        returns,
-        clobbers,
-        preserves,
-        stackBytes,
-        stackAlign,
-        idTokens: idTokenSet,
-        docTokens: docTokenSet,
-      });
+      if (!existsSync(join(bdir, "manifest.json"))) continue;
+      const loaded = loadValidatedBundle(domain, bname, bdir);
+      if (!loaded.ok) continue;
+      out.push(loaded.bundle);
     }
   }
   return out;
@@ -546,6 +621,33 @@ export function showCatalogRoutine(
   }
 
   if (found === null) {
+    // If a matching bundle directory exists on disk but failed seal validation, report the
+    // validation refusal code rather than a generic not-found.
+    const slashIdx = wantId.indexOf("/");
+    if (slashIdx > 0) {
+      const domain = wantId.slice(0, slashIdx);
+      const name = wantId.slice(slashIdx + 1);
+      const domainDir = join(dir, domain);
+      if (existsSync(domainDir)) {
+        try {
+          const entries = readdirSync(domainDir).sort();
+          for (let i = 0; i < entries.length; i++) {
+            const bname = entries[i] as string;
+            const matchesName =
+              wantVersion !== null ? bname === `${name}@${wantVersion}` : bname.startsWith(`${name}@`);
+            if (!matchesName) continue;
+            const bdir = join(domainDir, bname);
+            if (!existsSync(join(bdir, "manifest.json"))) continue;
+            const checked = loadValidatedBundle(domain, bname, bdir);
+            if (!checked.ok) {
+              return { ok: false, code: checked.code, message: checked.message };
+            }
+          }
+        } catch {
+          // Fall through to not-found below.
+        }
+      }
+    }
     return {
       ok: false,
       code: "not-found",
@@ -573,10 +675,22 @@ export function showCatalogRoutine(
     stack_align: found.stackAlign,
   };
   if (options?.includeHex === true) {
-    const hexPath = join(dir, found.sourceHexRel);
-    if (existsSync(hexPath)) {
-      out.hex = readFileSync(hexPath, "utf8");
+    const bdir = join(dir, found.bundleDir);
+    const recheck = validateBundleDir(bdir);
+    if (recheck.ok === false) {
+      return { ok: false, code: recheck.code, message: recheck.message };
     }
+    let rootReal: string;
+    try {
+      rootReal = realpathSync(bdir);
+    } catch (err) {
+      return { ok: false, code: "contract-violation", message: (err as Error).message };
+    }
+    const loadedHex = readContainedRegularFile(rootReal, join(dir, found.sourceHexRel));
+    if (loadedHex.ok === false) {
+      return { ok: false, code: "contract-violation", message: loadedHex.message };
+    }
+    out.hex = loadedHex.data.toString("utf8");
   }
   return out;
 }
