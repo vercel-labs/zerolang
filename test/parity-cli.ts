@@ -176,6 +176,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "cobertura", "-o", join(dir, "arm64-cobertura.xml")] },
   // Promoted hex-index commands (index, search, slice) and --scope check output parity.
   { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--raw"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--raw", "--limit", "3"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--limit", "3"] },
+  { args: () => ["search", "--file", "examples/wc/src/x86_64/wc.hex", "--mnemonic", "call", "--raw"] },
   { args: () => ["search", "--file", "examples/wc/src/x86_64/wc.hex", "--label", "print_one"] },
   { args: () => ["slice", "--file", "examples/wc/src/x86_64/wc.hex", "--routine", "put_num", "--raw"] },
   { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one"] },
