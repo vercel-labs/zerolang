@@ -294,7 +294,12 @@ export function parseFxSessionUsage(exitCode: number, stdout: string): ParsedFxU
       const tc = calls[i];
       const p = String(tc?.arguments?.["path"] ?? "");
       const cmd = String(tc?.arguments?.["command"] ?? "");
-      if (p.includes("catalog") || p.includes("index-")) {
+      if (
+        p.includes("catalog") ||
+        p.includes("index-") ||
+        cmd.includes("catalog search") ||
+        cmd.includes("catalog show")
+      ) {
         discoveryTokens += Math.ceil((tc?.result?.bytes ?? 0) / 4);
       }
       if (cmd.includes("verify-leaf") || cmd.includes("verify --project")) {
@@ -554,12 +559,18 @@ function buildArmPrompt(
   zeroWrapper: string,
   skillDir: string,
   catalogDir: string | null,
-  indexFile: string | null,
 ): string {
   const catalogBlock =
     arm === "no_catalog"
       ? `Skill docs live in \`${skillDir}/\`. Do NOT read any files outside your current working directory and \`${skillDir}/\`.`
-      : `Skill docs live in \`${skillDir}/\`. Verified routine catalog bundles live in \`${catalogDir}/\`, and a manifest-computed summary of available routines lives in \`${indexFile}\`. Check \`${indexFile}\` first: if an exact verified routine matches your target (\`${task.target}\`) and profile (\`${task.profile}\`), reuse its unmodified \`*.hex\` bytes verbatim (zero code generation); if no routine matches your task or target, abstain immediately and author \`./leaf.hex\` directly without wasting turns searching further. Do NOT read files outside your working directory, \`${skillDir}/\`, \`${catalogDir}/\`, and \`${indexFile}\`.`;
+      : [
+          `Skill docs live in \`${skillDir}/\`. Verified routine catalog bundles live in \`${catalogDir}/\`.`,
+          `Run ONE filtered discovery command first:`,
+          `  \`${zeroWrapper} catalog search --catalog-dir ${catalogDir} --target ${task.target} --profile ${task.profile} --q "<3-5 keywords>" --limit 5\``,
+          `If a match satisfies the exact specification, read its unmodified sealed source at \`${catalogDir}/<source_hex>\` (or run \`${zeroWrapper} catalog show --catalog-dir ${catalogDir} --id <id> --target ${task.target} --hex\`) and write those exact bytes verbatim to \`./leaf.hex\`.`,
+          `If \`matches\` is empty or none match the specification, abstain immediately and author \`./leaf.hex\` directly without searching further.`,
+          `Do NOT list or read the entire \`${catalogDir}/\` tree, and do NOT read files outside your working directory, \`${skillDir}/\`, and \`${catalogDir}/\`.`,
+        ].join("\n");
 
   const arm64Hint =
     task.target === "linux-aarch64"
@@ -657,7 +668,6 @@ async function runSingleLiveSession(
     assets.zeroWrapper,
     arm === "no_catalog" ? assets.skillNoCat : assets.skillWithCat,
     arm === "no_catalog" ? null : arm === "stock_catalog" ? assets.stockCatDir : assets.candCatDir,
-    arm === "no_catalog" ? null : arm === "stock_catalog" ? assets.stockIndexPath : assets.candIndexPath,
   );
 
   const fxRes = await spawnFxAsk(workDir, model, effort, prompt, caps.max_wall_ms);
