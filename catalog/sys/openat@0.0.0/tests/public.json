@@ -1,23 +1,57 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "openat_dirfd_create_and_read",
-      "op": "openat_dirfd",
-      "filename": "at_file.txt",
-      "content_hex": "6f6b21"
-    },
-    {
       "name": "openat_at_fdcwd_missing_enoent",
-      "op": "openat_missing_cwd",
-      "filename": "no_such_openat.txt",
-      "expect_ret": -2
+      "syscalls": [
+        "openat"
+      ],
+      "files": {
+        "present.txt": "6869"
+      },
+      "buffers": {
+        "path": "6e6f5f737563685f6f70656e61742e74787400"
+      },
+      "params": {
+        "dirfd": {
+          "u64": "0xffffffffffffff9c"
+        },
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 19
+        },
+        "flags": 0,
+        "mode": 0
+      },
+      "returns": {
+        "fd": -2
+      }
     },
     {
       "name": "openat_bad_dirfd_ebadf",
-      "op": "openat_bad_dirfd",
-      "dirfd": 9999,
-      "filename": "rel.txt",
-      "expect_ret": -9
+      "syscalls": [
+        "openat"
+      ],
+      "files": {
+        "present.txt": "6869"
+      },
+      "buffers": {
+        "path": "6e6f5f737563685f6f70656e61742e74787400"
+      },
+      "params": {
+        "dirfd": 9999,
+        "pathname": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 19
+        },
+        "flags": 0,
+        "mode": 0
+      },
+      "returns": {
+        "fd": -9
+      }
     }
   ]
 }

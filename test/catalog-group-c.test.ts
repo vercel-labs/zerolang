@@ -43,12 +43,18 @@ const GROUP_C_ROUTINES: readonly RoutineSpec[] = [
   { id: "sys/read", dir: "catalog/sys/read@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 5, expectedCases: 5 },
   { id: "sys/write", dir: "catalog/sys/write@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
   { id: "sys/write_all", dir: "catalog/sys/write_all@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 52, expectedCases: 5 },
-  { id: "sys/open", dir: "catalog/sys/open@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "sys/openat", dir: "catalog/sys/openat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
+  /* Two cases: a missing path and a directory opened as a file. A case that creates a file needs
+   * a writable directory, which a leaf does not have. */
+  { id: "sys/open", dir: "catalog/sys/open@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
+  /* Two cases: the same refusals through openat, from the current directory and from a descriptor
+   * that does not exist. Creating a file needs a writable directory, as above. */
+  { id: "sys/openat", dir: "catalog/sys/openat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 2 },
   { id: "sys/close", dir: "catalog/sys/close@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "sys/exit", dir: "catalog/sys/exit@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 9, expectedCases: 3 },
   { id: "sys/getcwd", dir: "catalog/sys/getcwd@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "sys/getdents64", dir: "catalog/sys/getdents64@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
+  /* One case: a descriptor that does not exist answers EBADF. Listing a directory needs a
+   * descriptor this case form cannot hand from one call to the next. */
+  { id: "sys/getdents64", dir: "catalog/sys/getdents64@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 1 },
   /* One case: a descriptor that does not exist answers EBADF. A stat of a live descriptor is not
    * portable, because a host with a file-system boundary answers EACCES for the guest's own
    * standard input, as the CI runner does. */

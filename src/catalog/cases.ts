@@ -55,6 +55,12 @@ export type CatalogStep = {
 export type CatalogCase = {
   name: string;
   buffers: Record<string, BufferSpec>;
+  /**
+   * Files the case needs in the guest's read-only fixture directory, by name and hex bytes. The
+   * runner writes them where the guest sees /fixture, so a routine that opens a path needs the
+   * guest to have a root; a host that cannot give one reports the case instead of failing it.
+   */
+  files?: Record<string, string>;
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, BufferSpec>;
@@ -102,6 +108,10 @@ export type CasesResult = { ok: true; value: ParsedCases } | { ok: false; code: 
 export const CASES_SCHEMA_V2 = "zerolang-catalog-cases-v2";
 const MAX_CASES = 4096;
 const MAX_BUFFER_BYTES = 65_536;
+/* Files a case may place in the guest's fixture directory: enough for a directory listing, with
+ * names a case can name literally and no path separators. */
+const MAX_CASE_FILES = 16;
+const CASE_FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 /* Steps per case, and the planned images a whole file may ask for: buffers times steps. Both
  * bound the work a case file can ask the verifier to hold, whatever the input cap says. */
 const MAX_STEPS = 64;
@@ -590,6 +600,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "steps" &&
         key !== "same_process" &&
         key !== "syscalls" &&
+        key !== "files" &&
         key !== "pipe_in" &&
         key !== "pipe_out" &&
         key !== "pipe_out_sink" &&
@@ -644,6 +655,26 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     }
 
     const coverage = asBool(objGet(item, "coverage")) === true;
+    const filesRaw = objGet(item, "files");
+    let files: Record<string, string> | undefined = undefined;
+    if (filesRaw !== null) {
+      const obj = asObj(filesRaw);
+      if (obj === null || obj.keys.length === 0) return refuse("case-files", at + " files must be an object with at least one file");
+      if (obj.keys.length > MAX_CASE_FILES) return refuse("case-files", at + " files holds more than " + String(MAX_CASE_FILES) + " files");
+      const out: Record<string, string> = {};
+      let total = 0;
+      for (const name of obj.keys) {
+        if (!CASE_FILE_NAME.test(name)) return refuse("case-file-name", at + " names a file the guest cannot open: " + name);
+        const hex = asString(objGet(obj, name));
+        if (hex === null) return refuse("case-file-bytes", at + " file " + name + " must be hex bytes");
+        const decoded = decodeHex(hex, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+        if (decoded.ok === false) return refuse("case-file-bytes", at + " file " + name + " is not hex bytes");
+        total += decoded.bytes.length;
+        if (total > MAX_BUFFER_BYTES) return refuse("case-files", at + " files hold more than " + String(MAX_BUFFER_BYTES) + " bytes");
+        out[name] = plainHex(decoded.bytes);
+      }
+      files = out;
+    }
     const pipeInRaw = asString(objGet(item, "pipe_in"));
     let pipeIn: string | undefined = undefined;
     if (pipeInRaw !== null) {
@@ -732,7 +763,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink, rwInput });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink, rwInput, files });
       continue;
     }
     plannedBytes += caseBufBytes;
@@ -742,7 +773,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink, rwInput });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink, rwInput, files });
   }
   return { ok: true, value: { cases: out } };
 }

@@ -4910,8 +4910,11 @@ int main(int argc, char **argv) {
              expected_arch, GUEST_ARCH_NAME);
     return fail(2, "arch-mismatch", detail);
   }
-  if (elf_path == NULL && (fixture_path != NULL || output_path != NULL || extra_argc > 0))
-    return fail(2, "usage", "--argv, --fixture-dir, and --output-dir need --elf");
+  /* A leaf case may read a fixture directory: the child mounts it read-only at /fixture inside
+   * the empty root, and Landlock is the second boundary where the root cannot be entered. A
+   * leaf has no argv, and its output goes through the reply rather than a staged directory. */
+  if (elf_path == NULL && (output_path != NULL || extra_argc > 0))
+    return fail(2, "usage", "--argv and --output-dir need --elf");
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
