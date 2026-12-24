@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-gate-agent-eval-v1",
+  "status": "not_measured",
+  "models": [
+    "google/gemini-4-neon",
+    "openai/gpt-6.3-astra"
+  ],
+  "default_effort": "medium",
+  "caps": {
+    "max_attempts": 10,
+    "max_total_tokens": 500000,
+    "max_wall_ms": 300000
+  },
+  "preregistered_controls": {
+    "default_reps": 3,
+    "non_inferiority_margin": 1.1,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261224,
+    "control_completion_floor_for_ratio": 0.5,
+    "executed_adoption_floor": 0.0,
+    "hidden_wrong_answers_allowed": 0
+  },
+  "tasks": [
+    {
+      "id": "G1-A01",
+      "name": "count_ascii_digits",
+      "gate": 1,
+      "kind": "author",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "leaf.hex",
+      "fixture": null,
+      "intent": "Author a linux-x86_64 leaf routine in `./leaf.hex` (profile `zerolang-leaf-v1`) that counts ASCII decimal digit bytes ('0'..'9', 0x30..0x39 inclusive) in [rdi, rdi + rsi) and returns the count in rax. Verify with `zero verify-leaf` and check with `zero lint`."
+    },
+    {
+      "id": "G1-A02",
+      "name": "xor_index_checksum",
+      "gate": 1,
+      "kind": "author",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "leaf.hex",
+      "fixture": null,
+      "intent": "Author a linux-x86_64 leaf routine in `./leaf.hex` (profile `zerolang-leaf-v1`) that initializes rax = 0 and for each byte index i from 0 to rsi - 1 computes `rax ^= (uint64_t)(buf[i] ^ (i & 0xff))`, returning rax (0 when rsi == 0). Verify with `zero verify-leaf` and check with `zero lint`."
+    },
+    {
+      "id": "G1-A03",
+      "name": "arm64_count_newlines",
+      "gate": 1,
+      "kind": "author",
+      "target": "linux-aarch64",
+      "profile": "zerolang-leaf-arm64-v1",
+      "deliverable": "leaf.hex",
+      "fixture": null,
+      "intent": "Author a linux-aarch64 leaf routine in `./leaf.hex` (profile `zerolang-leaf-arm64-v1`) that counts newline bytes (0x0a) in [x0, x0 + x1) and returns the count in x0. Verify with `zero verify-leaf --target linux-aarch64 --profile zerolang-leaf-arm64-v1 --file ./leaf.hex` and check with `zero lint --target linux-aarch64 --file ./leaf.hex`."
+    },
+    {
+      "id": "G2-E01",
+      "name": "project_boundary_bugfix",
+      "gate": 2,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "proj",
+      "fixture": "pie-count-lower-bug",
+      "intent": "An existing verified elf64-pie project lives in `./proj` (its leaf source is `./leaf.hex`). Its `leaf_main` range is intended to count ASCII lowercase letters 'a'..'z' (0x61..0x7a inclusive) in [rdi, rdi + rsi), but it currently has an off-by-one upper bound that misses 'z' (0x7a). Fix the bug in `./proj` using `zero edit` (or `zero write` without criteria flags, since criteria are frozen), keeping `zero verify --project ./proj`, `zero test --project ./proj`, and `zero receipt --project ./proj` green."
+    },
+    {
+      "id": "G2-E02",
+      "name": "nl_hex_targeted_edit",
+      "gate": 2,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "standalone-elf64",
+      "deliverable": "nl",
+      "fixture": "examples/nl/src/x86_64/nl.hex",
+      "intent": "Edit the existing multi-routine program `./nl.hex` with two targeted changes while leaving all other routines unchanged: (1) inside `emit_nl_line` at `nf_rn_pad`, change the right-justified line-number padding byte from space (0x20) to '0' (0x30); (2) inside `bad_arg`, change the error exit code from 1 to 2. Check `./nl.hex` with `zero lint-offsets --file ./nl.hex` and pack the executable to `./nl` with `zero pack --file ./nl.hex --out ./nl --executable`."
+    },
+    {
+      "id": "G3-E01",
+      "name": "wc_hex_maintenance",
+      "gate": 3,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "standalone-elf64",
+      "deliverable": "wc",
+      "fixture": "examples/wc/src/x86_64/wc.hex",
+      "intent": "Perform a targeted maintenance edit on `./wc.hex` while leaving all other routines unchanged: (1) inside `print_one`, change the separator byte written between printed numeric counts from space (0x20) to tab (0x09), keeping the space before the filename unchanged; (2) inside `put_num`, change the leading padding character written in `pad_loop` from space (0x20) to '0' (0x30). Check `./wc.hex` with `zero lint-offsets --file ./wc.hex` and pack the executable to `./wc` with `zero pack --file ./wc.hex --out ./wc --executable`."
+    },
+    {
+      "id": "G3-E02",
+      "name": "project_length_change_edit",
+      "gate": 3,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "proj",
+      "fixture": "pie-count-lower-ok",
+      "intent": "An existing verified elf64-pie project lives in `./proj` (its current leaf source is `./leaf.hex`). Its `leaf_main` currently counts all ASCII lowercase letters 'a'..'z' (0x61..0x7a). Update `leaf_main` to count ASCII lowercase letters 'a'..'z' EXCEPT 'x' (0x78). Use `zero offset propose` if needed and publish the updated bytes with `zero write --project ./proj --range leaf_main` (without criteria flags, since criteria are frozen). Confirm `zero verify --project ./proj`, `zero test --project ./proj`, and `zero receipt --project ./proj` pass."
+    },
+    {
+      "id": "G4-B01",
+      "name": "build_pie_fnv1a32",
+      "gate": 4,
+      "kind": "build",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "app_proj",
+      "fixture": null,
+      "intent": "Build a complete `elf64-pie` zerolang project in `./app_proj` (`zero new ./app_proj --template elf64-pie`) whose `leaf_main` computes the standard 32-bit FNV-1a hash of [rdi, rdi + rsi) using offset basis 0x811c9dc5 and prime 0x01000193, returning the zero-extended 32-bit hash in rax (eax). Write `intent.md` and `tests/public.json` on the initial `zero write`, and confirm `zero verify --project ./app_proj`, `zero test --project ./app_proj`, and `zero receipt --project ./app_proj` pass."
+    },
+    {
+      "id": "G4-B02",
+      "name": "build_multi_range_split_eq",
+      "gate": 4,
+      "kind": "build",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "multi_proj",
+      "fixture": "catalog-bundle-split-eq",
+      "intent": "Build a multi-range zerolang project in `./multi_proj` using `zero create ./multi_proj --range entry:4096:128 --range split_eq:4224:128 --leaf \"31 c0 c3\"`, place the verified catalog bundle `./catalog/cli/opt_split_eq@0.0.0` into range `split_eq` using `zero catalog place`, and write range `entry` so it calls `split_eq` (at offset 4224) to locate the first '=' (0x3d) in [rdi, rdi + rsi) and returns `index + 1` if found or `0` if '=' is absent. Confirm `zero verify --project ./multi_proj`, `zero test --project ./multi_proj`, and `zero receipt --project ./multi_proj` pass."
+    }
+  ]
+}
