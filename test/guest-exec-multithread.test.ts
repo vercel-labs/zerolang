@@ -137,7 +137,22 @@ test(
           "",
           "static void worker_hold(void *arg) {",
           "  (void)arg;",
+          "  atomic_fetch_add(&g_workers_ready, 1);",
           "  for (int i = 0; i < 200; i++) usleep(5000);",
+          "  syscall(SYS_exit, 0);",
+          "}",
+          "",
+          "static void worker_alloc_rss(void *arg) {",
+          "  (void)arg;",
+          "  usleep(25000);",
+          "  size_t len = 48ULL * 1024 * 1024;",
+          "  uint8_t *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+          "  if (p == MAP_FAILED) syscall(SYS_exit, 13);",
+          "  for (size_t off = 0; off < len; off += 4096) {",
+          "    p[off] = (uint8_t)(off >> 12);",
+          "    if ((off & ((1ULL << 20) - 1)) == 0) usleep(2000);",
+          "  }",
+          "  usleep(50000);",
           "  syscall(SYS_exit, 0);",
           "}",
           "",
@@ -232,6 +247,21 @@ test(
           "    sa.sa_handler = on_sigurg;",
           "    sigaction(SIGURG, &sa, NULL);",
           "    raise(SIGURG);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "leader-exit-worker-rss") == 0) {',
+          "    long tid = raw_clone_thread(worker_alloc_rss, NULL, thread_flags, alloc_stack());",
+          "    if (tid <= 0) return 24;",
+          "    /* Leader exits immediately via SYS_exit so only the worker remains alive. */",
+          "    syscall(SYS_exit, 0);",
+          "  }",
+          '  if (strcmp(mode, "leader-trap-with-workers") == 0) {',
+          "    for (int i = 0; i < 3; i++) {",
+          "      long tid = raw_clone_thread(worker_hold, NULL, thread_flags, alloc_stack());",
+          "      if (tid <= 0) return 25;",
+          "    }",
+          "    while (atomic_load(&g_workers_ready) < 3) usleep(1000);",
+          '    __asm__ volatile("int3");',
           "    return 0;",
           "  }",
           "  return 1;",
@@ -340,6 +370,98 @@ test(
       ]);
       assert.equal(rUrgLibc.status, 1);
       assert.equal(JSON.parse(rUrgLibc.stdout).outcome, "fault");
+
+      // 9. Regression (Security Review #2): when leader exits via SYS_exit(0) while a worker thread
+      //    keeps running and dirties 48 MiB against a 16 MiB advisory RSS cap, live-TID polling still
+      //    enforces the cap and reports `outcome: "rss-limit"`.
+      const rWorkerRss = runCli([
+        ...base,
+        "--rss-bytes",
+        String(16 * 1024 * 1024),
+        "--max-virtual-bytes",
+        String(512 * 1024 * 1024),
+        "--allow-advisory-rss",
+        "--argv",
+        "leader-exit-worker-rss",
+      ]);
+      assert.equal(rWorkerRss.status, 1);
+      const jWorkerRss = JSON.parse(rWorkerRss.stdout);
+      assert.equal(jWorkerRss.outcome, "rss-limit");
+
+      // 10. Regression (Security Review #3): leader hitting `int3` (`SIGTRAP`) while 3 worker threads
+      //     are alive reaps every tracked TID cleanly via `waitpid(-1, __WALL)` without deadlocking!
+      const rTrapWorkers = runCli([...base, "--argv", "leader-trap-with-workers"]);
+      assert.equal(rTrapWorkers.status, 1);
+      const jTrapWorkers = JSON.parse(rTrapWorkers.stdout);
+      assert.equal(jTrapWorkers.outcome, "trap");
+
+      // 11. Regression (Security Review #1): under `--coverage --max-coverage-steps 80`, cloning a
+      //     thread MUST keep both leader and worker in `PTRACE_SINGLESTEP`, stopping cleanly at the
+      //     coverage step ceiling with `outcome: "step-limit"` and `coverage.truncated: true`!
+      const covSrc = join(dir, "mt-cov.c");
+      const covBin = join(dir, "mt-cov.elf");
+      writeFileSync(
+        covSrc,
+        [
+          "#include <stdint.h>",
+          "static uint8_t child_stack[4096] __attribute__((aligned(16)));",
+          "void _start(void) {",
+          "  /* Clone one worker thread immediately (< 15 insns), then run a 500-iteration loop. */",
+          "  uint64_t flags = 0x00050f00ULL;",
+          "  void *sp = child_stack + sizeof(child_stack) - 16;",
+          "  long ret;",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "movq $60, %%rax\\n\\t"',
+          '    "xorq %%rdi, %%rdi\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret)',
+          '    : "r"(flags), "r"(sp)',
+          '    : "rdi", "rsi", "rdx", "r10", "r8", "rcx", "r11", "memory"',
+          "  );",
+          "  volatile uint64_t sink = 0;",
+          "  for (uint64_t i = 0; i < 500; i++) sink += i;",
+          '  __asm__ volatile("movq $231, %%rax; xorq %%rdi, %%rdi; syscall" ::: "rax", "rdi");',
+          "  __builtin_unreachable();",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const ccCov = spawnSync(
+        "clang",
+        ["-O1", "-nostdlib", "-static", "-no-pie", "-fno-stack-protector", "-o", covBin, covSrc],
+        { encoding: "utf8" },
+      );
+      assert.equal(ccCov.status, 0, ccCov.stderr);
+      const guestBin = join(process.cwd(), "dist", "guest-exec");
+      const rCov = spawnSync(
+        guestBin,
+        [
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          covBin,
+          "--allow-syscalls",
+          "clone,exit,exit_group",
+          "--coverage",
+          "--max-coverage-steps",
+          "80",
+        ],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(rCov.status, 0, rCov.stderr || rCov.stdout);
+      const jCov = JSON.parse(rCov.stdout);
+      assert.equal(jCov.outcome, "step-limit", "clone must not drop leader out of single-step coverage");
+      assert.equal(jCov.coverage.truncated, true, "coverage truncation must be reported when step cap hits");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

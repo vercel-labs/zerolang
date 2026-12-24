@@ -2744,10 +2744,15 @@ static void kill_and_reap(int pid, run_state *st) {
   kill(pid, SIGKILL);
   kill(-pid, SIGKILL);
   for (;;) {
-    pid_t got = waitpid(pid, &st->status, 0);
-    if (got == pid) {
-      if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) break;
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+    int ws = 0;
+    pid_t got = waitpid(-1, &ws, __WALL);
+    if (got > 0) {
+      if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
+        if (got == pid) st->status = ws;
+        continue;
+      }
+      kill(got, SIGKILL);
+      ptrace(PTRACE_CONT, got, NULL, NULL);
       continue;
     }
     if (got < 0 && errno == EINTR) continue;
@@ -3210,8 +3215,9 @@ static void kill_and_reap_threads(thread_table *tt, run_state *st) {
   st->reaped = 1;
 }
 
-static int wait_stop(int leader, int any_tid, pid_t *out_tid, int *status, uint64_t deadline, pipes *pl,
-                     int *timed_out, int spin, uint64_t advisory_rss_limit, int *rss_exceeded) {
+static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out_tid, int *status,
+                     uint64_t deadline, pipes *pl, int *timed_out, int spin,
+                     uint64_t advisory_rss_limit, int *rss_exceeded) {
   struct pollfd fds[3] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}, {pl->pipe_fd, POLLIN, 0}};
   uint64_t yields = spin ? 1u << 30 : 500;
   uint64_t poll_count = 0;
@@ -3226,8 +3232,21 @@ static int wait_stop(int leader, int any_tid, pid_t *out_tid, int *status, uint6
     drain(pl->err_fd, pl->err);
     if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
     if (advisory_rss_limit > 0 && rss_exceeded != NULL && ((poll_count++ & 7u) == 0)) {
+      /* Poll any live tracked TID so advisory RSS enforcement stays active even if the
+       * thread-group leader calls SYS_exit while worker threads continue allocating. */
       uint64_t cur_rss = 0;
-      if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0 && cur_rss > advisory_rss_limit) {
+      int got_rss = 0;
+      if (tt != NULL && tt->count > 0) {
+        for (int i = 0; i < tt->count; i++) {
+          if (read_proc_rss_bytes(tt->tids[i], &cur_rss) == 0 && cur_rss > 0) {
+            got_rss = 1;
+            break;
+          }
+        }
+      } else if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0) {
+        got_rss = 1;
+      }
+      if (got_rss && cur_rss > advisory_rss_limit) {
         *rss_exceeded = 1;
         return 0;
       }
@@ -3397,7 +3416,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   thread_table threads;
   thread_table_init(&threads, pid);
   pid_t stopped_tid = pid;
-  int first = wait_stop(pid, 0, &stopped_tid, &st->status, deadline, &pl, &st->timed_out, single_step,
+  int first = wait_stop(pid, &threads, 0, &stopped_tid, &st->status, deadline, &pl, &st->timed_out, single_step,
                         st->advisory_rss_limit, &st->rss_exceeded);
   if (first != 1 || !WIFSTOPPED(st->status)) {
     if (first == 1) {
@@ -3436,7 +3455,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   for (;;) {
     int wstatus = 0;
     pid_t tid = pid;
-    if (wait_stop(pid, 1, &tid, &wstatus, deadline, &pl, &st->timed_out, single_step,
+    if (wait_stop(pid, &threads, 1, &tid, &wstatus, deadline, &pl, &st->timed_out, single_step,
                   st->advisory_rss_limit, &st->rss_exceeded) != 1) {
       kill_and_reap_threads(&threads, st);
       return;
@@ -3525,7 +3544,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         kill_and_reap_threads(&threads, st);
         return;
       }
-      ptrace(PTRACE_CONT, tid, NULL, NULL);
+      ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, NULL);
       continue;
     }
     if (tid != pid && sig == SIGSTOP) {
@@ -3543,12 +3562,56 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           kill_and_reap_threads(&threads, st);
           return;
         }
-        ptrace(PTRACE_CONT, tid, NULL, NULL);
+        ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, NULL);
         continue;
       }
     }
     /* Non-leader worker thread stops (only active under multi-thread ELF profiles). */
     if (tid != pid) {
+      if (sig == SIGTRAP && single_step) {
+        if (guest_is_brkpt_stop(tid)) {
+          fault_from_stop(tid, SIGTRAP, &st->fault);
+          st->have_fault = 1;
+          st->offset_known = 1;
+          st->outcome = OUT_TRAP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        guest_regs_t wregs;
+        if (guest_get_regs(tid, &wregs) != 0) {
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        uint64_t wrip = guest_reg_pc(&wregs);
+        if (st->trace != NULL && st->steps >= max_steps) {
+          st->outcome = OUT_STEP_LIMIT;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (st->cov_insns != NULL) {
+          uint64_t cov_off = 0;
+          int cov_inside = program ? text_file_offset_of(wrip, &cov_off) : 0;
+          if (cov_inside) {
+            if (st->cov_steps >= st->cov_max_steps) {
+              st->cov_truncated = 1;
+              st->outcome = OUT_STEP_LIMIT;
+              kill_and_reap_threads(&threads, st);
+              return;
+            }
+            if (cov_off < st->cov_code_len) {
+              st->cov_steps++;
+              cov_inc(&st->cov_insns[(uint32_t)cov_off], &st->cov_saturated);
+            }
+          }
+        }
+        if (now_us() > deadline) {
+          st->timed_out = 1;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        ptrace(PTRACE_SINGLESTEP, tid, NULL, NULL);
+        continue;
+      }
       if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT) {
         fault_from_stop(tid, sig, &st->fault);
         st->have_fault = 1;
@@ -3569,7 +3632,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       }
       if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
           (g_is_runtime_profile >= 2 && sig == SIGURG)) {
-        ptrace(PTRACE_CONT, tid, NULL, (void *)(uintptr_t)sig);
+        ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, (void *)(uintptr_t)sig);
         continue;
       }
       fault_from_stop(tid, sig, &st->fault);
@@ -3636,7 +3699,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             st->have_fault = 1;
             st->offset_known = 1;
             st->outcome = OUT_FAULT;
-            kill_and_reap(pid, st);
+            kill_and_reap_threads(&threads, st);
             return;
           }
           st->returned = 1;
@@ -3667,14 +3730,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             }
             if (!placed) {
               st->outcome = OUT_SETUP;
-              kill_and_reap(pid, st);
+              kill_and_reap_threads(&threads, st);
               return;
             }
             guest_set_sp(&regs, g_share_snap.stack_top);
             guest_set_pc(&regs, guest_stub_after_trap(guest_trap_after_setup));
             if (guest_set_regs(pid, &regs) != 0) {
               st->outcome = OUT_SETUP;
-              kill_and_reap(pid, st);
+              kill_and_reap_threads(&threads, st);
               return;
             }
             prev_rip = guest_reg_pc(&regs);
@@ -3690,7 +3753,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           if (g_read_vecs) {
             if (read_vecs(pid, st->vectors) != 0) {
               st->outcome = OUT_SETUP;
-              kill_and_reap(pid, st);
+              kill_and_reap_threads(&threads, st);
               return;
             }
             st->have_vectors = 1;
@@ -3698,7 +3761,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
 #endif
           if (g_dump_input_path != NULL && dump_input_region(pid, g_dump_input_path, g_share->input_len) != 0) {
             st->outcome = OUT_SETUP;
-            kill_and_reap(pid, st);
+            kill_and_reap_threads(&threads, st);
             return;
           }
           if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
@@ -3718,7 +3781,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
           st->outcome = OUT_TRAP;
-          kill_and_reap(pid, st);
+          kill_and_reap_threads(&threads, st);
           return;
         }
       }
@@ -3758,7 +3821,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     if (inside && counts_as_a_step && st->trace != NULL) {
       if (st->steps >= max_steps) {
         st->outcome = OUT_STEP_LIMIT;
-        kill_and_reap(pid, st);
+        kill_and_reap_threads(&threads, st);
         return;
       }
       /* One entry per instruction: the state the machine is in as it executes it. */
@@ -3777,7 +3840,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (st->cov_steps >= st->cov_max_steps) {
           st->cov_truncated = 1;
           st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap(pid, st);
+          kill_and_reap_threads(&threads, st);
           return;
         }
         if (cov_off < st->cov_code_len) {
@@ -3796,7 +3859,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     }
     /* The instruction at `rip` is the one the next stop will have run. */
