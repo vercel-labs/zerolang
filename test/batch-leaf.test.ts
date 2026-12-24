@@ -140,6 +140,10 @@ test("run-leaf --file and --case/--cases verify and test multiple x86-64 and AAr
     assert.equal(runCli(["trace-leaf", "--file", x64File, "--case", "=0"]).status, 2);
     assert.equal(runCli(["run-leaf", "--file", x64File, "--code-hex", "31c0c3", "--case", "=0"]).status, 2);
     assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "zz=0"]).status, 2);
+    assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "6g=6"]).status, 2);
+    assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "-1=255"]).status, 2);
+    assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "+1=1"]).status, 2);
+    assert.equal(runCli(["run-leaf", "--file", x64File, "--stdin-hex", "6g"]).status, 2);
     assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "61=notanumber"]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });

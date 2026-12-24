@@ -494,13 +494,21 @@ function readText(path: string): string | null {
   return bytes === null ? null : new TextDecoder("utf-8").decode(bytes);
 }
 
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
 function hexBytes(text: string): Uint8Array | null {
   if (text.length % 2 !== 0) return null;
   const out: Uint8Array = new Uint8Array(text.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const byte: number = parseInt(text.slice(i * 2, i * 2 + 2), 16);
-    if (Number.isNaN(byte)) return null;
-    out[i] = byte;
+    const hi: number = hexNibble(text.charCodeAt(i * 2));
+    const lo: number = hexNibble(text.charCodeAt(i * 2 + 1));
+    if (hi < 0 || lo < 0) return null;
+    out[i] = (hi << 4) | lo;
   }
   return out;
 }

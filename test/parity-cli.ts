@@ -193,6 +193,8 @@ const STEPS: Step[] = [
   { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one", "--compact"] },
   { args: () => ["run-leaf", "--code-hex", "31c0c3", "--break-offset", "0", "--compact"] },
   { args: () => ["run-leaf", "--code-hex", "31c0c3", "--case", "=0", "--case", "61=0", "--compact"] },
+  { args: () => ["run-leaf", "--code-hex", "31c0c3", "--case", "6g=6", "--compact"] },
+  { args: () => ["run-leaf", "--code-hex", "31c0c3", "--case", "-1=255", "--compact"] },
   { args: () => ["catalog", "search", "--q", "fnv", "--target", "linux-x86_64", "--compact"] },
   { args: () => ["catalog", "show", "--id", "core/fnv1a_64@0.0.0", "--compact"] },
 ];
