@@ -187,6 +187,181 @@ test("verifyWriteSafety refuses all 5 mandatory adversarial store fixtures plus 
   if (!armOobCalleeStore.ok) assert.equal(armOobCalleeStore.code, "core-unproved-store");
 });
 
+test("verifyWriteSafety closes sub-register/masked compares, 3-op AArch64 EOR, shifted ADD, host-overwritten/unaligned stack slots, multi-reg writes, and implicit string stores", () => {
+  // 1a. Sub-register 32-bit `cmp ecx, 64` must NOT narrow full 64-bit `rcx` bounds.
+  const subRegCmp = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [0x48, 0x83, 0xec, 0x40, 0x31, 0xc9, 0x83, 0xf9, 0x40, 0x73, 0x0a, 0xc6, 0x04, 0x0c, 0x00, 0x48, 0xff, 0xc1, 0xeb, 0xf2, 0x90, 0x48, 0x83, 0xc4, 0x40, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(subRegCmp.ok, false);
+  if (!subRegCmp.ok) assert.equal(subRegCmp.code, "core-unproved-store");
+
+  // 1b. Masked `test rax, 0xff` must NOT refine unchecked `host_mem_alloc` result into a live pointer.
+  const maskedTestAlloc = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0xbf, 0x40, 0x00, 0x00, 0x00,
+      ...x64Call(5, slotOffset(4)),
+      0x48, 0xf7, 0xc0, 0xff, 0x00, 0x00, 0x00, // test rax, 0xff
+      0x78, 0x03,
+      0xc6, 0x00, 0x01,
+      0x31, 0xff,
+      ...x64Call(0x18, slotOffset(0)),
+    ],
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(maskedTestAlloc.ok, false);
+  if (!maskedTestAlloc.ok) assert.equal(maskedTestAlloc.code, "core-unproved-store");
+
+  // 2. AArch64 3-operand `eor x0, x0, x1` (sources differ!) must yield Top, not 0; `eor x0, x1, x1` yields 0.
+  const armEorNonZero = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+      0x01, 0x08, 0x40, 0xf9, // ldr x1, [x0, #16]
+      0x00, 0x00, 0x01, 0xca, // eor x0, x0, x1
+      0xe2, 0x63, 0x20, 0x8b, // add x2, sp, x0
+      0x41, 0x00, 0x00, 0xf9, // str x1, [x2]
+      0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armEorNonZero.ok, false);
+  if (!armEorNonZero.ok) assert.equal(armEorNonZero.code, "core-unproved-store");
+
+  const armEorZeroOk = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+      0x01, 0x08, 0x40, 0xf9, // ldr x1, [x0, #16]
+      0x20, 0x00, 0x01, 0xca, // eor x0, x1, x1 (identical sources -> 0)
+      0xe2, 0x63, 0x20, 0x8b, // add x2, sp, x0
+      0x41, 0x00, 0x00, 0xf9, // str x1, [x2]
+      0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armEorZeroOk.ok, true, armEorZeroOk.ok ? "" : armEorZeroOk.message);
+
+  // 3. AArch64 shifted `add x2, x1, x3, lsl #4` must apply shift (4096<<4 = 65536 OOB refused; 16<<4 = 256 in-bounds accepted).
+  const armShiftedAddOob = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0x01, 0x14, 0x40, 0xf9, // ldr x1, [x0, #40] (scratch)
+      0x03, 0x00, 0x82, 0xd2, // movz x3, #4096
+      0x22, 0x10, 0x03, 0x8b, // add x2, x1, x3, lsl #4 (65536 -> OOB!)
+      0x43, 0x00, 0x00, 0xf9, // str x3, [x2]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armShiftedAddOob.ok, false);
+  if (!armShiftedAddOob.ok) assert.equal(armShiftedAddOob.code, "core-unproved-store");
+
+  const armShiftedAddOk = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0x01, 0x14, 0x40, 0xf9, // ldr x1, [x0, #40] (scratch)
+      0x03, 0x02, 0x80, 0xd2, // movz x3, #16
+      0x22, 0x10, 0x03, 0x8b, // add x2, x1, x3, lsl #4 (256 -> in bounds)
+      0x43, 0x00, 0x00, 0xf9, // str x3, [x2]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armShiftedAddOk.ok, true, armShiftedAddOk.ok ? "" : armShiftedAddOk.message);
+
+  // 4. Host call `host_read` writing into a stack slot invalidates any spilled pointer stored there.
+  const hostOverwriteSlot = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x83, 0xec, 0x10,
+      0x48, 0x8b, 0x47, 0x28,
+      0x48, 0x89, 0x04, 0x24,
+      0x31, 0xff,
+      0x48, 0x89, 0xe6,
+      0xba, 0x08, 0x00, 0x00, 0x00,
+      ...x64Call(0x16, slotOffset(1)),
+      0x48, 0x8b, 0x04, 0x24,
+      0xc6, 0x00, 0x01,
+      0x48, 0x83, 0xc4, 0x10,
+      0xc3,
+    ],
+    allowedHostSlots: ["host_read"],
+  });
+  assert.equal(hostOverwriteSlot.ok, false);
+  if (!hostOverwriteSlot.ok) assert.equal(hostOverwriteSlot.code, "core-unproved-store");
+
+  // 5. Unaligned 8-byte store `mov [rsp + 4], rcx` overlapping `[rsp + 0]` invalidates spilled pointer at `[rsp + 0]`.
+  const unalignedOverlap = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x83, 0xec, 0x10,
+      0x48, 0x8b, 0x47, 0x28,
+      0x48, 0x89, 0x04, 0x24,
+      0x48, 0x8b, 0x4f, 0x10,
+      0x48, 0x89, 0x4c, 0x24, 0x04,
+      0x48, 0x8b, 0x04, 0x24,
+      0xc6, 0x00, 0x01,
+      0x48, 0x83, 0xc4, 0x10,
+      0xc3,
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(unalignedOverlap.ok, false);
+  if (!unalignedOverlap.ok) assert.equal(unalignedOverlap.code, "core-unproved-store");
+
+  // 6a. Multi-register write `xchg rax, r12` invalidates ALL written registers (including r12).
+  const xchgInvalidatesAll = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x4c, 0x8b, 0x67, 0x28,
+      0x48, 0x8b, 0x47, 0x10,
+      0x4c, 0x87, 0xe0, // xchg rax, r12
+      0x41, 0xc6, 0x04, 0x24, 0x01,
+      0x31, 0xff,
+      ...x64Call(0x12, slotOffset(0)),
+    ],
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(xchgInvalidatesAll.ok, false);
+  if (!xchgInvalidatesAll.ok) assert.equal(xchgInvalidatesAll.code, "core-unproved-store");
+
+  // 6b. AArch64 post-index `ldr x2, [x1], #8` writes BOTH x2 and x1, invalidating x1's prior bounds.
+  const armPostIndexWb = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0x01, 0x14, 0x40, 0xf9, // ldr x1, [x0, #40] (scratch)
+      0x22, 0x84, 0x40, 0xf8, // ldr x2, [x1], #8 (writes x2 and x1!)
+      0x22, 0x00, 0x00, 0xf9, // str x2, [x1]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armPostIndexWb.ok, false);
+  if (!armPostIndexWb.ok) assert.equal(armPostIndexWb.code, "core-unproved-store");
+
+  // 7. Implicit memory writes (`stosb`, `rep movsb`) must be refused fail-closed.
+  const stosbRes = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [0x31, 0xc0, 0xaa, 0xc3], // xor eax, eax; stosb; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(stosbRes.ok, false);
+  if (!stosbRes.ok) assert.equal(stosbRes.code, "core-unproved-store");
+
+  const repMovsbRes = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [0x48, 0x89, 0xfe, 0xb9, 0x04, 0x00, 0x00, 0x00, 0xf3, 0xa4, 0xc3], // mov rsi, rdi; mov ecx, 4; rep movsb; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(repMovsbRes.ok, false);
+  if (!repMovsbRes.ok) assert.equal(repMovsbRes.code, "core-unproved-store");
+});
+
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
   // Guarded bounded stack loop: sub rsp, 64; xor ecx, ecx; .L: cmp rcx, 64; jae .done; mov byte [rsp + rcx], 0; inc rcx; jmp .L; .done: add rsp, 64; ret
   const boundedLoop = verifyWriteSafety({

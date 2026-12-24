@@ -570,6 +570,44 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   return next;
 }
 
+/** Invalidates every tracked 8-byte stack slot overlapping `[wLo, wHi)` (relative to entry SP). */
+function invalidateOverlappingStackVals(stackVals: Map<number, AbsVal>, wLo: number, wHi: number): void {
+  if (!Number.isFinite(wLo) || !Number.isFinite(wHi)) {
+    stackVals.clear();
+    return;
+  }
+  for (const sOff of Array.from(stackVals.keys())) {
+    const sLo = -sOff;
+    const sHi = -sOff + 8;
+    if (wLo < sHi && sLo < wHi) {
+      stackVals.delete(sOff);
+    }
+  }
+}
+
+/**
+ * Applies a decoded AArch64 `src2Modifier` (shift or extend) to the second operand's
+ * abstract value. Fails closed to `VAL_TOP` on unbounded, negative, or complex modifiers.
+ */
+function applyArm64Src2Modifier(val: AbsVal, insn: DecodedInsn): AbsVal {
+  if (!insn.operandModifier && (insn.src2Modifier === undefined || insn.src2Modifier === null)) {
+    return val;
+  }
+  const mod = insn.src2Modifier;
+  if (mod === undefined || mod === null) {
+    return VAL_TOP;
+  }
+  if (mod.kind === "shift" && mod.shift === "lsl" && mod.amount >= 0 && mod.amount <= 20) {
+    const scaled = scaleInterval(val, 1 << mod.amount);
+    if (scaled === null) return VAL_TOP;
+    const lo = clampLo(scaled.lo);
+    const hi = clampHi(scaled.hi);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return VAL_TOP;
+    return lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi };
+  }
+  return VAL_TOP;
+}
+
 /** Scrubs every reference to a freed `allocId` from registers and tracked stack slots. */
 function scrubFreedAlloc(state: WsState, allocId: number): void {
   state.liveAllocs.delete(allocId);
@@ -713,34 +751,48 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
 
         if (target < 0) {
           const spec = allowedSlotByIndex.get(slotIndexFromOffset(target))!;
-          if (enforceChecks) {
-            for (let ai = 0; ai < spec.args.length; ai++) {
-              const argSpec = spec.args[ai]!;
-              if (argSpec.kind === "ptr_w") {
-                totalHostBuffersChecked += 1;
-                const ptrVal = getReg(state, isa, argRegs[ai]!, curDepth);
-                let maxWriteBytes = argSpec.fixedBytes;
-                if (argSpec.lenArgIndex >= 0) {
-                  const lenVal = getReg(state, isa, argRegs[argSpec.lenArgIndex]!, curDepth);
-                  const lb = valBounds(lenVal);
-                  if (lb === null || lb.lo < 0 || !Number.isFinite(lb.hi)) {
-                    return fail(
-                      "core-unproved-host-buffer",
-                      insn.offset,
-                      `host call '${spec.name}' at 0x${insn.offset.toString(16)} has unproved output length '${spec.args[argSpec.lenArgIndex]!.name}'`,
-                    );
-                  }
-                  maxWriteBytes = argSpec.fixedBytes > 0 ? lb.hi * argSpec.fixedBytes : lb.hi;
-                }
-                const chk = checkWritableRange(ptrVal, maxWriteBytes, curDepth, state.savedSlots, state.liveAllocs);
-                if (!chk.ok) {
-                  return fail(
-                    "core-unproved-host-buffer",
-                    insn.offset,
-                    `host call '${spec.name}' output buffer '${argSpec.name}' at 0x${insn.offset.toString(16)} failed write safety: ${chk.reason}`,
-                  );
-                }
+          // Always check & invalidate tracked stack slots overlapping any host `ptr_w` output buffer.
+          for (let ai = 0; ai < spec.args.length; ai++) {
+            const argSpec = spec.args[ai]!;
+            if (argSpec.kind !== "ptr_w") continue;
+            const ptrVal = getReg(state, isa, argRegs[ai]!, curDepth);
+            let maxWriteBytes = argSpec.fixedBytes;
+            let lenProved = true;
+            if (argSpec.lenArgIndex >= 0) {
+              const lenVal = getReg(state, isa, argRegs[argSpec.lenArgIndex]!, curDepth);
+              const lb = valBounds(lenVal);
+              if (lb === null || lb.lo < 0 || !Number.isFinite(lb.hi)) {
+                lenProved = false;
+                maxWriteBytes = INF;
+              } else {
+                maxWriteBytes = argSpec.fixedBytes > 0 ? lb.hi * argSpec.fixedBytes : lb.hi;
               }
+            }
+
+            if (enforceChecks) {
+              totalHostBuffersChecked += 1;
+              if (!lenProved) {
+                return fail(
+                  "core-unproved-host-buffer",
+                  insn.offset,
+                  `host call '${spec.name}' at 0x${insn.offset.toString(16)} has unproved output length '${spec.args[argSpec.lenArgIndex]!.name}'`,
+                );
+              }
+              const chk = checkWritableRange(ptrVal, maxWriteBytes, curDepth, state.savedSlots, state.liveAllocs);
+              if (!chk.ok) {
+                return fail(
+                  "core-unproved-host-buffer",
+                  insn.offset,
+                  `host call '${spec.name}' output buffer '${argSpec.name}' at 0x${insn.offset.toString(16)} failed write safety: ${chk.reason}`,
+                );
+              }
+            }
+
+            // Every tracked stack slot overlapping this host output buffer becomes Top/untrusted.
+            if (ptrVal.kind === "ptr" && ptrVal.region === "stack") {
+              invalidateOverlappingStackVals(next.stackVals, ptrVal.lo, ptrVal.hi + maxWriteBytes);
+            } else if (ptrVal.kind !== "ptr") {
+              next.stackVals.clear();
             }
           }
 
@@ -791,6 +843,25 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         return { next };
       }
 
+      // Refuse string / implicit-memory-write instructions (e.g., MOVS/STOS with or without REP) fail-closed.
+      if (insn.opClass === "string") {
+        if (enforceChecks) {
+          totalStoresChecked += 1;
+          return fail(
+            "core-unproved-store",
+            insn.offset,
+            `string instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has an implicit memory access not proved in bounds`,
+          );
+        }
+        next.stackVals.clear();
+        for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+          const w = normReg(isa, insn.writesRegs[wi]!);
+          if (w !== "rsp" && w !== "sp" && w !== "xzr") next.regs.set(w, VAL_TOP);
+        }
+        next.cmpFact = null;
+        return { next };
+      }
+
       // Track saved callee-saved stack slots (matching Phase 2 exact prologue/epilogue tracking).
       const isX64Push = isa === "x86_64" && insn.opClass === "push";
       const isX64Pop = isa === "x86_64" && insn.opClass === "pop";
@@ -800,7 +871,8 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         insn.memAccess.length >= 1 &&
         insn.memAccess.every((m) => m.base === "sp" && m.index === null);
 
-      if (isX64Push && insn.readsRegs.length === 1) {
+      if (isX64Push && insn.readsRegs.length === 1 && insn.memAccess.every((m) => m.base === "rsp")) {
+        invalidateOverlappingStackVals(next.stackVals, -nextDepth, -nextDepth + 8);
         const pushed = normalizeX64Reg(insn.readsRegs[0]!);
         if (isCalleeSaved("x86_64", pushed)) {
           next.savedSlots.set(nextDepth, pushed);
@@ -809,11 +881,12 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         }
         return { next };
       }
-      if (isX64Pop && insn.writesRegs.length === 1) {
+      if (isX64Pop && insn.writesRegs.length === 1 && insn.memAccess.every((m) => m.base === "rsp")) {
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
         next.savedSlots.delete(curDepth);
         const reloaded = state.stackVals.get(curDepth);
         next.stackVals.delete(curDepth);
+        if (next.cmpFact !== null && next.cmpFact.reg === popped) next.cmpFact = null;
         next.regs.set(popped, reloaded ?? VAL_TOP);
         return { next };
       }
@@ -826,12 +899,14 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               ? curDepth
               : curDepth - ma.disp;
         const storeBytes = insn.opName === "stp" ? ma.width * 2 : ma.width;
-        // Only treat as an in-frame callee-saved spill if strictly within allocated frame [-nextDepth, 0).
-        const strictlyInFrame = off0 <= nextDepth && off0 - storeBytes >= 0;
+        const activeDepth = insn.writeback === "pre" ? nextDepth : curDepth;
+        // Only treat as an in-frame callee-saved spill if strictly within allocated frame [-activeDepth, 0).
+        const strictlyInFrame = off0 <= activeDepth && off0 - storeBytes >= 0;
         if (strictlyInFrame && insn.opName === "stp" && insn.readsRegs.length >= 2) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
           if (isCalleeSaved("aarch64", r0) && isCalleeSaved("aarch64", r1)) {
+            invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
             next.savedSlots.set(off0, r0);
             next.savedSlots.set(off0 - ma.width, r1);
             return { next };
@@ -839,6 +914,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         } else if (strictlyInFrame && insn.opName === "str" && insn.readsRegs.length >= 1) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           if (isCalleeSaved("aarch64", r0)) {
+            invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
             next.savedSlots.set(off0, r0);
             return { next };
           }
@@ -849,10 +925,11 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       for (let m = 0; m < insn.memAccess.length; m++) {
         const ma = insn.memAccess[m]!;
         if (ma.kind === "write" || ma.kind === "readwrite") {
+          const storeCheckDepth = isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp" ? nextDepth : curDepth;
           const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth);
           if (enforceChecks) {
             totalStoresChecked += 1;
-            const chk = checkWritableRange(addr, ma.width, curDepth, state.savedSlots, state.liveAllocs);
+            const chk = checkWritableRange(addr, ma.width, storeCheckDepth, state.savedSlots, state.liveAllocs);
             if (!chk.ok) {
               return fail(
                 "core-unproved-store",
@@ -861,20 +938,19 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               );
             }
           }
-          // Update tracked 64-bit stack slot values for spill/reload preservation.
+          // Unconditionally clear EVERY tracked stack slot overlapping this store before recording any exact slot.
           if (addr.kind === "ptr" && addr.region === "stack") {
-            if (addr.lo === addr.hi && ma.width === 8 && insn.opName === "mov" && insn.srcReg !== null) {
+            invalidateOverlappingStackVals(next.stackVals, addr.lo, addr.hi + ma.width);
+            if (
+              addr.lo === addr.hi &&
+              ma.width === 8 &&
+              (insn.opName === "mov" || insn.opName === "str") &&
+              insn.srcReg !== null
+            ) {
               next.stackVals.set(-addr.lo, getReg(state, isa, insn.srcReg, curDepth));
-            } else {
-              // Invalidate overlapping tracked stack slots on partial or interval stack writes.
-              const wLo = addr.lo;
-              const wHi = addr.hi + ma.width;
-              for (const sOff of Array.from(next.stackVals.keys())) {
-                const sLo = -sOff;
-                const sHi = -sOff + 8;
-                if (wLo < sHi && sLo < wHi) next.stackVals.delete(sOff);
-              }
             }
+          } else if (addr.kind !== "ptr") {
+            next.stackVals.clear();
           }
         }
       }
@@ -894,12 +970,22 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       const dst = insn.dstReg !== null ? normReg(isa, insn.dstReg) : null;
 
       if (op === "cmp" || op === "test" || op === "subs" || op === "tst") {
-        // Record branch-guard comparison fact when comparing a register against an immediate or itself.
-        if (op === "test" && insn.readsRegs.length >= 1) {
-          const r0 = normReg(isa, insn.readsRegs[0]!);
-          const isSelf = insn.readsRegs.length === 1 || normReg(isa, insn.readsRegs[1]!) === r0;
-          next.cmpFact = isSelf ? { reg: r0, rhsConst: 0, isTestSelf: true } : null;
-        } else if ((op === "cmp" || op === "subs") && insn.readsRegs.length >= 1) {
+        // Record branch-guard comparison fact ONLY on full 64-bit unmasked, unmodified comparisons.
+        if (
+          op === "test" &&
+          insn.opWidth === 64 &&
+          insn.immediate === null &&
+          insn.readsRegs.length === 2 &&
+          normReg(isa, insn.readsRegs[0]!) === normReg(isa, insn.readsRegs[1]!)
+        ) {
+          next.cmpFact = { reg: normReg(isa, insn.readsRegs[0]!), rhsConst: 0, isTestSelf: true };
+        } else if (
+          (op === "cmp" || op === "subs") &&
+          insn.opWidth === 64 &&
+          insn.srcWidth === 64 &&
+          !insn.operandModifier &&
+          insn.readsRegs.length >= 1
+        ) {
           const r0 = normReg(isa, insn.readsRegs[0]!);
           if (insn.immediate !== null && insn.readsRegs.length === 1) {
             next.cmpFact = { reg: r0, rhsConst: insn.immediate, isTestSelf: false };
@@ -916,118 +1002,132 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         next.cmpFact = null;
       }
 
-      if (insn.writesRegs.length > 0 && dst !== null && dst !== "rsp" && dst !== "sp" && dst !== "xzr") {
-        // Any write to the register referenced by `cmpFact` invalidates `cmpFact` even when `flagEffect === "none"` (e.g. `lea`/`mov`).
-        if (next.cmpFact !== null && next.cmpFact.reg === dst) {
-          next.cmpFact = null;
+      // First invalidate EVERY non-SP/non-XZR register in `insn.writesRegs` (sound for multi-reg writes:
+      // XCHG, XADD, CMPXCHG, MUL, DIV, CPUID, LDP, pre/post-index writeback, etc.).
+      const writtenNonSp: string[] = [];
+      for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+        const w = normReg(isa, insn.writesRegs[wi]!);
+        if (w !== "rsp" && w !== "sp" && w !== "xzr") {
+          if (!writtenNonSp.includes(w)) writtenNonSp.push(w);
+          next.regs.set(w, VAL_TOP);
+          if (next.cmpFact !== null && next.cmpFact.reg === w) {
+            next.cmpFact = null;
+          }
         }
+      }
+
+      // Only refine an abstract value when the instruction writes strictly one non-SP register (`dst`).
+      if (writtenNonSp.length === 1 && dst !== null && writtenNonSp[0] === dst) {
         const isNarrowX64 = isa === "x86_64" && insn.opWidth < 64;
         const is32BitZeroExtX64 = isa === "x86_64" && insn.opWidth === 32;
+        const isNarrowArm64 = isa === "aarch64" && insn.opWidth < 64;
 
         if (op === "lea" && insn.memAccess.length === 1) {
-          if (isNarrowX64) {
-            next.regs.set(dst, VAL_TOP);
-          } else {
+          if (!isNarrowX64) {
             const ma = insn.memAccess[0]!;
             next.regs.set(dst, evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth));
           }
         } else if ((op === "mov" || op === "movzx" || op === "movz" || op === "ldr") && insn.memAccess.length === 1 && insn.memAccess[0]!.kind === "read") {
           const ma = insn.memAccess[0]!;
           const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth);
-          if (!isNarrowX64 && addr.kind === "ptr" && addr.region === "context" && addr.lo === addr.hi && ma.width === 8) {
+          if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "context" && addr.lo === addr.hi && ma.width === 8) {
             if (addr.lo === HOST_CONTEXT_LAYOUT.scratchPtrOffset) {
               next.regs.set(dst, { kind: "ptr", region: "scratch", lo: 0, hi: 0, allocId: -1 });
             } else if (addr.lo === HOST_CONTEXT_LAYOUT.scratchLenOffset) {
               next.regs.set(dst, { kind: "const", value: XPLAT_112K_LAYOUT.scratchBytes });
-            } else {
-              next.regs.set(dst, VAL_TOP);
             }
-          } else if (!isNarrowX64 && addr.kind === "ptr" && addr.region === "stack" && addr.lo === addr.hi && ma.width === 8) {
+          } else if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "stack" && addr.lo === addr.hi && ma.width === 8) {
             next.regs.set(dst, state.stackVals.get(-addr.lo) ?? VAL_TOP);
           } else if (ma.width === 1 && op === "movzx") {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
           } else if (ma.width === 2 && op === "movzx") {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 65535 });
-          } else {
-            next.regs.set(dst, VAL_TOP);
           }
         } else if ((op === "mov" || op === "movz") && insn.memAccess.length === 0) {
-          if (isNarrowX64) {
-            if (is32BitZeroExtX64 && insn.srcReg === null && insn.immediate !== null) {
+          if (isNarrowX64 || isNarrowArm64) {
+            if ((is32BitZeroExtX64 || isNarrowArm64) && insn.srcReg === null && insn.immediate !== null) {
               next.regs.set(dst, { kind: "const", value: insn.immediate >>> 0 });
-            } else if (is32BitZeroExtX64 && insn.srcReg !== null) {
+            } else if ((is32BitZeroExtX64 || isNarrowArm64) && insn.srcReg !== null) {
               const sv = getReg(state, isa, insn.srcReg, curDepth);
               const sb = valBounds(sv);
               if (sb !== null && sb.lo >= 0 && sb.hi <= 0xffff_ffff) {
                 next.regs.set(dst, sv);
-              } else {
-                next.regs.set(dst, VAL_TOP);
               }
-            } else {
-              next.regs.set(dst, VAL_TOP);
             }
           } else if (insn.srcReg !== null) {
             next.regs.set(dst, getReg(state, isa, insn.srcReg, curDepth));
           } else if (insn.immediate !== null) {
             next.regs.set(dst, { kind: "const", value: insn.immediate });
-          } else {
-            next.regs.set(dst, VAL_TOP);
           }
-        } else if ((op === "xor" || op === "eor") && insn.memAccess.length === 0 && insn.srcReg !== null && normReg(isa, insn.srcReg) === dst) {
-          next.regs.set(dst, !isNarrowX64 || is32BitZeroExtX64 ? { kind: "const", value: 0 } : VAL_TOP);
+        } else if (
+          isa === "x86_64" &&
+          op === "xor" &&
+          insn.memAccess.length === 0 &&
+          insn.srcReg !== null &&
+          normReg("x86_64", insn.srcReg) === dst &&
+          (!isNarrowX64 || is32BitZeroExtX64)
+        ) {
+          next.regs.set(dst, { kind: "const", value: 0 });
+        } else if (
+          isa === "aarch64" &&
+          op === "eor" &&
+          insn.memAccess.length === 0 &&
+          insn.srcReg !== null &&
+          insn.srcReg2 !== null &&
+          normReg("aarch64", insn.srcReg) === normReg("aarch64", insn.srcReg2) &&
+          !insn.operandModifier
+        ) {
+          next.regs.set(dst, { kind: "const", value: 0 });
         } else if (op === "add" || op === "adds") {
-          if (isNarrowX64) {
-            next.regs.set(dst, VAL_TOP);
-          } else {
+          if (!isNarrowX64 && !isNarrowArm64) {
             const lhs = insn.srcReg !== null && isa === "aarch64" ? getReg(state, isa, insn.srcReg, curDepth) : getReg(state, isa, dst, curDepth);
             if (insn.immediate !== null && (isa === "x86_64" ? insn.srcReg === null : insn.srcReg2 === null)) {
               next.regs.set(dst, addOffset(lhs, insn.immediate, insn.immediate));
             } else {
               const rhsReg = isa === "aarch64" ? insn.srcReg2 : insn.srcReg;
               if (rhsReg !== null) {
-                next.regs.set(dst, addAbsVals(lhs, getReg(state, isa, rhsReg, curDepth)));
-              } else {
-                next.regs.set(dst, VAL_TOP);
+                const rawRhs = getReg(state, isa, rhsReg, curDepth);
+                const rhs = isa === "aarch64" ? applyArm64Src2Modifier(rawRhs, insn) : rawRhs;
+                next.regs.set(dst, addAbsVals(lhs, rhs));
               }
             }
           }
         } else if (op === "sub" || op === "subs") {
-          if (isa === "x86_64" && insn.srcReg !== null && normReg(isa, insn.srcReg) === dst && insn.memAccess.length === 0) {
-            next.regs.set(dst, !isNarrowX64 || is32BitZeroExtX64 ? { kind: "const", value: 0 } : VAL_TOP);
-          } else if (isNarrowX64) {
-            next.regs.set(dst, VAL_TOP);
-          } else {
+          if (
+            isa === "x86_64" &&
+            insn.srcReg !== null &&
+            normReg("x86_64", insn.srcReg) === dst &&
+            insn.memAccess.length === 0 &&
+            (!isNarrowX64 || is32BitZeroExtX64)
+          ) {
+            next.regs.set(dst, { kind: "const", value: 0 });
+          } else if (
+            isa === "aarch64" &&
+            insn.srcReg !== null &&
+            insn.srcReg2 !== null &&
+            normReg("aarch64", insn.srcReg) === normReg("aarch64", insn.srcReg2) &&
+            !insn.operandModifier
+          ) {
+            next.regs.set(dst, { kind: "const", value: 0 });
+          } else if (!isNarrowX64 && !isNarrowArm64) {
             const lhs = insn.srcReg !== null && isa === "aarch64" ? getReg(state, isa, insn.srcReg, curDepth) : getReg(state, isa, dst, curDepth);
             if (insn.immediate !== null && (isa === "x86_64" ? insn.srcReg === null : insn.srcReg2 === null)) {
               next.regs.set(dst, addOffset(lhs, -insn.immediate, -insn.immediate));
             } else {
               const rhsReg = isa === "aarch64" ? insn.srcReg2 : insn.srcReg;
               if (rhsReg !== null) {
-                next.regs.set(dst, subAbsVals(lhs, getReg(state, isa, rhsReg, curDepth)));
-              } else {
-                next.regs.set(dst, VAL_TOP);
+                const rawRhs = getReg(state, isa, rhsReg, curDepth);
+                const rhs = isa === "aarch64" ? applyArm64Src2Modifier(rawRhs, insn) : rawRhs;
+                next.regs.set(dst, subAbsVals(lhs, rhs));
               }
             }
           }
-        } else if (op === "inc") {
-          next.regs.set(dst, isNarrowX64 ? VAL_TOP : addOffset(getReg(state, isa, dst, curDepth), 1, 1));
-        } else if (op === "dec") {
-          next.regs.set(dst, isNarrowX64 ? VAL_TOP : addOffset(getReg(state, isa, dst, curDepth), -1, -1));
+        } else if (op === "inc" && !isNarrowX64) {
+          next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), 1, 1));
+        } else if (op === "dec" && !isNarrowX64) {
+          next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), -1, -1));
         } else if (op === "and" && insn.immediate !== null && insn.immediate >= 0 && (!isNarrowX64 || is32BitZeroExtX64)) {
           next.regs.set(dst, { kind: "interval", lo: 0, hi: insn.immediate });
-        } else {
-          next.regs.set(dst, VAL_TOP);
-        }
-      } else {
-        // Any multi-register or implicit write sets written non-SP registers to Top.
-        for (let wi = 0; wi < insn.writesRegs.length; wi++) {
-          const w = normReg(isa, insn.writesRegs[wi]!);
-          if (next.cmpFact !== null && next.cmpFact.reg === w) {
-            next.cmpFact = null;
-          }
-          if (w !== "rsp" && w !== "sp" && w !== "xzr") {
-            next.regs.set(w, VAL_TOP);
-          }
         }
       }
 
