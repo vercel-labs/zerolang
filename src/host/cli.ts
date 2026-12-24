@@ -591,9 +591,9 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
     } else if (flag === "--max-virtual-bytes") {
-      const count: number | null = readCount(value);
-      if (count === null || count < 1) {
-        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer" };
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer up to 16 GiB" };
       }
       options.maxVirtualBytes = count;
     } else if (flag === "--cgroup-root") {
@@ -1042,9 +1042,9 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
     } else if (flag === "--max-virtual-bytes") {
-      const count: number | null = readCount(value);
-      if (count === null || count < 1) {
-        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer" };
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer up to 16 GiB" };
       }
       options.maxVirtualBytes = count;
     } else if (flag === "--cgroup-root") {
@@ -1704,6 +1704,16 @@ function fuzzRefusal(code: string, detail: string, line: number): FuzzOptionsRep
   return { options: null, error: code, detail, line, status: EXIT_FAIL };
 }
 
+const MAX_VIRTUAL_BYTES = 16 * 1024 * 1024 * 1024;
+
+/** A positive decimal byte limit in `[1, max]`, or null. Supports multi-GiB limits up to 16 GiB. */
+function readByteLimit(text: string, max: number): number | null {
+  if (/^[0-9]{1,15}$/.test(text) === false) return null;
+  const value: number = parseInt(text, 10);
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) return null;
+  return value;
+}
+
 /** A non-negative decimal count, or null. */
 function readCount(text: string): number | null {
   if (/^[0-9]{1,9}$/.test(text) === false) return null;
@@ -1846,9 +1856,9 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
     } else if (flag === "--max-virtual-bytes") {
-      const count: number | null = readCount(value);
-      if (count === null || count < 1) {
-        return fuzzUsage("--max-virtual-bytes must be a positive integer");
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return fuzzUsage("--max-virtual-bytes must be a positive integer up to 16 GiB");
       }
       options.maxVirtualBytes = count;
     } else if (flag === "--cgroup-root") {

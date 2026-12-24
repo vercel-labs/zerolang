@@ -2748,6 +2748,57 @@ static void cgroup_atexit_cleanup(void) {
   if (g_active_cg != NULL) cgroup_cleanup(g_active_cg);
 }
 
+static int host_has_active_swap(void) {
+  int fd = open("/proc/swaps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 1; /* Fail closed when host swap state cannot be read. */
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n < 0) return 1;
+  buf[n] = '\0';
+  char *nl = strchr(buf, '\n');
+  if (nl == NULL) return 0;
+  const char *p = nl + 1;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  return *p != '\0' ? 1 : 0;
+}
+
+/* Close every open descriptor >= `min_fd` in the child before entering guest code.
+ * Checks `close_range`'s return value and falls back to `/proc/self/fd` or bounded
+ * `RLIMIT_NOFILE`, failing closed (`_exit(126)`) if any descriptor cannot be closed. */
+static void close_fds_from(int min_fd) {
+  if (syscall(SYS_close_range, (unsigned int)min_fd, ~0u, 0) == 0) return;
+  int dirfd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd >= 0) {
+    DIR *d = fdopendir(dirfd);
+    if (d == NULL) _exit(126);
+    int fds[1024];
+    int n = 0;
+    for (;;) {
+      struct dirent *ent = readdir(d);
+      if (ent == NULL) break;
+      if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+      char *end = NULL;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end == NULL || *end != '\0' || fd < (long)min_fd || fd == dirfd) continue;
+      if (n < (int)(sizeof fds / sizeof fds[0])) fds[n++] = (int)fd;
+      else if (close((int)fd) != 0 && errno != EBADF) _exit(126);
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+      if (close(fds[i]) != 0 && errno != EBADF) _exit(126);
+    }
+    return;
+  }
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 1048576ULL) {
+    _exit(126);
+  }
+  for (int fd = min_fd; (rlim_t)fd < rl.rlim_cur; fd++) {
+    if (close(fd) != 0 && errno != EBADF) _exit(126);
+  }
+}
+
 static int cgroup_create_and_configure(const char *override_root, uint64_t rss_bytes, cgroup_ctx *cg,
                                        char *reason, size_t reason_cap) {
   cgroup_init(cg);
@@ -2817,6 +2868,10 @@ static int cgroup_create_and_configure(const char *override_root, uint64_t rss_b
       snprintf(reason, reason_cap, "cannot pin memory.swap.max to 0");
       return -1;
     }
+  } else if (host_has_active_swap()) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "host swap is active and memory.swap.max is unavailable");
+    return -1;
   }
   if (cgroup_write_at(leaf_fd, "memory.oom.group", "1\n") != 0 ||
       cgroup_read_at(leaf_fd, "memory.oom.group", readback, sizeof readback) != 0 ||
@@ -5218,7 +5273,17 @@ int main(int argc, char **argv) {
     close(live[1]);
     setpgid(0, 0);
     /* Pre-mapping cgroup v2 handshake: block before mapping a single guest page until the
-     * parent has written our PID into `cgroup.procs` and verified `/proc/<pid>/cgroup`. */
+     * parent has written our PID into `cgroup.procs` and verified `/proc/<pid>/cgroup`.
+     * Explicitly close the inherited cgroup directory fds in the child immediately so they
+     * can never survive into guest code even if `close_range` is unavailable. */
+    if (cg.leaf_fd >= 0) {
+      close(cg.leaf_fd);
+      cg.leaf_fd = -1;
+    }
+    if (cg.parent_fd >= 0) {
+      close(cg.parent_fd);
+      cg.parent_fd = -1;
+    }
     if (cg_sync[0] >= 0) {
       close(cg_sync[1]);
       char go = 0;
@@ -5233,14 +5298,14 @@ int main(int argc, char **argv) {
     if (case_in[1] >= 0 && case_in[1] != 3 && case_in[1] != 4) close(case_in[1]);
     if (case_out[0] >= 0 && case_out[0] != 3 && case_out[0] != 4) close(case_out[0]);
     if (pipe_in_read >= 0 && pipe_out_write >= 0) {
-      syscall(SYS_close_range, 5u, ~0u, 0);
+      close_fds_from(5);
     } else if (pipe_in_read >= 0) {
-      syscall(SYS_close_range, 4u, ~0u, 0);
+      close_fds_from(4);
     } else if (pipe_out_write >= 0) {
       close(3);
-      syscall(SYS_close_range, 5u, ~0u, 0);
+      close_fds_from(5);
     } else {
-      syscall(SYS_close_range, 3u, ~0u, 0);
+      close_fds_from(3);
     }
     guest_plan plan;
     memset(&plan, 0, sizeof plan);

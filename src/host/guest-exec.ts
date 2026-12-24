@@ -1312,7 +1312,11 @@ export function runElf(req: ElfRequest): RunReply {
     };
   }
   const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
-  const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
+  const maxVirtualSpan: number =
+    req.maxVirtualBytes !== undefined && req.maxVirtualBytes > limits.rssBytes
+      ? clamp(req.maxVirtualBytes, limits.rssBytes, 16 * 1024 * 1024 * 1024)
+      : limits.rssBytes;
+  const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, maxVirtualSpan);
   if (rssProblem !== null) {
     return { run: emptyRun(), error: rssProblem.error, detail: rssProblem.detail, verified: false, verification: null };
   }

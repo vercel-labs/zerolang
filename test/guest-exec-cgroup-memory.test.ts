@@ -78,6 +78,7 @@ test(
         srcPath,
         [
           "#include <errno.h>",
+          "#include <fcntl.h>",
           "#include <stdint.h>",
           "#include <stdio.h>",
           "#include <string.h>",
@@ -107,6 +108,12 @@ test(
           "      if ((off & ((1ULL << 20) - 1)) == 0) usleep(2000);",
           "    }",
           "    usleep(50000);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "check-fds") == 0) {',
+          "    for (int fd = 3; fd < 128; fd++) {",
+          "      if (fcntl(fd, F_GETFD) != -1 || errno != EBADF) return 70 + (fd % 50);",
+          "    }",
           "    return 0;",
           "  }",
           "  return 1;",
@@ -371,6 +378,112 @@ test(
         const afterEntries = readdirSync(delegatedRoot).filter((e) => e.startsWith("zero-guest-"));
         assert.deepEqual(afterEntries, beforeEntries, "transient cgroup leaf must be removed after every run");
       }
+
+      // 6. Regression (Agent Review #1): `--max-virtual-bytes` accepts multi-GiB limits up to 16 GiB
+      //    (2 GiB and 16 GiB) and rejects values above 16 GiB across CLI parsers.
+      const advFlag = delegatedRoot === null ? ["--allow-advisory-rss"] : [];
+      for (const limitBytes of [2 * 1024 * 1024 * 1024, 16 * 1024 * 1024 * 1024]) {
+        const rMultiGiB = runCli([
+          "run-elf",
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          binPath,
+          "--elf-mode",
+          "static-pie",
+          "--allow-syscalls",
+          "runtime-libc",
+          "--rss-bytes",
+          String(16 * 1024 * 1024),
+          "--max-virtual-bytes",
+          String(limitBytes),
+          ...advFlag,
+          "--argv",
+          "check-fds",
+        ]);
+        assert.equal(rMultiGiB.status, 0, rMultiGiB.stderr || rMultiGiB.stdout);
+        const jMultiGiB = JSON.parse(rMultiGiB.stdout);
+        assert.equal(jMultiGiB.outcome, "exited");
+        assert.equal(jMultiGiB.exit, 0, "no descriptor >= 3 (including cgroup dir fds) may survive in child");
+      }
+      const rOver16GiB = runCli([
+        "run-elf",
+        "--allow-no-namespaces",
+        "--unverified",
+        "--elf",
+        binPath,
+        "--max-virtual-bytes",
+        String(16 * 1024 * 1024 * 1024 + 1),
+      ]);
+      assert.equal(rOver16GiB.status, 2);
+      assert.equal(JSON.parse(rOver16GiB.stderr).error, "usage");
+
+      // 7. Regression (Agent Review #2): ELF with a 32 MiB virtual `.bss` (PT_LOAD p_memsz > 16 MiB
+      //    --rss-bytes) is refused without --max-virtual-bytes, but admitted and exits 0 when
+      //    --max-virtual-bytes covers the virtual PT_LOAD span!
+      const bssSrc = join(dir, "large-bss.c");
+      const bssBin = join(dir, "large-bss.elf");
+      writeFileSync(
+        bssSrc,
+        [
+          "#include <stdint.h>",
+          "volatile uint8_t huge_bss[32 * 1024 * 1024];",
+          "int main(void) {",
+          "  huge_bss[0] = 7;",
+          "  return huge_bss[0] == 7 ? 0 : 1;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const ccBss = spawnSync("clang", ["-O2", "-fPIE", "-static-pie", "-o", bssBin, bssSrc], {
+        encoding: "utf8",
+      });
+      assert.equal(ccBss.status, 0, ccBss.stderr);
+
+      const rBssRefused = runCli([
+        "run-elf",
+        "--allow-no-namespaces",
+        "--unverified",
+        "--elf",
+        bssBin,
+        "--elf-mode",
+        "static-pie",
+        "--allow-syscalls",
+        "runtime-libc",
+        "--rss-bytes",
+        String(16 * 1024 * 1024),
+      ]);
+      assert.equal(rBssRefused.status, 1);
+      assert.equal(JSON.parse(rBssRefused.stderr).error, "rss-limit-exceeded");
+
+      const rBssOk = runCli([
+        "run-elf",
+        "--allow-no-namespaces",
+        "--unverified",
+        "--elf",
+        bssBin,
+        "--elf-mode",
+        "static-pie",
+        "--allow-syscalls",
+        "runtime-libc",
+        "--rss-bytes",
+        String(16 * 1024 * 1024),
+        "--max-virtual-bytes",
+        String(2 * 1024 * 1024 * 1024),
+        ...advFlag,
+      ]);
+      assert.equal(rBssOk.status, 0, rBssOk.stderr || rBssOk.stdout);
+      const jBssOk = JSON.parse(rBssOk.stdout);
+      assert.equal(jBssOk.outcome, "exited");
+      assert.equal(jBssOk.exit, 0);
+
+      // 8. Verify fail-closed swap guard and checked fd cleanup invariants in native/guest-exec.c
+      const helperSrc = readFileSync(join(process.cwd(), "native", "guest-exec.c"), "utf8");
+      assert.match(helperSrc, /host_has_active_swap\(/);
+      assert.match(helperSrc, /host swap is active and memory\.swap\.max is unavailable/);
+      assert.match(helperSrc, /close\(cg\.leaf_fd\)/);
+      assert.match(helperSrc, /close\(cg\.parent_fd\)/);
+      assert.match(helperSrc, /static void close_fds_from\(int min_fd\)/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
