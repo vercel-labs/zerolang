@@ -195,6 +195,59 @@ test("a leaf case cannot declare a syscall outside the set it is allowed", () =>
 // mov eax, 3 (close) ; mov edi, 1 ; syscall ; ret
 const CLOSE_STDOUT = [0xb8, 0x03, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
 
+/* mov rdi, 0x20001ffc ; xor esi, esi ; xor edx, edx ; mov eax, 202 ; syscall ; ret
+ * FUTEX_WAIT on the input word, which holds zero, expecting zero: nobody ever wakes it, so a
+ * two-call run is ended by its deadline with the first call's value already recorded. That must
+ * stay a fault: the flag that says "a call returned" is set by the first call and says nothing
+ * about whether the last one answered. */
+const FUTEX_WAIT_FOREVER = [
+  0x48, 0xc7, 0xc7, 0xfc, 0x1f, 0x00, 0x20,
+  0x31, 0xf6,
+  0x31, 0xd2,
+  0xb8, 0xca, 0x00, 0x00, 0x00,
+  0x0f, 0x05,
+  0xc3,
+];
+
+test("a two-call run killed in its second call is a fault, not a return", () => {
+  const reply = runOrSkip(
+    leaf(FUTEX_WAIT_FOREVER, {
+      leafSyscalls: ["futex"],
+      rwInput: true,
+      /* The deadline belongs in limits, beside the other bounds: a timeout on the request itself
+       * is not part of the shape and never reached the helper. */
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 400 },
+      calls: [{}, {}],
+    }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "timeout", "the last call never answered: " + JSON.stringify(reply.run.outcome));
+  assert.equal(reply.run.ok, false, "and the run does not report ok");
+});
+
+/* inc byte [0x20001ffc] ; cmp byte [0x20001ffc], 1 ; je ret ; mov eax, 231 ; syscall ; ret
+ * The first call answers through the stub and the second leaves through exit_group instead. The
+ * run therefore has a returned flag from call one and no answer from call two, which is exactly
+ * the shape a `--calls` run has when its last call is killed: it must not report a return. */
+const RETURN_THEN_EXIT = [
+  0x48, 0xfe, 0x04, 0x25, 0xfc, 0x1f, 0x00, 0x20,
+  0x80, 0x3c, 0x25, 0xfc, 0x1f, 0x00, 0x20, 0x01,
+  0x74, 0x07,
+  0xb8, 0xe7, 0x00, 0x00, 0x00,
+  0x0f, 0x05,
+  0xc3,
+];
+
+test("a run whose last call exits instead of returning is not a return", () => {
+  const reply = runOrSkip(
+    leaf(RETURN_THEN_EXIT, { leafSyscalls: ["exit_group"], rwInput: true, calls: [{}, {}] }),
+  );
+  if (reply === null) return;
+  assert.deepEqual(reply.run.calls, ["0x0"], "only the first call answered");
+  assert.equal(reply.run.outcome !== "returned", true, "the second call never returned: " + String(reply.run.outcome));
+  assert.equal(reply.run.ok, false, "and the run does not report ok");
+});
+
 test("a re-entrant run keeps descriptor state between its calls", () => {
   const once = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"] }));
   if (once === null) return;
