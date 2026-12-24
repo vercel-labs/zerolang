@@ -1059,6 +1059,20 @@ catalog/<group>/<name>@<version>/
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
+`zero catalog search` and `zero catalog show` read a bundle's metadata without trusting it:
+every bundle a search returns, and the bundle a show reports, is revalidated against its
+sealed digests first, so a tampered bundle is `catalog-digest-mismatch` rather than a match.
+A bundle whose routine source is not the one the verifier would read has no advertised
+`source_hex` at all, because a copy of it would name bytes nothing verified.
+
+`zero catalog show --out <file>` copies the routine source the bundle verifier approves,
+byte for byte, from the same in-memory copy it verifies. It refuses a bundle that seals more
+than one candidate source for its target (`contract-violation`), a destination that is a
+symlink, a directory, or another non-file, and a destination inside the bundle it reads
+(`usage`). The copy is staged as a fresh file opened `O_CREAT|O_EXCL|O_NOFOLLOW` in the
+destination directory, checked as a regular file by its descriptor, and renamed over the
+destination, so no write is ever redirected through a link planted at the destination name.
+
 ### 12.1 `catalog verify`
 
 `zero catalog verify --dir <bundle-dir>` runs the bundle verifier and then the bundle's

@@ -790,6 +790,16 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   if (hLoaded.ok === false) {
     return { ok: false, code: "contract-violation", message: hLoaded.message };
   }
+  const codeFileIdx = filesVal.keys.indexOf(codeHexRelPath);
+  const codeFileVal = codeFileIdx >= 0 ? filesVal.values[codeFileIdx] : undefined;
+  const expectedCodeFileSha = codeFileVal !== undefined && codeFileVal.kind === "str" ? codeFileVal.value : null;
+  if (expectedCodeFileSha === null || sha256Buffer(hLoaded.data) !== expectedCodeFileSha) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `${codeHexRelPath} digest disagrees with manifest.files`,
+    };
+  }
 
   return {
     ok: true,
@@ -879,6 +889,17 @@ export function resolveSealedWasmRoutinePaths(dirPath: string): SealedWasmRoutin
   const hLoaded = readContainedRegularFile(rootReal, join(dirPath, codeHexRelPath));
   if (hLoaded.ok === false) {
     return { ok: false, notWasm: false, code: "contract-violation", message: hLoaded.message };
+  }
+  const codeFileIdx = filesVal.keys.indexOf(codeHexRelPath);
+  const codeFileVal = codeFileIdx >= 0 ? filesVal.values[codeFileIdx] : undefined;
+  const expectedCodeFileSha = codeFileVal !== undefined && codeFileVal.kind === "str" ? codeFileVal.value : null;
+  if (expectedCodeFileSha === null || sha256Buffer(hLoaded.data) !== expectedCodeFileSha) {
+    return {
+      ok: false,
+      notWasm: false,
+      code: "catalog-digest-mismatch",
+      message: `${codeHexRelPath} digest disagrees with manifest.files`,
+    };
   }
   return {
     ok: true,
