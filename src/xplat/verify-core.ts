@@ -1,0 +1,1031 @@
+/**
+ * Phase 2 `verify-core` static verifier for OS-free portable zerolang cores (`arch-x86_64`
+ * and `arch-aarch64`).
+ *
+ * Enforces:
+ * - Fail-closed decoding via zerolang's existing x86-64 and AArch64 decoders.
+ * - Zero raw syscalls (`syscall`/`svc`), zero `std`, zero AArch64 `x18`/`w18`, zero
+ *   indirect branches/calls, zero x86-64 below-SP red-zone accesses, zero dynamic SP moves.
+ * - Direct `call`/`bl` only into declared `allowed_host_slots` (`0..32`), refusing
+ *   reserved slots (`33..63`), undeclared slots, and non-call jumps into the host table.
+ * - Balanced stack depth at every CFG join and `ret`, AArch64 16 B `sp` alignment at
+ *   every `bl`/`ret`, callee-saved preservation across `ret`, cycle-free internal call
+ *   graph, and static total stack depth `<= MAX_PORTABLE_STACK_BYTES` (192 KiB).
+ * - Full post-call clobber tracking including `xmm`/`ymm`/`zmm`/`k0..k7` on x86-64 and
+ *   `x1..x17`, `x30`, `v0..v7`, `v16..v31`, and upper 64 bits of `v8..v15` on AArch64.
+ *
+ * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
+ */
+import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
+
+import {
+  HOST_ACTIVE_SLOT_COUNT,
+  resolveAllowedHostSlots,
+  slotIndexFromOffset,
+  type HostSlotSpec,
+} from "./host-abi.ts";
+import { MAX_PORTABLE_STACK_BYTES, type IsaId } from "./targets.ts";
+import type { CoreEntryMode } from "./receipt.ts";
+
+export type VerifyCoreOptions = {
+  readonly isa: IsaId;
+  readonly bytes: readonly number[];
+  readonly allowedHostSlots: readonly string[];
+  readonly entryMode?: CoreEntryMode;
+  readonly maxStackBytes?: number;
+};
+
+export type VerifyCoreSuccess = {
+  readonly ok: true;
+  readonly isa: IsaId;
+  readonly insnCount: number;
+  readonly functionEntries: readonly number[];
+  readonly calledHostSlots: readonly string[];
+  readonly maxStackBytes: number;
+  readonly coreMainReturns: boolean;
+};
+
+export type VerifyCoreFailure = {
+  readonly ok: false;
+  readonly code: string;
+  readonly offset: number;
+  readonly message: string;
+};
+
+export type VerifyCoreResult = VerifyCoreSuccess | VerifyCoreFailure;
+
+const X64_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+const ARM64_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+
+const X64_CALLEE_SAVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+const ARM64_CALLEE_SAVED: readonly string[] = [
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+];
+
+const X64_CALLER_SAVED_GPRS: readonly string[] = [
+  "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+];
+const ARM64_CALLER_SAVED_GPRS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+];
+
+function fail(code: string, offset: number, message: string): VerifyCoreFailure {
+  return { ok: false, code, offset, message };
+}
+
+function isRetInsn(insn: DecodedInsn): boolean {
+  return insn.opClass === "ret" || insn.branchKind === "ret";
+}
+
+function isX64CalleeSaved(reg: string): boolean {
+  for (let i = 0; i < X64_CALLEE_SAVED.length; i++) {
+    if (X64_CALLEE_SAVED[i] === reg) return true;
+  }
+  return false;
+}
+
+function isArm64CalleeSaved(reg: string): boolean {
+  for (let i = 0; i < ARM64_CALLEE_SAVED.length; i++) {
+    if (ARM64_CALLEE_SAVED[i] === reg) return true;
+  }
+  return false;
+}
+
+/** Normalizes any x86-64 GPR sub-register (`al`/`ah`/`ax`/`eax`/`rax`, `r8b`..`r15`) to its 64-bit name. */
+function normalizeX64Reg(reg: string): string {
+  if (reg === "al" || reg === "ah" || reg === "ax" || reg === "eax" || reg === "rax") return "rax";
+  if (reg === "bl" || reg === "bh" || reg === "bx" || reg === "ebx" || reg === "rbx") return "rbx";
+  if (reg === "cl" || reg === "ch" || reg === "cx" || reg === "ecx" || reg === "rcx") return "rcx";
+  if (reg === "dl" || reg === "dh" || reg === "dx" || reg === "edx" || reg === "rdx") return "rdx";
+  if (reg === "sil" || reg === "si" || reg === "esi" || reg === "rsi") return "rsi";
+  if (reg === "dil" || reg === "di" || reg === "edi" || reg === "rdi") return "rdi";
+  if (reg === "bpl" || reg === "bp" || reg === "ebp" || reg === "rbp") return "rbp";
+  if (reg === "spl" || reg === "sp" || reg === "esp" || reg === "rsp") return "rsp";
+  if (reg.startsWith("r") && reg.length >= 2) {
+    const tail = reg.slice(1);
+    const last = tail[tail.length - 1];
+    if (last === "b" || last === "w" || last === "d") {
+      const base = tail.slice(0, -1);
+      if (base === "8" || base === "9" || base === "10" || base === "11" || base === "12" || base === "13" || base === "14" || base === "15") {
+        return "r" + base;
+      }
+    }
+  }
+  return reg;
+}
+
+/** Normalizes an AArch64 GPR name (`wN` → `xN`, `wsp` → `sp`, `wzr` → `xzr`). */
+function normalizeArm64Reg(reg: string): string {
+  if (reg === "wsp") return "sp";
+  if (reg === "wzr") return "xzr";
+  if (reg.startsWith("w") && reg.length >= 2) {
+    return "x" + reg.slice(1);
+  }
+  return reg;
+}
+
+function isArm64VecReg(reg: string): boolean {
+  return reg.startsWith("v") || reg.startsWith("q") || reg.startsWith("d") || reg.startsWith("s") || reg.startsWith("h") || reg.startsWith("b");
+}
+
+function arm64VecIndex(reg: string): number {
+  if (!isArm64VecReg(reg)) return -1;
+  const n = Number.parseInt(reg.slice(1), 10);
+  if (!Number.isInteger(n) || n < 0 || n > 31) return -1;
+  return n;
+}
+
+/** Computes the exact constant change to `stackDepth` (positive = allocates stack, negative = frees stack), or `null` if dynamic/illegal. */
+function computeStackDepthDelta(isa: IsaId, insn: DecodedInsn): number | null {
+  const spName = isa === "x86_64" ? "rsp" : "sp";
+  const writesSp = insn.writesRegs.some((r) => (isa === "x86_64" ? normalizeX64Reg(r) : normalizeArm64Reg(r)) === spName);
+
+  if (insn.stackDelta !== 0) {
+    // stackDelta is signed SP change (-8 on push, -16 on sub sp, #16), so stackDepth delta is -stackDelta.
+    return -insn.stackDelta;
+  }
+
+  if (!writesSp) {
+    return 0;
+  }
+
+  // On x86-64, `sub rsp, imm` / `add rsp, imm` decode with `stackDelta === 0` and `immediate !== null`.
+  if (isa === "x86_64" && insn.opClass === "alu" && insn.dstReg === "rsp" && insn.opWidth === 64 && insn.immediate !== null && insn.srcReg === null) {
+    if (insn.opName === "sub") return insn.immediate;
+    if (insn.opName === "add") return -insn.immediate;
+  }
+
+  // Any other write to rsp/sp (register move, variable add/sub, alignment mask, 32-bit esp write) is dynamic/forbidden.
+  return null;
+}
+
+function isSelfZeroingIdiom(isa: IsaId, insn: DecodedInsn): boolean {
+  if (isa !== "x86_64") return false;
+  if (insn.memAccess.length > 0) return false;
+  if (insn.dstReg === null || insn.srcReg === null) return false;
+  if (
+    insn.opName === "xor" ||
+    insn.opName === "sub" ||
+    insn.opName === "pxor" ||
+    insn.opName === "xorps" ||
+    insn.opName === "xorpd"
+  ) {
+    return insn.dstReg === insn.srcReg;
+  }
+  if (
+    (insn.opName === "vpxor" || insn.opName === "vxorps" || insn.opName === "vxorpd" || insn.opName === "vpxord" || insn.opName === "vpxorq") &&
+    insn.srcReg2 !== null
+  ) {
+    return insn.srcReg === insn.srcReg2 && (insn.evexMask === undefined || insn.evexMask === 0);
+  }
+  return false;
+}
+
+function insnReadsFlags(isa: IsaId, insn: DecodedInsn): boolean {
+  if (insn.branchKind === "jcc" && insn.opName !== "cbz" && insn.opName !== "cbnz" && insn.opName !== "tbz" && insn.opName !== "tbnz") {
+    return true;
+  }
+  if (isa === "x86_64") {
+    if (insn.opClass === "cmov" || insn.opClass === "setcc" || insn.opName === "adc" || insn.opName === "sbb") {
+      return true;
+    }
+  } else {
+    if (insn.opName === "csel" || insn.opName === "csinc" || insn.opName === "csinv" || insn.opName === "csneg" || insn.opName === "cset" || insn.opName === "adcs" || insn.opName === "adc" || insn.opName === "sbc" || insn.opName === "sbcs") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function addX64VectorWrite(defined: Set<string>, reg: string, insn: DecodedInsn): void {
+  if (reg.startsWith("zmm")) {
+    const idx = reg.slice(3);
+    defined.add("xmm" + idx);
+    defined.add("ymm" + idx);
+    defined.add("zmm" + idx);
+    return;
+  }
+  if (reg.startsWith("ymm")) {
+    const idx = reg.slice(3);
+    defined.add("xmm" + idx);
+    defined.add("ymm" + idx);
+    return;
+  }
+  if (reg.startsWith("xmm")) {
+    const idx = reg.slice(3);
+    defined.add("xmm" + idx);
+    // VEX/EVEX 128-bit writes zero-extend upper bits of ymm/zmm.
+    if (insn.opClass.startsWith("avx") || insn.opClass.startsWith("evex")) {
+      defined.add("ymm" + idx);
+      defined.add("zmm" + idx);
+    }
+    return;
+  }
+  defined.add(reg);
+}
+
+function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boolean): void {
+  defined.delete("flags");
+  if (isa === "x86_64") {
+    for (let i = 0; i < X64_CALLER_SAVED_GPRS.length; i++) {
+      defined.delete(X64_CALLER_SAVED_GPRS[i]!);
+    }
+    for (let i = 0; i < 32; i++) {
+      const s = String(i);
+      defined.delete("xmm" + s);
+      defined.delete("ymm" + s);
+      defined.delete("zmm" + s);
+    }
+    for (let i = 0; i < 8; i++) {
+      defined.delete("k" + String(i));
+    }
+    if (!noreturn) {
+      defined.add("rax");
+    }
+    return;
+  }
+
+  for (let i = 0; i < ARM64_CALLER_SAVED_GPRS.length; i++) {
+    defined.delete(ARM64_CALLER_SAVED_GPRS[i]!);
+  }
+  for (let i = 0; i < 32; i++) {
+    const s = String(i);
+    if (i >= 8 && i <= 15) {
+      // AArch64 ABI preserves lower 64 bits of v8..v15 (d8..d15), clobbers upper 64 bits.
+      defined.delete("v" + s + "_hi");
+    } else {
+      defined.delete("v" + s + "_lo");
+      defined.delete("v" + s + "_hi");
+    }
+  }
+  if (!noreturn) {
+    defined.add("x0");
+  }
+}
+
+function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
+  const s = new Set<string>();
+  if (isa === "x86_64") {
+    s.add("rsp");
+    s.add("rdi");
+    if (!isMain) {
+      for (let i = 1; i < X64_ARG_REGS.length; i++) s.add(X64_ARG_REGS[i]!);
+    }
+    for (let i = 0; i < X64_CALLEE_SAVED.length; i++) s.add(X64_CALLEE_SAVED[i]!);
+  } else {
+    s.add("sp");
+    s.add("x0");
+    if (!isMain) {
+      for (let i = 1; i < ARM64_ARG_REGS.length; i++) s.add(ARM64_ARG_REGS[i]!);
+    }
+    for (let i = 0; i < ARM64_CALLEE_SAVED.length; i++) s.add(ARM64_CALLEE_SAVED[i]!);
+    for (let i = 8; i <= 15; i++) s.add("v" + String(i) + "_lo");
+  }
+  return s;
+}
+
+function initialPreservedCalleeSaved(isa: IsaId): Set<string> {
+  const s = new Set<string>();
+  const list = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
+  for (let i = 0; i < list.length; i++) s.add(list[i]!);
+  return s;
+}
+
+function intersectStrings(a: Set<string>, b: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const item of a) {
+    if (b.has(item)) out.add(item);
+  }
+  return out;
+}
+
+function intersectSlotMap(a: Map<number, string>, b: Map<number, string>): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const [k, v] of a) {
+    if (b.get(k) === v) out.set(k, v);
+  }
+  return out;
+}
+
+function sameStringSet(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function sameSlotMap(a: Map<number, string>, b: Map<number, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (b.get(k) !== v) return false;
+  }
+  return true;
+}
+
+/** Extracts read register keys to check against `definedRegs` for one instruction. */
+function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
+  if (isSelfZeroingIdiom(isa, insn)) return [];
+  const keys: string[] = [];
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const raw = insn.readsRegs[i]!;
+    if (isa === "x86_64") {
+      if (raw === "rip" || raw === "rsp") continue;
+      if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
+        keys.push(raw);
+      } else {
+        keys.push(normalizeX64Reg(raw));
+      }
+    } else {
+      const norm = normalizeArm64Reg(raw);
+      if (norm === "sp" || norm === "xzr") continue;
+      const vi = arm64VecIndex(norm);
+      if (vi >= 0) {
+        keys.push("v" + String(vi) + "_lo");
+        if (insn.opWidth > 64 || insn.srcWidth > 64) {
+          keys.push("v" + String(vi) + "_hi");
+        }
+      } else {
+        keys.push(norm);
+      }
+    }
+  }
+  if (isa === "x86_64" && insn.evexMask !== undefined && insn.evexMask > 0) {
+    keys.push("k" + String(insn.evexMask));
+  }
+  if (insnReadsFlags(isa, insn)) {
+    keys.push("flags");
+  }
+  return keys;
+}
+
+type InternalCallEdge = {
+  readonly calleeOffset: number;
+  readonly depthAtCall: number;
+  readonly callSiteOffset: number;
+};
+
+type FunctionAnalysis = {
+  readonly entryOffset: number;
+  readonly localMaxStackBytes: number;
+  readonly hasRet: boolean;
+  readonly internalCalls: readonly InternalCallEdge[];
+};
+
+type FlowState = {
+  defined: Set<string>;
+  preserved: Set<string>;
+  savedSlots: Map<number, string>;
+};
+
+/**
+ * Verifies a portable core (`arch-x86_64` or `arch-aarch64`) against Phase 2 `verify-core`
+ * CFG, ABI, clobber, host-slot, and stack-ceiling invariants.
+ */
+export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
+  const isa = opts.isa;
+  const bytes = opts.bytes;
+  if (bytes.length === 0) {
+    return fail("core-empty", 0, "portable core byte stream must not be empty");
+  }
+
+  const maxAllowedStack = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
+  if (!Number.isInteger(maxAllowedStack) || maxAllowedStack < 0 || maxAllowedStack > MAX_PORTABLE_STACK_BYTES) {
+    return fail(
+      "core-stack-ceiling-invalid",
+      0,
+      `maxStackBytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+    );
+  }
+
+  const slotResolution = resolveAllowedHostSlots(opts.allowedHostSlots);
+  if (!slotResolution.ok) {
+    return fail(slotResolution.code, 0, slotResolution.message);
+  }
+  const allowedSlotByIndex = new Map<number, HostSlotSpec>();
+  for (let i = 0; i < slotResolution.slots.length; i++) {
+    const s = slotResolution.slots[i]!;
+    allowedSlotByIndex.set(s.index, s);
+  }
+
+  const decoded = isa === "x86_64" ? decodeLeaf(bytes) : decodeArm64Leaf(bytes);
+  if (!decoded.ok) {
+    return fail(decoded.code, decoded.offset, decoded.message);
+  }
+  const insns = decoded.insns;
+  if (insns.length === 0) {
+    return fail("core-empty", 0, "decoded portable core contains zero instructions");
+  }
+
+  const indexByOffset = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    indexByOffset.set(insns[i]!.offset, i);
+  }
+
+  // Pass 1: Instruction-level portable floor + branch/call target validation.
+  const calledSlotNames = new Set<string>();
+  const internalEntrySet = new Set<number>([0]);
+  const stackDeltas: number[] = new Array(insns.length).fill(0);
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+
+    if (insn.opClass === "syscall" || insn.opName === "syscall" || insn.opName === "svc") {
+      return fail(
+        "core-raw-syscall-forbidden",
+        insn.offset,
+        `raw ${insn.opName} at 0x${insn.offset.toString(16)} is forbidden in portable cores; call a host-abi slot instead`,
+      );
+    }
+
+    if (isa === "x86_64" && insn.opName === "std") {
+      return fail(
+        "core-df-forbidden",
+        insn.offset,
+        `std at 0x${insn.offset.toString(16)} is forbidden; portable cores must preserve DF=0`,
+      );
+    }
+
+    if (isa === "aarch64") {
+      for (let r = 0; r < insn.readsRegs.length; r++) {
+        const reg = normalizeArm64Reg(insn.readsRegs[r]!);
+        if (reg === "x18") {
+          return fail("core-platform-reg-forbidden", insn.offset, `reading platform register x18/w18 at 0x${insn.offset.toString(16)} is forbidden`);
+        }
+      }
+      for (let r = 0; r < insn.writesRegs.length; r++) {
+        const reg = normalizeArm64Reg(insn.writesRegs[r]!);
+        if (reg === "x18") {
+          return fail("core-platform-reg-forbidden", insn.offset, `writing platform register x18/w18 at 0x${insn.offset.toString(16)} is forbidden`);
+        }
+      }
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const ma = insn.memAccess[m]!;
+        if ((ma.base !== null && normalizeArm64Reg(ma.base) === "x18") || (ma.index !== null && normalizeArm64Reg(ma.index) === "x18")) {
+          return fail("core-platform-reg-forbidden", insn.offset, `addressing via platform register x18/w18 at 0x${insn.offset.toString(16)} is forbidden`);
+        }
+      }
+    }
+
+    if (isa === "x86_64" && insn.opClass !== "push") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const ma = insn.memAccess[m]!;
+        if (ma.base === "rsp" && ma.disp < 0) {
+          return fail(
+            "core-red-zone-forbidden",
+            insn.offset,
+            `below-SP red-zone memory access [rsp${String(ma.disp)}] at 0x${insn.offset.toString(16)} is forbidden in portable cores`,
+          );
+        }
+      }
+    }
+
+    const delta = computeStackDepthDelta(isa, insn);
+    if (delta === null) {
+      return fail(
+        "core-dynamic-stack-forbidden",
+        insn.offset,
+        `dynamic or non-constant stack pointer modification '${insn.opName}' at 0x${insn.offset.toString(16)} is forbidden`,
+      );
+    }
+    stackDeltas[i] = delta;
+
+    if (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") {
+      if (insn.branchTarget === null) {
+        return fail(
+          "core-indirect-branch-forbidden",
+          insn.offset,
+          `indirect ${insn.branchKind} at 0x${insn.offset.toString(16)} is forbidden in portable cores`,
+        );
+      }
+      const target = insn.branchTarget;
+      if (target < 0) {
+        if (insn.branchKind !== "call") {
+          return fail(
+            "core-host-slot-must-call",
+            insn.offset,
+            `${insn.branchKind} to negative host-table offset ${String(target)} at 0x${insn.offset.toString(16)} is forbidden; use direct call/bl`,
+          );
+        }
+        const slotIdx = slotIndexFromOffset(target);
+        if (slotIdx < 0) {
+          return fail(
+            "core-branch-out-of-range",
+            insn.offset,
+            `call target ${String(target)} at 0x${insn.offset.toString(16)} does not align to any host trampoline slot`,
+          );
+        }
+        if (slotIdx >= HOST_ACTIVE_SLOT_COUNT) {
+          return fail(
+            "core-reserved-host-slot",
+            insn.offset,
+            `call to reserved host slot ${String(slotIdx)} (offset ${String(target)}) at 0x${insn.offset.toString(16)} is forbidden`,
+          );
+        }
+        const allowedSpec = allowedSlotByIndex.get(slotIdx);
+        if (allowedSpec === undefined) {
+          return fail(
+            "core-disallowed-host-slot",
+            insn.offset,
+            `call to undeclared host slot ${String(slotIdx)} at 0x${insn.offset.toString(16)} is not in allowed_host_slots`,
+          );
+        }
+        calledSlotNames.add(allowedSpec.name);
+      } else {
+        if (target >= bytes.length) {
+          return fail(
+            "core-branch-out-of-range",
+            insn.offset,
+            `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} is outside core [0, 0x${bytes.length.toString(16)})`,
+          );
+        }
+        if (!indexByOffset.has(target)) {
+          return fail(
+            "core-branch-mid-insn",
+            insn.offset,
+            `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} lands mid-instruction`,
+          );
+        }
+        if (insn.branchKind === "call") {
+          internalEntrySet.add(target);
+        }
+      }
+    }
+  }
+
+  // Pass 2: Per-function CFG, constant stack depth, alignment, callee-saved, and post-call clobber verification.
+  const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
+  const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
+
+  for (let fi = 0; fi < entryOffsets.length; fi++) {
+    const entryOff = entryOffsets[fi]!;
+    const entryIdx = indexByOffset.get(entryOff);
+    if (entryIdx === undefined) {
+      return fail("core-branch-mid-insn", entryOff, `function entry 0x${entryOff.toString(16)} is not an instruction boundary`);
+    }
+
+    // 2a: Discover reachable intra-procedural instruction indices and enforce constant stack depth at every join/loop.
+    const depthAtEntry = new Map<number, number>();
+    const activeStack = new Set<number>();
+    const succMap = new Map<number, number[]>();
+    const internalCalls: InternalCallEdge[] = [];
+    let localMaxStack = 0;
+    let hasRet = false;
+
+    const dfsStack = (idx: number, curDepth: number): VerifyCoreFailure | null => {
+      const existing = depthAtEntry.get(idx);
+      if (existing !== undefined) {
+        if (existing !== curDepth) {
+          const insnOff = insns[idx]!.offset;
+          if (activeStack.has(idx)) {
+            return fail(
+              "core-loop-stack-drift",
+              insnOff,
+              `loop back-edge to 0x${insnOff.toString(16)} drifts stack depth (${String(existing)} B vs ${String(curDepth)} B)`,
+            );
+          }
+          return fail(
+            "core-stack-join-mismatch",
+            insnOff,
+            `CFG join at 0x${insnOff.toString(16)} disagrees on stack depth (${String(existing)} B vs ${String(curDepth)} B)`,
+          );
+        }
+        return null;
+      }
+
+      depthAtEntry.set(idx, curDepth);
+      if (curDepth > localMaxStack) localMaxStack = curDepth;
+      activeStack.add(idx);
+
+      const insn = insns[idx]!;
+      const nextDepth = curDepth + stackDeltas[idx]!;
+      if (nextDepth < 0) {
+        return fail(
+          "core-stack-underflow",
+          insn.offset,
+          `stack depth became negative (${String(nextDepth)} B) after '${insn.opName}' at 0x${insn.offset.toString(16)}`,
+        );
+      }
+      if (nextDepth > localMaxStack) localMaxStack = nextDepth;
+
+      const succs: number[] = [];
+      if (isRetInsn(insn)) {
+        hasRet = true;
+        if (nextDepth !== 0) {
+          return fail(
+            "core-unbalanced-ret",
+            insn.offset,
+            `ret at 0x${insn.offset.toString(16)} exits with unbalanced stack depth ${String(nextDepth)} B (must be 0 B)`,
+          );
+        }
+        if (isa === "aarch64" && nextDepth % 16 !== 0) {
+          return fail("core-sp-unaligned", insn.offset, `ret at 0x${insn.offset.toString(16)} has unaligned SP`);
+        }
+      } else if (insn.branchKind === "call") {
+        const target = insn.branchTarget as number;
+        if (isa === "aarch64" && nextDepth % 16 !== 0) {
+          return fail(
+            "core-sp-unaligned",
+            insn.offset,
+            `bl at 0x${insn.offset.toString(16)} called with 16-byte-unaligned SP (stack depth ${String(nextDepth)} B)`,
+          );
+        }
+        let isNoReturn = false;
+        if (target < 0) {
+          const slotIdx = slotIndexFromOffset(target);
+          const spec = allowedSlotByIndex.get(slotIdx);
+          if (spec !== undefined && spec.noreturn) {
+            isNoReturn = true;
+          }
+        } else {
+          internalCalls.push({
+            calleeOffset: target,
+            depthAtCall: nextDepth,
+            callSiteOffset: insn.offset,
+          });
+        }
+        if (!isNoReturn) {
+          if (idx + 1 >= insns.length) {
+            return fail("core-fallthrough-past-end", insn.offset, `call at 0x${insn.offset.toString(16)} falls through past end of core`);
+          }
+          succs.push(idx + 1);
+        }
+      } else if (insn.branchKind === "jmp") {
+        const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
+        succs.push(targetIdx);
+      } else if (insn.branchKind === "jcc") {
+        const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
+        if (idx + 1 >= insns.length) {
+          return fail("core-fallthrough-past-end", insn.offset, `conditional branch at 0x${insn.offset.toString(16)} falls through past end of core`);
+        }
+        succs.push(idx + 1);
+        if (targetIdx !== idx + 1) succs.push(targetIdx);
+      } else {
+        if (idx + 1 >= insns.length) {
+          return fail("core-fallthrough-past-end", insn.offset, `instruction at 0x${insn.offset.toString(16)} falls through past end of core without ret or host_exit`);
+        }
+        succs.push(idx + 1);
+      }
+
+      succMap.set(idx, succs);
+      for (let si = 0; si < succs.length; si++) {
+        const err = dfsStack(succs[si]!, nextDepth);
+        if (err !== null) return err;
+      }
+
+      activeStack.delete(idx);
+      return null;
+    };
+
+    const stackErr = dfsStack(entryIdx, 0);
+    if (stackErr !== null) return stackErr;
+
+    // 2b: Forward dataflow over defined registers & callee-saved preservation.
+    const inState = new Map<number, FlowState>();
+    const isMain = entryOff === 0;
+    inState.set(entryIdx, {
+      defined: initialDefinedRegs(isa, isMain),
+      preserved: initialPreservedCalleeSaved(isa),
+      savedSlots: new Map<number, string>(),
+    });
+
+    const worklist: number[] = [entryIdx];
+    const inQueue = new Set<number>([entryIdx]);
+
+    const stepInsn = (idx: number, state: FlowState): { readonly next: FlowState } | VerifyCoreFailure => {
+      const insn = insns[idx]!;
+      const curDepth = depthAtEntry.get(idx) as number;
+      const nextDepth = curDepth + stackDeltas[idx]!;
+
+      // Check register reads against currently defined set.
+      const reads = requiredReadKeys(isa, insn);
+      for (let ri = 0; ri < reads.length; ri++) {
+        const key = reads[ri]!;
+        if (!state.defined.has(key)) {
+          return fail(
+            "core-clobbered-reg-read",
+            insn.offset,
+            `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} reads undefined or post-call-clobbered register '${key}'`,
+          );
+        }
+      }
+
+      // If this is a host call, also check all argument registers required by the slot signature.
+      if (insn.branchKind === "call" && (insn.branchTarget as number) < 0) {
+        const slotIdx = slotIndexFromOffset(insn.branchTarget as number);
+        const spec = allowedSlotByIndex.get(slotIdx)!;
+        const argRegs = isa === "x86_64" ? X64_ARG_REGS : ARM64_ARG_REGS;
+        for (let ai = 0; ai < spec.args.length; ai++) {
+          const argReg = argRegs[ai]!;
+          if (!state.defined.has(argReg)) {
+            return fail(
+              "core-clobbered-reg-read",
+              insn.offset,
+              `host call '${spec.name}' at 0x${insn.offset.toString(16)} reads undefined/clobbered argument register '${argReg}' (${spec.args[ai]!.name})`,
+            );
+          }
+        }
+      }
+
+      // Check ret callee-saved preservation.
+      if (isRetInsn(insn)) {
+        const calleeList = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
+        for (let ci = 0; ci < calleeList.length; ci++) {
+          const reg = calleeList[ci]!;
+          if (!state.preserved.has(reg)) {
+            return fail(
+              "core-callee-saved-clobbered",
+              insn.offset,
+              `ret at 0x${insn.offset.toString(16)} returns without restoring callee-saved register '${reg}'`,
+            );
+          }
+        }
+      }
+
+      const nextDefined = new Set<string>(state.defined);
+      const nextPreserved = new Set<string>(state.preserved);
+      const nextSlots = new Map<number, string>(state.savedSlots);
+
+      if (insn.branchKind === "call") {
+        const target = insn.branchTarget as number;
+        let isNoReturn = false;
+        if (target < 0) {
+          const spec = allowedSlotByIndex.get(slotIndexFromOffset(target));
+          if (spec !== undefined && spec.noreturn) isNoReturn = true;
+        }
+        applyPostCallClobbers(isa, nextDefined, isNoReturn);
+        if (isa === "aarch64") {
+          nextPreserved.delete("x30");
+        }
+        return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
+      }
+
+      // Track stack-slot saves and restores of entry callee-saved registers.
+      if (isa === "x86_64" && insn.opClass === "push" && insn.readsRegs.length === 1) {
+        const pushed = normalizeX64Reg(insn.readsRegs[0]!);
+        const slotOff = nextDepth; // distance below function-entry SP
+        if (isX64CalleeSaved(pushed) && state.preserved.has(pushed)) {
+          nextSlots.set(slotOff, pushed);
+        } else {
+          nextSlots.delete(slotOff);
+        }
+      } else if (isa === "x86_64" && insn.opClass === "pop" && insn.writesRegs.length === 1) {
+        const popped = normalizeX64Reg(insn.writesRegs[0]!);
+        const slotOff = curDepth;
+        const saved = state.savedSlots.get(slotOff);
+        nextSlots.delete(slotOff);
+        if (saved !== undefined && saved === popped) {
+          nextPreserved.add(popped);
+        } else if (isX64CalleeSaved(popped)) {
+          nextPreserved.delete(popped);
+        }
+      } else if (isa === "aarch64" && (insn.opName === "stp" || insn.opName === "str") && insn.memAccess.length > 0) {
+        const ma = insn.memAccess[0]!;
+        if (ma.base === "sp" && ma.index === null) {
+          const off0 =
+            insn.writeback === "pre"
+              ? nextDepth
+              : insn.writeback === "post"
+                ? curDepth
+                : curDepth - ma.disp;
+          if (insn.opWidth === 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
+            const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
+            const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
+            if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
+            else nextSlots.delete(off0);
+            if (isArm64CalleeSaved(r1) && state.preserved.has(r1)) nextSlots.set(off0 - 8, r1);
+            else nextSlots.delete(off0 - 8);
+          } else if (insn.opWidth === 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
+            const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
+            if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
+            else nextSlots.delete(off0);
+          } else {
+            // Non-64-bit store to stack invalidates any overlapping saved 8-byte slot.
+            const storeLo = off0 - ma.width;
+            const storeHi = off0;
+            for (const slotOff of Array.from(nextSlots.keys())) {
+              if (slotOff - 8 < storeHi && storeLo < slotOff) {
+                nextSlots.delete(slotOff);
+              }
+            }
+          }
+        }
+      } else if (isa === "aarch64" && (insn.opName === "ldp" || insn.opName === "ldr") && insn.memAccess.length > 0) {
+        const ma = insn.memAccess[0]!;
+        if (ma.base === "sp" && ma.index === null) {
+          const off0 =
+            insn.writeback === "pre"
+              ? nextDepth
+              : insn.writeback === "post"
+                ? curDepth
+                : curDepth - ma.disp;
+          if (insn.opWidth === 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
+            const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
+            const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
+            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+            else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
+            if (state.savedSlots.get(off0 - 8) === r1) nextPreserved.add(r1);
+            else if (isArm64CalleeSaved(r1)) nextPreserved.delete(r1);
+          } else if (insn.opWidth === 64 && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
+            const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
+            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+            else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
+          } else {
+            for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+              const w = normalizeArm64Reg(insn.writesRegs[wi]!);
+              if (isArm64CalleeSaved(w)) nextPreserved.delete(w);
+            }
+          }
+        }
+      } else {
+        // Any general store to stack invalidates overlapping 8-byte saved slots; any direct write to a callee-saved reg marks it modified.
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          const ma = insn.memAccess[m]!;
+          if (ma.kind === "write" || ma.kind === "readwrite") {
+            if (ma.base === (isa === "x86_64" ? "rsp" : "sp") && ma.index === null) {
+              const storeHi = curDepth - ma.disp;
+              const storeLo = storeHi - ma.width;
+              for (const slotOff of Array.from(nextSlots.keys())) {
+                if (slotOff - 8 < storeHi && storeLo < slotOff) {
+                  nextSlots.delete(slotOff);
+                }
+              }
+            } else {
+              // Unknown base store might alias stack slots in Phase 2 (before Phase 3 write-safety region tracking).
+              nextSlots.clear();
+            }
+          }
+        }
+        for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+          const w = isa === "x86_64" ? normalizeX64Reg(insn.writesRegs[wi]!) : normalizeArm64Reg(insn.writesRegs[wi]!);
+          if (isa === "x86_64" ? isX64CalleeSaved(w) : isArm64CalleeSaved(w)) {
+            nextPreserved.delete(w);
+          }
+        }
+      }
+
+      // Whenever the stack shrinks, invalidate any saved slot that now lies below SP.
+      if (nextDepth < curDepth) {
+        for (const slotOff of Array.from(nextSlots.keys())) {
+          if (slotOff > nextDepth) {
+            nextSlots.delete(slotOff);
+          }
+        }
+      }
+
+      // Apply defined-register writes.
+      for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+        const raw = insn.writesRegs[wi]!;
+        if (isa === "x86_64") {
+          if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
+            addX64VectorWrite(nextDefined, raw, insn);
+          } else {
+            nextDefined.add(normalizeX64Reg(raw));
+          }
+        } else {
+          const norm = normalizeArm64Reg(raw);
+          const vi = arm64VecIndex(norm);
+          if (vi >= 0) {
+            nextDefined.add("v" + String(vi) + "_lo");
+            if (insn.opWidth > 64) {
+              nextDefined.add("v" + String(vi) + "_hi");
+            }
+          } else if (norm !== "xzr") {
+            nextDefined.add(norm);
+          }
+        }
+      }
+
+      if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
+        nextDefined.add("flags");
+      } else if (insn.flagEffect === "clobber") {
+        nextDefined.delete("flags");
+      }
+
+      return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
+    };
+
+    while (worklist.length > 0) {
+      const idx = worklist.shift()!;
+      inQueue.delete(idx);
+      const state = inState.get(idx)!;
+      const stepRes = stepInsn(idx, state);
+      if ("ok" in stepRes) return stepRes;
+      const outState = stepRes.next;
+
+      const succs = succMap.get(idx) ?? [];
+      for (let si = 0; si < succs.length; si++) {
+        const sIdx = succs[si]!;
+        const prevIn = inState.get(sIdx);
+        if (prevIn === undefined) {
+          inState.set(sIdx, {
+            defined: new Set<string>(outState.defined),
+            preserved: new Set<string>(outState.preserved),
+            savedSlots: new Map<number, string>(outState.savedSlots),
+          });
+          if (!inQueue.has(sIdx)) {
+            worklist.push(sIdx);
+            inQueue.add(sIdx);
+          }
+        } else {
+          const mergedDef = intersectStrings(prevIn.defined, outState.defined);
+          const mergedPres = intersectStrings(prevIn.preserved, outState.preserved);
+          const mergedSlots = intersectSlotMap(prevIn.savedSlots, outState.savedSlots);
+          if (
+            !sameStringSet(mergedDef, prevIn.defined) ||
+            !sameStringSet(mergedPres, prevIn.preserved) ||
+            !sameSlotMap(mergedSlots, prevIn.savedSlots)
+          ) {
+            inState.set(sIdx, {
+              defined: mergedDef,
+              preserved: mergedPres,
+              savedSlots: mergedSlots,
+            });
+            if (!inQueue.has(sIdx)) {
+              worklist.push(sIdx);
+              inQueue.add(sIdx);
+            }
+          }
+        }
+      }
+    }
+
+    // Re-check every reachable instruction at its converged fixpoint state.
+    for (const [idx, state] of inState) {
+      const checkRes = stepInsn(idx, state);
+      if ("ok" in checkRes) return checkRes;
+    }
+
+    fnAnalysisByOffset.set(entryOff, {
+      entryOffset: entryOff,
+      localMaxStackBytes: localMaxStack,
+      hasRet,
+      internalCalls,
+    });
+  }
+
+  // Pass 3: Static call-graph cycle refusal & total worst-case stack ceiling check.
+  const callPushBytes = isa === "x86_64" ? 8 : 0;
+  const memoStack = new Map<number, number>();
+  const visiting = new Set<number>();
+
+  const computeTotalStack = (fnOff: number): number | VerifyCoreFailure => {
+    const cached = memoStack.get(fnOff);
+    if (cached !== undefined) return cached;
+    if (visiting.has(fnOff)) {
+      return fail(
+        "core-recursion-forbidden",
+        fnOff,
+        `recursive call cycle detected at function offset 0x${fnOff.toString(16)}; recursion is forbidden in portable cores`,
+      );
+    }
+    visiting.add(fnOff);
+    const fn = fnAnalysisByOffset.get(fnOff);
+    if (fn === undefined) {
+      return fail("core-branch-out-of-range", fnOff, `missing function analysis for offset 0x${fnOff.toString(16)}`);
+    }
+    let worst = fn.localMaxStackBytes;
+    for (let ci = 0; ci < fn.internalCalls.length; ci++) {
+      const edge = fn.internalCalls[ci]!;
+      const calleeStack = computeTotalStack(edge.calleeOffset);
+      if (typeof calleeStack !== "number") return calleeStack;
+      const totalThroughCall = edge.depthAtCall + callPushBytes + calleeStack;
+      if (totalThroughCall > worst) worst = totalThroughCall;
+    }
+    visiting.delete(fnOff);
+    memoStack.set(fnOff, worst);
+    return worst;
+  };
+
+  const totalStack = computeTotalStack(0);
+  if (typeof totalStack !== "number") return totalStack;
+  if (totalStack > maxAllowedStack) {
+    return fail(
+      "core-stack-ceiling-exceeded",
+      0,
+      `static worst-case stack depth ${String(totalStack)} B exceeds portable ceiling ${String(maxAllowedStack)} B`,
+    );
+  }
+
+  const mainAnalysis = fnAnalysisByOffset.get(0)!;
+  if (opts.entryMode === "leaf") {
+    if (calledSlotNames.size > 0) {
+      return fail("core-leaf-host-call-forbidden", 0, "leaf entryMode cannot call host-abi slots");
+    }
+    if (!mainAnalysis.hasRet) {
+      return fail("core-leaf-missing-ret", 0, "leaf entryMode must have at least one reachable ret");
+    }
+  }
+  return {
+    ok: true,
+    isa,
+    insnCount: insns.length,
+    functionEntries: entryOffsets,
+    calledHostSlots: Array.from(calledSlotNames).sort(),
+    maxStackBytes: totalStack,
+    coreMainReturns: mainAnalysis.hasRet,
+  };
+}
