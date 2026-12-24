@@ -356,6 +356,57 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   });
   assert.equal(partialOverlap.ok, false);
   if (!partialOverlap.ok) assert.equal(partialOverlap.code, "core-callee-saved-clobbered");
+
+  // Security Review (1): x86-64 `pop rsp` loads arbitrary SP from memory and must be refused.
+  const popRsp = verifyCore({
+    isa: "x86_64",
+    bytes: [0x57, 0x5c, 0xc3], // push rdi; pop rsp; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(popRsp.ok, false);
+  if (!popRsp.ok) assert.equal(popRsp.code, "core-dynamic-stack-forbidden");
+
+  // Security Review (2): AArch64 `ret x0` (any non-x30 return register) is an indirect branch (including in leaf mode).
+  const retX0Leaf = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x00, 0x5f, 0xd6], // ret x0
+    allowedHostSlots: [],
+    entryMode: "leaf",
+  });
+  assert.equal(retX0Leaf.ok, false);
+  if (!retX0Leaf.ok) assert.equal(retX0Leaf.code, "core-indirect-branch-forbidden");
+
+  const retX0Core = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x00, 0x5f, 0xd6], // ret x0
+    allowedHostSlots: [],
+  });
+  assert.equal(retX0Core.ok, false);
+  if (!retX0Core.ok) assert.equal(retX0Core.code, "core-indirect-branch-forbidden");
+
+  // Security Review (3a): AArch64 non-SP `ldr x30, [x0]` must fall back to generic handling and clobber preserved x30.
+  const nonSpLdrX30 = verifyCore({
+    isa: "aarch64",
+    bytes: [0x1e, 0x00, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6], // ldr x30, [x0]; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(nonSpLdrX30.ok, false);
+  if (!nonSpLdrX30.ok) assert.equal(nonSpLdrX30.code, "core-callee-saved-clobbered");
+
+  // Security Review (3b): AArch64 non-SP aliased `str x0, [x0]` must clear saved stack slots so ldp cannot forge preserved x30.
+  const aliasedStrArm = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0: stp x29, x30, [sp, #-16]!
+      0x00, 0x00, 0x00, 0xf9, // 4: str x0, [x0] (unknown-base store may alias saved x30 slot!)
+      ...arm64Bl(8, slotOffset(6)), // 8: bl host_clock_mono_ns
+      0xfd, 0x7b, 0xc1, 0xa8, // 12: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 16: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(aliasedStrArm.ok, false);
+  if (!aliasedStrArm.ok) assert.equal(aliasedStrArm.code, "core-callee-saved-clobbered");
 });
 
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {

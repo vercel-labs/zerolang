@@ -143,9 +143,29 @@ function computeStackDepthDelta(isa: IsaId, insn: DecodedInsn): number | null {
   const spName = isa === "x86_64" ? "rsp" : "sp";
   const writesSp = insn.writesRegs.some((r) => (isa === "x86_64" ? normalizeX64Reg(r) : normalizeArm64Reg(r)) === spName);
 
+  // `pop rsp` loads an arbitrary value into `rsp` from memory; never treat it as a constant stack adjust.
+  if (isa === "x86_64" && insn.opClass === "pop" && writesSp) {
+    return null;
+  }
+
   if (insn.stackDelta !== 0) {
-    // stackDelta is signed SP change (-8 on push, -16 on sub sp, #16), so stackDepth delta is -stackDelta.
-    return -insn.stackDelta;
+    // Only trust a non-zero stackDelta for constant SP-adjusting forms (never arbitrary loads into SP).
+    if (isa === "x86_64") {
+      if (insn.opClass === "push" || insn.opClass === "pop") {
+        return -insn.stackDelta;
+      }
+      return null;
+    }
+    if (
+      insn.opClass === "alu" ||
+      insn.opName === "stp" ||
+      insn.opName === "ldp" ||
+      insn.opName === "str" ||
+      insn.opName === "ldr"
+    ) {
+      return -insn.stackDelta;
+    }
+    return null;
   }
 
   if (!writesSp) {
@@ -493,6 +513,18 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     }
     stackDeltas[i] = delta;
 
+    // On AArch64, `ret Xn` with any register other than `x30` is an indirect branch.
+    if (isa === "aarch64" && isRetInsn(insn)) {
+      const targetReg = insn.readsRegs.length === 1 ? normalizeArm64Reg(insn.readsRegs[0]!) : "";
+      if (targetReg !== "x30") {
+        return fail(
+          "core-indirect-branch-forbidden",
+          insn.offset,
+          `ret ${targetReg.length > 0 ? targetReg : "(non-x30)"} at 0x${insn.offset.toString(16)} is an indirect branch; only ret x30 is allowed`,
+        );
+      }
+    }
+
     if (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") {
       if (insn.branchTarget === null) {
         return fail(
@@ -764,7 +796,10 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
 
       // Track stack-slot saves and restores of entry callee-saved registers.
+      // Any load/store that does not match an exact SP-based fast path MUST run the generic fallback.
+      let handledCalleeSlot = false;
       if (isa === "x86_64" && insn.opClass === "push" && insn.readsRegs.length === 1) {
+        handledCalleeSlot = true;
         const pushed = normalizeX64Reg(insn.readsRegs[0]!);
         const slotOff = nextDepth; // distance below function-entry SP
         if (isX64CalleeSaved(pushed) && state.preserved.has(pushed)) {
@@ -773,6 +808,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           nextSlots.delete(slotOff);
         }
       } else if (isa === "x86_64" && insn.opClass === "pop" && insn.writesRegs.length === 1) {
+        handledCalleeSlot = true;
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
         const slotOff = curDepth;
         const saved = state.savedSlots.get(slotOff);
@@ -782,66 +818,73 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         } else if (isX64CalleeSaved(popped)) {
           nextPreserved.delete(popped);
         }
-      } else if (isa === "aarch64" && (insn.opName === "stp" || insn.opName === "str") && insn.memAccess.length > 0) {
+      } else if (
+        isa === "aarch64" &&
+        (insn.opName === "stp" || insn.opName === "str") &&
+        insn.memAccess.length >= 1 &&
+        insn.memAccess.every((m) => m.base === "sp" && m.index === null)
+      ) {
+        handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        if (ma.base === "sp" && ma.index === null) {
-          const off0 =
-            insn.writeback === "pre"
-              ? nextDepth
-              : insn.writeback === "post"
-                ? curDepth
-                : curDepth - ma.disp;
-          if (insn.opWidth === 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
-            const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
-            const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
-            if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
-            else nextSlots.delete(off0);
-            if (isArm64CalleeSaved(r1) && state.preserved.has(r1)) nextSlots.set(off0 - 8, r1);
-            else nextSlots.delete(off0 - 8);
-          } else if (insn.opWidth === 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
-            const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
-            if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
-            else nextSlots.delete(off0);
-          } else {
-            // Non-64-bit store to stack invalidates any overlapping saved 8-byte slot.
-            const storeLo = off0 - ma.width;
-            const storeHi = off0;
-            for (const slotOff of Array.from(nextSlots.keys())) {
-              if (slotOff - 8 < storeHi && storeLo < slotOff) {
-                nextSlots.delete(slotOff);
-              }
-            }
+        const off0 =
+          insn.writeback === "pre"
+            ? nextDepth
+            : insn.writeback === "post"
+              ? curDepth
+              : curDepth - ma.disp;
+        // Invalidate any previously saved 8-byte slot overlapping this store range first.
+        const storeWidth = insn.opName === "stp" ? ma.width * 2 : ma.width;
+        const storeHi = off0;
+        const storeLo = off0 - storeWidth;
+        for (const slotOff of Array.from(nextSlots.keys())) {
+          if (slotOff - 8 < storeHi && storeLo < slotOff) {
+            nextSlots.delete(slotOff);
           }
         }
-      } else if (isa === "aarch64" && (insn.opName === "ldp" || insn.opName === "ldr") && insn.memAccess.length > 0) {
+        if (insn.opWidth === 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
+          const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
+          const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
+          if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
+          if (isArm64CalleeSaved(r1) && state.preserved.has(r1)) nextSlots.set(off0 - 8, r1);
+        } else if (insn.opWidth === 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
+          const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
+          if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
+        }
+      } else if (
+        isa === "aarch64" &&
+        (insn.opName === "ldp" || insn.opName === "ldr") &&
+        insn.memAccess.length >= 1 &&
+        insn.memAccess.every((m) => m.base === "sp" && m.index === null)
+      ) {
+        handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        if (ma.base === "sp" && ma.index === null) {
-          const off0 =
-            insn.writeback === "pre"
-              ? nextDepth
-              : insn.writeback === "post"
-                ? curDepth
-                : curDepth - ma.disp;
-          if (insn.opWidth === 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
-            const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-            const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
-            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
-            else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
-            if (state.savedSlots.get(off0 - 8) === r1) nextPreserved.add(r1);
-            else if (isArm64CalleeSaved(r1)) nextPreserved.delete(r1);
-          } else if (insn.opWidth === 64 && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
-            const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
-            else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
-          } else {
-            for (let wi = 0; wi < insn.writesRegs.length; wi++) {
-              const w = normalizeArm64Reg(insn.writesRegs[wi]!);
-              if (isArm64CalleeSaved(w)) nextPreserved.delete(w);
-            }
+        const off0 =
+          insn.writeback === "pre"
+            ? nextDepth
+            : insn.writeback === "post"
+              ? curDepth
+              : curDepth - ma.disp;
+        if (insn.opWidth === 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
+          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
+          const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
+          if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+          else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
+          if (state.savedSlots.get(off0 - 8) === r1) nextPreserved.add(r1);
+          else if (isArm64CalleeSaved(r1)) nextPreserved.delete(r1);
+        } else if (insn.opWidth === 64 && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
+          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
+          if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+          else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
+        } else {
+          for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+            const w = normalizeArm64Reg(insn.writesRegs[wi]!);
+            if (isArm64CalleeSaved(w)) nextPreserved.delete(w);
           }
         }
-      } else {
-        // Any general store to stack invalidates overlapping 8-byte saved slots; any direct write to a callee-saved reg marks it modified.
+      }
+
+      if (!handledCalleeSlot) {
+        // Any general store to stack invalidates overlapping 8-byte saved slots; unknown-base stores clear all saved slots.
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
           if (ma.kind === "write" || ma.kind === "readwrite") {
