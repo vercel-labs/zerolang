@@ -645,7 +645,9 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   }
   if (req.fixtureDir !== undefined && req.fixtureDir.length > 0) {
     args.push("--fixture-dir");
-    args.push(req.fixtureDir);
+    /* On a Windows host the guest is WSL2 and sees the same directory under /mnt/<drive>, so the
+     * name handed to the helper is the guest's, not the host's. */
+    args.push(guestPath(req.fixtureDir));
   }
   if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
     args.push("--pipe-in");

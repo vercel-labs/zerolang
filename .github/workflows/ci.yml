@@ -80,8 +80,8 @@ jobs:
         # run that proves less, so it is checked here by name.
         run: |
           set -euo pipefail
-          node scripts/run-cases.ts catalog/sys/open | tee /tmp/open-cases.txt
-          grep -qE '^open@0\.0\.0 +executed +2 / +2' /tmp/open-cases.txt || {
+          node scripts/run-cases.ts catalog/sys | tee /tmp/sys-cases.txt
+          grep -qE '^open@0\.0\.0 +executed +2 / +2' /tmp/sys-cases.txt || {
             echo "the guest helper could not enter a root on this runner, so path cases did not run" >&2
             exit 1
           }
