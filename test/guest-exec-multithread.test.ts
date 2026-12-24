@@ -697,3 +697,147 @@ test(
     }
   },
 );
+
+test(
+  "guest-exec multi-thread security regression: concurrent worker SIGURG flood still enforces wall-clock deadline",
+  { skip: !IS_X64_LINUX || !hasClang() },
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "zerolang-sigflood-"));
+    try {
+      const srcPath = join(dir, "sigflood.c");
+      const binPath = join(dir, "sigflood.elf");
+      writeFileSync(
+        srcPath,
+        [
+          "#define _GNU_SOURCE",
+          "#include <sched.h>",
+          "#include <signal.h>",
+          "#include <stdatomic.h>",
+          "#include <stdint.h>",
+          "#include <string.h>",
+          "#include <sys/mman.h>",
+          "#include <sys/syscall.h>",
+          "#include <unistd.h>",
+          "",
+          "static atomic_int g_ready = 0;",
+          "static void on_sig(int sig) { (void)sig; }",
+          "",
+          "static inline void fast_tgkill(int tgid, int tid, int sig) {",
+          "  long ret;",
+          "  __asm__ volatile(",
+          '    "syscall"',
+          '    : "=a"(ret)',
+          '    : "a"(234L), "D"((long)tgid), "S"((long)tid), "d"((long)sig)',
+          '    : "rcx", "r11", "memory"',
+          "  );",
+          "  (void)ret;",
+          "}",
+          "",
+          "static inline int fast_gettid(void) {",
+          "  long ret;",
+          '  __asm__ volatile("syscall" : "=a"(ret) : "a"(186L) : "rcx", "r11", "memory");',
+          "  return (int)ret;",
+          "}",
+          "",
+          "static inline int fast_getpid(void) {",
+          "  long ret;",
+          '  __asm__ volatile("syscall" : "=a"(ret) : "a"(39L) : "rcx", "r11", "memory");',
+          "  return (int)ret;",
+          "}",
+          "",
+          "static void worker_flood(void *arg) {",
+          "  (void)arg;",
+          "  int self = fast_getpid();",
+          "  int tid = fast_gettid();",
+          "  atomic_fetch_add(&g_ready, 1);",
+          "  while (atomic_load(&g_ready) < 15) {}",
+          "  for (;;) {",
+          "    fast_tgkill(self, tid, SIGURG);",
+          "    fast_tgkill(self, tid, SIGALRM);",
+          "    fast_tgkill(self, tid, SIGPIPE);",
+          "  }",
+          "}",
+          "",
+          "static long raw_clone_thread(void (*fn)(void *), void *arg, uint64_t flags, void *stack_top) {",
+          "  long ret;",
+          "  uint64_t *sp = (uint64_t *)((uintptr_t)stack_top & ~(uintptr_t)15);",
+          "  sp[-1] = (uint64_t)(uintptr_t)arg;",
+          "  sp[-2] = (uint64_t)(uintptr_t)fn;",
+          "  void *child_sp = &sp[-2];",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "popq %%rax\\n\\t"',
+          '    "popq %%rdi\\n\\t"',
+          '    "call *%%rax\\n\\t"',
+          '    "movq $60, %%rax\\n\\t"',
+          '    "xorq %%rdi, %%rdi\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret) : "r"(flags), "r"(child_sp) : "rdi","rsi","rdx","r10","r8","rcx","r11","memory"',
+          "  );",
+          "  return ret;",
+          "}",
+          "",
+          "int main(void) {",
+          "  struct sigaction sa;",
+          "  memset(&sa, 0, sizeof sa);",
+          "  sa.sa_handler = on_sig;",
+          "  sigaction(SIGURG, &sa, NULL);",
+          "  sigaction(SIGALRM, &sa, NULL);",
+          "  sigaction(SIGPIPE, &sa, NULL);",
+          "  uint64_t flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM;",
+          "  for (int i = 1; i < 15; i++) {",
+          "    uint8_t *stk = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+          "    if (stk == MAP_FAILED) return 90;",
+          "    if (raw_clone_thread(worker_flood, (void *)(uintptr_t)i, flags, stk + 65536) <= 0) return 91;",
+          "  }",
+          "  worker_flood((void *)0);",
+          "  return 0;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const cc = spawnSync("clang", ["-O2", "-fPIE", "-static-pie", "-o", binPath, srcPath], {
+        encoding: "utf8",
+      });
+      assert.equal(cc.status, 0, cc.stderr);
+
+      const guestBin = join(process.cwd(), "dist", "guest-exec");
+      const started = Date.now();
+      const res = spawnSync(
+        guestBin,
+        [
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          binPath,
+          "--elf-mode",
+          "static-pie",
+          "--allow-syscalls",
+          "runtime-go",
+          "--timeout-ms",
+          "150",
+          "--cpu-ms",
+          "5000",
+        ],
+        { encoding: "utf8", timeout: 1500 },
+      );
+      const elapsedMs = Date.now() - started;
+      assert.equal(res.signal, null, `guest-exec hung past wall-clock deadline (${String(elapsedMs)} ms)`);
+      assert.equal(res.status, 0, res.stderr || res.stdout);
+      const j = JSON.parse(res.stdout);
+      assert.equal(j.outcome, "timeout", `expected timeout under SIGURG flood, got ${String(j.outcome)}`);
+      assert.ok(elapsedMs < 1000, `wall-clock deadline took too long (${String(elapsedMs)} ms)`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
