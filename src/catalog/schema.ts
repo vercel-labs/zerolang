@@ -172,7 +172,7 @@ export type StructPtrParam = {
 export type FloatParam = {
   reg: string;
   name: string;
-  kind: "f32" | "vec4f";
+  kind: "f32" | "f64" | "vec4f";
   finite_only?: boolean;
 };
 
@@ -208,7 +208,7 @@ export type PtrAliasReturn = {
 export type FloatReturn = {
   reg: string;
   name: string;
-  kind: "f32" | "vec4f";
+  kind: "f32" | "f64" | "vec4f";
   finite_only?: boolean;
 };
 
@@ -649,7 +649,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        const isFloatKind = kind === "f32" || kind === "vec4f";
+        const isFloatKind = kind === "f32" || kind === "f64" || kind === "vec4f";
         if (isFloatKind) {
           if (!isV2) {
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
@@ -684,7 +684,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         seenParamNames.push(name);
 
-        if (kind === "f32" || kind === "vec4f") {
+        if (kind === "f32" || kind === "f64" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
           const rawFinite = objGet(item, "finite_only");
           let finiteOnly: boolean | undefined = undefined;
@@ -847,7 +847,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        const isFloatKind = kind === "f32" || kind === "vec4f";
+        const isFloatKind = kind === "f32" || kind === "f64" || kind === "vec4f";
         if (isFloatKind) {
           if (!isV2) {
             errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
@@ -882,7 +882,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         seenRetNames.push(name);
 
-        if (kind === "f32" || kind === "vec4f") {
+        if (kind === "f32" || kind === "f64" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);
           const rawFinite = objGet(item, "finite_only");
           let finiteOnly: boolean | undefined = undefined;

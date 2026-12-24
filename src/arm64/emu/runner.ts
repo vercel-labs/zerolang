@@ -76,6 +76,25 @@ export type Arm64CoverageSink = {
   onCodeTampered?: () => void;
 };
 
+export type EmuForeignRoRegion = {
+  va: number;
+  bytes: Uint8Array;
+};
+
+export type EmuU64Arg = {
+  lo: number;
+  hi: number;
+};
+
+export type EmuForeignLeafOptions = {
+  abiId: "aapcs64" | "go-internal" | "go-abi0";
+  signatureId: "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64" | "u64-to-u64";
+  callerStackBytes: number;
+  u64Arg?: EmuU64Arg;
+  codeVa: number;
+  roRegions: readonly EmuForeignRoRegion[];
+};
+
 export type EmuLeafOptions = {
   code: Uint8Array;
   stdin: Uint8Array;
@@ -87,6 +106,7 @@ export type EmuLeafOptions = {
   watchpoints?: readonly EmuWatchpoint[];
   verified: boolean;
   coverage?: Arm64CoverageSink | null;
+  foreign?: EmuForeignLeafOptions | null;
 };
 
 export type EmuElfOptions = {
@@ -231,13 +251,64 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   }
 
   const mem = new EmuMemory(opts.limits.rssBytes);
-  const codeMapSize: number = roundPage(opts.code.length);
-  if (!mem.mapPages(CODE_BASE, codeMapSize, PERM_R | PERM_X, true)) {
-    return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
+  const foreign = opts.foreign ?? null;
+  let codeBase: number = CODE_BASE;
+  let codeMapSize: number = roundPage(opts.code.length);
+  if (foreign !== null && (foreign.roRegions.length > 0 || foreign.codeVa !== 0)) {
+    const codePageLo = Math.floor(foreign.codeVa / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    const codePageHi = Math.ceil((foreign.codeVa + opts.code.length) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    let spanLo = codePageLo;
+    let spanHi = codePageHi;
+    const roRanges: { lo: number; hi: number; va: number; bytes: Uint8Array }[] = [];
+    for (let r = 0; r < foreign.roRegions.length; r++) {
+      const reg = foreign.roRegions[r] as EmuForeignRoRegion;
+      if (reg.bytes.length === 0) continue;
+      const rLo = Math.floor(reg.va / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+      const rHi = Math.ceil((reg.va + reg.bytes.length) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+      if (rLo < codePageHi && codePageLo < rHi) {
+        return errorReply("elf-layout", "rodata page overlaps leaf code page");
+      }
+      for (let q = 0; q < roRanges.length; q++) {
+        const prev = roRanges[q] as { lo: number; hi: number };
+        if (rLo < prev.hi && prev.lo < rHi) {
+          return errorReply("elf-layout", "rodata regions overlap in page range");
+        }
+      }
+      if (rLo < spanLo) spanLo = rLo;
+      if (rHi > spanHi) spanHi = rHi;
+      roRanges.push({ lo: rLo, hi: rHi, va: reg.va, bytes: reg.bytes });
+    }
+    if (spanHi - spanLo > 0x06000000) {
+      return errorReply("elf-layout", "foreign code/rodata span exceeds emulator address window");
+    }
+    const codePageMapped = CODE_BASE + (codePageLo - spanLo);
+    codeMapSize = codePageHi - codePageLo;
+    codeBase = CODE_BASE + (foreign.codeVa - spanLo);
+    if (!mem.mapPages(codePageMapped, codeMapSize, PERM_R | PERM_X, true)) {
+      return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
+    }
+    mem.fillPattern(codePageMapped, codeMapSize, AARCH64_ARCH.trapPattern);
+    mem.loadBytes(codeBase, opts.code, 0, opts.code.length);
+    mem.addRegionRecord("code", PERM_R | PERM_X, codePageMapped, codeMapSize, 0);
+    for (let r = 0; r < roRanges.length; r++) {
+      const rr = roRanges[r] as { lo: number; hi: number; va: number; bytes: Uint8Array };
+      const rPageMapped = CODE_BASE + (rr.lo - spanLo);
+      const rDataMapped = CODE_BASE + (rr.va - spanLo);
+      const rLen = rr.hi - rr.lo;
+      if (!mem.mapPages(rPageMapped, rLen, PERM_R, true)) {
+        return errorReply("rss-limit-exceeded", "rodata exceeds rss limit");
+      }
+      mem.loadBytes(rDataMapped, rr.bytes, 0, rr.bytes.length);
+      mem.addRegionRecord("rodata", PERM_R, rPageMapped, rLen, 0);
+    }
+  } else {
+    if (!mem.mapPages(CODE_BASE, codeMapSize, PERM_R | PERM_X, true)) {
+      return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
+    }
+    mem.fillPattern(CODE_BASE, codeMapSize, AARCH64_ARCH.trapPattern);
+    mem.loadBytes(CODE_BASE, opts.code, 0, opts.code.length);
+    mem.addRegionRecord("code", PERM_R | PERM_X, CODE_BASE, codeMapSize, 0);
   }
-  mem.fillPattern(CODE_BASE, codeMapSize, AARCH64_ARCH.trapPattern);
-  mem.loadBytes(CODE_BASE, opts.code, 0, opts.code.length);
-  mem.addRegionRecord("code", PERM_R | PERM_X, CODE_BASE, codeMapSize, 0);
 
   const inputMapSize: number = roundPage(opts.stdin.length);
   if (!mem.mapPages(INPUT_BASE, inputMapSize, PERM_R, true)) {
@@ -262,7 +333,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   const execBreaks: ArmedExecBreak[] = [];
   for (let i = 0; i < breakOffsets.length; i++) {
     const off: number = breakOffsets[i] as number;
-    const addr: number = CODE_BASE + off;
+    const addr: number = codeBase + off;
     const slot: number = hwSlots.length;
     hwSlots.push({ slot, kind: "execute", addr: formatAddr(addr), len: 4, offset: off, hits: 0 });
     execBreaks.push({ slot, addr, offset: off });
@@ -277,11 +348,63 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   }
 
   const cpu = new Arm64Cpu();
-  cpu.setRegAddr(0, inputAddr, false);
-  cpu.setRegAddr(1, opts.stdin.length, false);
+  let entrySp: number = STACK_BASE + LEAF_STACK_SIZE;
+  let abi0RetOff: number = -1;
+  if (foreign !== null) {
+    const prefix = foreign.abiId === "go-internal" || foreign.abiId === "go-abi0" ? 8 : 0;
+    const reserve = Math.ceil((prefix + foreign.callerStackBytes) / 16) * 16;
+    entrySp = STACK_BASE + LEAF_STACK_SIZE - reserve;
+    if (foreign.abiId === "go-abi0") {
+      const writeU64PairSlot = (addr: number, lo: number, hi: number): void => {
+        const tmp = new Uint8Array(8);
+        const uLo = lo >>> 0;
+        const uHi = hi >>> 0;
+        tmp[0] = uLo & 0xff;
+        tmp[1] = (uLo >>> 8) & 0xff;
+        tmp[2] = (uLo >>> 16) & 0xff;
+        tmp[3] = (uLo >>> 24) & 0xff;
+        tmp[4] = uHi & 0xff;
+        tmp[5] = (uHi >>> 8) & 0xff;
+        tmp[6] = (uHi >>> 16) & 0xff;
+        tmp[7] = (uHi >>> 24) & 0xff;
+        mem.loadBytes(addr, tmp, 0, 8);
+      };
+      const writeU64Slot = (addr: number, val: number): void => {
+        writeU64PairSlot(addr, val >>> 0, Math.floor(val / 0x100000000) >>> 0);
+      };
+      if (foreign.signatureId === "u64-to-u64") {
+        const arg = foreign.u64Arg;
+        writeU64PairSlot(entrySp + 8, arg !== undefined ? arg.lo : 0, arg !== undefined ? arg.hi : 0);
+        abi0RetOff = 16;
+      } else if (foreign.signatureId === "bytes-slice-to-u64") {
+        writeU64Slot(entrySp + 8, inputAddr);
+        writeU64Slot(entrySp + 16, opts.stdin.length);
+        writeU64Slot(entrySp + 24, opts.stdin.length);
+        abi0RetOff = 32;
+      } else {
+        writeU64Slot(entrySp + 8, inputAddr);
+        writeU64Slot(entrySp + 16, opts.stdin.length);
+        abi0RetOff = 24;
+      }
+    } else if (foreign.signatureId === "u64-to-u64") {
+      const arg = foreign.u64Arg;
+      cpu.xLo[0] = arg !== undefined ? arg.lo >>> 0 : 0;
+      cpu.xHi[0] = arg !== undefined ? arg.hi >>> 0 : 0;
+    } else if (foreign.signatureId === "bytes-slice-to-u64") {
+      cpu.setRegAddr(0, inputAddr, false);
+      cpu.setRegAddr(1, opts.stdin.length, false);
+      cpu.setRegAddr(2, opts.stdin.length, false);
+    } else {
+      cpu.setRegAddr(0, inputAddr, false);
+      cpu.setRegAddr(1, opts.stdin.length, false);
+    }
+  } else {
+    cpu.setRegAddr(0, inputAddr, false);
+    cpu.setRegAddr(1, opts.stdin.length, false);
+  }
   cpu.setRegAddr(30, RETURN_SENTINEL, false);
-  cpu.setRegAddr(31, STACK_BASE + LEAF_STACK_SIZE, true);
-  cpu.setPc(CODE_BASE);
+  cpu.setRegAddr(31, entrySp, true);
+  cpu.setPc(codeBase);
 
   const trace: TraceStep[] = [];
   const hwHits: GuestHwHit[] = [];
@@ -309,7 +432,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
 
   while (true) {
     const pc: number = cpu.getPc();
-    if (pc === RETURN_SENTINEL) {
+    if (pc === RETURN_SENTINEL && cpu.lastInsnWasRet) {
       outcome = "returned";
       ok = true;
       exit = 0;
@@ -349,22 +472,22 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         sigName = signalName(SIGKILL);
         break;
       }
-      const off: number = pc >= CODE_BASE && pc < CODE_BASE + codeMapSize ? pc - CODE_BASE : -1;
+      const off: number = pc >= codeBase && pc < codeBase + opts.code.length ? pc - codeBase : -1;
       trace.push(cpu.snapshotTraceStep(off));
     }
 
     const st: number = stepCpu(cpu, mem);
     totalSteps += 1;
     if (cov !== null && (st === STEP_OK || st === STEP_SVC)) {
-      if (pc >= CODE_BASE && pc < CODE_BASE + opts.code.length) {
-        const execOff: number = pc - CODE_BASE;
+      if (pc >= codeBase && pc < codeBase + opts.code.length) {
+        const execOff: number = pc - codeBase;
         cov.onInsn(execOff);
         if (cpu.lastBranchDecision >= 0) {
           cov.onBranch(execOff, cpu.lastBranchDecision === 1);
         }
       }
-      if (cpu.lastCallTarget >= CODE_BASE && cpu.lastCallTarget < CODE_BASE + opts.code.length) {
-        cov.onEntry(cpu.lastCallTarget - CODE_BASE);
+      if (cpu.lastCallTarget >= codeBase && cpu.lastCallTarget < codeBase + opts.code.length) {
+        cov.onEntry(cpu.lastCallTarget - codeBase);
       }
     }
 
@@ -372,7 +495,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     if (mem.pendingWatches.length > 0) {
       const postPc: number = cpu.getPc();
       const postOff: number | null =
-        postPc >= CODE_BASE && postPc < CODE_BASE + opts.code.length ? postPc - CODE_BASE : null;
+        postPc >= codeBase && postPc < codeBase + opts.code.length ? postPc - codeBase : null;
       for (let i = 0; i < mem.pendingWatches.length; i++) {
         const trig = mem.pendingWatches[i] as { slot: number; addr: number };
         const slotRec = hwSlots[trig.slot] as GuestHwSlot;
@@ -417,7 +540,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       continue;
     }
 
-    const faultOff: number | null = pc >= CODE_BASE && pc < CODE_BASE + opts.code.length ? pc - CODE_BASE : null;
+    const faultOff: number | null = pc >= codeBase && pc < codeBase + opts.code.length ? pc - codeBase : null;
     if (st === STEP_SVC) {
       outcome = "seccomp";
       ok = false;
@@ -455,8 +578,16 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     break;
   }
 
-  const x0Lo: number = cpu.xLo[0] as number;
-  const x0Hi: number = cpu.xHi[0] as number;
+  let x0Lo: number = cpu.xLo[0] as number;
+  let x0Hi: number = cpu.xHi[0] as number;
+  if (outcome === "returned" && abi0RetOff >= 0) {
+    const lo = mem.readU32(entrySp + abi0RetOff);
+    const hi = mem.readU32(entrySp + abi0RetOff + 4);
+    if (lo !== null && hi !== null) {
+      x0Lo = lo;
+      x0Hi = hi;
+    }
+  }
   const limitsEcho: GuestLimitsEcho = {
     timeoutMs: opts.limits.timeoutMs,
     cpuMs: opts.limits.cpuMs,
@@ -500,9 +631,9 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       fs: true,
     },
     addresses: {
-      code: formatAddr(CODE_BASE),
+      code: formatAddr(codeBase),
       input: formatAddr(inputAddr),
-      stackTop: formatAddr(STACK_BASE + LEAF_STACK_SIZE),
+      stackTop: formatAddr(entrySp),
     },
     limits: limitsEcho,
     steps: opts.trace ? trace.length : 0,

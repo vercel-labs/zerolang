@@ -195,8 +195,8 @@ caller runs with a contract attached.
 | `elf-symbol-not-found`, `elf-symbol-empty`, `elf-symbol-not-executable`, `elf-symbol-ambiguous`, `elf-symbol-ifunc` | <Num>1</Num> | A requested `--elf --symbol` is absent, zero-sized/undefined, outside executable file-backed segments, ambiguous without `--symbol-va`, or an `STT_GNU_IFUNC` resolver |
 | `elf-reloc-in-slice`, `elf-reloc-unsupported`, `elf-reloc-conflict`, `elf-rodata-limit` | <Num>1</Num> | A dynamic relocation intersects the selected symbol or read-only segment, uses an unsupported tag or type, disagrees between `PT_DYNAMIC` and `PT_LOAD`/relocation sections, or read-only `PT_LOAD` segments overlap in file range or exceed extraction limits |
 | `return-address-overlap`, `caller-stack-oob`, `uninitialized-caller-slot`, `abi-violation` | <Num>1</Num> | An opt-in foreign ABI routine accesses the unwaivable return-address prefix at `[entry_sp + 0 .. 7]`, reaches past `--caller-stack-bytes`, reads an uninitialized caller spill or result slot before writing it on all paths, or violates an ABI return invariant such as `go-internal` `xmm15 == 0` |
-| `unsupported-foreign-abi`, `unsupported-foreign-signature`, `invalid-caller-stack-bytes` | <Num>2</Num> | `--abi` does not match the target architecture, `--signature` is outside the closed signature allowlist, or `--caller-stack-bytes` is not a multiple of 8 within `[0, 4096]` |
-| `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
+| `unsupported-foreign-abi`, `unsupported-foreign-signature`, `invalid-caller-stack-bytes`, `subject-digest-mismatch` | <Num>2</Num> | `--abi` does not match the target architecture, `--signature` is outside the closed signature allowlist, `--caller-stack-bytes` is not a multiple of 8 within `[0, 4096]`, or `ForeignSymbolSubject.verification_subject_digest` drifted before host execution |
+| `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter`, `elf-shared-lib` | <Num>1</Num> | The image would need relocation, holds a dynamic section in strict mode, asks for an interpreter, or declares a `DT_NEEDED` shared-library dependency under `--elf-mode static-pie` |
 | `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
@@ -214,6 +214,7 @@ caller runs with a contract attached.
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
 | `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
+| `memory-boundary-unavailable` | <Num>2</Num> | `--max-virtual-bytes` exceeds `--rss-bytes`, but delegated cgroup v2 memory enforcement is unavailable on this host and `--allow-advisory-rss` was not passed |
 | `cpu-feature-missing` | <Num>2</Num> | The host CPU lacks a feature the guest's code needs, so the verified leaf or image never starts. The detail names the missing features |
 | `cpu-scan-undecodable` | <Num>2</Num> | The helper cannot decode the code it must scan for the CPU level, so it refuses before a guest starts |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |

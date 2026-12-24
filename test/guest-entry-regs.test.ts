@@ -419,7 +419,7 @@ test("extra return traps from a rewritten return stub fault and never overflow c
   if (reply === null) return;
   assert.equal(reply.error, "");
   assert.equal(reply.run.ok, false, "extra return traps must not report a clean return");
-  assert.equal(reply.run.outcome, "fault", "extra return traps must be treated as a guest fault");
+  assert.equal(reply.run.outcome, "seccomp", "mprotect(RWX) on the return stub is stopped by the mandatory PROT_EXEC seccomp guard");
   assert.ok((reply.run.calls?.length ?? 0) <= 2, "call results must not exceed the requested call count");
   assert.ok((reply.run.calls?.length ?? 0) <= 64, "call results must never exceed MAX_CALLS");
 
@@ -431,8 +431,8 @@ test("extra return traps from a rewritten return stub fault and never overflow c
   );
   if (single === null) return;
   assert.equal(single.error, "");
-  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fault");
-  assert.equal(single.run.outcome, "fault");
+  assert.equal(single.run.ok, false, "extra return traps in single-call mode must also fail");
+  assert.equal(single.run.outcome, "seccomp");
 });
 
 // mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; mov edx, 4 ; syscall ; ret

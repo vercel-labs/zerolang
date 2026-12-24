@@ -35,9 +35,16 @@ the registers before each instruction.
 
 | Flag | Applies to | Default | Meaning |
 | --- | --- | --- | --- |
-| `--code <path>` | both | required | The leaf as a file of raw bytes |
-| `--code-hex <hex>` | both | required | The leaf as hex pairs with no spaces |
-| `--target <id>` | both | `linux-x86_64` | Target architecture: `linux-x86_64` or `linux-aarch64` |
+| `--code <path>` | both | one of `--code`, `--code-hex`, or `--elf` | The leaf as a file of raw bytes |
+| `--code-hex <hex>` | both | one of `--code`, `--code-hex`, or `--elf` | The leaf as hex pairs with no spaces |
+| `--elf <path>` | both | one of `--code`, `--code-hex`, or `--elf` | ELF64 binary to extract one relocation-free function symbol from (requires `--symbol`). Maps verified read-only `PT_LOAD` segments at preserved relative VAs and adds `elf_symbol` provenance |
+| `--symbol <name>` | both | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | both | none | Disambiguate a duplicate symbol name inside `--elf` |
+| `--abi <id>` | both | target default (`sysv` or `aapcs64`) | Foreign ABI entry stub for `--elf` (`sysv`, `aapcs64`, `go-internal`, `go-abi0`) |
+| `--signature <id>` | both | `buf-len-to-u64` | Foreign leaf signature (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`, `u64-to-u64`) |
+| `--caller-stack-bytes <n>` | both | <Num>0</Num> | Caller-owned stack window in bytes above the return-address prefix (multiple of 8 up to 4096) |
+| `--u64-arg <int\|0xhex>` | both | <Num>0</Num> | 64-bit integer argument for `--signature u64-to-u64` |
+| `--target <id>` | both | `linux-x86_64` | Target architecture: `linux-x86_64` or `linux-aarch64` (auto-detected from `--elf`) |
 | `--stdin <path>` | both | empty | Input bytes for `rdi`/`rsi` (x86-64) or `x0`/`x1` (AArch64) |
 | `--stdin-hex <hex>` | both | empty | Input bytes as a hex string |
 | `--timeout-ms <n>` | both | <Num>2000</Num> | Wall-clock limit |
@@ -54,7 +61,7 @@ the registers before each instruction.
 | `--watch-addr <addr:len:rw>` | both | none | Stops after the instruction that touches that address |
 | `--json` | both | always JSON | Accepted |
 
-Exactly one of `--code` or `--code-hex` is required. A limit above the helper's ceiling is lowered
+Exactly one of `--code`, `--code-hex`, or `--elf` (with `--symbol`) is required. A limit above the helper's ceiling is lowered
 to the ceiling. The ceilings are 60000 ms of wall clock, 60000 ms of CPU, 256 MiB of memory, and
 1 MiB of `stdout`.
 
@@ -190,7 +197,11 @@ nothing runs. `--project` and `--unverified` together are a usage error.
 | `--stdin <path>`, `--stdin-hex <hex>` | empty | The input, on descriptor zero |
 | `--fixture-dir <dir>` | none | The one directory the guest may read, read-only. `fixture.path` in the report names the path to open |
 | `--output-dir <dir>` | none | Optional directory mounted read-write at `/output` for guest output files |
-| `--allow-syscalls <list>` | `elf-static` | A profile or a list of names the guest may issue |
+| `--elf-mode <mode>` | `strict` | ELF admission mode: `strict` (zero-relocation static images) or `static-pie` (admits `ET_DYN` with `PT_DYNAMIC` and zero `DT_NEEDED`, still refusing `PT_INTERP`) |
+| `--max-virtual-bytes <bytes>` | omitted | Decouples `RLIMIT_AS` from `--rss-bytes` using a kernel-enforced transient cgroup v2 leaf (`memory.max`, `memory.swap.max = 0`, `memory.oom.group = 1`) attached before the child maps any guest page, refusing with `memory-boundary-unavailable` if delegated cgroup v2 memory control is unavailable |
+| `--allow-advisory-rss` | off | Opt-in weaker fallback that polls `/proc/<pid>/statm` when `--max-virtual-bytes` is requested on a host without delegated cgroup v2, reporting `memoryEnforcement: "advisory-poll"` |
+| `--cgroup-root <dir>` | auto | Verified delegated cgroup v2 parent directory under `/sys/fs/cgroup` for transient guest memory cgroups |
+| `--allow-syscalls <list>` | `elf-static` | A profile (`elf-static`, `runtime-libc`, `leaf`) or a list of syscall names. Both named profiles and custom lists enforce mandatory BPF guards banning `PROT_EXEC` on `mmap`/`mprotect`, restricting `prctl` to read-only/name options, and returning `ENOSYS` for `clone3`. Under `runtime-libc`, `SIGALRM` and `SIGPIPE` are delivered to the guest while fatal signals always terminate as faults |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--max-input <n>` | <Num>1048576</Num> | The largest input the helper reads |
 | `--stack-bytes <n>` | <Num>65536</Num> | The stack, with a guard page below it |

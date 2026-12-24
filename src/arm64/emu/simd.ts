@@ -880,6 +880,51 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
       return STEP_OK;
     }
+    // SADDLP (u=0,op=2), UADDLP (u=1,op=2), SADALP (u=0,op=6), UADALP (u=1,op=6), size in 0..2
+    if ((opcode === 2 || opcode === 6) && size <= 2) {
+      const accumulate: boolean = opcode === 6;
+      if (accumulate) readVecBytes(cpu.v, rd, VEC_BYTES_B);
+      const dstSize: number = size + 1;
+      const dstLanes: number = totalBytes >>> dstSize;
+      if (size === 2) {
+        for (let i = 0; i < dstLanes; i++) {
+          const e0: number = readLane(VEC_BYTES_A, i * 2, 2);
+          const e1: number = readLane(VEC_BYTES_A, i * 2 + 1, 2);
+          const hi0: number = u === 0 && (e0 & 0x80000000) !== 0 ? 0xffffffff : 0;
+          const hi1: number = u === 0 && (e1 & 0x80000000) !== 0 ? 0xffffffff : 0;
+          i64Add(e0, hi0, e1, hi1);
+          let sumLo: number = I64_OUT[0] as number;
+          let sumHi: number = I64_OUT[1] as number;
+          if (accumulate) {
+            const accLo: number = readLane(VEC_BYTES_B, i * 2, 2);
+            const accHi: number = readLane(VEC_BYTES_B, i * 2 + 1, 2);
+            i64Add(accLo, accHi, sumLo, sumHi);
+            sumLo = I64_OUT[0] as number;
+            sumHi = I64_OUT[1] as number;
+          }
+          writeLane(VEC_BYTES_R, i * 2, 2, sumLo);
+          writeLane(VEC_BYTES_R, i * 2 + 1, 2, sumHi);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+      for (let i = 0; i < dstLanes; i++) {
+        const raw0: number = readLane(VEC_BYTES_A, i * 2, size);
+        const raw1: number = readLane(VEC_BYTES_A, i * 2 + 1, size);
+        const e0: number = u === 0 ? signExtLane(raw0, size) : raw0;
+        const e1: number = u === 0 ? signExtLane(raw1, size) : raw1;
+        let sum: number = (e0 + e1) | 0;
+        if (accumulate) {
+          const old: number = readLane(VEC_BYTES_B, i, dstSize);
+          sum = (old + sum) >>> 0;
+        } else {
+          sum = sum >>> 0;
+        }
+        writeLane(VEC_BYTES_R, i, dstSize, sum);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
     // XTN / XTN2 (u=0, opcode=0x12, size in 0..2)
     if (u === 0 && opcode === 0x12 && size <= 2) {
       const dstElemBytes: number = 1 << size;

@@ -672,12 +672,11 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
     }),
   );
   assert.equal(lintScoped["isError"], false);
-  assert.equal(
-    (asObject((asObject(lintScoped["structuredContent"]) as JsonObject)["report"]) as JsonObject)[
-      "experimental"
-    ],
-    "hex-index",
-  );
+  const lintScopedReport = asObject(
+    (asObject(lintScoped["structuredContent"]) as JsonObject)["report"],
+  ) as JsonObject;
+  assert.equal(lintScopedReport["ok"], true);
+  assert.equal("experimental" in lintScopedReport, false);
 
   const lintBad = await client.result(client.call("zero_lint", { file: badHex }));
   assert.equal(lintBad["isError"], true);
@@ -720,12 +719,11 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
     }),
   );
   assert.equal(searchOk["isError"], false);
-  assert.equal(
-    (asObject((asObject(searchOk["structuredContent"]) as JsonObject)["report"]) as JsonObject)[
-      "experimental"
-    ],
-    "hex-index",
-  );
+  const searchOkReport = asObject(
+    (asObject(searchOk["structuredContent"]) as JsonObject)["report"],
+  ) as JsonObject;
+  assert.equal(searchOkReport["ok"], true);
+  assert.equal("experimental" in searchOkReport, false);
 
   const searchNoFilter = await client.result(
     client.call("zero_hex_index_search", {
@@ -743,12 +741,11 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
     }),
   );
   assert.equal(sliceOk["isError"], false);
-  assert.equal(
-    (asObject((asObject(sliceOk["structuredContent"]) as JsonObject)["report"]) as JsonObject)[
-      "experimental"
-    ],
-    "hex-index",
-  );
+  const sliceOkReport = asObject(
+    (asObject(sliceOk["structuredContent"]) as JsonObject)["report"],
+  ) as JsonObject;
+  assert.equal(sliceOkReport["ok"], true);
+  assert.equal("experimental" in sliceOkReport, false);
 
   const sliceRaw = await client.result(
     client.call("zero_hex_index_slice", {

@@ -81,7 +81,7 @@ To inspect bytes directly, run `zero observe` for read-only disassembly, read `#
 ## Current scope (`v0.17.0`)
 
 - **Targets:** `linux-x86_64`, `linux-aarch64` (static PIE ELF64), and 9 WebAssembly targets (`wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` with all 67 `0xfe` atomic opcodes).
-- **CLI and agent tools:** stable `zero` CLI commands including `zero mcp` (stdio MCP server) and `zero lsp`, plus experimental `coverage`, `--experimental=hex-index`, and `--experimental=prove`.
+- **CLI and agent tools:** stable `zero` CLI commands including `index`, `search`, `slice`, `--scope`, `zero mcp` (stdio MCP server), and `zero lsp`, plus experimental `coverage` and `--experimental=prove`.
 - **Examples in the repository:** `examples/yes` (`352` B, checked) and 22 more standalone Linux CLI tools (checked), `examples/pingpong` (`6,349` B HTTP/1.1 server with 15 allowed syscalls checked and 6 pure leaves proved across 40 verification conditions), `examples/ocean` (`16,384` B static x86-64 ocean simulator, checked), and `examples/ocean-wasm` (`5,970` B `wasm32-browser` SIMD ocean simulator with 14 functions and 23 loops checked).
 - **Prebuilt releases:** 7 platforms (Linux x64 and arm64 glibc and musl, macOS arm64 and x64, Windows x64) with `CHECKSUMS.txt`.
 

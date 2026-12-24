@@ -2205,6 +2205,20 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
           st.loc = { kind: "at", offset: nextOff };
           return { ok: true, next: [st] };
         }
+      } else if ((opcode === 2 || opcode === 6) && size <= 2) {
+        // SADDLP (uBit=0,op=2), UADDLP (uBit=1,op=2), SADALP (uBit=0,op=6), UADALP (uBit=1,op=6)
+        const dstBits = laneBits * 2;
+        const numDstLanes = totalBits / dstBits;
+        const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+        const vd = opcode === 6 ? readVecIdx(st, rd) : null;
+        if (opcode === 6 && vd === null) return unmodeled(ins);
+        for (let i = 0; i < numDstLanes; i++) {
+          const e0 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2, laneBits) + ")";
+          const e1 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2 + 1, laneBits) + ")";
+          const pairSum = "(bvadd " + e0 + " " + e1 + ")";
+          const laneExpr = vd !== null ? "(bvadd " + extractLane(vd, i, dstBits) + " " + pairSum + ")" : pairSum;
+          outLanes.push(bindBv(st, dstBits, laneExpr));
+        }
       } else if (uBit === 0 && opcode === 18 && size <= 2) {
         // XTN / XTN2
         const dstBits = 8 << size;

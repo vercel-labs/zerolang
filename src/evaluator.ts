@@ -14,6 +14,7 @@ import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
 import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
+import { searchCatalog, showCatalogRoutine } from "./catalog/search.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
@@ -108,6 +109,8 @@ const USAGE: string = [
   `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
+  `  ${NAME} catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]  search verified catalog bundles`,
+  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]  inspect one catalog routine`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
@@ -1163,8 +1166,56 @@ function catalogCommand(args: readonly string[]): number {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
+  if (sub === "search") {
+    const rest: readonly string[] = args.slice(1);
+    const catalogDirArg = flagValue(rest, "--catalog-dir");
+    const targetArg = flagValue(rest, "--target");
+    const profileArg = flagValue(rest, "--profile");
+    const domainArg = flagValue(rest, "--domain");
+    const queryArg = flagValue(rest, "--q");
+    const limitArg = flagValue(rest, "--limit");
+    let limit = 5;
+    if (limitArg !== null) {
+      const parsedLimit = Number.parseInt(limitArg, 10);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 20 || String(parsedLimit) !== limitArg.trim()) {
+        return usageError("catalog search --limit must be an integer between 1 and 20");
+      }
+      limit = parsedLimit;
+    }
+    const report = searchCatalog({
+      catalogDir: catalogDirArg,
+      target: targetArg,
+      profile: profileArg,
+      domain: domainArg,
+      query: queryArg,
+      limit,
+    });
+    process.stdout.write(JSON.stringify(report) + "\n");
+    return EXIT_OK;
+  }
+  if (sub === "show") {
+    const rest: readonly string[] = args.slice(1);
+    const idArg = flagValue(rest, "--id");
+    if (idArg === null || idArg.trim().length === 0) {
+      return usageError("catalog show needs --id <domain/name[@version]>");
+    }
+    const catalogDirArg = flagValue(rest, "--catalog-dir");
+    const targetArg = flagValue(rest, "--target");
+    const includeHex = rest.indexOf("--hex") >= 0;
+    const report = showCatalogRoutine(idArg, {
+      catalogDir: catalogDirArg,
+      target: targetArg,
+      includeHex,
+    });
+    process.stdout.write(JSON.stringify(report) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (sub !== "validate") {
-    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
+    return usageError(
+      sub === ""
+        ? "catalog needs a subcommand (validate, verify, place, search, show)"
+        : `unknown catalog subcommand: ${sub}`,
+    );
   }
   const rest: readonly string[] = args.slice(1);
   const dirArg = flagValue(rest, "--dir");

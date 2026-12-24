@@ -24,7 +24,7 @@ export type PlannedExpectation =
   | { name: string; kind: "int"; dec: string; lo: number; hi: number }
   | { name: string; kind: "ptr"; buffer: string; offset: number }
   | { name: string; kind: "param"; param: string }
-  | { name: string; kind: "f32" | "vec4f"; bytes: number[]; tolerance?: number };
+  | { name: string; kind: "f32" | "f64" | "vec4f"; bytes: number[]; tolerance?: number };
 
 export type CasePlan = {
   name: string;
@@ -48,6 +48,10 @@ export type CasePlan = {
   /** The bytes the routine reads at fd 3, and what it must write to fd 4. */
   pipeIn?: string;
   pipeOut?: string;
+  /** True when the case gives the routine its output pipe and discards what it writes. */
+  pipeOutSink?: boolean;
+  /** True when the case asks for a writable mapping even though its contract reads the buffer. */
+  rwInput?: boolean;
   target: string;
 };
 
@@ -236,10 +240,10 @@ function planStep(
       params.push({ name: p.name, kind: "span", reg: p.reg, offset: buffer.offset + arg.offset, len: arg.len });
       continue;
     }
-    if (arg.kind === "f32" || arg.kind === "vec4f") {
+    if (arg.kind === "f32" || arg.kind === "f64" || arg.kind === "vec4f") {
       const bytes = bytesOf(arg.hex);
       if (bytes === null) return { ok: false, code: "case-param-hex", message: `parameter ${p.name} is not hexadecimal` };
-      const width = p.kind === "f32" ? 4 : 16;
+      const width = p.kind === "f32" ? 4 : p.kind === "f64" ? 8 : 16;
       if (bytes.length !== width) {
         return { ok: false, code: "case-param-width", message: `parameter ${p.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
       }
@@ -280,7 +284,7 @@ function planStep(
     }
     const bytes = bytesOf(expected.hex);
     if (bytes === null) return { ok: false, code: "case-return-hex", message: `return ${r.name} is not hexadecimal` };
-    const width = expected.kind === "f32" ? 4 : 16;
+    const width = expected.kind === "f32" ? 4 : expected.kind === "f64" ? 8 : 16;
     if (bytes.length !== width) {
       return { ok: false, code: "case-return-width", message: `return ${r.name} needs ${String(width)} bytes, the case gives ${String(bytes.length)}` };
     }
@@ -327,6 +331,8 @@ function planStep(
       sameProcess: one.sameProcess === true,
       pipeIn: one.pipeIn,
       pipeOut: one.pipeOut,
+      pipeOutSink: one.pipeOutSink === true,
+      rwInput: one.rwInput === true,
       target: contract.target,
     },
   };

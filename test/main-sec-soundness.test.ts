@@ -757,16 +757,16 @@ test("soundness 9: experimental-flag stripping does not consume flag values or l
     // Boolean flags like --require-padded and --no-simd must NOT swallow a following --experimental=...
     for (const boolFlag of ["--require-padded", "--no-simd", "--require-guard-gaps"]) {
       const afterBool = prepareExperimental(
-        ["node", "src/cli.ts", "validate-wasm", "--wasm", "a.wasm", boolFlag, "--experimental=hex-index"],
+        ["node", "src/cli.ts", "validate-wasm", "--wasm", "a.wasm", boolFlag, "--experimental=prove"],
         undefined,
         EXPERIMENTAL_FEATURES,
       );
-      assert.equal(afterBool.ok, true, `${boolFlag} followed by --experimental=hex-index`);
+      assert.equal(afterBool.ok, true, `${boolFlag} followed by --experimental=prove`);
       if (afterBool.ok) {
         assert.deepEqual(
           afterBool.features.map((f) => f.name),
-          ["hex-index"],
-          `${boolFlag} must not swallow --experimental=hex-index`,
+          ["prove"],
+          `${boolFlag} must not swallow --experimental=prove`,
         );
       }
     }

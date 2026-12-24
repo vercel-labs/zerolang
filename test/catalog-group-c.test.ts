@@ -49,7 +49,10 @@ const GROUP_C_ROUTINES: readonly RoutineSpec[] = [
   { id: "sys/exit", dir: "catalog/sys/exit@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 9, expectedCases: 3 },
   { id: "sys/getcwd", dir: "catalog/sys/getcwd@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
   { id: "sys/getdents64", dir: "catalog/sys/getdents64@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
-  { id: "sys/fstat", dir: "catalog/sys/fstat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
+  /* One case: a descriptor that does not exist answers EBADF. A stat of a live descriptor is not
+   * portable, because a host with a file-system boundary answers EACCES for the guest's own
+   * standard input, as the CI runner does. */
+  { id: "sys/fstat", dir: "catalog/sys/fstat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 1 },
   { id: "sys/newfstatat", dir: "catalog/sys/newfstatat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
   { id: "sys/mmap", dir: "catalog/sys/mmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
   { id: "sys/munmap", dir: "catalog/sys/munmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },

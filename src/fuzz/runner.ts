@@ -25,7 +25,7 @@ import { join } from "node:path";
 
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
-import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import { runElf, type ElfMode, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
@@ -36,6 +36,14 @@ import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 export type FuzzOptions = {
   /** The whole program, as read from disk. */
   elf: Uint8Array;
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  elfMode?: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** The path the image was read from, for the report. */
   elfPath: string;
   /** The hex source whose lines name the image's bytes, or null. */
@@ -256,6 +264,10 @@ function resolveCaseArgv(
 function guestFixturePath(options: FuzzOptions, dir: string, name: string): string {
   const probe: RunReply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv: options.argv,
     stdin: new Uint8Array(0),
     fixtureDir: dir,
@@ -289,6 +301,10 @@ function runCase(
   const argv = resolveCaseArgv(options, input, guestFilePath);
   const reply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv,
     stdin: stdinBytes,
     fixtureDir,

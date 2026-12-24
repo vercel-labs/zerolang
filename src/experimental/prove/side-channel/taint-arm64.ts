@@ -1249,7 +1249,8 @@ export function verifySideChannelArm64(
         }
         const retName = specRet !== null ? specRet.name : cr.name;
         const cls = lookupReturnClassification(secrets, retName).classification;
-        const crWidth = cr.kind === "int" ? cr.width : cr.kind === "f32" ? 32 : cr.kind === "vec4f" ? 128 : 64;
+        const crWidth =
+          cr.kind === "int" ? cr.width : cr.kind === "f32" ? 32 : cr.kind === "f64" ? 64 : cr.kind === "vec4f" ? 128 : 64;
         const gIdx = parseArm64Gpr(cr.reg);
         if (gIdx >= 0) {
           const declaredWidth = Math.min(crWidth, sortWidthBits(specRet?.sort));

@@ -294,6 +294,30 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:pairwise", label: "addp v0.8b, v1.8b, v2.8b", word: 0x0e22bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp v0.2d, v1.2d, v2.2d", word: 0x4ee2bc20, opClass: "neon_pairwise", opName: "addp" },
   { group: "neon:pairwise", label: "addp d0, v1.2d", word: 0x5ef1b820, opClass: "neon_pairwise", opName: "addp" },
+  { group: "neon:pairwise", label: "saddlp v0.4h, v1.8b", word: 0x0e202820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "saddlp v0.8h, v1.16b", word: 0x4e202820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "saddlp v0.2s, v1.4h", word: 0x0e602820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "saddlp v0.4s, v1.8h", word: 0x4e602820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "saddlp v0.1d, v1.2s", word: 0x0ea02820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "saddlp v0.2d, v1.4s", word: 0x4ea02820, opClass: "neon_pairwise", opName: "saddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.4h, v1.8b", word: 0x2e202820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.8h, v1.16b", word: 0x6e202820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.2s, v1.4h", word: 0x2e602820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.4s, v1.8h", word: 0x6e602820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.1d, v1.2s", word: 0x2ea02820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "uaddlp v0.2d, v1.4s", word: 0x6ea02820, opClass: "neon_pairwise", opName: "uaddlp" },
+  { group: "neon:pairwise", label: "sadalp v0.4h, v1.8b", word: 0x0e206820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.8h, v1.16b", word: 0x4e206820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.2s, v1.4h", word: 0x0e606820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.4s, v1.8h", word: 0x4e606820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.1d, v1.2s", word: 0x0ea06820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "sadalp v0.2d, v1.4s", word: 0x4ea06820, opClass: "neon_pairwise", opName: "sadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.4h, v1.8b", word: 0x2e206820, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.8h, v1.16b", word: 0x6e206820, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.2s, v1.4h", word: 0x2e606820, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.4s, v1.8h", word: 0x6e606820, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.1d, v1.2s", word: 0x2ea06820, opClass: "neon_pairwise", opName: "uadalp" },
+  { group: "neon:pairwise", label: "uadalp v0.2d, v1.4s", word: 0x6ea06820, opClass: "neon_pairwise", opName: "uadalp" },
   // Exclusives, load-acquire / store-release, and LSE atomics (decode-only; refused by leaf/NEON profiles)
   { group: "ldst:atomic", label: "ldxr x0, [x1]", word: 0xc85f7c20, opClass: "atomic", opName: "ldxr" },
   { group: "ldst:atomic", label: "ldaxr x0, [x1]", word: 0xc85ffc20, opClass: "atomic", opName: "ldaxr" },
@@ -389,6 +413,14 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "ldst:atomic", label: "LSE o3=1 unallocated opc=1", word: 0xf8209041, code: "undecodable" },
   { group: "neon:narrow", label: "shrn immh=8 (64-bit unallocated)", word: 0x0f408420, code: "undecodable" },
   { group: "neon:pairwise", label: "addp 64-bit D lane (size=3, Q=0)", word: 0x0ee2bc20, code: "undecodable" },
+  { group: "neon:pairwise", label: "saddlp reserved size=3, Q=0", word: 0x0ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "saddlp reserved size=3, Q=1", word: 0x4ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uaddlp reserved size=3, Q=0", word: 0x2ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uaddlp reserved size=3, Q=1", word: 0x6ee02820, code: "undecodable" },
+  { group: "neon:pairwise", label: "sadalp reserved size=3, Q=0", word: 0x0ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "sadalp reserved size=3, Q=1", word: 0x4ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uadalp reserved size=3, Q=0", word: 0x2ee06820, code: "undecodable" },
+  { group: "neon:pairwise", label: "uadalp reserved size=3, Q=1", word: 0x6ee06820, code: "undecodable" },
 
   // Group 5: Scalar FP & Advanced SIMD (NEON)
   { group: "fp:3src", label: "fp3src ftype=10", word: 0x1f800000, code: "undecodable" },
@@ -586,6 +618,14 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     0x4e212820, // xtn2 v0.16b, v1.8h
     0x4e22bc20, // addp v0.16b, v1.16b, v2.16b
     0x5ef1b820, // addp d0, v1.2d
+    0x0e202820, // saddlp v0.4h, v1.8b
+    0x4ea02820, // saddlp v0.2d, v1.4s
+    0x2e202820, // uaddlp v0.4h, v1.8b
+    0x6ea02820, // uaddlp v0.2d, v1.4s
+    0x0e206820, // sadalp v0.4h, v1.8b
+    0x4ea06820, // sadalp v0.2d, v1.4s
+    0x2e206820, // uadalp v0.4h, v1.8b
+    0x6ea06820, // uadalp v0.2d, v1.4s
     0x6f0b5420, // sli v0.16b, v1.16b, #3
     0x6f0d4420, // sri v0.16b, v1.16b, #3
     0x4f3e1420, // ssra v0.4s, v1.4s, #2
