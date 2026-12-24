@@ -83,12 +83,6 @@ Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required).
 commands may change or be removed without a major release.
 
 ```sh
-# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32, wasm64, wasm*-threads)
-zero --experimental=hex-index index --file prog.hex [--target <id>]
-zero --experimental=hex-index search --file prog.hex --mnemonic call
-zero --experimental=hex-index slice --file prog.hex --routine main
-zero --experimental=hex-index lint --file prog.hex --scope main
-
 # prove: zerolang-spec-v1 check/fmt/eval and SMT functional, trap-safety, or side-channel proofs
 zero --experimental=prove spec-check --spec spec.json --contract contract.json
 zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json

@@ -67,10 +67,10 @@ server owns `--json` and omits it from every tool schema.
 | `zero_verify` | `zero verify` | `project` | `source`, `range`, `layout`, `max_bss_bytes`, `cet`, `bti_pac`, `indirect_targets`, `require_guard_gaps`, `memory_subregions`, `memory_subregions_file`, `full` |
 | `zero_prove` | `zero --experimental=prove prove` | none (requires `hex` + `spec`, `wasm` + `func` + `spec`, or `dir`) | `target`, `hex`, `wasm`, `func`, `offset`, `length`, `spec`, `contract`, `hints`, `dir`, `arch`, `routine`, `profile`, `mode`, `ct_model`, `solver`, `crosscheck_solver`, `timeout_ms`, `rlimit`, `jobs`, `no_cache`, `cache_max_mb`, `no_persistent_z3`, `smt_only`, `fragment_exit` |
 | `zero_test` | `zero test` | `project` | `range` |
-| `zero_lint` | `zero lint` (or `--experimental=hex-index` when `scope` is set) | `file` | `base`, `target`, `scope` |
+| `zero_lint` | `zero lint` | `file` | `base`, `target`, `scope` |
 | `zero_offset_propose` | `zero offset propose --json` | `at`, `expected`, `new` (plus `project` + `range` or `file`) | `project`, `range`, `file`, `target` |
-| `zero_hex_index_search` | `zero --experimental=hex-index search` | `file` (plus at least one filter) | `target`, `base`, `query`, `label`, `mnemonic`, `bytes`, `reg`, `syscall`, `calls`, `called_by`, `comment`, `limit`, `context` |
-| `zero_hex_index_slice` | `zero --experimental=hex-index slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
+| `zero_hex_index_search` | `zero search` | `file` (plus at least one filter) | `target`, `base`, `query`, `label`, `mnemonic`, `bytes`, `reg`, `syscall`, `calls`, `called_by`, `comment`, `limit`, `context` |
+| `zero_hex_index_slice` | `zero slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
 
 ## Result shape
 

@@ -1,8 +1,8 @@
 /**
- * Barrel exports for the experimental `hex-index` feature.
+ * Barrel exports for `hex-index` (`index`, `search`, `slice`, and `--scope`).
  */
 export { analyzeHexText, routineNameForLine, routineNameForOffset } from "./analyze.ts";
-export { HEX_INDEX_FEATURE } from "./cli.ts";
+export { HEX_INDEX_COMMANDS, runHexIndexCommand, type HexIndexCliResult } from "./cli.ts";
 export { buildHexIndex, type IndexReport, type IndexResult } from "./index-cmd.ts";
 export {
   MAX_HEX_INDEX_FILE_BYTES,

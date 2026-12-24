@@ -1,17 +1,15 @@
 /**
- * Experimental feature registration and command handlers for `hex-index`:
- *   - `zero --experimental=hex-index index --file <path> [--target <id>] [--base <off>] [--compact]`
- *   - `zero --experimental=hex-index search --file <path> [--target <id>] [--base <off>] [filters...] [--limit <n>] [--context <n>] [--compact]`
- *   - `zero --experimental=hex-index slice --file <path> [--target <id>] [--base <off>] (<selector>) [--context <n>] [--with-disasm] [--raw] [--compact]`
+ * Stable command handlers for `hex-index`:
+ *   - `zero index --file <path> [--target <id>] [--base <off>] [--compact]`
+ *   - `zero search --file <path> [--target <id>] [--base <off>] [filters...] [--limit <n>] [--context <n>] [--compact]`
+ *   - `zero slice --file <path> [--target <id>] [--base <off>] (<selector>) [--context <n>] [--with-disasm] [--raw] [--compact]`
  *   - `--scope <spec>` on `lint`, `lint-offsets`, `verify-leaf`, `verify-wasm-leaf`, `verify-elf`, and `validate-wasm`
  *
- * Commands return `ExperimentalResult` and write nothing directly. The registry framework
- * prints the report with `"experimental": "hex-index"` attached.
+ * Commands return `HexIndexCliResult` and write nothing directly.
  */
-import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { buildHexIndex } from "./index-cmd.ts";
 import { parseNonNegativeOffset, readHexFileBounded, resolveHexIndexTarget } from "./parse.ts";
-import { interceptScopedCheck } from "./scoped-check.ts";
+import { interceptScopedCheck, type HexIndexCliResult } from "./scoped-check.ts";
 import {
   DEFAULT_SEARCH_LIMIT,
   MAX_SEARCH_CONTEXT,
@@ -80,33 +78,27 @@ function hasFlag(flags: readonly Flag[], name: string): boolean {
   return false;
 }
 
-function usageResult(message: string): ExperimentalResult {
+function usageResult(message: string): HexIndexCliResult {
   return {
     status: EXIT_USAGE,
-    report: null,
-    json: null,
-    text: null,
-    error: JSON.stringify({ ok: false, error: "usage", message }),
+    stdout: "",
+    stderr: JSON.stringify({ ok: false, error: "usage", message }) + "\n",
   };
 }
 
-function jsonResult(status: number, json: string): ExperimentalResult {
+function jsonResult(status: number, json: string): HexIndexCliResult {
   return {
     status,
-    report: null,
-    json,
-    text: null,
-    error: "",
+    stdout: json.endsWith("\n") ? json : json + "\n",
+    stderr: "",
   };
 }
 
-function textResult(status: number, text: string): ExperimentalResult {
+function textResult(status: number, text: string): HexIndexCliResult {
   return {
     status,
-    report: null,
-    json: null,
-    text,
-    error: "",
+    stdout: text.endsWith("\n") ? text : text + "\n",
+    stderr: "",
   };
 }
 
@@ -117,7 +109,7 @@ function parseBoundedInt(text: string, min: number, max: number): number | null 
   return val;
 }
 
-function runIndexCommand(argv: readonly string[]): ExperimentalResult {
+function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
   const flags = parseFlags(argv);
   const file = flagValue(flags, "file");
   if (file === null) {
@@ -166,7 +158,7 @@ function runIndexCommand(argv: readonly string[]): ExperimentalResult {
   return jsonResult(EXIT_OK, JSON.stringify(result));
 }
 
-function runSearchCommand(argv: readonly string[]): ExperimentalResult {
+function runSearchCommand(argv: readonly string[]): HexIndexCliResult {
   const flags = parseFlags(argv);
   const file = flagValue(flags, "file");
   if (file === null) {
@@ -225,13 +217,15 @@ function runSearchCommand(argv: readonly string[]): ExperimentalResult {
     calls: flagValue(flags, "calls"),
     calledBy: flagValue(flags, "called-by"),
     comment: flagValue(flags, "comment"),
+    readsMem: hasFlag(flags, "reads-mem"),
+    writesMem: hasFlag(flags, "writes-mem"),
     limit,
     context,
   };
 
   if (hasAnySearchFilter(query) === false) {
     return usageResult(
-      "search needs at least one filter: --query, --label, --mnemonic, --bytes, --reg, --syscall, --calls, --called-by, or --comment",
+      "search needs at least one filter: --query, --label, --mnemonic, --bytes, --reg, --syscall, --calls, --called-by, --comment, --reads-mem, or --writes-mem",
     );
   }
 
@@ -264,7 +258,7 @@ function runSearchCommand(argv: readonly string[]): ExperimentalResult {
   return jsonResult(EXIT_OK, JSON.stringify(result));
 }
 
-function runSliceCommand(argv: readonly string[]): ExperimentalResult {
+function runSliceCommand(argv: readonly string[]): HexIndexCliResult {
   const flags = parseFlags(argv);
   const file = flagValue(flags, "file");
   if (file === null) {
@@ -380,25 +374,16 @@ function runSliceCommand(argv: readonly string[]): ExperimentalResult {
   return jsonResult(EXIT_OK, JSON.stringify(result));
 }
 
-export const HEX_INDEX_FEATURE: ExperimentalFeature = {
-  name: "hex-index",
-  summary: "read-only index, search, slice, and --scope check output for .hex files",
-  commands: [
-    {
-      name: "index",
-      summary: "index routines, spans, call edges, registers, stack, memory, and syscalls",
-      run: runIndexCommand,
-    },
-    {
-      name: "search",
-      summary: "search a .hex file by text, label, mnemonic, bytes, register, syscall, or call edge",
-      run: runSearchCommand,
-    },
-    {
-      name: "slice",
-      summary: "extract one routine, label, line range, or byte range from a .hex file",
-      run: runSliceCommand,
-    },
-  ],
-  intercept: interceptScopedCheck,
-};
+export const HEX_INDEX_COMMANDS: readonly string[] = ["index", "search", "slice"];
+
+export function runHexIndexCommand(
+  command: string,
+  argv: readonly string[],
+): HexIndexCliResult | null {
+  if (command === "index") return runIndexCommand(argv);
+  if (command === "search") return runSearchCommand(argv);
+  if (command === "slice") return runSliceCommand(argv);
+  return null;
+}
+
+export { interceptScopedCheck, type HexIndexCliResult };

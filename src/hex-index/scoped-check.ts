@@ -1,5 +1,5 @@
 /**
- * `--scope` interceptor for the six check commands when `--experimental=hex-index` is active:
+ * `--scope` interceptor for the six check commands on the stable CLI:
  *   - `lint`
  *   - `lint-offsets`
  *   - `verify-leaf`
@@ -16,15 +16,15 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../../arch/descriptor.ts";
-import { defaultProfileForArch, profileByIdForArch } from "../../arch/dispatch.ts";
-import { checkArm64Offsets, lintArm64Source } from "../../arm64/hex-tools.ts";
-import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../../catalog/json.ts";
-import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../../catalog/place.ts";
-import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
-import { sourceForOffset } from "../../host/source-json.ts";
-import { lintSource } from "../../lint/lint.ts";
-import { checkOffsets } from "../../lint/offsets.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
+import { checkArm64Offsets, lintArm64Source } from "../arm64/hex-tools.ts";
+import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../catalog/place.ts";
+import { validateContract, type RoutineContract } from "../catalog/schema.ts";
+import { sourceForOffset } from "../host/source-json.ts";
+import { lintSource } from "../lint/lint.ts";
+import { checkOffsets } from "../lint/offsets.ts";
 import {
   defaultAbiForTarget,
   isKnownTarget,
@@ -32,8 +32,8 @@ import {
   loadProject,
   profileForAbi,
   projectPath,
-} from "../../project/project.ts";
-import { parseCallContext, type CallContext } from "../../verify/calls.ts";
+} from "../project/project.ts";
+import { parseCallContext, type CallContext } from "../verify/calls.ts";
 import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
@@ -46,12 +46,12 @@ import {
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
-} from "../../verify/elf.ts";
-import { verifyLeaf, type LeafProfile, type VerifyResult } from "../../verify/index.ts";
-import { parseHexInput } from "../../verify/parse-hex.ts";
-import { parseHexWithMap } from "../../verify/source-map.ts";
-import { checkWasmOffsets, lintWasmSource } from "../../wasm/hex-tools.ts";
-import { readWasmFileBounded } from "../../wasm/interp/io.ts";
+} from "../verify/elf.ts";
+import { verifyLeaf, type LeafProfile, type VerifyResult } from "../verify/index.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexWithMap } from "../verify/source-map.ts";
+import { checkWasmOffsets, lintWasmSource } from "../wasm/hex-tools.ts";
+import { readWasmFileBounded } from "../wasm/interp/io.ts";
 import {
   isWasm64Profile,
   isWasm64Target,
@@ -61,9 +61,9 @@ import {
   validateWasmTargetAndAbi,
   WASM32_LEAF_PROFILE,
   wasmProfileById,
-} from "../../wasm/targets.ts";
-import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../../wasm/types.ts";
-import { validateWasmModuleBytes } from "../../wasm/validate.ts";
+} from "../wasm/targets.ts";
+import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../wasm/types.ts";
+import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   parseWasmMemorySubRegionsJson,
@@ -73,8 +73,8 @@ import {
   type WasmCallContext,
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
-} from "../../wasm/verify-leaf.ts";
-import type { ExperimentalResult } from "../registry.ts";
+} from "../wasm/verify-leaf.ts";
+export type HexIndexCliResult = { readonly status: number; readonly stdout: string; readonly stderr: string };
 import { parseNonNegativeOffset, readHexFileBounded } from "./parse.ts";
 import {
   buildScopedLintPayload,
@@ -98,23 +98,19 @@ const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_N
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
-function usageResult(message: string): ExperimentalResult {
+function usageResult(message: string): HexIndexCliResult {
   return {
     status: EXIT_USAGE,
-    report: null,
-    json: null,
-    text: null,
-    error: JSON.stringify({ ok: false, error: "usage", message }),
+    stdout: "",
+    stderr: JSON.stringify({ ok: false, error: "usage", message }) + "\n",
   };
 }
 
-function jsonResult(status: number, json: string): ExperimentalResult {
+function jsonResult(status: number, json: string): HexIndexCliResult {
   return {
     status,
-    report: null,
-    json,
-    text: null,
-    error: "",
+    stdout: json.endsWith("\n") ? json : json + "\n",
+    stderr: "",
   };
 }
 
@@ -195,7 +191,7 @@ function readElfBytesBounded(path: string): { ok: true; bytes: number[] } | { ok
   }
 }
 
-function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const file = findFlagValue(args, "--file");
   if (file === null) {
     return usageResult("lint needs --file <path>");
@@ -286,7 +282,7 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
   return jsonResult(outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
 
-function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const file = findFlagValue(args, "--file");
   if (file === null) {
     return usageResult("lint-offsets needs --file <path>");
@@ -364,7 +360,7 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
   return jsonResult(report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
 
-function loadCallContext(path: string, callerVa: number | null): { ok: true; ctx: CallContext } | { ok: false; result: ExperimentalResult } {
+function loadCallContext(path: string, callerVa: number | null): { ok: true; ctx: CallContext } | { ok: false; result: HexIndexCliResult } {
   const read = readHexFileBounded(path, MAX_JSON_CHARS);
   if (read.ok === false) {
     return { ok: false, result: usageResult(read.message) };
@@ -389,7 +385,7 @@ function loadCallContext(path: string, callerVa: number | null): { ok: true; ctx
   return { ok: true, ctx: ctx.context };
 }
 
-function loadContract(path: string): { ok: true; contract: RoutineContract } | { ok: false; result: ExperimentalResult } {
+function loadContract(path: string): { ok: true; contract: RoutineContract } | { ok: false; result: HexIndexCliResult } {
   const read = readHexFileBounded(path, MAX_JSON_CHARS);
   if (read.ok === false) {
     return { ok: false, result: usageResult(read.message) };
@@ -416,7 +412,7 @@ function loadContract(path: string): { ok: true; contract: RoutineContract } | {
   return { ok: true, contract: validated.value };
 }
 
-function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
   const callsArg = findFlagValue(args, "--calls");
@@ -539,7 +535,7 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Exp
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
 }
 
-function loadCatalogRanges(dir: string): { ok: true; ranges: CatalogRange[] } | { ok: false; result: ExperimentalResult } {
+function loadCatalogRanges(dir: string): { ok: true; ranges: CatalogRange[] } | { ok: false; result: HexIndexCliResult } {
   const read = readHexFileBounded(projectPath(dir), MAX_JSON_CHARS);
   if (read.ok === false) {
     return { ok: false, result: usageResult(read.message) };
@@ -599,7 +595,7 @@ function loadCatalogRanges(dir: string): { ok: true; ranges: CatalogRange[] } | 
   return { ok: true, ranges: out };
 }
 
-function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const elfArg = findFlagValue(args, "--elf");
   const projectArg = findFlagValue(args, "--project");
   const layoutArg = findFlagValue(args, "--layout");
@@ -777,7 +773,7 @@ function parseWasmValTypeList(text: string): WasmValType[] | null {
   return out;
 }
 
-function loadWasmCallContext(path: string): { ok: true; ctx: WasmCallContext } | { ok: false; result: ExperimentalResult } {
+function loadWasmCallContext(path: string): { ok: true; ctx: WasmCallContext } | { ok: false; result: HexIndexCliResult } {
   const read = readHexFileBounded(path, MAX_JSON_CHARS);
   if (read.ok === false) return { ok: false, result: usageResult(read.message) };
   const parsed = parseJson(read.text);
@@ -833,7 +829,7 @@ function loadWasmCallContext(path: string): { ok: true; ctx: WasmCallContext } |
 function loadWasmSubRegionsFlags(
   args: readonly string[],
   allow64: boolean = false,
-): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; result: ExperimentalResult } {
+): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; result: HexIndexCliResult } {
   const inlineArg = findFlagValue(args, "--memory-subregions");
   const fileArg = findFlagValue(args, "--memory-subregions-file");
   if (inlineArg !== null && fileArg !== null) {
@@ -857,7 +853,7 @@ function loadWasmSubRegionsFlags(
   return { ok: true, regions: undefined };
 }
 
-function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
   const wasmArg = findFlagValue(args, "--wasm");
@@ -989,7 +985,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 
-function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): ExperimentalResult {
+function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const wasmArg = findFlagValue(args, "--wasm");
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
@@ -1084,13 +1080,13 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): E
 }
 
 /**
- * Intercepts check commands when `--scope` is passed under `--experimental=hex-index`.
+ * Intercepts check commands when `--scope` is passed.
  * Returns null for any other command or when `--scope` is absent.
  */
 export function interceptScopedCheck(
   command: string,
   args: readonly string[],
-): ExperimentalResult | null {
+): HexIndexCliResult | null {
   if (
     command !== "lint" &&
     command !== "lint-offsets" &&
